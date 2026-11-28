@@ -554,7 +554,10 @@ pub struct PickerKey {
 pub enum CommandOutcome {
     Say(String),
 
-    Card { spec: CardSpec, text: String },
+    Card {
+        spec: CardSpec,
+        text: String,
+    },
     Prompt(String),
 
     Panel(PanelSpec),
