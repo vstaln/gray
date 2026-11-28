@@ -729,6 +729,13 @@ async fn plugin_command_result(
     sidecar.shutdown(std::time::Duration::from_secs(2)).await;
     match outcome {
         Some(gray_plugin::CommandOutcome::Say(text)) => Ok(Some(CommandResult::text(text))),
+        Some(gray_plugin::CommandOutcome::Card { text, spec }) => {
+            Ok(Some(CommandResult::text(if text.is_empty() {
+                crate::repl::notice::spec_card_plain(&spec)
+            } else {
+                text
+            })))
+        }
         Some(gray_plugin::CommandOutcome::Prompt(prompt)) => Ok(Some(CommandResult::Prompt {
             prompt,
             fallback_text: format!("/{name} asked for a turn"),

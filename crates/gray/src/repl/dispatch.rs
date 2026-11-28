@@ -376,6 +376,10 @@ pub(crate) async fn dispatch_command(
                         say(tui.as_ref().map(|(s, _)| s), &text);
                         return Ok(Flow::Continue);
                     }
+                    Some(CommandOutcome::Card { spec, .. }) => {
+                        super::say_spec_card(tui.as_ref().map(|(s, _)| s), &spec);
+                        return Ok(Flow::Continue);
+                    }
                 },
             );
             Flow::Continue
@@ -528,6 +532,10 @@ pub(crate) async fn dispatch_command(
                 match oc {
                     CommandOutcome::Say(text) => {
                         say(tui.as_ref().map(|(s, _)| s), &text);
+                    }
+
+                    CommandOutcome::Card { spec, .. } => {
+                        super::say_spec_card(tui.as_ref().map(|(s, _)| s), &spec);
                     }
 
                     CommandOutcome::Prompt(prompt) => {
