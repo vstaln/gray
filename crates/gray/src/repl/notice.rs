@@ -14,56 +14,9 @@ pub(crate) enum WakeCard {
 
     Job(JobCard),
 
-    Goal(GoalCard),
+    Spec(gray_core::agent::CardSpec),
 
     Text(String),
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct GoalCard {
-    pub title: String,
-    pub done: usize,
-    pub total: usize,
-}
-
-pub(crate) fn parse_goal_card(card: &str) -> Option<GoalCard> {
-    let rest = card.strip_prefix("goal \u{b7} ")?;
-    let (title, progress) = rest.rsplit_once(" \u{b7} ")?;
-    let (done, total) = progress.trim().split_once('/')?;
-    Some(GoalCard {
-        title: title.split_whitespace().collect::<Vec<_>>().join(" "),
-        done: done.parse().ok()?,
-        total: total.parse().ok()?,
-    })
-}
-
-pub(super) fn goal_card_lines(
-    card: &GoalCard,
-    width: usize,
-) -> (
-    ratatui::text::Line<'static>,
-    Vec<ratatui::text::Line<'static>>,
-) {
-    let room = width.saturating_sub(4).max(10);
-    let title = if card.title.chars().count() > room {
-        let cut: String = card.title.chars().take(room - 1).collect();
-        format!("{}\u{2026}", cut.trim_end())
-    } else {
-        card.title.clone()
-    };
-    spec_card_lines(
-        &gray_core::agent::CardSpec {
-            title: "Goal".into(),
-            meter: (card.total > 0).then_some((card.done as u32, card.total as u32)),
-            status: None,
-            rows: vec![gray_core::agent::CardRow {
-                mark: None,
-                text: title,
-                dim: false,
-            }],
-        },
-        width,
-    )
 }
 
 pub(crate) fn spec_card_lines(
@@ -381,8 +334,8 @@ pub(crate) fn idle_wake(
         for d in crate::session_mailbox::drain_session_inbox(&home, sid) {
             cards.push(match d.cron {
                 Some(c) => WakeCard::Cron(c),
-                None => match parse_goal_card(&d.card) {
-                    Some(g) => WakeCard::Goal(g),
+                None => match d.spec {
+                    Some(spec) => WakeCard::Spec(spec),
                     None => WakeCard::Text(d.card),
                 },
             });
