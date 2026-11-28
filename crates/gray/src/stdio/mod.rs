@@ -469,6 +469,10 @@ async fn idle_tick(
                     repl::notice::format_delivery_plain(&c.name, &c.body, c.reminder, c.failed)
                 ),
             ),
+            repl::notice::WakeCard::Goal(g) => emit_say(
+                "info",
+                &format!("goal \u{b7} {} \u{b7} {}/{}", g.title, g.done, g.total),
+            ),
             repl::notice::WakeCard::Text(t) => emit_say("info", t),
         }
     }

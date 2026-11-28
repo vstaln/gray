@@ -1126,6 +1126,15 @@ pub async fn run_repl_mode(
                             let (header, body) = notice::job_card_lines(j);
                             shared.lock().expect("tui lock").push_tool_box(header, body);
                         }
+                        (notice::WakeCard::Goal(g), Some((shared, _))) => {
+                            let mut t = shared.lock().expect("tui lock");
+                            let (header, body) = notice::goal_card_lines(g, t.width());
+                            t.push_tool_box(header, body);
+                        }
+                        (notice::WakeCard::Goal(g), None) => say(
+                            None,
+                            &format!("goal \u{b7} {} \u{b7} {}/{}", g.title, g.done, g.total),
+                        ),
                         (notice::WakeCard::Job(j), None) => say(
                             None,
                             &format!(
