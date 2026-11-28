@@ -469,6 +469,9 @@ async fn idle_tick(
                     repl::notice::format_delivery_plain(&c.name, &c.body, c.reminder, c.failed)
                 ),
             ),
+            repl::notice::WakeCard::Spec(spec) => {
+                emit_say("info", repl::notice::spec_card_plain(spec).trim_end())
+            }
             repl::notice::WakeCard::Text(t) => emit_say("info", t),
         }
     }

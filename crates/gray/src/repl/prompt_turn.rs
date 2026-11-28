@@ -700,10 +700,15 @@ fn steer_inbox(tui: Option<&crate::composer::SharedTui>, sid: Option<&str>) -> O
         t.end_thinking();
     }
     for d in &delivered {
-        match (&d.cron, tui) {
-            (Some(c), Some(shared)) => {
+        match (&d.cron, tui, &d.spec) {
+            (Some(c), Some(shared), _) => {
                 let mut t = shared.lock().expect("tui lock");
                 let (header, body) = super::notice::cron_card_lines(c, t.width());
+                t.push_tool_box(header, body);
+            }
+            (None, Some(shared), Some(spec)) => {
+                let mut t = shared.lock().expect("tui lock");
+                let (header, body) = super::notice::spec_card_lines(spec, t.width());
                 t.push_tool_box(header, body);
             }
             _ => say(tui, &d.card),

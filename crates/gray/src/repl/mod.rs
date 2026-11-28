@@ -246,6 +246,20 @@ pub(crate) fn say_lines(
     }
 }
 
+pub(crate) fn say_spec_card(
+    tui: Option<&crate::composer::SharedTui>,
+    spec: &gray_core::agent::CardSpec,
+) {
+    match tui {
+        Some(shared) => {
+            let mut t = shared.lock().expect("tui lock");
+            let (header, body) = notice::spec_card_lines(spec, t.width());
+            t.push_tool_box(header, body);
+        }
+        None => say(None, notice::spec_card_plain(spec).trim_end()),
+    }
+}
+
 pub(crate) fn say_block(tui: Option<&crate::composer::SharedTui>, block: crate::host::SayBlock) {
     match block {
         crate::host::SayBlock::Lines(lines) => say_lines(tui, lines),
@@ -1125,6 +1139,9 @@ pub async fn run_repl_mode(
                         (notice::WakeCard::Job(j), Some((shared, _))) => {
                             let (header, body) = notice::job_card_lines(j);
                             shared.lock().expect("tui lock").push_tool_box(header, body);
+                        }
+                        (notice::WakeCard::Spec(spec), tui) => {
+                            say_spec_card(tui.map(|(s, _)| s), spec);
                         }
                         (notice::WakeCard::Job(j), None) => say(
                             None,

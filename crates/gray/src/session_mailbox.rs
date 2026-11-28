@@ -14,6 +14,7 @@ pub struct SessionDelivery {
     pub card: String,
     pub prompt: String,
     pub cron: Option<CronCard>,
+    pub spec: Option<gray_core::agent::CardSpec>,
 }
 
 /// Platform tag written into a cron job's `origin` when it was created from a
@@ -95,6 +96,9 @@ pub fn drain_session_inbox(home: &std::path::Path, session: &str) -> Vec<Session
                     card: field("card")?,
                     prompt: field("prompt")?,
                     cron,
+                    spec: v
+                        .get("spec")
+                        .and_then(|c| serde_json::from_value(c.clone()).ok()),
                 })
             });
         match parsed {

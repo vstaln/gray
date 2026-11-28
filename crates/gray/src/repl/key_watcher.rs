@@ -110,6 +110,7 @@ fn run_turn_local_command(ctx: &TurnLocalCommands, text: &str) {
             while let Some(oc) = outcome.take() {
                 match oc {
                     CommandOutcome::Say(text) => super::say(tui, &text),
+                    CommandOutcome::Card { spec, .. } => super::say_spec_card(tui, &spec),
                     CommandOutcome::Prompt(prompt) => {
                         let mut t = ctx.tui.lock().expect("tui lock");
                         t.queued_inputs.push_back((prompt, Vec::new()));

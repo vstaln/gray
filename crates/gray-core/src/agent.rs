@@ -495,6 +495,26 @@ pub struct PanelSpec {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardRow {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<String>,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dim: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardSpec {
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meter: Option<(u32, u32)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub rows: Vec<CardRow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PickerItem {
     pub id: String,
     pub label: String,
@@ -533,6 +553,11 @@ pub struct PickerKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommandOutcome {
     Say(String),
+
+    Card {
+        spec: CardSpec,
+        text: String,
+    },
     Prompt(String),
 
     Panel(PanelSpec),

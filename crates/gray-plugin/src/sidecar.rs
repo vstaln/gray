@@ -1951,6 +1951,15 @@ pub(crate) fn command_outcome(v: &Value, plugin_argv: &[String]) -> Option<Comma
     if let Some(p) = field("prompt") {
         return Some(CommandOutcome::Prompt(p.to_string()));
     }
+    if let Some(spec) = v
+        .get("card")
+        .and_then(|c| serde_json::from_value::<gray_core::agent::CardSpec>(c.clone()).ok())
+    {
+        return Some(CommandOutcome::Card {
+            spec,
+            text: field("text").unwrap_or_default().to_string(),
+        });
+    }
     if let Some(spec) = v.get("panel") {
         return Some(match serde_json::from_value::<PanelSpec>(spec.clone()) {
             Ok(spec) => CommandOutcome::Panel(spec),

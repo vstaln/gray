@@ -14,7 +14,131 @@ pub(crate) enum WakeCard {
 
     Job(JobCard),
 
+    Spec(gray_core::agent::CardSpec),
+
     Text(String),
+}
+
+pub(crate) fn spec_card_lines(
+    spec: &gray_core::agent::CardSpec,
+    width: usize,
+) -> (
+    ratatui::text::Line<'static>,
+    Vec<ratatui::text::Line<'static>>,
+) {
+    use ratatui::style::{Modifier, Style};
+    use ratatui::text::{Line, Span};
+    use unicode_width::UnicodeWidthStr;
+    let th = crate::theme::theme();
+    let dim = Style::default().fg(th.tool_dim);
+    let mut spans = card_header_spans(&spec.title, String::new(), false);
+    if let Some((done, total)) = spec.meter.filter(|(_, t)| *t > 0) {
+        const CELLS: u32 = 10;
+        let filled = (done * CELLS).div_ceil(total).min(CELLS) as usize;
+        spans.push(Span::raw("  "));
+        spans.push(Span::styled(
+            crate::tui::glyph("\u{25b0}", "#").repeat(filled),
+            Style::default().fg(th.tool_accent),
+        ));
+        spans.push(Span::styled(
+            crate::tui::glyph("\u{25b1}", "-").repeat(CELLS as usize - filled),
+            dim,
+        ));
+        spans.push(Span::styled(
+            format!("  {done}/{total}"),
+            Style::default()
+                .fg(th.text_body)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
+    if let Some(status) = spec.status.as_deref().filter(|s| !s.is_empty()) {
+        spans.push(Span::styled(format!(" \u{b7} {status}"), dim));
+    }
+    let mark_w = spec
+        .rows
+        .iter()
+        .filter_map(|r| r.mark.as_deref())
+        .map(UnicodeWidthStr::width)
+        .max()
+        .unwrap_or(0);
+    let gutter = if mark_w > 0 { mark_w + 1 } else { 0 };
+    let text_w = width.saturating_sub(4 + gutter).max(10);
+    let mut body = Vec::new();
+    for row in &spec.rows {
+        let style = if row.dim {
+            dim
+        } else {
+            Style::default().fg(th.text_body)
+        };
+        let mut first = true;
+        let room = if row.mark.is_some() {
+            text_w
+        } else {
+            width.saturating_sub(4).max(10)
+        };
+        for piece in wrap_words(&row.text, room) {
+            let lead = if first {
+                let mut v = vec![Span::raw("  ")];
+                if let Some(mark) = row.mark.as_deref() {
+                    let pad = mark_w.saturating_sub(mark.width());
+                    v.push(Span::styled(
+                        format!("{mark}{} ", " ".repeat(pad)),
+                        Style::default().fg(th.tool_accent),
+                    ));
+                }
+                v
+            } else if row.mark.is_some() {
+                vec![Span::raw(" ".repeat(2 + gutter))]
+            } else {
+                vec![Span::raw("  ")]
+            };
+            first = false;
+            let mut line = lead;
+            line.push(Span::styled(piece, style));
+            body.push(Line::from(line));
+        }
+    }
+    (Line::from(spans), body)
+}
+
+pub(crate) fn spec_card_plain(spec: &gray_core::agent::CardSpec) -> String {
+    let mut head = spec.title.clone();
+    if let Some((done, total)) = spec.meter {
+        head.push_str(&format!(" {done}/{total}"));
+    }
+    if let Some(status) = spec.status.as_deref().filter(|s| !s.is_empty()) {
+        head.push_str(&format!(" \u{b7} {status}"));
+    }
+    let mut out = format!("{head}\n");
+    for row in &spec.rows {
+        match row.mark.as_deref() {
+            Some(m) => out.push_str(&format!("  {m} {}\n", row.text)),
+            None => out.push_str(&format!("  {}\n", row.text)),
+        }
+    }
+    out
+}
+
+fn wrap_words(text: &str, width: usize) -> Vec<String> {
+    use unicode_width::UnicodeWidthStr;
+    let mut out = Vec::new();
+    for para in text.lines() {
+        let mut cur = String::new();
+        for word in para.split_whitespace() {
+            if !cur.is_empty() && cur.width() + 1 + word.width() > width {
+                out.push(std::mem::take(&mut cur));
+            }
+            if !cur.is_empty() {
+                cur.push(' ');
+            }
+            cur.push_str(word);
+        }
+        out.push(cur);
+    }
+    if out.is_empty() {
+        out.push(String::new());
+    }
+    out
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -210,7 +334,10 @@ pub(crate) fn idle_wake(
         for d in crate::session_mailbox::drain_session_inbox(&home, sid) {
             cards.push(match d.cron {
                 Some(c) => WakeCard::Cron(c),
-                None => WakeCard::Text(d.card),
+                None => match d.spec {
+                    Some(spec) => WakeCard::Spec(spec),
+                    None => WakeCard::Text(d.card),
+                },
             });
             prompts.push(d.prompt);
         }

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.2.40] - 2026-11-29
+
+### Added
+- **Goal and loop continuations render as cards.** The `/goal` status, list and show output, the goal and loop continuation lines, and plugin command receipts draw as the same cards as cron and background-job notices, with a progress bar and marked rows. Plugins send a structured `card` beside their plain `text`, so older hosts and headless runs still print text.
+
 ## [0.2.39] - 2026-11-29
 
 ### Changed
