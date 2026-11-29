@@ -276,9 +276,6 @@ impl Tui {
         };
         let cache_ticking = self.cache_remaining().is_some();
         let footer_changed = crate::statusline::version() != self.status_line_seen;
-        if self.intro_started.is_none() {
-            self.tick_replay();
-        }
         if self.intro_started.is_none()
             && self.status.is_none()
             && self.live_tools.is_empty()

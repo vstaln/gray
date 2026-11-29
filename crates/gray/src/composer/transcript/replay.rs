@@ -8,14 +8,12 @@ pub(crate) const REPLAY_MAX_ROWS: usize = 160;
 pub(crate) const PROMPT_HISTORY_CAP: usize = 100;
 const ESTIMATED_TOOL_CARD_ROWS: usize = 6;
 
-#[allow(dead_code)]
 pub(crate) fn replay_row_budget(term_height: u16) -> usize {
     usize::from(term_height)
         .saturating_mul(2)
         .clamp(REPLAY_MIN_ROWS, REPLAY_MAX_ROWS)
 }
 
-#[allow(dead_code)]
 pub(crate) fn select_replay_start(
     history: &[Message],
     width: usize,
@@ -31,7 +29,7 @@ pub(crate) fn select_replay_start(
 
     for idx in (floor..history.len()).rev() {
         let msg_rows = estimate_message_rows(&history[idx], width, hide_thinking);
-        if idx < history.len() - 1 && rows + msg_rows > row_budget && rows > 0 {
+        if idx < history.len() - 1 && rows.saturating_add(msg_rows) > row_budget && rows > 0 {
             break;
         }
         rows = rows.saturating_add(msg_rows);
@@ -110,7 +108,6 @@ fn estimate_wrapped_lines(text: &str, width: usize) -> usize {
         .sum()
 }
 
-#[allow(dead_code)]
 pub(crate) fn seed_prior_tool_calls(
     history: &[Message],
     start: usize,
@@ -145,7 +142,6 @@ pub(crate) fn seed_prior_tool_calls(
     map
 }
 
-#[allow(dead_code)]
 pub(crate) fn extract_prompt_history(messages: &[Message]) -> Vec<crate::prompt_history::Entry> {
     let mut entries = Vec::new();
     for msg in messages {
