@@ -842,14 +842,12 @@ pub async fn run_repl_mode(
 
         if let Some((sid, shared_history)) = resumed_session_info.take() {
             let n_entries = shared_history.len();
-            let _ = t.draw();
-            log::debug!(target: "gray_timing", "repl first_draw elapsed_ms={}", crate::turn_caps::process_start().elapsed().as_millis());
 
             let (tool_defs, tool_defs_error) = if config.bare {
                 (Vec::new(), None)
             } else {
                 match tokio::time::timeout(
-                    std::time::Duration::from_millis(500),
+                    std::time::Duration::from_millis(25),
                     crate::plugin_status::booted_tool_defs(
                         Some(crate::host::default_handler(cwd.to_path_buf())),
                         crate::extra_surface_plugins(config, true),
@@ -860,9 +858,9 @@ pub async fn run_repl_mode(
                     Ok(Ok(defs)) => (defs, None),
                     Ok(Err(e)) => (Vec::new(), Some(format!("tool details unavailable: {e}"))),
                     Err(_) => {
-                        log::warn!(
+                        log::debug!(
                             target: "gray_plugin",
-                            "tool defs unavailable: plugin boot still running after 500ms, replaying without tool labels"
+                            "tool defs not ready within 25ms, replaying with built-in tool labels"
                         );
                         (Vec::new(), None)
                     }
@@ -885,6 +883,7 @@ pub async fn run_repl_mode(
                     n_entries
                 )],
             );
+            log::debug!(target: "gray_timing", "repl first_draw elapsed_ms={}", crate::turn_caps::process_start().elapsed().as_millis());
             if let Some(error) = tool_defs_error {
                 t.push_dim(error);
                 t.ensure_gap();
