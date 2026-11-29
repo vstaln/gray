@@ -14,6 +14,7 @@ mod boxes;
 mod cards;
 pub(crate) mod linkify;
 mod margins;
+pub(crate) mod replay;
 pub(crate) mod rows;
 
 pub(crate) use crate::tui::strip_ansi;

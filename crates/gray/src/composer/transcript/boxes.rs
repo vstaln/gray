@@ -676,7 +676,7 @@ fn media_stub_saved_path(text: &str) -> Option<std::path::PathBuf> {
     (!path.is_empty()).then(|| std::path::PathBuf::from(path))
 }
 
-fn is_media_stub_text(text: &str) -> bool {
+pub(super) fn is_media_stub_text(text: &str) -> bool {
     let t = text.trim();
     t.starts_with('[') && t.ends_with(']') && t.contains(" elided from context (")
 }
