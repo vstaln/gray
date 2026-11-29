@@ -1,7 +1,5 @@
 use super::*;
 
-const REPLAY_TAIL_MESSAGES: usize = 200;
-
 impl Tui {
     pub fn push_tool_box(&mut self, header: Line<'static>, body: Vec<Line<'static>>) {
         self.atomic(|t| {
@@ -9,7 +7,9 @@ impl Tui {
             t.ensure_gap();
         });
         cap_history_entries(&mut self.history_entries);
-        let _ = std::io::stdout().flush();
+        if self.batch_depth == 0 {
+            let _ = std::io::stdout().flush();
+        }
     }
 
     pub fn push_tool_box_lines(&mut self, header: Vec<Line<'static>>, body: Vec<Line<'static>>) {
@@ -18,7 +18,9 @@ impl Tui {
             t.ensure_gap();
         });
         cap_history_entries(&mut self.history_entries);
-        let _ = std::io::stdout().flush();
+        if self.batch_depth == 0 {
+            let _ = std::io::stdout().flush();
+        }
     }
 
     fn insert_tool_box_lines(&mut self, header: Vec<Line<'static>>, body: Vec<Line<'static>>) {
@@ -345,89 +347,60 @@ impl Tui {
     ) {
         self.left_home = true;
         let estimate: usize = history.iter().map(crate::compact::estimate_tokens).sum();
-        let start = history
-            .len()
-            .checked_sub(REPLAY_TAIL_MESSAGES)
-            .and_then(|cut| {
-                history[..=cut]
-                    .iter()
-                    .rposition(|m| crate::session_store::real_user_text(m).is_some())
-            })
-            .unwrap_or(0);
+        let budget = super::replay::replay_row_budget(self.last_height);
+        let start = super::replay::select_replay_start(
+            &history,
+            self.width().max(10),
+            budget,
+            self.hide_thinking,
+        );
+
         if start > 0 {
-            self.push_dim(format!(
-                "{start} earlier messages not shown · the agent still has the full history"
-            ));
-            self.ensure_gap();
-        }
-        self.replay_queue = Some(Box::new(crate::composer::ReplayQueue {
-            history,
-            next: start,
-            tail,
-            tool_calls: HashMap::new(),
-            labels: display.labels.cloned(),
-            previews: display.previews.cloned(),
-            cwd: cwd.to_path_buf(),
-            estimate,
-        }));
-        self.replay_for(std::time::Duration::from_secs(2));
-    }
-
-    pub(crate) fn tick_replay(&mut self) {
-        self.replay_for(std::time::Duration::from_millis(4));
-    }
-
-    fn replay_for(&mut self, budget: std::time::Duration) {
-        let Some(mut q) = self.replay_queue.take() else {
-            return;
-        };
-        let deadline = std::time::Instant::now() + budget;
-        self.begin_insert_batch();
-        while q.next < q.history.len() {
-            let display = crate::tool_fmt::ToolDisplay {
-                labels: q.labels.as_ref(),
-                previews: q.previews.as_ref(),
-            };
-            self.replay_entry(&q.history[q.next], &mut q.tool_calls, &q.cwd, display);
-            q.next += 1;
-            if std::time::Instant::now() >= deadline {
-                break;
+            for entry in super::replay::extract_prompt_history(&history[..start]) {
+                self.history.push(entry);
             }
+            if self.history.len() > super::replay::PROMPT_HISTORY_CAP {
+                let excess = self.history.len() - super::replay::PROMPT_HISTORY_CAP;
+                self.history.drain(0..excess);
+            }
+            self.history_idx = None;
         }
-        let done = q.next >= q.history.len();
-        if done {
-            let display = crate::tool_fmt::ToolDisplay {
-                labels: q.labels.as_ref(),
-                previews: q.previews.as_ref(),
-            };
-            for (_id, (name, args)) in q.tool_calls.drain() {
+
+        let mut tool_calls = super::replay::seed_prior_tool_calls(&history, start);
+        self.atomic(|t| {
+            t.begin_insert_batch();
+            if start > 0 {
+                t.push_dim(format!(
+                    "{start} earlier messages not shown · the agent still has the full history"
+                ));
+                t.ensure_gap();
+            }
+            for msg in &history[start..] {
+                t.replay_entry(msg, &mut tool_calls, cwd, display);
+            }
+            for (_id, (name, args)) in tool_calls.drain() {
                 let header = crate::tool_fmt::format_tool_card_lines(
                     &name,
                     &args,
-                    Some(&q.cwd),
+                    Some(cwd),
                     display.label(&name),
                     display.preview(&name),
                 );
-                self.push_tool_box_lines(header, Vec::new());
+                t.push_tool_box_lines(header, Vec::new());
             }
-            self.seed_estimate_usage(q.estimate);
-            let tail = std::mem::take(&mut q.tail);
+            t.seed_estimate_usage(estimate);
             let trailer = !tail.is_empty();
             if trailer {
-                self.ensure_gap();
+                t.ensure_gap();
             }
             for line in tail {
-                self.push_dim(line);
+                t.push_dim(line);
             }
             if trailer {
-                self.ensure_gap();
+                t.ensure_gap();
             }
-        }
-        self.end_insert_batch();
-        if !done {
-            self.replay_queue = Some(q);
-        }
-        let _ = self.draw();
+            t.end_insert_batch();
+        });
     }
 
     fn replay_entry(
@@ -676,7 +649,7 @@ fn media_stub_saved_path(text: &str) -> Option<std::path::PathBuf> {
     (!path.is_empty()).then(|| std::path::PathBuf::from(path))
 }
 
-fn is_media_stub_text(text: &str) -> bool {
+pub(super) fn is_media_stub_text(text: &str) -> bool {
     let t = text.trim();
     t.starts_with('[') && t.ends_with(']') && t.contains(" elided from context (")
 }

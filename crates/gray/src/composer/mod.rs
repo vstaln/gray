@@ -226,7 +226,6 @@ pub struct Tui {
     /// Set when the intro hands off: the steady home band fades in from
     /// the background over `HOME_REVEAL_MS` (`draw::frame` applies it).
     pub(crate) home_reveal: Option<std::time::Instant>,
-    pub(crate) replay_queue: Option<Box<ReplayQueue>>,
 
     status_line_seen: u64,
 }
@@ -287,17 +286,6 @@ pub enum TranscriptEntry {
     Gap(usize),
 
     Mascot,
-}
-
-pub(crate) struct ReplayQueue {
-    pub history: Arc<Vec<gray_core::Message>>,
-    pub next: usize,
-    pub tail: Vec<String>,
-    pub tool_calls: std::collections::HashMap<String, (String, serde_json::Value)>,
-    pub labels: Option<std::collections::HashMap<String, String>>,
-    pub previews: Option<std::collections::HashMap<String, String>>,
-    pub cwd: std::path::PathBuf,
-    pub estimate: usize,
 }
 
 pub(crate) fn palette_repaint_due(
@@ -468,7 +456,6 @@ impl Tui {
             left_home: false,
             intro_started: intro,
             home_reveal: None,
-            replay_queue: None,
         }
     }
 }
