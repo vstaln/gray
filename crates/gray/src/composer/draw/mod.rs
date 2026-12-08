@@ -432,6 +432,8 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
 
     let reveal = tui.home_reveal_alpha();
     let mut strip_hits: Vec<(u16, u16, u16, String)> = Vec::new();
+    let mut popup_hits: Vec<(u16, u16, u16, usize)> = Vec::new();
+    let mut input_hit: Option<super::InputHit> = None;
     let home_actions = tui.home_actions.clone();
     let res = tui.terminal.draw(|frame| {
         let area = frame.area();
@@ -659,6 +661,12 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
             let band_h = (ibox.band_h as u16).min(rendered_box_h.saturating_sub(lead));
             let box_x = area.x + (ibox.x as u16).min(area.width);
             let box_w = (ibox.width as u16).min(area.right().saturating_sub(box_x));
+            input_hit = Some(super::InputHit {
+                x: box_x + 3,
+                top: box_y + lead,
+                rows: band_h,
+                width: ibox.width,
+            });
             frame.render_widget(
                 Block::default().style(Style::default().bg(crate::theme::theme().surface_bg)),
                 Rect::new(box_x, box_y + lead, box_w, band_h),
@@ -860,6 +868,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
 
             for (i, (name, desc)) in tui.matches.iter().enumerate().skip(start).take(panel_rows) {
                 let item_y = pop_y + (i - start) as u16;
+                popup_hits.push((item_y, rect.x, rect.right(), i));
                 let is_sel = i == tui.sel;
                 let cmd_str = format!(" /{name} ");
                 let desc_str = format!(" {} ", brief(desc));
@@ -1185,6 +1194,8 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
     });
     if res.is_ok() {
         tui.strip_hits = strip_hits;
+        tui.popup_hits = popup_hits;
+        tui.input_hit = input_hit;
     }
     let background_result = if res.is_ok() {
         if let super::BackgroundSlot::Loaded(bg) = &mut tui.background {
