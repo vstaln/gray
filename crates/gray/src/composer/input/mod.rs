@@ -460,7 +460,7 @@ pub(crate) fn read_line(
                 tui.draw()?;
                 needs_draw = false;
             }
-            mouse.set(!wheel_off);
+            mouse.set(!wheel_off && (!tui.strip_hits.is_empty() || !tui.popup_hits.is_empty()));
 
             let base = if tui.action_running() {
                 Duration::from_millis(50)
