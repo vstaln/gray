@@ -307,6 +307,7 @@ impl Tui {
             crossterm::event::DisableBracketedPaste,
             crossterm::event::DisableFocusChange
         );
+        let _ = std::io::Write::write_all(&mut std::io::stdout(), b"\x1b[?1006l\x1b[?1000l");
         let _ = crossterm::execute!(
             std::io::stdout(),
             crossterm::cursor::Show,
