@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.2.41] - 2026-12-08
+
+### Added
+- **Mouse clicks work at the prompt.** Click in the input box to place the cursor, and click a completion row to accept it. Mouse reporting stays on while the prompt is idle, so select text with Shift+drag.
+
 ## [0.2.40] - 2026-11-29
 
 ### Added

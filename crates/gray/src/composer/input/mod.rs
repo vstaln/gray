@@ -459,7 +459,7 @@ pub(crate) fn read_line(
                 tui.draw()?;
                 needs_draw = false;
             }
-            mouse.set(!tui.strip_hits.is_empty());
+            mouse.set(true);
 
             let base = if tui.action_running() {
                 Duration::from_millis(50)
@@ -526,6 +526,19 @@ pub(crate) fn read_line(
                 continue;
             }
         }
+        let ev = match ev {
+            Event::Mouse(m) if is_left_down(&m) => match popup_hit(tui, &m) {
+                Some(i) => {
+                    tui.sel = i;
+                    Event::Key(crossterm::event::KeyEvent::new(
+                        KeyCode::Enter,
+                        KeyModifiers::NONE,
+                    ))
+                }
+                None => Event::Mouse(m),
+            },
+            ev => ev,
+        };
         let accept_key = matches!(&ev, Event::Key(k)
             if k.kind != KeyEventKind::Release
                 && matches!(k.code, KeyCode::Tab | KeyCode::Enter)
@@ -556,10 +569,7 @@ pub(crate) fn read_line(
             }
             Event::Mouse(m) => {
                 needs_draw = false;
-                if !matches!(
-                    m.kind,
-                    crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left)
-                ) {
+                if !is_left_down(&m) {
                     continue;
                 }
                 let hit = tui
@@ -568,6 +578,11 @@ pub(crate) fn read_line(
                     .find(|(y, x0, x1, _)| m.row == *y && m.column >= *x0 && m.column < *x1)
                     .map(|(_, _, _, cmd)| cmd.clone());
                 let Some(cmd) = hit else {
+                    if let Some(pos) = input_click_pos(tui, &m) {
+                        tui.textarea.set_cursor(pos);
+                        quit_arm = None;
+                        needs_draw = true;
+                    }
                     continue;
                 };
                 quit_arm = None;
@@ -637,6 +652,43 @@ pub(crate) fn read_line(
             _ => {}
         }
     }
+}
+
+fn is_left_down(m: &crossterm::event::MouseEvent) -> bool {
+    matches!(
+        m.kind,
+        crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left)
+    )
+}
+
+fn popup_hit(tui: &Tui, m: &crossterm::event::MouseEvent) -> Option<usize> {
+    tui.popup_hits
+        .iter()
+        .find(|(y, x0, x1, _)| m.row == *y && m.column >= *x0 && m.column < *x1)
+        .map(|(_, _, _, i)| *i)
+}
+
+fn input_click_pos(tui: &Tui, m: &crossterm::event::MouseEvent) -> Option<usize> {
+    let hit = tui.input_hit?;
+    let text = tui.textarea.text();
+    if tui.search.is_some() || text.is_empty() || m.row < hit.top || m.row >= hit.top + hit.rows {
+        return None;
+    }
+    let chips = super::draw::attachment_cells(&tui.attachments, text);
+    let row = (m.row - hit.top).clamp(1, hit.rows.saturating_sub(2).max(1)) as usize;
+    let target = (row, m.column.saturating_sub(hit.x) as usize);
+    let bounds: Vec<usize> = text
+        .char_indices()
+        .map(|(i, _)| i)
+        .chain(std::iter::once(text.len()))
+        .collect();
+    let at = |pos: usize| {
+        let b =
+            super::draw::widgets::build_input_box(text, pos, hit.width, None, None, &chips, None);
+        (b.cur_row, b.cur_col)
+    };
+    let idx = bounds.partition_point(|&p| at(p) <= target);
+    Some(bounds[idx.saturating_sub(1)])
 }
 
 /// First Enter on a cold, expensive cache: keep the draft and say what

@@ -217,6 +217,8 @@ pub struct Tui {
     home_rows: Vec<(String, String, String)>,
     pub(crate) home_actions: Vec<String>,
     pub(crate) strip_hits: Vec<(u16, u16, u16, String)>,
+    pub(crate) popup_hits: Vec<(u16, u16, u16, usize)>,
+    pub(crate) input_hit: Option<InputHit>,
 
     pub(crate) home_session: Option<String>,
 
@@ -229,6 +231,14 @@ pub struct Tui {
     pub(crate) replay_queue: Option<Box<ReplayQueue>>,
 
     status_line_seen: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct InputHit {
+    pub x: u16,
+    pub top: u16,
+    pub rows: u16,
+    pub width: usize,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -464,6 +474,8 @@ impl Tui {
             home_rows: Vec::new(),
             home_actions: Vec::new(),
             strip_hits: Vec::new(),
+            popup_hits: Vec::new(),
+            input_hit: None,
             home_session: None,
             left_home: false,
             intro_started: intro,
