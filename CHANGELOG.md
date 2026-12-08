@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.2.42] - 2026-12-09
+
+### Fixed
+- **Mouse wheel scrolls your history again.** The first wheel tick at the prompt turns mouse reporting off so the terminal scrolls its own scrollback, and the next keypress turns it back on.
+
 ## [0.2.41] - 2026-12-08
 
 ### Added
