@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.2.43] - 2026-12-09
+
+### Fixed
+- **Text selection and wheel scrolling work at the prompt again.** Mouse reporting is now on only while the home strip or a completion menu is showing, so dragging selects text as usual. Clicking in the plain input box no longer moves the cursor.
+
 ## [0.2.42] - 2026-12-09
 
 ### Fixed
