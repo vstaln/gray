@@ -426,6 +426,7 @@ pub(crate) fn read_line(
     let mut needs_draw = true;
     let mut quit_arm: QuitArm = None;
     let mut mouse = MouseReport::default();
+    let mut wheel_off = false;
     loop {
         if stdin_gone_confirmed() {
             return Ok(None);
@@ -459,7 +460,7 @@ pub(crate) fn read_line(
                 tui.draw()?;
                 needs_draw = false;
             }
-            mouse.set(true);
+            mouse.set(!wheel_off);
 
             let base = if tui.action_running() {
                 Duration::from_millis(50)
@@ -499,6 +500,15 @@ pub(crate) fn read_line(
         let mut guard = shared.lock().expect("tui lock");
         let tui: &mut super::Tui = &mut guard;
         let ev = read()?;
+        if matches!(&ev, Event::Mouse(m) if is_wheel(m)) {
+            wheel_off = true;
+            mouse.set(false);
+            needs_draw = false;
+            continue;
+        }
+        if matches!(&ev, Event::Key(k) if k.kind != KeyEventKind::Release) {
+            wheel_off = false;
+        }
         if let Event::FocusGained | Event::FocusLost = ev {
             crate::presence::focus(matches!(ev, Event::FocusGained), tui.is_task_running);
             continue;
@@ -652,6 +662,11 @@ pub(crate) fn read_line(
             _ => {}
         }
     }
+}
+
+fn is_wheel(m: &crossterm::event::MouseEvent) -> bool {
+    use crossterm::event::MouseEventKind::{ScrollDown, ScrollLeft, ScrollRight, ScrollUp};
+    matches!(m.kind, ScrollUp | ScrollDown | ScrollLeft | ScrollRight)
 }
 
 fn is_left_down(m: &crossterm::event::MouseEvent) -> bool {
