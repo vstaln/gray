@@ -6,6 +6,8 @@ pub const REDACTION_SECRET: &str = "secret";
 
 const PATH_PLACEHOLDER: &str = "<path>";
 
+const SLASH_COMMANDS: &[&str] = &["/models"];
+
 pub const REDACTED: &str = "<redacted>";
 
 const SECRET_NAME_MARKERS: &[&str] = &[
@@ -380,7 +382,7 @@ fn classify_path(token: &str) -> Option<&'static str> {
     let raw = trim_path_punctuation(token);
     let unescaped = unescape_path(raw);
     let candidate = trim_path_punctuation(&unescaped);
-    if candidate.contains("://") {
+    if candidate.contains("://") || SLASH_COMMANDS.contains(&candidate) {
         return None;
     }
 

@@ -607,6 +607,41 @@ async fn run_plugin_inner(cmd: gray::PluginCmd) -> anyhow::Result<()> {
 
 async fn run_sessions(cmd: gray::SessionsCmd) -> anyhow::Result<()> {
     match cmd {
+        gray::SessionsCmd::List { all, limit } => {
+            let root = gray::session_store::default_root()
+                .ok_or_else(|| anyhow::anyhow!("cannot resolve home"))?;
+            let store = gray::session_store::JsonlSessionStore::new(root);
+            let mut sessions = if all {
+                store.list().await
+            } else {
+                store.list_in(&std::env::current_dir()?).await
+            };
+            sessions.retain(|s| !gray::resume::is_empty_session(s));
+            sessions.sort_by_key(|s| std::cmp::Reverse(s.last_message_at));
+            for s in sessions.iter().take(limit) {
+                let when = chrono::DateTime::from_timestamp_millis(s.last_message_at as i64)
+                    .map(|t| {
+                        t.with_timezone(&chrono::Local)
+                            .format("%m-%d %H:%M")
+                            .to_string()
+                    })
+                    .unwrap_or_default();
+                let text = s
+                    .last_user_text
+                    .as_deref()
+                    .or(s.first_user_text.as_deref())
+                    .unwrap_or("");
+                let text: String = text
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .chars()
+                    .take(60)
+                    .collect();
+                println!("{}  {when}  {}  {text}", s.id.as_str(), s.cwd.display());
+            }
+            Ok(())
+        }
         gray::SessionsCmd::Prune { older_than_days } => {
             let root = gray::session_store::default_root()
                 .ok_or_else(|| anyhow::anyhow!("cannot resolve home"))?;
