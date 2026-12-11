@@ -2187,7 +2187,13 @@ pub(crate) fn run_model_panes(
                 KeyCode::Esc => return Ok(PanesOutcome::Dismissed),
                 KeyCode::Char('c') if ctrl => return Ok(PanesOutcome::Dismissed),
                 KeyCode::Char('r') if ctrl => toggles.toggle_reasoning(),
-                KeyCode::Char('f') if ctrl => toggles.toggle_fast(fast_supported),
+                KeyCode::Char('f') if ctrl => {
+                    if fast_supported {
+                        toggles.toggle_fast(true);
+                    } else if let Some(id) = highlighted.as_deref() {
+                        notice = Some(format!("no fast mode for {id}"));
+                    }
+                }
                 KeyCode::Delete => confirm_remove = provider.is_some_and(|p| p.removable),
                 KeyCode::Char('d') if ctrl => {
                     confirm_remove = provider.is_some_and(|p| p.removable);

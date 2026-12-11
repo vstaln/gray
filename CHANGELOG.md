@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.2.45] - 2026-12-11
+
+### Fixed
+- **Ctrl+F in `/models` says "no fast mode for <model>" when the highlighted model has no fast variant,** instead of silently doing nothing. Claude subscription models do not offer fast mode.
+
 ## [0.2.44] - 2026-12-11
 
 ### Fixed
