@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.2.44] - 2026-12-11
+
+### Fixed
+- **Typing a filter in `/models` keeps you on the provider you were in.** Short queries such as "op" also match provider names like Copilot and OpenCode, which used to throw the rail to the first match and never bring it back. The picker now filters the current provider's models when they match, still jumps when the query only names another provider, and returns to where you started when the filter is cleared.
+- **Claude Opus 5.5 reaches XHigh and Max again on Claude subscription.** Antigravity serves the same model id capped at High, and its model list overwrote the subscription's effort levels once it loaded. The picker now reloads the levels of whichever provider you are viewing.
+- **Print-mode errors say "via /models" instead of "via <path>".**
+- **`--max-requests` help says it requires `--json`.**
+
+### Added
+- **`gray sessions list [--all] [--limit N]`** lists saved sessions, newest first.
+
 ## [0.2.43] - 2026-12-09
 
 ### Fixed

@@ -650,7 +650,13 @@ fn models_for<'a>(
     cache: &'a mut HashMap<String, Vec<(String, String)>>,
     lists: Option<&SavedLists>,
     saved: &SavedConfig,
+    viewed: &mut String,
 ) -> &'a [(String, String)] {
+    if *viewed != p.list_key {
+        viewed.clone_from(&p.list_key);
+        let fresh = cached_models(lists, saved, &p.list_key, &p.item.base_url);
+        cache.entry(p.list_key.clone()).or_insert(fresh);
+    }
     cache
         .entry(p.list_key.clone())
         .or_insert_with(|| cached_models(lists, saved, &p.list_key, &p.item.base_url))
@@ -1484,6 +1490,7 @@ pub(crate) fn run_model_panes(
     let mut groups = GroupStates::default();
     let mut rows = rail_rows(&rail, &groups);
     let mut model_cache: HashMap<String, Vec<(String, String)>> = HashMap::new();
+    let mut viewed_list = String::new();
     let mut efforts = PaneEfforts::default();
     let mut toggles = PickerToggles::from_config(config);
     let mut focus = Focus::Rail;
@@ -1493,6 +1500,7 @@ pub(crate) fn run_model_panes(
     let mut model_top = 0usize;
     let mut filter = String::new();
     let mut filter_moved = false;
+    let mut filter_home: Option<usize> = None;
     let mut place_current = true;
     let mut confirm_remove = false;
     let mut do_remove = false;
@@ -1615,6 +1623,9 @@ pub(crate) fn run_model_panes(
                 }
             }
             while let Ok((list_key, live)) = refresh_rx.try_recv() {
+                if list_key != viewed_list {
+                    viewed_list.clear();
+                }
                 if !live.is_empty()
                     && let Some(p) = rail.iter().find(|p| p.list_key == list_key)
                 {
@@ -1657,24 +1668,61 @@ pub(crate) fn run_model_panes(
                 Some(RailRow::Provider(i)) => Some(*i),
                 _ => None,
             };
-            let rail_filtered = rail_filter_hits(&rail, &filter);
-            rows = rail_rows_for(&rail, &groups, &filter);
-            rail_sel = if std::mem::take(&mut filter_moved) && rail_filtered {
-                rows.iter()
-                    .position(|r| matches!(r, RailRow::Provider(i)
-                        if rail[*i].item.name.to_lowercase().contains(&filter.trim().to_lowercase())))
-                    .unwrap_or(0)
+            if !filter.is_empty() && filter_home.is_none() {
+                filter_home = sel_provider;
+            }
+            let wanted = filter.trim().to_lowercase();
+            let home_hits = filter_home
+                .and_then(|i| model_cache.get(&rail[i].list_key))
+                .is_some_and(|ms| {
+                    ms.iter().any(|(id, name)| {
+                        id.to_lowercase().contains(&wanted) || name.to_lowercase().contains(&wanted)
+                    })
+                });
+            let rail_filtered = !home_hits && rail_filter_hits(&rail, &filter);
+            rows = if rail_filtered {
+                rail_rows_for(&rail, &groups, &filter)
             } else {
-                sel_provider
-                    .and_then(|i| rows.iter().position(|r| *r == RailRow::Provider(i)))
+                rail_rows(&rail, &groups)
+            };
+            let names_filter = |i: usize| rail[i].item.name.to_lowercase().contains(&wanted);
+            let row_of = |i: usize| rows.iter().position(|r| *r == RailRow::Provider(i));
+            let moved = std::mem::take(&mut filter_moved);
+            rail_sel = if moved && rail_filtered {
+                filter_home
+                    .filter(|&i| names_filter(i))
+                    .and_then(row_of)
+                    .or_else(|| {
+                        rows.iter()
+                            .position(|r| matches!(r, RailRow::Provider(i) if names_filter(*i)))
+                    })
+                    .unwrap_or(0)
+            } else if moved {
+                filter_home
+                    .and_then(row_of)
+                    .or_else(|| sel_provider.and_then(row_of))
                     .unwrap_or(rail_sel)
+            } else {
+                sel_provider.and_then(row_of).unwrap_or(rail_sel)
             }
             .min(rows.len().saturating_sub(1));
+            if filter.is_empty() {
+                filter_home = None;
+            }
             rail_top = rail_top.min(rail_sel);
             let provider = row_provider(&rail, &rows, rail_sel);
             let adoptable = provider.is_some_and(|p| p.adoptable(&keys));
             let all_models = provider
-                .map(|p| models_for(p, &mut model_cache, saved_lists.as_ref(), &saved).to_vec())
+                .map(|p| {
+                    models_for(
+                        p,
+                        &mut model_cache,
+                        saved_lists.as_ref(),
+                        &saved,
+                        &mut viewed_list,
+                    )
+                    .to_vec()
+                })
                 .unwrap_or_default();
             if let Some(p) = provider
                 && adoptable
@@ -2289,6 +2337,14 @@ pub(crate) fn run_model_panes(
     })();
     if !matches!(committed, Ok(PanesOutcome::Picked)) {
         *config = before;
+    }
+    if let Some(p) = rail.iter().find(|p| provider_is_active(p, config)) {
+        cached_models(
+            SavedLists::load().as_ref(),
+            &catalog::saved_config_locked(),
+            &p.list_key,
+            &p.item.base_url,
+        );
     }
     committed.map(|outcome| match (outcome, removed) {
         (PanesOutcome::Dismissed, Some(name)) => PanesOutcome::Removed(name),

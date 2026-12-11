@@ -77,7 +77,7 @@ fn paths_match(a: &Path, b: &Path) -> bool {
     ca == cb
 }
 
-pub(crate) fn is_empty_session(s: &SessionSummary) -> bool {
+pub fn is_empty_session(s: &SessionSummary) -> bool {
     let has = |o: &Option<String>| o.as_deref().is_some_and(|t| !t.trim().is_empty());
     !(has(&s.first_user_text) || has(&s.last_user_text))
 }

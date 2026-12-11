@@ -605,8 +605,12 @@ pub struct Cli {
     )]
     pub json: bool,
 
-    /// Cap on model requests; 0 = unlimited (default 32 when omitted)
-    #[arg(long, requires = "json", value_parser = clap::value_parser!(u32))]
+    #[arg(
+        long,
+        requires = "json",
+        value_parser = clap::value_parser!(u32),
+        help = "Cap on model requests; 0 = unlimited (default 32 when omitted). Requires --json"
+    )]
     pub max_requests: Option<u32>,
 
     #[arg(
@@ -951,6 +955,13 @@ pub enum SpillCmd {
 
 #[derive(Parser, Debug, Clone)]
 pub enum SessionsCmd {
+    #[command(about = "List saved sessions, newest first")]
+    List {
+        #[arg(long, help = "Include sessions from other directories")]
+        all: bool,
+        #[arg(long, default_value_t = 20, help = "Most sessions to show")]
+        limit: usize,
+    },
     #[command(about = "Delete saved sessions older than N days")]
     Prune {
         #[arg(long, default_value_t = 90, help = "Age threshold in days")]
