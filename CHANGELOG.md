@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.2.46] - 2026-12-12
+
+### Fixed
+- **The bottom bar, the input box and the status pill stay still while reasoning streams.** Every finished thinking line moved up into the transcript and left the area above the input box one row shorter until the next line began, so the bottom of the screen hopped each time the model paused after a line.
+
 ## [0.2.45] - 2026-12-11
 
 ### Fixed
