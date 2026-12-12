@@ -39,6 +39,9 @@ pub(crate) fn paint_insert_rows(
         };
         let p = Paragraph::new(line.clone()).style(Style::default().bg(*bg));
         p.render(row_area, buf);
+        if !osc8_links_safe() {
+            continue;
+        }
         for h in hls {
             for col in h.column_range.clone() {
                 let padded_col = col + GUTTER;
@@ -60,6 +63,19 @@ pub(crate) fn paint_insert_rows(
             }
         }
     }
+}
+
+fn osc8_links_safe() -> bool {
+    static SAFE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SAFE.get_or_init(|| {
+        std::env::var("TERM_PROGRAM").as_deref() != Ok("ghostty")
+            || std::env::var("TERM_PROGRAM_VERSION").is_ok_and(|v| {
+                let mut parts = v
+                    .split(|c: char| !c.is_ascii_digit())
+                    .map(|p| p.parse::<u32>().unwrap_or(0));
+                (parts.next().unwrap_or(0), parts.next().unwrap_or(0)) >= (1, 2)
+            })
+    })
 }
 
 pub(crate) fn cap_history_entries(entries: &mut Vec<super::TranscriptEntry>) {
