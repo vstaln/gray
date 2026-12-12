@@ -253,10 +253,6 @@ pub(crate) fn should_drop_stream_punctuation(round_boundary: bool, text: &str) -
     round_boundary && is_orphan_stream_punctuation(text)
 }
 
-pub(crate) fn should_hold_stream_chunk(hold_len: usize, text: &str) -> bool {
-    hold_len > 0 || is_orphan_stream_punctuation(text)
-}
-
 impl Tui {
     pub(crate) fn ensure_gap(&mut self) {
         if !self.gap_owed {
@@ -442,7 +438,7 @@ impl Tui {
             let _ = self.draw();
             return;
         }
-        if should_hold_stream_chunk(self.stream_punct_hold.len(), &clean) {
+        if is_orphan_stream_punctuation(&clean) {
             self.streamed_bytes = self.streamed_bytes.saturating_add(clean.len() as u64);
             self.stream_punct_hold.push_str(&clean);
             let _ = self.draw();

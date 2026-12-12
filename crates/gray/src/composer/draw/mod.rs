@@ -205,12 +205,14 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
     let needs_seam = needs_seam(&tui.transcript) && !tail_starts_blank(&stream_tail);
     let dock_live = tui.status.is_some() || tui.hint_active().is_some();
     let tail_gap = tail_gap_h(dock_live, &stream_tail);
+    let thinking_gap =
+        tui.status.is_some() && stream_tail.is_empty() && tui.between_thinking_lines();
     let status_h: u16 = if home_mode {
         1
     } else if tui.ask_modal.is_some() {
         u16::from(needs_seam)
     } else {
-        status_dock_h(dock_live, needs_seam, tail_gap > 0)
+        status_dock_h(dock_live, needs_seam, thinking_gap)
     };
 
     let seam_h: u16 = u16::from(needs_seam);
@@ -376,7 +378,6 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
     let turn_started = tui.turn_started;
     let is_task_running = tui.is_task_running;
 
-    let between_thinking_lines = tui.between_thinking_lines();
     let pill_turn_output = tui.turn_output_accum;
     let pill_streamed = tui.streamed_bytes;
     let pill_tok_suffix = super::live_pill_suffix(pill_turn_output, pill_streamed);
@@ -539,7 +540,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
                 Paragraph::new(Line::from(spans)),
                 Rect::new(
                     area.x,
-                    status_y + seam_h + tail_h + u16::from(tail_h == 0 && between_thinking_lines),
+                    status_y + seam_h + tail_h + u16::from(thinking_gap),
                     area.width,
                     1,
                 ),
