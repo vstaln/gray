@@ -528,8 +528,8 @@ pub(crate) fn tail_starts_blank(tail: &[Line<'static>]) -> bool {
     tail.first().is_some_and(row_is_blank)
 }
 
-pub(crate) fn status_dock_h(has_status: bool, needs_seam: bool) -> u16 {
-    u16::from(needs_seam) + if has_status { 2 } else { 0 }
+pub(crate) fn status_dock_h(has_status: bool, needs_seam: bool, text_gap: bool) -> u16 {
+    u16::from(needs_seam) + u16::from(has_status) + u16::from(has_status && !text_gap)
 }
 
 pub(crate) fn needs_seam(transcript: &[Line<'static>]) -> bool {

@@ -78,6 +78,10 @@ impl Tui {
         live_tool_overflow(self.live_tools.len())
     }
 
+    pub(crate) fn between_thinking_lines(&self) -> bool {
+        self.thinking && !self.hide_thinking && self.pending.trim().is_empty()
+    }
+
     pub(crate) fn clear_live_tools(&mut self) {
         if !self.live_tools.is_empty() {
             self.live_tools.clear();
