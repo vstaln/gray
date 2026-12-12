@@ -1,16 +1,3 @@
-//! Kitty graphics protocol previews.
-//!
-//! On terminals that speak the kitty graphics protocol (ghostty, kitty,
-//! wezterm) image previews render as real pixels instead of half-block
-//! approximations. The image is transmitted once per preview size, then each
-//! transcript cell carries U+10EEEE plus row/column diacritics so the
-//! terminal paints the matching tile there. The placeholder cells live in
-//! the normal text grid, so they scroll and reflow like any other line.
-//! Unsupported terminals fall back to the half-block renderer.
-//!
-//! Cell pixel size comes from a CSI-16-t query on /dev/tty (cached once);
-//! `GRAY_CELL_PX=WxH` overrides it when the probe loses the stdin race.
-
 use std::collections::{HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::io::{IsTerminal, Write};
@@ -23,8 +10,6 @@ use ratatui::text::{Line, Span};
 
 const PLACEHOLDER: char = '\u{10EEEE}';
 
-/// Diacritics that encode placeholder row/column indices, in the order the
-/// protocol expects. From kitty's `gen/rowcolumn-diacritics.txt`.
 const DIACRITICS: &[char] = &[
     '\u{305}',
     '\u{30d}',
@@ -325,13 +310,10 @@ const DIACRITICS: &[char] = &[
     '\u{1d244}',
 ];
 
-/// Maximum placeholder rows/cols is the diacritic table length; previews are
-/// far smaller, but clamp anyway.
 fn diacritic(i: usize) -> char {
     DIACRITICS[i.min(DIACRITICS.len() - 1)]
 }
 
-/// Terminal cell size in pixels: (width, height).
 fn cell_pixels() -> (u32, u32) {
     static CELL: OnceLock<(u32, u32)> = OnceLock::new();
     *CELL.get_or_init(|| {
@@ -347,19 +329,12 @@ fn cell_pixels() -> (u32, u32) {
     })
 }
 
-/// Force the cell-size probe now, before any stdin reader exists. The
-/// OnceLock caches the result (including the fallback), so a later preview
-/// never races the event loop for the reply — a reply read by crossterm
-/// mid-turn decodes as an Esc press plus stray characters.
 pub(crate) fn warm_cell_pixels() {
     if supported() {
         let _ = cell_pixels();
     }
 }
 
-/// Ask the terminal how big a character cell is: CSI 16 t -> CSI 6 ; h ; w t.
-/// Best-effort: the TUI's input thread can win the race for the reply, in
-/// which case we give up and the caller uses the fallback geometry.
 #[cfg(unix)]
 fn query_cell_pixels() -> Option<(u32, u32)> {
     use std::os::unix::io::AsRawFd;
@@ -444,25 +419,17 @@ fn image_id(path: &Path, cols: u32, rows: u32) -> u32 {
     ((h.finish() as u32) & 0x00ff_ffff) | 1
 }
 
-/// (path, cols, rows) already pushed to the terminal this process.
 fn transmitted() -> &'static Mutex<HashSet<(PathBuf, u32, u32)>> {
     static SET: OnceLock<Mutex<HashSet<(PathBuf, u32, u32)>>> = OnceLock::new();
     SET.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
-/// `\x1b[3J` drops scrollback and the virtual placements tied to those
-/// cells; the next preview must re-upload, so forget what we sent.
 pub(crate) fn reset_transmitted() {
     if let Ok(mut set) = transmitted().lock() {
         set.clear();
     }
 }
 
-/// Queued image uploads. APC chunks must never interleave with frame bytes:
-/// backends emit escapes as fmt-piece writes (a MoveTo is several write()
-/// calls), so a transmit mid-frame tears a CSI — orphaning text like `;1H`
-/// and eating the following output into a void. Drained between frames by
-/// [`flush_transmits`].
 type PendingTx = (u32, Vec<u8>, u32, u32, u32, u32);
 
 fn pending() -> &'static Mutex<VecDeque<PendingTx>> {
@@ -470,8 +437,6 @@ fn pending() -> &'static Mutex<VecDeque<PendingTx>> {
     P.get_or_init(Default::default)
 }
 
-/// Transmit raw RGBA as a kitty virtual placement: `a=T` stores and displays,
-/// `U=1` keeps it virtual so only the unicode-placeholder cells render it.
 fn transmit(id: u32, rgba: &[u8], w: u32, h: u32, cols: u32, rows: u32) -> std::io::Result<()> {
     pending()
         .lock()
@@ -480,10 +445,6 @@ fn transmit(id: u32, rgba: &[u8], w: u32, h: u32, cols: u32, rows: u32) -> std::
     Ok(())
 }
 
-/// Write all queued uploads as contiguous APC chunks under one stdout lock.
-/// Drained between frames — after the frame is composed, before its cells
-/// hit the wire — so an upload lands before the placeholder cells that
-/// reference it (not every terminal retro-fills cells drawn first).
 pub(crate) fn flush_transmits() {
     let Ok(mut q) = pending().lock() else {
         return;
@@ -492,7 +453,7 @@ pub(crate) fn flush_transmits() {
         return;
     }
     let mut out = std::io::stdout().lock();
-    const RAW_CHUNK: usize = 3072; // 4096 base64 chars
+    const RAW_CHUNK: usize = 3072;
     while let Some((id, rgba, w, h, cols, rows)) = q.pop_front() {
         let n = rgba.len().div_ceil(RAW_CHUNK);
         for (i, chunk) in rgba.chunks(RAW_CHUNK).enumerate() {
@@ -542,8 +503,6 @@ fn trim_transparent_margins(img: image::DynamicImage) -> Option<image::DynamicIm
     Some(img.crop_imm(l, t, r - l + 1, b - t + 1))
 }
 
-/// Transcript lines that render `path` as a kitty image, or `None` when the
-/// terminal can't do it / the image won't load.
 pub(crate) fn preview_lines(
     path: &Path,
     max_w: usize,
@@ -557,10 +516,7 @@ pub(crate) fn preview_lines(
     let cols = max_w.clamp(8, 48) as u32;
     let (cw, ch) = cell_pixels();
     let (iw, ih) = (img.width().max(1), img.height().max(1));
-    // Natural footprint is 1 image px : 1 screen px; cap at `cols` cells wide
-    // so big images shrink but small ones don't get upscaled to mush.
     let c_nat = iw.div_ceil(cw).clamp(1, cols);
-    // Rows that keep the source aspect under the real cell geometry.
     let r_nat = ((ih as u64 * c_nat as u64 * cw as u64 + (iw as u64 * ch as u64) / 2)
         / (iw as u64 * ch as u64))
         .clamp(1, (DIACRITICS.len() - 1) as u64) as u32;
@@ -573,8 +529,6 @@ pub(crate) fn preview_lines(
     } else {
         (c_nat, r_nat)
     };
-    // Bake the thumbnail at exactly display resolution; kitty maps it onto
-    // the c-by-r placeholder grid, so matching c*cw x r*ch keeps the aspect.
     let thumb =
         image::imageops::resize(&img, c * cw, r * ch, image::imageops::FilterType::Lanczos3);
     let (tw, th) = thumb.dimensions();

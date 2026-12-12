@@ -12,8 +12,6 @@ pub struct AskOption {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub opt_in: bool,
 
-    /// Choosing this option opens an inline note instead of answering
-    /// directly ("Deny with a reason"); the text ships as `user_note:`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub freeform: bool,
 
@@ -30,8 +28,6 @@ pub struct AskQuestion {
     pub header: String,
     pub question: String,
 
-    /// Extra context shown above the options (the command being
-    /// approved, a server entry, ...). Display only.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub detail: String,
 
@@ -44,14 +40,9 @@ pub struct AskQuestion {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub default_all: bool,
 
-    /// Skip the implicit free-form "Other" row appended to
-    /// single-select questions (consent flows carry their own).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_other: bool,
 
-    /// `e` opens the subject (everything after the title line) in the
-    /// inline editor before confirming; the edited text ships as
-    /// `edited:` instead of `user_note:`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub editable: bool,
 
@@ -565,8 +556,6 @@ async fn drive_tui(svc: &Arc<Service>, tui: crate::composer::SharedTui, id: u64)
         {
             let mut t = t_lock(&tui);
 
-            // An ask the caller already gave up on gets no "→ answer" row:
-            // nothing will receive it.
             if still_pending() {
                 push_ask_summary(&mut t, &state.questions, &answers);
             }
@@ -598,7 +587,6 @@ pub(crate) struct AskModalState {
     cursor: Vec<usize>,
     notes: Vec<String>,
     editing: Vec<bool>,
-    /// The note buffer holds an `e`-edit of the subject, not a typed note.
     edited: Vec<bool>,
     checked: Vec<Vec<bool>>,
     scope: Vec<Vec<usize>>,
@@ -667,8 +655,6 @@ impl AskModalState {
         option_window(self.options_len(), self.cursor[self.idx], self.room)
     }
 
-    /// The option row a digit key picks: the window's rows are numbered
-    /// from 1, so `3` is the third row on screen, not the third option.
     fn option_at_key(&self, digit: usize) -> Option<usize> {
         let (first, last) = self.option_window();
         let at = first + digit.checked_sub(1)?;
@@ -751,8 +737,6 @@ impl AskModalState {
     }
 }
 
-/// The text `e` pre-fills the editor with: the subject lines (everything
-/// after the question's title line).
 fn edit_subject(q: &AskQuestion) -> String {
     q.question
         .trim()
@@ -772,17 +756,6 @@ fn option_window(total: usize, cursor: usize, room: usize) -> (usize, usize) {
     (first, first + room)
 }
 
-/// Rows of the inline question prompt as `(kind, label, text)` plus the
-/// index of the highlighted option row. Kinds the drawer styles
-/// (`composer::draw::ask`):
-///
-/// - `?` title: the question's first line ("Allow bash?")
-/// - `>` subject: every further question line, shown whole (the command or
-///   path being approved)
-/// - `│` detail: dim context lines (working directory, server entry, ...)
-/// - ` ` spacer, `·` key hint
-/// - anything else is an option row: `1.`..`9.` single-select, `[x]`/`[ ]`
-///   multi, `` / `~` compact (scoped) rows, `*` a note being typed.
 pub(crate) fn ask_rows(state: &AskModalState) -> (Vec<(String, String, String)>, usize) {
     let mut rows: Vec<(String, String, String)> = Vec::new();
     if state.questions.is_empty() {
@@ -791,9 +764,6 @@ pub(crate) fn ask_rows(state: &AskModalState) -> (Vec<(String, String, String)>,
     let qi = state.idx;
     let q = &state.questions[qi];
     let row = |kind: &str, label: String, text: String| (kind.to_string(), label, text);
-    // Title: the question's first line. Multi-question batches get a small
-    // "1/3" counter; the header label is dropped when it would just repeat
-    // the question.
     let mut lines = q.question.trim().lines();
     let mut title = lines.next().unwrap_or_default().trim_end().to_string();
     if state.questions.len() > 1 {
@@ -946,16 +916,9 @@ fn run_ask_modal(
         return Some(Vec::new());
     }
     draw_ask_modal(tui, state);
-    // Typing guard: a prompt that pops up mid-sentence must not eat the
-    // sentence. Keys landing within GUARD of the modal opening, or of the
-    // previous guarded key (a typing burst), go back to the composer draft
-    // instead of the modal; otherwise `e` opened the command editor, a
-    // digit picked an option and Enter approved the call.
     const GUARD: std::time::Duration = std::time::Duration::from_millis(600);
     let mut guard_until = std::time::Instant::now() + GUARD;
     loop {
-        // Closed when the turn is cancelled or the asker stopped waiting:
-        // a modal left up after that takes an answer nobody receives.
         if cancel.is_cancelled() || !still_pending() {
             clear_ask_modal(tui);
             return None;
@@ -1002,8 +965,6 @@ fn run_ask_modal(
         let i = state.idx;
         let multi = state.multi();
 
-        // Inline note editor on a free-form row: Esc/Tab back out, Enter
-        // commits the note and moves on.
         if state.editing[i] {
             let mut submit = false;
             match key.code {

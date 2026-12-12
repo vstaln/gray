@@ -19,8 +19,8 @@ use super::catalog::{
 };
 use super::model_modal::{
     PickerToggles, commit_row_effort, compose_fast_model, fetch_models_live, fit_chars,
-    initial_effort_in, known_context, merge_models, meter_spans, model_picker_loop,
-    model_refresh_due, rate_text, row_levels, saved_models_for, selection_parts,
+    initial_effort_in, known_context, merge_models, meter_spans, model_refresh_due, rate_text,
+    row_levels, saved_models_for, selection_parts,
 };
 use super::provider_auth::activate_plugin_connection;
 use super::ui::{BackgroundSnapshot, render_dimmed_background};
@@ -119,8 +119,6 @@ pub(crate) struct PaneProvider {
     removable: bool,
     pub(crate) installed: Option<InstalledProvider>,
     pub(crate) detected: bool,
-    /// Plugin index key when this row advertises a provider plugin that is
-    /// not installed yet (installable login).
     pub(crate) install: Option<String>,
 }
 
@@ -149,14 +147,6 @@ impl PaneProvider {
     }
 }
 
-/// An index entry earns an installable provider row by declaring
-/// `providers` — the same manifest field installed plugins announce.
-/// Entries without the declaration never reach the rail; the hardcoded
-/// `gray-*-sub` name list this replaced is gone.
-/// Plugin names that are already installed (enabled or not), from the same
-/// lock files /plugins reads.
-/// Fetch the plugin index the way `gray plugin install <name>` resolves it:
-/// hub index first, community index on failure.
 fn fetch_provider_index() -> Option<gray_pkg::index::Index> {
     let client = gray_pkg::fetch::client().ok()?;
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -323,9 +313,6 @@ pub(crate) enum Place {
     Group(GroupId),
 }
 
-/// Where a provider lives on the rail: ready-to-use key/no-auth entries stay
-/// flat up top; plugin logins and unused API-key catalog entries fold into
-/// labeled groups so the sections don't mix.
 pub(crate) fn place(p: &PaneProvider) -> Place {
     if p.install.is_some() {
         return Place::Group(GroupId::Logins);
@@ -388,15 +375,11 @@ fn rail_rows(rail: &[PaneProvider], groups: &GroupStates) -> Vec<RailRow> {
     rows
 }
 
-/// True when the typed filter names at least one provider: the rail then
-/// narrows to those providers. Otherwise the filter applies to models only.
 fn rail_filter_hits(rail: &[PaneProvider], filter: &str) -> bool {
     let f = filter.trim().to_lowercase();
     !f.is_empty() && rail.iter().any(|p| p.item.name.to_lowercase().contains(&f))
 }
 
-/// `rail_rows`, narrowed to providers whose name matches the filter (groups
-/// forced open, empty groups dropped) when the filter names any provider.
 fn rail_rows_for(rail: &[PaneProvider], groups: &GroupStates, filter: &str) -> Vec<RailRow> {
     if !rail_filter_hits(rail, filter) {
         return rail_rows(rail, groups);
@@ -431,8 +414,6 @@ fn group_count(rail: &[PaneProvider], g: GroupId) -> usize {
     0
 }
 
-/// Index of the group header that owns `sel`, if `sel` sits inside an open
-/// group.
 fn enclosing_group(rows: &[RailRow], sel: usize) -> Option<usize> {
     let mut parent = None;
     for (i, r) in rows.iter().enumerate() {
@@ -457,7 +438,6 @@ fn row_provider<'a>(
     }
 }
 
-/// Move the rail cursor one row.
 fn rail_step(rows: &[RailRow], sel: usize, up: bool) -> usize {
     let mut at = sel;
     loop {
@@ -482,7 +462,6 @@ fn active_rail_index(rail: &[PaneProvider], config: &Config) -> usize {
         .unwrap_or(0)
 }
 
-/// Row (not provider) index holding the currently-active provider.
 fn active_row_index(rail: &[PaneProvider], rows: &[RailRow], config: &Config) -> usize {
     let target = active_rail_index(rail, config);
     rows.iter()
@@ -598,8 +577,6 @@ fn start_row(models: &[(String, String)], active: Option<&str>) -> usize {
         .unwrap_or(0)
 }
 
-/// The saved model lists, parsed once per modal: every rail move onto a new
-/// provider used to re-read provider_models.json (twice for an empty list).
 pub(crate) struct SavedLists {
     home: std::path::PathBuf,
     lists: BTreeMap<String, Vec<super::variants::CachedRow>>,
@@ -612,7 +589,6 @@ impl SavedLists {
         Some(Self { home, lists })
     }
 
-    /// Same rows and order as [`saved_models_for`].
     pub(crate) fn models(
         &self,
         saved: &SavedConfig,
@@ -735,38 +711,6 @@ fn commit_composite_pick(
     toggles.commit(config, &mut saved);
     crate::config::export_provider_env(config);
     save_saved_config_at(&path, &saved)
-}
-
-#[allow(dead_code)]
-fn delegate_pick(
-    terminal: &mut super::ModalTerminal,
-    config: &mut Config,
-    bg: &BackgroundSnapshot,
-    p: &PaneProvider,
-    keys: &BTreeMap<String, String>,
-    model: &str,
-) -> anyhow::Result<PanesOutcome> {
-    *config = scoped_config(config, p, keys);
-    let picked = model_picker_loop(terminal, config, Some(bg), Some(model))?;
-    match &p.installed {
-        _ if !picked => {}
-        Some(installed) => {
-            let chosen = config.model.clone().unwrap_or_else(|| model.to_string());
-            activate_plugin_connection(config, installed, &chosen)?;
-        }
-        None => {
-            let path = saved_config_path()?;
-            let _lock = lock_saved_config_at(&path)?;
-            let mut saved = load_saved_config_at(&path);
-            save_key_connection(config, &mut saved);
-            save_saved_config_at(&path, &saved)?;
-        }
-    }
-    Ok(if picked {
-        PanesOutcome::Picked
-    } else {
-        PanesOutcome::Dismissed
-    })
 }
 
 const RAIL_W: u16 = 22;
@@ -963,7 +907,6 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
             let RailRow::Group(g) = *kind else {
                 continue;
             };
-            // A provider-name filter force-opens groups: show what's on screen.
             let shown = v.rows[r + 1..]
                 .iter()
                 .take_while(|x| matches!(x, RailRow::Provider(_)))
@@ -1834,9 +1777,6 @@ pub(crate) fn run_model_panes(
                     .as_deref()
                     .is_some_and(|id| fast_wire(id, shown, &models).is_some());
 
-            // Keys already queued (a held arrow, fast typing) are applied
-            // before the next paint, so a slow frame can't leave the
-            // highlight trailing behind the input.
             let backlog = !first_draw && poll(std::time::Duration::ZERO)?;
             if !backlog {
                 if let Some(id) = highlighted.as_deref()

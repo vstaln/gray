@@ -4,9 +4,6 @@ static EXIT_SESSION: StdMutex<Option<String>> = StdMutex::new(None);
 
 static RESUME_TRAILER: StdMutex<Option<String>> = StdMutex::new(None);
 
-/// Persist the last sent prompt-prefix fingerprint beside the session file,
-/// and seed the guard from it after a restart, so the first request of a
-/// resumed session can still name what changed ("tool list changed").
 pub(crate) fn wire_prefix_fingerprint(agent: &mut gray_core::Agent, state: &super::SessionState) {
     let path = state
         .store
@@ -736,9 +733,6 @@ pub(crate) fn dispatch_agent_event(
                         lines.extend(rows);
                     }
 
-                    // An answered ask was already drawn as an "Asked" card
-                    // by the host when its modal closed (ask.rs); a second
-                    // card here would repeat it.
                     let host_drew_ask = name == "request_user_input"
                         && !*is_error
                         && serde_json::from_str::<serde_json::Value>(output.trim())
@@ -834,7 +828,6 @@ pub(crate) fn dispatch_agent_event(
                 {
                     t.last_retry_detail = Some(details.clone());
                     let trunc = crate::repl::format::truncate_chars(details, 200);
-                    // A failed request, not a success: ⚠, not push_action's ✓.
                     t.push_warning(&format!("Request failed, retrying — {trunc}"));
                 }
             }

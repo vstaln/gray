@@ -16,8 +16,6 @@ impl GrayApp {
         let effort = thread
             .map(|t| t.effort.clone())
             .unwrap_or_else(|| "medium".into());
-        // A live engine reports its real model/effort via `status` — that is
-        // the truth the chip shows (a /model change inside gray lands too).
         let (provider, model, effort) = match self
             .active_thread
             .as_ref()
@@ -174,8 +172,6 @@ impl GrayApp {
                                         })
                                         .on_click(
                                             cx.listener(|this, _, window, cx| {
-                                                // A click outside just closed the picker: that same
-                                                // click landing on the chip must not reopen it.
                                                 if this.model_closed_at.take().is_some_and(|at| {
                                                     at.elapsed() < Duration::from_millis(400)
                                                 }) {
@@ -256,7 +252,6 @@ impl GrayApp {
                             }),
                     ),
             )
-            // Engine status: model · effort · ctx · cost · cache · queued.
             .when_some(self.engine_status_line(), |s, line| {
                 s.child(
                     div()
@@ -267,7 +262,6 @@ impl GrayApp {
                         .child(line),
                 )
             });
-        // First send: slide from the centered welcome slot down into the dock.
         if self
             .dock_slide_at
             .is_some_and(|at| at.elapsed() < motion::ms(motion::DOCK_MS + 200))
@@ -287,8 +281,6 @@ impl GrayApp {
         }
     }
 
-    /// Anchored popover above the composer for the `@`/`/` token under the
-    /// caret. Same row styling and arrow-key nav as the palette.
     pub(super) fn render_composer_pop(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme().clone();
         let mut list = v_flex()

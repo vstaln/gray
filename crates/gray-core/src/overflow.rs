@@ -84,8 +84,6 @@ pub fn is_silent_overflow(usage: &Usage, stop: StopReason, window: usize) -> boo
     if window == 0 {
         return false;
     }
-    // `input_tokens` already counts cached reads and writes on every provider
-    // (see `Usage::normalize`); adding `cache_read` again fired at half the window.
     let input = usage.input_tokens.max(
         usage.non_cached_input_tokens
             + usage.cache_read_input_tokens

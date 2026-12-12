@@ -17,8 +17,6 @@ pub struct SessionDelivery {
     pub spec: Option<gray_core::agent::CardSpec>,
 }
 
-/// Platform tag written into a cron job's `origin` when it was created from a
-/// REPL session — the tag `jobs.rs` uses to pick out this session's wakes.
 pub const SESSION_PLATFORM: &str = "repl";
 
 pub(crate) fn session_inbox(home: &std::path::Path, session: &str) -> Option<PathBuf> {

@@ -75,9 +75,6 @@ fn main() {
             app::bind_keys(cx);
             cx.text_system()
                 .add_fonts(vec![
-                    // Static weights: gpui's cosmic-text backend loads every
-                    // face at its default instance, so a variable font
-                    // renders bold/semibold as regular.
                     std::borrow::Cow::Borrowed(include_bytes!(
                         "../fonts/PlusJakartaSans-Regular.ttf"
                     ) as &[u8]),

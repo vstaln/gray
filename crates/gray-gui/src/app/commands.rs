@@ -1,6 +1,3 @@
-/// A composer `/`-command: name, description, palette-style group, and
-/// whether it needs an argument (then selecting it types `/name ` instead
-/// of running it). Mirrors the arms of `slash()`.
 #[derive(Clone, Copy)]
 pub(super) struct SlashCmd {
     pub(super) name: &'static str,
@@ -70,7 +67,6 @@ pub(super) const SLASH_COMMANDS: &[SlashCmd] = &[
     sc("view", "Preview file", "Files", true),
 ];
 
-/// Bare category hints that a palette group header already says.
 pub(super) const PALETTE_CATEGORY_HINTS: &[&str] = &[
     "Thread",
     "Threads",

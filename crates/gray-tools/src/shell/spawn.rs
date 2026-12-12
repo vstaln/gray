@@ -70,16 +70,12 @@ fn shell_quote(word: &str) -> String {
     format!("'{}'", word.replace('\'', r"'\''"))
 }
 
-/// Environment contributed by plugins through the `shell_env` manifest
-/// field, merged once per registry build in plugin order.
 #[derive(Debug, Clone, Default)]
 pub struct PluginEnv {
     vars: Vec<(String, String)>,
     path_prepend: Vec<PathBuf>,
 }
 
-/// Variables gray sets itself in [`shell_env`]; plugins may not override
-/// them. `PATH` is reserved too — plugins extend it via `path_prepend`.
 const RESERVED_ENV: &[&str] = &[
     "DEBIAN_FRONTEND",
     "GIT_TERMINAL_PROMPT",
@@ -120,9 +116,6 @@ impl PluginEnv {
         self.path_prepend = front;
     }
 
-    /// Fold one plugin's `shell_env` contribution into the merged set.
-    /// Reserved variable names and non-absolute `path_prepend` entries are
-    /// skipped with a warning.
     pub fn add_plugin(
         &mut self,
         plugin: &str,
@@ -287,9 +280,6 @@ pub fn spawn_with_prefix(
     if let Some(dirs) = plugin_env.map(|p| p.path_prepend.as_slice())
         && !dirs.is_empty()
     {
-        // Plugin directories go ahead of whatever PATH the child would
-        // otherwise inherit (on Windows `local_command` has already added
-        // the shell's own directory, which is kept).
         let base = cmd
             .as_std()
             .get_envs()

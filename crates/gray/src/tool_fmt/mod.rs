@@ -244,14 +244,6 @@ fn decode_partial_string(raw: &str, cap: usize) -> Option<(String, bool)> {
     Some((out, closed))
 }
 
-/// The part of a bash command the result card shows under its header.
-///
-/// The header holds only the first line, cut at 80 columns, so anything past
-/// that has to appear in the card or it never reaches the transcript at all.
-/// A command that is exactly one heredoc (`cat > f <<'EOF'` … `EOF`) shows just
-/// its body, highlighted for the target file, because the header already
-/// carries the opener and the delimiter adds nothing. Every other command the
-/// header can't hold whole is shown in full.
 enum CommandBody {
     Heredoc {
         body: String,
@@ -276,8 +268,6 @@ fn command_body(command: &str) -> Option<CommandBody> {
     Some(CommandBody::Script(full.to_string()))
 }
 
-/// Body and redirect target of a command made of nothing but one heredoc: the
-/// opener on the first line, then the body, then the delimiter as the last line.
 fn sole_heredoc(command: &str) -> Option<(String, Option<String>)> {
     let mut lines = command.lines();
     let opener = lines.next()?;
@@ -1163,15 +1153,12 @@ fn running_line(fields: &str) -> String {
     out
 }
 
-/// `mcp__<server>__<tool>` -> `(server, tool)`.
 pub(crate) fn mcp_parts(name: &str) -> Option<(&str, &str)> {
     let rest = name.strip_prefix("mcp__")?;
     let (server, tool) = rest.split_once("__")?;
     (!server.is_empty() && !tool.is_empty()).then_some((server, tool))
 }
 
-/// One-line preview of an MCP call's arguments: the first non-empty
-/// string value (query, url, id, ...), else compact JSON.
 fn mcp_arg_preview(args: &serde_json::Value) -> String {
     let first = args.as_object().and_then(|m| {
         m.values()

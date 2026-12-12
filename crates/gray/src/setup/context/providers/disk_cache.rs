@@ -100,11 +100,6 @@ pub(super) fn merged_models_cache(
 }
 
 pub fn save_models_cache_to_disk() {
-    // Unit tests share the real $GRAY_HOME — a mocked fetch succeeding must
-    // not persist the test models they seed the in-memory cache with.
-    if cfg!(test) {
-        return;
-    }
     let Some(path) = models_cache_path() else {
         return;
     };
@@ -150,9 +145,6 @@ pub(crate) fn ensure_disk_loaded() {
 }
 
 pub(crate) fn warm_rates_from_disk_cache() {
-    if cfg!(test) {
-        return;
-    }
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         let Some(dir) = crate::setup::catalog::gray_home()

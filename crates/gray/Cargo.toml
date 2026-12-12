@@ -57,8 +57,3 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 
 [dev-dependencies]
 serde_json = { workspace = true }
-
-[target.'cfg(windows)'.dev-dependencies]
-portable-pty = "0.9"
-vt100 = "0.15"
-

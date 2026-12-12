@@ -33,8 +33,6 @@ pub(crate) fn image_block_tokens(base64_len: usize) -> usize {
 pub(crate) const SUMMARY_ENVELOPE_PREFIX: &str =
     "The conversation history before this point was compacted into the following summary:";
 
-/// Checkpoint sections follow pi's compaction summary; the verbatim-details
-/// and user-instructions rules follow kimi-code's handoff note.
 pub(crate) const COMPACTION_TRIGGER: &str = "Write a checkpoint of this conversation so far so the work can continue from it alone. No tool calls. Use these sections and skip any that would be empty:
 
 ## Goal
@@ -60,9 +58,6 @@ The concrete next step.
 
 If the conversation already holds an earlier summary, carry its still-relevant content forward into these sections instead of dropping it. Be concise: keep what is needed to continue and nothing else.";
 
-/// Appended by the turn loop when the wire request ends on an assistant
-/// message; kept here so compaction can re-derive the wire-only tail for
-/// prefix proofs.
 pub(crate) const CONTINUE_TAIL: &str =
     "Continue the pending user request using the retained context and summary.";
 
@@ -85,12 +80,6 @@ pub(crate) fn trigger_message_with(instructions: Option<&str>, records: Option<&
     Message::user_injected(trigger)
 }
 
-/// The pi-cached-compaction trick: rebuild the summary call as the last
-/// turn's wire messages plus the appended trigger, so the provider serves
-/// almost all of it from the prompt cache it already holds. `history` must
-/// be the un-elided wire view (`scrubbed_messages`). Returns None — caller
-/// runs the normal cache-off path — unless the prefix guard proves every
-/// cached byte is reproduced.
 pub(crate) fn shared_prefix_compaction_messages(
     agent: &Agent,
     history: &[Message],
@@ -101,10 +90,6 @@ pub(crate) fn shared_prefix_compaction_messages(
     }
     let fp = agent.prefix_guard.last()?;
     let mut messages = history.to_vec();
-    // A turn that ended on an assistant message carried a synthetic continue
-    // tail on the wire; re-derive it so the prefix can still match. The reply
-    // may already occupy the tail's slot in history — splice the tail back in
-    // at the divergence and let the proof re-check.
     let tail = Message::user_injected(CONTINUE_TAIL);
     if let Some(i) = (0..fp.message_count()).find(|&i| {
         messages.get(i).map(crate::prefix_guard::message_digest) != fp.message_digest_at(i)
@@ -112,9 +97,6 @@ pub(crate) fn shared_prefix_compaction_messages(
     {
         messages.insert(i, tail);
     }
-    // The request is only provably shared when the candidate covers every
-    // message the provider cached; growth since then (the turn's reply) is
-    // fine — it sits after the cached prefix.
     if messages.len() < fp.message_count() {
         return None;
     }
@@ -226,14 +208,6 @@ pub(crate) fn stub_all_media(messages: &mut [Message]) -> usize {
     stubbed
 }
 
-// Providers cap inline media per request well below any token window
-// (OpenRouter rejects >30MB of images with a 413; Anthropic allows 100
-// images). Images are priced at ≤4k tokens each, so token-driven compaction
-// never fires first — a screenshot-heavy session hit the cap at 27% of a 1M
-// window. Over the max, everything older than the newest `KEEP` worth is
-// stubbed; the gap to max means the prefix only changes once per ~10MB.
-// Stubs write nothing to disk: the pixels already live in the source file
-// and the session transcript.
 pub(crate) const MEDIA_PAYLOAD_MAX_BYTES: usize = 20_000_000;
 pub(crate) const MEDIA_PAYLOAD_KEEP_BYTES: usize = 10_000_000;
 pub(crate) const MEDIA_PAYLOAD_MAX_COUNT: usize = 80;

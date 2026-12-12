@@ -533,10 +533,6 @@ fn preview_bands(
 
 const PREVIEW_GAP: usize = 2;
 
-/// Lay image previews out left to right, `PREVIEW_GAP` cells apart, starting
-/// a new band when the next one would pass `max_w`. Each preview row is an
-/// indent span followed by one span per cell, so a row's width is its span
-/// count minus one; shorter previews are padded with blank cells.
 fn tile_previews(previews: Vec<Vec<Line<'static>>>, max_w: usize) -> Vec<Vec<Line<'static>>> {
     let surface = Style::default().bg(crate::theme::theme().surface_bg);
     let blank = |n: usize| Span::styled(" ".repeat(n), surface);

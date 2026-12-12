@@ -289,7 +289,6 @@ pub(crate) fn model_picker_loop(
                 all_head,
                 gap,
             };
-            // Apply already-queued keys before repainting (see model_panes).
             if !std::mem::replace(&mut painted, true) || !poll(Duration::ZERO)? {
                 terminal.draw(|frame| {
                     draw_picker(frame, &bg_snapshot, &view, draw_sel, &mut scroll_top)
@@ -472,8 +471,6 @@ pub(crate) fn model_picker_loop(
                         validate_direct_model_id(filter.trim(), &models)
                             .unwrap_or_else(|_| filter.trim().to_string())
                     } else {
-                        // Nothing listed and nothing typed: don't save a fake
-                        // "default" model id — wait for the user to type one.
                         continue;
                     };
                     commit_selection(

@@ -1,15 +1,3 @@
-//! `gray --stdio`: a persistent newline-delimited-JSON session protocol.
-//!
-//! One long-lived `gray` process drives the same engine the interactive REPL
-//! uses — `repl::prompt_turn::run_prompt_turn` for turns and
-//! `repl::dispatch::dispatch_command` for slash commands — while embedding
-//! surfaces (gray-gui) speak NDJSON on stdin/stdout instead of a terminal.
-//!
-//! Wire shape is generated into `docs/stdio-protocol.md` from `protocol.rs`. In short: requests
-//! arrive as `{"type": ..., "id": ...}`; every emitted row carries
-//! `protocol`, `seq`, `session_id`, `req` (the request id that produced it)
-//! and `turn_id` (when inside a turn).
-
 pub(crate) mod events;
 pub mod protocol;
 mod requests;
@@ -79,14 +67,9 @@ fn end_turn_state() -> bool {
     }
 }
 
-/// Inputs received while a turn runs. Mirrors the REPL's `queued_inputs`:
-/// the agent's steer hook drains them mid-turn (`take_steer`), and whatever
-/// is left after the turn becomes the next turn/command (`drain_queued`).
-/// The trailing `Value` is the original request id for `req` correlation.
 pub(crate) static STEER_QUEUE: Mutex<VecDeque<(String, Vec<PathBuf>, Value)>> =
     Mutex::new(VecDeque::new());
 
-/// Guard so a poisoned lock never takes the protocol down.
 pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -95,9 +78,6 @@ pub(crate) fn is_active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }
 
-/// Agent steer hook (wired in `run_prompt_turn`): pop the next queued input
-/// mid-turn. Like the REPL's `take_steerable`, inputs carrying attachments
-/// are left for post-turn handling.
 pub(crate) fn take_steer() -> Option<String> {
     let item = {
         let mut q = lock(&STEER_QUEUE);
@@ -111,8 +91,6 @@ pub(crate) fn take_steer() -> Option<String> {
     if text.is_empty() {
         return None;
     }
-    // The queued request's terminal result: it resolved by being injected
-    // into the running turn as a steer (the `steered` event names the turn).
     emit_result(&req, true, json!({"steered": true}));
     Some(text)
 }
@@ -121,8 +99,6 @@ fn push_queued(text: String, images: Vec<PathBuf>, req: Value) {
     lock(&STEER_QUEUE).push_back((text, images, req));
 }
 
-/// Mutable session state shared by the request handlers — the same set the
-/// REPL main loop threads through `run_prompt_turn`/`dispatch_command`.
 pub(crate) struct Session {
     pub agent: Option<Agent>,
     pub state: Option<SessionState>,
@@ -174,8 +150,6 @@ fn parse_attachments(v: &Value) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-/// Normalize a `command` line: REPL commands start with '/', so a bare
-/// "help" becomes "/help". Anything else passes through verbatim.
 fn command_line(v: &Value) -> String {
     let line = v.get("line").and_then(|l| l.as_str()).unwrap_or("").trim();
     if line.is_empty() {
@@ -197,11 +171,6 @@ fn emit_result(id: &Value, ok: bool, extra: Value) {
     emit(Event::Result, row);
 }
 
-/// Routing on the stdin-reader thread. Turn-control verbs are serviced
-/// inline so they work *while* a turn is running; everything else goes to
-/// the main loop. A prompt/command/steer arriving mid-turn is queued like
-/// typed input in the REPL (the agent may consume it as a steer, else it
-/// runs as the next turn).
 fn route_incoming(tx: &tokio::sync::mpsc::UnboundedSender<Value>, v: Value) {
     let ty = v
         .get("type")
@@ -249,8 +218,6 @@ fn route_incoming(tx: &tokio::sync::mpsc::UnboundedSender<Value>, v: Value) {
     }
 }
 
-/// One turn end-to-end: events stream via the `dispatch_agent_event` stdio
-/// hook inside `run_prompt_turn`, then a `turn_end` + `result` close it out.
 async fn run_turn(
     sess: &mut Session,
     config: &mut Config,
@@ -329,8 +296,6 @@ async fn run_turn(
     Ok(())
 }
 
-/// Leftover queued inputs after a turn (or that arrived between requests)
-/// run as their own turns/commands — the REPL's post-turn queued-input pop.
 async fn drain_queued(
     sess: &mut Session,
     config: &mut Config,
@@ -375,9 +340,6 @@ async fn drain_queued(
     Ok(())
 }
 
-/// `pending_command` chains (e.g. `/new hi` queues a prompt, plugin commands
-/// queue follow-ups). Runs until empty; each item inherits the current
-/// request id for `req` correlation.
 async fn drain_pending(
     sess: &mut Session,
     config: &mut Config,
@@ -418,9 +380,6 @@ async fn drain_pending(
     Ok(())
 }
 
-/// The REPL's between-turn maintenance, without the TUI: drain host `say`
-/// output, surface background/cron/send wake cards, and run an injected
-/// follow-up turn when one is waiting.
 async fn idle_tick(
     sess: &mut Session,
     config: &mut Config,
@@ -535,8 +494,6 @@ async fn run_command(
     Ok(())
 }
 
-/// Entry point for `gray --stdio` — see main.rs. Mirrors `run_repl_mode`'s
-/// non-interactive setup, then serves requests until stdin closes.
 pub async fn run_stdio_mode(
     config: &mut Config,
     resume_last: bool,
@@ -551,7 +508,6 @@ pub async fn run_stdio_mode(
     crate::setup::set_user_keep_recent_tokens(config.context_keep);
     crate::setup::set_active_model_provider(&config.base_url);
 
-    // Same background warm-up the REPL kicks off (minus TUI-only pieces).
     let offline = crate::config::offline();
     if !offline && !config.bare {
         tokio::spawn(crate::setup::fetch_models_dev_context());
@@ -574,8 +530,6 @@ pub async fn run_stdio_mode(
     }
     std::thread::spawn(crate::shell_drain::sweep_old_shell_logs);
 
-    // Ask/approval plumbing: demuxed JSON mode; answers arrive via the
-    // `approve` request instead of a blocking stdin read.
     crate::ask::install_json(String::new());
     crate::ask::set_demux();
 
@@ -587,7 +541,6 @@ pub async fn run_stdio_mode(
     let mut sess = Session::new(config.model.is_none(), config.reasoning_hidden());
     let tui: repl::TuiOpt = None;
 
-    // Session bootstrap: same load path as `run_repl_mode`.
     type Resumed = (
         SessionId,
         SessionMeta,
@@ -667,7 +620,6 @@ pub async fn run_stdio_mode(
         );
     }
 
-    // Default thinking effort, same heuristic the REPL applies.
     if config.thinking_effort.is_none()
         && crate::setup::model_supports_reasoning(&config.model.clone().unwrap_or_default())
             != Some(false)
@@ -846,7 +798,6 @@ pub async fn run_stdio_mode(
         }
     }
 
-    // Shutdown path mirrors the REPL's: hooks (bounded), then shell tasks.
     crate::ask::shutdown();
     repl::shutdown_hooks(sess.agent.as_ref()).await;
     repl::shutdown_shell_tasks(sess.agent.as_ref(), &sess.state, &cwd).await;

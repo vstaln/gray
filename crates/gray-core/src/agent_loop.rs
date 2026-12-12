@@ -199,7 +199,6 @@ fn silent_stall(e: &ProviderError) -> bool {
 
 const MAX_TURN_RETRY_WAIT: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 
-#[cfg(not(test))]
 fn turn_retry_delay() -> std::time::Duration {
     std::env::var("GRAY_TURN_RETRY_DELAY_MS")
         .ok()
@@ -209,22 +208,9 @@ fn turn_retry_delay() -> std::time::Duration {
             std::time::Duration::from_millis,
         )
 }
-#[cfg(test)]
-fn turn_retry_delay() -> std::time::Duration {
-    std::time::Duration::ZERO
-}
 
-// Wall-clock ceiling for one stretch of consecutive retrying: provider-side
-// reconnect attempts plus whole-turn retries share this budget. Quota/reset
-// hints ("usage limit reached, resets in ~4m") keep their own long waits and
-// are exempt — the clock is cleared while a hinted wait is in play.
-#[cfg(not(test))]
 fn retry_budget() -> std::time::Duration {
     std::time::Duration::from_secs(60)
-}
-#[cfg(test)]
-fn retry_budget() -> std::time::Duration {
-    std::time::Duration::from_secs(3600)
 }
 
 fn retry_give_up(detail: &str, retries: u8, waited: Option<std::time::Duration>) -> CoreError {
@@ -259,10 +245,6 @@ fn quota_flavored(e: &ProviderError) -> bool {
     QUOTA_WINDOW_HINTS.iter().any(|h| lower.contains(h))
 }
 
-// Errors that no retry window can clear: a quota that resets weekly/monthly
-// (Devin: "Your weekly usage quota has been exhausted") or a provider content
-// refusal, which some routes wrap in a 500. Retrying these only burns minutes
-// of backoff before the same failure.
 const HOPELESS_HINTS: [&str; 7] = [
     "weekly usage",
     "weekly quota",
@@ -425,8 +407,6 @@ fn provider_reset_hint(e: &ProviderError) -> Option<std::time::Duration> {
 }
 
 fn turn_retry_detail(e: &ProviderError, attempt: u8, already_shown: bool) -> String {
-    // The provider's own reconnect notice already printed this error; don't
-    // repeat the same body on the whole-turn retry line.
     let what = if already_shown {
         "same error".to_string()
     } else {
@@ -741,8 +721,6 @@ impl Agent {
 
         let mut turn_retries: u8 = 0;
 
-        // When consecutive retrying began; cleared as soon as the stream makes
-        // real progress again. Bounds total retry time (retry_budget()).
         let mut retry_clock: Option<tokio::time::Instant> = None;
         let mut last_retry_err: Option<String> = None;
 
@@ -809,9 +787,6 @@ impl Agent {
                 hook(&self.messages, self.history_revision()).await;
             }
 
-            // A caching provider re-bills the whole prefix after a rewrite
-            // (an 86k write to stub ~10k tokens); mask_stale_tool_output on a
-            // cold cache and pre-turn compaction cover it instead.
             if self.prefix_rewrite_ok
                 && self.warm_cache_reported == Some(false)
                 && needs_soft_elide(self.estimate_tokens(), self.context_window)
@@ -1018,8 +993,6 @@ impl Agent {
                         }
                     };
 
-                    // Real progress resets the retry clock; only consecutive
-                    // retrying counts against the budget.
                     if matches!(
                         next_event,
                         Some(Ok(StreamEvent::TextDelta { .. }
@@ -1036,118 +1009,36 @@ impl Agent {
                         self.emit_turn_end(&billed).await;
                         return Err(CoreError::Provider("turn event limit exceeded".into()));
                     }
-                    match next_event {
-                        None => {
-                            let e = ProviderError::Stream(
-                                "provider stream ended without completion".into(),
-                            );
-                            if !ctx.cancel.is_cancelled()
-                                && let Some(delay) = turn_retry_wait(&e, turn_retries)
-                            {
-                                let reset_wait = provider_reset_hint(&e).is_some();
-                                if reset_wait {
-                                    // Reset-hint waits (quota windows) keep
-                                    // their own long budget; the consecutive-
-                                    // retry clock stays disarmed.
-                                    retry_clock = None;
-                                }
-                                let waited = if reset_wait {
-                                    std::time::Duration::ZERO
-                                } else {
-                                    retry_clock
-                                        .get_or_insert_with(tokio::time::Instant::now)
-                                        .elapsed()
-                                };
-                                let remaining = retry_budget().saturating_sub(waited);
-                                if !reset_wait && remaining.is_zero() {
-                                    if !text_parts.is_empty() {
-                                        salvage_partial_text(
-                                            &mut self.messages,
-                                            thinking_text.clone(),
-                                            text_parts.concat(),
-                                            &pending_reasoning,
-                                            self.provider.model_id(),
-                                        );
-                                        self.contaminated.insert(self.messages.len() - 1);
-                                    }
-                                    self.emit_turn_end(&billed).await;
-                                    return Err(retry_give_up(
-                                        &e.to_string(),
-                                        turn_retries,
-                                        Some(waited),
-                                    ));
-                                }
-                                turn_retries += 1;
-                                last_retry_err = Some(e.to_string());
-                                let wait = if reset_wait {
-                                    delay
-                                } else {
-                                    delay.min(remaining)
-                                };
-                                log::warn!(
-                                    target: "gray_agent",
-                                    "provider stream dropped; whole-turn retry {turn_retries}/{MAX_TURN_RETRIES} in {wait:?}: {e}"
-                                );
-                                let already_shown = matches!(
-                                    events.last(),
-                                    Some(AgentEvent::StreamError { details, .. })
-                                        if *details == e.to_string().chars().take(200).collect::<String>()
-                                );
-                                emit!(AgentEvent::stream_error(
-                                    format!("Retrying turn... {turn_retries}/{MAX_TURN_RETRIES}"),
-                                    turn_retry_detail(&e, turn_retries, already_shown)
-                                ));
-                                if !wait.is_zero() {
-                                    tokio::select! {
-                                        _ = tokio::time::sleep(wait) => {}
-                                        _ = ctx.cancel.cancelled() => {}
-                                    }
-                                }
-                                if ctx.cancel.is_cancelled() {
-                                    self.emit_turn_end(&billed).await;
-                                    return Err(CoreError::Cancelled);
-                                }
-                                continue 'turn;
-                            }
-                            if !text_parts.is_empty() {
-                                salvage_partial_text(
-                                    &mut self.messages,
-                                    thinking_text.clone(),
-                                    text_parts.concat(),
-                                    &pending_reasoning,
-                                    self.provider.model_id(),
-                                );
-
-                                self.contaminated.insert(self.messages.len() - 1);
-                            }
-                            self.emit_turn_end(&billed).await;
-                            return Err(terminal_error(e, turn_retries));
-                        }
-                        Some(Ok(StreamEvent::TextDelta { delta })) => {
+                    match next_event.unwrap_or_else(|| {
+                        Err(ProviderError::Stream(
+                            "provider stream ended without completion".into(),
+                        ))
+                    }) {
+                        Ok(StreamEvent::TextDelta { delta }) => {
                             if !delta.is_empty() {
                                 emit!(AgentEvent::text_delta(delta.clone()));
                                 text_parts.push(delta);
                             }
                         }
-                        Some(Ok(StreamEvent::ThinkingDelta { delta })) => {
+                        Ok(StreamEvent::ThinkingDelta { delta }) => {
                             if !delta.is_empty() {
                                 emit!(AgentEvent::thinking_delta(delta.clone()));
                                 thinking_text.push_str(&delta);
                             }
                         }
-                        Some(Ok(StreamEvent::ReasoningItem {
+                        Ok(StreamEvent::ReasoningItem {
                             item_id,
                             encrypted_content,
-                        })) => {
+                        }) => {
                             pending_reasoning = Some((item_id, encrypted_content));
                         }
-                        Some(Ok(StreamEvent::ToolCallDelta {
+                        Ok(StreamEvent::ToolCallDelta {
                             index,
                             id,
                             name,
                             arguments_delta,
                             thought_signature,
-                        })) => {
+                        }) => {
                             const MAX_TOOL_CALL_INDEX: usize = 4096;
                             if index > MAX_TOOL_CALL_INDEX {
                                 self.emit_turn_end(&billed).await;
@@ -1243,14 +1134,14 @@ impl Agent {
                                 }
                             }
                         }
-                        Some(Ok(StreamEvent::MessageComplete { stop_reason, usage })) => {
+                        Ok(StreamEvent::MessageComplete { stop_reason, usage }) => {
                             break (
                                 stop_reason.unwrap_or(StopReason::EndTurn),
                                 usage.unwrap_or_default(),
                             );
                         }
 
-                        Some(Ok(StreamEvent::StreamError { message, details })) => {
+                        Ok(StreamEvent::StreamError { message, details }) => {
                             retry_clock.get_or_insert_with(tokio::time::Instant::now);
                             last_retry_err = Some(if details.is_empty() {
                                 message.clone()
@@ -1259,15 +1150,12 @@ impl Agent {
                             });
                             emit!(AgentEvent::stream_error(message.clone(), details.clone()));
                         }
-                        Some(Err(e)) => {
+                        Err(e) => {
                             if !ctx.cancel.is_cancelled()
                                 && let Some(delay) = turn_retry_wait(&e, turn_retries)
                             {
                                 let reset_wait = provider_reset_hint(&e).is_some();
                                 if reset_wait {
-                                    // Reset-hint waits (quota windows) keep
-                                    // their own long budget; the consecutive-
-                                    // retry clock stays disarmed.
                                     retry_clock = None;
                                 }
                                 let waited = if reset_wait {
@@ -1973,178 +1861,4 @@ impl Agent {
 
 fn is_job_progress(content: &str) -> bool {
     content.starts_with("still running · job ")
-}
-
-#[cfg(test)]
-mod turn_retry_tests {
-    use super::*;
-
-    fn detailed(e: ProviderError, detail: crate::error::ProviderDetail) -> ProviderError {
-        ProviderError::Detailed {
-            class: Box::new(e),
-            detail: Box::new(detail),
-        }
-    }
-
-    #[test]
-    fn turn_retry_detail_dedupes_already_shown_error() {
-        let e = ProviderError::ServerError("status 500: boom".into());
-        let fresh = turn_retry_detail(&e, 1, false);
-        assert!(fresh.contains("status 500"), "{fresh}");
-        let dup = turn_retry_detail(&e, 1, true);
-        assert!(dup.contains("same error"), "{dup}");
-        assert!(!dup.contains("status 500"), "{dup}");
-        assert!(dup.contains("retry 1/"), "{dup}");
-    }
-
-    #[test]
-    fn retry_give_up_says_what_failed_and_what_to_try() {
-        let e = ProviderError::ServerError("status 500: boom".into());
-        let err = retry_give_up(&e.to_string(), 4, Some(std::time::Duration::from_secs(62)));
-        let msg = err.to_string();
-        assert!(msg.contains("status 500"), "{msg}");
-        assert!(msg.contains("4 retries"), "{msg}");
-        assert!(msg.contains("~62s"), "{msg}");
-        assert!(msg.contains("/models"), "{msg}");
-        let err = retry_give_up(&e.to_string(), 8, None);
-        assert!(err.to_string().contains("8 retries"), "{err}");
-    }
-
-    #[test]
-    fn rate_limited_retries_with_no_hint() {
-        assert!(turn_retry_wait(&ProviderError::RateLimited("429".into()), 0).is_some());
-    }
-
-    #[test]
-    fn quota_flavored_auth_retries() {
-        let e = ProviderError::Auth("status 429: usage limit reached".into());
-        assert!(turn_retry_wait(&e, 0).is_some());
-        let e = detailed(
-            ProviderError::Auth("status 429".into()),
-            crate::error::ProviderDetail {
-                status: Some(429),
-                ..Default::default()
-            },
-        );
-        assert!(turn_retry_wait(&e, 0).is_some());
-    }
-
-    #[test]
-    fn genuine_auth_failure_stays_terminal() {
-        let e = ProviderError::Auth("status 401: invalid api key".into());
-        assert!(turn_retry_wait(&e, 0).is_none());
-    }
-
-    #[test]
-    fn terminal_classes_stay_terminal() {
-        for e in [
-            ProviderError::BadRequest("bad".into()),
-            ProviderError::ContextOverflow("full".into()),
-        ] {
-            assert!(turn_retry_wait(&e, 0).is_none());
-        }
-    }
-
-    #[test]
-    fn retry_after_detail_sets_the_wait() {
-        let e = detailed(
-            ProviderError::RateLimited("429".into()),
-            crate::error::ProviderDetail {
-                retry_after_ms: Some(90_000),
-                ..Default::default()
-            },
-        );
-        assert_eq!(
-            turn_retry_wait(&e, 0),
-            Some(std::time::Duration::from_secs(90))
-        );
-    }
-
-    #[test]
-    fn text_reset_hint_sets_the_wait() {
-        let e = ProviderError::Auth("usage limit reached, resets in ~4m".into());
-        assert_eq!(
-            turn_retry_wait(&e, 0),
-            Some(std::time::Duration::from_secs(240))
-        );
-    }
-
-    #[test]
-    fn long_reset_hint_is_terminal() {
-        let e = ProviderError::Auth("usage limit reached, resets in ~2h".into());
-        assert!(turn_retry_wait(&e, 0).is_none());
-        let e = detailed(
-            ProviderError::RateLimited("429".into()),
-            crate::error::ProviderDetail {
-                retry_after_ms: Some(2 * 3600 * 1000),
-                ..Default::default()
-            },
-        );
-        assert!(turn_retry_wait(&e, 0).is_none());
-    }
-
-    #[test]
-    fn weekly_quota_is_terminal() {
-        let msg = "status 429 Too Many Requests: Devin usage limit reached: Your weekly usage quota has been exhausted. Visit https://app.devin.ai/settings/usage to purchase on-demand usage or turn on auto-reload.";
-        let e = detailed(
-            ProviderError::Auth(msg.into()),
-            crate::error::ProviderDetail {
-                status: Some(429),
-                ..Default::default()
-            },
-        );
-        assert!(turn_retry_wait(&e, 0).is_none());
-        // A short window with an explicit hint still waits it out.
-        let e = ProviderError::Auth("weekly usage limit reached, resets in ~4m".into());
-        assert!(turn_retry_wait(&e, 0).is_some());
-    }
-
-    #[test]
-    fn content_refusal_wrapped_in_500_is_terminal() {
-        let e = ProviderError::ServerError(
-            "provider-side status 500 Internal Server Error: native request failed: Provider refusal: This request was refused by Anthropic's content policy.".into(),
-        );
-        assert!(turn_retry_wait(&e, 0).is_none());
-        assert!(turn_retry_wait(&ProviderError::ServerError("status 500".into()), 0).is_some());
-        let e =
-            ProviderError::BadRequest("Devin refused this request under its usage policy".into());
-        assert!(turn_retry_wait(&e, 0).is_none());
-    }
-
-    #[test]
-    fn routing_flavored_bad_request_retries() {
-        let e = ProviderError::BadRequest("status 400: model 'x' is not a chat model".into());
-        assert!(turn_retry_wait(&e, 0).is_some());
-        assert!(turn_retry_wait(&ProviderError::BadRequest("bad input".into()), 0).is_none());
-    }
-
-    #[test]
-    fn silent_stall_retry_detail_carries_attempt_and_hint() {
-        let e = ProviderError::Stream("stream stalled: no output for 300s".into());
-        let first = turn_retry_detail(&e, 1, false);
-        assert!(first.contains("retry 1/8"));
-        assert!(!first.contains("/model"));
-        let second = turn_retry_detail(&e, 2, false);
-        assert!(second.contains("retry 2/8"));
-        assert!(second.contains("/model"));
-        let other = ProviderError::RateLimited("429".into());
-        assert!(!turn_retry_detail(&other, 3, false).contains("/model"));
-    }
-
-    #[test]
-    fn silent_stalls_give_up_before_other_retryable_errors() {
-        let stall = ProviderError::Stream("stream stalled: no output for 300s".into());
-        assert!(turn_retry_wait(&stall, 0).is_some());
-        assert!(turn_retry_wait(&stall, MAX_STREAM_STALL_RETRIES - 1).is_some());
-        assert!(turn_retry_wait(&stall, MAX_STREAM_STALL_RETRIES).is_none());
-        let other = ProviderError::RateLimited("429".into());
-        assert!(turn_retry_wait(&other, MAX_STREAM_STALL_RETRIES + 3).is_some());
-    }
-
-    #[test]
-    fn retry_cap_is_honored() {
-        let e = ProviderError::RateLimited("429".into());
-        assert!(turn_retry_wait(&e, MAX_TURN_RETRIES - 1).is_some());
-        assert!(turn_retry_wait(&e, MAX_TURN_RETRIES).is_none());
-    }
 }

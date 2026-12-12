@@ -91,9 +91,6 @@ pub struct IndexPart {
     pub aliases: Vec<String>,
 }
 
-/// A provider declaration copied from a plugin's manifest into the index —
-/// `{ "id": "claude", "name": "Claude" }`. Only the label rides the index;
-/// the transport/auth declaration stays in the plugin's own manifest.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IndexProviderDecl {
     pub id: String,
@@ -141,9 +138,6 @@ pub fn lookup<'a>(index: &'a Index, name: &str) -> anyhow::Result<&'a Entry> {
     })
 }
 
-/// Index keys a user plausibly meant: the repo is `gray-<typed>` (e.g.
-/// `devin-sub` → key `devin`, repo gray-devin-sub), or the typed name is the
-/// key plus a suffix / the key's prefix.
 pub(crate) fn near_names(index: &Index, name: &str) -> Vec<String> {
     let typed = name.trim().to_lowercase();
     if typed.len() < 3 {
@@ -237,7 +231,6 @@ async fn fetch_index_url(
     }
     match revalidate(client, url, cache_file, cached.clone()).await {
         Ok(index) => Ok(index),
-        // Offline or a registry hiccup: a stale catalog beats none.
         Err(e) => match cached {
             Some(c) => {
                 log::warn!("plugin index refresh failed ({e}); using the cached copy");

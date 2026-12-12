@@ -375,10 +375,6 @@ async fn finish_model_pick(
     switch_agent_model(agent, config, cwd, session_id, tui).await;
 }
 
-/// `/models` installable-login path: install the provider plugin exactly the
-/// way `/plugin install` does, grant `provider.credentials` (the capability
-/// the row exists for), then hand the new provider id to the sign-in flow.
-/// Returns the provider id to preselect, or None when the flow should stop.
 async fn install_login_plugin(
     name: &str,
     tui: Option<&crate::composer::SharedTui>,

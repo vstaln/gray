@@ -71,7 +71,6 @@ impl Tui {
         }
     }
 
-    /// The resend a cold cache would bill, when it is worth a confirm.
     pub(crate) fn cold_resend_to_confirm(&mut self) -> Option<crate::cache::ColdResend> {
         let threshold = crate::cache::cold_confirm_usd();
         if threshold <= 0.0 {

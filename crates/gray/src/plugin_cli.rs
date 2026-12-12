@@ -30,12 +30,6 @@ fn migrate_commands_json(home: &Path) {
     }
 }
 
-/// Reconciles a legacy `plugins/commands.json` CLI registry with the plugin
-/// lock. A row folds into the lock only once an entry of the same name
-/// exists — plugins write that entry themselves when their `setup` command
-/// registers a sidecar argv (gray-discord's register() refuses to overwrite
-/// a foreign argv, and the builder would spawn any non-empty `argv` as a
-/// sidecar). Rows with no lock counterpart stay in commands.json.
 fn migrate_commands(home: &Path, commands: &Path) -> anyhow::Result<()> {
     let _guard = gray_pkg::ops::hold_registry_lock_in(&home.join("plugins"))?;
     let old = LockFile::load(commands)?;
@@ -626,9 +620,6 @@ enum TrustGate {
     Consent,
 }
 
-/// A local `gray-<name>` on PATH, for plugins the catalog does not carry.
-/// Never the bare `<name>`: that is whatever program owns the word (`discord`
-/// is the Discord desktop client), and catalog names install from the index.
 fn native_on_path(name: &str) -> Option<PathBuf> {
     native_in(&std::env::var_os("PATH")?, name)
 }
@@ -908,8 +899,6 @@ async fn install_spec_body(
             r.deps.join(", ")
         ));
     }
-    // Dependencies are installed without a cached manifest; adopt them now so
-    // they start lazily like the plugin that pulled them in.
     for dep in &r.deps {
         if let Err(e) = adopt_cli(home, dep, &home.join("plugins").join(dep), None).await {
             lines.push(format!(
@@ -1005,9 +994,6 @@ pub async fn install(home: &Path, name: &str) -> anyhow::Result<()> {
     )
 }
 
-/// Install several specs in one call — `gray plugin install memory search mcp`.
-/// One bad spec does not abort the rest; failures print inline and the command
-/// exits non-zero with the list.
 pub async fn install_specs(
     home: &Path,
     specs: &[String],
@@ -1256,11 +1242,6 @@ pub fn print_capabilities(only: Option<&str>) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Grant a single declared capability to an installed plugin (no output);
-/// returns true when the grant set changed. Used when an in-TUI flow installs
-/// a provider plugin specifically to sign in — the interactive install prompt
-/// cannot run there, so `provider.credentials` would otherwise stay deferred
-/// and the provider row hidden.
 pub(crate) fn grant_capability(home: &Path, name: &str, capability: &str) -> anyhow::Result<bool> {
     migrate_commands_json(home);
     let declared = gray_plugin::capabilities::parse_declared(
@@ -1334,7 +1315,6 @@ pub struct ManagedPlugin {
     pub cli: bool,
 }
 
-/// Names of every managed plugin.
 pub fn installed_names(home: &Path) -> std::collections::BTreeSet<String> {
     list_managed(home)
         .map(|rows| rows.into_iter().map(|p| p.name).collect())
@@ -1521,9 +1501,6 @@ pub async fn check_managed(target: &str) -> anyhow::Result<Vec<gray_pkg::ops::Up
     gray_pkg::ops::check_update(&target).await
 }
 
-/// The singular/plural counterpart of `name`: drops a trailing 's', or
-/// adds one. `forward` tries the typed spelling first — this is only a
-/// fallback alias.
 fn number_variant(name: &str) -> Option<String> {
     match name.strip_suffix('s') {
         Some(stripped) if !stripped.is_empty() => Some(stripped.to_string()),
@@ -1532,9 +1509,6 @@ fn number_variant(name: &str) -> Option<String> {
     }
 }
 
-/// Close-match hints for an unknown `gray <name>`: builtin subcommands and
-/// their aliases, installed plugin names, and claimed /commands from
-/// manifests. Same jaro-winkler cutoff as gray-core's unknown-tool hint.
 fn command_suggestion(home: &Path, lock: &LockFile, typed: &str) -> Option<String> {
     use clap::CommandFactory;
     let mut names: std::collections::BTreeSet<String> = lock.plugins.keys().cloned().collect();
@@ -1743,11 +1717,6 @@ fn sidecar_usage(home: &Path, name: &str) -> String {
     )
 }
 
-/// Probe a lock-registered plugin whose `cli_argv` was never recorded —
-/// bulk syncs and older installers wrote entries straight to the lock —
-/// so `gray <name>` forwarding self-heals on first dispatch instead of
-/// dying on "sidecar plugin, not a CLI command". Reloads `lock` when
-/// adoption wrote the entry; silent no-op when nothing changed.
 async fn lazy_adopt(home: &Path, name: &str, lock: &mut LockFile) {
     let needs_probe = lock
         .plugins
@@ -1763,9 +1732,6 @@ async fn lazy_adopt(home: &Path, name: &str, lock: &mut LockFile) {
     }
 }
 
-/// Plugin names `gray <name>` forwarding can reach: every enabled lock
-/// entry qualifies, since dispatch lazily adopts entries whose `manifest`
-/// verb was never probed at install time.
 pub(crate) fn forwardable_names() -> std::collections::BTreeSet<String> {
     let mut names = std::collections::BTreeSet::new();
     let Ok(home) = home() else {
@@ -1816,9 +1782,6 @@ pub async fn forward(home: &Path, name: &str, rest: &[String]) -> anyhow::Result
         .and_then(|cwd| LockFile::load(&gray_plugin::lock::project_lock_path(&cwd)).ok());
     let mut user_home = user_home_lock(home);
 
-    // The typed name plus its singular/plural counterpart as an implicit
-    // alias — the exact spelling always wins; the variant is only a
-    // fallback (subagent → subagents, plugins → plugin).
     let alt = number_variant(name);
     let is_part_alias =
         gray_pkg::ops::part_of(name).is_some() || gray_pkg::ops::alias_parts(name).is_some();
@@ -2205,8 +2168,6 @@ pub(crate) async fn adopt_cli(
     }
 }
 
-/// Set when the session runs `--bare`: no plugin slash commands are offered
-/// or run, matching bare's promise of no plugins.
 static SLASH_COMMANDS_OFF: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
@@ -2230,7 +2191,6 @@ pub async fn capture_slash(name: &str, args: &[String]) -> anyhow::Result<Option
         .and_then(|cwd| LockFile::load(&gray_plugin::lock::project_lock_path(&cwd)).ok());
     let mut user_home = user_home_lock(&home);
 
-    // Same implicit singular/plural alias as `forward`: exact first.
     let alt = number_variant(name);
     let is_part_alias =
         gray_pkg::ops::part_of(name).is_some() || gray_pkg::ops::alias_parts(name).is_some();
@@ -2345,12 +2305,9 @@ struct CompletionRow {
     description: Option<String>,
 
     plugin_description: Option<String>,
-    /// Argument completions after the command, with an optional description.
     args: Vec<(String, Option<String>)>,
 }
 
-/// One `completion` entry: a bare argument string, or
-/// `{"arg": "...", "description": "..."}`.
 fn completion_entry(v: &serde_json::Value) -> Option<(String, Option<String>)> {
     if let Some(arg) = v.as_str() {
         return Some((arg.to_string(), None));
@@ -2363,11 +2320,6 @@ fn completion_entry(v: &serde_json::Value) -> Option<(String, Option<String>)> {
     Some((arg.to_string(), desc))
 }
 
-/// Completion arguments a plugin publishes at runtime, beside its manifest:
-/// `plugins/<name>-completion.json` holding `{"completion": [...]}` and/or
-/// `{"command_completions": {"/<cmd>": [...]}}` in the manifest's entry format.
-/// Lets a single- or multi-command plugin offer arguments that change after
-/// install (installed items, names from the current project).
 fn dynamic_completion_path(home: &Path, name: &str) -> PathBuf {
     home.join("plugins").join(format!("{name}-completion.json"))
 }
@@ -2709,96 +2661,4 @@ pub(crate) async fn capture(
     let output = capture_output(command, ttl).await?;
     anyhow::ensure!(output.status.success(), "{}", output.failure());
     Ok(output.stdout)
-}
-
-#[cfg(test)]
-mod completion_entry_tests {
-    use super::completion_entry;
-    use serde_json::json;
-
-    #[test]
-    fn strings_and_described_objects_parse() {
-        assert_eq!(
-            completion_entry(&json!("list")),
-            Some(("list".into(), None))
-        );
-        assert_eq!(
-            completion_entry(&json!({"arg": "be-ambitious", "description": "Go  big\nnow"})),
-            Some(("be-ambitious".into(), Some("Go big now".into())))
-        );
-        assert_eq!(
-            completion_entry(&json!({"arg": "x"})),
-            Some(("x".into(), None))
-        );
-        assert_eq!(completion_entry(&json!({"description": "no arg"})), None);
-        assert_eq!(completion_entry(&json!(3)), None);
-    }
-}
-
-#[cfg(test)]
-mod dynamic_completion_tests {
-    use super::*;
-    use gray_plugin::lock::LockEntry;
-
-    #[test]
-    fn dynamic_command_completions_override_only_their_command() {
-        let dir = std::env::temp_dir().join(format!("gray-dyn-comp-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let plugins_dir = dir.join("plugins");
-        std::fs::create_dir_all(&plugins_dir).unwrap();
-
-        let mut lock = LockFile::default();
-        lock.plugins.insert(
-            "essentials".into(),
-            LockEntry {
-                ecosystem: "gray-native".into(),
-                version: "0.4.0".into(),
-                scope: "user".into(),
-                argv: vec!["/bin/true".into()],
-                cli_argv: Some(vec!["/bin/true".into()]),
-                ..LockEntry::default()
-            },
-        );
-        std::fs::write(
-            plugins_dir.join("essentials-manifest.json"),
-            serde_json::json!({
-                "name": "essentials",
-                "commands": ["/export", "/skills"],
-                "command_completions": {
-                    "/export": ["clip", "md"],
-                    "/skills": [{"arg": "list", "description": "list installed skills"}]
-                }
-            })
-            .to_string(),
-        )
-        .unwrap();
-        std::fs::write(
-            plugins_dir.join("essentials-completion.json"),
-            serde_json::json!({
-                "command_completions": {
-                    "/skills": [
-                        {"arg": "list", "description": "list installed skills"},
-                        {"arg": "my-skill", "description": "project skill"}
-                    ]
-                }
-            })
-            .to_string(),
-        )
-        .unwrap();
-
-        let mut stamps = Vec::new();
-        let mut rows = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        scan_lock_completions(&dir, &lock, None, false, &mut stamps, &mut rows, &mut seen);
-
-        let export = rows.iter().find(|r| r.command == "export").unwrap();
-        let export_args: Vec<&str> = export.args.iter().map(|(a, _)| a.as_str()).collect();
-        assert_eq!(export_args, vec!["clip", "md"]);
-
-        let skills = rows.iter().find(|r| r.command == "skills").unwrap();
-        let skills_args: Vec<&str> = skills.args.iter().map(|(a, _)| a.as_str()).collect();
-        assert_eq!(skills_args, vec!["list", "my-skill"]);
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }

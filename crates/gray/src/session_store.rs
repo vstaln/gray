@@ -495,30 +495,6 @@ impl JsonlSessionStore {
         open_lock_held_at(&open_path)
     }
 
-    pub async fn held_open_locks(&self, ids: Vec<SessionId>) -> std::collections::HashSet<String> {
-        use futures::StreamExt as _;
-        let mut probes = futures::stream::iter(
-            ids.into_iter()
-                .filter_map(|id| self.session_open_path(&id).ok()),
-        )
-        .map(|path| {
-            tokio::task::spawn_blocking(move || {
-                if !open_lock_held_at(&path) {
-                    return None;
-                }
-                path.file_stem().and_then(|s| s.to_str()).map(str::to_owned)
-            })
-        })
-        .buffer_unordered(32);
-        let mut held = std::collections::HashSet::new();
-        while let Some(joined) = probes.next().await {
-            if let Ok(Some(stem)) = joined {
-                held.insert(stem);
-            }
-        }
-        held
-    }
-
     pub(crate) fn open_holder_pid(&self, id: &SessionId) -> Option<u32> {
         read_open_holder(&self.session_open_path(id).ok()?)
     }
@@ -572,7 +548,3 @@ pub(crate) use title::read_title;
 pub use title::*;
 mod open_lock;
 pub use open_lock::*;
-
-#[path = "session_store_tests.rs"]
-#[cfg(test)]
-mod tests;

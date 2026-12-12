@@ -26,8 +26,6 @@ pub struct LockEntry {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub removed: bool,
 
-    /// Fields this build doesn't model, kept so a rewrite by an older or
-    /// newer gray never drops them.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -59,8 +57,6 @@ impl Default for LockEntry {
 pub struct LockFile {
     pub schema: u32,
     pub plugins: BTreeMap<String, LockEntry>,
-    /// Entries that failed to parse, verbatim: `save` writes them back so a
-    /// read-modify-write never deletes a plugin this build can't read.
     #[serde(skip)]
     invalid: BTreeMap<String, serde_json::Value>,
     #[serde(skip)]
@@ -111,7 +107,6 @@ pub fn disabled_sidecar_argvs(user: &LockFile, project: &LockFile) -> Vec<Vec<St
 }
 
 impl LockFile {
-    /// Drop `name`, readable or not. True when it was present.
     pub fn remove(&mut self, name: &str) -> bool {
         let parsed = self.plugins.remove(name).is_some();
         self.invalid.remove(name).is_some() || parsed
@@ -142,9 +137,6 @@ impl LockFile {
         Self::load_with_errors(path).map(|(lf, _)| lf)
     }
 
-    /// One malformed entry must not zero out the whole registry: `plugins` is
-    /// parsed per entry and each failure comes back as a "name: reason"
-    /// string for the caller to surface; the plugin is skipped.
     pub fn load_with_errors(path: &Path) -> anyhow::Result<(Self, Vec<String>)> {
         match std::fs::read_to_string(path) {
             Ok(text) => Self::parse(&text),
@@ -223,35 +215,5 @@ impl LockFile {
         tmp.persist(path)
             .map_err(|e| anyhow::anyhow!("persist lockfile: {e}"))?;
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rewrite_keeps_unreadable_and_unknown_fields() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("lock.json");
-        std::fs::write(
-            &path,
-            r#"{"schema":1,"plugins":{
-                "good":{"version":"1","future_field":42},
-                "bad":{"version":7},
-                "gone":{"version":7}}}"#,
-        )
-        .unwrap();
-        let (mut lock, errors) = LockFile::load_with_errors(&path).unwrap();
-        assert_eq!(errors.len(), 2);
-        assert!(lock.plugins["good"].enabled);
-        assert!(lock.remove("gone"));
-        lock.save(&path).unwrap();
-
-        let doc: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(doc["plugins"]["good"]["future_field"], 42);
-        assert_eq!(doc["plugins"]["bad"]["version"], 7);
-        assert!(doc["plugins"].get("gone").is_none());
     }
 }

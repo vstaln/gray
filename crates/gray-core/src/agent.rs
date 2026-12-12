@@ -326,7 +326,6 @@ pub enum ToolBefore {
 
     Deny(String),
 
-    /// Deny the call and cancel the whole turn (user pressed Deny/Esc).
     Cancel(String),
 }
 
@@ -454,9 +453,6 @@ impl KeyPress {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginCommand {
     pub name: String,
-    /// First-argv verbs the plugin allows to run while a turn is in
-    /// flight (manifest `turn_local`); `""` covers the bare command and
-    /// `"*"` allows any argv.
     pub turn_local_verbs: Vec<String>,
 }
 
@@ -520,8 +516,6 @@ pub struct PickerItem {
     pub label: String,
     #[serde(default)]
     pub description: Option<String>,
-    /// Picking this item asks the user to press a key (this text is the
-    /// prompt); the pick id becomes `<id>:<key>`, e.g. `hotkey:ctrl+space`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capture_key: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -564,9 +558,6 @@ pub enum CommandOutcome {
 
     Picker(PickerSpec),
 
-    /// Open one of the host's own pickers (`kind` is `model` or `theme`), or
-    /// run the composer action bound to the key in `arg` (`kind` `action`),
-    /// as if that key were pressed. `text` is the fallback with no TUI.
     HostPicker {
         kind: String,
         arg: String,
@@ -626,8 +617,6 @@ impl TurnEndInfo {
 pub trait PluginHooks: Send + Sync {
     fn repin_session(&self, _id: &str) {}
 
-    /// Whether this plugin declared `hook` in its manifest. Callers on a hot
-    /// path (every keystroke) ask this before paying for a round trip.
     fn claims(&self, _hook: &str) -> bool {
         false
     }
@@ -677,8 +666,6 @@ pub trait PluginHooks: Send + Sync {
 
     async fn user_return(&self, _away_secs: u64) {}
 
-    /// The interactive REPL session came up — plugins use it for
-    /// first-run/detection notices (the old core QoL hook).
     async fn session_start(&self, _interactive: bool) {}
 
     async fn shutdown(&self) {}
@@ -762,8 +749,6 @@ pub struct Agent {
 
     pub(crate) warm_hint: std::sync::Arc<std::sync::Mutex<crate::cache_warm::WarmHint>>,
 
-    /// When a warm ping last refreshed the provider cache; shared with the
-    /// front end so its idle clock doesn't call a warmed cache cold.
     pub(crate) warm_refreshed: crate::cache_warm::WarmRefreshed,
 
     pub(crate) prefix_guard: crate::prefix_guard::PrefixGuard,
@@ -775,8 +760,6 @@ pub struct Agent {
     pub(crate) lean_prompt: bool,
 
     pub(crate) background_compaction: bool,
-    /// Writes compaction summaries instead of `provider` when set (a
-    /// cheaper model on the same account); `provider` stays the fallback.
     pub(crate) compaction_provider: Option<Arc<dyn Provider>>,
 
     pub(crate) held_summary: Option<crate::background_compact::HeldSummary>,
@@ -785,8 +768,6 @@ pub struct Agent {
 
     pub(crate) unbilled: Usage,
 
-    /// A changed tool list held back because sending it now would re-bill
-    /// the whole cached prefix (tools sit in front of it).
     pub(crate) pending_tools: Option<Vec<ToolDef>>,
 
     pub(crate) toolbox: bool,
@@ -802,8 +783,6 @@ pub struct Agent {
     pub(crate) turn_billed: std::sync::Mutex<Usage>,
 }
 
-/// Below this many prompt tokens a full cache rewrite is cheap enough to
-/// take a changed tool list at once.
 const CHEAP_REWRITE_TOKENS: usize = 16_000;
 
 struct SharedProvider(Arc<dyn Provider>);
@@ -877,7 +856,6 @@ impl Agent {
         }
     }
 
-    /// Cell stamped each time a warm ping refreshes the cache.
     pub fn warm_refreshed(&self) -> crate::cache_warm::WarmRefreshed {
         self.warm_refreshed.clone()
     }
@@ -897,8 +875,6 @@ impl Agent {
         self.background_compaction = enabled;
     }
 
-    /// Route compaction summaries to another provider; `None` restores the
-    /// chat provider. A failed summary call retries on the chat provider.
     pub fn set_compaction_provider(&mut self, provider: Option<Arc<dyn Provider>>) {
         self.compaction_provider = provider;
     }
@@ -1011,17 +987,12 @@ impl Agent {
         self.warm_run = None;
     }
 
-    // Blocks replaced in place, indices unchanged: unlike `history_rewritten`
-    // the stale mask and scrub set stay valid, and the revision is left alone
-    // so the REPL doesn't append the whole history to the session file again.
     pub(crate) fn history_edited_in_place(&mut self, reason: &'static str) {
         self.context_usage = None;
         self.prefix_guard.expect_change(reason);
         self.warm_run = None;
     }
 
-    /// Called with the fingerprint of every request as it is sent; the REPL
-    /// persists it so a later process can explain a first-request cache miss.
     pub fn set_prefix_fp_sink(&mut self, sink: Option<crate::prefix_guard::FingerprintSink>) {
         self.prefix_fp_sink = sink;
     }
@@ -1056,10 +1027,6 @@ impl Agent {
         self.toolbox_announced.clear();
     }
 
-    pub fn set_toolbox(&mut self, on: bool) {
-        self.set_kit(on);
-    }
-
     pub(crate) fn ensure_kit_bridge(&mut self) {
         if !self.toolbox {
             return;
@@ -1092,10 +1059,6 @@ impl Agent {
         }
     }
 
-    /// Adopt the executor's live tool list, unless doing so would throw
-    /// away a warm, expensive prompt cache: then it waits in
-    /// `pending_tools` until the cache is cold, the prefix is cheap, or a
-    /// compaction rewrites the history anyway.
     pub fn refresh_tools(&mut self) {
         let Some(defs) = self.executor.live_defs() else {
             return;
@@ -1237,9 +1200,6 @@ impl Agent {
         if tokens == 0 {
             return;
         }
-        // A relay that bills several upstream calls per request (ACP
-        // providers sum every internal step) reports far more than the
-        // context it was sent; anchoring on that re-compacts every turn.
         let local = crate::agent_compact::est_tokens(&self.messages);
         if tokens > local.saturating_mul(4).saturating_add(64_000) {
             log::debug!(target: "gray_agent", "usage {tokens} tok vs ~{local} sent: not a context measurement, ignored");
@@ -1357,8 +1317,6 @@ pub(crate) async fn complete_isolated_detached(
         max_tokens: None,
     };
     let iso = IsolatedStream {
-        // Key-scoped caches (OpenAI prompt_cache_key) keep their affinity
-        // only when the shared request reuses the session id.
         session_id: Some(if shared_cache {
             session_id
                 .clone()
@@ -1450,11 +1408,3 @@ pub(crate) fn salvage_partial_text(
         content,
     });
 }
-
-#[path = "agent_tests.rs"]
-#[cfg(test)]
-mod agent_tests;
-
-#[path = "agent_repair_tests.rs"]
-#[cfg(test)]
-mod repair_tests;

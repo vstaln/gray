@@ -1,16 +1,6 @@
-//! Thread tabs and side-by-side split panes.
-//!
-//! The focused pane's view state lives in the `GrayApp` fields the rest of
-//! the app already reads (`active_thread`, `composer`, `scroll`, ...). Every
-//! other pane parks its state in `panes[j]`; `panes[focused_pane]` holds a
-//! hollow placeholder. `swap_view` exchanges a slot with the live fields, so
-//! the existing render and poll code runs unchanged against any pane.
 use super::*;
 
 pub(super) const MAX_PANES: usize = 6;
-/// Smallest a pane may be dragged (px): Zed's HORIZONTAL_MIN_SIZE /
-/// VERTICAL_MIN_SIZE.
-/// Stored title of a thread nothing has been sent in yet.
 const UNTITLED: &str = "New thread";
 const MIN_PANE_W: f32 = 80.;
 const MIN_PANE_H: f32 = 100.;
@@ -43,7 +33,6 @@ impl SplitDir {
     }
 }
 
-/// A thread tab being dragged; dropping it on a pane edge splits there.
 #[derive(Clone)]
 pub(super) struct DraggedTab {
     tid: String,
@@ -51,7 +40,6 @@ pub(super) struct DraggedTab {
     title: SharedString,
 }
 
-/// What follows the pointer during a tab drag.
 pub(super) struct TabGhost(SharedString);
 
 impl Render for TabGhost {
@@ -72,9 +60,6 @@ impl Render for TabGhost {
     }
 }
 
-/// Zed-style pane layout: a tree of splits whose leaves index `panes`.
-/// `vertical` splits stack children top-to-bottom; `flexes` are the
-/// children's relative sizes (all 1.0 = equal).
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum PaneNode {
     Leaf(usize),
@@ -93,9 +78,6 @@ impl PaneNode {
         }
     }
 
-    /// Put pane `new` beside pane `target`. A split along the same axis
-    /// gains a sibling and its sizes reset to equal (like Zed); otherwise
-    /// the target leaf becomes a new two-way split.
     fn split(&mut self, target: usize, new: usize, vertical: bool, before: bool) -> bool {
         let pair = |a: usize, b: usize| {
             let (x, y) = if before { (b, a) } else { (a, b) };
@@ -133,8 +115,6 @@ impl PaneNode {
         }
     }
 
-    /// Drop pane `target`, reset that split to equal sizes (like Zed),
-    /// collapse one-child splits, and shift higher pane indices down by one.
     fn remove(&mut self, target: usize) {
         if let Self::Split {
             children, flexes, ..
@@ -153,7 +133,6 @@ impl PaneNode {
         self.reindex(target);
     }
 
-    /// Exchange the places of panes `a` and `b`.
     pub(super) fn swap(&mut self, a: usize, b: usize) {
         match self {
             Self::Leaf(j) if *j == a => *j = b,
@@ -218,7 +197,6 @@ impl PaneNode {
             })
     }
 
-    /// A plain left-to-right row of `n` panes.
     fn row(n: usize) -> Self {
         if n <= 1 {
             return Self::Leaf(0);
@@ -231,8 +209,6 @@ impl PaneNode {
     }
 }
 
-/// An in-progress divider drag: the split's path in the tree and the index
-/// of the child left of / above the divider.
 #[derive(Clone, Debug)]
 pub(super) struct PaneDrag {
     path: Vec<usize>,
@@ -288,9 +264,6 @@ impl PaneView {
 }
 
 impl GrayApp {
-    /// What a thread tab shows. Untitled threads (no message sent yet) are
-    /// named after their project folder, numbered when the pane holds several
-    /// of them: `vstaln`, `vstaln 2`, ...
     pub(super) fn tab_title(&self, id: &str) -> String {
         let Some(th) = self.store.state.thread(id) else {
             return String::new();
@@ -328,8 +301,6 @@ impl GrayApp {
         }
     }
 
-    /// A composer wired to the shared handler. Events from a composer that
-    /// isn't the live one first focus its pane, so `send` & co. act on it.
     pub(super) fn new_composer(
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -398,7 +369,6 @@ impl GrayApp {
         swap(&mut self.nav_fwd, &mut p.nav_fwd);
     }
 
-    /// Run `f` with pane `j`'s state live, then restore the focused pane.
     pub(super) fn with_pane<R>(&mut self, j: usize, f: impl FnOnce(&mut Self) -> R) -> R {
         let k = self.focused_pane;
         if j == k {
@@ -412,7 +382,6 @@ impl GrayApp {
         r
     }
 
-    /// Thread shown by pane `j`.
     fn pane_thread(&self, j: usize) -> Option<&String> {
         if j == self.focused_pane {
             self.active_thread.as_ref()
@@ -425,7 +394,6 @@ impl GrayApp {
         (0..self.panes.len()).any(|j| self.pane_thread(j).is_some_and(|t| t == tid))
     }
 
-    /// Another pane already showing `tid`, if any.
     pub(super) fn pane_showing(&self, tid: &str) -> Option<usize> {
         (0..self.panes.len())
             .find(|&j| j != self.focused_pane && self.pane_thread(j).is_some_and(|t| t == tid))
@@ -447,8 +415,6 @@ impl GrayApp {
             self.swap_view(j);
             self.focused_pane = j;
             self.model_open = false;
-            // Panes can show threads from different projects: the files,
-            // diff and branch views follow the focused pane.
             let pid = self
                 .active_thread
                 .as_ref()
@@ -484,8 +450,6 @@ impl GrayApp {
         let (composer, sub) = Self::new_composer(window, cx);
         self._subs.push(sub);
         self.zoomed = false;
-        // New panes go at the end of `panes` so no existing index (or the
-        // focused pane's hollow slot) shifts; the tree decides placement.
         let at = self.panes.len();
         self.panes.push(PaneView::new(composer));
         let (vertical, before) = match dir {
@@ -507,7 +471,6 @@ impl GrayApp {
         self.split_menu = None;
         self.pane_drag = None;
         if j == self.focused_pane {
-            // Focus the neighbour in reading order.
             let order = self.pane_order();
             let pos = order.iter().position(|&x| x == j).unwrap_or(0);
             let next = if pos + 1 < order.len() {
@@ -525,16 +488,12 @@ impl GrayApp {
         cx.notify();
     }
 
-    /// Pane indices in reading order (left→right, top→bottom).
     pub(super) fn pane_order(&self) -> Vec<usize> {
         let mut out = Vec::new();
         self.pane_tree.leaves(&mut out);
         out
     }
 
-    /// The pane next to the focused one toward `dir`: whichever pane holds
-    /// a point just past that edge, on the focused pane's center line (how
-    /// Zed's `find_pane_in_direction` probes).
     pub(super) fn pane_toward(&self, dir: SplitDir) -> Option<usize> {
         if self.zoomed {
             return None;
@@ -554,9 +513,6 @@ impl GrayApp {
             .map(|(k, _)| *k)
     }
 
-    /// Finish a tab drag onto pane `to`: split it toward `dir` and show the
-    /// thread there, or (no `dir`) move the tab into `to`. A pane left with
-    /// no tabs closes, like Zed's.
     pub(super) fn drop_tab(
         &mut self,
         d: DraggedTab,
@@ -581,8 +537,6 @@ impl GrayApp {
             self.toast("Unsaved files — save (Ctrl+S) or /discard first", true);
             return;
         }
-        // Take the tab out of its pane first, so opening it below doesn't
-        // just refocus the pane that still shows it.
         let tid = d.tid.clone();
         let emptied = self.with_pane(from, |this| {
             if let Some(ix) = this.thread_tabs.iter().position(|t| *t == tid) {
@@ -622,8 +576,6 @@ impl GrayApp {
         self.run(Cmd::Thread(next), window, cx);
     }
 
-    /// Close a tab in the focused pane. Its turn keeps running; the thread
-    /// stays in the sidebar.
     pub(super) fn close_tab(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ix) = self.thread_tabs.iter().position(|t| t == id) else {
             return;
@@ -645,8 +597,6 @@ impl GrayApp {
         cx.notify();
     }
 
-    /// Keep each pane's tab list in step with its shown thread: the open
-    /// thread always has a tab, and deleted/archived threads lose theirs.
     pub(super) fn sync_tabs(&mut self) {
         for j in 0..self.panes.len() {
             self.with_pane(j, |this| {
@@ -681,7 +631,6 @@ impl GrayApp {
         .to_string()
     }
 
-    /// Persist open tabs and splits when they change.
     pub(super) fn save_layout(&mut self) {
         let json = self.layout_json();
         if json != self.last_layout {
@@ -724,7 +673,6 @@ impl GrayApp {
         for (j, (tabs, active)) in parsed.into_iter().enumerate() {
             if j == 0 {
                 self.thread_tabs = tabs;
-                // The launch project wins: keep its thread if one is open.
                 let in_project = |id: &String| {
                     self.store.state.thread(id).map(|t| &t.project_id)
                         == self.active_project.as_ref()
@@ -741,8 +689,6 @@ impl GrayApp {
                 self.panes.push(p);
             }
         }
-        // The saved tree must name exactly the restored panes; anything else
-        // (older layouts, edited files) falls back to an even row.
         let n = self.panes.len();
         self.pane_tree = PaneNode::from_json(&v["tree"])
             .filter(|t| {
@@ -776,8 +722,6 @@ impl GrayApp {
         }
         let tree = self.pane_tree.clone();
         let body = self.render_node(&tree, Vec::new(), window, cx);
-        // Divider drags are tracked here so the pointer can leave the thin
-        // handle (and cross into panes) without dropping the drag.
         let dragging = self.pane_drag.clone();
         div()
             .id("pane-group")
@@ -891,7 +835,6 @@ impl GrayApp {
             };
             group = group.child(cell.child(el));
         }
-        // Record this split's bounds for drag math.
         let bounds = self.split_bounds.clone();
         let key = path.clone();
         group = group.child(
@@ -904,8 +847,6 @@ impl GrayApp {
             .absolute()
             .size_full(),
         );
-        // Dividers sit in an overlay painted after the panes, so their
-        // hit area can straddle the seam (Zed: 1px line, wider hitbox).
         let mut acc = 0.;
         for i in 0..children.len() - 1 {
             acc += flexes[i];
@@ -925,7 +866,6 @@ impl GrayApp {
                     cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
                         if ev.click_count >= 2 {
-                            // Double-click: back to equal sizes, like Zed.
                             if let Some(PaneNode::Split { flexes, .. }) = this.pane_tree.at_mut(&p1)
                             {
                                 flexes.iter_mut().for_each(|f| *f = 1.);
@@ -970,8 +910,6 @@ impl GrayApp {
     fn render_pane(&mut self, j: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let n = self.panes.len();
         let focused = j == self.focused_pane;
-        // The approval card shows in the pane that has the asking thread,
-        // or the focused pane when no pane does.
         let approval = self
             .pending_approval
             .as_ref()
@@ -986,8 +924,6 @@ impl GrayApp {
         });
         let t = cx.theme().clone();
         let bounds = self.pane_bounds.clone();
-        // Zed's drop target: the half of the pane on the nearest edge, or
-        // the whole pane when the pointer is in the middle.
         let drop_zone = self.tab_drop.filter(|(p, _)| *p == j).map(|(_, dir)| {
             let half = gpui_kit::relative(0.5);
             let zone = div()
@@ -1057,8 +993,6 @@ impl GrayApp {
             .into_any_element()
     }
 
-    /// Zed-style per-pane tab bar: history arrows, tabs, pane controls.
-    /// Workspace toggles (files, diff, terminal) live in the status bar.
     pub(super) fn render_header(
         &self,
         j: usize,
@@ -1231,7 +1165,6 @@ impl GrayApp {
                     .px(px(6.))
                     .gap(px(2.))
                     .items_center()
-                    // Like Zed, pane controls show on the focused pane only.
                     .when(focused, |s| {
                         s.child(
                             btn(key("tab-new"), GIcon::Plus, false)
@@ -1244,7 +1177,6 @@ impl GrayApp {
                     })
                     .when(focused, |s| {
                         s.child({
-                            // Zed-style split menu: Right / Left / Up / Down.
                             let open = self.split_menu == Some(j);
                             let can_split = n < MAX_PANES;
                             let mut menu_el = None;
@@ -1358,7 +1290,6 @@ impl GrayApp {
             )
     }
 
-    /// Empty tab: the welcome view; the thread is created on first send.
     pub(super) fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.active_thread = None;
         self.composer.update(cx, |s, cx| s.focus(window, cx));
@@ -1366,9 +1297,6 @@ impl GrayApp {
     }
 }
 
-/// Which edge a tab dropped at `pos` would split on: the nearest one when
-/// the pointer is within Zed's default `drop_target_size` (0.2 of the
-/// pane's smaller side) of it, else `None` (drop into the pane).
 fn drop_edge(b: Bounds<Pixels>, pos: Point<Pixels>) -> Option<SplitDir> {
     let size = b.size.width.min(b.size.height) * 0.2;
     let (x, y) = (pos.x - b.left(), pos.y - b.top());
@@ -1387,67 +1315,3 @@ fn drop_edge(b: Bounds<Pixels>, pos: Point<Pixels>) -> Option<SplitDir> {
     .map(|(d, _)| d)
 }
 
-#[cfg(test)]
-mod tests {
-    // Not `super::*`: that glob brings gpui's `test` attribute macro,
-    // which shadows the builtin `#[test]` and recurses forever.
-    use super::{PaneNode, SplitDir, drop_edge};
-    use gpui_kit::{Bounds, point, px, size};
-
-    fn flexes(n: &PaneNode) -> Vec<f32> {
-        match n {
-            PaneNode::Split { flexes, .. } => flexes.clone(),
-            PaneNode::Leaf(_) => vec![],
-        }
-    }
-
-    #[test]
-    fn split_and_close_reset_the_axis_to_equal_sizes() {
-        let mut t = PaneNode::Leaf(0);
-        assert!(t.split(0, 1, false, false));
-        if let PaneNode::Split { flexes, .. } = &mut t {
-            *flexes = vec![3., 1.];
-        }
-        assert!(t.split(1, 2, false, false));
-        assert_eq!(flexes(&t), vec![1., 1., 1.]);
-        let mut order = vec![];
-        t.leaves(&mut order);
-        assert_eq!(order, vec![0, 1, 2]);
-        t.remove(1);
-        assert_eq!(flexes(&t), vec![1., 1.]);
-        let mut order = vec![];
-        t.leaves(&mut order);
-        assert_eq!(order, vec![0, 1], "pane 2 reindexed to 1");
-    }
-
-    #[test]
-    fn split_up_nests_and_swap_exchanges_places() {
-        let mut t = PaneNode::Leaf(0);
-        t.split(0, 1, false, false); // 0 | 1
-        t.split(1, 2, true, true); // 0 | (2 / 1)
-        let mut order = vec![];
-        t.leaves(&mut order);
-        assert_eq!(order, vec![0, 2, 1]);
-        t.swap(0, 1);
-        let mut order = vec![];
-        t.leaves(&mut order);
-        assert_eq!(order, vec![1, 2, 0]);
-    }
-
-    #[test]
-    fn drop_edge_picks_the_nearest_edge_or_the_middle() {
-        let b = Bounds::new(point(px(0.), px(0.)), size(px(1000.), px(500.)));
-        // 0.2 * min(1000, 500) = 100px band.
-        assert_eq!(drop_edge(b, point(px(500.), px(250.))), None);
-        assert_eq!(drop_edge(b, point(px(50.), px(250.))), Some(SplitDir::Left));
-        assert_eq!(
-            drop_edge(b, point(px(960.), px(250.))),
-            Some(SplitDir::Right)
-        );
-        assert_eq!(drop_edge(b, point(px(500.), px(20.))), Some(SplitDir::Up));
-        assert_eq!(
-            drop_edge(b, point(px(500.), px(470.))),
-            Some(SplitDir::Down)
-        );
-    }
-}

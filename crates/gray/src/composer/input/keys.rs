@@ -181,9 +181,6 @@ pub(super) fn apply(tui: &mut Tui, a: Action) -> Option<KeyOutcome> {
         }
         Action::CursorUp => {
             let has_multiline = tui.textarea.text().contains('\n');
-            // While browsing history, Up keeps walking older entries even
-            // when the recalled one is multi-line (Down already mirrors this);
-            // otherwise a tall entry traps the cursor inside it.
             let at_top = tui.history_idx.is_some() || tui.textarea.cursor() == 0 || !has_multiline;
             if at_top && !tui.history.is_empty() {
                 history_prev(tui);
@@ -255,9 +252,6 @@ pub(super) fn apply(tui: &mut Tui, a: Action) -> Option<KeyOutcome> {
     }
 }
 
-/// ctrl-y: restore the draft last wiped by esc/ctrl-c (one-slot kill ring).
-/// Empty composer restores the draft as it was; otherwise the killed text
-/// is inserted at the cursor instead of clobbering the current draft.
 fn yank_killed(tui: &mut Tui) -> Option<KeyOutcome> {
     let killed = tui.killed_draft.take()?;
     tui.hint = None;
@@ -366,9 +360,6 @@ fn history_next(tui: &mut Tui) {
     }
 }
 
-/// ctrl-r entry point: stash the draft, preview the newest history entry
-/// (empty query matches everything), and hand the textarea over to the
-/// match preview until the search is accepted or cancelled.
 fn enter_search(tui: &mut Tui) {
     if tui.search.is_some() {
         return;
@@ -387,13 +378,10 @@ fn enter_search(tui: &mut Tui) {
     search_newest(tui);
 }
 
-/// Exit search keeping the previewed match (or the stashed draft when no
-/// history entry matched).
 fn accept_search(tui: &mut Tui) {
     tui.search = None;
 }
 
-/// Exit search restoring the draft exactly as it was before ctrl-r.
 fn cancel_search(tui: &mut Tui) {
     let Some(s) = tui.search.take() else {
         return;
@@ -402,7 +390,6 @@ fn cancel_search(tui: &mut Tui) {
     tui.textarea.set_cursor(s.saved_cursor);
 }
 
-/// Show `history[idx]` as the match preview, or the stashed draft on None.
 fn set_match(tui: &mut Tui, idx: Option<usize>) {
     let Some(s) = &mut tui.search else {
         return;
@@ -456,12 +443,7 @@ fn search_newer(tui: &mut Tui) {
     }
 }
 
-/// Key handling while a history search is live. `Some(outcome)` means the
-/// key was consumed by the search; `None` means "accept the match and let
-/// the key fall through to normal editing" (readline-style).
 fn dispatch_in_search(tui: &mut Tui, ev: &KeyEvent, bindings: &[Binding]) -> Option<KeyOutcome> {
-    // The first binding decides: bindings arrive ordered (custom commands,
-    // then actions in keymap order), exactly like normal dispatch.
     if let Some(b) = bindings.first() {
         match b {
             Binding::Command(_) => {

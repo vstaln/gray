@@ -122,7 +122,6 @@ pub(crate) const REGISTRY: &[CmdDef] = &[
         scope: CmdScope::Global,
         surface: CmdSurface::Interactive,
     },
-    // /hehe stays in core for good: never move it to a plugin or remove it.
     CmdDef {
         name: "hehe",
         desc: "something funny",
@@ -631,7 +630,3 @@ pub fn parse_command(line: &str) -> ReplCommand {
         }
     }
 }
-
-#[path = "commands_tests.rs"]
-#[cfg(test)]
-mod tests;

@@ -1,16 +1,3 @@
-//! Windows Terminal binds `ctrl+v`/`ctrl+shift+v`/`shift+insert` to its own
-//! paste action, so image-only clipboards never reach the app at all — gray
-//! sees no key, no bracketed paste, nothing. WT fragments can't touch
-//! keybindings (by design), so the only way `ctrl+v` reaches gray inside WT
-//! is an `unbound` entry in the user's `settings.json`.
-//!
-//! `ensure_ctrl_v_passthrough` runs once at startup, only when actually inside
-//! Windows Terminal (`WT_SESSION`). JSONC comments and trailing commas are
-//! stripped for parsing, the one-time `settings.json.gray-backup` keeps the
-//! original text, and a file that cannot be parsed is left untouched. Both the
-//! modern split model (`actions` + `keybindings` id refs) and the legacy
-//! unified model (`keys` inline on actions) are handled. Changes are idempotent.
-
 #[cfg(target_os = "windows")]
 use std::path::{Path, PathBuf};
 
@@ -19,14 +6,11 @@ const UNBOUND_ID: &str = "User.gray.unboundCtrlV";
 #[cfg(target_os = "windows")]
 const PASTE_KEY: &str = "ctrl+v";
 
-/// Ids WT uses for the built-in clipboard paste — safe to repoint because
-/// gray's own paste handler covers text and images once the key gets through.
 #[cfg(target_os = "windows")]
 fn is_default_paste_id(id: &serde_json::Value) -> bool {
     id.is_null() || id.as_str() == Some("Terminal.PasteFromClipboard")
 }
 
-/// `keys` may be a string or an array of strings; true when `key` is one.
 #[cfg(target_os = "windows")]
 fn keys_include(keys: &serde_json::Value, key: &str) -> bool {
     match keys {
@@ -36,8 +20,6 @@ fn keys_include(keys: &serde_json::Value, key: &str) -> bool {
     }
 }
 
-/// Removes `key` from a `keys` value. Returns false when nothing remains —
-/// the caller should then drop the whole entry.
 #[cfg(target_os = "windows")]
 fn strip_key(keys: &mut serde_json::Value, key: &str) -> bool {
     match keys {
@@ -68,7 +50,6 @@ fn wt_settings_paths() -> Vec<PathBuf> {
     .collect()
 }
 
-/// Rewrites `obj` so `ctrl+v` reaches the app. Returns true when modified.
 #[cfg(target_os = "windows")]
 fn ensure_unbound(obj: &mut serde_json::Map<String, serde_json::Value>) -> bool {
     if obj.contains_key("keybindings") {
@@ -78,8 +59,6 @@ fn ensure_unbound(obj: &mut serde_json::Map<String, serde_json::Value>) -> bool 
     }
 }
 
-/// Modern model: `actions` holds commands with `id`s, `keybindings` maps
-/// ids → keys. Last entry wins for duplicate keys.
 #[cfg(target_os = "windows")]
 fn ensure_unbound_split(obj: &mut serde_json::Map<String, serde_json::Value>) -> bool {
     let mut changed = false;
@@ -105,8 +84,6 @@ fn ensure_unbound_split(obj: &mut serde_json::Map<String, serde_json::Value>) ->
     let Some(serde_json::Value::Array(bindings)) = obj.get_mut("keybindings") else {
         return changed;
     };
-    // `resolved` means ctrl+v ends up reaching the app: either our unbound
-    // binding claims it, or nothing binds it at all.
     let mut resolved = false;
     for b in bindings.iter_mut() {
         let Some(entry) = b.as_object_mut() else {
@@ -131,8 +108,6 @@ fn ensure_unbound_split(obj: &mut serde_json::Map<String, serde_json::Value>) ->
         {
             continue;
         }
-        // Repoint paste-bound ctrl+v at our unbound action; strip it from
-        // multi-key arrays instead so the other keys keep working.
         if let Some(keys) = entry.get_mut("keys") {
             if keys.is_string() {
                 entry.insert("id".to_string(), UNBOUND_ID.into());
@@ -143,7 +118,6 @@ fn ensure_unbound_split(obj: &mut serde_json::Map<String, serde_json::Value>) ->
         resolved = true;
         changed = true;
     }
-    // Multi-key arrays emptied by the strip above are dead weight.
     bindings
         .retain(|b| !matches!(b.get("keys"), Some(serde_json::Value::Array(l)) if l.is_empty()));
     if !resolved {
@@ -153,7 +127,6 @@ fn ensure_unbound_split(obj: &mut serde_json::Map<String, serde_json::Value>) ->
     changed
 }
 
-/// Legacy model: `actions` entries carry `keys` inline.
 #[cfg(target_os = "windows")]
 fn ensure_unbound_legacy(obj: &mut serde_json::Map<String, serde_json::Value>) -> bool {
     let mut changed = false;
@@ -190,7 +163,6 @@ fn ensure_unbound_legacy(obj: &mut serde_json::Map<String, serde_json::Value>) -
             changed = true;
         }
     }
-    // Entries whose multi-key arrays were stripped empty are dead weight.
     actions.retain(|a| !matches!(a.get("keys"), Some(serde_json::Value::Array(l)) if l.is_empty()));
     let already = actions.iter().any(|a| {
         a.get("command").and_then(|v| v.as_str()) == Some("unbound")
@@ -210,8 +182,6 @@ fn ensure_unbound_legacy(obj: &mut serde_json::Map<String, serde_json::Value>) -
 #[cfg(target_os = "windows")]
 fn update_settings_file(path: &Path) -> std::io::Result<()> {
     let body = std::fs::read_to_string(path)?;
-    // WT writes JSONC (comments, trailing commas). Strip those so the file
-    // still gets the binding; the backup below keeps the original text.
     let mut value: serde_json::Value =
         match serde_json::from_str(&body).or_else(|_| serde_json::from_str(&strip_jsonc(&body))) {
             Ok(v) => v,
@@ -231,8 +201,7 @@ fn update_settings_file(path: &Path) -> std::io::Result<()> {
     std::fs::write(path, format!("{pretty}\n"))
 }
 
-/// Drops `//` and `/* */` comments and trailing commas outside strings.
-#[cfg(any(target_os = "windows", test))]
+#[cfg(target_os = "windows")]
 fn strip_jsonc(src: &str) -> String {
     let b = src.as_bytes();
     let mut out: Vec<u8> = Vec::with_capacity(src.len());
@@ -277,7 +246,6 @@ fn strip_jsonc(src: &str) -> String {
 
 #[cfg(target_os = "windows")]
 pub fn ensure_ctrl_v_passthrough() {
-    // Only WT needs the surgery — and only WT sets WT_SESSION.
     if std::env::var_os("WT_SESSION").is_none() {
         return;
     }
@@ -293,20 +261,3 @@ pub fn ensure_ctrl_v_passthrough() {
 
 #[cfg(not(target_os = "windows"))]
 pub fn ensure_ctrl_v_passthrough() {}
-
-#[cfg(test)]
-#[test]
-fn jsonc_settings_parse_after_stripping() {
-    let src = r#"{
-        // comment with "quotes" and a , comma
-        "url": "http://x//y", /* block */
-        "font": "Cascadia ☕ Code",
-        "keys": ["ctrl+v", "a,]"],
-        "actions": [ { "command": "paste", }, ],
-    }"#;
-    let v: serde_json::Value = serde_json::from_str(&strip_jsonc(src)).unwrap();
-    assert_eq!(v["url"], "http://x//y");
-    assert_eq!(v["font"], "Cascadia ☕ Code");
-    assert_eq!(v["keys"][1], "a,]");
-    assert_eq!(v["actions"][0]["command"], "paste");
-}

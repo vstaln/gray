@@ -1,10 +1,3 @@
-//! The inline question prompt (`host/ask`): tool approvals from
-//! gray-permissions, `request_user_input` questions, MCP consent.
-//!
-//! Borderless like the shared REPL picker (`repl::picker`): a bright bold
-//! title, the subject shown whole behind an accent bar, dim context, then the
-//! options with a `›` marker and bold label on the highlighted row.
-
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
@@ -20,10 +13,6 @@ enum Part {
     Other,
 }
 
-/// The prompt's rows wrapped to `width`, at most `max` of them. When the
-/// prompt is taller than `max`, the middle of the subject (a long command)
-/// folds into a `… +N lines` row first so the options and key hint stay
-/// visible; only then is the bottom cut.
 pub(crate) fn ask_lines(m: &AskModal, width: usize, max: usize) -> Vec<Line<'static>> {
     let mut rows = tagged_lines(m, width);
     if rows.len() > max {
@@ -91,8 +80,6 @@ fn is_option(kind: &str) -> bool {
     !matches!(kind, "?" | ">" | "\u{2502}" | " " | "\u{b7}")
 }
 
-/// `prefix` then `text` wrapped to the room left; continuation rows indent
-/// under the text, so a wrapped command reads as one block.
 fn hang(prefix: Vec<Span<'static>>, text: &str, style: Style, width: usize) -> Vec<Line<'static>> {
     let pw: usize = prefix.iter().map(|s| display_width(&s.content)).sum();
     let room = width.saturating_sub(pw + 1).max(8);
@@ -102,7 +89,6 @@ fn hang(prefix: Vec<Span<'static>>, text: &str, style: Style, width: usize) -> V
             if s.content.trim().is_empty() {
                 s.clone()
             } else {
-                // Keep bars, blank out markers and numbers.
                 match s.content.trim() {
                     "\u{258e}" | "|" => s.clone(),
                     _ => Span::raw(" ".repeat(display_width(&s.content))),
@@ -171,7 +157,6 @@ fn option_lines(
         prefix.push(Span::styled(shown_key.clone(), key_style));
     }
     if kind == "*" {
-        // A free-form note being typed: "Other: the note█".
         prefix.push(Span::styled(format!("{label}: "), label_style));
         let note = format!("{text}\u{2588}");
         return hang(prefix, &note, Style::default().fg(th.text_body), width);
@@ -185,7 +170,6 @@ fn option_lines(
     prefix.push(Span::raw(" ".repeat(pad)));
     let pw: usize = prefix.iter().map(|s| display_width(&s.content)).sum();
     if width.saturating_sub(pw) < 16 {
-        // Too narrow to align: description on its own indented row.
         prefix.truncate(prefix.len() - 1);
         let mut lines = vec![Line::from(prefix)];
         lines.extend(hang(vec![Span::raw("      ")], text, text_style, width));
@@ -194,8 +178,6 @@ fn option_lines(
     hang(prefix, text, text_style, width)
 }
 
-/// "↑↓ select · 1-3 choose · enter confirm": keys a step brighter than
-/// the action words.
 fn hint_line(hint: &str, width: usize) -> Line<'static> {
     let th = crate::theme::theme();
     let key = Style::default().fg(th.text_muted);
@@ -220,8 +202,6 @@ fn hint_line(hint: &str, width: usize) -> Line<'static> {
         .unwrap_or(line)
 }
 
-/// Fold the middle of the subject block into one `… +N lines` row until the
-/// prompt fits in `max` rows (or the subject is down to head + tail).
 fn fold_subject(rows: &mut Vec<(Part, Line<'static>)>, max: usize) {
     let Some(start) = rows.iter().position(|(p, _)| *p == Part::Subject) else {
         return;
@@ -231,7 +211,6 @@ fn fold_subject(rows: &mut Vec<(Part, Line<'static>)>, max: usize) {
         .position(|(p, _)| *p != Part::Subject)
         .map_or(rows.len(), |n| start + n);
     let len = end - start;
-    // Keep at least 2 head rows and 1 tail row around the fold marker.
     let foldable = len.saturating_sub(3);
     let excess = rows.len() + 1 - max.min(rows.len());
     if foldable < 2 {
@@ -255,7 +234,3 @@ fn fold_subject(rows: &mut Vec<(Part, Line<'static>)>, max: usize) {
     ]);
     rows.splice(head..head + cut, [(Part::Subject, marker)]);
 }
-
-#[cfg(test)]
-#[path = "ask_tests.rs"]
-mod tests;

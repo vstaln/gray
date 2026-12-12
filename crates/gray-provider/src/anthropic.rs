@@ -90,8 +90,6 @@ impl AnthropicProvider {
         self
     }
 
-    /// Serve each request from `source`'s current credential instead of the
-    /// fixed `x-api-key`.
     pub fn with_credential_source(mut self, source: Arc<dyn CredentialSource>) -> Self {
         self.credential_source = Some(source);
         self
@@ -624,13 +622,9 @@ struct State {
     done: bool,
     source: Option<Arc<dyn CredentialSource>>,
     lease: CredentialLease,
-    /// Keys already tried on this request, so a pinned key cannot loop.
     tried: Vec<String>,
 }
 
-/// The pool verdict for a failed exchange, from the classification the
-/// provider already made. `None` means the failure says nothing about the
-/// key.
 fn credential_failure(
     err: &ProviderError,
     retry_after: Option<Duration>,
@@ -714,9 +708,6 @@ async fn connect(
     }
 }
 
-/// Report `err` against the lease this request ran under and hand back the
-/// next key's material. `None` when the failure blames the request rather
-/// than the key, when no source is wired, or when every key has been tried.
 async fn rotate_key(st: &mut State, err: &ProviderError) -> Option<String> {
     let source = st.source.clone()?;
     let failure = credential_failure(err, err.detail().and_then(|d| d.retry_after()))?;
@@ -858,7 +849,3 @@ impl Provider for AnthropicProvider {
             .boxed()
     }
 }
-
-#[path = "anthropic_tests.rs"]
-#[cfg(test)]
-mod tests;

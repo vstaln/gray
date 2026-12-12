@@ -1,6 +1,3 @@
-//! Vendored IBM Carbon-style icon set (Apache-2.0), rendered through the
-//! standard `Icon` pipeline via `IconNamed`. Geometric, sharp-cornered —
-//! matches the brutalist theme better than the default lucide set.
 
 use gpui_kit::{SharedString, assets::IconNamed};
 

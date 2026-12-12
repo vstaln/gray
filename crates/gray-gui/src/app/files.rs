@@ -161,9 +161,6 @@ impl GrayApp {
                 }
             }
             Cmd::Model(spec) => {
-                // "provider:model" — the provider head is only honored when
-                // it's a known provider id (they may contain ':' themselves,
-                // e.g. "devin-sub:devin" or "custom:http://...").
                 let (p, m) = match self
                     .providers()
                     .iter()

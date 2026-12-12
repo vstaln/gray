@@ -14,9 +14,6 @@ pub(crate) struct Wake {
     pub at: i64,
 }
 
-/// One row of `gray cron list --json`: the only slice of the job-file
-/// contract core still consumes. The gateway plugin owns the format; fields
-/// beyond these are ignored and a malformed row is skipped, never an error.
 #[derive(Debug, serde::Deserialize)]
 struct ListedJob {
     #[serde(default)]
@@ -165,8 +162,6 @@ const JOBS_SPEC: ManagerSpec = ManagerSpec {
     action: "stop",
 };
 
-/// Hard cap on wake-list staleness; a changed jobs.json mtime usually forces
-/// a refetch sooner, so this only bounds the same-mtime corner.
 const WAKES_STALE_AFTER: Duration = Duration::from_secs(60);
 
 const WAKES_FAILED_RETRY: Duration = Duration::from_secs(30);
@@ -237,9 +232,6 @@ fn run_with_timeout(
     })
 }
 
-/// `gray cron list --json` through the installed plugin — the same verb
-/// resolution a user-level `gray cron …` takes. Any failure (no gateway
-/// plugin, nonzero exit) reads as "no jobs", never an error.
 fn cron_list_json(home: &Path) -> Option<Vec<u8>> {
     let exe = crate::update::exe_watch::on_disk_exe()
         .or_else(|_| std::env::current_exe())
@@ -341,8 +333,6 @@ pub(crate) fn remove(
     anyhow::bail!("not a job or a wake: {name}")
 }
 
-/// `gray cron remove <id>` through the plugin — the store is not core's to
-/// edit. Ok(false) is the plugin's "unknown job" answer.
 pub(crate) fn remove_wake(home: &Path, id: &str) -> anyhow::Result<bool> {
     let removed = cron_remove(home, id)?;
     if removed {
@@ -375,8 +365,6 @@ fn cron_remove(home: &Path, id: &str) -> anyhow::Result<bool> {
     anyhow::bail!("{detail}")
 }
 
-/// `/jobs`: the manager modal when there is a TUI and anything pending,
-/// otherwise the one-line dashboard.
 pub(crate) fn show(
     shared: Option<&crate::composer::SharedTui>,
     home: &Path,

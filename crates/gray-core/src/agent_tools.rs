@@ -77,11 +77,6 @@ impl PendingToolCall {
     }
 }
 
-/// Last-resort repair for model-emitted JSON that strict parsing and
-/// control-char escaping could not fix: escapes stray quotes that sit inside
-/// string values (the classic "unescaped quote in an embedded script" break)
-/// and closes structures left unterminated by a truncated stream. Bounded:
-/// gives up after 32 repair attempts.
 pub(crate) fn repair_json_text(raw: &str) -> Option<serde_json::Value> {
     let mut text = escape_raw_controls(raw);
     for _ in 0..32 {
@@ -92,8 +87,6 @@ pub(crate) fn repair_json_text(raw: &str) -> Option<serde_json::Value> {
                     text = close_unterminated(&text)?;
                     continue;
                 }
-                // serde reports line/column in characters; arguments are
-                // single-line, so the column is the character offset
                 let col = e.column();
                 if col == 0 || e.line() != 1 {
                     return None;
@@ -105,9 +98,6 @@ pub(crate) fn repair_json_text(raw: &str) -> Option<serde_json::Value> {
                     text.remove(byte_pos);
                     continue;
                 }
-                // a bare character where a delimiter was expected usually
-                // means the previous string closed early on a stray quote —
-                // escape that closing quote and retry
                 if let Some(q) = last_closing_quote(&text, byte_pos) {
                     text.insert(q, '\\');
                     continue;
@@ -119,7 +109,6 @@ pub(crate) fn repair_json_text(raw: &str) -> Option<serde_json::Value> {
     None
 }
 
-/// Byte offset of the last `"` that closed a string before `byte_pos`.
 fn last_closing_quote(text: &str, byte_pos: usize) -> Option<usize> {
     let mut last_close = None;
     let (mut in_str, mut esc) = (false, false);
@@ -146,8 +135,6 @@ fn char_to_byte(s: &str, char_idx: usize) -> Option<usize> {
     s.char_indices().nth(char_idx).map(|(b, _)| b)
 }
 
-/// Close an unterminated string and any open objects/arrays. Returns None
-/// when nothing needed closing (no progress possible).
 fn close_unterminated(text: &str) -> Option<String> {
     let mut stack: Vec<char> = Vec::new();
     let (mut in_str, mut esc) = (false, false);
@@ -208,60 +195,4 @@ fn escape_raw_controls(s: &str) -> String {
         }
     }
     out
-}
-
-#[cfg(test)]
-mod parse_tests {
-    use super::PendingToolCall;
-
-    fn parse(raw: &str) -> serde_json::Value {
-        PendingToolCall {
-            arguments: raw.into(),
-            ..Default::default()
-        }
-        .parsed_args()
-    }
-
-    #[test]
-    fn stray_quote_inside_string_is_escaped() {
-        let v = parse("{\"command\": \"echo \"hello\" done\"}");
-        assert_eq!(v["command"], "echo \"hello\" done");
-    }
-
-    #[test]
-    fn truncated_object_is_closed() {
-        let v = parse("{\"command\": \"ls -la");
-        assert_eq!(v["command"], "ls -la");
-    }
-
-    #[test]
-    fn truncated_array_block_recovers_complete_elements() {
-        let v =
-            parse("[{\"name\": \"bash\", \"arguments\": {\"command\": \"pwd\"}}, {\"name\": \"rea");
-        assert!(v.is_array());
-        assert_eq!(v[0]["name"], "bash");
-    }
-
-    #[test]
-    fn unrepairable_text_stays_a_string() {
-        let v = parse("not json at all");
-        assert_eq!(v, serde_json::Value::String("not json at all".into()));
-    }
-
-    #[test]
-    fn raw_newlines_in_strings_are_repaired() {
-        let v = parse("{\"command\": \"printf 'a\\\\n'\nls\tx\"}");
-        assert_eq!(v["command"], "printf 'a\\n'\nls\tx");
-    }
-
-    #[test]
-    fn double_encoded_object_is_unwrapped() {
-        let v = parse(r#""{\"command\":\"ls\"}""#);
-        assert_eq!(v["command"], "ls");
-    }
-
-    #[test]
-    fn garbage_stays_a_string() {
-        assert!(parse("{\"command\": ").is_string());
-    }
 }

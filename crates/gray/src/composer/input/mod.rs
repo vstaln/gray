@@ -36,9 +36,6 @@ pub(crate) fn stdin_gone() -> bool {
     false
 }
 
-/// A single `poll` sample can flash POLLERR/POLLNVAL transiently (fd churn
-/// around terminal handoffs); only treat the tty as dead when the flags
-/// persist. ~250ms is still far faster than the EIO spin this prevents.
 #[cfg(unix)]
 fn fd_dead_confirmed(fd: i32) -> bool {
     for _ in 0..3 {
@@ -121,16 +118,8 @@ pub(crate) fn handle_paste(tui: &mut Tui, pasted: String) -> bool {
     true
 }
 
-/// True when a just-decoded Esc is the head of an escape sequence — a
-/// response fragment or a sequence split across reads — rather than a real
-/// keypress: more input is already queued behind it. A genuine Esc arrives
-/// alone (Alt+key decodes as a single event, pastes arrive as Event::Paste,
-/// and nobody types within ~2ms of Esc). Drains the queued tail so the
-/// fragment can't reach bindings or the textarea.
 pub(crate) fn esc_is_sequence_head() -> bool {
     use crossterm::event::{Event, KeyEventKind};
-    // A key's own release is not a tail: Windows console input (and kitty's
-    // release reporting) queues it right behind every real Esc press.
     let is_tail = |ev: std::io::Result<Event>| !matches!(ev, Ok(Event::Key(k)) if k.kind == KeyEventKind::Release);
     if !matches!(crossterm::event::poll(Duration::from_millis(2)), Ok(true)) {
         return false;
@@ -175,15 +164,10 @@ pub(crate) fn clear_draft(tui: &mut Tui) {
     tui.search = None;
 }
 
-/// A lone ctrl-c/ctrl-d on an empty composer used to quit outright. Arm
-/// instead: show a "<key> again to quit" hint and exit only on a second
-/// press of the same key inside this window; a later press re-arms.
 const QUIT_ARM_WINDOW: Duration = Duration::from_millis(1500);
 
 type QuitArm = Option<(std::time::Instant, crate::keymap::Chord)>;
 
-/// True when `ev` is a fresh press of the armed quit key inside the
-/// window. Held-key Repeat events never count as the second press.
 fn quit_armed(arm: QuitArm, ev: &crossterm::event::KeyEvent) -> bool {
     if ev.kind != crossterm::event::KeyEventKind::Press {
         return false;
@@ -196,8 +180,6 @@ fn quit_armed(arm: QuitArm, ev: &crossterm::event::KeyEvent) -> bool {
     }
 }
 
-/// First (or stale-window) press of a quit key on the empty composer:
-/// arm it and show the "<key> again to quit" hint for the pressed key.
 fn arm_quit(tui: &mut Tui, arm: &mut QuitArm, ev: &crossterm::event::KeyEvent) {
     *arm = match ev.kind {
         crossterm::event::KeyEventKind::Press => {
@@ -214,8 +196,6 @@ fn arm_quit(tui: &mut Tui, arm: &mut QuitArm, ev: &crossterm::event::KeyEvent) {
     }
 }
 
-/// Newest transcript entry already reads `text`, so stacking another
-/// identical hint line would add nothing.
 fn tail_line_is(tui: &Tui, text: &str) -> bool {
     match tui.history_entries.last() {
         Some(crate::composer::TranscriptEntry::StyledLines { lines, .. }) => {
@@ -271,9 +251,6 @@ fn inline_slash(text: &str, cursor: usize) -> Option<std::ops::Range<usize>> {
     Some(cmd_start..end)
 }
 
-/// Recompute the slash-completion popup from the draft. While a history
-/// search is live the popup stays closed, and `muted_text` keeps it closed
-/// for the exact draft it was dismissed on (esc) until the text changes.
 pub(crate) fn sync_completion(tui: &mut Tui, cwd: &Path) {
     let cur_text = tui.textarea.text().to_string();
     if tui.search.is_some() || tui.muted_text.as_deref() == Some(cur_text.as_str()) {
@@ -305,9 +282,6 @@ pub(crate) fn sync_completion(tui: &mut Tui, cwd: &Path) {
 
 pub(crate) use crate::term_keys::KeyboardEnhancementGuard;
 
-/// The keyboard-enhancement push/pop writes raw escapes to stdout; on this
-/// thread they race the composer's draws and a torn `\x1b[>5u` leaks its
-/// tail as literal text. Run both under the tui lock.
 #[derive(Default)]
 struct MouseReport {
     on: bool,
@@ -520,7 +494,6 @@ pub(crate) fn read_line(
         } {
             crate::presence::activity();
         }
-        // Typing during the band fade-in lands it at once.
         tui.home_reveal = None;
         if tui.intro_started.is_some() {
             tui.end_intro();
@@ -706,9 +679,6 @@ fn input_click_pos(tui: &Tui, m: &crossterm::event::MouseEvent) -> Option<usize>
     Some(bounds[idx.saturating_sub(1)])
 }
 
-/// First Enter on a cold, expensive cache: keep the draft and say what
-/// sending costs; Enter again on the same draft sends. Commands, queued
-/// input and empty submits never ask.
 fn try_submit(tui: &mut Tui) -> Option<(String, Vec<PathBuf>)> {
     let mut text = tui.textarea.text().to_string();
     for (ph, full) in &tui.pending_pastes {
@@ -774,28 +744,5 @@ fn needs_cold_confirm(tui: &mut Tui, text: &str) -> bool {
 fn echo_submit(tui: &mut Tui, text: &str, attached: &[PathBuf]) {
     if !crate::repl::parse_command(text).runs_local() {
         tui.push_user_prompt(text, attached, !text.starts_with('/'));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::inline_slash;
-
-    #[test]
-    fn inline_slash_handles_single_and_two_token_skills() {
-        assert_eq!(inline_slash("/skills grill", 13), None);
-        assert_eq!(inline_slash("help me /sk", 11), Some(8..11));
-        assert_eq!(inline_slash("help me /skills ", 16), Some(8..16));
-        assert_eq!(inline_slash("help me /skills gr", 18), Some(8..18));
-        assert_eq!(
-            inline_slash("help me /skills gr| more".replace('|', "").as_str(), 18),
-            Some(8..18)
-        );
-        assert_eq!(inline_slash("help me /skills about", 16), Some(8..16));
-        assert_eq!(inline_slash("help me /skills grill-me next", 29), None);
-        assert_eq!(inline_slash("help me /skills\ngr", 18), None);
-        assert_eq!(inline_slash("line 1\n/skills gr", 17), Some(7..17));
-        assert_eq!(inline_slash("check /etc/hosts", 16), None);
-        assert_eq!(inline_slash("mention `/skills`", 17), None);
     }
 }

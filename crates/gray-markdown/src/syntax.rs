@@ -21,7 +21,6 @@ pub struct Syntect {
     pub theme: SyntectTheme,
 
     pub syntax_set: &'static SyntaxSet,
-    /// Unique per instance; keys the streaming-block cache (an address can be reused once freed).
     id: u64,
 }
 

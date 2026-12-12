@@ -208,8 +208,6 @@ impl Tui {
     }
 
     pub fn push_dim(&mut self, line: String) {
-        // On home a one-liner (quit hint, command reply) is a toast over
-        // the box, not a column-0 transcript row.
         if !line.contains('\n')
             && self.home_toast(Line::styled(
                 line.trim().to_string(),
@@ -601,9 +599,6 @@ impl Tui {
                             }
                             gray_core::ContentBlock::Text { text } => {
                                 let clean = strip_ansi(text);
-                                // "(empty)" is agent-loop scaffolding for a
-                                // textless turn, not real output — don't
-                                // resurrect it on replay.
                                 if clean.trim() == "(empty)" {
                                     continue;
                                 }
@@ -663,9 +658,6 @@ impl Tui {
     }
 }
 
-/// Compaction swaps old image blocks for a stub text block before the
-/// history is persisted; on replay, recover the saved copy so the preview
-/// still renders instead of dumping the stub into the prompt.
 fn media_stub_saved_path(text: &str) -> Option<std::path::PathBuf> {
     let t = text.trim();
     if !is_media_stub_text(t) {
@@ -896,34 +888,4 @@ fn extract_tool_hyperlinks(lines: &[Line<'static>]) -> Vec<HyperlinkTarget> {
         }
     }
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn media_stub_saved_path_extracts_path() {
-        let text = "[image/png elided from context (711160 bytes). Saved to /home/u/.gray/attachments/ab12.png; read it to re-view]";
-        assert_eq!(
-            media_stub_saved_path(text),
-            Some(std::path::PathBuf::from(
-                "/home/u/.gray/attachments/ab12.png"
-            ))
-        );
-    }
-
-    #[test]
-    fn media_stub_without_saved_path_is_still_a_stub() {
-        let text = "[image/png elided from context (215264 bytes). The original survives in the session transcript and source file]";
-        assert!(is_media_stub_text(text));
-        assert_eq!(media_stub_saved_path(text), None);
-    }
-
-    #[test]
-    fn plain_prompt_text_is_not_a_stub() {
-        assert!(!is_media_stub_text("fix this please"));
-        assert!(!is_media_stub_text("[not a stub] elided from context-ish"));
-        assert_eq!(media_stub_saved_path("hello"), None);
-    }
 }

@@ -98,9 +98,6 @@ pub(crate) fn turn_footer(
     }
 }
 
-/// The /context Compaction row's picker: "Same as chat model" plus the
-/// current provider's models. Saves the pick, swaps the live agent's
-/// compaction provider, and returns a change line (None when unchanged).
 async fn pick_compaction_model(
     config: &mut Config,
     cwd: &Path,
@@ -112,7 +109,6 @@ async fn pick_compaction_model(
     let mut items: Vec<(String, String)> = vec![(String::new(), SAME.to_string())];
     let mut rows = crate::setup::canonical_model_rows(config);
     if rows.is_empty() {
-        // Nothing cached for this provider yet: ask it.
         rows = crate::setup::provider_models_for_config(config).1;
     }
     items.extend(rows.into_iter().filter(|(id, _)| !id.is_empty()));
@@ -211,8 +207,6 @@ pub(crate) async fn handle_context_window(
             let model = config.model.clone().unwrap_or_default();
             let breakdown = collect_parts(cwd, agent, tui);
             let bg = tui.map(|s| s.lock().expect("tui lock").snapshot());
-            // Changes made across reopenings (the compaction picker closes
-            // and reopens the modal) are reported once, at the end.
             let mut changes: Vec<String> = Vec::new();
             loop {
                 let res = with_modal_sync(tui, || {

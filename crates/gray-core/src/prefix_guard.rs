@@ -48,16 +48,10 @@ impl Fingerprint {
         self.messages.len()
     }
 
-    /// Digest of the stored message at `index`; lets a caller re-derive
-    /// wire-only entries (the synthetic continue tail) during prefix proofs.
     pub fn message_digest_at(&self, index: usize) -> Option<u64> {
         self.messages.get(index).copied()
     }
 
-    /// True when a request built from `model_id`/`system`/`tools`/`messages`
-    /// provably repeats the last sent request as a prefix — the provider
-    /// would serve it from the prompt cache. Extra trailing entries are
-    /// fine: they extend the cache rather than invalidating it.
     pub fn shared_prefix_ok(
         &self,
         model_id: &str,
@@ -77,7 +71,6 @@ impl Fingerprint {
     }
 }
 
-/// Digest of one message, exposed for re-deriving wire-only tail entries.
 pub(crate) fn message_digest(m: &Message) -> u64 {
     digest(m)
 }
@@ -91,9 +84,6 @@ pub fn fingerprint(model_id: &str, req: &ChatRequest) -> Fingerprint {
     }
 }
 
-/// Plain-language cause for a cache-miss notice. `None` when the change sits at
-/// the tail of the history (normal growth), which cannot cost a cache miss
-/// worth explaining.
 pub fn describe(change: Change, announced: Option<&str>, prev_len: usize) -> Option<String> {
     let known = |r: &str| match r {
         "media payload budget" => "older images dropped from context".to_string(),
@@ -141,8 +131,6 @@ pub fn diff(prev: &Fingerprint, next: &Fingerprint) -> Option<Change> {
     })
 }
 
-/// Where each sent request's fingerprint is reported; the REPL persists it
-/// beside the session file.
 pub type FingerprintSink = Arc<dyn Fn(&Fingerprint) + Send + Sync>;
 
 #[derive(Debug, Default)]
@@ -160,8 +148,6 @@ impl PrefixGuard {
         self.last.as_ref()
     }
 
-    /// Seed from a saved session so the first request after a restart is
-    /// compared with the last one sent before it.
     pub fn seed(&mut self, fp: Fingerprint) {
         if self.last.is_none() {
             self.last = Some(fp);

@@ -8,7 +8,6 @@ pub(super) fn md_style(t: &Theme) -> TextViewStyle {
     )
 }
 
-/// A timeline row: one item, or a run of tool activity folded together.
 pub(super) enum Row {
     Item(usize),
     Group(std::ops::Range<usize>),
@@ -23,8 +22,6 @@ impl Row {
     }
 }
 
-/// Checkpoints stay as their own row: they sit before the prompt, not in the
-/// turn. Errors too: folded into "Worked for …" the failure text was hidden.
 pub(super) fn groupable(item: &Item) -> bool {
     matches!(item, Item::Activity { kind, .. } if kind != "checkpoint" && kind != "error")
 }
@@ -80,7 +77,6 @@ impl GroupInfo {
     }
 }
 
-/// "8s", "1m", "1m 12s".
 pub(super) fn fmt_elapsed(secs: i64) -> String {
     let (m, s) = (secs / 60, secs % 60);
     match (m, s) {
@@ -90,8 +86,6 @@ pub(super) fn fmt_elapsed(secs: i64) -> String {
     }
 }
 
-/// The turn runs from the prompt before the group to the reply after it
-/// (or the group's last step when the turn ended without a reply).
 pub(super) fn group_info(items: &[Item], r: &std::ops::Range<usize>, running: bool) -> GroupInfo {
     let start = item_at(&items[r.start.saturating_sub(1)]);
     let end = match items.get(r.end) {
@@ -156,8 +150,6 @@ pub(super) fn render_item(item: &Item, t: &Theme, burst: bool) -> AnyElement {
         } => {
             let err = kind == "error";
             if err {
-                // The whole message (capped), wrapped: the one-line form
-                // truncated exactly the part that says what went wrong.
                 let mut body: String = detail.lines().take(8).collect::<Vec<_>>().join("\n");
                 if detail.lines().count() > 8 {
                     body.push_str("\n…");
@@ -304,10 +296,7 @@ pub(super) fn bg_rows(cx: &mut Context<GrayApp>, app: &GrayApp) -> Vec<AnyElemen
         .collect()
 }
 
-/// One-line preview of `text` around the first case-insensitive hit of `q`.
 pub(super) fn snippet(text: &str, q: &str, width: usize) -> Option<String> {
-    // Lowercase one char per original char so match indexes line up with
-    // `chars` (`str::to_lowercase` can expand, e.g. 'İ' -> "i̇").
     let chars: Vec<char> = text.chars().collect();
     let lower: Vec<char> = chars
         .iter()
@@ -336,8 +325,6 @@ pub(super) fn snippet(text: &str, q: &str, width: usize) -> Option<String> {
     Some(out)
 }
 
-/// First `n` chars of `text`, flattened to one line with markdown
-/// emphasis/code markers dropped (notification bodies are plain text).
 pub(super) fn preview(text: &str, n: usize) -> String {
     let flat = text
         .split_whitespace()

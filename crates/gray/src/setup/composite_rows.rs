@@ -163,8 +163,6 @@ fn synthesize(
     })
 }
 
-/// A file's (mtime, len), or None when it can't be read — the validity
-/// check for the memoized declarations below.
 type Stamp = Option<(std::time::SystemTime, u64)>;
 
 fn stamp(path: &Path) -> Stamp {
@@ -204,15 +202,10 @@ struct DeclsMemo {
     home: PathBuf,
     project: Option<PathBuf>,
     global: Option<PathBuf>,
-    /// Every lock and manifest file the scan consulted, with its stamp.
     read: Vec<(PathBuf, Stamp)>,
     decls: Vec<CompositeRowDecl>,
 }
 
-/// Parsing every enabled plugin's manifest costs one read + JSON parse per
-/// plugin (~70 on a full install), and model lists are loaded per provider
-/// row as the /models rail moves. The scan is reused while none of the
-/// files it read have changed (re-stat'ing them is ~70 cheap syscalls).
 static DECLS_MEMO: std::sync::Mutex<Option<DeclsMemo>> = std::sync::Mutex::new(None);
 
 fn composite_decls(home: &Path) -> Vec<CompositeRowDecl> {
@@ -270,8 +263,6 @@ pub(crate) fn extend_with_composites(home: &Path, list_key: &str, rows: &mut Vec
     extend_with_composites_in(home, &lists, list_key, rows);
 }
 
-/// [`extend_with_composites`] against already-parsed `lists`, which must
-/// hold `list_key`'s own `rows` (or lack the key when they're empty).
 pub(crate) fn extend_with_composites_in(
     home: &Path,
     lists: &BTreeMap<String, Vec<CachedRow>>,

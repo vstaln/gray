@@ -18,15 +18,10 @@ pub struct BackgroundSnapshot {
     pub home_session: Option<String>,
     pub attachments: Vec<std::path::PathBuf>,
     pub screen: Option<ratatui::buffer::Buffer>,
-    /// Memoized `rebuild_transcript` keyed on (cols, rows). Modal loops
-    /// repaint this backdrop every frame, but the snapshot is frozen —
-    /// shared across clones so a modal's copy stays warm.
     #[allow(clippy::type_complexity)]
     pub transcript_cache: std::rc::Rc<
         std::cell::RefCell<Option<(usize, u16, std::rc::Rc<Vec<ratatui::text::Line<'static>>>)>>,
     >,
-    /// Memoized painted backdrop keyed on (area, theme); see
-    /// [`render_dimmed_background`].
     pub backdrop_cache: std::rc::Rc<
         std::cell::RefCell<
             Option<(
@@ -69,8 +64,6 @@ impl BackgroundSnapshot {
     }
 
     pub fn rebuild_transcript(&self, w: usize) -> std::rc::Rc<Vec<ratatui::text::Line<'static>>> {
-        // Skip the ioctl off-tty (tests, pipes): the fallback is constant and
-        // a terminal's ownness can't change for stdout.
         static IS_TTY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let rows = if *IS_TTY.get_or_init(|| std::io::IsTerminal::is_terminal(&std::io::stdout())) {
             crossterm::terminal::size().map(|(_, r)| r).unwrap_or(24)
@@ -180,9 +173,6 @@ fn pad_backdrop_line(
     line
 }
 
-/// Paint the frozen backdrop behind a modal. Modal loops call this every
-/// frame, but the snapshot never changes while the modal is open, so the
-/// painted cells are memoized per (area, theme) and copied in afterwards.
 pub fn render_dimmed_background(frame: &mut ratatui::Frame, bg: &BackgroundSnapshot) {
     let area = frame.area();
     if area.width == 0 || area.height == 0 {
@@ -512,8 +502,6 @@ fn paint_dimmed_background(
     if needs_gap {
         full_screen_lines.push(pad_backdrop_line(Line::from(""), w));
     }
-    // Same as the home band above: keep the composer box's silhouette but
-    // drop its text so a dimmed prompt can't peek out beside the modal.
     for l in bottom_box_lines {
         let mut line = Line::from("").style(l.style);
         if line.style.bg.is_none() {

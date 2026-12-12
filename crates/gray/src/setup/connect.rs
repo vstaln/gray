@@ -731,9 +731,6 @@ fn connect_modal(
                                             );
                                         }
                                     })?;
-                                    // Probe on a detached thread so esc can
-                                    // cancel the wait instead of blocking the
-                                    // modal for the full connect timeout.
                                     let probe_rx =
                                         context::probe_custom_endpoint_detached(&normalized);
                                     let (probed, b) = loop {
@@ -909,9 +906,6 @@ fn connect_modal(
                                         && item.id != "custom"
                                         && env_var.is_none()
                                     {
-                                        // A provider that already holds a key gains this
-                                        // one as another pool member, pinned; a plain key
-                                        // entry becomes a pool only now.
                                         if key_buf.is_empty() {
                                             save_auth_key(&pid, &final_key)?;
                                         } else {

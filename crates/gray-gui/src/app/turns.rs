@@ -1,8 +1,6 @@
 use super::*;
 
 impl GrayApp {
-    /// Queue an in-app toast; `poll` hands it to the window's notification
-    /// layer (it needs the `Window`, which most callers don't have).
     pub(super) fn toast(&mut self, msg: impl Into<String>, error: bool) {
         let msg = msg.into();
         self.toast = Some(ActiveToast {
@@ -15,9 +13,6 @@ impl GrayApp {
         self.toast_queue.push((msg, error));
     }
 
-    /// Tell the user a background thread finished or needs approval: a
-    /// system notification (plus in-app toast) when the window is unfocused
-    /// or the thread isn't the one on screen. Opt-in via the `notify` setting.
     pub(super) fn notify_turn(
         &self,
         tid: &str,
@@ -138,7 +133,6 @@ impl GrayApp {
             return;
         }
         if gray && !self.ensure_engine(&tid) {
-            // Spawn failure already toasted; keep the draft.
             return;
         }
         self.composer
@@ -151,8 +145,6 @@ impl GrayApp {
                 title,
             });
         }
-        // Only a new checkpoint when the tree changed since the thread's last
-        // one; otherwise every turn repeated an identical restore point.
         let last_checkpoint = self.last_checkpoint();
         if git::is_repo(&root)
             && let Some(tree) = git::checkpoint(&root)
@@ -213,8 +205,6 @@ impl GrayApp {
         cx.notify();
     }
 
-    /// Route a `/` line: gray-engine threads go through the protocol (gray
-    /// commands win collisions), legacy-provider threads keep the local map.
     pub(super) fn dispatch_slash(
         &mut self,
         cmd: &str,
@@ -407,7 +397,6 @@ impl GrayApp {
             }
         }
         if !self.terminal_rx.is_empty() {
-            // Follow new output only when the user is already at the bottom.
             let ts = &self.terminal_scroll;
             let term_at_bottom = ts.max_offset().y + ts.offset().y <= px(24.);
             let before = self.terminal_lines.len();
@@ -448,8 +437,6 @@ impl GrayApp {
                 self.terminal_scroll.scroll_to_bottom();
             }
         }
-        // Focused: the in-app toast card shows it. Unfocused: fall back to the
-        // window's notification stack so the user still sees it.
         if !window.is_window_active() {
             for (msg, err) in std::mem::take(&mut self.toast_queue) {
                 let kind = if err {
@@ -458,8 +445,6 @@ impl GrayApp {
                     NotificationType::Info
                 };
                 window.push_notification(Notification::new().with_type(kind).message(msg), cx);
-                // The window stack shows it; a second in-app card would
-                // duplicate it.
                 if let Some(active) = &mut self.toast {
                     active.in_stack = true;
                 }
@@ -475,7 +460,6 @@ impl GrayApp {
             self.toast = None;
             changed = true;
         }
-        // Every pane follows its own thread's stream.
         let mut notify = false;
         for j in 0..self.panes.len() {
             notify |= self.with_pane(j, |this| this.follow_step(changed, cx));
@@ -483,16 +467,11 @@ impl GrayApp {
         if notify {
             cx.notify();
         } else if !self.turns.is_empty() && self.ticks.is_multiple_of(3) {
-            // Keep the elapsed-time label ticking between stream events
-            // (and under reduced motion, when no animation frames run).
             cx.notify();
         }
         self.apply_scroll_target(cx);
     }
 
-    /// A turn finished (Done/Error from a legacy provider, `turn_end` or
-    /// engine death from the stdio engine): flush buffers, persist the
-    /// assistant message, stamp the thread status.
     pub(super) fn finish_turn(
         &mut self,
         tid: &str,
@@ -501,7 +480,6 @@ impl GrayApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // The live group goes back to its default (closed) when the turn ends.
         if let Some(th) = self.store.state.thread(tid)
             && let Some(Row::Group(r)) = timeline_rows(&th.items).last()
         {
@@ -558,8 +536,6 @@ impl GrayApp {
                         at: now(),
                     });
                     let msg = format!("Turn failed: {}", e.lines().next().unwrap_or(""));
-                    // notify_turn already pushed an in-app notification;
-                    // the failure also shows inline in the timeline.
                     if !notified {
                         self.toast(msg, true);
                     }
@@ -575,11 +551,8 @@ impl GrayApp {
         self.refresh_workspace(cx);
     }
 
-    /// Pin the live pane's timeline to the bottom while it follows; returns
-    /// whether a re-render is needed.
     fn follow_step(&mut self, mut changed: bool, cx: &mut Context<Self>) -> bool {
         if self.active_thread != self.follow_thread {
-            // A freshly opened thread starts at its latest message.
             self.follow_thread = self.active_thread.clone();
             self.follow = true;
             if let Some(id) = &self.active_thread {
@@ -593,12 +566,8 @@ impl GrayApp {
             if at_bottom {
                 self.follow = true;
             } else if off != self.last_offset {
-                // The offset moved without content pinning it: the user scrolled.
                 self.follow = false;
             } else if self.follow && self.scroll.max_offset().y != self.last_max {
-                // Content grew under us (fold opened, text reflowed): re-pin.
-                // Gated on the max changing: with no timeline laid out (empty
-                // thread) the offsets are stale and this would fire forever.
                 changed = true;
             }
             if was != self.follow {
@@ -613,8 +582,6 @@ impl GrayApp {
         changed
     }
 
-    /// Scroll the timeline so a search hit is at the top. Item bounds only
-    /// exist after the thread has been laid out, so retry for a few frames.
     pub(super) fn apply_scroll_target(&mut self, cx: &mut Context<Self>) {
         let Some((tid, ix, tries)) = self.scroll_target.clone() else {
             return;
@@ -624,12 +591,10 @@ impl GrayApp {
             return;
         }
         if tries < 2 {
-            // Bounds still describe the previous layout until it re-renders.
             self.scroll_target = Some((tid, ix, tries + 1));
             cx.notify();
             return;
         }
-        // Timeline children are rows (tool runs fold into one), not items.
         let row = self
             .store
             .state
@@ -644,8 +609,6 @@ impl GrayApp {
             cx.notify();
             return;
         };
-        // Offset from the top of the first item is layout-stable, so this
-        // works no matter where the timeline is currently scrolled.
         let max = self.scroll.max_offset().y;
         let y = (item.top() - first.top() - px(16.)).max(px(0.)).min(max);
         self.scroll.set_offset(point(px(0.), -y));
@@ -674,7 +637,6 @@ impl GrayApp {
             .unwrap_or(root);
         self.terminal_lines.push(format!("$ {cmd}"));
         self.terminal_rx.push(workspace::run_shell(&cwd, &cmd));
-        // Running a command always jumps to its output.
         self.terminal_scroll.scroll_to_bottom();
         cx.notify();
     }

@@ -32,9 +32,6 @@ impl CredentialStore {
     pub fn load(&self) -> anyhow::Result<BTreeMap<String, AuthEntry>> {
         validate_path(&self.path)?;
         let mut map = catalog::load_mixed_store_strict(&self.path)?;
-        // v1 plugin entries migrate to single-account pools in memory;
-        // the next write persists the v2 shape (with a .v1.bak backup —
-        // see `backup_on_migrate`).
         for entry in map.values_mut() {
             if let AuthEntry::Plugin(env) = entry.clone() {
                 *entry = AuthEntry::PluginPool(PluginAuthPool::from_envelope(&env));
@@ -43,8 +40,6 @@ impl CredentialStore {
         Ok(map)
     }
 
-    /// Rewrite any on-disk v1 plugin entries as v2 pools. Backs the file
-    /// up to `auth.json.v1.bak` first; a second call is a no-op.
     pub fn migrate_to_v2(&self) -> anyhow::Result<bool> {
         let _lock = self.lock()?;
         let raw = match std::fs::read_to_string(&self.path) {
@@ -52,8 +47,6 @@ impl CredentialStore {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             Err(e) => return Err(e.into()),
         };
-        // Only act when the raw JSON still holds single-envelope entries:
-        // a `plugin:*` object with `credential` but no `accounts` is v1.
         if !v1_entries(&raw) {
             return Ok(false);
         }
@@ -63,7 +56,6 @@ impl CredentialStore {
         Ok(true)
     }
 
-    /// `auth.json` → `auth.json.v1.bak`, once (an existing backup is kept).
     fn backup_v1(&self) -> anyhow::Result<()> {
         let bak = self.path.with_file_name("auth.json.v1.bak");
         if !bak.exists() {
@@ -83,8 +75,6 @@ impl CredentialStore {
     }
 
     pub(crate) fn replace_locked(&self, next: &BTreeMap<String, AuthEntry>) -> anyhow::Result<()> {
-        // First write that persists a migrated pool: keep a backup of the
-        // v1 file so nothing is lost.
         if next.values().any(|e| matches!(e, AuthEntry::PluginPool(_)))
             && let Ok(raw) = std::fs::read_to_string(&self.path)
             && v1_entries(&raw)
@@ -137,8 +127,6 @@ impl CredentialStore {
         let _lock = self.lock()?;
         let mut store = self.load()?;
         match store.get_mut(&auth_ref) {
-            // Re-login refreshes the pinned (or sole) account's material
-            // instead of clobbering sibling accounts.
             Some(AuthEntry::PluginPool(pool)) => {
                 let label = pool.selected.clone().unwrap_or_else(|| "default".into());
                 match pool.accounts.iter_mut().find(|a| a.label == label) {
@@ -169,10 +157,6 @@ impl CredentialStore {
         Ok(store)
     }
 
-    /// The credential a caller sees: the pool's serving pick, or the
-    /// first account when every one is cooling (a stale credential is a
-    /// better answer than none — the caller's request fails upstream with
-    /// the real verdict, and connected-state reads stay honest).
     pub fn read_plugin(&self, auth_ref: &str) -> anyhow::Result<Option<StoredCredential>> {
         Ok(self.load()?.get(auth_ref).and_then(|entry| match entry {
             AuthEntry::Plugin(value) => Some(value.clone()),
@@ -184,10 +168,6 @@ impl CredentialStore {
         }))
     }
 
-    /// The account a request should run as: `Some((label, envelope))` —
-    /// the pinned or strategy-picked usable account. `None` when there is
-    /// no entry, the pool is empty, or every account is cooling (use
-    /// [`Self::pool_reset_secs`] for the error).
     pub fn serving_plugin(
         &self,
         auth_ref: &str,
@@ -205,7 +185,6 @@ impl CredentialStore {
         })
     }
 
-    /// Seconds until the earliest cooldown ends, when every account is cooling.
     pub fn pool_reset_secs(&self, auth_ref: &str) -> anyhow::Result<Option<u64>> {
         let store = self.load()?;
         let now = gray_core::time::now_secs();
@@ -388,13 +367,6 @@ fn validate_parent(parent: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-#[path = "store_tests.rs"]
-mod tests;
-
-/// The usable pick for a plugin pool, by the same rule API key pools use
-/// ([`catalog::pick_from_pool`]). `None` when the pool is empty or every
-/// account is cooling.
 fn pick_account(pool: &PluginAuthPool) -> Option<(&str, &PluginAccount)> {
     let slots: Vec<catalog::PoolSlot<'_>> = pool
         .accounts

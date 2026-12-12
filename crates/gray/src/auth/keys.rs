@@ -11,19 +11,13 @@ use tokio::sync::Mutex;
 use super::store::CredentialStore;
 use crate::setup::catalog::{self, AuthEntry, KeyPool};
 
-/// How long a failure parks a key when the provider named no window.
 const RATE_LIMIT_COOLDOWN_SECS: u64 = 60;
 const QUOTA_COOLDOWN_SECS: u64 = 3600;
 const UNAUTHORIZED_COOLDOWN_SECS: u64 = 24 * 3600;
 
-/// Serves one API key per request out of a provider's `auth.json` key pool:
-/// acquire picks the currently serving key under the shared pool rule and
-/// stamps `last_used_at`, report parks a key that failed so the next
-/// acquire moves on to another.
 pub struct KeyPoolSource {
     provider_id: String,
     store: CredentialStore,
-    /// Serialises the read-modify-write of one pool entry.
     write: Mutex<()>,
 }
 
@@ -46,7 +40,6 @@ impl KeyPoolSource {
         }
     }
 
-    /// Seconds until the earliest cooldown ends, when every key is cooling.
     async fn reset_secs(&self) -> Option<u64> {
         let now = gray_core::time::now_secs();
         let pool = self.pool(|_| true).await;
@@ -59,8 +52,6 @@ impl KeyPoolSource {
         Some(earliest.saturating_sub(now))
     }
 
-    /// The pool under this provider id, as a value: a plain string entry
-    /// reads as a one-key pool.
     async fn pool(&self, keep: impl Fn(&KeyPool) -> bool) -> KeyPool {
         let entry = self
             .store
@@ -89,9 +80,6 @@ impl KeyPoolSource {
         }
     }
 
-    /// Rewrite the entry under the auth lock: `f` gets the pool as stored
-    /// and returns the pool to write back. Nothing is written for a provider
-    /// with no entry, so a source for an unused provider never creates one.
     async fn update<T>(&self, f: impl FnOnce(&mut KeyPool) -> Option<T>) -> Option<T> {
         let _guard = self.write.lock().await;
         let _lock = self.store.lock().ok()?;
@@ -173,16 +161,6 @@ pub fn key_pool_source(provider_id: impl Into<String>, path: PathBuf) -> Arc<Key
     KeyPoolSource::new(provider_id, CredentialStore::new(path))
 }
 
-/// The auth.json a key pool lives in.
-pub fn key_pool_source_for(
-    provider_id: impl Into<String>,
-    home: &std::path::Path,
-) -> Arc<KeyPoolSource> {
-    key_pool_source(provider_id, home.join("auth.json"))
-}
-
-/// Whether `provider_id` holds more than one key, the only case a pool
-/// source has anything to rotate.
 pub fn has_multiple_keys(provider_id: &str, path: &std::path::Path) -> bool {
     match catalog::load_mixed_store(path).remove(provider_id) {
         Some(AuthEntry::KeyPool(pool)) => pool.keys.len() > 1,

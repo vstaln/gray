@@ -183,9 +183,6 @@ pub(crate) fn anstyle_to_ratatui_color(color: anstyle::Color) -> ratatui::style:
     }
 }
 
-/// `adapt_color` for a ratatui `Color`: downgrades 24-bit RGB and 256-color
-/// indices to the detected terminal level. `Color::Reset` stays `Reset`;
-/// under `ColorLevel::None` (`NO_COLOR`) every color collapses to `Reset`.
 #[must_use]
 pub fn adapt_ratatui_color(color: ratatui::style::Color) -> ratatui::style::Color {
     use ratatui::style::Color as RC;

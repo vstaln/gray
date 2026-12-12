@@ -1,11 +1,3 @@
-//! Persistent `gray --stdio` client: one long-lived engine process per IDE
-//! thread, spoken over newline-delimited JSON.
-//!
-//! Wire shape is documented in `crates/gray/docs/stdio-protocol.md`: requests
-//! go in as `{"type": "...", "id": N}`, every emitted row carries the protocol
-//! envelope (`seq`, `session_id`, `req`, `turn_id`). `Engine` is deliberately
-//! thin — it owns the child process, a stdin writer and a reader thread that
-//! hands every decoded row to the app over `rx`.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
@@ -17,10 +9,8 @@ use std::thread;
 
 use serde_json::{Value, json};
 
-/// A decoded stdout row, or the engine process exiting.
 pub enum EngineMsg {
     Row(Value),
-    /// Process ended; carries the tail of stderr for error reporting.
     Died(String),
 }
 
@@ -33,10 +23,6 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// Spawn `gray --stdio` in `cwd`. `provider`/`model` mirror the CLI flags;
-    /// `effort` rides the env var the CLI already honors. The caller refines
-    /// all three afterwards via `set_model` (effort is not a CLI flag and a
-    /// `resume` may adopt the session's model).
     pub fn spawn(cwd: &Path, provider: &str, model: &str, effort: &str) -> Result<Self, String> {
         let bin = crate::provider::gray_bin();
         let mut cmd = Command::new(bin);
@@ -93,8 +79,6 @@ impl Engine {
         self.dead.load(Ordering::SeqCst)
     }
 
-    /// Write one request. Returns the request id assigned (an existing `"id"`
-    /// in `v` is kept verbatim).
     pub fn request(&self, v: &Value) -> Result<u64, String> {
         let id = self.next_req.fetch_add(1, Ordering::SeqCst);
         let mut row = v.clone();

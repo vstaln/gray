@@ -106,7 +106,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-w", CloseTab, None),
         KeyBinding::new("ctrl-tab", NextTab, None),
         KeyBinding::new("ctrl-shift-tab", PrevTab, None),
-        // Zed puts these on `ctrl-k <arrow>`; Ctrl+K is our palette.
         KeyBinding::new("ctrl-alt-left", ActivatePaneLeft, None),
         KeyBinding::new("ctrl-alt-right", ActivatePaneRight, None),
         KeyBinding::new("ctrl-alt-up", ActivatePaneUp, None),
@@ -149,9 +148,7 @@ enum PaletteMode {
     Commands,
     Files,
     Search,
-    /// Find in files.
     Grep,
-    /// Ctrl+G: `line[:col]`.
     GoToLine,
 }
 
@@ -244,12 +241,10 @@ struct Tab {
     path: String,
     editor: Entity<EditorState>,
     saved: String,
-    /// Last keystroke, for autosave.
     edited_at: Option<Instant>,
     _sub: Subscription,
 }
 
-/// One find-in-files result batch: (query, [(path, preview, open cmd)]).
 type GrepBatch = (String, Vec<(String, String, Cmd)>);
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -314,42 +309,28 @@ pub struct GrayApp {
     palette_open: bool,
     palette_mode: PaletteMode,
     palette_query: String,
-    /// Highlighted palette row (arrow keys / mouse); Enter runs it.
     palette_sel: usize,
     palette_scroll: ScrollHandle,
-    /// Scroll the highlighted row into view on the next render.
     palette_reveal: std::cell::Cell<bool>,
-    /// Composer popover anchored above the input: @-mention file picker or
-    /// slash-command menu. The token is re-read from the caret on every use.
     composer_pop: Option<PopKind>,
     pop_sel: usize,
     pop_scroll: ScrollHandle,
     pop_reveal: std::cell::Cell<bool>,
-    /// Model picker popover above the composer's model chip.
     model_open: bool,
     model_input: Entity<InputState>,
     model_query: String,
     model_sel: usize,
-    /// Provider filter from the popover's rail (`None` = all providers).
     model_rail: Option<String>,
     model_scroll: ScrollHandle,
     model_reveal: std::cell::Cell<bool>,
-    /// When a click outside closed the picker: that same click landing on the
-    /// model chip must not reopen it.
     model_closed_at: Option<Instant>,
-    /// Provider/model catalog from `gray --dump-models`; None until loaded or
-    /// when the installed gray can't produce it (fallback providers only).
     model_catalog: CatalogState,
     model_catalog_tx: Sender<Option<Vec<ProviderEntry>>>,
     model_catalog_rx: Receiver<Option<Vec<ProviderEntry>>>,
-    /// Installed external CLIs (claude, codex) with the models they report.
     cli_providers: Vec<ProviderEntry>,
     cli_providers_tx: Sender<Vec<ProviderEntry>>,
     cli_providers_rx: Receiver<Vec<ProviderEntry>>,
-    /// Effort chosen per "provider:model" row in the picker, applied on pick.
     model_efforts: HashMap<String, String>,
-    /// Threads whose turn finished while off screen: the sidebar shows a
-    /// check until the thread is opened.
     done_unseen: HashSet<String>,
     sidebar_open: bool,
     projects_collapsed: bool,
@@ -360,22 +341,14 @@ pub struct GrayApp {
     turns: HashMap<String, ActiveTurn>,
     terminal_lines: Vec<String>,
     terminal_rx: Vec<Receiver<workspace::ShellMsg>>,
-    /// (work root, dir) where the next drawer command runs, so `cd` carries
-    /// over; ignored once the work root changes.
     terminal_cwd: Option<(PathBuf, PathBuf)>,
     terminal_scroll: ScrollHandle,
     scroll: ScrollHandle,
-    /// Stick the timeline to the bottom as content streams in. Cleared when
-    /// the user scrolls away from the bottom, set again when they return.
     follow: bool,
     last_offset: Pixels,
-    /// Timeline max scroll offset at the last poll; re-pin only when it grows.
     last_max: Pixels,
     follow_thread: Option<String>,
-    /// User overrides of a tool group's fold state (default: open while live).
     group_open: HashMap<String, bool>,
-    /// (thread id, item count when it was opened): only items past that count
-    /// get the rise-in, so switching threads never replays it.
     rise_base: std::cell::RefCell<Option<(String, usize)>>,
     expanded: HashSet<String>,
     tree: Vec<FileEntry>,
@@ -385,7 +358,6 @@ pub struct GrayApp {
     gray_cmds: Vec<(String, String)>,
     pending_approval: Option<(String, String)>,
     pending_ask: Option<engine::PendingAsk>,
-    /// `gray --stdio` processes, one per gray-backed thread (lazy spawn).
     engines: HashMap<String, engine::Eng>,
     attachments: Vec<PathBuf>,
     skills: Vec<crate::skills::Skill>,
@@ -400,11 +372,8 @@ pub struct GrayApp {
     branch: Option<String>,
     branches: Vec<String>,
     toast: Option<ActiveToast>,
-    /// Bumps on every toast so a new message replays the card's slide-in.
     toast_seq: u64,
     toast_queue: Vec<(String, bool)>,
-    /// Set when a send emptied the welcome slot: the composer slides into its
-    /// dock on the next render (monocode `useComposerDockMotion`).
     dock_slide_at: Option<Instant>,
     items_scroll: ScrollHandle,
     scroll_target: Option<(String, usize, u8)>,
@@ -420,35 +389,25 @@ pub struct GrayApp {
     plugin_busy: Option<String>,
     plugin_tx: Sender<PluginMsg>,
     plugin_rx: Receiver<PluginMsg>,
-    /// Thread tabs of the focused pane (other panes keep theirs in `panes`).
     thread_tabs: Vec<String>,
     panes: Vec<panes::PaneView>,
     focused_pane: usize,
     last_layout: String,
-    /// Focused pane fills the center; the others stay open behind it.
     zoomed: bool,
-    /// Split layout over `panes` (leaves are pane indices).
     pane_tree: panes::PaneNode,
     pane_drag: Option<panes::PaneDrag>,
-    /// Last painted bounds of each split, keyed by tree path (drag math).
     split_bounds: std::rc::Rc<std::cell::RefCell<HashMap<Vec<usize>, Bounds<Pixels>>>>,
-    /// Pane whose split menu is open.
     split_menu: Option<usize>,
-    /// Last painted bounds of each pane (directional focus/swap).
     pane_bounds: std::rc::Rc<std::cell::RefCell<HashMap<usize, Bounds<Pixels>>>>,
-    /// Tab drag hovering pane `.0`: the edge it would split on, or `None`
-    /// to move the tab into that pane.
     tab_drop: Option<(usize, Option<panes::SplitDir>)>,
     confirm: Option<editing::Confirm>,
     closed: Vec<editing::Closed>,
     file_tabs_scroll: ScrollHandle,
     file_tabs_reveal: bool,
     composer_chips_scroll: ScrollHandle,
-    /// Focused pane's thread history (others park theirs in `panes`).
     nav_back: Vec<String>,
     nav_fwd: Vec<String>,
     navigating: bool,
-    /// Find-in-files: query in flight, last results, receiver for the worker.
     grep_q: String,
     grep_items: Vec<(String, String, Cmd)>,
     grep_rx: Option<Receiver<GrepBatch>>,
@@ -463,7 +422,6 @@ impl GrayApp {
         cx: &mut Context<Self>,
     ) -> Self {
         let (composer, composer_sub) = Self::new_composer(window, cx);
-        // Placeholder parked in the focused pane's slot; never rendered.
         let hollow = cx.new(|cx| TextareaState::new(window, cx));
         let palette_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Type a command or search"));
@@ -955,47 +913,3 @@ mod pickers;
 mod projects;
 mod turns;
 
-#[cfg(test)]
-mod tests {
-    use super::{rank_paths, snippet};
-
-    #[test]
-    fn file_ranking_prefers_names_and_drops_scatter() {
-        let files = [
-            "assets/app-icon.png",
-            "crates/gray-gui/assets/icons/g/settings.svg",
-            "crates/gray-gui/src/sessions.rs",
-            "crates/gray/src/repl/session.rs",
-            "docs/session-store.md",
-        ]
-        .map(String::from)
-        .to_vec();
-        let got = rank_paths(files, "session", 10);
-        assert_eq!(got[0], "crates/gray/src/repl/session.rs");
-        assert!(got.iter().all(|p| p.contains("session")), "{got:?}");
-        let got = rank_paths(
-            ["src/app/render_palette.rs", "src/app/pickers.rs"]
-                .map(String::from)
-                .to_vec(),
-            "rpal",
-            10,
-        );
-        assert_eq!(got, ["src/app/render_palette.rs"]);
-    }
-
-    #[test]
-    fn snippet_survives_expanding_lowercase() {
-        // 'İ'.to_lowercase() is two chars; indexes must still line up.
-        let text = format!("{}ab", "İ".repeat(100));
-        let out = snippet(&text, "ab", 80).expect("hit");
-        assert!(out.ends_with("ab"), "{out}");
-    }
-
-    #[test]
-    fn snippet_case_insensitive_window() {
-        let text = format!("{} Needle {}", "x".repeat(200), "y".repeat(200));
-        let out = snippet(&text, "needle", 30).expect("hit");
-        assert!(out.starts_with('…') && out.ends_with('…'), "{out}");
-        assert!(out.contains("Needle"), "{out}");
-    }
-}

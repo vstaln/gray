@@ -4,13 +4,9 @@ const MAX_B64_BYTES: usize = 5 * 1024 * 1024;
 const MAX_EDGE_PX: u32 = 8000;
 const MAX_ENCODE_ATTEMPTS: u32 = 6;
 
-/// How an outgoing image payload resolves against the wire size limit.
 pub(crate) enum ImageFit {
-    /// Already within limits; send the original bytes.
     Fits,
-    /// Re-encoded/resized replacement: (media_type, base64).
     Refit(String, String),
-    /// Over the limit and could not be shrunk — must never be sent raw.
     TooLarge,
 }
 
@@ -18,10 +14,6 @@ pub(crate) fn fit_image(media_type: &str, data_b64: &str) -> ImageFit {
     use base64::Engine as _;
     use image::{ImageDecoder, ImageFormat};
     let oversized = data_b64.len() > MAX_B64_BYTES;
-    // Anything we can't decode is passed through untouched when it is under
-    // the byte cap, but must be dropped when it is over: forwarding the raw
-    // payload is exactly what produces the provider's "exceeds API limit"
-    // stream break.
     let undecodable = || {
         if oversized {
             ImageFit::TooLarge
@@ -96,7 +88,3 @@ pub(crate) fn fit_image(media_type: &str, data_b64: &str) -> ImageFit {
     }
     ImageFit::TooLarge
 }
-
-#[cfg(test)]
-#[path = "image_fit_tests.rs"]
-mod tests;

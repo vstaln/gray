@@ -56,8 +56,6 @@ pub enum CoreEvent {
         usage: Usage,
         info: gray_core::agent::TurnEndInfo,
     },
-    /// The REPL session is up and interactive — plugins use it for
-    /// first-run/detection notices (the old core QoL hook).
     SessionStart {
         interactive: bool,
     },
@@ -91,15 +89,9 @@ pub struct Manifest {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub required_hooks: Vec<String>,
 
-    /// First-argv verbs each declared command may run mid-turn; `""` is
-    /// the bare command and `"*"` allows any argv. Keys that are not
-    /// among `commands` are dropped at parse time.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub turn_local: HashMap<String, Vec<String>>,
 
-    /// Spawn the plugin at session start instead of on first use — for
-    /// plugins that run background work the session depends on (e.g. the
-    /// gateway's cron ticker).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub autostart: bool,
 
@@ -109,8 +101,6 @@ pub struct Manifest {
     #[serde(default)]
     pub subcommands: Vec<String>,
 
-    /// CLI verbs the plugin advertises — `gray <name> <verb>` — also used
-    /// as the slash command's completion set in the REPL.
     #[serde(default)]
     pub completion: Vec<String>,
 
@@ -132,9 +122,6 @@ pub struct Manifest {
     pub provider_errors: Vec<ProviderValidationError>,
 }
 
-/// A plugin's `shell_env` manifest field: static environment contributions
-/// for the bash tool's shell, gated by the `shell.env` capability.
-/// `path_prepend` accepts absolute directories only.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ShellEnvDecl {
     #[serde(default)]
@@ -360,10 +347,6 @@ static INPUT_KEY_HOOKS: std::sync::Mutex<Vec<Arc<dyn PluginHooks>>> =
     std::sync::Mutex::new(Vec::new());
 static INPUT_KEY_ANY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Cache the plugins that claim `input/key`, so a keypress with nobody
-/// listening costs one relaxed load instead of a plugin round trip. Kept
-/// here rather than in the host so the composer can ask without holding the
-/// agent: `build_agent` republishes on every rebuild.
 pub fn set_input_key_hooks(hooks: &[Arc<dyn PluginHooks>]) {
     let claiming: Vec<Arc<dyn PluginHooks>> = hooks
         .iter()
@@ -455,8 +438,6 @@ pub fn merge_manifests(manifests: Vec<Manifest>) -> HashMap<String, String> {
     owner
 }
 
-/// Short human phrasing for a failed plugin spawn — raw io messages like
-/// "No such file or directory (os error 2)" say little about what to do next.
 pub fn friendly_spawn_error(e: &std::io::Error) -> String {
     match e.kind() {
         std::io::ErrorKind::NotFound => {
@@ -467,8 +448,6 @@ pub fn friendly_spawn_error(e: &std::io::Error) -> String {
     }
 }
 
-/// Short human phrasing for a process exit status — users know "killed",
-/// not "signal 15".
 pub fn friendly_exit_status(status: &str) -> String {
     match status {
         "signal 15" | "signal 9" => "killed".to_string(),

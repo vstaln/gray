@@ -252,7 +252,6 @@ pub(crate) async fn run_prompt_turn(
         });
     let key_watcher = {
         if crate::stdio::is_active() {
-            // The protocol owns stdin — a key watcher would eat request bytes.
             tokio::task::spawn_blocking(|| {})
         } else {
             key_watcher::spawn_key_watcher_with_typing(
@@ -430,8 +429,6 @@ pub(crate) async fn run_prompt_turn(
     }
 
     watch_stop.store(true, std::sync::atomic::Ordering::Relaxed);
-    // A run that ended but left "Working…" up for hours had nothing in the
-    // log after "agent run end"; these name which step held the turn open.
     let run_returned = std::time::Instant::now();
     let _ = key_watcher.await;
     slow_turn_end_step("key watcher stop", run_returned);
@@ -686,8 +683,6 @@ fn steer_direct_send(
     msg.map(|m| crate::session_send::prompt_for(&m.from, &m.text))
 }
 
-/// Inbox deliveries (a finished subagent, a cron wake) that land mid-turn
-/// join the running turn instead of waiting for it to end.
 fn steer_inbox(tui: Option<&crate::composer::SharedTui>, sid: Option<&str>) -> Option<String> {
     let home = crate::setup::gray_home().ok()?;
     let delivered = crate::session_mailbox::drain_session_inbox(&home, sid?);

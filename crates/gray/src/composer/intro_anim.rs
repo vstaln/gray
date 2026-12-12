@@ -1,8 +1,6 @@
 use super::*;
 
 impl Tui {
-    /// Skip (a key) or finish the intro. A skip lands on the steady home
-    /// screen at once; a natural finish hands off to the band fade-in.
     pub(crate) fn end_intro(&mut self) {
         self.home_reveal = None;
         if self.intro_started.take().is_some() {
@@ -17,7 +15,6 @@ impl Tui {
         }
     }
 
-    /// The home band's fade-in alpha while it runs; clears itself at 1.
     pub(crate) fn home_reveal_alpha(&mut self) -> Option<f32> {
         let started = self.home_reveal?;
         let t = started.elapsed().as_secs_f32() * 1000.0 / HOME_REVEAL_MS as f32;

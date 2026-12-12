@@ -1,10 +1,6 @@
 use super::*;
 use gray_core::credential::{CredentialError, CredentialFailure};
 
-/// Drives one request across an API-key pool: acquire the serving key, run
-/// the request, and on a failure that blames the key report it and restart
-/// on the next one. Output already streamed is never replayed, so a
-/// rotation only happens before the first delta.
 pub(super) struct PoolDrive {
     pub(super) provider: OpenAiProvider,
     pub(super) request: ChatRequest,
@@ -20,9 +16,6 @@ pub(super) struct PoolDrive {
     pub(super) done: bool,
 }
 
-/// The pool verdict for a failed request, from the classification the
-/// provider already made. `None` means the failure says nothing about the
-/// key, so nothing is parked.
 pub(crate) fn credential_failure(
     err: &ProviderError,
     retry_after: Option<Duration>,
@@ -48,8 +41,6 @@ fn unavailable(e: CredentialError) -> ProviderError {
     }
 }
 
-/// Hand the driver back with the failure, marked finished so the next poll
-/// ends the stream.
 fn finish(
     mut drive: PoolDrive,
     err: ProviderError,

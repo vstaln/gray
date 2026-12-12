@@ -18,7 +18,6 @@ impl std::fmt::Display for Role {
     }
 }
 
-/// Opaque Gemini tool-call state, replayable only to the model that produced it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ThoughtSignature {
     pub signature: String,

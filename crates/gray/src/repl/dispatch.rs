@@ -6,8 +6,6 @@ pub(crate) enum Flow {
     Break,
 }
 
-/// Every slash command the session knows: builtins, plugin commands, then
-/// prompt templates, as `("/name", description)`.
 pub(crate) fn help_entries(hooks: &[Arc<dyn PluginHooks>]) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = REGISTRY
         .iter()
@@ -46,12 +44,10 @@ pub(crate) fn help_text(hooks: &[Arc<dyn PluginHooks>]) -> String {
         .join("\n")
 }
 
-/// `/help` in the TUI: the command list as a picker; the picked command name.
 pub(crate) fn help_picker(
     shared: &crate::composer::SharedTui,
     hooks: &[Arc<dyn PluginHooks>],
 ) -> Option<String> {
-    // One label per row, name then description, so the filter matches both.
     let items: Vec<(String, String)> = help_entries(hooks)
         .into_iter()
         .map(|(name, desc)| {
@@ -330,8 +326,6 @@ pub(crate) async fn dispatch_command(
 
         ReplCommand::Update(arg) => {
             if arg.as_deref().map(str::trim) == Some("everything") {
-                // Provider CLIs + plugins + gray: the qol plugin owns the
-                // update-everything flow now.
                 *pending_command = Some(ReplCommand::Unknown("/qol update".to_string()));
             } else {
                 super::maintenance::handle_update(tui, arg).await;
@@ -760,8 +754,6 @@ pub(crate) async fn dispatch_command(
     })
 }
 
-/// The host's live theme picker, opened by a plugin's `theme` host picker.
-/// Safe mid-turn: it only repaints and saves the theme.
 pub(crate) fn theme_picker(shared: &crate::composer::SharedTui) {
     let tui_shared = Some(shared);
     let bg = shared.lock().expect("tui lock").snapshot();
@@ -830,7 +822,6 @@ pub(crate) fn theme_picker(shared: &crate::composer::SharedTui) {
     }
 }
 
-/// Run the composer action a plugin command asked for, as its key would.
 pub(crate) fn composer_action(
     tui: Option<&crate::composer::SharedTui>,
     key: &str,

@@ -101,12 +101,6 @@ impl Tui {
     }
 
     pub(crate) fn drain_inflight_for_reflow(&mut self) {
-        // Do NOT commit the markdown tail here: finishing the renderer
-        // mid-stream freezes the still-growing paragraph into history and the
-        // rest of the reply continues in a fresh renderer as a second block —
-        // a word torn across the seam plus a gap row. The live tail stays in
-        // `markdown_renderer` and `stream_tail_rows` re-wraps it at the new
-        // width on the next draw.
         self.drain_reveal();
     }
 
@@ -121,9 +115,6 @@ impl Tui {
     }
 
     pub(super) fn reflow_on_resize_inner(&mut self, new_cols: u16) {
-        // One synchronized update: the terminal never shows the cleared
-        // screen between the wipe and the repaint (the intro handoff used
-        // to blank the finished logo for a frame).
         self.begin_sync();
         self.reflow_unsynced(new_cols);
         self.end_sync();

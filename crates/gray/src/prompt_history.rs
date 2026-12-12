@@ -1,7 +1,3 @@
-//! Prompt history persistence: submitted composer prompts are kept in a
-//! JSON-lines file under the gray home so up-arrow / ctrl-r history survives
-//! restarts.
-
 use std::path::{Path, PathBuf};
 
 const CAP: usize = 500;
@@ -42,8 +38,6 @@ fn load_from(path: &Path) -> Vec<Entry> {
     out
 }
 
-/// Append `entry` to `history`, skipping empties and consecutive duplicates
-/// and keeping at most CAP entries. Returns whether the history changed.
 fn push(history: &mut Vec<Entry>, entry: Entry) -> bool {
     if (entry.text.is_empty() && entry.attachments.is_empty()) || history.last() == Some(&entry) {
         return false;
@@ -56,7 +50,6 @@ fn push(history: &mut Vec<Entry>, entry: Entry) -> bool {
     true
 }
 
-/// Append `entry` to `history` and persist it under the gray home.
 pub(crate) fn record(history: &mut Vec<Entry>, text: &str, attachments: &[PathBuf]) {
     if !push(
         history,

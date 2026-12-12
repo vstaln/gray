@@ -272,10 +272,6 @@ async fn build_agent_with(
     Ok(agent)
 }
 
-/// Transport for `config.compaction_model`: the chat config with the model
-/// swapped, built bare (no plugins, no active-model broadcast). Only the
-/// provider is kept; the summary request still carries the chat agent's
-/// system prompt and tools. Any build failure falls back to the chat model.
 pub(crate) async fn compaction_provider(
     config: &Config,
     cwd: &Path,
@@ -300,9 +296,6 @@ pub(crate) async fn compaction_provider(
     }
 }
 
-/// The key-pool credential source for a key-based provider that holds more
-/// than one API key. A single key (or a plugin login) keeps the plain key
-/// path, so nothing but a real pool pays for a source.
 fn key_pool_source(
     config: &Config,
 ) -> Option<std::sync::Arc<dyn gray_core::credential::CredentialSource>> {
@@ -379,8 +372,6 @@ async fn build_agent_inner(
             .or(saved.tool_inline_bytes)
             .unwrap_or(gray_core::tool_out::DEFAULT_INLINE_BYTES),
     );
-    // Plugin-credentialed providers are subscription logins: a cold resend
-    // isn't re-billed, so there is nothing to confirm.
     crate::cache::set_cold_confirm_usd(if config.uses_plugin_credentials() {
         0.0
     } else {

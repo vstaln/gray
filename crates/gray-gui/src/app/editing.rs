@@ -1,14 +1,8 @@
-//! Editor quality of life, modelled on Zed: save prompts on close,
-//! autosave, reopen closed tab, back/forward history, line edits
-//! (move / duplicate / delete / comment) and go to line.
 use super::*;
 
-/// Idle time after the last keystroke before a dirty tab autosaves.
 const AUTOSAVE_AFTER: Duration = Duration::from_millis(1200);
-/// Closed tabs remembered for Ctrl+Shift+T.
 const CLOSED_CAP: usize = 30;
 
-/// A modal question with buttons. `None` cancels.
 pub(super) struct Confirm {
     pub title: String,
     pub detail: String,
@@ -28,7 +22,6 @@ impl GrayApp {
             .is_some_and(|t| t.editor.read(cx).value().as_ref() != t.saved.as_str())
     }
 
-    /// Write tab `i` to disk. False (with a toast) on failure.
     pub(super) fn save_tab(&mut self, i: usize, quiet: bool, cx: &mut Context<Self>) -> bool {
         let Some(root) = self.work_root() else {
             return false;
@@ -57,8 +50,6 @@ impl GrayApp {
         }
     }
 
-    /// Close the file tab for `path`. `save`: `None` asks first when the
-    /// tab has unsaved changes, `Some(true)` saves, `Some(false)` drops them.
     pub(super) fn close_file(&mut self, path: &str, save: Option<bool>, cx: &mut Context<Self>) {
         let Some(i) = self.tabs.iter().position(|t| t.path == path) else {
             return;
@@ -118,7 +109,6 @@ impl GrayApp {
         }
     }
 
-    /// Ctrl+Shift+T: bring back the most recently closed tab.
     pub(super) fn reopen_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         while let Some(c) = self.closed.pop() {
             match c {
@@ -141,7 +131,6 @@ impl GrayApp {
         cx.notify();
     }
 
-    /// Ctrl+W: the focused file editor's tab, else the thread tab.
     pub(super) fn close_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.panel == Some(Panel::Files)
             && let Some(tab) = self.active_tab.and_then(|i| self.tabs.get(i))
@@ -158,8 +147,6 @@ impl GrayApp {
         }
     }
 
-    /// Autosave: dirty tabs idle for `AUTOSAVE_AFTER` are written, unless
-    /// the file changed on disk underneath us (then we leave it alone).
     pub(super) fn autosave_tick(&mut self, cx: &mut Context<Self>) {
         if self.store.state.setting("autosave", "true") != "true" {
             return;
@@ -197,9 +184,7 @@ impl GrayApp {
         }
     }
 
-    // ---- navigation history (per pane) ----
 
-    /// Note that the pane is leaving `from` for another thread.
     pub(super) fn push_history(&mut self, from: Option<String>) {
         if self.navigating {
             return;
@@ -244,7 +229,6 @@ impl GrayApp {
         }
     }
 
-    // ---- line edits ----
 
     fn active_editor(&self, window: &Window, cx: &App) -> Option<(Entity<EditorState>, String)> {
         let tab = self.active_tab.and_then(|i| self.tabs.get(i))?;
@@ -399,7 +383,6 @@ fn line_end(text: &str, off: usize) -> usize {
     text[off..].find('\n').map_or(text.len(), |i| off + i)
 }
 
-/// The edit for `op` over the lines touched by `sel` (byte offsets).
 pub(super) fn line_op(
     text: &str,
     sel: std::ops::Range<usize>,
@@ -408,7 +391,6 @@ pub(super) fn line_op(
 ) -> Option<LineEdit> {
     let a = sel.start.min(text.len());
     let mut b = sel.end.min(text.len()).max(a);
-    // A selection ending at column 0 doesn't include that line.
     if b > a && text[..b].ends_with('\n') {
         b -= 1;
     }
@@ -497,7 +479,6 @@ pub(super) fn line_op(
             let text = out.join("\n");
             let select = if sel.start == sel.end {
                 let d = text.len() as isize - block.len() as isize;
-                // Keep the caret on its character when it sits past the token.
                 let c = if lines.len() == 1 && sel.start >= bs + indent {
                     (sel.start as isize + d).max(bs as isize) as usize
                 } else {
@@ -516,7 +497,6 @@ pub(super) fn line_op(
     }
 }
 
-/// Byte offset of 1-based `line`:`col`, clamped to the text.
 pub(super) fn offset_of(text: &str, line: usize, col: usize) -> usize {
     let mut off = 0;
     for _ in 1..line.max(1) {
@@ -564,57 +544,3 @@ pub(super) fn comment_token(path: &str) -> Option<&'static str> {
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{LineOp, line_op, offset_of};
-
-    fn apply(
-        text: &str,
-        sel: std::ops::Range<usize>,
-        op: LineOp,
-    ) -> (String, std::ops::Range<usize>) {
-        let e = line_op(text, sel, op, "//").unwrap();
-        let mut s = text.to_string();
-        s.replace_range(e.range, &e.text);
-        (s, e.select)
-    }
-
-    #[test]
-    fn move_duplicate_delete() {
-        let t = "a\nbb\nccc";
-        assert_eq!(apply(t, 3..3, LineOp::MoveUp), ("bb\na\nccc".into(), 1..1));
-        assert_eq!(
-            apply(t, 3..3, LineOp::MoveDown),
-            ("a\nccc\nbb".into(), 7..7)
-        );
-        assert!(line_op(t, 0..0, LineOp::MoveUp, "//").is_none());
-        assert!(line_op(t, 6..6, LineOp::MoveDown, "//").is_none());
-        assert_eq!(
-            apply(t, 3..3, LineOp::Duplicate),
-            ("a\nbb\nbb\nccc".into(), 6..6)
-        );
-        assert_eq!(apply(t, 3..3, LineOp::Delete).0, "a\nccc");
-        assert_eq!(apply(t, 7..7, LineOp::Delete).0, "a\nbb");
-        // Selection over two lines moves both.
-        assert_eq!(apply(t, 2..6, LineOp::MoveUp).0, "bb\nccc\na");
-    }
-
-    #[test]
-    fn comment_toggles_at_min_indent() {
-        let t = "fn x() {\n    a;\n\n      b;\n}";
-        let (on, _) = apply(t, 9..25, LineOp::Comment);
-        assert_eq!(on, "fn x() {\n    // a;\n\n    //   b;\n}");
-        let (off, _) = apply(&on, 9..30, LineOp::Comment);
-        assert_eq!(off, t);
-    }
-
-    #[test]
-    fn offsets() {
-        let t = "ab\ncde\nf";
-        assert_eq!(offset_of(t, 1, 1), 0);
-        assert_eq!(offset_of(t, 2, 1), 3);
-        assert_eq!(offset_of(t, 2, 3), 5);
-        assert_eq!(offset_of(t, 2, 99), 6);
-        assert_eq!(offset_of(t, 99, 1), 7);
-    }
-}

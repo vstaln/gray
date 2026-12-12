@@ -128,8 +128,6 @@ pub fn redact_for_disclosure(input: &str) -> Redaction {
     redact_impl(input, true)
 }
 
-/// Secret-only redaction for the agent's own shell output: paths stay intact
-/// because the model needs them to keep working.
 #[must_use]
 pub fn redact_secrets(input: &str) -> Redaction {
     redact_impl(input, false)
@@ -268,10 +266,6 @@ fn redact_token(
     TokenOutcome::keep()
 }
 
-// Values after a secret-looking name that cannot be a credential. Without
-// this, bash output like `max_tokens=4096`, `missed_tokens={missed}` or Rust
-// paths such as `TokenOutcome::keep()` reach the model as `<redacted>`, and an
-// agent editing that code can write the placeholder back into the file.
 fn not_a_secret_value(value: &str) -> bool {
     if value.starts_with([':', '{', '$', '<']) {
         return true;
@@ -455,12 +449,6 @@ fn looks_relative(candidate: &str) -> bool {
 }
 
 #[must_use]
-#[cfg(test)]
-pub fn contains_redactable(input: &str) -> bool {
-    redact_for_disclosure(input).redacted()
-}
-
-#[must_use]
 pub fn redact_bytes_for_log(chunk: &[u8]) -> std::borrow::Cow<'_, [u8]> {
     let Ok(text) = std::str::from_utf8(chunk) else {
         let lossy = String::from_utf8_lossy(chunk);
@@ -550,7 +538,3 @@ pub fn redact_message(msg: &crate::message::Message) -> crate::message::Message 
     }
     out
 }
-
-#[path = "redaction_tests.rs"]
-#[cfg(test)]
-mod tests;

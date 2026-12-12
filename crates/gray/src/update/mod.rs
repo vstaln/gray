@@ -324,8 +324,6 @@ fn zip_members(listing: &str) -> anyhow::Result<Vec<String>> {
     Ok(names)
 }
 
-// bsdtar (System32\tar.exe, Windows 10+) reads zip directly; members are the
-// install-native.ps1 allowlist, enforced exactly before extraction.
 #[cfg(windows)]
 fn extract_update_zip(archive: &Path, dest: &Path) -> anyhow::Result<()> {
     let out = Command::new("tar").arg("-tf").arg(archive).output()?;
@@ -395,8 +393,6 @@ fn windows_install(quiet: bool) -> anyhow::Result<()> {
     for notice in ["LICENSE", "THIRD_PARTY_NOTICES.md"] {
         std::fs::copy(stage.join(notice), dest.join(notice))?;
     }
-    // Stage inside dest so the final rename stays on one volume; a running
-    // gray.exe can't be overwritten but can be renamed aside.
     let staged = dest.join(".gray-new.exe");
     std::fs::copy(stage.join("gray.exe"), &staged)?;
     let exe = dest.join("gray.exe");
@@ -409,7 +405,6 @@ fn windows_install(quiet: bool) -> anyhow::Result<()> {
             let _ = std::fs::rename(&old, &exe);
             anyhow::bail!("cannot place the new gray.exe: {e}");
         }
-        // Still locked while the old build runs; cleaned at next startup.
         let _ = std::fs::remove_file(&old);
     } else {
         std::fs::rename(&staged, &exe)?;

@@ -27,7 +27,6 @@ impl GrayApp {
             .overflow_y_scroll()
             .p_3()
             .gap_3();
-        // Marketplace first: the sidebar's "Marketplace" entry opens here.
         col = col.child(label(&format!("Marketplace · {}", self.hub.len())));
         if let Some(e) = &self.hub_error {
             col = col.child(
@@ -281,8 +280,6 @@ impl GrayApp {
                             .as_ref()
                             .is_some_and(|(tid, _)| *tid == th.id)
                             || self.pending_ask.as_ref().is_some_and(|a| a.tid == th.id));
-                    // State slot, only while a state is live: spinner while
-                    // working, x on error, check when it finished off screen.
                     let slot = if running {
                         Some(
                             motion::braille_spinner(
@@ -544,7 +541,6 @@ impl GrayApp {
             )
     }
 
-    /// Native folder picker; falls back to typing a path in the palette.
     pub(super) fn pick_project_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let rx = cx.prompt_for_paths(PathPromptOptions {
             files: false,
@@ -614,8 +610,6 @@ impl GrayApp {
             ))
     }
 
-    /// Engine `ask` card: one section per question; a single question answers
-    /// on click, several collect picks behind a Submit button.
     pub(super) fn render_ask(
         &self,
         ask: &engine::PendingAsk,
@@ -692,10 +686,6 @@ impl GrayApp {
             ))
     }
 
-    /// In-app toast card: slides in with a small overshoot, auto-dismissed by
-    /// poll after `motion::TOAST_MS`.
-    /// Zed-style status bar: sidebar toggle and branch on the left, the
-    /// workspace panel toggles on the right.
     pub(super) fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme().clone();
         let btn = |id: &'static str, icon: GIcon, on: bool| {

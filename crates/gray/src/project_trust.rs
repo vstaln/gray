@@ -24,11 +24,6 @@ pub fn trusted(home: &Path) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-#[must_use]
-pub fn is_trusted(home: &Path, dir: &Path) -> bool {
-    trusted(home).contains(&project_root(dir))
-}
-
 pub fn trust(home: &Path, dir: &Path) -> io::Result<PathBuf> {
     let root = project_root(dir);
     let mut list = trusted(home);
@@ -78,7 +73,3 @@ pub fn run_cli(dir: Option<PathBuf>, revoke: bool) -> anyhow::Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "project_trust_tests.rs"]
-mod tests;

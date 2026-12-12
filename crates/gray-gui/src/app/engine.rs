@@ -1,10 +1,3 @@
-//! The `gray --stdio` engine behind a thread: lazy spawn + bootstrap
-//! (resume → set_model → list_commands → status), request helpers, and the
-//! protocol-row → timeline translation driven from `poll`.
-//!
-//! One `Eng` per IDE thread (`engines[tid]`); turns themselves live in
-//! `self.turns` like the external-CLI providers, just without a per-turn
-//! channel — every row arrives on the engine's `rx`.
 
 use super::*;
 use crate::engine::{Engine, EngineMsg};
@@ -31,18 +24,15 @@ pub(super) enum ReqKind {
     SetModel,
 }
 
-/// One question inside an `ask` event (the approval card's payload).
 #[derive(Clone, Debug)]
 pub(super) struct AskQuestion {
     pub(super) id: String,
     pub(super) header: String,
     pub(super) question: String,
     pub(super) detail: String,
-    pub(super) options: Vec<(String, String)>, // (label, description)
+    pub(super) options: Vec<(String, String)>,
 }
 
-/// Pending `ask`: which thread/engine it belongs to plus the user's picks so
-/// far (question id → picked option label).
 pub(super) struct PendingAsk {
     pub(super) tid: String,
     pub(super) ask_id: u64,
@@ -50,7 +40,6 @@ pub(super) struct PendingAsk {
     pub(super) picks: HashMap<String, String>,
 }
 
-/// Live state of one thread's `gray --stdio` process.
 pub(super) struct Eng {
     pub(super) engine: Engine,
     pub(super) session_id: Option<String>,
@@ -70,9 +59,6 @@ impl Eng {
     }
 }
 
-/// Gray's builtin slash names (from repl::commands::REGISTRY, incl. aliases).
-/// Used to route `/x` to the engine before its `list_commands` reply lands —
-/// gray wins collisions with IDE-local commands.
 pub(super) const GRAY_BUILTINS: &[&str] = &[
     "models", "model", "provider", "context", "sessions", "resume", "new", "clear", "reset",
     "compact", "compress", "undo", "retry", "update", "upgrade", "restart", "reboot", "jobs",
@@ -80,9 +66,6 @@ pub(super) const GRAY_BUILTINS: &[&str] = &[
 ];
 
 impl GrayApp {
-    /// Lazily spawn (or respawn) the thread's engine and run the bootstrap
-    /// sequence. False when the thread can't have one (legacy provider, no
-    /// root) or the spawn failed.
     pub(super) fn ensure_engine(&mut self, tid: &str) -> bool {
         if let Some(e) = self.engines.get(tid) {
             if !e.engine.is_dead() {
@@ -111,9 +94,6 @@ impl GrayApp {
                     turn_active: false,
                     status_at: Instant::now(),
                 };
-                // Resume the thread's saved gray session first so history and
-                // model adoption come back, then re-assert the thread's
-                // configured provider/model/effort on top.
                 if let Some((_, sid)) = thread
                     .session
                     .as_ref()
@@ -153,9 +133,6 @@ impl GrayApp {
         }
     }
 
-    /// The working directory an engine for `tid` runs in (worktree, else the
-    /// thread's project root) — unlike `work_root`, independent of which
-    /// thread is focused.
     pub(super) fn thread_root(&self, tid: &str) -> Option<PathBuf> {
         let t = self.store.state.thread(tid)?;
         if let Some(w) = &t.worktree {
@@ -167,7 +144,6 @@ impl GrayApp {
             .map(|p| PathBuf::from(&p.path))
     }
 
-    /// Send `v` to the thread's engine (spawning it when needed).
     pub(super) fn engine_send(&mut self, tid: &str, v: serde_json::Value, kind: ReqKind) {
         if !self.ensure_engine(tid) {
             return;
@@ -220,7 +196,6 @@ impl GrayApp {
         );
     }
 
-    /// Apply provider/model/effort to the live engine (any may be `None`).
     pub(super) fn engine_set_model(
         &mut self,
         tid: &str,
@@ -252,8 +227,6 @@ impl GrayApp {
         );
     }
 
-    /// Whether `name` is a gray command: builtin registry name/alias, or a
-    /// name/alias reported by `list_commands` once the engine answered.
     pub(super) fn is_gray_command(&self, tid: Option<&str>, name: &str) -> bool {
         if GRAY_BUILTINS.contains(&name) {
             return true;
@@ -267,9 +240,6 @@ impl GrayApp {
             .unwrap_or(false)
     }
 
-    /// Interactive-only surfaces that stay in the IDE (the protocol degrades
-    /// them to text or refuses): models/plugins pickers, sessions browser,
-    /// connect/login flows.
     fn interactive_route(
         &mut self,
         name: &str,
@@ -304,13 +274,11 @@ impl GrayApp {
                 } else if let Some(tid) = engine_thread {
                     self.engine_resume(&tid, arg);
                 } else {
-                    // No gray thread to resume into: open one on the session.
                     self.run(Cmd::ResumeSession(arg.to_string()), window, cx);
                 }
                 true
             }
             "login" | "logout" | "whoami" => {
-                // The IDE's connect surface is the model picker / providers.
                 self.open_model_picker(window, cx);
                 true
             }
@@ -318,10 +286,6 @@ impl GrayApp {
         }
     }
 
-    /// Route a `/line` from the composer for a gray-engine thread: interactive
-    /// commands open IDE UI, gray commands go through the real dispatcher,
-    /// IDE-local commands run locally only when gray doesn't own the name,
-    /// anything else is forwarded so gray can answer (like the REPL does).
     pub(super) fn engine_slash(&mut self, cmd: &str, window: &mut Window, cx: &mut Context<Self>) {
         let (name, arg) = cmd.split_once(' ').unwrap_or((cmd, ""));
         let arg = arg.trim();
@@ -337,13 +301,9 @@ impl GrayApp {
             self.run(c, window, cx);
             return;
         }
-        // Unknown on a gray thread: gray answers with its own error/help,
-        // exactly like the REPL.
         self.engine_slash_command(cmd, cx);
     }
 
-    /// Send a `/line` to the engine, creating the thread first when the
-    /// composer fired on the welcome screen.
     fn engine_slash_command(&mut self, cmd: &str, cx: &mut Context<Self>) {
         let tid = match self.active_thread.clone() {
             Some(t) => t,
@@ -407,15 +367,12 @@ impl GrayApp {
         })
     }
 
-    /// Drain every engine's row channel and translate. Called from `poll`.
     pub(super) fn drain_engines(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let mut msgs: Vec<(String, EngineMsg)> = Vec::new();
         for (tid, eng) in self.engines.iter_mut() {
             while let Ok(m) = eng.engine.rx.try_recv() {
                 msgs.push((tid.clone(), m));
             }
-            // Keep the status line fresh: every few seconds while idle, every
-            // ~1.5s while a turn streams (usage updates with each step).
             let every = if eng.turn_active { 1_500 } else { 4_000 };
             if eng.status_at.elapsed() > Duration::from_millis(every) {
                 let _ = eng.send(serde_json::json!({"type": "status"}), ReqKind::Status);
@@ -432,7 +389,6 @@ impl GrayApp {
         had
     }
 
-    /// Append a timeline activity item to `tid`.
     fn activity(&mut self, tid: &str, kind: &str, label: &str, detail: &str) {
         if detail.trim().is_empty() && matches!(kind, "output" | "say") {
             return;
@@ -447,8 +403,6 @@ impl GrayApp {
         });
     }
 
-    /// Thinking deltas accumulate on the turn and fold into one activity at
-    /// the next non-thinking event (or turn end).
     fn flush_thinking(&mut self, tid: &str) {
         let Some(a) = self.turns.get_mut(tid) else {
             return;
@@ -483,9 +437,6 @@ impl GrayApp {
         }
     }
 
-    /// The row → timeline translation. Protocol rows carry `session_id`,
-    /// `req` and `turn_id`; `turn_id` isn't needed for attribution (one turn
-    /// at a time per engine).
     fn engine_row(
         &mut self,
         tid: &str,
@@ -644,13 +595,9 @@ impl GrayApp {
         cx.notify();
     }
 
-    /// `result` rows: correlate to the request via `pending`. A `queued:true`
-    /// ack keeps the pending entry for the deferred second result.
     fn engine_result(&mut self, tid: &str, v: &serde_json::Value) {
         let ok = v.get("ok").and_then(|x| x.as_bool()).unwrap_or(false);
         if v.get("queued").and_then(|x| x.as_bool()) == Some(true) {
-            // The request landed mid-turn: gray will steer it in or run it
-            // next, exactly like typed input in the REPL.
             let is_prompt = v.get("id").and_then(|i| i.as_u64()).is_some_and(|i| {
                 self.engines
                     .get(tid)
@@ -749,8 +696,6 @@ impl GrayApp {
                     if let Some(e) = self.engines.get_mut(tid) {
                         e.status_at = Instant::now() - Duration::from_secs(4);
                     }
-                    // Store tracks the applied truth: chip and spawn args read
-                    // it when no engine status exists yet.
                     if !provider_id.is_empty() && !model.is_empty() {
                         let mode = self
                             .store
@@ -787,8 +732,6 @@ impl GrayApp {
         }
     }
 
-    /// `ask` event → the approval card. `answers` maps each question id to the
-    /// picked option labels; single-question asks answer on click.
     fn engine_ask(
         &mut self,
         tid: &str,
@@ -858,8 +801,6 @@ impl GrayApp {
         });
     }
 
-    /// Answer a pending ask: the picked label for one question (`qid`) or the
-    /// submit-all path (`qid` empty fills unanswered with first options).
     pub(super) fn answer_ask(&mut self, qid: Option<(&str, &str)>) {
         let Some(mut ask) = self.pending_ask.take() else {
             return;
@@ -874,8 +815,6 @@ impl GrayApp {
         }
     }
 
-    /// `/reject` on an ask: pick the negative-sounding option per question
-    /// (falling back to the last) — gray waits on a real answer either way.
     pub(super) fn reject_ask(&mut self) {
         let Some(mut ask) = self.pending_ask.take() else {
             return;
@@ -902,8 +841,6 @@ impl GrayApp {
         self.send_ask(ask);
     }
 
-    /// Fill unanswered questions with their first option, send `approve`, and
-    /// record the answer on the timeline.
     fn send_ask(&mut self, mut ask: PendingAsk) {
         {
             for q in &ask.questions {
@@ -946,8 +883,6 @@ impl GrayApp {
         }
     }
 
-    /// Push the active thread's stored provider/model/effort to its live
-    /// engine (no-op when the thread has no engine — spawn args carry it).
     pub(super) fn push_model_to_engine(&mut self) {
         let Some(tid) = self.active_thread.clone() else {
             return;
@@ -962,7 +897,6 @@ impl GrayApp {
         self.engine_set_model(&tid, Some(&p), Some(&m), Some(&e));
     }
 
-    /// Compact status text under the composer for the active thread's engine.
     pub(super) fn engine_status_line(&self) -> Option<String> {
         let tid = self.active_thread.as_ref()?;
         let eng = self.engines.get(tid)?;

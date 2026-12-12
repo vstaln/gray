@@ -1,8 +1,6 @@
 use super::*;
 
 impl GrayApp {
-    /// Welcome state: no items and no running turn; the composer sits in the
-    /// centered slot instead of the dock.
     pub(super) fn timeline_empty(&self) -> bool {
         match self
             .active_thread
@@ -35,8 +33,6 @@ impl GrayApp {
             }
         };
         let empty = self.timeline_empty();
-        // With 3+ panes side by side the greeting just truncates; leave
-        // the empty pane blank.
         if empty && self.panes.len() > 2 && !self.zoomed {
             return div().flex_1().min_h_0().w_full().into_any_element();
         }
@@ -94,7 +90,6 @@ impl GrayApp {
                     .child(greeting)
                     .into_any_element(),
             };
-            // Greeting sits top-left; the composer stays in its bottom dock.
             return div()
                 .flex_1()
                 .min_h_0()
@@ -135,7 +130,6 @@ impl GrayApp {
                     let item = &thread.items[ix];
                     let assistant =
                         matches!(item, Item::Message { role, .. } if *role != Role::User);
-                    // The final reply replaces already-visible streamed text: no rise.
                     let new = ix >= base && !assistant;
                     let fresh = new && now() - item_at(item) <= motion::FRESH_MS;
                     rise(render_item(item, &t, fresh), item, new)
@@ -263,7 +257,6 @@ impl GrayApp {
             .into_any_element()
     }
 
-    /// A run of tool activity folded under one "Worked for …" header.
     pub(super) fn render_group(
         &self,
         items: &[Item],

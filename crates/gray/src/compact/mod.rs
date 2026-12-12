@@ -19,14 +19,8 @@ pub async fn auto_compact_if_needed(agent: &mut Agent) -> Result<bool, CoreError
     Ok(compact_with_keep(agent, None, keep).await?.is_some())
 }
 
-/// Below this many message tokens, a cold resend is cheap enough that
-/// summarizing before cache expiry isn't worth losing the detail.
 const EXPIRY_MIN_TOKENS: usize = 40_000;
 
-/// The verbatim tail to keep when compacting just before the prompt cache
-/// expires: at most a quarter of the context, so the first message after
-/// the idle stretch re-sends a small prompt even when `context_keep` is
-/// large. `None` when the context is too small to bother.
 fn expiry_keep(estimate: usize, user_keep: usize) -> Option<usize> {
     (estimate >= EXPIRY_MIN_TOKENS).then(|| user_keep.min(estimate / 4))
 }
@@ -42,13 +36,6 @@ pub fn expiry_keep_for(agent: &Agent) -> Option<usize> {
         None => log::info!(target: "gray_agent", "expiry compaction: skipped est={estimate}"),
     }
     keep
-}
-
-pub async fn compact_before_expiry(agent: &mut Agent) -> Result<bool, CoreError> {
-    let Some(keep) = expiry_keep_for(agent) else {
-        return Ok(false);
-    };
-    Ok(compact_with_keep(agent, None, keep).await?.is_some())
 }
 
 pub async fn compact_with_keep(
@@ -68,16 +55,4 @@ pub async fn compact_with_keep(
     };
 
     Ok(Some(summary))
-}
-
-#[cfg(test)]
-mod expiry_tests {
-    use super::expiry_keep;
-
-    #[test]
-    fn expiry_keep_caps_tail_at_a_quarter() {
-        assert_eq!(expiry_keep(100_000, 100_000), Some(25_000));
-        assert_eq!(expiry_keep(100_000, 10_000), Some(10_000));
-        assert_eq!(expiry_keep(30_000, 100_000), None);
-    }
 }

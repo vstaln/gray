@@ -233,7 +233,6 @@ pub enum Segment {
     Single(usize),
 }
 
-/// A call can join a parallel run only if it is read-only.
 fn batchable(name: &str, args: &Value, read_only: &HashSet<String>) -> bool {
     read_only.contains(name) || batchable_bash(name, args)
 }
@@ -246,8 +245,6 @@ fn batchable_bash(name: &str, args: &Value) -> bool {
             .is_some_and(bash_is_batchable)
 }
 
-/// Groups consecutive read-only tool calls into parallel runs; everything
-/// else runs on its own, in order.
 pub fn plan_segments(
     tool_uses: &[(String, String, Value)],
     known: &HashSet<String>,
@@ -275,7 +272,6 @@ pub fn plan_segments(
     out
 }
 
-/// Positions of calls a `tool_before` hook rewrote out of the read-only form.
 pub fn rewrite_conflicts(calls: &[(&str, &Value)], read_only: &HashSet<String>) -> Vec<usize> {
     calls
         .iter()

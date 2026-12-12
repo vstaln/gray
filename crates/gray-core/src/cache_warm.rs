@@ -109,7 +109,6 @@ pub(crate) struct WarmHint {
     pub(crate) warm_off: bool,
 }
 
-/// Last successful warm refresh, shared with the front end.
 pub type WarmRefreshed = Arc<Mutex<Option<std::time::Instant>>>;
 
 #[allow(clippy::too_many_arguments)]

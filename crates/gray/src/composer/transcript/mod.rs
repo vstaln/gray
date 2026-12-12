@@ -142,14 +142,6 @@ pub(crate) fn layout_history(
     out
 }
 
-/// The tail of [`layout_history`] holding at least `need` rows, laid out from
-/// only as many trailing entries as that takes. A modal backdrop shows one
-/// screen of a transcript that can run to hundreds of entries, and laying
-/// out all of them cost 1-2s per modal open on a long session.
-///
-/// Entries lay out independently; the only cross-entry state is the blank
-/// gap owed before a block, so a suffix layout can differ from the full one
-/// solely in a leading blank row — never inside the last `need` rows.
 pub(crate) fn layout_history_tail(
     entries: &[super::TranscriptEntry],
     w: usize,
@@ -475,13 +467,10 @@ impl Tui {
             return;
         }
         if self.intro_started.is_some() {
-            // The baked intro runs at frame cadence, not at the 100ms status
-            // tick — redraw on every ticker pass or it looks like a slideshow.
             let _ = self.draw();
             return;
         }
         if self.home_reveal.is_some() {
-            // Band fade-in after the intro: frame cadence until it lands.
             let _ = self.draw();
         }
         if self.reveal_buf.is_empty() {
@@ -607,12 +596,8 @@ impl Tui {
     }
 }
 
-/// Marker that opens a synthetic user message carrying a background-task
-/// notification to the model. Stored in the session like any user message,
-/// but replayed as a compact dim line instead of a prompt block.
 pub(crate) const BG_NOTICE_MARKER: &str = "[Background task notification]";
 
-/// Marker that opens a synthetic user message carrying a cron delivery.
 pub(crate) const CRON_DELIVERY_MARKER: &str = "[Cron delivery: ";
 
 fn is_notice_marker(line: &str) -> bool {
@@ -623,21 +608,12 @@ fn is_notice_marker(line: &str) -> bool {
         || line.starts_with(SUBAGENT_DONE_MARKER)
 }
 
-/// Marker that opens a synthetic user message listing still-running
-/// background jobs (agent_loop injects it before an idle wait).
 pub(crate) const BG_JOBS_MARKER: &str = "[Background jobs still running]";
 
-/// Marker that opens a synthetic user message carrying hook context.
 pub(crate) const CONTEXT_UPDATE_MARKER: &str = "[Context update]";
 
-/// Marker that opens the gray-subagents plugin's completion report: the
-/// preamble is model-facing scaffolding; the report lines follow it.
 pub(crate) const SUBAGENT_DONE_MARKER: &str = "Subagent finished";
 
-/// Injected nudge lines that ARE the notice — self-contained agent-loop
-/// scaffolding (no marker header, no body to capture). Replayed as the
-/// dim line itself; anything after them in the same segment is still
-/// scaffolding and gets swallowed.
 const NUDGE_LINE_PREFIXES: &[&str] = &[
     "previous response truncated",
     "executed tool calls but returned empty",
@@ -652,9 +628,6 @@ pub(crate) enum SyntheticNotice {
     Subagent(Box<crate::session_mailbox::CronCard>),
 }
 
-/// Split a stored user prompt into the part worth replaying as a prompt
-/// block and the notices of any injected-notification segments.
-/// `↳ from` session sends stay visible — they carry real user text.
 pub(crate) fn split_synthetic_prompt(text: &str) -> (String, Vec<SyntheticNotice>) {
     let mut visible: Vec<&str> = Vec::new();
     let mut notices: Vec<SyntheticNotice> = Vec::new();

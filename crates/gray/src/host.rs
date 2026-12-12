@@ -45,7 +45,6 @@ pub(crate) struct CrashNotice {
     pub status: String,
     pub restarted: bool,
     pub error: Option<String>,
-    /// Identical crash reports folded into this one instead of queueing.
     pub repeats: u32,
 }
 
@@ -92,8 +91,6 @@ fn card_plain_lines(title: &str, text: &str) -> Vec<Line<'static>> {
 
 static SAY_QUEUE: Mutex<Vec<SayEntry>> = Mutex::new(Vec::new());
 
-/// Last crash report seen plus how many identical repeats were suppressed
-/// since; survives drains so a crash loop folds instead of refilling.
 static CRASH_TAIL: Mutex<Option<(CrashNotice, u32)>> = Mutex::new(None);
 
 pub fn take_host_say() -> Vec<SayBlock> {
@@ -377,7 +374,6 @@ pub(crate) fn set_repl_active(on: bool) {
     gray_core::agent::INTERACTIVE_SESSION.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// A plugin's `host/restart`, picked up by the REPL loop between turns.
 pub(crate) fn take_restart_request() -> Option<bool> {
     RESTART.lock().unwrap_or_else(|e| e.into_inner()).take()
 }

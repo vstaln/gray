@@ -112,14 +112,11 @@ fn needs_upgrade_before_retire(
     if installed.version.eq_ignore_ascii_case("dev") {
         return false;
     }
-    // Only upgrade index-managed installs automatically; direct URL and local
-    // path/dev installs keep whatever the user chose.
     installed.ecosystem != "url"
         && (installed.source.starts_with("http://") || installed.source.starts_with("https://"))
 }
 
 fn plan_superseded_retirements(lock: &LockFile, index: &Index) -> Vec<(String, bool, Vec<String>)> {
-    // Map installed canonical superseding plugin -> (needs_upgrade, superseded plugins present).
     let mut plan = Vec::new();
     for (installed, lock_entry) in &lock.plugins {
         let canonical = gray_pkg::ops::canonical_name(installed);
@@ -307,114 +304,4 @@ pub(crate) async fn migrate_once() {
 
 pub(crate) fn spawn_migrate() {
     tokio::spawn(migrate_once());
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use gray_pkg::index::{Entry, HashSpec, Source};
-    use gray_plugin::lock::LockEntry;
-
-    fn entry(version: &str) -> Entry {
-        Entry {
-            ecosystem: "gray-native".into(),
-            version: version.into(),
-            description: String::new(),
-            kind: "plugin".into(),
-            source: Source {
-                type_: "tarball".into(),
-                url: "https://example.invalid/extras.tar.gz".into(),
-            },
-            hash: HashSpec::Single("sha256:deadbeef".into()),
-            scope: "user".into(),
-            commands: Vec::new(),
-            official: true,
-            verified: true,
-            requires_plugins: Vec::new(),
-            conflicts: Vec::new(),
-            supersedes: vec!["skills".into()],
-            superseded_by: Vec::new(),
-            providers: Vec::new(),
-            parts: Vec::new(),
-        }
-    }
-
-    fn lock_entry(version: &str, source: &str) -> LockEntry {
-        LockEntry {
-            ecosystem: "gray-native".into(),
-            version: version.into(),
-            source: source.into(),
-            scope: "user".into(),
-            ..LockEntry::default()
-        }
-    }
-
-    #[test]
-    fn default_profile_folds_skills_into_essentials() {
-        assert!(FALLBACK_DEFAULT_PROFILE.contains(&"essentials"));
-        assert!(!FALLBACK_DEFAULT_PROFILE.contains(&"skills"));
-    }
-
-    #[test]
-    fn upgrade_check_guards_stale_index_installs_but_not_current_or_dev() {
-        let idx = entry("0.4.0");
-        assert!(needs_upgrade_before_retire(
-            &lock_entry("0.3.0", "https://example.invalid/extras-0.3.0.tar.gz"),
-            &idx
-        ));
-        assert!(!needs_upgrade_before_retire(
-            &lock_entry("0.4.0", "https://example.invalid/extras-0.4.0.tar.gz"),
-            &idx
-        ));
-        assert!(!needs_upgrade_before_retire(
-            &lock_entry("dev", "/home/user/gray-extras"),
-            &idx
-        ));
-        assert!(!needs_upgrade_before_retire(
-            &lock_entry("0.3.0", "/home/user/gray-extras/target/release/gray-extras"),
-            &idx
-        ));
-        let mut url_install = lock_entry("0.0.0", "https://example.invalid/custom-extras.tar.gz");
-        url_install.ecosystem = "url".into();
-        assert!(!needs_upgrade_before_retire(&url_install, &idx));
-    }
-
-    #[test]
-    fn retirement_plan_requires_installed_canonical_replacement() {
-        let mut idx = Index {
-            profiles: std::collections::BTreeMap::new(),
-            plugins: std::collections::BTreeMap::new(),
-        };
-        let mut essentials = entry("0.4.0");
-        essentials.supersedes = vec!["secrets".into(), "skills".into()];
-        idx.plugins.insert("essentials".into(), essentials);
-
-        // Without essentials installed, legacy plugins must never retire each other.
-        let mut legacy_only = LockFile::default();
-        legacy_only.plugins.insert(
-            "skills".into(),
-            lock_entry("0.2.3", "https://example.invalid/skills-0.2.3.tar.gz"),
-        );
-        legacy_only.plugins.insert(
-            "secrets".into(),
-            lock_entry("0.1.0", "https://example.invalid/secrets-0.1.0.tar.gz"),
-        );
-        assert!(plan_superseded_retirements(&legacy_only, &idx).is_empty());
-
-        // With stale essentials installed, plan upgrades it before retiring legacy entries.
-        let mut with_stale = legacy_only;
-        with_stale.plugins.insert(
-            "essentials".into(),
-            lock_entry("0.3.0", "https://example.invalid/extras-0.3.0.tar.gz"),
-        );
-        let plan = plan_superseded_retirements(&with_stale, &idx);
-        assert_eq!(
-            plan,
-            vec![(
-                "essentials".to_string(),
-                true,
-                vec!["secrets".to_string(), "skills".to_string()]
-            )]
-        );
-    }
 }

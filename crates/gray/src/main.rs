@@ -115,7 +115,6 @@ async fn run() -> anyhow::Result<()> {
         wait,
     }) = &cli.command
     {
-        // `gray send` lives in the gateway plugin; forward the parsed values.
         let mut argv: Vec<String> = vec!["session".into(), "send".into()];
         for p in attach {
             argv.push("--attach".into());
@@ -140,7 +139,6 @@ async fn run() -> anyhow::Result<()> {
         json,
     }) = &cli.command
     {
-        // `gray read` lives in the gateway plugin; forward the parsed values.
         let mut argv: Vec<String> = vec!["session".into(), "read".into()];
         if *live {
             argv.push("--live".into());
@@ -232,7 +230,6 @@ async fn run() -> anyhow::Result<()> {
             }
         }
     }
-    // Paste must work in every mode, --bare included.
     gray::win_paste::ensure_ctrl_v_passthrough();
     gray::setup::set_user_context_window(config.context_window);
     gray::setup::set_user_reserve_tokens(config.context_reserve);

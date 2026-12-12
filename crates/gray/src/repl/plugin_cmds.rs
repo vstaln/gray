@@ -132,8 +132,6 @@ pub(crate) async fn handle_plugin_command(raw: &str, tui: Option<&crate::compose
             Err(e) => say_err(tui, &format!("parts failed: {e:#}")),
         },
         PluginAction::Check(dir) => {
-            // The conformance probe lives in the plugin-dev plugin now —
-            // `gray plugin check` forwards to it.
             let exe = crate::update::exe_watch::on_disk_exe();
             match exe {
                 Err(e) => say_err(tui, &format!("cannot self-spawn: {e:#}")),

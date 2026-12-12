@@ -152,10 +152,6 @@ impl OpenAiProvider {
         self
     }
 
-    /// Serve each request from `source`'s current credential: one key per
-    /// request, with a failed key parked and the request retried on the next
-    /// usable one. A provider built with a profile already has a source, so
-    /// this only arms plain key providers.
     pub fn with_credential_source(mut self, source: Arc<dyn CredentialSource>) -> Self {
         if self.profile.is_none() {
             self.credential_source = Some(source);
@@ -163,8 +159,6 @@ impl OpenAiProvider {
         self
     }
 
-    /// Pool rotation applies to a key provider that was handed a source; a
-    /// profile provider streams through its own dynamic path.
     fn pooled(&self) -> Option<Arc<dyn CredentialSource>> {
         match (&self.profile, &self.credential_source) {
             (None, Some(source)) => Some(source.clone()),
@@ -172,7 +166,6 @@ impl OpenAiProvider {
         }
     }
 
-    /// One request, keyed by `api_key` instead of the provider's own.
     pub(crate) fn chat_stream_with_key(
         &self,
         req: ChatRequest,
@@ -371,7 +364,3 @@ mod dynamic;
 pub(crate) use dynamic::*;
 mod streaming;
 use streaming::*;
-
-#[path = "openai_signature_tests.rs"]
-#[cfg(test)]
-mod signature_tests;

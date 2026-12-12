@@ -402,8 +402,6 @@ async fn install_index(
         entry.scope.clone()
     };
     let dest = replace_archive(&archive, name, backup, || {
-        // Register only a dir spawn_lock_plugin can resolve; an empty or
-        // wrong-platform payload must roll back instead of churning respawns.
         let argv = if opts.argv.is_empty() {
             gray_plugin::builder::resolve_argv(&crate::plugins_dir().join(name)).map_err(|e| {
                 anyhow::anyhow!("package '{name}' has no runnable plugin on this platform: {e:#}")

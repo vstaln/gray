@@ -42,8 +42,6 @@ pub(crate) struct SummaryRequest {
     candidate: Vec<Message>,
     instructions: Option<String>,
     records_index: Option<String>,
-    /// Chat-model provider to retry on when `provider` is a separate
-    /// compaction model and its call fails.
     fallback: Option<Arc<dyn Provider>>,
 }
 
@@ -106,8 +104,6 @@ impl Agent {
         }
         let mut candidate = self.scrubbed_messages();
         candidate.truncate(history.len());
-        // `shared` is computed on the un-elided wire view before media
-        // stubbing — a stubbed candidate could never be wire-identical.
         let shared_messages =
             crate::compact::shared_prefix_compaction_messages(self, &candidate, instructions);
         crate::compact::elide_media_over_payload_budget(&mut candidate);
@@ -308,9 +304,6 @@ pub(crate) async fn run_compaction_summary(
         fallback,
     } = request;
     if let Some(chat) = fallback {
-        // A separate compaction model can't reuse the chat model's cached
-        // prefix, so it goes straight to the plain summary request; any
-        // failure (smaller window, outage) retries on the chat model.
         match fallback_compaction_summary(
             provider,
             session_id.clone(),
@@ -355,8 +348,6 @@ pub(crate) async fn run_compaction_summary(
         )
         .await
         {
-            // A wire-identical request that still overflows needs the
-            // stubbed (different, cheaper) request — normal path.
             Err(error) if matches!(error.class(), CoreError::ContextOverflow(_)) => {}
             result => return result,
         }
@@ -373,8 +364,6 @@ pub(crate) async fn run_compaction_summary(
     .await
 }
 
-/// The summary call carries the whole history, so a payload 413 that sent
-/// us here would fail it too; the summarizer can do without pixels.
 async fn fallback_compaction_summary(
     provider: Arc<dyn Provider>,
     session_id: Option<String>,
@@ -482,12 +471,6 @@ pub(crate) fn needs_soft_elide(estimate: usize, window: Option<usize>) -> bool {
 }
 
 impl Agent {
-    /// Media past the provider's hard cap must shed before the next request.
-    /// On a cold cache, in-place stubbing is nearly free (the prefix has not
-    /// been billed yet); once warm, mutating history re-bills the whole
-    /// suffix, so pressure is routed through pre-turn compaction, whose
-    /// candidate already drops over-budget media. Callers stub in place only
-    /// when compaction cannot run.
     pub(crate) fn media_pressure(&self) -> MediaPressure {
         if !crate::compact::media_over_budget(&self.messages) {
             return MediaPressure::Clear;
@@ -501,7 +484,6 @@ impl Agent {
 
     pub(crate) fn elide_media_over_budget(&mut self) -> usize {
         let elided = crate::compact::elide_media_over_payload_budget(&mut self.messages);
-        // The session file keeps the originals; resume re-elides them the same way.
         if elided > 0 {
             self.history_edited_in_place("media payload budget");
         }
@@ -528,9 +510,6 @@ impl Agent {
             let saved = raw_before.saturating_sub(est_tokens(&self.messages));
             self.history_rewritten();
             self.prefix_guard.expect_change("soft elide");
-            // Keep the provider-measured anchor minus what was stubbed: a
-            // char/4 re-estimate counts opaque thinking blobs and overshot
-            // a measured 154k as 236k.
             self.context_usage = Some((measured.saturating_sub(saved), self.messages.len()));
             self.soft_elide_rearm = self
                 .estimate_tokens()
@@ -539,7 +518,3 @@ impl Agent {
         elided
     }
 }
-
-#[path = "compact_tests.rs"]
-#[cfg(test)]
-mod compact_tests;

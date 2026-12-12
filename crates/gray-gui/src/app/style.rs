@@ -1,13 +1,10 @@
 use super::*;
 
-/// Hairline for floating surfaces — a step up from the page hairline.
 pub(super) fn float_border(t: &Theme) -> Hsla {
     t.foreground.opacity(0.24)
 }
 
 pub(super) fn glass_bg(t: &Theme) -> Hsla {
-    // Nearly opaque: without a backdrop blur (X11), lower alphas let the
-    // transcript text read through palettes and popovers.
     if t.mode.is_dark() {
         hex(0x232325).opacity(0.95)
     } else {
@@ -15,8 +12,6 @@ pub(super) fn glass_bg(t: &Theme) -> Hsla {
     }
 }
 
-/// Absolute overlays that make a sharp box read as glass: bright top + left
-/// catch-light hairlines and a faint sheen fading over the top ~90px.
 pub(super) fn glass_fx(t: &Theme) -> Div {
     div()
         .absolute()
@@ -54,13 +49,10 @@ pub(super) fn glass_fx(t: &Theme) -> Div {
         )
 }
 
-/// Overlay scrim: lighter in light mode so the page doesn't go muddy.
 pub(super) fn scrim(t: &Theme) -> Hsla {
     hsla(0., 0., 0., if t.mode.is_dark() { 0.4 } else { 0.18 })
 }
 
-/// Lineless divider for the main split: paints nothing at rest, a soft pill
-/// when the pointer owns the handle (hit band + cursor stay with gpui-base).
 pub(super) fn lineless_handle() -> base::ResizeHandleRenderer {
     std::rc::Rc::new(|handle, _w, cx| {
         let engaged = handle.state() != base::ResizeHandleState::Idle;
@@ -84,7 +76,6 @@ pub(super) fn lineless_handle() -> base::ResizeHandleRenderer {
     })
 }
 
-/// Palette group (sort rank, header) for a command.
 pub(super) fn cmd_group(cmd: &Cmd) -> (u8, &'static str) {
     use Cmd::*;
     match cmd {
@@ -136,10 +127,6 @@ pub(super) fn fuzzy(hay: &str, needle: &str) -> bool {
         .all(|c| it.any(|h| h == c))
 }
 
-/// Rank a path for a lowercase query; higher is better, None = no match.
-/// Filename hits beat directory hits, contiguous beats scattered, and a
-/// subsequence that falls apart into many fragments is no match at all (a
-/// loose subsequence matched "session" against `assets/app-icon.png`).
 pub(super) fn path_score(path: &str, q: &str) -> Option<i32> {
     let q: String = q.chars().filter(|c| !c.is_whitespace()).collect();
     if q.is_empty() {
@@ -161,9 +148,6 @@ pub(super) fn path_score(path: &str, q: &str) -> Option<i32> {
         let boundary = at == 0 || matches!(lower.as_bytes()[at - 1], b'/' | b'_' | b'-' | b'.');
         return Some(4_000 + if boundary { 500 } else { 0 } + short);
     }
-    // Subsequence: try each start of the first char, extend preferring the
-    // adjacent char, then a word-boundary hit, then the nearest; keep the
-    // attempt with the fewest fragments.
     let hay: Vec<char> = lower.chars().collect();
     let qc: Vec<char> = q.chars().collect();
     let name_start = hay.len() - name.chars().count();
@@ -214,7 +198,6 @@ pub(super) fn path_score(path: &str, q: &str) -> Option<i32> {
     Some(2_000 - runs as i32 * 100 + bonus + short)
 }
 
-/// Best `limit` paths for `q`, best first.
 pub(super) fn rank_paths(paths: Vec<String>, q: &str, limit: usize) -> Vec<String> {
     let mut scored: Vec<(i32, String)> = paths
         .into_iter()
@@ -254,9 +237,6 @@ pub(super) fn provider_brand(provider: &str) -> Option<&'static str> {
         _ if has("nous") => "icons/nous.svg",
         _ if has("muse") => "icons/muse.svg",
         _ if has("gmi") => "icons/gmi-cloud.svg",
-        // The gray CLI itself gets the gray mark; any other provider it routes
-        // to without a logo of its own gets a neutral chip, so unknown
-        // providers don't all look like gray.
         _ if p == "gray" => "icons/gray-logo.svg",
         _ if crate::provider::is_gray_provider(provider) => "icons/provider.svg",
         _ => return None,
@@ -302,8 +282,6 @@ pub(super) fn chip(
         .child(label.into())
 }
 
-/// Message rise-in (opacity + 10px), only for items that arrived after the
-/// thread was opened. Keyed by item id so it plays once per mount.
 pub(super) fn rise(el: AnyElement, item: &Item, new: bool) -> AnyElement {
     if !new {
         return el;
@@ -318,8 +296,6 @@ pub(super) fn rise(el: AnyElement, item: &Item, new: bool) -> AnyElement {
     .into_any_element()
 }
 
-/// Opacity for secondary text: dark mode keeps the subtle value; light mode
-/// floors it so it stays readable (>= ~3:1) on a white background.
 pub(super) fn faint(t: &Theme, dark: f32) -> f32 {
     if t.mode.is_dark() {
         dark
@@ -328,8 +304,6 @@ pub(super) fn faint(t: &Theme, dark: f32) -> f32 {
     }
 }
 
-/// The keystroke actually bound to `action`, formatted for display
-/// ("Ctrl+Shift+F"), so hints can't drift from `bind_keys`.
 pub(super) fn key_hint(action: &dyn Action, cx: &App) -> Option<String> {
     let keymap = cx.key_bindings();
     let keymap = keymap.borrow();
@@ -338,8 +312,6 @@ pub(super) fn key_hint(action: &dyn Action, cx: &App) -> Option<String> {
     Some(Kbd::format(ks.as_keystroke()))
 }
 
-/// A keycap chip for a formatted binding ("Ctrl+Shift+F" -> Ctrl Shift F).
-/// `on_accent` inverts it for the solid amber selection bar.
 pub(super) fn key_chip(keys: &str, t: &Theme, on_accent: bool) -> Div {
     let mut row = h_flex().gap_0p5().flex_none();
     for part in keys.split('+') {
@@ -392,7 +364,6 @@ pub fn apply_brand(cx: &mut App) {
     t.warning = accent;
     t.primary_foreground = hex(0x050506);
     t.button_primary_foreground = hex(0x050506);
-    // One neutral ink at fixed alphas for every line and fill (monocode's trick).
     let (bg, ink, side, pop, a) = if dark {
         (
             hex(0x1c1c1d),

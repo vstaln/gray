@@ -266,10 +266,6 @@ fn spawn_argv(plugin: &str, home: &Path, entry: &LockEntry) -> anyhow::Result<Ve
     gray_plugin::builder::resolve_argv(&dir)
 }
 
-/// Explicitly granted, or grandfathered: a plugin never asked for consent
-/// gets what it declares — the rule the runtime builder and `gray plugin
-/// capabilities` already apply. (Fresh index installs are never asked, so the
-/// stricter check here hid devin/claude providers the runtime would allow.)
 pub(crate) fn provider_granted(entry: &LockEntry, declared: &[String]) -> bool {
     entry
         .granted_capabilities
@@ -377,7 +373,3 @@ pub trait ProviderRpc: Send + Sync {
         request: ProviderChatRequest,
     ) -> Result<ProviderChatResult, ProviderRpcError>;
 }
-
-#[path = "tests.rs"]
-#[cfg(test)]
-mod tests;

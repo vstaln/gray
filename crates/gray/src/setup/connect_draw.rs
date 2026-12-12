@@ -243,8 +243,6 @@ pub(crate) fn render_selecting(
                 format!(" {}", item.sublabel)
             };
 
-            // A text cue on the cursor row too, so selection survives
-            // NO_COLOR / monochrome terminals (the highlight is color-only).
             let lead = if is_selected { "›" } else { " " };
             let raw_content = format!("{lead}{check_glyph}{}{sub}", item.name);
             let fill = (inner.width as usize).saturating_sub(raw_content.chars().count());
@@ -720,8 +718,6 @@ pub(crate) fn render_authorizing_plugin(
     };
     let status = format!("{spin} {status}");
 
-    // Wrap long statuses (a failed login carries the fix: "Install the X
-    // CLI, then run `x auth login`…") instead of clipping them to one row.
     let text_w = 68u16
         .min(area.width.saturating_sub(4))
         .saturating_sub(6)
@@ -784,5 +780,4 @@ pub(crate) fn render_authorizing_plugin(
     frame.render_widget(Paragraph::new(lines), body);
 }
 
-/// Prefix on an authorizing-plugin status that marks a failed login.
 pub(crate) const LOGIN_FAILED: &str = "\u{0}failed:";

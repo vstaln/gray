@@ -57,8 +57,6 @@ pub fn write_private(dir: &Path, name: &str, body: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Open `url` in the system browser, best-effort (device-flow OAuth
-/// verification pages; was `feedback::open_in_browser`).
 pub fn open_in_browser(url: &str) {
     let spawn = |prog: &str, args: &[&str]| {
         std::process::Command::new(prog)

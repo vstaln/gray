@@ -492,8 +492,6 @@ fn keyboard_shortcuts_toggle_every_surface() {
     g.wait_for("palette closed", |s| s["palette_open"] == false);
     g.key("ctrl+n");
     g.wait_for("new thread", |s| s["thread"]["title"] == "New thread");
-    // Each Ctrl+N opens another tab; untitled ones are named after the
-    // project folder and numbered.
     g.key("ctrl+n");
     g.wait_for("second new thread tab", |s| {
         let tabs: Vec<&str> = s["thread_tabs"]
@@ -506,9 +504,6 @@ fn keyboard_shortcuts_toggle_every_surface() {
 
 #[test]
 fn palette_switches_provider_model_and_mode() {
-    // A stand-in `claude` CLI: answers the stream-json `initialize` and
-    // `list_models` control requests the way Claude Code does, so the
-    // picker's model list comes from the CLI rather than a hardcoded table.
     let stub_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gray-e2e-claude-stub");
     fs::create_dir_all(&stub_dir).unwrap();
     let stub = stub_dir.join("claude");
@@ -669,7 +664,6 @@ fn terminal_runs_shell_commands_in_project() {
     g.wait_for("terminal", |s| s["terminal_open"] == true);
     g.type_text("echo gray-e2e && pwd");
     g.key("Return");
-    // Success prints no `[exit 0]` trailer; the pwd line is the last output.
     let s = g.wait_for("output", |s| {
         s["terminal"]
             .as_array()
@@ -812,8 +806,6 @@ fn mock_llm() -> MockLlm {
                 continue;
             }
             let body = String::from_utf8_lossy(&body).to_string();
-            // Side requests (session title, compaction) carry no tools: answer
-            // them without counting, so `turn N` tracks the agent turns only.
             let n = if body.contains("\"tools\"") {
                 let mut l = log.lock().unwrap();
                 l.push(body);
@@ -887,8 +879,6 @@ fn real_gray_cli_provider_streams_and_resumes_session() {
         return;
     };
     g.send("first question for gray");
-    // The engine reports its session id alongside/after the reply; on a slow
-    // runner it can land a beat after the turn finishes.
     let s = g.wait_for("gray reply with session", |s| {
         finished(s)
             && s["thread"]["session"]
@@ -1001,8 +991,6 @@ fn plugins_panel_browses_hub_and_manages_real_gray_plugins() {
     let Some(g) = Gray::start_with("plugins", "fake", env) else {
         return;
     };
-    // Like `palette()`: under Xvfb a key press can land before the window
-    // takes focus, so re-press until the panel is up.
     for _ in 0..10 {
         if g.state()["panel"] == "Plugins" {
             break;

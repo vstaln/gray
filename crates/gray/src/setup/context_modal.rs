@@ -1,15 +1,10 @@
 use super::*;
 
-/// How the /context modal closed.
 pub enum ContextModalExit {
-    /// Closed; `Some` summarizes what changed.
     Closed(Option<String>),
-    /// Enter on the Compaction row: the caller runs the model picker (a
-    /// separate modal session) and reopens /context.
     PickCompaction(Option<String>),
 }
 
-/// The Compaction row's value: the configured model, or the chat model.
 pub fn compaction_label(config: &Config) -> String {
     config
         .compaction_model
@@ -171,7 +166,6 @@ pub fn run_context_modal(
                         .unwrap_or(0)
                 };
 
-                // Stacked bar: one segment per category, scaled to the modal width.
                 let bar_y = inner.y + 3;
                 let bar_w = inner.width as usize;
                 let colors = [c_sys, c_ctx, c_tools, c_msgs, c_free, c_reserve];
@@ -204,7 +198,6 @@ pub fn run_context_modal(
                     );
                 }
 
-                // Legend: swatch, label, tokens and share in aligned columns.
                 let legend = [
                     ("■", c_sys, "System prompt", parts.system_prompt, false),
                     ("■", c_ctx, "Project context", parts.project_context, false),

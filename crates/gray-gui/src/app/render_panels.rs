@@ -462,7 +462,6 @@ impl GrayApp {
                 .unwrap_or_else(|| id.to_string())
         };
 
-        // ── Rail: favorites, then one tab per provider ──────────────────
         let rail_btn = |key: SharedString, active: bool, icon: AnyElement, tip: SharedString| {
             div()
                 .id(SharedString::from(format!("model-rail-{key}")))
@@ -521,7 +520,6 @@ impl GrayApp {
             );
         }
 
-        // ── Model rows: one flat list for the open tab ──────────────────
         const ROW_H: f32 = 32.;
         let mut list = v_flex()
             .id("model-list")
@@ -548,7 +546,6 @@ impl GrayApp {
             let current = m.provider == cp && m.id == cm;
             let key = format!("{}:{}", m.provider, m.id);
             let fav = favs.contains(&key);
-            // In favorites, rows come from many providers: name the source.
             let source = (tab == FAV_TAB).then(|| label_of(&m.provider));
             list = list.child(
                 h_flex()
@@ -590,7 +587,6 @@ impl GrayApp {
                                 .text_color(t.foreground.opacity(0.7)),
                         )
                     })
-                    // Star: always shown when starred, on the hovered row otherwise.
                     .when(fav || selected, |s| {
                         s.child(
                             div()
@@ -623,9 +619,6 @@ impl GrayApp {
                     }),
             );
         }
-        // Cap the list so the panel stays inside the pane: the composer
-        // card, tab strip and status bar take ~180px below it, the picker's
-        // own chrome (search, label, effort) ~100px above the list.
         let pane = self.pane_bounds.borrow().get(&self.focused_pane).cloned();
         let viewport: gpui_kit::Size<Pixels> = window.viewport_size();
         let pane_h: f32 = pane
@@ -643,7 +636,6 @@ impl GrayApp {
             self.model_scroll.scroll_to_item(sel);
         }
 
-        // ── Effort: stepped slider for the highlighted model ────────────
         let effort_row = items.get(sel).filter(|m| m.efforts.len() > 1).map(|m| {
             let row_current = m.provider == cp && m.id == cm;
             let cur = self.model_effort_for(m);
@@ -652,7 +644,6 @@ impl GrayApp {
             let cur_ix = levels.iter().position(|e| *e == cur).unwrap_or(0);
             let key = format!("{}:{}", m.provider, m.id);
             let frac = cur_ix as f32 / (n - 1) as f32;
-            // Click or drag across equal-width zones; each zone is one level.
             let mut zones = h_flex().absolute().inset_0();
             for (j, e) in levels.iter().enumerate() {
                 let (k1, e1) = (key.clone(), e.clone());
@@ -662,7 +653,6 @@ impl GrayApp {
                         return;
                     }
                     this.model_efforts.insert(k.clone(), e.clone());
-                    // Live model: apply to the running engine right away.
                     if row_current && let Some(tid) = this.active_thread.clone() {
                         this.engine_set_model(&tid, None, None, Some(e));
                     }
@@ -685,7 +675,6 @@ impl GrayApp {
                         })),
                 );
             }
-            // Track spans zone centers: inset by half a zone on each side.
             let inset = 100. / (2. * n as f32);
             let track = div()
                 .relative()
@@ -787,9 +776,6 @@ impl GrayApp {
             .child(list)
             .children(effort_row);
 
-        // The rail sits in normal flow, so the panel is as tall as the taller
-        // of rail and list (a one-model tab no longer clips the rail); past
-        // the pane-derived cap the rail scrolls.
         let rail = rail
             .id("model-rail")
             .w(px(44.))
@@ -831,8 +817,6 @@ impl GrayApp {
             }))
             .child(rail)
             .child(col);
-        // Sits on the composer box's top edge, left-aligned with the chip;
-        // deferred so it paints over the timeline.
         div()
             .absolute()
             .bottom_full()

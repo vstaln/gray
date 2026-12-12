@@ -60,9 +60,6 @@ pub(crate) fn attachment_cells(attachments: &[std::path::PathBuf], text: &str) -
     )
 }
 
-/// Completion rows that fit in `room` band rows: the panel needs one spacer
-/// row above the box, and a panel that cannot fit at least one row is hidden
-/// rather than drawn over the box.
 pub(crate) fn popup_rows(matches: usize, room: u16) -> usize {
     matches
         .min(PANEL_ROWS)
@@ -94,8 +91,6 @@ pub(crate) fn trim_to_allowance(counts: &mut [u16], allowance: u16) {
     }
 }
 
-/// The footer's `effort` segment. A composite (Fusion) label already names
-/// the lead's effort, so the segment stays empty there.
 fn effort_segment_text(effort_display: &str, composite: bool) -> String {
     match composite {
         false => effort_display.to_string(),
@@ -210,13 +205,9 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
     let needs_seam = needs_seam(&tui.transcript) && !tail_starts_blank(&stream_tail);
     let dock_live = tui.status.is_some() || tui.hint_active().is_some();
     let tail_gap = tail_gap_h(dock_live, &stream_tail);
-    // Home keeps one fixed toast row above the box, so a hint appearing or
-    // expiring never shifts the centered box.
     let status_h: u16 = if home_mode {
         1
     } else if tui.ask_modal.is_some() {
-        // A question carries its own "esc cancel" hint; the status pill's
-        // two rows would only sit blank above it.
         u16::from(needs_seam)
     } else {
         status_dock_h(dock_live, needs_seam, tail_gap > 0)
@@ -287,8 +278,6 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
             tui.action.prompt_glyph(),
         )
     };
-    // An approval/question prompt owns the bottom band: the input box (and
-    // its cursor) step aside until it closes.
     let asking = tui.ask_modal.is_some();
     let ask_gap = u16::from(asking);
     let box_h = if asking {
@@ -297,12 +286,6 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
         ibox.lines.len().max(1) as u16
     };
 
-    // The completion popup shows only as many rows as the band can hold
-    // next to the box and footer, so the whole panel always paints and the
-    // band grows by exactly the panel it draws.
-    // On home the popup drops down from the input band over the model and
-    // hint rows instead of opening above it: the box stays put and the
-    // welcome banner above is never scrolled away by a transient menu.
     let below_band = (ibox.lines.len().saturating_sub(ibox.lead_h + ibox.band_h)) as u16;
     let home_room = rows
         .saturating_sub(tui.terminal.viewport_area.y + status_h + box_h.saturating_sub(below_band));
@@ -488,7 +471,6 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
         if let Some(m) = ask_modal.as_ref()
             && ask_rows.len() > rows_h[0] as usize
         {
-            // Too tall for the band: fold the subject, keep the options.
             ask_rows = ask::ask_lines(m, w, rows_h[0] as usize);
         }
         queued_preview.truncate(rows_h[1] as usize);
@@ -534,7 +516,6 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
         let footer_y = panel_y;
 
         if asking {
-            // No status pill while a question owns the band (see status_h).
         } else if let Some((started, label)) = &tui.status {
             let label_text = format!(" {} {label}\u{2026}", crate::tui::glyph("\u{2b21}", "o"));
 
@@ -573,7 +554,6 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
                 ))
             });
             line.spans.insert(0, Span::raw(" "));
-            // On home the toast sits over the centered box, not at column 0.
             let x = if home_mode {
                 (area.x + ibox.x as u16).min(area.right())
             } else {
@@ -630,8 +610,6 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
                 );
             }
         }
-        // The rows framing a question are band padding, like the input
-        // box's own top/bottom rows: paint them, or they read as black bars.
         if asking {
             for y in [ask_y.saturating_sub(ask_gap), ask_y + ask_h] {
                 if y >= area.y && y < area.bottom() {
@@ -844,8 +822,6 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
             };
             let rect = Rect::new(pop_x, pop_y, pop_w, pop_h);
             if home_drop {
-                // Blank the home rows the dropdown covers, edge to edge, so
-                // no half-hidden model/hint text pokes out beside it.
                 let covered = Rect::new(area.x, pop_y, area.width, pop_h).intersection(area);
                 frame.render_widget(ratatui::widgets::Clear, covered);
                 frame.render_widget(
@@ -854,9 +830,6 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
                 );
             }
             if !home_drop {
-                // The menu rows and the spacer above them are band padding,
-                // like the rows framing a question: paint them edge to edge
-                // or the cells beside the menu read as a black bar.
                 let top = pop_y.saturating_sub(1).max(area.y);
                 let band = Rect::new(area.x, top, area.width, box_y.saturating_sub(top))
                     .intersection(area);
