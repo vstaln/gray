@@ -59,7 +59,10 @@ fn forget_provider_at(
         let _ = catalog::remove_custom_endpoint_at(&ep_path, &item.base_url);
     }
     let name = item.name.clone();
-    if normalize_custom_base_url(&config.base_url) == normalize_custom_base_url(&item.base_url) {
+    let keeps_saved_key = item.id.starts_with("custom:") && url_still_served(item);
+    if !keeps_saved_key
+        && normalize_custom_base_url(&config.base_url) == normalize_custom_base_url(&item.base_url)
+    {
         config.api_key = None;
         let _cfg_lock = crate::setup::lock_saved_config_at(saved_path)?;
         let mut saved = load_saved_config_at(saved_path);
@@ -70,6 +73,19 @@ fn forget_provider_at(
         }
     }
     Ok(name)
+}
+
+fn url_still_served(item: &ConnectItem) -> bool {
+    let catalog = catalog::load_catalog().unwrap_or_default();
+    let Ok(home) = catalog::gray_home() else {
+        return false;
+    };
+    let providers = crate::providers::ProviderRegistry::load_cached(&home).installed();
+    let customs = catalog::load_custom_endpoints();
+    let base = normalize_custom_base_url(&item.base_url);
+    catalog::build_connect_items(&catalog, &providers, &customs)
+        .into_iter()
+        .any(|other| other.id != item.id && normalize_custom_base_url(&other.base_url) == base)
 }
 
 pub(crate) fn forget_provider(item: &ConnectItem, config: &mut Config) -> anyhow::Result<String> {
