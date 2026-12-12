@@ -209,6 +209,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
     let stream_tail: Vec<Line<'static>> = tui.stream_tail_rows(w);
     let needs_seam = needs_seam(&tui.transcript) && !tail_starts_blank(&stream_tail);
     let dock_live = tui.status.is_some() || tui.hint_active().is_some();
+    let tail_gap = tail_gap_h(dock_live, &stream_tail);
     // Home keeps one fixed toast row above the box, so a hint appearing or
     // expiring never shifts the centered box.
     let status_h: u16 = if home_mode {
@@ -218,7 +219,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
         // two rows would only sit blank above it.
         u16::from(needs_seam)
     } else {
-        status_dock_h(dock_live, needs_seam)
+        status_dock_h(dock_live, needs_seam, tail_gap > 0)
     };
 
     let seam_h: u16 = u16::from(needs_seam);
@@ -252,7 +253,6 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
         })
         .sum::<u16>()
         .saturating_add(u16::from(tui.live_tool_overflow() > 0));
-    let tail_gap = tail_gap_h(dock_live, &stream_tail);
     let tail_est = stream_tail.len() as u16 + tail_gap;
 
     let chips = attachment_cells(&tui.attachments, &text);
@@ -393,6 +393,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
     let turn_started = tui.turn_started;
     let is_task_running = tui.is_task_running;
 
+    let between_thinking_lines = tui.between_thinking_lines();
     let pill_turn_output = tui.turn_output_accum;
     let pill_streamed = tui.streamed_bytes;
     let pill_tok_suffix = super::live_pill_suffix(pill_turn_output, pill_streamed);
@@ -555,7 +556,12 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
             ));
             frame.render_widget(
                 Paragraph::new(Line::from(spans)),
-                Rect::new(area.x, status_y + seam_h + tail_h, area.width, 1),
+                Rect::new(
+                    area.x,
+                    status_y + seam_h + tail_h + u16::from(tail_h == 0 && between_thinking_lines),
+                    area.width,
+                    1,
+                ),
             );
         } else if let Some((shown, hint)) = &tui.hint
             && shown.elapsed() < super::HINT_TTL
