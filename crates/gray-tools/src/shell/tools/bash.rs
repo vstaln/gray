@@ -107,6 +107,46 @@ impl BashTool {
     }
 }
 
+impl BashTool {
+    fn claim_trailing_image(
+        &self,
+        ctx: &ToolContext,
+        tail: &str,
+        earlier: ToolOutput,
+    ) -> ToolOutput {
+        let succeeded = !earlier.is_error
+            && earlier
+                .content
+                .lines()
+                .last()
+                .is_some_and(|l| l.starts_with("[exit code: 0,"));
+        if !succeeded {
+            let mut out = earlier;
+            out.content.push_str(&format!(
+                "\n[not run: `{}` (earlier command did not succeed)]",
+                tail.trim()
+            ));
+            return out;
+        }
+        let cwd = self.session_cwd(ctx);
+        match image_paths(tail).and_then(|paths| claim_images(&paths, &cwd)) {
+            Some(mut shown) => {
+                shown.content.push_str("\n\n");
+                shown.content.push_str(&earlier.content);
+                shown
+            }
+            None => {
+                let mut out = earlier;
+                out.content.push_str(&format!(
+                    "\n[not run: `{}` (no viewable file)]",
+                    tail.trim()
+                ));
+                out
+            }
+        }
+    }
+}
+
 #[async_trait]
 impl Tool for BashTool {
     fn as_any(&self) -> &dyn std::any::Any {
@@ -144,6 +184,10 @@ impl Tool for BashTool {
         if let Some(out) = image_command(&command, &cwd) {
             return out;
         }
+        let (command, image_tail) = match split_image_tail(&command) {
+            Some((prefix, tail)) => (prefix.to_string(), Some(tail.to_string())),
+            None => (command, None),
+        };
 
         let detach = jobs_enabled();
         let secs = if detach {
@@ -210,13 +254,23 @@ impl Tool for BashTool {
                 .unwrap_or(out.content.len());
             out.content.insert_str(at, &format!("\n{footer}"));
         }
+        if let Some(tail) = image_tail {
+            return self.claim_trailing_image(ctx, &tail, out);
+        }
         out
     }
 }
 
 fn tool_def(jobs: bool) -> ToolDef {
-    const VIEW: &str =
-        "`cat` bare image, video, PDF or audio paths (as the whole command) to view them.";
+    const VIEW: &str = "`cat` bare image, video, PDF or audio paths (as the whole command) to view them. \
+         GUI tasks: Respect GUI-only limits during verification too. \
+         Check the active window and focused field before typing. Stop if focus changes. \
+         Verify entered values and recipients before confirming. If a shortcut fails, use the visible control. \
+         Use fresh private screenshot paths, not shared names or wildcard cleanup. \
+         For screenshots, capture and view in one call: append ` && cat PATH` with the same literal image path on the same line. \
+         Wait for the expected UI state instead of fixed sleeps (X11: `timeout 3 xdotool search --sync --onlyvisible --name TITLE`). \
+         On a canvas, inspect a fresh screenshot before correcting a specific visible defect. Never undo or nudge just to check. \
+         Once the requested result is visible, stop without cosmetic edits.";
     if !jobs {
         return ToolDef::new(
             "bash",
@@ -427,7 +481,7 @@ pub(crate) fn search_words(command: &str) -> Option<Vec<String>> {
     Some(words)
 }
 
-fn image_command(command: &str, cwd: &Path) -> Option<ToolOutput> {
+fn image_paths(command: &str) -> Option<Vec<String>> {
     // Shell words, so the quoted `cat -- '/tmp/x.png'` form models emit
     // claims too; search_words already refuses pipes, redirects and `$`.
     let words = search_words(command)?;
@@ -447,7 +501,45 @@ fn image_command(command: &str, cwd: &Path) -> Option<ToolOutput> {
     {
         return None;
     }
+    Some(paths.to_vec())
+}
 
+fn split_image_tail(command: &str) -> Option<(&str, &str)> {
+    if command.contains(['\n', '\r', '#', '`', '$', '(', ')']) {
+        return None;
+    }
+    let mut cut = None;
+    let mut chars = command.char_indices().peekable();
+    let mut quote: Option<char> = None;
+    while let Some((i, c)) = chars.next() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some('"'), '\\') => {
+                chars.next();
+            }
+            (Some(_), _) => {}
+            (None, '\\') => {
+                chars.next();
+            }
+            (None, '\'' | '"') => quote = Some(c),
+            (None, '&') if chars.peek().is_some_and(|&(_, n)| n == '&') => {
+                chars.next();
+                cut = Some(i);
+            }
+            _ => {}
+        }
+    }
+    let start = cut?;
+    let (prefix, tail) = (&command[..start], &command[start + 2..]);
+    (quote.is_none() && !prefix.trim().is_empty() && image_paths(tail).is_some())
+        .then_some((prefix, tail))
+}
+
+fn image_command(command: &str, cwd: &Path) -> Option<ToolOutput> {
+    claim_images(&image_paths(command)?, cwd)
+}
+
+fn claim_images(paths: &[String], cwd: &Path) -> Option<ToolOutput> {
     let mut files: Vec<PathBuf> = Vec::with_capacity(paths.len());
     let mut failed: Vec<String> = Vec::new();
     for raw in paths {
@@ -1007,6 +1099,15 @@ fn small_log_on_disk(log_path: &std::path::Path, summary: &PumpSummary) -> bool 
 }
 
 fn build_view(log_path: &std::path::Path, summary: &PumpSummary) -> View {
+    if let Some(view) = crate::shell::view::binary_notice(
+        &summary.head,
+        &summary.tail,
+        summary.total_bytes,
+        summary.total_lines,
+        log_path,
+    ) {
+        return view;
+    }
     let use_disk = small_log_on_disk(log_path, summary);
 
     if use_disk && let Ok(bytes) = std::fs::read(log_path) {

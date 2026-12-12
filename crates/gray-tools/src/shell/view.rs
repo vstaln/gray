@@ -80,6 +80,56 @@ fn sanitize(log: &[u8]) -> String {
         .replace('\r', "\n")
 }
 
+const BINARY_SAMPLE: usize = 8192;
+const BINARY_MIN_BYTES: u64 = 1024;
+
+fn looks_binary(sample: &[u8]) -> bool {
+    if sample.is_empty() {
+        return false;
+    }
+    let control = sample
+        .iter()
+        .filter(|&&b| b < 0x20 && !matches!(b, 0x09 | 0x0A | 0x0D | 0x1B))
+        .count();
+    if control * 20 >= sample.len() {
+        return true;
+    }
+    sample.contains(&0)
+        && std::str::from_utf8(sample)
+            .err()
+            .is_some_and(|e| e.error_len().is_some())
+}
+
+pub fn binary_notice(
+    head: &[u8],
+    tail: &[u8],
+    total_bytes: u64,
+    total_lines: usize,
+    log_path: &Path,
+) -> Option<View> {
+    if total_bytes < BINARY_MIN_BYTES {
+        return None;
+    }
+    let mut sample = head[..head.len().min(BINARY_SAMPLE)].to_vec();
+    sample.extend_from_slice(&tail[tail.len().saturating_sub(BINARY_SAMPLE)..]);
+    if !looks_binary(&sample) {
+        return None;
+    }
+    Some(View {
+        body: format!(
+            "[binary output, {} bytes suppressed; raw bytes in {}. To view an image, run `cat <path>` as the whole command]",
+            fmt_num_u64(total_bytes),
+            log_path.display(),
+        ),
+        shown_lines: (0, 0),
+        omitted_lines: 0,
+        omitted_bytes: 0,
+        omitted_range: None,
+        total_lines,
+        has_cr: false,
+    })
+}
+
 fn count_lines(s: &str) -> usize {
     if s.is_empty() {
         return 0;
