@@ -948,6 +948,7 @@ impl Agent {
 
             let mut pending_reasoning: Option<(String, String)> = None;
             let mut pending: Vec<PendingToolCall> = Vec::new();
+            let mut last_progress_index = None;
             let (stop_reason, usage) = {
                 let mut stream = self.provider.stream(req);
                 loop {
@@ -1112,25 +1113,31 @@ impl Agent {
                                 && !(self.toolbox
                                     && slot.name.as_deref().is_some_and(crate::kit::is_kit_name))
                             {
-                                let live_id = slot.id.clone().unwrap();
-                                let live_name = slot.name.clone().unwrap();
-                                let ev = AgentEvent::tool_call_progress(
-                                    live_id.clone(),
-                                    live_name,
-                                    slot.arguments.clone(),
-                                );
-                                if let Some(cb) = sink.as_deref_mut() {
-                                    cb(&ev);
-                                }
-                                let replace = matches!(
-                                    events.last(),
-                                    Some(AgentEvent::ToolCallProgress { id, .. })
-                                        if *id == live_id
-                                );
-                                if replace {
-                                    *events.last_mut().unwrap() = ev;
+                                let live_id = slot.id.as_deref().unwrap();
+                                let live_name = slot.name.as_ref().unwrap();
+                                if let Some(AgentEvent::ToolCallProgress {
+                                    id,
+                                    name,
+                                    args_so_far,
+                                }) = events.last_mut()
+                                    && id.as_str() == live_id
+                                {
+                                    if last_progress_index == Some(index) {
+                                        args_so_far.push_str(&arguments_delta);
+                                    } else {
+                                        name.clone_from(live_name);
+                                        args_so_far.clone_from(&slot.arguments);
+                                    }
                                 } else {
-                                    events.push(ev);
+                                    events.push(AgentEvent::tool_call_progress(
+                                        live_id,
+                                        live_name.as_str(),
+                                        slot.arguments.as_str(),
+                                    ));
+                                }
+                                last_progress_index = Some(index);
+                                if let Some(cb) = sink.as_deref_mut() {
+                                    cb(events.last().unwrap());
                                 }
                             }
                         }
