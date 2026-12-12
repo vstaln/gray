@@ -582,6 +582,25 @@ pub fn parse_cli_args(
     Ok(Value::Object(obj))
 }
 
+fn menu<'a>(defs: impl Iterator<Item = &'a ToolDef>) -> String {
+    let tools: Vec<_> = defs.collect();
+    if tools.len() <= MAX_LIMIT {
+        return lines(tools.into_iter());
+    }
+    let mut out = String::new();
+    for t in tools {
+        if out.len() + t.name.len() + 1 > MAX_MENU_BYTES {
+            out.push_str("… more: run `kit search <query>`");
+            break;
+        }
+        out.push_str(&t.name);
+        out.push(' ');
+    }
+    out.truncate(out.trim_end().len());
+    out.push('\n');
+    out
+}
+
 pub fn announcement(all: &[ToolDef], announced: &BTreeSet<String>) -> Option<String> {
     let now: BTreeSet<String> = hidden(all).map(|t| t.name.clone()).collect();
     if &now == announced {
@@ -589,11 +608,11 @@ pub fn announcement(all: &[ToolDef], announced: &BTreeSet<String>) -> Option<Str
     }
     if announced.is_empty() {
         return Some(format!(
-            "<kit>\nThese are commands: run them from bash as `kit <name> --flag value`. `kit <name> --help` prints a tool's flags, `kit search <words>` finds more.\n{}</kit>",
-            lines(hidden(all))
+            "<kit>\n`kit search <words>` finds tools by description. Use `kit <name> --help` for flags, `kit <name> --flag value` to run.\n{}</kit>",
+            menu(hidden(all))
         ));
     }
-    let added = lines(hidden(all).filter(|t| !announced.contains(&t.name)));
+    let added = menu(hidden(all).filter(|t| !announced.contains(&t.name)));
     let removed: Vec<&str> = announced
         .iter()
         .filter(|n| !now.contains(*n))
