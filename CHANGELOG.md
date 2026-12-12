@@ -2,11 +2,23 @@
 
 ## [Unreleased]
 
-## [0.2.46] - 2026-12-12
+## [0.2.46] - 2026-12-13
 
 ### Fixed
 - **The bottom bar, the input box and the status pill stay still while reasoning streams.** Every finished thinking line moved up into the transcript and left the area above the input box one row shorter until the next line began, so the bottom of the screen hopped each time the model paused after a line.
 - **Deleting a custom endpoint keeps the saved key when another provider serves the same URL.** Removing a duplicate of a built-in provider, such as `api.z.ai` next to "Z.AI Coding Plan", no longer disconnects the built-in one.
+- **Gray no longer takes down Ghostty 1.1 windows.** Ghostty before 1.2 runs out of memory reflowing rows that carry clickable links when the window is resized, and the window closes with the session inside it. Links stay plain underlined text on those versions; Ghostty 1.2 and later and other terminals keep clickable links.
+- **A session file whose last record lost its trailing newline keeps that record.** Gray used to cut the unterminated line off before the next append; it now finishes the line when the record is complete. One session store is shared per process, so turns no longer race separate copies of the append state.
+- **A `gray -p` run that fails after saving its session prints how to resume it.**
+- **Replies no longer stall after a punctuation-only chunk.** Only the punctuation waits for the next text chunk.
+- **Bash calls batch in parallel only when every stage of the pipeline is read-only** and the command has no `$(...)` or backticks.
+- **The pre-expiry compaction is skipped when the prompt cache lives only a few minutes,** and refreshing logins reuses cached usage instead of refetching it.
+
+### Changed
+- **`cat` on image paths after another command shows the images,** and reading a binary file prints a notice instead of raw bytes.
+- **The kit menu stays within a size budget** and points to `kit search` for the rest.
+- **Tool-call progress streams by appending argument deltas** instead of copying the whole argument string on every chunk.
+- **The desktop GUI has a redesigned chrome, timeline, panels and theme.**
 
 ## [0.2.45] - 2026-12-11
 
