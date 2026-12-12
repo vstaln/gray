@@ -765,6 +765,71 @@ fn failed_turn_surfaces_error_and_theme_persists() {
     g.wait_for("light after restart", |s| s["theme"] == "light");
 }
 
+#[test]
+fn reload_theme_preserves_both_palettes_until_the_entire_file_is_valid() {
+    let Some(mut g) = Gray::start("theme-reload") else {
+        return;
+    };
+    let file = g.home.join("theme.json");
+    let default =
+        g.wait_for("initial accent", |s| s["theme_accent"].is_string())["theme_accent"].clone();
+    fs::write(
+        &file,
+        r##"{"dark":{"accent":"#ff3344"},"light":{"accent":"#0066bb"}}"##,
+    )
+    .unwrap();
+    g.palette("Reload theme");
+    let dark = g.wait_for("custom dark accent", |s| {
+        s["theme_accent"] != default && s["toast"] == "Theme reloaded"
+    })["theme_accent"]
+        .clone();
+    g.key("ctrl+shift+l");
+    let light = g.wait_for("custom light accent", |s| {
+        s["theme"] == "light" && s["theme_accent"] != dark && s["theme_accent"] != default
+    })["theme_accent"]
+        .clone();
+    g.restart();
+    g.wait_for("restore custom light accent", |s| {
+        s["theme"] == "light" && s["theme_accent"] == light
+    });
+    fs::remove_file(&file).unwrap();
+    g.palette("Reload theme");
+    let missing = g.wait_for("missing file in light mode", |s| {
+        s["toast"]
+            .as_str()
+            .is_some_and(|msg| msg.contains("theme.json") && msg.contains("light"))
+    });
+    assert_eq!(missing["theme_accent"], light);
+    fs::write(
+        &file,
+        r##"{"light":{"accent":"#eeeeee"},"dark":{"accent":"#00zzff"}}"##,
+    )
+    .unwrap();
+    g.palette("Reload theme");
+    let invalid = g.wait_for("invalid inactive color", |s| {
+        s["toast"]
+            .as_str()
+            .is_some_and(|msg| msg.contains("dark.accent"))
+    });
+    assert_eq!(invalid["theme_accent"], light);
+    g.key("ctrl+shift+l");
+    let switched = g.wait_for("switch to cached dark colors", |s| s["theme"] == "dark");
+    assert_eq!(switched["theme_accent"], dark);
+    fs::write(&file, r#"{"dark":"#).unwrap();
+    g.palette("Reload theme");
+    let incomplete = g.wait_for("parse error", |s| {
+        s["toast"]
+            .as_str()
+            .is_some_and(|msg| msg.contains("line 1"))
+    });
+    assert_eq!(incomplete["theme_accent"], dark);
+    fs::write(&file, "{}").unwrap();
+    g.palette("Reload theme");
+    g.wait_for("restore default accent", |s| {
+        s["theme_accent"] == default && s["toast"] == "Theme reloaded"
+    });
+}
+
 struct MockLlm {
     url: String,
     requests: Arc<Mutex<Vec<String>>>,

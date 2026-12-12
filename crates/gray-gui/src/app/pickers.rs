@@ -590,6 +590,7 @@ impl GrayApp {
         }
         items.push((k("Open settings"), k("Settings"), Cmd::Settings));
         items.push((k("Toggle theme"), k("Theme"), Cmd::ToggleTheme));
+        items.push((k("Reload theme"), k("theme.json"), Cmd::ReloadTheme));
         items.push((k("Create checkpoint"), k("Git"), Cmd::Checkpoint));
         items.push((k("Plugins"), k("View"), Cmd::TogglePlugins));
         items.push((k("Sessions"), k("Gray"), Cmd::ToggleSessions));
@@ -696,7 +697,7 @@ impl GrayApp {
         ));
         items.push((k("Autosave: On"), k("Settings"), Cmd::SetAutosave(true)));
         items.push((k("Autosave: Off"), k("Settings"), Cmd::SetAutosave(false)));
-        if self.pending_approval.is_some() {
+        if self.active_approval().is_some() {
             items.push((k("Approve pending action"), k("Action"), Cmd::Approve(true)));
             items.push((k("Reject pending action"), k("Action"), Cmd::Approve(false)));
         }

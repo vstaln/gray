@@ -61,9 +61,9 @@ impl GrayApp {
                         .px(px(10.))
                         .pt_2()
                         .pb_1()
-                        .text_size(px(10.))
-                        .font_medium()
-                        .text_color(t.muted_foreground.opacity(faint(&t, 0.55)))
+                        .text_size(px(11.))
+                        .font_family(t.mono_font_family.clone())
+                        .text_color(t.muted_foreground)
                         .child(group.to_uppercase()),
                 );
                 child_ix += 1;
@@ -160,7 +160,7 @@ impl GrayApp {
                     .max_h(px(460.))
                     .border_1()
                     .border_color(float_border(&t))
-                    .bg(glass_bg(&t))
+                    .bg(t.popover)
                     .relative()
                     .child(
                         div().p_2().child(
@@ -174,8 +174,7 @@ impl GrayApp {
                                 }),
                         ),
                     )
-                    .child(list)
-                    .child(glass_fx(&t)),
+                    .child(list),
                 "palette-in",
                 motion::POPOVER_MS,
                 6.,
@@ -442,6 +441,18 @@ impl GrayApp {
                                             if !dark {
                                                 this.run(Cmd::ToggleTheme, window, cx);
                                             }
+                                        })),
+                                )
+                                .child(
+                                    Button::new("settings-reload-palette")
+                                        .small()
+                                        .icon(GIcon::RefreshCw)
+                                        .tooltip(format!(
+                                            "Reload {}",
+                                            crate::data_dir().join("theme.json").display()
+                                        ))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.run(Cmd::ReloadTheme, window, cx);
                                         })),
                                 )
                                 .into_any_element(),
@@ -783,7 +794,6 @@ impl GrayApp {
                 .absolute()
                 .inset_0()
                 .bg(t.background)
-                .child(glass_fx(&t))
                 .child(motion::enter(
                     h_flex().size_full().child(nav_col).child(content),
                     "settings-panel-in",

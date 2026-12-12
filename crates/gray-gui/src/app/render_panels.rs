@@ -7,9 +7,10 @@ impl GrayApp {
         let mut icons = v_flex()
             .id("rail-scroll")
             .flex_1()
+            .min_h_0()
             .overflow_y_scroll()
             .p_2()
-            .gap_2()
+            .gap(px(2.))
             .items_center();
         for p in &self.store.state.projects {
             let pid = p.id.clone();
@@ -29,35 +30,69 @@ impl GrayApp {
                     })),
             );
             if active {
-                let threads: Vec<_> = self
-                    .store
-                    .state
-                    .threads_for(&p.id, self.show_archived)
-                    .into_iter()
-                    .filter(|t| self.show_archived || t.snoozed_until <= now())
-                    .collect();
+                let mut threads = self.store.state.threads_for(&p.id, self.show_archived);
+                let timestamp = now();
+                threads.retain(|th| self.show_archived || th.snoozed_until <= timestamp);
                 for th in threads {
                     let id = th.id.clone();
                     let sel = Some(&th.id) == self.active_thread.as_ref();
-                    let color = if self.turns.contains_key(&th.id) {
-                        t.info
+                    let (icon, color, status) = if let Some(reason) = self.input_needed(&th.id) {
+                        (
+                            GIcon::TriangleAlert,
+                            if t.mode.is_dark() {
+                                t.warning
+                            } else {
+                                t.foreground
+                            },
+                            reason,
+                        )
+                    } else if self.turns.contains_key(&th.id) {
+                        (GIcon::Bot, t.foreground, "Running")
                     } else if th.last_status == "error" {
-                        t.danger
-                    } else if th.last_status == "completed" {
-                        t.success
+                        (GIcon::CircleX, t.danger, "Failed")
+                    } else if self.done_unseen.contains(&th.id) {
+                        (GIcon::Check, t.success, "Finished")
+                    } else if th.pinned {
+                        (GIcon::Star, t.warning, "Pinned")
                     } else {
-                        t.muted_foreground
+                        (
+                            GIcon::Square,
+                            if sel {
+                                t.foreground
+                            } else {
+                                t.muted_foreground
+                            },
+                            "",
+                        )
                     };
+                    let tip = SharedString::from(if status.is_empty() {
+                        th.title.clone()
+                    } else {
+                        format!("{} · {status}", th.title)
+                    });
                     icons = icons.child(
                         div()
                             .id(SharedString::from(format!("rail-thread-{}", th.id)))
-                            .w(px(10.))
-                            .h(px(10.))
-                            .bg(if sel { color } else { color.opacity(0.55) })
+                            .w(px(32.))
+                            .h(px(28.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .border_l_2()
+                            .border_color(if sel {
+                                t.list_active_border
+                            } else {
+                                t.sidebar_border
+                            })
+                            .when(sel, |s| s.bg(t.list_active))
+                            .hover(|s| s.bg(t.list_hover))
                             .cursor_pointer()
+                            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.run(Cmd::Thread(id.clone()), window, cx)
-                            })),
+                            }))
+                            .child(Icon::new(icon).size(px(14.)).text_color(color)),
                     );
                 }
             }
@@ -78,16 +113,44 @@ impl GrayApp {
             .h_full()
             .flex_none()
             .bg(t.sidebar)
+            .child(
+                h_flex()
+                    .h(px(44.))
+                    .w_full()
+                    .flex_none()
+                    .justify_center()
+                    .border_b_1()
+                    .border_color(t.sidebar_border)
+                    .child(icon_btn(
+                        "rail-expand",
+                        GIcon::Maximize,
+                        "Expand sidebar",
+                        Cmd::SetLayout("focus".into()),
+                        cx,
+                    )),
+            )
+            .child(self.render_attention(true, cx))
             .child(icons)
             .child(
                 v_flex()
                     .p_2()
                     .gap_1()
+                    .flex_none()
                     .items_center()
+                    .border_t_1()
+                    .border_color(t.sidebar_border)
                     .child(icon_btn(
                         "rail-new",
-                        GIcon::Plus,
-                        "New thread",
+                        if self.active_project.is_some() {
+                            GIcon::Plus
+                        } else {
+                            GIcon::FolderOpen
+                        },
+                        if self.active_project.is_some() {
+                            "New thread (Ctrl+N)"
+                        } else {
+                            "Open project (Ctrl+N)"
+                        },
                         Cmd::NewThread,
                         cx,
                     ))

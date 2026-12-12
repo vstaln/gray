@@ -114,7 +114,11 @@ impl GrayApp {
         let opening_file = matches!(cmd, Cmd::OpenFile(_));
         match cmd {
             Cmd::NewThread => {
-                self.create_thread(cx);
+                if self.active_project.is_none() {
+                    self.pick_project_folder(window, cx);
+                } else if self.create_thread(cx).is_some() {
+                    self.show_archived = false;
+                }
             }
             Cmd::ToggleSidebar => self.sidebar_open = !self.sidebar_open,
             Cmd::ToggleTerminal => self.terminal_open = !self.terminal_open,
@@ -150,8 +154,9 @@ impl GrayApp {
                     value: next.name().into(),
                 });
                 Theme::change(next, Some(window), cx);
-                apply_brand(cx);
+                self.reload_theme(false, cx);
             }
+            Cmd::ReloadTheme => self.reload_theme(true, cx),
             Cmd::Provider(p) => {
                 if self.providers().iter().any(|x| x.id == p) {
                     self.configure(Some(p), None, None);
@@ -249,28 +254,14 @@ impl GrayApp {
                 }
             }
             Cmd::Approve(ok) => {
-                if self.pending_ask.is_some() {
+                if self.active_ask().is_some() {
                     if ok {
                         self.answer_ask(None);
                     } else {
-                        self.reject_ask();
+                        self.toast("Choose an option on the card or stop the turn.", true);
                     }
-                } else if let Some((tid, label)) = self.pending_approval.take() {
-                    if let Some(t) = self.turns.get(&tid)
-                        && let Some(turn) = t.turn.as_ref()
-                        && let Ok(mut p) = turn.pending.lock()
-                        && let Some(tx) = p.take()
-                    {
-                        let _ = tx.send(ok);
-                    }
-                    self.persist(Event::ActivityAdded {
-                        thread_id: tid,
-                        id: new_id(),
-                        kind: "approval".into(),
-                        label: if ok { "Approved" } else { "Rejected" }.into(),
-                        detail: label,
-                        at: now(),
-                    });
+                } else if let Some(tid) = self.active_thread.clone() {
+                    self.answer_approval(&tid, ok, false);
                 }
             }
             Cmd::AskPick(q, label) => self.answer_ask(Some((q.as_str(), label.as_str()))),
@@ -351,9 +342,6 @@ impl GrayApp {
                         turn.cancel();
                     }
                     let _ = self.engines.remove(&id);
-                    if self.pending_ask.as_ref().is_some_and(|a| a.tid == id) {
-                        self.pending_ask = None;
-                    }
                     self.persist(Event::ThreadDeleted { id });
                 }
             }
@@ -402,10 +390,7 @@ impl GrayApp {
                 if let Some(tid) = self.active_thread.clone() {
                     if self.engines.contains_key(&tid) {
                         self.engine_interrupt(&tid);
-                        if self.pending_ask.as_ref().is_some_and(|a| a.tid == tid) {
-                            self.pending_ask = None;
-                        }
-                    } else if let Some(t) = self.turns.get(&tid)
+                    } else if let Some(t) = self.turns.get_mut(&tid)
                         && let Some(turn) = t.turn.as_ref()
                     {
                         if let Ok(mut p) = turn.pending.lock()
@@ -413,7 +398,7 @@ impl GrayApp {
                         {
                             let _ = tx.send(false);
                         }
-                        self.pending_approval = None;
+                        t.approval = None;
                         turn.cancel();
                     }
                 }
@@ -874,6 +859,7 @@ impl GrayApp {
             "model_sel": self.model_sel,
             "panel": self.panel.map(|p| format!("{p:?}")),
             "theme": cx.theme().mode.name(),
+            "theme_accent": format!("{:?}", cx.theme().primary),
             "background": self.store.state.setting("background", "none"),
             "viewer": self.viewer.as_ref().map(|(p, _)| p.clone()),
             "gray_cmds": self
@@ -901,8 +887,8 @@ impl GrayApp {
             "editor_text": self.active_tab.and_then(|i| self.tabs.get(i)).map(|t| t.editor.read(cx).value().to_string()),
             "diff_files": self.diff_files,
             "diff_base": self.diff_base,
-            "approval": self.pending_approval.as_ref().map(|(_, l)| l.clone()),
-            "ask": self.pending_ask.as_ref().map(|a| serde_json::json!({
+            "approval": self.active_approval().map(|(_, l)| l.clone()),
+            "ask": self.active_ask().map(|a| serde_json::json!({
                 "tid": a.tid,
                 "ask_id": a.ask_id,
                 "questions": a.questions.iter().map(|q| serde_json::json!({

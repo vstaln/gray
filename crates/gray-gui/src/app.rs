@@ -167,6 +167,7 @@ enum Cmd {
     ToggleFiles,
     Settings,
     ToggleTheme,
+    ReloadTheme,
     Provider(String),
     Model(String),
     Mode(String),
@@ -232,6 +233,7 @@ enum Cmd {
 
 struct ActiveTurn {
     turn: Option<Turn>,
+    approval: Option<(String, String)>,
     text: String,
     thinking: String,
     started: Instant,
@@ -336,6 +338,7 @@ pub struct GrayApp {
     projects_collapsed: bool,
     terminal_open: bool,
     settings_open: bool,
+    theme_overrides: ThemeOverrides,
     show_archived: bool,
     panel: Option<Panel>,
     turns: HashMap<String, ActiveTurn>,
@@ -356,8 +359,6 @@ pub struct GrayApp {
     viewer: Option<(String, Entity<EditorState>)>,
     gray_sessions: Vec<GraySession>,
     gray_cmds: Vec<(String, String)>,
-    pending_approval: Option<(String, String)>,
-    pending_ask: Option<engine::PendingAsk>,
     engines: HashMap<String, engine::Eng>,
     attachments: Vec<PathBuf>,
     skills: Vec<crate::skills::Skill>,
@@ -532,6 +533,7 @@ impl GrayApp {
             projects_collapsed: false,
             terminal_open: false,
             settings_open: false,
+            theme_overrides: ThemeOverrides::default(),
             show_archived: false,
             panel: None,
             turns: HashMap::new(),
@@ -552,8 +554,6 @@ impl GrayApp {
             viewer: None,
             gray_sessions: Vec::new(),
             gray_cmds: Vec::new(),
-            pending_approval: None,
-            pending_ask: None,
             engines: HashMap::new(),
             attachments: Vec::new(),
             skills: Vec::new(),
@@ -622,7 +622,7 @@ impl GrayApp {
             ThemeMode::Dark
         };
         Theme::change(mode, Some(window), cx);
-        apply_brand(cx);
+        app.reload_theme(false, cx);
         app.refresh_workspace(cx);
         app.home_intro_at = (started_at.elapsed() >= Duration::from_millis(150)).then(Instant::now);
         if std::env::var_os("GRAY_GUI_BOOT_TRACE").is_some() {
@@ -675,7 +675,7 @@ impl Render for GrayApp {
         }
         let pro = self.store.state.setting("layout", "focus") == "pro";
         let mut main = h_resizable("main-split")
-            .with_handle_appearance(lineless_handle())
+            .with_handle_appearance(workbench_handle())
             .on_resize(cx.listener(|this, state: &Entity<ResizableState>, _w, cx| {
                 let sizes: Vec<f32> = state
                     .read(cx)

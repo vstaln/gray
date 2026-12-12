@@ -909,19 +909,8 @@ impl GrayApp {
 
     fn render_pane(&mut self, j: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let n = self.panes.len();
-        let focused = j == self.focused_pane;
-        let approval = self
-            .pending_approval
-            .as_ref()
-            .filter(|(tid, _)| {
-                self.active_thread.as_deref() == Some(tid.as_str())
-                    || (focused && !self.thread_visible(tid))
-            })
-            .map(|(_, label)| label.clone());
-        let ask = self.pending_ask.as_ref().filter(|a| {
-            self.active_thread.as_deref() == Some(a.tid.as_str())
-                || (focused && !self.thread_visible(&a.tid))
-        });
+        let approval = self.active_approval();
+        let ask = self.active_ask();
         let t = cx.theme().clone();
         let bounds = self.pane_bounds.clone();
         let drop_zone = self.tab_drop.filter(|(p, _)| *p == j).map(|(_, dir)| {
@@ -986,9 +975,14 @@ impl GrayApp {
             )
             .child(self.render_header(j, n, cx))
             .child(self.render_timeline(window, cx))
-            .children(approval.map(|l| self.render_approval(&l, cx).into_any_element()))
+            .children(
+                approval.map(|(id, label)| self.render_approval(id, label, cx).into_any_element()),
+            )
             .children(ask.map(|a| self.render_ask(a, cx).into_any_element()))
-            .child(self.render_composer(window, cx))
+            .when(
+                self.active_project.is_some() || self.active_thread.is_some(),
+                |s| s.child(self.render_composer(window, cx)),
+            )
             .children(drop_zone)
             .into_any_element()
     }

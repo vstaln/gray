@@ -123,8 +123,11 @@ impl GrayApp {
                 None => return,
             },
         };
-        let thread = self.store.state.thread(&tid).cloned();
-        let Some(thread) = thread else { return };
+        let Some(thread) = self.store.state.thread(&tid) else {
+            return;
+        };
+        let was_empty = thread.items.is_empty();
+        let needs_title = thread.title == "New thread";
         let gray = provider::is_gray_provider(&thread.provider);
         let running = self.turns.contains_key(&tid);
         if running && !gray {
@@ -137,8 +140,7 @@ impl GrayApp {
         }
         self.composer
             .update(cx, |s, cx| s.set_value("", window, cx));
-        let was_empty = thread.items.is_empty();
-        if thread.title == "New thread" {
+        if needs_title {
             let title: String = text.lines().next().unwrap_or("").chars().take(48).collect();
             self.persist(Event::ThreadRenamed {
                 id: tid.clone(),
@@ -170,6 +172,9 @@ impl GrayApp {
         if gray {
             self.engine_prompt(&tid, &text, &attachments);
         } else {
+            let Some(thread) = self.store.state.thread(&tid) else {
+                return;
+            };
             let mut prompt = expand_mentions(&text, &root);
             for a in &attachments {
                 prompt.push_str(&format!("\n[Attached image: {}]", a.display()));
@@ -191,6 +196,7 @@ impl GrayApp {
                 tid,
                 ActiveTurn {
                     turn: Some(turn),
+                    approval: None,
                     text: String::new(),
                     thinking: String::new(),
                     started: Instant::now(),
@@ -232,6 +238,46 @@ impl GrayApp {
             return;
         };
         self.run(c, window, cx);
+    }
+
+    pub(super) fn active_approval(&self) -> Option<&(String, String)> {
+        self.turns
+            .get(self.active_thread.as_ref()?)?
+            .approval
+            .as_ref()
+    }
+
+    pub(super) fn answer_approval(&mut self, tid: &str, ok: bool, auto: bool) {
+        let Some(t) = self.turns.get_mut(tid) else {
+            return;
+        };
+        let Some((_, label)) = t.approval.take() else {
+            return;
+        };
+        let delivered = t
+            .turn
+            .as_ref()
+            .and_then(|turn| turn.pending.lock().ok()?.take())
+            .is_some_and(|tx| tx.send(ok).is_ok());
+        if !delivered {
+            self.toast("Decision not delivered.", true);
+            return;
+        }
+        let result = if !ok {
+            "Rejected"
+        } else if auto {
+            "Auto-approved"
+        } else {
+            "Approved"
+        };
+        self.persist(Event::ActivityAdded {
+            thread_id: tid.to_string(),
+            id: new_id(),
+            kind: "approval".into(),
+            label: result.into(),
+            detail: label,
+            at: now(),
+        });
     }
 
     pub(super) fn poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -307,23 +353,12 @@ impl GrayApp {
             }
         }
         for (tid, label) in approvals {
-            let auto = self.store.state.setting("auto_accept", "false") == "true";
-            if auto {
-                if let Some(t) = self.turns.get(&tid)
-                    && let Some(turn) = t.turn.as_ref()
-                    && let Ok(mut p) = turn.pending.lock()
-                    && let Some(tx) = p.take()
-                {
-                    let _ = tx.send(true);
-                }
-                self.persist(Event::ActivityAdded {
-                    thread_id: tid,
-                    id: new_id(),
-                    kind: "approval".into(),
-                    label: "Auto-approved".into(),
-                    detail: label,
-                    at: now(),
-                });
+            let Some(t) = self.turns.get_mut(&tid) else {
+                continue;
+            };
+            t.approval = Some((new_id(), label.clone()));
+            if self.store.state.setting("auto_accept", "false") == "true" {
+                self.answer_approval(&tid, true, true);
             } else {
                 self.notify_turn(
                     &tid,
@@ -332,7 +367,6 @@ impl GrayApp {
                     window,
                     cx,
                 );
-                self.pending_approval = Some((tid, label));
             }
         }
         for (tid, sid) in sessions {

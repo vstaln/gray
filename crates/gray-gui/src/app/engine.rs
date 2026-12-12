@@ -35,6 +35,8 @@ pub(super) struct AskQuestion {
 
 pub(super) struct PendingAsk {
     pub(super) tid: String,
+    pub(super) card_id: String,
+    pub(super) request: Option<u64>,
     pub(super) ask_id: u64,
     pub(super) questions: Vec<AskQuestion>,
     pub(super) picks: HashMap<String, String>,
@@ -47,6 +49,7 @@ pub(super) struct Eng {
     pub(super) last_usage: Option<serde_json::Value>,
     pub(super) commands: Vec<GrayCmd>,
     pub(super) pending: HashMap<u64, ReqKind>,
+    asks: std::collections::VecDeque<PendingAsk>,
     pub(super) turn_active: bool,
     pub(super) status_at: Instant,
 }
@@ -73,7 +76,7 @@ impl GrayApp {
             }
             self.engines.remove(tid);
         }
-        let Some(thread) = self.store.state.thread(tid).cloned() else {
+        let Some(thread) = self.store.state.thread(tid) else {
             return false;
         };
         if !provider::is_gray_provider(&thread.provider) {
@@ -91,6 +94,7 @@ impl GrayApp {
                     last_usage: None,
                     commands: Vec::new(),
                     pending: HashMap::new(),
+                    asks: Default::default(),
                     turn_active: false,
                     status_at: Instant::now(),
                 };
@@ -181,19 +185,12 @@ impl GrayApp {
     }
 
     pub(super) fn engine_interrupt(&mut self, tid: &str) {
-        self.engine_send(
-            tid,
-            serde_json::json!({"type": "interrupt"}),
-            ReqKind::Interrupt,
-        );
-    }
-
-    pub(super) fn engine_approve(&mut self, tid: &str, ask_id: u64, answers: serde_json::Value) {
-        self.engine_send(
-            tid,
-            serde_json::json!({"type": "approve", "ask_id": ask_id, "answers": answers}),
-            ReqKind::Approve,
-        );
+        if let Some(eng) = self.engines.get_mut(tid) {
+            match eng.send(serde_json::json!({"type": "interrupt"}), ReqKind::Interrupt) {
+                Ok(_) => eng.asks.clear(),
+                Err(err) => self.toast(err, true),
+            }
+        }
     }
 
     pub(super) fn engine_set_model(
@@ -422,9 +419,6 @@ impl GrayApp {
 
     fn engine_died(&mut self, tid: &str, tail: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.engines.remove(tid);
-        if self.pending_ask.as_ref().is_some_and(|a| a.tid == tid) {
-            self.pending_ask = None;
-        }
         if self.turns.contains_key(tid) {
             let detail = if tail.is_empty() {
                 "turn ended: gray engine exited".to_string()
@@ -481,6 +475,7 @@ impl GrayApp {
                     tid.to_string(),
                     ActiveTurn {
                         turn: None,
+                        approval: None,
                         text: String::new(),
                         thinking: String::new(),
                         started: Instant::now(),
@@ -573,6 +568,7 @@ impl GrayApp {
                     .unwrap_or(false);
                 if let Some(e) = self.engines.get_mut(tid) {
                     e.turn_active = false;
+                    e.asks.clear();
                     e.status_at = Instant::now() - Duration::from_secs(4);
                 }
                 self.flush_thinking(tid);
@@ -720,7 +716,12 @@ impl GrayApp {
                     self.toast(format!("Model not set: {}", s(v, "error")), true);
                 }
             }
-            Some(ReqKind::Approve) | Some(ReqKind::Interrupt) => {}
+            Some(ReqKind::Approve) => {
+                if let Some(request) = id {
+                    self.ask_result(tid, request, ok);
+                }
+            }
+            Some(ReqKind::Interrupt) => {}
             Some(ReqKind::Prompt) | Some(ReqKind::Command) | None => {
                 if !ok {
                     let err = s(v, "error");
@@ -772,7 +773,22 @@ impl GrayApp {
                     .collect()
             })
             .unwrap_or_default();
-        if questions.is_empty() {
+        let mut ids = HashSet::new();
+        if questions.is_empty()
+            || v["questions"]
+                .as_array()
+                .is_none_or(|raw| raw.len() != questions.len())
+            || questions
+                .iter()
+                .any(|q| q.id.is_empty() || !ids.insert(&q.id))
+        {
+            self.toast("Invalid question. Stop the turn and try again.", true);
+            return;
+        }
+        let Some(eng) = self.engines.get_mut(tid) else {
+            return;
+        };
+        if eng.asks.iter().any(|a| a.ask_id == ask_id) {
             return;
         }
         let summary = questions
@@ -786,101 +802,104 @@ impl GrayApp {
             })
             .collect::<Vec<_>>()
             .join(" · ");
-        self.notify_turn(
-            tid,
-            format!("Approve: {}", preview(&summary, 80)),
-            NotificationType::Warning,
-            window,
-            cx,
-        );
-        self.pending_ask = Some(PendingAsk {
+        eng.asks.push_back(PendingAsk {
             tid: tid.to_string(),
+            card_id: new_id(),
+            request: None,
             ask_id,
             questions,
             picks: HashMap::new(),
         });
+        self.notify_turn(
+            tid,
+            format!("Question: {}", preview(&summary, 80)),
+            NotificationType::Warning,
+            window,
+            cx,
+        );
     }
 
-    pub(super) fn answer_ask(&mut self, qid: Option<(&str, &str)>) {
-        let Some(mut ask) = self.pending_ask.take() else {
+    pub(super) fn pending_ask(&self, tid: &str) -> Option<&PendingAsk> {
+        self.engines.get(tid)?.asks.front()
+    }
+
+    pub(super) fn active_ask(&self) -> Option<&PendingAsk> {
+        self.pending_ask(self.active_thread.as_deref()?)
+    }
+
+    pub(super) fn answer_ask(&mut self, choice: Option<(&str, &str)>) {
+        let Some(eng) = self
+            .active_thread
+            .as_ref()
+            .and_then(|tid| self.engines.get_mut(tid))
+        else {
             return;
         };
-        if let Some((q, label)) = qid {
-            ask.picks.insert(q.to_string(), label.to_string());
-        }
-        if ask.questions.len() == 1 || qid.is_none() {
-            self.send_ask(ask);
-        } else {
-            self.pending_ask = Some(ask);
-        }
-    }
-
-    pub(super) fn reject_ask(&mut self) {
-        let Some(mut ask) = self.pending_ask.take() else {
+        let Some(ask) = eng.asks.front_mut() else {
             return;
         };
-        for q in &ask.questions {
-            if ask.picks.contains_key(&q.id) {
-                continue;
-            }
-            let pick = q
-                .options
-                .iter()
-                .find(|(l, _)| {
-                    let l = l.to_ascii_lowercase();
-                    l.starts_with("no")
-                        || l.contains("deny")
-                        || l.contains("reject")
-                        || l.contains("cancel")
-                })
-                .or_else(|| q.options.last())
-                .map(|o| o.0.clone())
-                .unwrap_or_default();
-            ask.picks.insert(q.id.clone(), pick);
+        if ask.request.is_some() || eng.engine.is_dead() {
+            return;
         }
-        self.send_ask(ask);
-    }
-
-    fn send_ask(&mut self, mut ask: PendingAsk) {
-        {
-            for q in &ask.questions {
-                ask.picks
-                    .entry(q.id.clone())
-                    .or_insert_with(|| q.options.first().map(|o| o.0.clone()).unwrap_or_default());
-            }
-            let answers = serde_json::json!(
-                ask.picks
-                    .iter()
-                    .map(|(k, v)| (k.clone(), vec![v.clone()]))
-                    .collect::<std::collections::HashMap<_, _>>()
-            );
-            let detail = ask
+        if let Some((id, label)) = choice {
+            if !ask
                 .questions
                 .iter()
-                .map(|q| {
-                    let pick = ask.picks.get(&q.id).cloned().unwrap_or_default();
-                    format!(
-                        "{} → {pick}",
-                        if q.question.is_empty() {
-                            &q.header
-                        } else {
-                            &q.question
-                        }
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            let tid = ask.tid.clone();
-            self.engine_approve(&tid, ask.ask_id, answers);
-            self.persist(Event::ActivityAdded {
-                thread_id: tid,
-                id: new_id(),
-                kind: "approval".into(),
-                label: "Answered".into(),
-                detail,
-                at: now(),
-            });
+                .any(|q| q.id == id && q.options.iter().any(|(option, _)| option == label))
+            {
+                return;
+            }
+            ask.picks.insert(id.to_string(), label.to_string());
+            if ask.questions.len() > 1 {
+                return;
+            }
         }
+        if !ask.questions.iter().all(|q| ask.picks.contains_key(&q.id)) {
+            self.toast("Choose an option for each question.", true);
+            return;
+        }
+        let answers: HashMap<_, _> = ask.picks.iter().map(|(id, label)| (id, [label])).collect();
+        let row = serde_json::json!({"type": "approve", "ask_id": ask.ask_id, "answers": answers});
+        match eng.send(row, ReqKind::Approve) {
+            Ok(id) => {
+                if let Some(ask) = eng.asks.front_mut() {
+                    ask.request = Some(id);
+                }
+            }
+            Err(error) => self.toast(format!("Answer not sent: {error}"), true),
+        }
+    }
+
+    fn ask_result(&mut self, tid: &str, request: u64, ok: bool) {
+        let Some(eng) = self.engines.get_mut(tid) else {
+            return;
+        };
+        let Some(ask) = eng.asks.front_mut().filter(|a| a.request == Some(request)) else {
+            return;
+        };
+        if !ok {
+            ask.request = None;
+            self.toast(
+                "Answer not delivered. Review the choices and try again.",
+                true,
+            );
+            return;
+        }
+        let detail = ask
+            .questions
+            .iter()
+            .map(|q| {
+                let title = if q.question.is_empty() {
+                    &q.header
+                } else {
+                    &q.question
+                };
+                format!("{title} → {}", ask.picks[&q.id])
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        eng.asks.pop_front();
+        self.activity(tid, "approval", "Answered", &detail);
     }
 
     pub(super) fn push_model_to_engine(&mut self) {
