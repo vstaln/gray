@@ -372,6 +372,8 @@ fn exit_after_print(result: anyhow::Result<()>) -> ! {
                 error.downcast_ref::<gray::session_store::SessionError>()
             {
                 eprintln!("{}", gray::resume::locked_session_card(id, *pid));
+            } else if error.is::<gray::print::SavedPrintFailure>() {
+                eprintln!("Error: {error}");
             } else {
                 eprintln!("Error: {error:?}");
             }

@@ -399,6 +399,10 @@ pub fn write_structured_input_error(error: &InputError) {
 pub const EXIT_TURN_FAILED: i32 = 1;
 pub const EXIT_INFRA: i32 = 3;
 
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct SavedPrintFailure(String);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrintFailure {
     pub code: &'static str,
@@ -1225,7 +1229,7 @@ async fn run_print_inner(
     let checkpointed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(initial_count));
     let checkpoint_failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     agent.set_checkpoint(Some(session_checkpoint(
-        JsonlSessionStore::new(store.root_dir()),
+        store.clone(),
         session_id.clone(),
         checkpointed.clone(),
         checkpoint_failed.clone(),
@@ -1510,6 +1514,11 @@ async fn run_print_inner(
             (Err(r), Err(p)) => Err(anyhow::anyhow!(
                 "{r:#}; also failed to persist session: {p:#}"
             )),
+            (Err(r), Ok(())) if json.is_none() && !agent.messages().is_empty() => {
+                let mode = if config.bare { " --bare" } else { "" };
+                let message = format!("{r}\nTo resume: gray{mode} --resume={session_id}");
+                Err(r.context(SavedPrintFailure(message)))
+            }
             (Err(r), _) => Err(r),
             (_, Err(p)) => Err(p),
             (Ok(_), Ok(_)) => Ok(()),
