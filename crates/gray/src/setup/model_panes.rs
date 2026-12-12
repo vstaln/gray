@@ -1868,7 +1868,7 @@ pub(crate) fn run_model_panes(
                 if let super::login_pty::PtyKey::Close = pt.key(key) {
                     let plugin = pt.plugin.clone();
                     pty = None;
-                    logins.refresh(&plugin);
+                    logins.refresh(&plugin, false);
                 }
                 continue;
             }
@@ -2027,7 +2027,7 @@ pub(crate) fn run_model_panes(
                     KeyCode::Char('s') => notice = Some(logins.act(st, Verb::Strategy)),
                     KeyCode::Char('r') => {
                         if let Some(pl) = st.plugin() {
-                            logins.refresh(pl);
+                            logins.refresh(pl, true);
                         }
                     }
                     _ => {}

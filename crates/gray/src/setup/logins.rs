@@ -605,7 +605,7 @@ impl Logins {
             fresh.push(i.plugin.clone());
         }
         for plugin in fresh {
-            self.refresh(&plugin);
+            self.refresh(&plugin, false);
         }
         self.load_vault();
     }
@@ -626,7 +626,7 @@ impl Logins {
             .collect();
     }
 
-    pub(crate) fn refresh(&mut self, plugin: &str) {
+    pub(crate) fn refresh(&mut self, plugin: &str, fresh: bool) {
         let Some(st) = self.plugins.get_mut(plugin) else {
             return;
         };
@@ -641,7 +641,7 @@ impl Logins {
         std::thread::spawn(move || {
             let list = run_json(&argv, &["account", "list", "--json"], LIST_TIMEOUT);
             let _ = tx.send((plugin.clone(), generation, Msg::List(list)));
-            let usage = fetch_usage(&argv, true, None);
+            let usage = fetch_usage(&argv, fresh, None);
             let _ = tx.send((plugin, generation, Msg::Usage(usage)));
         });
     }
@@ -1070,7 +1070,7 @@ impl Logins {
                 };
                 let msg = match run(&argv, &args, CMD_TIMEOUT) {
                     Ok(msg) => {
-                        self.refresh(plugin);
+                        self.refresh(plugin, false);
                         msg
                     }
                     Err(e) => e,
