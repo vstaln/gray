@@ -9,30 +9,19 @@ use crate::agent::ToolOutput;
 pub fn bash_is_batchable(command: &str) -> bool {
     let scrubbed = command.replace("2>&1", "").replace("2>/dev/null", "");
 
-    if scrubbed.contains('>') {
+    if scrubbed.contains(['>', '`']) || scrubbed.contains("$(") {
         return false;
     }
 
-    let toks: Vec<&str> = scrubbed
+    scrubbed.split([';', '&', '|', '\n']).all(batchable_stage)
+}
+
+fn batchable_stage(command: &str) -> bool {
+    let toks: Vec<&str> = command
         .split(|c: char| {
             matches!(
                 c,
-                ' ' | '\t'
-                    | '\n'
-                    | '\r'
-                    | ';'
-                    | '&'
-                    | '|'
-                    | '('
-                    | ')'
-                    | '{'
-                    | '}'
-                    | '`'
-                    | '"'
-                    | '\''
-                    | '$'
-                    | ','
-                    | '/'
+                ' ' | '\t' | '\r' | '(' | ')' | '{' | '}' | '`' | '"' | '\'' | '$' | ',' | '/'
             )
         })
         .filter(|t| !t.is_empty())
@@ -62,6 +51,7 @@ pub fn bash_is_batchable(command: &str) -> bool {
             "git" => first_verb_allowed(&toks, i, GIT_READ_ONLY, &["-c", "--config", "-C"]),
             "cargo" => first_verb_allowed(&toks, i, CARGO_READ_ONLY, &[]),
             "npm" => first_verb_allowed(&toks, i, NPM_READ_ONLY, &[]),
+            "env" if i == first => i + 1 == toks.len(),
             _ => i != first || READ_ONLY_COMMANDS.contains(t),
         };
         if !ok {
