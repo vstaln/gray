@@ -727,7 +727,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
             let th = crate::theme::theme();
             let (text, style) = match banner {
                 crate::composer::action::ActionBanner::Error(e) => {
-                    (e, Style::default().fg(th.error))
+                    (format!(" {e}"), Style::default().fg(th.error))
                 }
                 crate::composer::action::ActionBanner::Running { text, hint } => {
                     let hint_w = hint.chars().count();
