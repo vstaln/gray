@@ -311,9 +311,7 @@ pub(crate) async fn run_prompt_turn(
     let checkpointed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(initial_count));
     let checkpoint_failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     if let Some(state) = session_state.as_ref().filter(|s| !s.full_save_pending) {
-        let store = std::sync::Arc::new(crate::session_store::JsonlSessionStore::new(
-            state.store.root_dir(),
-        ));
+        let store = std::sync::Arc::new(state.store.clone());
         let sid = state.session_id.clone();
         let (done, failed) = (checkpointed.clone(), checkpoint_failed.clone());
         agent.set_checkpoint(Some(std::sync::Arc::new(
