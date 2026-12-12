@@ -1222,7 +1222,11 @@ pub async fn run_repl_mode(
                             crate::host::request_wake();
                         }));
                     }
-                    Some(r) if r <= EXPIRY_LEAD && !expiry_compact_tried => {
+                    Some(r)
+                        if r <= EXPIRY_LEAD
+                            && !expiry_compact_tried
+                            && crate::cache::cache_ttl() > EXPIRY_LEAD * 2 =>
+                    {
                         expiry_compact_tried = true;
                         if let Some(keep) = crate::compact::expiry_keep_for(agent) {
                             let compaction_id =
