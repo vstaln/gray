@@ -1152,7 +1152,6 @@ pub async fn run_repl_mode(
                     say(tui.as_ref().map(|(s, _)| s), &msg);
                     crate::session_send::hold_back(&sends);
                 } else {
-                    let mut images = Vec::new();
                     for m in &sends {
                         let line = crate::session_send::prompt_for(&m.from, &m.text);
                         match tui.as_ref() {
@@ -1163,7 +1162,7 @@ pub async fn run_repl_mode(
                             }
                             None => say(None, &line),
                         }
-                        images.extend(m.attachments.iter().cloned());
+                        pending_images.extend(m.attachments.iter().cloned());
                     }
 
                     if let Some((shared, _)) = tui.as_ref() {
@@ -1183,7 +1182,7 @@ pub async fn run_repl_mode(
                     crate::session_send::mark_delivered(&sends);
                     let turn = prompt_turn::run_prompt_turn(
                         prompt,
-                        &mut images,
+                        &mut pending_images,
                         &mut agent,
                         config,
                         &cwd,
