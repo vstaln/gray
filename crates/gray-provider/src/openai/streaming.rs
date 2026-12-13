@@ -184,6 +184,7 @@ pub(super) fn resume_body_and_tool_prefix(
 pub(super) fn stream_unfold_step(
     mut state: StreamState,
     pooled: bool,
+    telemetry: Arc<std::sync::Mutex<ProviderTelemetry>>,
 ) -> futures::future::BoxFuture<'static, Option<(Result<StreamEvent, ProviderError>, StreamState)>>
 {
     Box::pin(async move {
@@ -262,6 +263,10 @@ pub(super) fn stream_unfold_step(
                                 let mut stripped = body;
                                 let model = stripped.model.clone();
                                 strip_chat_reasoning_params(&mut stripped);
+                                if let Ok(mut t) = telemetry.lock() {
+                                    t.reasoning_fallback_count =
+                                        t.reasoning_fallback_count.saturating_add(1);
+                                }
                                 log::warn!(target: "gray_provider", "stripped reasoning params for model {model}");
                                 state = StreamState::Init {
                                     client,
@@ -420,6 +425,10 @@ pub(super) fn stream_unfold_step(
                                 let mut stripped = body;
                                 let model = stripped.model.clone();
                                 strip_responses_reasoning(&mut stripped);
+                                if let Ok(mut t) = telemetry.lock() {
+                                    t.reasoning_fallback_count =
+                                        t.reasoning_fallback_count.saturating_add(1);
+                                }
                                 log::warn!(target: "gray_provider", "stripped responses reasoning for model {model}");
                                 state = StreamState::ResponsesInit {
                                     client,

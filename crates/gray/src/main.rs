@@ -323,31 +323,42 @@ async fn run() -> anyhow::Result<()> {
             eprintln!("gray: -p got an empty prompt");
             std::process::exit(2);
         }
+        let limits = gray::print::PrintLimits {
+            max_requests: cli.max_requests,
+            input_price: cli.input_price,
+            output_price: cli.output_price,
+            cache_read_price: cli.cache_read_price,
+            cache_write_price: cli.cache_write_price,
+        };
         let result = if cli.json {
             gray::print::run_print_mode_json(
                 &config,
                 prompt,
                 session_arg,
                 cli.continue_last,
-                cli.max_requests,
-                cli.input_price,
-                cli.output_price,
+                limits,
             )
             .await
         } else {
-            run_print_mode_with_session(&config, prompt, session_arg, cli.continue_last).await
+            run_print_mode_with_session(&config, prompt, session_arg, cli.continue_last, limits)
+                .await
         };
         exit_after_print(result);
     } else if let Some(input) = structured_input.as_ref() {
         gray::update::auto::spawn_background(config.bare);
+        let limits = gray::print::PrintLimits {
+            max_requests: cli.max_requests,
+            input_price: cli.input_price,
+            output_price: cli.output_price,
+            cache_read_price: cli.cache_read_price,
+            cache_write_price: cli.cache_write_price,
+        };
         let result = gray::print::run_print_mode_json_input(
             &config,
             input,
             session_arg,
             cli.continue_last,
-            cli.max_requests,
-            cli.input_price,
-            cli.output_price,
+            limits,
         )
         .await;
         exit_after_print(result);

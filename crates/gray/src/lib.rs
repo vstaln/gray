@@ -598,15 +598,15 @@ pub struct Cli {
 
     #[arg(
         long,
-        requires = "json",
+        requires = "one_shot_input",
         value_parser = clap::value_parser!(u32),
-        help = "Cap on model requests; 0 = unlimited (default 32 when omitted). Requires --json"
+        help = "Cap on model requests; 0 = unlimited (default unlimited)"
     )]
     pub max_requests: Option<u32>,
 
     #[arg(
         long,
-        requires = "json",
+        requires = "one_shot_input",
         value_name = "USD",
         help = "USD per 1M input tokens, for cost accounting"
     )]
@@ -614,11 +614,27 @@ pub struct Cli {
 
     #[arg(
         long,
-        requires = "json",
+        requires = "one_shot_input",
         value_name = "USD",
         help = "USD per 1M output tokens, for cost accounting"
     )]
     pub output_price: Option<f64>,
+
+    #[arg(
+        long,
+        requires = "one_shot_input",
+        value_name = "USD",
+        help = "USD per 1M cached input tokens, for cost accounting"
+    )]
+    pub cache_read_price: Option<f64>,
+
+    #[arg(
+        long,
+        requires = "one_shot_input",
+        value_name = "USD",
+        help = "USD per 1M cache-write input tokens, for cost accounting"
+    )]
+    pub cache_write_price: Option<f64>,
 
     #[arg(long, help = "Provider API key (env GRAY_API_KEY)")]
     pub api_key: Option<String>,

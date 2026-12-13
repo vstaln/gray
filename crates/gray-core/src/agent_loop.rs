@@ -770,6 +770,14 @@ impl Agent {
                 self.emit_turn_end(&billed).await;
                 return Err(CoreError::Cancelled);
             }
+            if let Some(max) = self.max_steps
+                && self.steps_completed >= max
+            {
+                self.emit_turn_end(&billed).await;
+                return Err(CoreError::BudgetExhausted(format!(
+                    "max turns {max} reached — stopping (raise with --max-turns N)"
+                )));
+            }
 
             self.collect_background_notifications(&ctx);
             if std::mem::take(&mut jobs_note_due) {
@@ -1499,11 +1507,14 @@ impl Agent {
                     billed.accumulate(&spent);
                 }
                 billed.accumulate(&std::mem::take(&mut self.unbilled));
+                self.steps_completed = self.steps_completed.saturating_add(1);
                 log::info!(target: "gray_agent", "agent run end: session={} stop={stop_reason:?}, usage in={} out={} cached={} hit={:.0}%, {} messages", ctx.session_id.as_deref().unwrap_or("-"), total_usage.input_tokens, total_usage.output_tokens, total_usage.cached_tokens, hit, self.messages.len());
                 emit!(AgentEvent::turn_end(stop_reason, billed));
                 self.emit_turn_end(&billed).await;
                 return Ok(events);
             }
+
+            self.steps_completed = self.steps_completed.saturating_add(1);
 
             const SIGNATURE_ABORT_REPEATS: usize = 12;
             let mut nudges: std::collections::HashMap<String, String> =

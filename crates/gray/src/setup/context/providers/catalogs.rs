@@ -147,7 +147,9 @@ pub(super) fn apply_litellm(map: LiteLlm) -> usize {
                 rate(&entry.cache_creation_input_token_cost),
             ) {
                 (Some(r), Some(w)) => (r, w, true),
-                _ => (0.0, 0.0, false),
+                (Some(r), None) => (r, input, true),
+                (None, Some(w)) => (input, w, true),
+                (None, None) => (0.0, 0.0, false),
             };
             let tiers = {
                 let t_in = rate(&entry.input_cost_per_token_above_200k_tokens);
@@ -299,16 +301,19 @@ pub(super) fn apply_models_dev(providers: ModelsDev) -> usize {
                     });
                 }
                 let base = match (per_m(&cost.input), per_m(&cost.output)) {
-                    (Some(input), Some(output)) => Some(ModelRate {
-                        input,
-                        output,
-                        cache_read: per_m(&cost.cache_read).unwrap_or(0.0),
-                        cache_write: per_m(&cost.cache_write).unwrap_or(0.0),
-
-                        has_cache_prices: per_m(&cost.cache_read).is_some()
-                            && per_m(&cost.cache_write).is_some(),
-                        tiers: Vec::new(),
-                    }),
+                    (Some(input), Some(output)) => {
+                        let cr = per_m(&cost.cache_read);
+                        let cw = per_m(&cost.cache_write);
+                        let has_cache = cr.is_some() || cw.is_some();
+                        Some(ModelRate {
+                            input,
+                            output,
+                            cache_read: cr.unwrap_or(if has_cache { input } else { 0.0 }),
+                            cache_write: cw.unwrap_or(if has_cache { input } else { 0.0 }),
+                            has_cache_prices: has_cache,
+                            tiers: Vec::new(),
+                        })
+                    }
                     _ => None,
                 };
                 cache_models_dev_rate(key, base.clone(), tiers.clone());

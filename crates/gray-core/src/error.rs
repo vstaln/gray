@@ -65,6 +65,9 @@ pub enum CoreError {
     #[error("Tool loop detected: {0}")]
     LoopDetected(String),
 
+    #[error("Budget exhausted: {0}")]
+    BudgetExhausted(String),
+
     #[error("Operation cancelled")]
     Cancelled,
 
@@ -108,6 +111,7 @@ impl CoreError {
             Self::Connection(_) => "connection_failed",
             Self::Timeout(_) => "timeout",
             Self::LoopDetected(_) => "loop_detected",
+            Self::BudgetExhausted(_) => "budget_exhausted",
             Self::Cancelled => "cancelled",
             Self::Serialization(_) => "serialization",
             Self::Provider(_) => "provider_error",

@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use async_trait::async_trait;
 use eventsource_stream::Eventsource;
 use futures::stream::{self, BoxStream, Stream, StreamExt};
-use gray_core::agent::{Provider, ProviderError, current_isolated_stream};
+use gray_core::agent::{Provider, ProviderError, ProviderTelemetry, current_isolated_stream};
 use gray_core::credential::{CredentialLease, CredentialSource};
 use gray_core::event::{StopReason, StreamEvent, Usage};
 use gray_core::message::{
@@ -63,6 +63,7 @@ pub struct OpenAiProvider {
     profile: Option<OpenAiProviderProfile>,
 
     credential_source: Option<Arc<dyn CredentialSource>>,
+    telemetry: Arc<std::sync::Mutex<ProviderTelemetry>>,
 }
 
 impl std::fmt::Debug for OpenAiProvider {
@@ -98,6 +99,10 @@ impl OpenAiProvider {
             api_key: api_key.into(),
             model,
             http,
+            telemetry: Arc::new(std::sync::Mutex::new(ProviderTelemetry {
+                requested_effort: reasoning_effort.clone(),
+                ..ProviderTelemetry::default()
+            })),
             reasoning_effort,
             temperature: None,
             top_p: None,
@@ -137,6 +142,10 @@ impl OpenAiProvider {
             api_key: String::new(),
             model,
             http,
+            telemetry: Arc::new(std::sync::Mutex::new(ProviderTelemetry {
+                requested_effort: reasoning_effort.clone(),
+                ..ProviderTelemetry::default()
+            })),
             reasoning_effort,
             temperature: None,
             top_p: None,
@@ -221,6 +230,10 @@ impl Provider for OpenAiProvider {
         1
     }
 
+    fn telemetry(&self) -> ProviderTelemetry {
+        self.telemetry.lock().map(|t| t.clone()).unwrap_or_default()
+    }
+
     fn stream(&self, req: ChatRequest) -> BoxStream<'static, Result<StreamEvent, ProviderError>> {
         let isolated = current_isolated_stream().is_some();
         let iso = current_isolated_stream().unwrap_or_default();
@@ -260,6 +273,18 @@ impl Provider for OpenAiProvider {
             if cache_off {
                 body.prompt_cache_key = None;
             }
+            if let Ok(mut t) = self.telemetry.lock() {
+                if responses_has_reasoning(&body) {
+                    t.reasoning_sent_requests = t.reasoning_sent_requests.saturating_add(1);
+                }
+                let replayed = body
+                    .input
+                    .iter()
+                    .filter(|i| i.get("type").and_then(Value::as_str) == Some("reasoning"))
+                    .count() as u32;
+                t.reasoning_replayed_messages =
+                    t.reasoning_replayed_messages.saturating_add(replayed);
+            }
             log::debug!(target: "gray_provider", "using Responses API for model {}", self.model);
             let init_state = StreamState::ResponsesInit {
                 client: self.http.clone(),
@@ -271,8 +296,11 @@ impl Provider for OpenAiProvider {
                 stream_attempt: 1,
                 tools_by_call_id: BTreeMap::new(),
             };
-            let responses =
-                stream::unfold(init_state, move |state| stream_unfold_step(state, false)).boxed();
+            let telemetry = self.telemetry.clone();
+            let responses = stream::unfold(init_state, move |state| {
+                stream_unfold_step(state, false, telemetry.clone())
+            })
+            .boxed();
             return stream::once(async move {
                 let (first, rest) = responses.into_future().await;
                 match first {
@@ -336,6 +364,17 @@ impl OpenAiProvider {
         if caps.cap_field == CapField::MaxCompletionTokens {
             body.max_completion_tokens = body.max_tokens.take();
         }
+        if let Ok(mut t) = self.telemetry.lock() {
+            if chat_has_reasoning_params(&body) {
+                t.reasoning_sent_requests = t.reasoning_sent_requests.saturating_add(1);
+            }
+            let replayed = body
+                .messages
+                .iter()
+                .filter(|m| m.reasoning_content.is_some())
+                .count() as u32;
+            t.reasoning_replayed_messages = t.reasoning_replayed_messages.saturating_add(replayed);
+        }
         let init_state = StreamState::Init {
             client: self.http.clone(),
             url,
@@ -346,7 +385,11 @@ impl OpenAiProvider {
             retry_after: None,
         };
 
-        stream::unfold(init_state, move |state| stream_unfold_step(state, pooled)).boxed()
+        let telemetry = self.telemetry.clone();
+        stream::unfold(init_state, move |state| {
+            stream_unfold_step(state, pooled, telemetry.clone())
+        })
+        .boxed()
     }
 }
 

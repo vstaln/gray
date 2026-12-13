@@ -36,6 +36,9 @@ pub enum ProviderError {
     #[error("stream broken: {0}")]
     Stream(String),
 
+    #[error("budget exhausted: {0}")]
+    BudgetExhausted(String),
+
     #[error("{class}")]
     Detailed {
         class: Box<ProviderError>,
@@ -173,6 +176,15 @@ impl Default for ToolContext {
     }
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ProviderTelemetry {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub requested_effort: Option<String>,
+    pub reasoning_sent_requests: u32,
+    pub reasoning_fallback_count: u32,
+    pub reasoning_replayed_messages: u32,
+}
+
 #[async_trait]
 pub trait Provider: Send + Sync {
     fn stream(&self, req: ChatRequest) -> BoxStream<'static, Result<StreamEvent, ProviderError>>;
@@ -183,6 +195,10 @@ pub trait Provider: Send + Sync {
 
     fn warm_output_cap(&self, _req: &ChatRequest) -> u32 {
         1
+    }
+
+    fn telemetry(&self) -> ProviderTelemetry {
+        ProviderTelemetry::default()
     }
 }
 
@@ -687,6 +703,7 @@ impl From<ProviderError> for CoreError {
             ProviderError::Timeout(msg) => CoreError::Timeout(msg),
             ProviderError::ServerError(msg) => CoreError::ServerError(msg),
             ProviderError::Stream(msg) => CoreError::Stream(msg),
+            ProviderError::BudgetExhausted(msg) => CoreError::BudgetExhausted(msg),
             ProviderError::Detailed { class, detail } => CoreError::Detailed {
                 class: Box::new((*class).into()),
                 detail,
@@ -780,6 +797,9 @@ pub struct Agent {
 
     pub(crate) last_request_at: Option<std::time::Instant>,
 
+    pub(crate) max_steps: Option<u32>,
+    pub(crate) steps_completed: u32,
+
     pub(crate) turn_billed: std::sync::Mutex<Usage>,
 }
 
@@ -798,6 +818,10 @@ impl Provider for SharedProvider {
 
     fn warm_output_cap(&self, req: &ChatRequest) -> u32 {
         self.0.warm_output_cap(req)
+    }
+
+    fn telemetry(&self) -> ProviderTelemetry {
+        self.0.telemetry()
     }
 }
 
@@ -851,9 +875,15 @@ impl Agent {
             compaction_provider: None,
             held_summary: None,
             background_failures: 0,
+            max_steps: None,
+            steps_completed: 0,
             unbilled: Usage::default(),
             turn_billed: std::sync::Mutex::new(Usage::default()),
         }
+    }
+
+    pub fn set_max_steps(&mut self, max: Option<u32>) {
+        self.max_steps = max;
     }
 
     pub fn warm_refreshed(&self) -> crate::cache_warm::WarmRefreshed {
