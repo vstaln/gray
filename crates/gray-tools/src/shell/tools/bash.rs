@@ -263,14 +263,13 @@ impl Tool for BashTool {
 
 fn tool_def(jobs: bool) -> ToolDef {
     const VIEW: &str = "`cat` bare image, video, PDF or audio paths (as the whole command) to view them. \
-         GUI tasks: Respect GUI-only limits during verification too. \
-         Check the active window and focused field before typing. Stop if focus changes. \
-         Verify entered values and recipients before confirming. If a shortcut fails, use the visible control. \
-         Use fresh private screenshot paths, not shared names or wildcard cleanup. \
-         For screenshots, capture and view in one call: append ` && cat PATH` with the same literal image path on the same line. \
-         Wait for the expected UI state instead of fixed sleeps (X11: `timeout 3 xdotool search --sync --onlyvisible --name TITLE`). \
-         On a canvas, inspect a fresh screenshot before correcting a specific visible defect. Never undo or nudge just to check. \
-         Once the requested result is visible, stop without cosmetic edits.";
+         GUI-only includes verification: never inspect output files directly, even metadata. Use a GUI viewer if needed. \
+         Wait for new dialogs (`timeout 3 xdotool search --sync --onlyvisible --name TITLE`), then `xdotool windowfocus ID`. \
+         Select the field, stop if focus changes and verify values, range and recipients once before confirming. If a shortcut fails, use the visible control. \
+         In sheets type each value separately with explicit Tab/Return keys, verify row one, match existing dates and never write scratch checks. \
+         Wait for UI changes BEFORE capture. View once: end one line with `scrot PATH && cat PATH` using the same fresh private literal path. No `; cat`, variables, rereads or wildcard cleanup. \
+         Use `xdotool mousemove X Y click 1`, pace the first drag and enter text mode before typing labels. \
+         Only correct visible defects. Never undo or nudge to probe. Once done, stop; don't rewrite equivalent dates or polish.";
     if !jobs {
         return ToolDef::new(
             "bash",
