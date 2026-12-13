@@ -375,6 +375,44 @@ async fn finish_model_pick(
     switch_agent_model(agent, config, cwd, session_id, tui).await;
 }
 
+pub(crate) async fn apply_turn_model_switch(
+    slot: super::key_watcher::ModelSlot,
+    config: &mut Config,
+    cwd: &Path,
+    agent: &mut Option<Agent>,
+    tui: Option<&crate::composer::SharedTui>,
+    session_id: Option<&str>,
+    pending_command: &mut Option<ReplCommand>,
+) {
+    if slot.picked {
+        let prev = (
+            config.thinking_effort.clone(),
+            config.show_reasoning,
+            config.fast_mode,
+        );
+        *config = slot.config;
+        let mut hide_thinking = config.reasoning_hidden();
+        finish_model_pick(
+            config,
+            cwd,
+            agent,
+            tui,
+            session_id,
+            &mut hide_thinking,
+            prev,
+        )
+        .await;
+    } else if slot.removed {
+        *config = slot.config;
+        reload_agent(agent, config, cwd, session_id, tui).await;
+    }
+    if let Some(id) = slot.connect
+        && pending_command.is_none()
+    {
+        *pending_command = Some(ReplCommand::ProviderLogin(id));
+    }
+}
+
 async fn install_login_plugin(
     name: &str,
     tui: Option<&crate::composer::SharedTui>,

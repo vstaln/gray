@@ -2,7 +2,15 @@ type Cancel = tokio_util::sync::CancellationToken;
 type Stop = std::sync::Arc<std::sync::atomic::AtomicBool>;
 type TuiOpt = Option<crate::composer::SharedTui>;
 
+pub(crate) struct ModelSlot {
+    pub config: crate::config::Config,
+    pub picked: bool,
+    pub removed: bool,
+    pub connect: Option<String>,
+}
+
 pub(crate) struct TurnLocalCommands {
+    pub model: std::sync::Arc<std::sync::Mutex<ModelSlot>>,
     pub tui: crate::composer::SharedTui,
     pub cwd: std::path::PathBuf,
     pub session_id: Option<String>,
@@ -31,7 +39,11 @@ pub(crate) fn is_turn_local_command(
     hooks: &[std::sync::Arc<dyn gray_core::agent::PluginHooks>],
 ) -> bool {
     match super::parse_command(text) {
-        super::ReplCommand::Jobs | super::ReplCommand::Help => true,
+        super::ReplCommand::Jobs
+        | super::ReplCommand::Help
+        | super::ReplCommand::Settings
+        | super::ReplCommand::Model(_)
+        | super::ReplCommand::ModelPanes => true,
 
         super::ReplCommand::Plugins | super::ReplCommand::Reload | super::ReplCommand::Hehe => true,
         super::ReplCommand::Unknown(_) => plugin_turn_local_args(text, hooks).is_some(),
@@ -51,6 +63,59 @@ fn run_turn_local_command(ctx: &TurnLocalCommands, text: &str) {
             ),
             Err(e) => super::say_err(tui, &format!("jobs dashboard failed: {e}")),
         },
+        super::ReplCommand::Settings => {
+            crate::settings::run_settings_picker(tui, &ctx.cwd);
+        }
+        super::ReplCommand::Model(Some(id)) => {
+            let mut next = lock_tui(&ctx.model).config.clone();
+            match super::handlers::apply_model_selection(&mut next, &id, None, None) {
+                Ok(applied) => {
+                    let mut slot = lock_tui(&ctx.model);
+                    slot.config = next;
+                    slot.picked = true;
+                    drop(slot);
+                    super::say(
+                        tui,
+                        &format!("Model set to {} for the next turn", applied.model),
+                    );
+                }
+                Err(msg) => super::say(tui, &msg),
+            }
+        }
+        super::ReplCommand::ModelPanes => {
+            use crate::setup::PanesOutcome;
+            let mut next = lock_tui(&ctx.model).config.clone();
+            let bg = lock_tui(&ctx.tui).snapshot();
+            let result =
+                super::with_modal_sync(tui, || crate::setup::run_model_panes(&mut next, Some(&bg)));
+            match result {
+                Ok(PanesOutcome::Picked) => {
+                    let mut slot = lock_tui(&ctx.model);
+                    slot.config = next;
+                    slot.picked = true;
+                    drop(slot);
+                    super::say(tui, "Model change applies to the next turn");
+                }
+                Ok(PanesOutcome::Removed(name)) => {
+                    let mut slot = lock_tui(&ctx.model);
+                    slot.config = next;
+                    slot.removed = true;
+                    drop(slot);
+                    super::say(tui, &format!("removed {name}"));
+                }
+                Ok(PanesOutcome::Connect(id)) => {
+                    lock_tui(&ctx.model).connect = Some(id);
+                    super::say(tui, "Sign-in opens when the turn ends");
+                }
+                Ok(PanesOutcome::Install(_)) => {
+                    super::say(tui, "Install the provider plugin after the turn ends");
+                }
+                Ok(PanesOutcome::Dismissed) => {
+                    let _ = lock_tui(&ctx.tui).draw();
+                }
+                Err(e) => super::say_err(tui, &format!("model picker failed: {e}")),
+            }
+        }
         super::ReplCommand::Help => {
             if let Some(name) = super::dispatch::help_picker(&ctx.tui, &ctx.hooks) {
                 let mut t = ctx.tui.lock().expect("tui lock");

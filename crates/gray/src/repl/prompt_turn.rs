@@ -207,7 +207,8 @@ pub(crate) async fn run_prompt_turn(
             }
         })));
     }
-    let agent = agent.as_mut().expect("agent built above");
+    let agent_slot = agent;
+    let agent = agent_slot.as_mut().expect("agent built above");
     let turn_cancel = super::TurnCancel::arm();
     let cancel = turn_cancel.token();
 
@@ -215,6 +216,7 @@ pub(crate) async fn run_prompt_turn(
     crate::term_signals::turn_start(cwd);
     super::session::ensure_session_state(session_state, config, cwd).await;
     let ctx = turn_tool_context(cwd, &cancel, session_state);
+    let turn_session_id = ctx.session_id.clone();
     let mut images = std::mem::take(&mut *pending_images);
 
     let link_scan: String = {
@@ -241,9 +243,16 @@ pub(crate) async fn run_prompt_turn(
     let watcher_stopped = watch_stop.clone();
     let watcher_tui = tui_stream.clone();
     let cwd_for_watcher = cwd.to_path_buf();
+    let model_slot = std::sync::Arc::new(std::sync::Mutex::new(key_watcher::ModelSlot {
+        config: config.clone(),
+        picked: false,
+        removed: false,
+        connect: None,
+    }));
     let turn_locals = tui_stream
         .as_ref()
         .map(|shared| key_watcher::TurnLocalCommands {
+            model: model_slot.clone(),
             tui: shared.clone(),
             cwd: cwd.to_path_buf(),
             session_id: ctx.session_id.clone(),
@@ -578,6 +587,25 @@ pub(crate) async fn run_prompt_turn(
             .end_turn(stream_clock.streamed_ms().unwrap_or(0));
     }
 
+    let model_switch = {
+        let slot = model_slot.lock().unwrap_or_else(|e| e.into_inner());
+        key_watcher::ModelSlot {
+            config: slot.config.clone(),
+            picked: slot.picked,
+            removed: slot.removed,
+            connect: slot.connect.clone(),
+        }
+    };
+    super::handlers::apply_turn_model_switch(
+        model_switch,
+        config,
+        cwd,
+        agent_slot,
+        tui_stream.as_ref(),
+        turn_session_id.as_deref(),
+        pending_command,
+    )
+    .await;
     if interactive {
         drain_queued_input(tui, pending_command, pending_images);
     }
