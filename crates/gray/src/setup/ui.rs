@@ -9,7 +9,7 @@ pub struct BackgroundSnapshot {
     pub thinking_effort: String,
     pub prompt_text: String,
     pub used_tokens: usize,
-    pub cache_hit_rate: f64,
+    pub cache_hit_rate: Option<f64>,
     pub home: bool,
     pub home_notice: Option<String>,
     pub plugin_stats: Option<String>,
@@ -49,7 +49,7 @@ impl BackgroundSnapshot {
             thinking_effort: "high".to_string(),
             prompt_text: String::new(),
             used_tokens: 0,
-            cache_hit_rate: 0.0,
+            cache_hit_rate: None,
             home: true,
             home_notice: None,
             plugin_stats: None,
@@ -345,7 +345,10 @@ fn paint_dimmed_background(
 
     let (_, max_label) = model_context_info(&bg.model_name);
     let ctx_display = format!("{}/{}", format_context_length(bg.used_tokens), max_label);
-    let cache_display = format!("{:.1}% cache", bg.cache_hit_rate * 100.0);
+    let cache_display = bg
+        .cache_hit_rate
+        .map(|rate| format!(" · {:.1}% cache", rate * 100.0))
+        .unwrap_or_default();
 
     let model_display = friendly_model_name(&bg.model_name);
 
@@ -371,20 +374,13 @@ fn paint_dimmed_background(
     } else {
         model_display.clone()
     };
-    let left_len = 2 + ctx_display.chars().count() + 3 + cache_display.chars().count();
+    let left_len = 2 + ctx_display.chars().count() + cache_display.chars().count();
     let pad_len = w.saturating_sub(left_len + right_text.chars().count());
 
     let footer_line = Line::from(vec![
         Span::styled("  ", Style::default().bg(backdrop_bg())),
         Span::styled(
             ctx_display,
-            Style::default()
-                .fg(footer_cwd_color)
-                .add_modifier(Modifier::DIM)
-                .bg(backdrop_bg()),
-        ),
-        Span::styled(
-            " · ",
             Style::default()
                 .fg(footer_cwd_color)
                 .add_modifier(Modifier::DIM)

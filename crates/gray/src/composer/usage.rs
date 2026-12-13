@@ -31,7 +31,6 @@ impl Tui {
         self.turn_stream_ms = 0;
 
         self.cache.reset();
-        self.cache_stats.reset();
     }
 
     pub fn note_cache_request(

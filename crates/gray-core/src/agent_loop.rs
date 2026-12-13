@@ -1280,8 +1280,10 @@ impl Agent {
                 total_usage = usage;
                 total_usage.normalize();
             }
-            billed.accumulate(&usage);
-            usage.log_request("turn", self.session_id.as_deref());
+            if !usage.is_context_only() {
+                billed.accumulate(&usage);
+                usage.log_request("turn", self.session_id.as_deref());
+            }
 
             {
                 let fallback_base = self.messages.len();
@@ -1302,7 +1304,9 @@ impl Agent {
                     }
                 }
             }
-            emit!(AgentEvent::StepUsage { usage: total_usage });
+            if usage.any() {
+                emit!(AgentEvent::StepUsage { usage: total_usage });
+            }
 
             let mut content: Vec<ContentBlock> = Vec::new();
             let thinking = std::mem::take(&mut thinking_text);

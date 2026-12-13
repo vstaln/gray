@@ -411,10 +411,12 @@ fn map_usage(u: &Value, into: &mut Usage) {
         into.non_cached_input_tokens = n;
     }
     if let Some(n) = get("cache_read_input_tokens") {
+        into.cache_reported = true;
         into.cache_read_input_tokens = n;
         into.cached_tokens = n;
     }
     if let Some(n) = get("cache_creation_input_tokens") {
+        into.cache_reported = true;
         into.cache_write_input_tokens = n;
     }
     if let Some(n) = get("output_tokens") {

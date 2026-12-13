@@ -104,8 +104,6 @@ struct LastRequest {
     prompt_tokens: usize,
     model: String,
 
-    reported_cache: bool,
-
     usage: Usage,
 
     resend_per_token: f64,
@@ -137,7 +135,6 @@ impl CacheTracker {
         let prompt_tokens = usage.input_tokens;
         let read = usage.cache_read_input_tokens.max(usage.cached_tokens);
         let write = usage.cache_write_input_tokens;
-        let reported = read + write > 0;
 
         let miss_at = self.paused_at.unwrap_or(now);
 
@@ -146,7 +143,6 @@ impl CacheTracker {
             at: miss_at,
             prompt_tokens,
             model: model.to_string(),
-            reported_cache: false,
             usage: Usage::default(),
             resend_per_token: 0.0,
         });
@@ -179,19 +175,19 @@ impl CacheTracker {
         }
         .map(|miss| CacheMiss { cause, ..miss });
 
-        let reported_cache = self
-            .last
-            .as_ref()
-            .map(|p| p.reported_cache)
-            .unwrap_or(false)
-            || reported;
+        if let Some(miss) = &miss {
+            let session = std::env::var("GRAY_SESSION_ID").ok();
+            log::info!(target: "gray_agent",
+                "cache miss: session={} missed_tokens={} missed_cost=${:.4} idle_ms={} ttl_expiry={} model_changed={}",
+                session.as_deref().filter(|s| !s.is_empty()).unwrap_or("-"),
+                miss.missed_tokens, miss.missed_cost, miss.idle.as_millis(), miss.idle >= cache_ttl(), miss.model_changed);
+        }
         if prompt_tokens > 0 {
             let was_paused = self.paused_at.is_some();
             self.last = Some(LastRequest {
                 at: now,
                 prompt_tokens,
                 model: model.to_string(),
-                reported_cache,
                 usage: *usage,
                 resend_per_token,
             });
@@ -203,9 +199,13 @@ impl CacheTracker {
         miss
     }
 
+    pub fn hit_rate(&self) -> Option<f64> {
+        self.last.as_ref()?.usage.cache_hit_rate()
+    }
+
     pub fn remaining(&self, now: Instant) -> Option<Duration> {
         let last = self.last.as_ref()?;
-        if !last.reported_cache {
+        if !last.usage.reports_cache() {
             return None;
         }
 
@@ -218,7 +218,7 @@ impl CacheTracker {
         let Some(last) = self.last.as_ref() else {
             return false;
         };
-        if !last.reported_cache {
+        if !last.usage.reports_cache() {
             return false;
         }
         self.paused_at
@@ -231,7 +231,11 @@ impl CacheTracker {
         if self.paused_at.is_some() {
             return;
         }
-        if let Some(last) = self.last.as_mut().filter(|l| l.reported_cache && at > l.at) {
+        if let Some(last) = self
+            .last
+            .as_mut()
+            .filter(|l| l.usage.reports_cache() && at > l.at)
+        {
             last.at = at;
         }
     }
@@ -298,7 +302,9 @@ fn detect_miss(
         return None;
     }
 
-    if read + write == 0 && !prev.reported_cache {
+    if !usage.reports_cache()
+        || (prev.prompt_tokens > 0 && prev.usage.any() && !prev.usage.reports_cache())
+    {
         return None;
     }
 

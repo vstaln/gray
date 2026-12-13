@@ -9,6 +9,7 @@ pub(crate) struct SessionTotals {
     pub(crate) total_duration_ms: u64,
     pub(crate) timed_turns: usize,
 
+    pub(crate) cache_input: usize,
     pub(crate) cache_read: usize,
 
     pub(crate) cache_write: usize,
@@ -29,6 +30,9 @@ impl SessionTotals {
 
         let read = usage.cache_read_input_tokens.max(usage.cached_tokens);
         let write = usage.cache_write_input_tokens;
+        if usage.reports_cache() {
+            self.cache_input += usage.input_tokens;
+        }
         self.cache_read += read;
         self.cache_write += write;
         let cost = crate::setup::turn_cost(usage, model);

@@ -767,16 +767,12 @@ pub(crate) fn dispatch_agent_event(
             AgentEvent::PrefixChanged { cause } => {
                 t.note_prefix_change(cause.clone());
             }
+            AgentEvent::StepUsage { usage } if usage.is_context_only() => {
+                t.seed_estimate_usage(usage.total());
+                t.streamed_bytes = 0;
+            }
             AgentEvent::StepUsage { usage } => {
                 t.set_usage(*usage);
-                let session = std::env::var("GRAY_SESSION_ID").ok();
-                t.cache_stats.observe(
-                    usage,
-                    wire_model,
-                    session.as_deref(),
-                    crate::setup::get_model_rate(model),
-                );
-
                 if let Some(miss) = t.note_cache_request(usage, model, wire_model)
                     && let Some(notice) = miss.notice()
                 {
@@ -799,7 +795,6 @@ pub(crate) fn dispatch_agent_event(
                 t.end_thinking();
                 t.mark_stream_round_boundary();
                 t.reset_cache();
-                t.cache_stats.reset();
                 t.push_dim(format!(
                     "↻ compacted {} → {} tok ({} → {} messages){}",
                     crate::repl::fmt_usage(*tokens_before),

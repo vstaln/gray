@@ -518,33 +518,26 @@ pub(super) fn map_usage(u: &OpenAiUsageChunk) -> Usage {
         reasoning = details.reasoning_tokens;
     }
 
-    let mut cache_read = 0usize;
-    let mut cache_write = 0usize;
-    if let Some(details) = &u.prompt_tokens_details {
-        cache_read = details.cached_tokens.max(details.cache_read_tokens);
-        cache_write = details.cache_creation_tokens;
-    }
-
-    if cache_read == 0 {
-        cache_read = u.cached_tokens.max(u.cache_read_input_tokens);
-    } else if u.cache_read_input_tokens != 0 {
-        cache_read = cache_read.max(u.cache_read_input_tokens);
-    }
-    if cache_write == 0 {
-        cache_write = u.cache_creation_input_tokens;
-    }
-
-    let is_anthropic_shape = u.cache_creation_input_tokens != 0 || u.cache_read_input_tokens != 0;
-
+    let details = u.prompt_tokens_details.as_ref();
+    let read = u
+        .cached_tokens
+        .max(u.cache_read_input_tokens)
+        .max(details.and_then(|d| d.cached_tokens.max(d.cache_read_tokens)));
+    let write = u
+        .cache_creation_input_tokens
+        .max(details.and_then(|d| d.cache_creation_tokens));
+    let cache_reported = read.is_some() || write.is_some() || u.prompt_cache_miss_tokens.is_some();
+    let cache_read = read.unwrap_or_default();
+    let cache_write = write.unwrap_or_default();
+    let is_anthropic_shape = u.cache_creation_input_tokens.unwrap_or_default() != 0
+        || u.cache_read_input_tokens.unwrap_or_default() != 0;
     let (input_inclusive, non_cached) = if is_anthropic_shape {
         let inclusive = u.prompt_tokens + cache_read + cache_write;
         (inclusive, u.prompt_tokens)
     } else {
-        let non_cached = if u.prompt_cache_miss_tokens != 0 {
-            u.prompt_cache_miss_tokens
-        } else {
-            u.prompt_tokens.saturating_sub(cache_read + cache_write)
-        };
+        let non_cached = u
+            .prompt_cache_miss_tokens
+            .unwrap_or_else(|| u.prompt_tokens.saturating_sub(cache_read + cache_write));
         (u.prompt_tokens, non_cached)
     };
 
@@ -559,6 +552,7 @@ pub(super) fn map_usage(u: &OpenAiUsageChunk) -> Usage {
         output_tokens: u.completion_tokens,
         reasoning_tokens: reasoning,
         cached_tokens: cache_read,
+        cache_reported,
         non_cached_input_tokens: non_cached,
         cache_read_input_tokens: cache_read,
         cache_write_input_tokens: cache_write,

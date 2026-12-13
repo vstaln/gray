@@ -287,11 +287,12 @@ impl Tui {
                     .add_modifier(Modifier::BOLD),
             ),
         ])];
-        for para in summary.lines().filter(|l| !l.trim().is_empty()) {
-            let dim = Line::from(Span::styled(
-                para.trim().to_string(),
-                Style::default().fg(theme.text_muted),
-            ));
+        let paragraphs = summary
+            .split("\n\n")
+            .map(|p| p.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|p| !p.is_empty());
+        for para in paragraphs {
+            let dim = Line::from(Span::styled(para, Style::default().fg(theme.text_muted)));
             for mut row in wrap_styled_line(dim, avail) {
                 row.spans.insert(0, Span::raw("  "));
                 lines.push(row);
@@ -304,6 +305,7 @@ impl Tui {
         self.flush_markdown();
         self.ensure_gap();
         self.push_styled_lines_with_hyperlinks(lines, &[], 0);
+        self.ensure_gap();
     }
 
     fn indent_home_receipt(&self, mut line: Line<'static>) -> Line<'static> {

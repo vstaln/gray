@@ -383,7 +383,21 @@ pub(super) fn process_dynamic_event(
                 .or_else(|| value.get("usage"))
                 && let Ok(u) = serde_json::from_value::<OpenAiUsageChunk>(uval.clone())
             {
-                *last_usage = Some(map_usage(&u));
+                let usage = map_usage(&u);
+                *last_usage = Some(
+                    if value["response"]["status"] == "incomplete"
+                        && !tools.is_empty()
+                        && usage.output_tokens == 0
+                        && !usage.reports_cache()
+                    {
+                        Usage {
+                            total_tokens: usage.total(),
+                            ..Usage::default()
+                        }
+                    } else {
+                        usage
+                    },
+                );
             }
             let stop = if tools.is_empty() {
                 StopReason::EndTurn

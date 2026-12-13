@@ -18,7 +18,6 @@ pub(crate) const PANEL_ROWS: usize = 6;
 pub(crate) const MIN_VIEWPORT_H: u16 = 4;
 
 pub(crate) mod action;
-pub(crate) mod cache_stats;
 pub(crate) mod kitty;
 mod plugin_widget;
 mod terminal;
@@ -172,7 +171,6 @@ pub struct Tui {
 
     pub(crate) cold_confirm_armed: Option<String>,
 
-    pub(crate) cache_stats: crate::composer::cache_stats::CacheStats,
     markdown_renderer: gray_markdown::StreamingMarkdownRenderer,
     committed_markdown_lines: usize,
     reveal_buf: String,
@@ -431,7 +429,6 @@ impl Tui {
             cache: crate::cache::CacheTracker::default(),
             warm_refreshed: None,
             cold_confirm_armed: None,
-            cache_stats: crate::composer::cache_stats::CacheStats::default(),
             markdown_renderer: gray_markdown::StreamingMarkdownRenderer::new(
                 gray_markdown::gray_markdown_style(),
                 true,

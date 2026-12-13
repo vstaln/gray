@@ -15,6 +15,9 @@ pub struct Usage {
     pub cached_tokens: usize,
 
     #[serde(default)]
+    pub cache_reported: bool,
+
+    #[serde(default)]
     pub non_cached_input_tokens: usize,
 
     #[serde(default)]
@@ -34,6 +37,7 @@ impl Usage {
             output_tokens,
             reasoning_tokens: 0,
             cached_tokens: 0,
+            cache_reported: false,
             non_cached_input_tokens: input_tokens,
             cache_read_input_tokens: 0,
             cache_write_input_tokens: 0,
@@ -61,22 +65,33 @@ impl Usage {
             || self.total_tokens != 0
     }
 
+    pub fn is_context_only(&self) -> bool {
+        self.total_tokens > 0
+            && *self
+                == Self {
+                    total_tokens: self.total_tokens,
+                    ..Self::default()
+                }
+    }
+
     pub fn log_request(&self, kind: &str, session: Option<&str>) {
         let mut u = *self;
         u.normalize();
         log::info!(
             target: "gray_agent",
-            "request usage: kind={kind} session={} in={} cache_read={} cache_write={} out={} reasoning={}",
+            "request usage: kind={kind} session={} in={} cache_read={} cache_write={} out={} reasoning={} cache_reported={}",
             session.filter(|s| !s.is_empty()).unwrap_or("-"),
             u.input_tokens,
             u.cache_read_input_tokens,
             u.cache_write_input_tokens,
             u.output_tokens,
-            u.reasoning_tokens
+            u.reasoning_tokens,
+            u.reports_cache()
         );
     }
 
     pub fn accumulate(&mut self, other: &Usage) {
+        self.cache_reported |= other.reports_cache();
         self.input_tokens = self.input_tokens.saturating_add(other.input_tokens);
         self.output_tokens = self.output_tokens.saturating_add(other.output_tokens);
         self.reasoning_tokens = self.reasoning_tokens.saturating_add(other.reasoning_tokens);
@@ -101,12 +116,17 @@ impl Usage {
         }
     }
 
-    pub fn cache_hit_rate(&self) -> f64 {
-        if self.input_tokens == 0 {
-            0.0
-        } else {
+    pub fn reports_cache(&self) -> bool {
+        self.cache_reported
+            || self.cache_read_input_tokens != 0
+            || self.cached_tokens != 0
+            || self.cache_write_input_tokens != 0
+    }
+
+    pub fn cache_hit_rate(&self) -> Option<f64> {
+        (self.input_tokens > 0 && self.reports_cache()).then(|| {
             self.cache_read_input_tokens.max(self.cached_tokens) as f64 / self.input_tokens as f64
-        }
+        })
     }
 
     pub fn normalize(&mut self) {

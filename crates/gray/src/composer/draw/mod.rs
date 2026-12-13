@@ -407,7 +407,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
             uncached.map(|t| {
                 (
                     format!(
-                        "~{} uncached \u{b7} /new to start fresh",
+                        "~{} uncached \u{b7} /continue to start fresh",
                         crate::setup::format_context_length(t)
                     ),
                     crate::theme::theme().hue_orange,
@@ -937,18 +937,11 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
         if !home_mode {
             let (max_tokens, max_label) = crate::setup::model_context_info(&tui.model_name);
 
-            let has_usage = tui.latest_usage.or(tui.cumulative_usage).is_some();
-            let (used_tokens, hit_rate) = if let Some(u) = tui.latest_usage.or(tui.cumulative_usage)
-            {
-                (
-                    super::live_context_total(Some(u), tui.streamed_bytes),
-                    u.cache_hit_rate() * 100.0,
-                )
-            } else if tui.streamed_bytes > 0 {
-                (super::live_context_total(None, tui.streamed_bytes), 0.0)
-            } else {
-                (0, 0.0)
-            };
+            let used_tokens = super::live_context_total(
+                tui.latest_usage.or(tui.cumulative_usage),
+                tui.streamed_bytes,
+            );
+            let hit_rate = tui.cache.hit_rate();
             let ctx_pct = (used_tokens * 100).checked_div(max_tokens).unwrap_or(0);
             let ctx_display = format!(
                 "{} / {}",
@@ -956,9 +949,11 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
                 max_label
             );
             let ctx_compact = format!("ctx {ctx_pct}%");
-            let cache_display = format!("{hit_rate:.1}% cache");
+            let cache_display = hit_rate
+                .map(|rate| format!("{:.1}% cache", rate * 100.0))
+                .unwrap_or_default();
 
-            let cache_color = if hit_rate > 0.0 {
+            let cache_color = if hit_rate.is_some_and(|rate| rate > 0.0) {
                 crate::theme::theme().cache_hit
             } else {
                 crate::theme::theme().text_faint
@@ -1016,7 +1011,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
                     },
                     "context" if level.get() > 2 => Seg::new(ctx_compact.clone(), muted),
                     "context" => Seg::new(ctx_display.clone(), muted),
-                    "cache" if !has_usage || uncached.is_some() => Seg::new("", muted),
+                    "cache" if hit_rate.is_none() || uncached.is_some() => Seg::new("", muted),
                     "cache" => Seg::new(cache_display.clone(), cache_color),
                     "timer" => cache_timer
                         .as_ref()
