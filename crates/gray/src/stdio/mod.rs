@@ -257,7 +257,7 @@ async fn run_turn(
     }
 
     let mut images = images;
-    let r = repl::prompt_turn::run_prompt_turn(
+    let r = Box::pin(repl::prompt_turn::run_prompt_turn(
         text,
         &mut images,
         &mut sess.agent,
@@ -271,7 +271,7 @@ async fn run_turn(
         &mut sess.pending_history,
         &mut sess.unconfigured,
         &mut sess.resumable,
-    )
+    ))
     .await;
 
     let interrupted = end_turn_state();
@@ -315,29 +315,39 @@ async fn drain_queued(
             }
             other => {
                 *lock(&CURRENT_REQ) = Some(req.clone());
-                let flow = repl::dispatch::dispatch_command(
-                    other,
-                    &mut sess.agent,
-                    config,
-                    cwd,
-                    tui,
-                    &mut sess.state,
-                    &mut sess.totals,
-                    &mut sess.pending_command,
-                    &mut sess.pending_history,
-                    &mut sess.unconfigured,
-                    &mut sess.hide_thinking,
-                )
-                .await?;
+                dispatch(sess, config, cwd, tui, other).await?;
                 *lock(&CURRENT_REQ) = None;
-                if flow == repl::dispatch::Flow::Break {
-                    sess.quit = true;
-                }
                 drain_pending(sess, config, cwd, tui).await?;
             }
         }
     }
     Ok(())
+}
+
+async fn dispatch(
+    sess: &mut Session,
+    config: &mut Config,
+    cwd: &std::path::Path,
+    tui: &repl::TuiOpt,
+    cmd: repl::ReplCommand,
+) -> anyhow::Result<bool> {
+    let flow = repl::dispatch::dispatch_command(
+        cmd,
+        &mut sess.agent,
+        config,
+        cwd,
+        tui,
+        &mut sess.state,
+        &mut sess.totals,
+        &mut sess.pending_command,
+        &mut sess.pending_history,
+        &mut sess.unconfigured,
+        &mut sess.hide_thinking,
+    )
+    .await?;
+    let quit = flow == repl::dispatch::Flow::Break;
+    sess.quit |= quit;
+    Ok(quit)
 }
 
 async fn drain_pending(
@@ -356,22 +366,7 @@ async fn drain_pending(
                 run_turn(sess, config, cwd, tui, req, text, Vec::new()).await?
             }
             other => {
-                let flow = repl::dispatch::dispatch_command(
-                    other,
-                    &mut sess.agent,
-                    config,
-                    cwd,
-                    tui,
-                    &mut sess.state,
-                    &mut sess.totals,
-                    &mut sess.pending_command,
-                    &mut sess.pending_history,
-                    &mut sess.unconfigured,
-                    &mut sess.hide_thinking,
-                )
-                .await?;
-                if flow == repl::dispatch::Flow::Break {
-                    sess.quit = true;
+                if dispatch(sess, config, cwd, tui, other).await? {
                     break;
                 }
             }
@@ -468,24 +463,8 @@ async fn run_command(
             run_turn(sess, config, cwd, tui, req, text, Vec::new()).await?;
         }
         other => {
-            let flow = repl::dispatch::dispatch_command(
-                other,
-                &mut sess.agent,
-                config,
-                cwd,
-                tui,
-                &mut sess.state,
-                &mut sess.totals,
-                &mut sess.pending_command,
-                &mut sess.pending_history,
-                &mut sess.unconfigured,
-                &mut sess.hide_thinking,
-            )
-            .await?;
+            dispatch(sess, config, cwd, tui, other).await?;
             *lock(&CURRENT_REQ) = None;
-            if flow == repl::dispatch::Flow::Break {
-                sess.quit = true;
-            }
             drain_pending(sess, config, cwd, tui).await?;
             emit_result(&req, true, Value::Object(Default::default()));
         }
@@ -508,8 +487,7 @@ pub async fn run_stdio_mode(
     crate::setup::set_user_keep_recent_tokens(config.context_keep);
     crate::setup::set_active_model_provider(&config.base_url);
 
-    let offline = crate::config::offline();
-    if !offline && !config.bare {
+    if !config.bare {
         tokio::spawn(crate::setup::fetch_models_dev_context());
         tokio::spawn(crate::setup::fetch_provider_metadata());
         tokio::spawn(crate::setup::fetch_recommended_models());

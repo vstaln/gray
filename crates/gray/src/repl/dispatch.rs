@@ -126,7 +126,7 @@ pub(crate) async fn dispatch_command(
             handle_model(
                 config,
                 cwd,
-                direct.into(),
+                direct,
                 &mut *agent,
                 tui.as_ref().map(|(s, _)| s),
                 session_state.as_ref().map(|s| s.session_id.as_str()),
@@ -135,7 +135,7 @@ pub(crate) async fn dispatch_command(
             .await;
             Flow::Continue
         }
-        ReplCommand::ModelPanes => {
+        ReplCommand::ModelPanes(focus) => {
             if let Some(id) = super::handlers::handle_model_panes(
                 config,
                 cwd,
@@ -143,24 +143,12 @@ pub(crate) async fn dispatch_command(
                 tui.as_ref().map(|(s, _)| s),
                 session_state.as_ref().map(|s| s.session_id.as_str()),
                 &mut *hide_thinking,
+                focus.as_deref(),
             )
             .await
             {
                 *pending_command = Some(ReplCommand::ProviderLogin(id));
             }
-            Flow::Continue
-        }
-        ReplCommand::ModelFocus(row) => {
-            handle_model(
-                config,
-                cwd,
-                super::handlers::ModelArg::Picker { focus: Some(row) },
-                &mut *agent,
-                tui.as_ref().map(|(s, _)| s),
-                session_state.as_ref().map(|s| s.session_id.as_str()),
-                &mut *hide_thinking,
-            )
-            .await;
             Flow::Continue
         }
         ReplCommand::Help => {
@@ -358,7 +346,7 @@ pub(crate) async fn dispatch_command(
                 .await
                 {
                     Some(CommandOutcome::HostPicker { kind, arg, .. }) if kind == "model" => {
-                        ReplCommand::ModelFocus(arg)
+                        ReplCommand::ModelPanes(Some(arg))
                     }
                     Some(CommandOutcome::Prompt(prompt)) => ReplCommand::Prompt(prompt),
                     Some(CommandOutcome::Panel(_))
@@ -537,7 +525,7 @@ pub(crate) async fn dispatch_command(
                     }
 
                     CommandOutcome::HostPicker { kind, arg, .. } if kind == "model" => {
-                        *pending_command = Some(ReplCommand::ModelFocus(arg));
+                        *pending_command = Some(ReplCommand::ModelPanes(Some(arg)));
                     }
 
                     CommandOutcome::HostPicker { kind, arg, .. } if kind == "slash" => {

@@ -452,28 +452,48 @@ const MASK_STALE_ROUNDS: usize = 10;
 
 impl Agent {
     pub(crate) fn scrubbed_messages(&self) -> Vec<Message> {
-        let mut msgs = self.messages.clone();
-        for &idx in &self.contaminated {
-            if let Some(m) = msgs.get_mut(idx) {
-                *m = Message::assistant(CONTAMINATED_SCRUB_MARKER);
-            }
+        if self.masked_prefix == 0 && self.contaminated.is_empty() {
+            return self.messages.clone();
         }
-        if self.masked_prefix > 0 {
-            for m in msgs[..self.masked_prefix].iter_mut() {
-                for b in m.content.iter_mut() {
-                    if let ContentBlock::ToolResult { id, content, .. } = b
-                        && content.len() >= crate::compact::ARC_STUB_MIN_BYTES
-                    {
-                        *content = crate::compact::tool_result_stub(
-                            id,
-                            content.len(),
-                            self.session_id.as_deref(),
-                        );
-                    }
+        self.messages
+            .iter()
+            .enumerate()
+            .map(|(idx, message)| {
+                if self.contaminated.contains(&idx) {
+                    return Message::assistant(CONTAMINATED_SCRUB_MARKER);
                 }
-            }
-        }
-        msgs
+                if idx >= self.masked_prefix {
+                    return message.clone();
+                }
+                let content = message
+                    .content
+                    .iter()
+                    .map(|block| match block {
+                        ContentBlock::ToolResult {
+                            id,
+                            content,
+                            is_error,
+                        } if content.len() >= crate::compact::ARC_STUB_MIN_BYTES => {
+                            ContentBlock::ToolResult {
+                                id: id.clone(),
+                                content: crate::compact::tool_result_stub(
+                                    id,
+                                    content.len(),
+                                    self.session_id.as_deref(),
+                                ),
+                                is_error: *is_error,
+                            }
+                        }
+                        _ => block.clone(),
+                    })
+                    .collect();
+                Message {
+                    role: message.role,
+                    injected: message.injected,
+                    content,
+                }
+            })
+            .collect()
     }
 
     fn stale_boundary(&self) -> usize {
@@ -657,7 +677,7 @@ impl Agent {
         *self.turn_billed.lock().unwrap_or_else(|e| e.into_inner()) = Usage::default();
         let out = Box::pin(self.run_turn_body(ctx, sink)).await;
         if let Some(ref bridge) = self.kit_bridge {
-            bridge.set_turn(None, None);
+            bridge.set_turn(None);
         }
         let usage = *self.turn_billed.lock().unwrap_or_else(|e| e.into_inner());
         let info = crate::agent::TurnEndInfo {
@@ -687,9 +707,8 @@ impl Agent {
 
         self.refresh_tools();
         self.ensure_kit_bridge();
-        let (kit_tx, mut kit_rx) = tokio::sync::mpsc::unbounded_channel::<AgentEvent>();
         if let Some(ref bridge) = self.kit_bridge {
-            bridge.set_turn(Some(ctx.clone()), Some(kit_tx));
+            bridge.set_turn(Some(ctx.clone()));
         }
         log::info!(target: "gray_agent", "agent run start ({} messages)", self.messages.len());
         let mut events = Vec::new();
@@ -889,12 +908,13 @@ impl Agent {
                 }
             }
 
+            let estimated_tokens = self.estimate_tokens();
             let req = ChatRequest {
                 system: (!self.system_text().is_empty()).then(|| self.system_text().to_string()),
                 messages: request_messages,
                 tools: self.request_tools(),
                 max_tokens: self.context_window.and_then(|window| {
-                    let room = window.saturating_sub(self.estimate_tokens() + 4096);
+                    let room = window.saturating_sub(estimated_tokens + 4096);
                     (room < OUTPUT_ROOM_CAP).then(|| room.max(1024) as u32)
                 }),
             };
@@ -917,7 +937,7 @@ impl Agent {
             self.last_request_at = Some(std::time::Instant::now());
 
             if let Ok(mut hint) = self.warm_hint.lock() {
-                hint.prompt_tokens = self.estimate_tokens();
+                hint.prompt_tokens = estimated_tokens;
                 hint.cache_reported = self.warm_cache_reported == Some(true);
             }
             let warm_off = self
@@ -1369,17 +1389,18 @@ impl Agent {
 
             let overflow_retry =
                 stop_reason == StopReason::MaxTokens && !overflow_recovery_attempted;
-            let sent = crate::agent_compact::est_tokens(&self.messages);
-            let reducible = sent.saturating_sub(crate::agent_compact::retained_message_budget(
-                self.compact_keep,
-                self.context_window,
-                self.compact_reserve,
-                self.compact_ceiling,
-            ));
-            if self.context_window.is_some_and(|w| {
-                crate::overflow::is_silent_overflow(&usage, stop_reason, w)
-                    && reducible >= usage.input_tokens.saturating_sub(w)
-            }) && (overflow_retry || stop_reason == StopReason::EndTurn)
+            if (overflow_retry || stop_reason == StopReason::EndTurn)
+                && self.context_window.is_some_and(|w| {
+                    crate::overflow::is_silent_overflow(&usage, stop_reason, w)
+                        && crate::agent_compact::est_tokens(&self.messages).saturating_sub(
+                            crate::agent_compact::retained_message_budget(
+                                self.compact_keep,
+                                self.context_window,
+                                self.compact_reserve,
+                                self.compact_ceiling,
+                            ),
+                        ) >= usage.input_tokens.saturating_sub(w)
+                })
             {
                 if overflow_retry
                     && self
@@ -1772,19 +1793,14 @@ impl Agent {
                         None => Box::pin(self.executor.execute(&ctx, name, effective_args)),
                     };
                 let deadline = tokio::time::Instant::now() + self.tool_timeout;
-                let output = loop {
-                    tokio::select! {
-                        biased;
-                        Some(ev) = kit_rx.recv() => {
-                            emit!(ev);
-                        }
-                        out = &mut exec_fut => break out,
-                        _ = tokio::time::sleep_until(deadline) => break ToolOutput::error(format!(
-                            "Tool '{name}' timed out after {}s",
-                            self.tool_timeout.as_secs()
-                        )),
-                        _ = ctx.cancel.cancelled() => {
-
+                let output = tokio::select! {
+                    biased;
+                    out = &mut exec_fut => out,
+                    _ = tokio::time::sleep_until(deadline) => ToolOutput::error(format!(
+                        "Tool '{name}' timed out after {}s",
+                        self.tool_timeout.as_secs()
+                    )),
+                    _ = ctx.cancel.cancelled() => {
                         let report = match tokio::time::timeout(
                             crate::parallel::CANCEL_REPORT_GRACE,
                             &mut exec_fut,
@@ -1817,12 +1833,8 @@ impl Agent {
                         answer_pending_tools(self, &tool_uses, idx + 1, "cancelled by user");
                         self.emit_turn_end(&billed).await;
                         return Err(CoreError::Cancelled);
-                        }
                     }
                 };
-                while let Ok(ev) = kit_rx.try_recv() {
-                    emit!(ev);
-                }
                 let output = self.apply_tool_after(name, &output).await;
                 Self::bill_tool_usage(&mut billed, name, &output, ctx.session_id.as_deref());
                 for hook in &self.hooks {

@@ -1,5 +1,5 @@
 use std::fmt;
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::hash::{DefaultHasher, Hasher};
 use std::sync::Arc;
 
 use crate::message::{ChatRequest, Message, ToolDef};
@@ -36,10 +36,17 @@ impl fmt::Display for Change {
 }
 
 fn digest<T: serde::Serialize + ?Sized>(value: &T) -> u64 {
+    digest_into(value, &mut Vec::new())
+}
+
+fn digest_into<T: serde::Serialize + ?Sized>(value: &T, buf: &mut Vec<u8>) -> u64 {
+    buf.clear();
+    if serde_json::to_writer(&mut *buf, value).is_err() {
+        buf.clear();
+    }
     let mut h = DefaultHasher::new();
-    serde_json::to_string(value)
-        .unwrap_or_default()
-        .hash(&mut h);
+    h.write(buf);
+    h.write_u8(0xff);
     h.finish()
 }
 
@@ -59,6 +66,7 @@ impl Fingerprint {
         tools: &[ToolDef],
         messages: &[Message],
     ) -> bool {
+        let mut buf = Vec::new();
         self.provider == digest(model_id)
             && self.system == digest(&system.unwrap_or_default())
             && self.tools == digest(&tools)
@@ -67,7 +75,7 @@ impl Fingerprint {
                 .messages
                 .iter()
                 .zip(messages.iter())
-                .all(|(stored, m)| *stored == digest(m))
+                .all(|(stored, m)| *stored == digest_into(m, &mut buf))
     }
 }
 
@@ -76,11 +84,16 @@ pub(crate) fn message_digest(m: &Message) -> u64 {
 }
 
 pub fn fingerprint(model_id: &str, req: &ChatRequest) -> Fingerprint {
+    let mut buf = Vec::new();
     Fingerprint {
         provider: digest(model_id),
         system: digest(req.system.as_deref().unwrap_or_default()),
         tools: digest(&req.tools),
-        messages: req.messages.iter().map(digest).collect(),
+        messages: req
+            .messages
+            .iter()
+            .map(|m| digest_into(m, &mut buf))
+            .collect(),
     }
 }
 

@@ -1397,8 +1397,18 @@ fn clamp_sel(sel: usize, len: usize) -> usize {
 pub(crate) fn run_model_panes(
     config: &mut Config,
     bg: Option<&BackgroundSnapshot>,
+    focus_row: Option<&str>,
 ) -> anyhow::Result<PanesOutcome> {
     let (_session, mut terminal) = super::open_modal()?;
+    model_panes_loop(&mut terminal, config, bg, focus_row)
+}
+
+pub(crate) fn model_panes_loop(
+    terminal: &mut super::ModalTerminal,
+    config: &mut Config,
+    bg: Option<&BackgroundSnapshot>,
+    focus_row: Option<&str>,
+) -> anyhow::Result<PanesOutcome> {
     let bg_snapshot = bg
         .cloned()
         .unwrap_or_else(BackgroundSnapshot::default_initial);
@@ -1436,7 +1446,12 @@ pub(crate) fn run_model_panes(
     let mut viewed_list = String::new();
     let mut efforts = PaneEfforts::default();
     let mut toggles = PickerToggles::from_config(config);
-    let mut focus = Focus::Rail;
+    let mut focus_row = focus_row.map(str::to_string);
+    let mut focus = if focus_row.is_some() {
+        Focus::Models
+    } else {
+        Focus::Rail
+    };
     let mut rail_sel = active_row_index(&rail, &rows, config);
     let mut rail_top = 0usize;
     let mut model_sel = 0usize;
@@ -1689,7 +1704,7 @@ pub(crate) fn run_model_panes(
                 let active = provider
                     .filter(|p| provider_is_active(p, config))
                     .and(config.model.as_deref());
-                model_sel = start_row(&models, active);
+                model_sel = start_row(&models, focus_row.take().as_deref().or(active));
             }
             model_sel = clamp_sel(model_sel, models.len());
             let scoped = provider

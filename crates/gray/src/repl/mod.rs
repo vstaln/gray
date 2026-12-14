@@ -613,7 +613,6 @@ pub async fn run_repl_mode(
     crate::compact::init_auto_compact_from_env();
     crate::setup::set_active_model_provider(&config.base_url);
 
-    let offline = crate::config::offline();
     let custom_base = crate::setup::normalize_custom_base_url(&config.base_url)
         != crate::setup::normalize_custom_base_url(crate::config::DEFAULT_BASE_URL);
     let needs_endpoint_probe = !config.lean
@@ -624,10 +623,10 @@ pub async fn run_repl_mode(
                 .as_deref()
                 .is_some_and(|m| crate::setup::get_cached_model_context(m).is_none())
         });
-    if !offline && !config.uses_plugin_credentials() && !config.bare && needs_endpoint_probe {
+    if !config.uses_plugin_credentials() && !config.bare && needs_endpoint_probe {
         crate::setup::warm_model_context_cache(config);
     }
-    if !offline && !config.bare {
+    if !config.bare {
         tokio::spawn(crate::setup::fetch_models_dev_context());
         tokio::spawn(crate::setup::fetch_provider_metadata());
         tokio::spawn(crate::setup::fetch_recommended_models());
@@ -665,7 +664,7 @@ pub async fn run_repl_mode(
         crate::setup::set_user_reserve_tokens(config.context_reserve);
         crate::setup::set_user_keep_recent_tokens(config.context_keep);
 
-        if !offline && crate::setup::get_user_context_window().is_none() {
+        if crate::setup::get_user_context_window().is_none() {
             tokio::spawn(crate::setup::fetch_litellm_context_windows());
             if let Some(m) = config.model.clone()
                 && crate::setup::get_cached_model_context(&m).is_none()

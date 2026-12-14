@@ -96,10 +96,7 @@ fn save(windows: &[Window]) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let tmp = path.with_extension("json.tmp");
-    if std::fs::write(&tmp, &bytes).is_ok() {
-        let _ = std::fs::rename(&tmp, &path);
-    }
+    let _ = crate::util::replace_file(&path, &bytes);
 }
 
 pub(crate) fn provider_key(raw: &str) -> &str {

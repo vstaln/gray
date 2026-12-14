@@ -50,9 +50,7 @@ fn doc_path(home: &Path, token: &str) -> PathBuf {
 
 fn write_doc(path: &Path, doc: &PendingDoc) -> std::io::Result<()> {
     let body = serde_json::to_vec(doc).map_err(std::io::Error::other)?;
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, body)?;
-    std::fs::rename(&tmp, path)?;
+    crate::util::replace_file(path, body)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

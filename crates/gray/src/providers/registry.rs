@@ -81,12 +81,7 @@ impl ProviderCache {
         let mut out = self.clone();
         out.schema = PROVIDER_CACHE_SCHEMA;
         let text = serde_json::to_string_pretty(&out)?;
-        if let Some(parent) = path.parent() {
-            let tmp = parent.join(format!(".provider-cache-{}.tmp", uuid::Uuid::new_v4()));
-            std::fs::write(&tmp, &text)?;
-            std::fs::rename(&tmp, path)?;
-        }
-        Ok(())
+        Ok(crate::util::replace_file(path, text)?)
     }
 }
 

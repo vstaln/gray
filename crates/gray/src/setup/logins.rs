@@ -149,13 +149,6 @@ fn auth_error(e: &str) -> bool {
     .any(|w| e.contains(w))
 }
 
-fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
-
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = (if y >= 0 { y } else { y - 399 }) / 400;
@@ -220,7 +213,7 @@ fn gauge(w: &Value, now: i64) -> Option<Gauge> {
 }
 
 fn gauges(card: &Value) -> Vec<Gauge> {
-    let now = now_secs();
+    let now = crate::usage_cache::now();
     card["windows"]
         .as_array()
         .into_iter()
@@ -328,7 +321,7 @@ fn window_family(id: &str) -> Option<String> {
 }
 
 fn cached_tag(provider: &str, account: Option<&str>, serving: bool, loading: bool) -> Option<Tag> {
-    let now = now_secs();
+    let now = crate::usage_cache::now();
     let mut seen = Vec::new();
     for window in crate::usage_cache::for_row(provider, account, serving) {
         let pct = match crate::usage_cache::state(&window, now) {
@@ -369,7 +362,7 @@ fn cached_lines(
 ) -> Vec<Line<'static>> {
     let t = crate::theme::theme();
     let fg = |c: Color| Style::default().fg(c);
-    let now = now_secs();
+    let now = crate::usage_cache::now();
     let fixed = 5 + 2 + CELLS + 2 + 4;
     let mut rows: Vec<CachedRow> = Vec::new();
     for window in windows {

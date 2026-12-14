@@ -97,7 +97,3 @@ impl ProviderRuntime {
         self.rpc.clone()
     }
 }
-
-impl Drop for ProviderRuntime {
-    fn drop(&mut self) {}
-}

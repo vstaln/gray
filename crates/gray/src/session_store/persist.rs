@@ -490,19 +490,29 @@ impl JsonlSessionStore {
 
         let mut damaged_tail = false;
         let entry_lines = &all_lines[1..];
-        let parsed: Vec<std::result::Result<SessionEntry, serde_json::Error>> =
-            if content.len() > (1 << 21) {
-                use rayon::prelude::*;
-                entry_lines
-                    .par_iter()
-                    .map(|(_, line_str)| serde_json::from_str::<SessionEntry>(line_str))
-                    .collect()
-            } else {
-                entry_lines
+        let parse =
+            |lines: &[(usize, &str)]| -> Vec<std::result::Result<SessionEntry, serde_json::Error>> {
+                lines
                     .iter()
                     .map(|(_, line_str)| serde_json::from_str::<SessionEntry>(line_str))
                     .collect()
             };
+        let parsed = if content.len() > (1 << 21) {
+            let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+            let chunk = entry_lines.len().div_ceil(threads).max(1);
+            std::thread::scope(|s| {
+                let handles: Vec<_> = entry_lines
+                    .chunks(chunk)
+                    .map(|c| s.spawn(move || parse(c)))
+                    .collect();
+                handles
+                    .into_iter()
+                    .flat_map(|h| h.join().expect("session parse thread"))
+                    .collect()
+            })
+        } else {
+            parse(entry_lines)
+        };
         let mut entries = Vec::with_capacity(entry_lines.len());
         let mut entry_line_nums = Vec::with_capacity(entry_lines.len());
 

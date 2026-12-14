@@ -1614,9 +1614,6 @@ fn removed_builtin(name: &str) -> Option<&'static str> {
 }
 
 async fn index_owner_hint(name: &str) -> Option<String> {
-    if crate::config::offline() {
-        return None;
-    }
     let client = gray_pkg::fetch::client().ok()?;
     let index = tokio::time::timeout(
         std::time::Duration::from_secs(5),

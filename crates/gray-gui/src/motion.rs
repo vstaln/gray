@@ -1,4 +1,3 @@
-
 use gpui_kit::base::animation::cubic_bezier;
 use gpui_kit::component::shimmer::ShimmerText;
 use gpui_kit::component::{Theme, h_flex};

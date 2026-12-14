@@ -329,7 +329,7 @@ pub(crate) async fn warm_plugin_model_context(config: &crate::Config) {
     let Some(model) = config.model.as_deref().filter(|m| !m.is_empty()) else {
         return;
     };
-    if crate::config::offline() || super::super::known_model_context(model).is_some() {
+    if super::super::known_model_context(model).is_some() {
         return;
     }
     let Some(installed) = crate::setup::catalog::gray_home()

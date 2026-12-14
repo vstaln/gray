@@ -336,38 +336,7 @@ pub fn save_saved_config_at(path: &Path, cfg: &SavedConfig) -> anyhow::Result<()
         }
     }
     let body = serde_json::to_string_pretty(&persisted)?;
-    save_private_json(path, &serde_json::from_str::<serde_json::Value>(&body)?)
-}
-
-pub(crate) fn save_private_json(path: &Path, value: &serde_json::Value) -> anyhow::Result<()> {
-    use std::io::Write as _;
-    let body = serde_json::to_vec_pretty(value)?;
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(parent)?;
-    let tmp = parent.join(format!(".gray-{}.tmp", uuid::Uuid::new_v4()));
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let result = (|| -> anyhow::Result<()> {
-        let mut file = options.open(&tmp)?;
-        file.write_all(&body)?;
-        file.sync_all()?;
-        std::fs::rename(&tmp, path)?;
-        #[cfg(unix)]
-        std::fs::File::open(parent)?.sync_all()?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    result
+    crate::util::atomic_write_json(path, &serde_json::from_str::<serde_json::Value>(&body)?)
 }
 
 pub(crate) fn auth_store_path() -> anyhow::Result<PathBuf> {
@@ -647,7 +616,7 @@ pub fn load_mixed_store_strict(path: &Path) -> anyhow::Result<BTreeMap<String, A
 }
 
 pub fn save_mixed_store(path: &Path, store: &BTreeMap<String, AuthEntry>) -> anyhow::Result<()> {
-    save_private_json(
+    crate::util::atomic_write_json(
         path,
         &serde_json::to_value(store).map_err(|e| anyhow::anyhow!("{e}"))?,
     )
@@ -796,11 +765,7 @@ pub(crate) struct Detected {
 type ProviderActivity = BTreeMap<u64, BTreeMap<String, u64>>;
 
 fn activity_day() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-        / 86_400
+    gray_core::time::now_secs() / 86_400
 }
 
 fn load_provider_activity(path: &Path) -> ProviderActivity {
@@ -842,7 +807,7 @@ pub(crate) fn record_provider_turn(config: &crate::config::Config) {
     let count = history.entry(day).or_default().entry(key).or_default();
     *count = count.saturating_add(1);
     if let Ok(value) = serde_json::to_value(history) {
-        let _ = save_private_json(&path, &value);
+        let _ = crate::util::atomic_write_json(&path, &value);
     }
 }
 
@@ -1027,7 +992,7 @@ pub(crate) fn load_custom_endpoints_at(path: &Path) -> Vec<CustomEndpoint> {
 }
 
 fn save_custom_endpoints_at(path: &Path, eps: &[CustomEndpoint]) -> anyhow::Result<()> {
-    save_private_json(path, &serde_json::to_value(eps)?)
+    crate::util::atomic_write_json(path, &serde_json::to_value(eps)?)
 }
 
 pub(crate) fn upsert_custom_endpoint_at(
@@ -1088,13 +1053,6 @@ pub fn effort_memory_key(provider_id: &str, base_url: &str, model: &str) -> Stri
 }
 
 pub const GRAY_PORTAL_ID: &str = "gray-portal";
-
-pub(crate) fn gray_portal_base_url() -> String {
-    std::env::var("GRAY_PORTAL_BASE_URL")
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-        .unwrap_or_else(|| "https://api-gray.alignment.id/api/portal/v1".to_string())
-}
 
 pub(crate) fn load_registry_token() -> Option<String> {
     let path = gray_home().ok()?.join("registry-token.json");
@@ -1159,7 +1117,7 @@ pub fn build_connect_items(
         id: GRAY_PORTAL_ID.to_string(),
         name: "Gray".to_string(),
         sublabel: "(models hosted by Gray)".to_string(),
-        base_url: gray_portal_base_url(),
+        base_url: "https://api-gray.alignment.id/api/portal/v1".to_string(),
         no_auth: false,
         auth: ConnectAuth::ApiKey,
     });

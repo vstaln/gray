@@ -126,7 +126,10 @@ pub(super) fn apply_provider_meta(meta: ProviderMeta) -> usize {
 }
 
 pub async fn fetch_provider_metadata() -> usize {
-    let url = std::env::var("GRAY_PROVIDERS_URL")
-        .unwrap_or_else(|_| "https://gray.alignment.id/models/providers.json".to_string());
-    load_catalog("providers.json", &url, apply_provider_meta).await
+    load_catalog(
+        "providers.json",
+        "https://gray.alignment.id/models/providers.json",
+        apply_provider_meta,
+    )
+    .await
 }

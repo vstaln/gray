@@ -250,7 +250,7 @@ pub fn run_context_modal(
                     }
                     let y = set_y + i as u16;
                     if i == sel && editing.is_none() {
-                        let raw = format!("{} {text}", icon("arrow"));
+                        let raw = format!("> {text}");
                         let fill = (inner.width as usize).saturating_sub(raw.chars().count());
                         frame.render_widget(
                             Paragraph::new(Line::from(Span::styled(
@@ -281,7 +281,7 @@ pub fn run_context_modal(
 
                 let foot_y = inner.y + inner.height - 1;
                 if let Some(idx) = editing {
-                    let line = format!("{} {}: {buf}█", icon("arrow"), setting_labels[idx]);
+                    let line = format!("> {}: {buf}█", setting_labels[idx]);
                     frame.render_widget(
                         Paragraph::new(Line::from(Span::styled(
                             line,

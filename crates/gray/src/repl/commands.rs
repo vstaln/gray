@@ -461,11 +461,9 @@ pub enum ReplCommand {
 
     Help,
 
-    Model(Option<String>),
+    Model(String),
 
-    ModelPanes,
-
-    ModelFocus(String),
+    ModelPanes(Option<String>),
 
     ContextWindow(Option<String>),
 
@@ -599,8 +597,8 @@ pub fn parse_command(line: &str) -> ReplCommand {
 
         Some("reload") => ReplCommand::Reload,
         Some("models") => match opt(rest) {
-            Some(id) => ReplCommand::Model(Some(id)),
-            None => ReplCommand::ModelPanes,
+            Some(id) => ReplCommand::Model(id),
+            None => ReplCommand::ModelPanes(None),
         },
 
         Some("plugins") => match opt(rest) {

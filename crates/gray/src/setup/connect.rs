@@ -215,8 +215,9 @@ fn migrate_legacy_custom(config: &Config, cat: &catalog::Catalog) {
 fn connect_modal(
     config: &mut Config,
     bg: Option<&BackgroundSnapshot>,
-    mut preselect: Option<&str>,
+    preselect: Option<&str>,
 ) -> anyhow::Result<ConnectOutcome> {
+    let mut preselect = preselect.map(str::to_string);
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, poll, read};
     use std::time::Duration;
 
@@ -368,47 +369,38 @@ fn connect_modal(
                         None
                     }
                 };
-                if super::model_modal::model_picker_loop(
+                if installed.is_none()
+                    && catalog::is_custom_id(&item.id)
+                    && let Ok(ep_path) = catalog::custom_endpoints_path()
+                {
+                    let _ = catalog::upsert_custom_endpoint_at(
+                        &ep_path,
+                        &config.base_url,
+                        config.api_key.is_none(),
+                    );
+                }
+                match super::model_panes::model_panes_loop(
                     &mut terminal,
                     config,
                     Some(&bg_snapshot),
                     None,
                 )? {
-                    let chosen_model = config
-                        .model
-                        .clone()
-                        .unwrap_or_else(|| "default".to_string());
-                    match &installed {
-                        Some(installed) => {
-                            activate_plugin_connection(config, installed, &chosen_model)?;
-                        }
-                        None => {
-                            select_api_key_connection(config)?;
-                            if catalog::is_custom_id(&item.id)
-                                && let Ok(ep_path) = catalog::custom_endpoints_path()
-                            {
-                                let _ = catalog::upsert_custom_endpoint_at(
-                                    &ep_path,
-                                    &config.base_url,
-                                    config.api_key.is_none(),
-                                );
-                            }
-                            let path = saved_config_path()?;
-                            let _cfg_lock = crate::setup::lock_saved_config_at(&path)?;
-                            let mut saved = load_saved_config_at(&path);
-                            saved.base_url = Some(config.base_url.clone());
-                            saved.api_key = config.api_key.clone();
-                            saved.model = config.model.clone();
-                            saved.auth_mode = Some(if config.api_key.is_none() {
-                                AUTH_MODE_NONE.into()
-                            } else {
-                                AUTH_MODE_API_KEY.into()
-                            });
-                            save_saved_config_at(&path, &saved)?;
-                        }
+                    super::model_panes::PanesOutcome::Picked => {
+                        crate::config::export_provider_env(config);
+                        let chosen_model = config
+                            .model
+                            .clone()
+                            .unwrap_or_else(|| "default".to_string());
+                        connected_name = Some((item.name.clone(), chosen_model));
+                        return Ok(ConnectOutcome::Connected);
                     }
-                    connected_name = Some((item.name.clone(), chosen_model));
-                    return Ok(ConnectOutcome::Connected);
+                    super::model_panes::PanesOutcome::Removed(name) => {
+                        return Ok(ConnectOutcome::Removed(name));
+                    }
+                    super::model_panes::PanesOutcome::Connect(id) => {
+                        preselect = Some(id);
+                    }
+                    _ => {}
                 }
                 state = ModalState::Selecting;
                 continue;

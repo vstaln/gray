@@ -184,7 +184,6 @@ impl GrayApp {
         }
     }
 
-
     pub(super) fn push_history(&mut self, from: Option<String>) {
         if self.navigating {
             return;
@@ -228,7 +227,6 @@ impl GrayApp {
             return;
         }
     }
-
 
     fn active_editor(&self, window: &Window, cx: &App) -> Option<(Entity<EditorState>, String)> {
         let tab = self.active_tab.and_then(|i| self.tabs.get(i))?;
@@ -543,4 +541,3 @@ pub(super) fn comment_token(path: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
-

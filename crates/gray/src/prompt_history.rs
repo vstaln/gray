@@ -81,15 +81,8 @@ fn save_to(path: &Path, history: &[Entry]) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let tmp = path.with_file_name(format!(
-        ".{}.tmp",
-        path.file_name().unwrap_or_default().to_string_lossy()
-    ));
-    if std::fs::write(&tmp, body).is_err() {
+    if crate::util::replace_file(path, body).is_err() {
         return;
-    }
-    if std::fs::rename(&tmp, path).is_err() {
-        let _ = std::fs::remove_file(&tmp);
     }
     #[cfg(unix)]
     {

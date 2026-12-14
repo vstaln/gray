@@ -72,6 +72,8 @@ To update, close every Gray session and run the installer again.
 - Native gateway and cron execution are unsupported and explicitly rejected.
   File-only cron management is available, but storing a job does not execute it.
 - Unix shebang plugins are not automatically converted to Windows executables.
+- To paste images with Ctrl+V in Windows Terminal, unbind Ctrl+V from
+  `Terminal.PasteFromClipboard` in its settings so the key reaches Gray.
 - Credential/transcript ACL hardening, full native plugin/file/clipboard coverage,
   interactive TUI validation, and clean-machine runtime dependencies remain open.
 

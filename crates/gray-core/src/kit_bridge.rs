@@ -4,15 +4,12 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::sync::mpsc;
 
 use crate::agent::{PluginHooks, ToolBefore, ToolContext, ToolExecutor};
-use crate::event::AgentEvent;
 use crate::kit;
 use crate::message::ToolDef;
 
 static BRIDGE_SEQ: AtomicU64 = AtomicU64::new(0);
-static CALL_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone)]
 pub(crate) struct BridgeState {
@@ -20,7 +17,6 @@ pub(crate) struct BridgeState {
     pub(crate) executor: Arc<dyn ToolExecutor>,
     pub(crate) hooks: Arc<RwLock<Vec<Arc<dyn PluginHooks>>>>,
     pub(crate) ctx: Arc<Mutex<Option<ToolContext>>>,
-    pub(crate) events: Arc<Mutex<Option<mpsc::UnboundedSender<AgentEvent>>>>,
     pub(crate) token: Option<String>,
 }
 
@@ -63,7 +59,13 @@ impl KitBridge {
 
         let gray_bin = std::env::current_exe()
             .ok()
-            .map(|p| p.to_string_lossy().into_owned())
+            .map(|p| {
+                let path = p.to_string_lossy().into_owned();
+                match path.strip_suffix(" (deleted)") {
+                    Some(live) if std::path::Path::new(live).is_file() => live.to_string(),
+                    _ => path,
+                }
+            })
             .unwrap_or_else(|| "gray".to_string());
 
         #[cfg(unix)]
@@ -80,7 +82,6 @@ impl KitBridge {
                 executor: Arc::clone(&executor),
                 hooks: Arc::new(RwLock::new(hooks)),
                 ctx: Arc::new(Mutex::new(None)),
-                events: Arc::new(Mutex::new(None)),
                 token: None,
             };
             let st = state.clone();
@@ -110,7 +111,6 @@ impl KitBridge {
                 executor: Arc::clone(&executor),
                 hooks: Arc::new(RwLock::new(hooks)),
                 ctx: Arc::new(Mutex::new(None)),
-                events: Arc::new(Mutex::new(None)),
                 token: Some(tok.clone()),
             };
             let st = state.clone();
@@ -152,16 +152,9 @@ impl KitBridge {
         }
     }
 
-    pub(crate) fn set_turn(
-        &self,
-        ctx: Option<ToolContext>,
-        events: Option<mpsc::UnboundedSender<AgentEvent>>,
-    ) {
+    pub(crate) fn set_turn(&self, ctx: Option<ToolContext>) {
         if let Ok(mut guard) = self.state.ctx.lock() {
             *guard = ctx;
-        }
-        if let Ok(mut guard) = self.state.events.lock() {
-            *guard = events;
         }
     }
 }
@@ -290,16 +283,6 @@ async fn dispatch(req: Value, state: &BridgeState) -> Value {
                 hook.pre_tool(&name, &effective_args).await;
             }
 
-            let call_id = format!("kit-{}", CALL_SEQ.fetch_add(1, Ordering::Relaxed) + 1);
-            let tx = state.events.lock().ok().and_then(|g| g.clone());
-            if let Some(ref tx) = tx {
-                let _ = tx.send(AgentEvent::tool_call_start(call_id.clone(), name.clone()));
-                let _ = tx.send(AgentEvent::tool_call_end(
-                    call_id.clone(),
-                    effective_args.clone(),
-                ));
-            }
-
             let out = state
                 .executor
                 .execute(&ctx, &name, effective_args.clone())
@@ -307,13 +290,6 @@ async fn dispatch(req: Value, state: &BridgeState) -> Value {
 
             for hook in &hooks {
                 hook.post_tool(&name, &out).await;
-            }
-            if let Some(ref tx) = tx {
-                let _ = tx.send(AgentEvent::tool_result(
-                    call_id,
-                    out.content.clone(),
-                    out.is_error,
-                ));
             }
             json!({
                 "ok": !out.is_error,

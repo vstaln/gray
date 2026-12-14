@@ -196,4 +196,3 @@ pub fn strip_ansi(s: &str) -> String {
     }
     out
 }
-

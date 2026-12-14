@@ -669,7 +669,7 @@ pub async fn startup_check() {
     #[cfg(windows)]
     clean_stale_update_files();
     let current = env!("CARGO_PKG_VERSION");
-    if std::env::var("GRAY_NO_UPDATE_CHECK").as_deref() == Ok("1") || crate::config::offline() {
+    if std::env::var("GRAY_NO_UPDATE_CHECK").as_deref() == Ok("1") {
         return;
     }
     if cfg!(debug_assertions) || current == "0.0.0" {

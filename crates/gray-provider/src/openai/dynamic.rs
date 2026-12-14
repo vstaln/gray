@@ -692,6 +692,14 @@ impl OpenAiProvider {
             self.reasoning_effort.as_deref(),
         );
         apply_dynamic_policy(&mut body, &profile.request, session_id.as_deref());
+        if profile.base_url.host_str() == Some("api.openai.com")
+            && let Some(system) = body.instructions.take().filter(|s| !s.is_empty())
+        {
+            body.input.insert(
+                0,
+                serde_json::json!({"role": "developer", "content": system}),
+            );
+        }
         body.temperature = self.temperature;
         body.top_p = self.top_p;
         if cache_off {

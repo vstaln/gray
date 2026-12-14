@@ -1308,4 +1308,3 @@ fn drop_edge(b: Bounds<Pixels>, pos: Point<Pixels>) -> Option<SplitDir> {
     .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
     .map(|(d, _)| d)
 }
-

@@ -426,7 +426,10 @@ pub(super) fn apply_recommended(list: RecommendedModels) -> usize {
 }
 
 pub async fn fetch_recommended_models() -> usize {
-    let url = std::env::var("GRAY_RECOMMENDED_URL")
-        .unwrap_or_else(|_| "https://gray.alignment.id/models/recommended.json".to_string());
-    load_catalog("recommended.json", &url, apply_recommended).await
+    load_catalog(
+        "recommended.json",
+        "https://gray.alignment.id/models/recommended.json",
+        apply_recommended,
+    )
+    .await
 }

@@ -207,15 +207,7 @@ pub(super) fn stream_unfold_step(
                         ))
                         .await;
                     }
-                    let body_value = match serialize_body(&body, "chat request") {
-                        Ok(v) => v,
-                        Err(err) => {
-                            log::error!(target: "gray_provider", "dropping unsendable chat request: {err}");
-                            return Some((Err(err), StreamState::Done));
-                        }
-                    };
-                    match send_json_once(&client, &url, &api_key, &body_value, attempt, None).await
-                    {
+                    match send_json_once(&client, &url, &api_key, &body, attempt, None).await {
                         Ok(response) => {
                             let event_stream: BoxedEventStream = guarded_sse_event_stream(response);
                             state = StreamState::Streaming {
@@ -330,18 +322,11 @@ pub(super) fn stream_unfold_step(
                         ))
                         .await;
                     }
-                    let body_value = match serialize_body(&body, "responses request") {
-                        Ok(v) => v,
-                        Err(err) => {
-                            log::error!(target: "gray_provider", "dropping unsendable responses request: {err}");
-                            return Some((Err(err), StreamState::Done));
-                        }
-                    };
                     match send_json_once(
                         &client,
                         &url,
                         &api_key,
-                        &body_value,
+                        &body,
                         attempt,
                         body.prompt_cache_key.as_deref(),
                     )

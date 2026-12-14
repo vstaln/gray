@@ -29,12 +29,31 @@ fn read_structured_input(path: &Path) -> Result<Vec<u8>, InputError> {
 }
 
 fn main() -> anyhow::Result<()> {
-    gray_main()
+    #[cfg(windows)]
+    {
+        return std::thread::Builder::new()
+            .name("gray-main".into())
+            .stack_size(8 * 1024 * 1024)
+            .spawn(run_tokio)?
+            .join()
+            .map_err(|_| anyhow::anyhow!("main thread panicked"))?;
+    }
+    #[cfg(not(windows))]
+    {
+        run_tokio()
+    }
 }
 
-#[tokio::main]
+fn run_tokio() -> anyhow::Result<()> {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(8 * 1024 * 1024)
+        .build()?
+        .block_on(gray_main())
+}
+
 async fn gray_main() -> anyhow::Result<()> {
-    let result = run().await;
+    let result = Box::pin(run()).await;
 
     if let Err(e) = &result
         && let Some(gray::session_store::SessionError::Locked { id, pid }) =
@@ -61,11 +80,6 @@ async fn run() -> anyhow::Result<()> {
     {
         cli.print = Some(words.join(" "));
         cli.command = None;
-    }
-
-    if cli.skill {
-        print!("{}", include_str!("../gray-skill.md"));
-        return Ok(());
     }
 
     if cli.command.is_some()
@@ -230,7 +244,6 @@ async fn run() -> anyhow::Result<()> {
             }
         }
     }
-    gray::win_paste::ensure_ctrl_v_passthrough();
     gray::setup::set_user_context_window(config.context_window);
     gray::setup::set_user_reserve_tokens(config.context_reserve);
     gray::setup::set_user_keep_recent_tokens(config.context_keep);
@@ -242,7 +255,12 @@ async fn run() -> anyhow::Result<()> {
             .as_ref()
             .and_then(|r| r.as_deref())
             .or(cli.session.as_deref());
-        return gray::stdio::run_stdio_mode(&mut config, resume_last, session_arg).await;
+        return Box::pin(gray::stdio::run_stdio_mode(
+            &mut config,
+            resume_last,
+            session_arg,
+        ))
+        .await;
     }
 
     if let Some(cmd) = cli.command {

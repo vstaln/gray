@@ -1,4 +1,3 @@
-
 use gpui_kit::{SharedString, assets::IconNamed};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

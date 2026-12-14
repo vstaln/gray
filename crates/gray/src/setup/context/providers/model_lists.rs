@@ -112,16 +112,7 @@ pub(crate) fn save_provider_model_rows_at(
     let Ok(s) = serde_json::to_string(&map) else {
         return;
     };
-
-    let tmp = path.with_extension(format!(
-        "json.tmp-{}-{}",
-        std::process::id(),
-        uuid::Uuid::new_v4()
-    ));
-    if std::fs::write(&tmp, s).is_err() {
-        return;
-    }
-    let _ = std::fs::rename(&tmp, path);
+    let _ = crate::util::replace_file(&path, s);
 }
 
 pub(super) const PROVIDER_MODELS_TTL_SECS: u64 = 30 * 24 * 3600;

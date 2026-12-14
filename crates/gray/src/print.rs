@@ -565,13 +565,6 @@ fn stream_text_enabled() -> bool {
     gray_core::env_flag("GRAY_STREAM_TEXT")
 }
 
-fn background_wait_enabled() -> bool {
-    !matches!(
-        std::env::var("GRAY_PRINT_WAIT_BACKGROUND").as_deref(),
-        Ok("0" | "false" | "off")
-    )
-}
-
 fn steer_enabled() -> bool {
     gray_core::env_flag("GRAY_STDIN_STEER")
 }
@@ -1008,8 +1001,7 @@ async fn run_print_inner(
 
     let custom_base = crate::setup::normalize_custom_base_url(&config.base_url)
         != crate::setup::normalize_custom_base_url(crate::config::DEFAULT_BASE_URL);
-    if !crate::config::offline()
-        && custom_base
+    if custom_base
         && config.context_window.is_none()
         && !config.uses_plugin_credentials()
         && !config.bare
@@ -1327,7 +1319,6 @@ async fn run_print_inner(
         .await
         .map_err(map_err);
 
-    let wait_background = background_wait_enabled();
     let exec = agent.executor_handle();
     let mut quota_resumes: u8 = 0;
     let mut quota_probes: u16 = 0;
@@ -1443,9 +1434,6 @@ async fn run_print_inner(
                 .await
                 .map_err(map_err);
             continue;
-        }
-        if !wait_background {
-            break;
         }
         let notices = agent.drain_background_notifications(&ctx);
         if notices.is_empty() {

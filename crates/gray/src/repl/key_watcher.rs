@@ -43,7 +43,7 @@ pub(crate) fn is_turn_local_command(
         | super::ReplCommand::Help
         | super::ReplCommand::Settings
         | super::ReplCommand::Model(_)
-        | super::ReplCommand::ModelPanes => true,
+        | super::ReplCommand::ModelPanes(_) => true,
 
         super::ReplCommand::Plugins | super::ReplCommand::Reload | super::ReplCommand::Hehe => true,
         super::ReplCommand::Unknown(_) => plugin_turn_local_args(text, hooks).is_some(),
@@ -66,7 +66,7 @@ fn run_turn_local_command(ctx: &TurnLocalCommands, text: &str) {
         super::ReplCommand::Settings => {
             crate::settings::run_settings_picker(tui, &ctx.cwd);
         }
-        super::ReplCommand::Model(Some(id)) => {
+        super::ReplCommand::Model(id) => {
             let mut next = lock_tui(&ctx.model).config.clone();
             match super::handlers::apply_model_selection(&mut next, &id, None, None) {
                 Ok(applied) => {
@@ -82,12 +82,13 @@ fn run_turn_local_command(ctx: &TurnLocalCommands, text: &str) {
                 Err(msg) => super::say(tui, &msg),
             }
         }
-        super::ReplCommand::ModelPanes => {
+        super::ReplCommand::ModelPanes(focus) => {
             use crate::setup::PanesOutcome;
             let mut next = lock_tui(&ctx.model).config.clone();
             let bg = lock_tui(&ctx.tui).snapshot();
-            let result =
-                super::with_modal_sync(tui, || crate::setup::run_model_panes(&mut next, Some(&bg)));
+            let result = super::with_modal_sync(tui, || {
+                crate::setup::run_model_panes(&mut next, Some(&bg), focus.as_deref())
+            });
             match result {
                 Ok(PanesOutcome::Picked) => {
                     let mut slot = lock_tui(&ctx.model);

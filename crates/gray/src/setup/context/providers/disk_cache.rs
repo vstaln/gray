@@ -32,10 +32,7 @@ pub(super) async fn load_catalog<T: serde::de::DeserializeOwned>(
                     && let Some(dir) = p.parent()
                     && std::fs::create_dir_all(dir).is_ok()
                 {
-                    let tmp = p.with_extension("json.tmp");
-                    if std::fs::write(&tmp, body.as_ref()).is_ok() {
-                        let _ = std::fs::rename(&tmp, p);
-                    }
+                    let _ = crate::util::replace_file(p, body.as_ref());
                 }
                 Some(t)
             }
@@ -125,16 +122,7 @@ pub fn save_models_cache_to_disk() {
     {
         return;
     }
-
-    let tmp = path.with_extension(format!(
-        "json.tmp-{}-{}",
-        std::process::id(),
-        uuid::Uuid::new_v4()
-    ));
-    if std::fs::write(&tmp, s).is_err() {
-        return;
-    }
-    let _ = std::fs::rename(&tmp, path);
+    let _ = crate::util::replace_file(&path, s);
 }
 
 pub(crate) fn ensure_disk_loaded() {

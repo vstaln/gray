@@ -257,13 +257,13 @@ impl Provider for OpenAiProvider {
         let caps = ModelCaps::for_host(&self.base_url);
         let wire_key = (self.base_url.to_string(), self.model.clone());
         if caps.prefer_responses && !chat_wire_models().contains(&wire_key) {
-            let chat = self.chat_stream(req.clone(), caps, session_id.clone(), cache_off, false);
+            let fallback = self.clone();
             let url = match responses_url(&self.base_url) {
                 Ok(u) => u,
                 Err(e) => return stream::once(async move { Err(e) }).boxed(),
             };
             let mut body = map_chat_to_responses(
-                req,
+                req.clone(),
                 &self.model,
                 session_id.as_deref(),
                 self.reasoning_effort.as_deref(),
@@ -312,7 +312,7 @@ impl Provider for OpenAiProvider {
                             wire_key.1
                         );
                         chat_wire_models().insert(wire_key);
-                        chat
+                        fallback.chat_stream(req, caps, session_id, cache_off, false)
                     }
                     Some(item) => stream::once(async move { item }).chain(rest).boxed(),
                     None => stream::empty().boxed(),

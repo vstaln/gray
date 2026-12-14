@@ -316,17 +316,7 @@ fn diacritic(i: usize) -> char {
 
 fn cell_pixels() -> (u32, u32) {
     static CELL: OnceLock<(u32, u32)> = OnceLock::new();
-    *CELL.get_or_init(|| {
-        if let Some((w, h)) = std::env::var("GRAY_CELL_PX").ok().and_then(|v| {
-            v.split_once(['x', ';', ','])
-                .and_then(|(w, h)| Some((w.trim().parse().ok()?, h.trim().parse().ok()?)))
-        }) && w > 0
-            && h > 0
-        {
-            return (w, h);
-        }
-        query_cell_pixels().unwrap_or((10, 20))
-    })
+    *CELL.get_or_init(|| query_cell_pixels().unwrap_or((10, 20)))
 }
 
 pub(crate) fn warm_cell_pixels() {
@@ -388,11 +378,6 @@ fn query_cell_pixels() -> Option<(u32, u32)> {
 fn supported() -> bool {
     static SUPPORTED: OnceLock<bool> = OnceLock::new();
     *SUPPORTED.get_or_init(|| {
-        match std::env::var("GRAY_IMAGES").ok().as_deref() {
-            Some("kitty") => return true,
-            Some("off") | Some("blocks") | Some("halfblock") => return false,
-            _ => {}
-        }
         if crate::term_keys::in_multiplexer() {
             return false;
         }

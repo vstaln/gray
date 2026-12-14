@@ -49,9 +49,7 @@ pub fn untrust(home: &Path, dir: &Path) -> io::Result<bool> {
 fn write(home: &Path, list: &[PathBuf]) -> io::Result<()> {
     std::fs::create_dir_all(home)?;
     let body = serde_json::to_string_pretty(list).map_err(io::Error::other)?;
-    let tmp = home.join(format!("{FILE}.tmp"));
-    std::fs::write(&tmp, body)?;
-    std::fs::rename(&tmp, home.join(FILE))
+    crate::util::replace_file(&home.join(FILE), body)
 }
 
 pub fn run_cli(dir: Option<PathBuf>, revoke: bool) -> anyhow::Result<()> {

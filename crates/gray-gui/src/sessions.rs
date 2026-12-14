@@ -103,4 +103,3 @@ pub fn list() -> Vec<GraySession> {
     out.truncate(200);
     out
 }
-

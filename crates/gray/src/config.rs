@@ -303,22 +303,16 @@ impl Config {
             })
             .or(if bare { None } else { saved.context_window });
 
-        let context_reserve = cli
-            .context_reserve
-            .or_else(|| {
-                env("GRAY_CONTEXT_RESERVE").and_then(|s| crate::setup::parse_context_window(&s))
-            })
+        let context_reserve = env("GRAY_CONTEXT_RESERVE")
+            .and_then(|s| crate::setup::parse_context_window(&s))
             .or(if bare { None } else { saved.context_reserve });
 
         let compact_at = cli
             .compact_at
             .or(env("GRAY_COMPACT_AT").and_then(|s| crate::setup::parse_compact_at(&s)))
             .or(if bare { None } else { saved.compact_at });
-        let context_keep = cli
-            .context_keep
-            .or_else(|| {
-                env("GRAY_CONTEXT_KEEP").and_then(|s| crate::setup::parse_context_window(&s))
-            })
+        let context_keep = env("GRAY_CONTEXT_KEEP")
+            .and_then(|s| crate::setup::parse_context_window(&s))
             .or(if bare { None } else { saved.context_keep });
 
         let exec_prefix = nonempty(env("GRAY_EXEC_PREFIX").as_deref()).or(saved.exec_prefix);
@@ -355,7 +349,6 @@ impl Config {
         let background_compaction_env = env("GRAY_BACKGROUND_COMPACTION");
         let background_compaction = !bare
             && match background_compaction_env.as_deref().map(str::trim) {
-                _ if cli.background_compaction => true,
                 Some("1") => true,
                 Some("0") => false,
                 _ => saved.background_compaction.unwrap_or(true),
@@ -460,10 +453,6 @@ impl Config {
             && !self.provider_id.is_empty()
             && !self.auth_ref.is_empty()
     }
-}
-
-pub(crate) fn offline() -> bool {
-    gray_core::env_flag("GRAY_OFFLINE")
 }
 
 pub(crate) fn export_provider_env(config: &Config) {

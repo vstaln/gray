@@ -298,19 +298,11 @@ pub async fn handle_ask(params: serde_json::Value) -> serde_json::Value {
 }
 
 async fn drive_json(svc: &Arc<Service>, id: u64, turn: String) {
-    let svc = svc.clone();
-    tokio::task::spawn_blocking(move || {
+    drive(svc, id, move |questions| {
         use std::io::{BufRead, Write};
-        let questions = {
-            let pending = svc.pending.lock().expect("ask pending");
-            match pending.get(&id) {
-                Some(p) => p.questions.clone(),
-                None => return,
-            }
-        };
         {
             let mut out = std::io::stdout().lock();
-            let _ = writeln!(out, "{}", json_ask_row(&turn, id, &questions));
+            let _ = writeln!(out, "{}", json_ask_row(&turn, id, questions));
             let _ = out.flush();
         }
         let mut answers = Vec::new();
@@ -321,18 +313,14 @@ async fn drive_json(svc: &Arc<Service>, id: u64, turn: String) {
             if stdin.lock().read_line(&mut line).unwrap_or(0) == 0 {
                 break;
             }
-            if let Some(parsed) = parse_json_answer(&line, id, &questions) {
+            if let Some(parsed) = parse_json_answer(&line, id, questions) {
                 answers = parsed;
                 break;
             }
         }
-        let mut pending = svc.pending.lock().expect("ask pending");
-        if let Some(p) = pending.remove(&id) {
-            let _ = p.tx.send(answers);
-        }
+        answers
     })
-    .await
-    .ok();
+    .await;
 }
 
 fn json_ask_row(turn: &str, id: u64, questions: &[AskQuestion]) -> serde_json::Value {
@@ -368,6 +356,14 @@ fn parse_json_answer(line: &str, id: u64, questions: &[AskQuestion]) -> Option<V
 }
 
 async fn drive_stdin(svc: &Arc<Service>, id: u64) {
+    drive(svc, id, ask_stdin).await;
+}
+
+async fn drive(
+    svc: &Arc<Service>,
+    id: u64,
+    answer: impl FnOnce(&[AskQuestion]) -> Vec<AskAnswer> + Send + 'static,
+) {
     let svc = svc.clone();
     tokio::task::spawn_blocking(move || {
         let questions = {
@@ -377,7 +373,7 @@ async fn drive_stdin(svc: &Arc<Service>, id: u64) {
                 None => return,
             }
         };
-        let answers = ask_stdin(&questions);
+        let answers = answer(&questions);
         let mut pending = svc.pending.lock().expect("ask pending");
         if let Some(p) = pending.remove(&id) {
             let _ = p.tx.send(answers);

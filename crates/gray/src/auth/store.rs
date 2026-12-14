@@ -86,7 +86,7 @@ impl CredentialStore {
             anyhow::bail!("auth store exceeds the maximum size");
         }
         validate_path(&self.path)?;
-        catalog::save_private_json(&self.path, &value)
+        crate::util::atomic_write_json(&self.path, &value)
     }
 
     pub(crate) fn migrate_chatgpt_plan(

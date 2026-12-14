@@ -49,7 +49,6 @@ pub mod turn_caps;
 pub mod update;
 pub(crate) mod usage_cache;
 pub(crate) mod util;
-pub mod win_paste;
 
 use clap::{ArgGroup, Parser};
 use std::path::{Path, PathBuf};
@@ -366,10 +365,8 @@ async fn build_agent_inner(
         .map(|p| crate::setup::catalog::load_saved_config_at(&p))
         .unwrap_or_default();
     gray_core::tool_out::set_inline_bytes(
-        std::env::var("GRAY_TOOL_INLINE_BYTES")
-            .ok()
-            .and_then(|v| v.trim().parse::<usize>().ok())
-            .or(saved.tool_inline_bytes)
+        saved
+            .tool_inline_bytes
             .unwrap_or(gray_core::tool_out::DEFAULT_INLINE_BYTES),
     );
     crate::cache::set_cold_confirm_usd(if config.uses_plugin_credentials() {
@@ -510,12 +507,7 @@ async fn build_agent_inner(
     agent.set_lean_prompt(config.lean);
     agent.set_kit(
         !config.bare
-            && match std::env::var("GRAY_KIT")
-                .or_else(|_| std::env::var("GRAY_TOOLBOX"))
-                .ok()
-                .as_deref()
-                .map(str::trim)
-            {
+            && match std::env::var("GRAY_KIT").ok().as_deref().map(str::trim) {
                 Some("1") => true,
                 Some("0") => false,
                 _ => saved.toolbox.unwrap_or(true),
@@ -663,12 +655,6 @@ pub struct Cli {
     #[arg(long, value_name = "TOKENS", value_parser = parse_context_window_cli, help = "Override the model context window, e.g. 128000, 128k, 1m")]
     pub context_window: Option<usize>,
 
-    #[arg(long, value_name = "TOKENS", value_parser = parse_context_window_cli, help = "Tokens reserved for the reply when compacting context")]
-    pub context_reserve: Option<usize>,
-
-    #[arg(long, value_name = "TOKENS", value_parser = parse_context_window_cli, help = "Tokens kept verbatim at the tail during compaction")]
-    pub context_keep: Option<usize>,
-
     #[arg(long, value_name = "auto|TOKENS", value_parser = parse_compact_at_cli, help = "Compact once context passes this many tokens, or 'auto'")]
     pub compact_at: Option<crate::setup::CompactAt>,
 
@@ -695,14 +681,8 @@ pub struct Cli {
     pub dump_models: Option<crate::setup::DumpModels>,
 
     #[arg(
-        long = "skill",
-        help = "Print the gray agent-skill doc (for embedding in other agents) and exit"
-    )]
-    pub skill: bool,
-
-    #[arg(
         long,
-        conflicts_with_all = ["print", "input_json", "json", "dump_manifest", "dump_protocol", "dump_models", "skill"],
+        conflicts_with_all = ["print", "input_json", "json", "dump_manifest", "dump_protocol", "dump_models"],
         help = "Serve the persistent NDJSON machine protocol on stdin/stdout (for embedding surfaces like gray-gui)"
     )]
     pub stdio: bool,
@@ -724,12 +704,6 @@ pub struct Cli {
 
     #[arg(long, help = "Lean system prompt: skip plugin-provided prompt extras")]
     pub lean: bool,
-
-    #[arg(
-        long,
-        help = "Start context compaction in the background (default on; GRAY_BACKGROUND_COMPACTION=0 turns it off)"
-    )]
-    pub background_compaction: bool,
 
     #[arg(long, value_name = "N", help = "Stop the turn after N agent steps")]
     pub max_turns: Option<u32>,

@@ -498,9 +498,7 @@ impl GrayApp {
         for j in 0..self.panes.len() {
             notify |= self.with_pane(j, |this| this.follow_step(changed, cx));
         }
-        if notify {
-            cx.notify();
-        } else if !self.turns.is_empty() && self.ticks.is_multiple_of(3) {
+        if notify || (!self.turns.is_empty() && self.ticks.is_multiple_of(3)) {
             cx.notify();
         }
         self.apply_scroll_target(cx);

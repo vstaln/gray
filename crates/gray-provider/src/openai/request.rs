@@ -56,11 +56,11 @@ pub(crate) fn responses_accepts(media_type: &str) -> bool {
     media_type == "application/pdf" || media_type.starts_with("image/")
 }
 
-pub(crate) fn wire_tool_output(content: &str, is_error: bool) -> String {
+pub(crate) fn wire_tool_output(content: String, is_error: bool) -> String {
     if is_error {
         format!("Error: {content}")
     } else {
-        content.to_string()
+        content
     }
 }
 
@@ -262,7 +262,7 @@ pub(super) fn map_chat_request(
                 for (id, content, is_error) in tool_results {
                     messages.push(OpenAiMessageRequest {
                         role: "tool".to_string(),
-                        content: Some(Value::String(wire_tool_output(&content, is_error))),
+                        content: Some(Value::String(wire_tool_output(content, is_error))),
                         reasoning_content: None,
                         tool_calls: None,
                         tool_call_id: Some(id),
@@ -337,7 +337,7 @@ pub(super) fn map_chat_request(
                             content,
                             is_error,
                         } => {
-                            tool_results.push((id, wire_tool_output(&content, is_error)));
+                            tool_results.push((id, wire_tool_output(content, is_error)));
                         }
                         ContentBlock::ToolUse { id, name, args, .. } => {
                             tool_results.push((id, format!("{name}: {args}")));
@@ -491,14 +491,6 @@ pub(super) fn map_chat_request(
         tools,
         prompt_cache_key: None,
     })
-}
-
-pub(super) fn serialize_body<T: Serialize>(
-    body: &T,
-    what: &'static str,
-) -> Result<Value, ProviderError> {
-    serde_json::to_value(body)
-        .map_err(|e| ProviderError::BadRequest(format!("failed to serialize {what}: {e}")))
 }
 
 pub(super) fn map_finish_reason(reason: &str) -> Option<StopReason> {
@@ -657,8 +649,10 @@ pub(super) fn map_chat_to_responses(
                                 input.push(serde_json::json!({"role": role_str, "content": text_parts.join("\n")}));
                                 text_parts.clear();
                             }
-                            let output = wire_tool_output(&content, is_error);
-                            input.push(serde_json::json!({"type":"function_call_output","call_id": id, "output": output}));
+                            let mut item =
+                                serde_json::json!({"type":"function_call_output","call_id": id});
+                            item["output"] = Value::String(wire_tool_output(content, is_error));
+                            input.push(item);
                         }
                         ContentBlock::ToolUse { id, name, args, .. } => {
                             if !is_valid_tool_name(&name, &id) {
@@ -740,8 +734,9 @@ pub(super) fn map_chat_to_responses(
                     input.push(serde_json::json!({"type":"function_call","call_id": id, "name": name, "arguments": args.to_string()}));
                 }
                 for (id, content, is_error) in tool_results {
-                    let output = wire_tool_output(&content, is_error);
-                    input.push(serde_json::json!({"type":"function_call_output","call_id": id, "output": output}));
+                    let mut item = serde_json::json!({"type":"function_call_output","call_id": id});
+                    item["output"] = Value::String(wire_tool_output(content, is_error));
+                    input.push(item);
                 }
             }
         }

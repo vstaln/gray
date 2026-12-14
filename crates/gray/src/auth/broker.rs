@@ -236,10 +236,7 @@ impl gray_core::credential::CredentialSource for PluginCredentialSource {
 
 impl PluginCredentialSource {
     pub async fn mark_relay_verified(&self) -> Result<(), CredentialError> {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|duration| duration.as_secs())
-            .unwrap_or_default();
+        let now = gray_core::time::now_secs();
         let material = CredentialMaterial {
             secrets: SecretMap::from_iter([("relay_verified", "1")]),
             metadata: [("verified_at".to_string(), now.to_string())]
@@ -304,10 +301,7 @@ impl PluginCredentialSource {
 
 fn valid_lease(saved: &CredentialEnvelope, margin: u64) -> Option<CredentialLease> {
     let expires_at = saved.credential.expires_at?;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
-        .unwrap_or_default();
+    let now = gray_core::time::now_secs();
     if expires_at > now.saturating_add(margin) {
         Some(CredentialLease {
             secrets: saved.credential.secrets.clone(),

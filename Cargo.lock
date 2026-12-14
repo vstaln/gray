@@ -867,7 +867,7 @@ dependencies = [
 
 [[package]]
 name = "gray"
-version = "0.2.46"
+version = "0.2.50"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -887,7 +887,6 @@ dependencies = [
  "log",
  "portable-pty",
  "ratatui",
- "rayon",
  "regex",
  "reqwest",
  "serde",
@@ -908,7 +907,7 @@ dependencies = [
 
 [[package]]
 name = "gray-acp"
-version = "0.2.46"
+version = "0.2.50"
 dependencies = [
  "libc",
  "serde",
@@ -919,7 +918,7 @@ dependencies = [
 
 [[package]]
 name = "gray-core"
-version = "0.2.46"
+version = "0.2.50"
 dependencies = [
  "async-trait",
  "base64",
@@ -938,7 +937,7 @@ dependencies = [
 
 [[package]]
 name = "gray-markdown"
-version = "0.2.46"
+version = "0.2.50"
 dependencies = [
  "anstyle",
  "anstyle-lossy",
@@ -957,7 +956,7 @@ dependencies = [
 
 [[package]]
 name = "gray-pkg"
-version = "0.2.46"
+version = "0.2.50"
 dependencies = [
  "anyhow",
  "axum",
@@ -977,7 +976,7 @@ dependencies = [
 
 [[package]]
 name = "gray-plugin"
-version = "0.2.46"
+version = "0.2.50"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -998,7 +997,7 @@ dependencies = [
 
 [[package]]
 name = "gray-provider"
-version = "0.2.46"
+version = "0.2.50"
 dependencies = [
  "async-trait",
  "base64",
@@ -1016,7 +1015,7 @@ dependencies = [
 
 [[package]]
 name = "gray-tools"
-version = "0.2.46"
+version = "0.2.50"
 dependencies = [
  "async-trait",
  "base64",
@@ -1935,26 +1934,6 @@ dependencies = [
  "unicode-segmentation",
  "unicode-truncate",
  "unicode-width 0.2.0",
-]
-
-[[package]]
-name = "rayon"
-version = "1.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fb39b166781f92d482534ef4b4b1b2568f42613b53e5b6c160e24cfbfa30926d"
-dependencies = [
- "either",
- "rayon-core",
-]
-
-[[package]]
-name = "rayon-core"
-version = "1.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91"
-dependencies = [
- "crossbeam-deque",
- "crossbeam-utils",
 ]
 
 [[package]]

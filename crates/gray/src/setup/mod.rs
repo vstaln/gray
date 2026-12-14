@@ -121,8 +121,6 @@ pub use context::{
 pub mod ui;
 pub(crate) use ui::centered_modal;
 pub use ui::{BackgroundSnapshot, dim_color, render_dimmed_background};
-pub mod icons;
-pub use icons::icon;
 
 pub(crate) mod composite_rows;
 mod context_modal;
@@ -149,8 +147,8 @@ pub use model_dump::{DumpModels, dump_model_catalog_json, select_cli_provider};
 pub(crate) use model_modal::{
     canonical_model_rows, canonicalize_adopted_model, composite_label_for,
     composite_label_parts_for, decompose_model_variant, effort_chip, picker_scope,
-    provider_models_for_config, run_model_modal, saved_models_for, selected_model_label,
-    selection_parts, validate_direct_model_id, wire_model_for,
+    provider_models_for_config, saved_models_for, selected_model_label, selection_parts,
+    validate_direct_model_id, wire_model_for,
 };
 pub(crate) use model_panes::{PanesOutcome, run_model_panes};
 pub(crate) use plugins_modal::run_plugins_manager;
@@ -173,14 +171,6 @@ pub const THINKING_LEVELS: &[(&str, &str)] = &[
     ("xhigh", "Very deep reasoning"),
     ("max", "Maximum reasoning"),
 ];
-
-pub async fn run_model_menu(
-    config: &mut Config,
-    bg: Option<&BackgroundSnapshot>,
-    focus: Option<&str>,
-) -> anyhow::Result<bool> {
-    run_model_modal(config, bg, focus)
-}
 
 pub fn warm_model_context_cache(config: &Config) {
     let base = config.base_url.clone();
