@@ -31,12 +31,12 @@ fn read_structured_input(path: &Path) -> Result<Vec<u8>, InputError> {
 fn main() -> anyhow::Result<()> {
     #[cfg(windows)]
     {
-        return std::thread::Builder::new()
+        std::thread::Builder::new()
             .name("gray-main".into())
             .stack_size(8 * 1024 * 1024)
             .spawn(run_tokio)?
             .join()
-            .map_err(|_| anyhow::anyhow!("main thread panicked"))?;
+            .map_err(|_| anyhow::anyhow!("main thread panicked"))?
     }
     #[cfg(not(windows))]
     {
