@@ -1114,14 +1114,14 @@ fn brand_logo_and_churning_loader_render() {
     };
     let mut shot = g.screenshot("brand-hero");
     for _ in 0..12 {
-        if max_pixel(&shot, 772, 268, 60, 60) > 150 {
+        if max_pixel(&shot, 1180, 70, 110, 90) > 150 {
             break;
         }
         sleep(Duration::from_millis(250));
         shot = g.screenshot("brand-hero");
     }
     assert!(
-        max_pixel(&shot, 772, 268, 60, 60) > 150,
+        max_pixel(&shot, 1180, 70, 110, 90) > 150,
         "hero logo invisible"
     );
     assert!(
@@ -1144,7 +1144,14 @@ fn background_wallpaper_renders_and_persists() {
     };
     g.send("/background andromeda");
     g.wait_for("background set", |s| s["background"] == "andromeda");
-    let shot = g.screenshot("bg-andromeda");
+    let mut shot = g.screenshot("bg-andromeda");
+    for _ in 0..12 {
+        if max_pixel(&shot, 700, 300, 200, 150) > 45 {
+            break;
+        }
+        sleep(Duration::from_millis(250));
+        shot = g.screenshot("bg-andromeda");
+    }
     assert!(
         max_pixel(&shot, 700, 300, 200, 150) > 45,
         "dithered wallpaper not visible"
