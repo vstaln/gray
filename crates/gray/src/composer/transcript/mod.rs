@@ -39,6 +39,9 @@ pub(crate) fn paint_insert_rows(
         };
         let p = Paragraph::new(line.clone()).style(Style::default().bg(*bg));
         p.render(row_area, buf);
+        if !osc8_links_safe() {
+            continue;
+        }
         for h in hls {
             for col in h.column_range.clone() {
                 let padded_col = col + GUTTER;
@@ -60,6 +63,19 @@ pub(crate) fn paint_insert_rows(
             }
         }
     }
+}
+
+fn osc8_links_safe() -> bool {
+    static SAFE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SAFE.get_or_init(|| {
+        std::env::var("TERM_PROGRAM").as_deref() != Ok("ghostty")
+            || std::env::var("TERM_PROGRAM_VERSION").is_ok_and(|v| {
+                let mut parts = v
+                    .split(|c: char| !c.is_ascii_digit())
+                    .map(|p| p.parse::<u32>().unwrap_or(0));
+                (parts.next().unwrap_or(0), parts.next().unwrap_or(0)) >= (1, 2)
+            })
+    })
 }
 
 pub(crate) fn cap_history_entries(entries: &mut Vec<super::TranscriptEntry>) {
@@ -142,14 +158,6 @@ pub(crate) fn layout_history(
     out
 }
 
-/// The tail of [`layout_history`] holding at least `need` rows, laid out from
-/// only as many trailing entries as that takes. A modal backdrop shows one
-/// screen of a transcript that can run to hundreds of entries, and laying
-/// out all of them cost 1-2s per modal open on a long session.
-///
-/// Entries lay out independently; the only cross-entry state is the blank
-/// gap owed before a block, so a suffix layout can differ from the full one
-/// solely in a leading blank row — never inside the last `need` rows.
 pub(crate) fn layout_history_tail(
     entries: &[super::TranscriptEntry],
     w: usize,
@@ -243,10 +251,6 @@ pub(crate) fn is_orphan_stream_punctuation(text: &str) -> bool {
 
 pub(crate) fn should_drop_stream_punctuation(round_boundary: bool, text: &str) -> bool {
     round_boundary && is_orphan_stream_punctuation(text)
-}
-
-pub(crate) fn should_hold_stream_chunk(hold_len: usize, text: &str) -> bool {
-    hold_len > 0 || is_orphan_stream_punctuation(text)
 }
 
 impl Tui {
@@ -434,7 +438,7 @@ impl Tui {
             let _ = self.draw();
             return;
         }
-        if should_hold_stream_chunk(self.stream_punct_hold.len(), &clean) {
+        if is_orphan_stream_punctuation(&clean) {
             self.streamed_bytes = self.streamed_bytes.saturating_add(clean.len() as u64);
             self.stream_punct_hold.push_str(&clean);
             let _ = self.draw();
@@ -475,13 +479,10 @@ impl Tui {
             return;
         }
         if self.intro_started.is_some() {
-            // The baked intro runs at frame cadence, not at the 100ms status
-            // tick — redraw on every ticker pass or it looks like a slideshow.
             let _ = self.draw();
             return;
         }
         if self.home_reveal.is_some() {
-            // Band fade-in after the intro: frame cadence until it lands.
             let _ = self.draw();
         }
         if self.reveal_buf.is_empty() {
@@ -607,12 +608,8 @@ impl Tui {
     }
 }
 
-/// Marker that opens a synthetic user message carrying a background-task
-/// notification to the model. Stored in the session like any user message,
-/// but replayed as a compact dim line instead of a prompt block.
 pub(crate) const BG_NOTICE_MARKER: &str = "[Background task notification]";
 
-/// Marker that opens a synthetic user message carrying a cron delivery.
 pub(crate) const CRON_DELIVERY_MARKER: &str = "[Cron delivery: ";
 
 fn is_notice_marker(line: &str) -> bool {
@@ -623,21 +620,12 @@ fn is_notice_marker(line: &str) -> bool {
         || line.starts_with(SUBAGENT_DONE_MARKER)
 }
 
-/// Marker that opens a synthetic user message listing still-running
-/// background jobs (agent_loop injects it before an idle wait).
 pub(crate) const BG_JOBS_MARKER: &str = "[Background jobs still running]";
 
-/// Marker that opens a synthetic user message carrying hook context.
 pub(crate) const CONTEXT_UPDATE_MARKER: &str = "[Context update]";
 
-/// Marker that opens the gray-subagents plugin's completion report: the
-/// preamble is model-facing scaffolding; the report lines follow it.
 pub(crate) const SUBAGENT_DONE_MARKER: &str = "Subagent finished";
 
-/// Injected nudge lines that ARE the notice — self-contained agent-loop
-/// scaffolding (no marker header, no body to capture). Replayed as the
-/// dim line itself; anything after them in the same segment is still
-/// scaffolding and gets swallowed.
 const NUDGE_LINE_PREFIXES: &[&str] = &[
     "previous response truncated",
     "executed tool calls but returned empty",
@@ -652,9 +640,6 @@ pub(crate) enum SyntheticNotice {
     Subagent(Box<crate::session_mailbox::CronCard>),
 }
 
-/// Split a stored user prompt into the part worth replaying as a prompt
-/// block and the notices of any injected-notification segments.
-/// `↳ from` session sends stay visible — they carry real user text.
 pub(crate) fn split_synthetic_prompt(text: &str) -> (String, Vec<SyntheticNotice>) {
     let mut visible: Vec<&str> = Vec::new();
     let mut notices: Vec<SyntheticNotice> = Vec::new();

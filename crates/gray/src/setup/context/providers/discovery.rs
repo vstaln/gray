@@ -66,9 +66,6 @@ pub(super) fn count_models_json(json: &serde_json::Value) -> usize {
     }
 }
 
-/// Probe an endpoint on a detached thread, reporting over a channel —
-/// callers can keep reading keys (e.g. esc to cancel) while the check is in
-/// flight.
 pub fn probe_custom_endpoint_detached(base_url: &str) -> std::sync::mpsc::Receiver<EndpointProbe> {
     let (tx, rx) = std::sync::mpsc::channel();
     let base = base_url.to_string();
@@ -328,16 +325,11 @@ pub(super) async fn plugin_models_rpc(
     plugin_models_on(&runtime, installed).await
 }
 
-/// A plugin-only model id (absent from the LiteLLM/models.dev caches) only
-/// learns its context window from the provider's own catalog, which used to
-/// be fetched solely by the model picker — so bare `gray -p` sized compaction
-/// off the 256k fallback. Ask the catalog before the window resolves, only on
-/// a cache miss (a known model never starts the sidecar), and persist it.
 pub(crate) async fn warm_plugin_model_context(config: &crate::Config) {
     let Some(model) = config.model.as_deref().filter(|m| !m.is_empty()) else {
         return;
     };
-    if crate::config::offline() || super::super::known_model_context(model).is_some() {
+    if super::super::known_model_context(model).is_some() {
         return;
     }
     let Some(installed) = crate::setup::catalog::gray_home()

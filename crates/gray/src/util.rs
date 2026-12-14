@@ -33,6 +33,14 @@ pub fn atomic_write_json(path: &Path, value: &impl serde::Serialize) -> anyhow::
     result
 }
 
+pub fn replace_file(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
+    let tmp = path.with_extension(format!("tmp-{}", uuid::Uuid::new_v4()));
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
 pub fn write_private(dir: &Path, name: &str, body: &str) -> anyhow::Result<()> {
     use std::io::Write as _;
     if !dir.is_dir() {
@@ -57,8 +65,6 @@ pub fn write_private(dir: &Path, name: &str, body: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Open `url` in the system browser, best-effort (device-flow OAuth
-/// verification pages; was `feedback::open_in_browser`).
 pub fn open_in_browser(url: &str) {
     let spawn = |prog: &str, args: &[&str]| {
         std::process::Command::new(prog)

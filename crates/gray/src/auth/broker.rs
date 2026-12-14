@@ -146,9 +146,6 @@ impl gray_core::credential::CredentialSource for PluginCredentialSource {
         }
         let identity = self.identity();
         let auth_ref = self.auth_ref();
-        // The pool picks the serving account: a usable pin, else the
-        // strategy over non-cooled accounts. Every account cooling is a
-        // retryable "come back at <reset>" — not a missing login.
         let (account_label, stored) = match self
             .store
             .serving_plugin(&auth_ref)
@@ -239,10 +236,7 @@ impl gray_core::credential::CredentialSource for PluginCredentialSource {
 
 impl PluginCredentialSource {
     pub async fn mark_relay_verified(&self) -> Result<(), CredentialError> {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|duration| duration.as_secs())
-            .unwrap_or_default();
+        let now = gray_core::time::now_secs();
         let material = CredentialMaterial {
             secrets: SecretMap::from_iter([("relay_verified", "1")]),
             metadata: [("verified_at".to_string(), now.to_string())]
@@ -272,9 +266,6 @@ impl PluginCredentialSource {
             model: self.model.clone().unwrap_or_default(),
         };
         let result = self.rpc.chat(request).await.map_err(|e| match e {
-            // The sidecar itself answered `unavailable`: it has no usable
-            // login ("run agy once and complete the Google sign-in"). The
-            // stored row is stale — prompt for reauth, carrying its hint.
             gray_plugin::ProviderRpcError::Rpc(failure) if failure.code == "unavailable" => {
                 CredentialError::ReauthRequired(if failure.message.is_empty() {
                     identity.clone()
@@ -282,9 +273,6 @@ impl PluginCredentialSource {
                     failure.message
                 })
             }
-            // The request never got an answer (sidecar died mid-call, timed
-            // out, was respawned): a transport failure, not a login
-            // problem — surfaced as Unavailable so the turn retries.
             gray_plugin::ProviderRpcError::Unavailable(message) => {
                 CredentialError::Unavailable(format!("{identity}: {message}"))
             }
@@ -313,10 +301,7 @@ impl PluginCredentialSource {
 
 fn valid_lease(saved: &CredentialEnvelope, margin: u64) -> Option<CredentialLease> {
     let expires_at = saved.credential.expires_at?;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
-        .unwrap_or_default();
+    let now = gray_core::time::now_secs();
     if expires_at > now.saturating_add(margin) {
         Some(CredentialLease {
             secrets: saved.credential.secrets.clone(),

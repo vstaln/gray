@@ -191,21 +191,6 @@ pub(crate) async fn switch_agent_model(
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ModelArg {
-    Picker { focus: Option<String> },
-    Direct(String),
-}
-
-impl From<Option<String>> for ModelArg {
-    fn from(direct: Option<String>) -> Self {
-        match direct {
-            Some(m) => ModelArg::Direct(m),
-            None => ModelArg::Picker { focus: None },
-        }
-    }
-}
-
 pub(crate) struct ModelApply {
     pub(crate) model: String,
     pub(crate) clamped: Option<(String, String)>,
@@ -375,10 +360,44 @@ async fn finish_model_pick(
     switch_agent_model(agent, config, cwd, session_id, tui).await;
 }
 
-/// `/models` installable-login path: install the provider plugin exactly the
-/// way `/plugin install` does, grant `provider.credentials` (the capability
-/// the row exists for), then hand the new provider id to the sign-in flow.
-/// Returns the provider id to preselect, or None when the flow should stop.
+pub(crate) async fn apply_turn_model_switch(
+    slot: super::key_watcher::ModelSlot,
+    config: &mut Config,
+    cwd: &Path,
+    agent: &mut Option<Agent>,
+    tui: Option<&crate::composer::SharedTui>,
+    session_id: Option<&str>,
+    pending_command: &mut Option<ReplCommand>,
+) {
+    if slot.picked {
+        let prev = (
+            config.thinking_effort.clone(),
+            config.show_reasoning,
+            config.fast_mode,
+        );
+        *config = slot.config;
+        let mut hide_thinking = config.reasoning_hidden();
+        finish_model_pick(
+            config,
+            cwd,
+            agent,
+            tui,
+            session_id,
+            &mut hide_thinking,
+            prev,
+        )
+        .await;
+    } else if slot.removed {
+        *config = slot.config;
+        reload_agent(agent, config, cwd, session_id, tui).await;
+    }
+    if let Some(id) = slot.connect
+        && pending_command.is_none()
+    {
+        *pending_command = Some(ReplCommand::ProviderLogin(id));
+    }
+}
+
 async fn install_login_plugin(
     name: &str,
     tui: Option<&crate::composer::SharedTui>,
@@ -438,6 +457,7 @@ pub(crate) async fn handle_model_panes(
     tui: Option<&crate::composer::SharedTui>,
     session_id: Option<&str>,
     hide_thinking: &mut bool,
+    focus: Option<&str>,
 ) -> Option<String> {
     if tui.is_none() {
         match config.model.as_deref() {
@@ -453,7 +473,9 @@ pub(crate) async fn handle_model_panes(
     let prev_show = config.show_reasoning;
     let prev_fast = config.fast_mode;
     let bg = tui.map(|shared| shared.lock().expect("tui lock").snapshot());
-    let result = super::with_modal_sync(tui, || crate::setup::run_model_panes(config, bg.as_ref()));
+    let result = super::with_modal_sync(tui, || {
+        crate::setup::run_model_panes(config, bg.as_ref(), focus)
+    });
     match result {
         Ok(crate::setup::PanesOutcome::Picked) => {
             finish_model_pick(
@@ -500,118 +522,60 @@ pub(crate) async fn handle_model_panes(
 pub(crate) async fn handle_model(
     config: &mut Config,
     cwd: &Path,
-    arg: ModelArg,
+    m: String,
     agent: &mut Option<Agent>,
     tui: Option<&crate::composer::SharedTui>,
     session_id: Option<&str>,
     hide_thinking: &mut bool,
 ) {
-    let (direct, focus) = match arg {
-        ModelArg::Direct(m) => (Some(m), None),
-        ModelArg::Picker { focus } => (None, focus),
+    let applied = match apply_model_selection(config, &m, None, None) {
+        Ok(a) => a,
+        Err(msg) => {
+            say(tui, &msg);
+            return;
+        }
     };
-    if let Some(m) = direct {
-        let applied = match apply_model_selection(config, &m, None, None) {
-            Ok(a) => a,
-            Err(msg) => {
-                say(tui, &msg);
-                return;
-            }
-        };
-        let m = applied.model;
-        if applied.clamped.is_some() || config.thinking_effort != applied.prev_effort {
-            *hide_thinking = config.reasoning_hidden();
-        }
-        if let Some(shared) = tui {
-            let mut t = shared.lock().expect("tui lock");
-            t.set_model(m.clone());
-            t.set_model_label(crate::setup::composite_label_for(config));
-            t.set_model_label_parts(crate::setup::composite_label_parts_for(config));
-            if config.thinking_effort != applied.prev_effort
-                && let Some(eff) = &config.thinking_effort
-            {
-                t.set_thinking_effort(crate::setup::effort_chip(eff, config));
-                t.set_hide_thinking(*hide_thinking);
-            }
-            t.push_action("Model set to", Some(&m));
-            if let Some((old, new)) = &applied.clamped {
-                super::notice::push_notice(
-                    &mut t,
-                    "Thinking effort clamped",
-                    &format!("from {old} to {new} (not supported by this model)"),
-                    false,
-                );
-            }
-            t.ensure_gap();
-            let _ = t.draw();
-        } else {
-            say(None, &format!("✓ Model set to {m}"));
-            if let Some((old, new)) = &applied.clamped {
-                say(
-                    None,
-                    &format!(
-                        "Thinking effort clamped from {old} to {new} (not supported by this model)"
-                    ),
-                );
-            }
-        }
-        if crate::setup::get_user_context_window().is_none()
-            && crate::setup::get_cached_model_context(&m).is_none()
+    let m = applied.model;
+    if applied.clamped.is_some() || config.thinking_effort != applied.prev_effort {
+        *hide_thinking = config.reasoning_hidden();
+    }
+    if let Some(shared) = tui {
+        let mut t = shared.lock().expect("tui lock");
+        t.set_model(m.clone());
+        t.set_model_label(crate::setup::composite_label_for(config));
+        t.set_model_label_parts(crate::setup::composite_label_parts_for(config));
+        if config.thinking_effort != applied.prev_effort
+            && let Some(eff) = &config.thinking_effort
         {
-            crate::setup::warm_model_context_cache(config);
+            t.set_thinking_effort(crate::setup::effort_chip(eff, config));
+            t.set_hide_thinking(*hide_thinking);
         }
-        switch_agent_model(agent, config, cwd, session_id, tui).await;
-        return;
-    }
-
-    if tui.is_none() {
-        match config.model.as_deref() {
-            Some(m) => say(None, &format!("model {m} — /models provider/id to switch")),
-            None => say(
+        t.push_action("Model set to", Some(&m));
+        if let Some((old, new)) = &applied.clamped {
+            super::notice::push_notice(
+                &mut t,
+                "Thinking effort clamped",
+                &format!("from {old} to {new} (not supported by this model)"),
+                false,
+            );
+        }
+        t.ensure_gap();
+        let _ = t.draw();
+    } else {
+        say(None, &format!("✓ Model set to {m}"));
+        if let Some((old, new)) = &applied.clamped {
+            say(
                 None,
-                "no model configured — run /models to set up provider & key (or /models provider/id; /help)",
-            ),
-        }
-        return;
-    }
-    let prev_effort = config.thinking_effort.clone();
-    let prev_show = config.show_reasoning;
-    let prev_fast = config.fast_mode;
-    let bg = tui.map(|shared| shared.lock().expect("tui lock").snapshot());
-    let result = with_modal(
-        tui,
-        crate::setup::run_model_menu(config, bg.as_ref(), focus.as_deref()),
-    )
-    .await;
-    match result {
-        Ok(true) => {
-            finish_model_pick(
-                config,
-                cwd,
-                agent,
-                tui,
-                session_id,
-                hide_thinking,
-                (prev_effort, prev_show, prev_fast),
-            )
-            .await;
-        }
-        Ok(false) => {
-            if let Some(shared) = tui {
-                let mut t = shared.lock().expect("tui lock");
-
-                t.ensure_gap();
-                let _ = t.draw();
-            }
-        }
-        Err(e) => {
-            if let Some(shared) = tui {
-                let mut t = shared.lock().expect("tui lock");
-                super::notice::push_notice(&mut t, "Model error", &e.to_string(), true);
-                t.ensure_gap();
-            } else {
-                say(None, &format!("model error: {e}"));
-            }
+                &format!(
+                    "Thinking effort clamped from {old} to {new} (not supported by this model)"
+                ),
+            );
         }
     }
+    if crate::setup::get_user_context_window().is_none()
+        && crate::setup::get_cached_model_context(&m).is_none()
+    {
+        crate::setup::warm_model_context_cache(config);
+    }
+    switch_agent_model(agent, config, cwd, session_id, tui).await;
 }

@@ -2,32 +2,29 @@ use super::*;
 
 #[derive(Debug, Serialize)]
 pub(crate) struct OpenAiChatRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) max_completion_tokens: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) max_tokens: Option<u32>,
+    pub(super) messages: Vec<OpenAiMessageRequest>,
     pub(super) model: String,
-    pub(super) stream: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) temperature: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) top_p: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) stream_options: Option<OpenAiStreamOptions>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) reasoning_effort: Option<String>,
+    pub(super) prompt_cache_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) reasoning: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) reasoning_effort: Option<String>,
+    pub(super) stream: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) stream_options: Option<OpenAiStreamOptions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) temperature: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) thinking: Option<Value>,
-
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) max_tokens: Option<u32>,
-
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) max_completion_tokens: Option<u32>,
-    pub(super) messages: Vec<OpenAiMessageRequest>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) tools: Vec<OpenAiToolDefRequest>,
-
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) prompt_cache_key: Option<String>,
+    pub(super) top_p: Option<f32>,
 }
 
 #[derive(Debug, Serialize)]
@@ -37,26 +34,25 @@ pub(super) struct OpenAiStreamOptions {
 
 #[derive(Debug, Serialize)]
 pub(super) struct OpenAiMessageRequest {
-    pub(super) role: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) content: Option<Value>,
-
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) reasoning_content: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) tool_calls: Option<Vec<OpenAiToolCallRequest>>,
+    pub(super) role: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) tool_call_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) tool_calls: Option<Vec<OpenAiToolCallRequest>>,
 }
 
 #[derive(Debug, Serialize)]
 pub(super) struct OpenAiToolCallRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) extra_content: Option<OpenAiToolCallExtraContent>,
+    pub(super) function: OpenAiFunctionCallRequest,
     pub(super) id: String,
     #[serde(rename = "type")]
     pub(super) call_type: String,
-    pub(super) function: OpenAiFunctionCallRequest,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) extra_content: Option<OpenAiToolCallExtraContent>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -73,21 +69,21 @@ pub(super) struct OpenAiGoogleToolCallContent {
 
 #[derive(Debug, Serialize)]
 pub(super) struct OpenAiFunctionCallRequest {
-    pub(super) name: String,
     pub(super) arguments: String,
+    pub(super) name: String,
 }
 
 #[derive(Debug, Serialize)]
 pub(super) struct OpenAiToolDefRequest {
+    pub(super) function: OpenAiFunctionDefRequest,
     #[serde(rename = "type")]
     pub(super) tool_type: String,
-    pub(super) function: OpenAiFunctionDefRequest,
 }
 
 #[derive(Debug, Serialize)]
 pub(super) struct OpenAiFunctionDefRequest {
-    pub(super) name: String,
     pub(super) description: String,
+    pub(super) name: String,
     pub(super) parameters: Value,
 }
 
@@ -163,23 +159,23 @@ pub(super) struct OpenAiUsageChunk {
         alias = "prompt_cache_hit_tokens",
         alias = "promptCacheHitTokens"
     )]
-    pub(super) cached_tokens: usize,
+    pub(super) cached_tokens: Option<usize>,
 
     #[serde(default, alias = "promptCacheMissTokens")]
-    pub(super) prompt_cache_miss_tokens: usize,
+    pub(super) prompt_cache_miss_tokens: Option<usize>,
 
     #[serde(
         default,
         alias = "cache_creation_input_tokens",
         alias = "cacheCreationInputTokens"
     )]
-    pub(super) cache_creation_input_tokens: usize,
+    pub(super) cache_creation_input_tokens: Option<usize>,
     #[serde(
         default,
         alias = "cache_read_input_tokens",
         alias = "cacheReadInputTokens"
     )]
-    pub(super) cache_read_input_tokens: usize,
+    pub(super) cache_read_input_tokens: Option<usize>,
 
     #[serde(default, alias = "total_tokens", alias = "totalTokens")]
     pub(super) total_tokens: usize,
@@ -194,15 +190,15 @@ pub(super) struct OpenAiCompletionDetails {
 #[derive(Debug, Deserialize)]
 pub(super) struct OpenAiPromptDetails {
     #[serde(default)]
-    pub(super) cached_tokens: usize,
+    pub(super) cached_tokens: Option<usize>,
     #[serde(
         default,
         alias = "cache_creation_tokens",
         alias = "cacheCreationTokens"
     )]
-    pub(super) cache_creation_tokens: usize,
+    pub(super) cache_creation_tokens: Option<usize>,
     #[serde(default, alias = "cache_read_tokens", alias = "cacheReadTokens")]
-    pub(super) cache_read_tokens: usize,
+    pub(super) cache_read_tokens: Option<usize>,
 }
 
 #[derive(Debug, Serialize)]

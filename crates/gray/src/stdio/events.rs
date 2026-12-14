@@ -1,7 +1,3 @@
-//! Outbound side of the stdio protocol: the `emit` envelope plus the
-//! `AgentEvent` → row translator wired into `dispatch_agent_event` when
-//! stdio mode is active (see repl/session.rs).
-
 use std::collections::HashMap;
 use std::io::Write;
 use std::sync::atomic::Ordering;
@@ -18,8 +14,6 @@ use super::{CURRENT_REQ, CURRENT_SESSION, LAST_USAGE, OUT, SEQ, current_turn_id,
 const DETAIL_CAP: usize = 4_000;
 const OUTPUT_CAP: usize = 8_000;
 
-/// Attach protocol envelope fields and write one NDJSON row. `req` and
-/// `turn_id` are filled from the current context unless already present.
 pub(crate) fn emit(event: Event, mut row: Value) {
     debug_assert!(event.listed(), "{event:?} missing from Event::ALL");
     let seq = SEQ.fetch_add(1, Ordering::Relaxed) + 1;
@@ -42,8 +36,6 @@ pub(crate) fn emit(event: Event, mut row: Value) {
     let _ = out.flush();
 }
 
-/// SGR/cursor sequences from `say` callers (e.g. the resume banner) must not
-/// leak into the JSON stream.
 fn strip_ansi(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
@@ -62,7 +54,6 @@ fn strip_ansi(text: &str) -> String {
     out
 }
 
-/// Command output / notices the REPL would print via `say`/`say_err`.
 pub(crate) fn emit_say(level: &str, text: &str) {
     emit(
         Event::Say,
@@ -70,8 +61,6 @@ pub(crate) fn emit_say(level: &str, text: &str) {
     );
 }
 
-/// `say_lines` callers hand us styled ratatui lines (host say queue, pager
-/// fallbacks); flatten to plain text, one line per source line.
 pub(crate) fn emit_say_lines(lines: &[ratatui::text::Line<'static>]) {
     let text = lines
         .iter()
@@ -81,7 +70,6 @@ pub(crate) fn emit_say_lines(lines: &[ratatui::text::Line<'static>]) {
     emit_say("info", &text);
 }
 
-/// Approval/question request from the ask service (`approve` answers it).
 pub(crate) fn emit_ask(ask_id: u64, questions: &[crate::ask::AskQuestion]) {
     emit(
         Event::Ask,
@@ -107,9 +95,6 @@ fn disclose(text: &str, cap: usize) -> String {
     }
 }
 
-/// The stdio branch of `repl::session::dispatch_agent_event`: same
-/// bookkeeping as the non-interactive renderer (pending_tools, turn_usage,
-/// totals, duration) plus a JSON row per event.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn on_agent_event(
     ev: &AgentEvent,

@@ -26,18 +26,12 @@ pub enum ProviderEvent {
     Error(String),
 }
 
-/// A model row as the gray CLI's `/models` picker knows it (from
-/// `gray --dump-models`), plus the static rows for the external CLI providers.
 #[derive(Clone, Debug, Default)]
 pub struct ModelEntry {
-    /// Owning provider id — filled in when rows are gathered for the picker.
     pub provider: String,
     pub id: String,
-    /// Display label; empty means show the id.
     pub name: String,
-    /// Reasoning-effort levels the model supports (CLI order).
     pub efforts: Vec<String>,
-    /// Currently selected on this provider in the gray CLI's saved config.
     pub current: bool,
 }
 
@@ -45,7 +39,6 @@ pub struct ModelEntry {
 pub struct ProviderEntry {
     pub id: String,
     pub label: String,
-    /// This provider is the gray CLI's active connection.
     pub active: bool,
     pub models: Vec<ModelEntry>,
 }
@@ -68,20 +61,13 @@ fn static_provider(id: &str, label: &str, models: &[(&str, &[&str])]) -> Provide
     }
 }
 
-/// The external agent CLIs gray-gui drives directly: (id, label, binary env
-/// override, binary name). Only those whose binary resolves are offered, and
-/// their models come from the CLI itself (see `load_cli_providers`).
 const CLI_PROVIDERS: &[(&str, &str, &str, &str)] = &[
     ("claude", "Claude", "GRAY_GUI_CLAUDE_BIN", "claude"),
     ("codex", "Codex", "GRAY_GUI_CODEX_BIN", "codex"),
 ];
 
-/// How long a CLI gets to answer its model listing before we give up.
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Every installed external CLI with the models it reports, discovered in
-/// parallel. A CLI that is installed but won't list its models gets a single
-/// "default" row (the CLI picks its own model); a missing one is left out.
 pub fn load_cli_providers() -> Vec<ProviderEntry> {
     let handles: Vec<_> = CLI_PROVIDERS
         .iter()
@@ -117,8 +103,6 @@ pub fn load_cli_providers() -> Vec<ProviderEntry> {
         .collect()
 }
 
-/// `name` as an executable path: as given when it has a slash, else the
-/// first match on PATH.
 fn resolve_bin(name: &str) -> Option<PathBuf> {
     let is_exe = |p: &Path| {
         use std::os::unix::fs::PermissionsExt;
@@ -134,8 +118,6 @@ fn resolve_bin(name: &str) -> Option<PathBuf> {
         .find(|p| is_exe(p))
 }
 
-/// Spawn `cmd` with piped stdio and hand each stdout line to `on_line`
-/// (which may write to stdin) until it returns Some or the timeout passes.
 fn probe<T>(
     mut cmd: Command,
     first: &[String],
@@ -193,8 +175,6 @@ fn str_list(v: Option<&serde_json::Value>, key: Option<&str>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Claude Code's own model list: the stream-json `list_models` control
-/// request, sent once `initialize` is acknowledged.
 fn discover_claude(path: &Path) -> Option<Vec<ModelEntry>> {
     let mut cmd = Command::new(path);
     cmd.args(["-p", "--output-format", "stream-json", "--verbose"])
@@ -242,7 +222,6 @@ fn discover_claude(path: &Path) -> Option<Vec<ModelEntry>> {
     })
 }
 
-/// Codex's own model list: app-server JSON-RPC `model/list`, paged.
 fn discover_codex(path: &Path) -> Option<Vec<ModelEntry>> {
     let mut cmd = Command::new(path);
     cmd.arg("app-server").current_dir(std::env::temp_dir());
@@ -264,7 +243,6 @@ fn discover_codex(path: &Path) -> Option<Vec<ModelEntry>> {
     let mut models = Vec::new();
     let mut next_id = 2;
     probe(cmd, &[init.to_string()], |v, stdin| {
-        // Server-initiated requests: answer empty so it doesn't stall.
         if v.get("method").is_some() {
             if let Some(id) = v.get("id") {
                 let _ = writeln!(stdin, "{}", serde_json::json!({"id": id, "result": {}}));
@@ -318,15 +296,11 @@ pub fn fallback_gray_provider() -> ProviderEntry {
     static_provider("gray", "Gray", &[("default", &[])])
 }
 
-/// The fake provider is test scaffolding: only offer it when the harness opts
-/// in via env, never to users of the picker.
 pub fn fake_enabled() -> bool {
     std::env::var_os("GRAY_GUI_FAKE").is_some()
         || std::env::var_os("GRAY_GUI_FAKE_DELAY_MS").is_some()
 }
 
-/// Providers that run through the gray CLI (`gray -p`) rather than an
-/// external agent binary.
 pub fn is_gray_provider(id: &str) -> bool {
     id != "fake" && !CLI_PROVIDERS.iter().any(|c| c.0 == id)
 }
@@ -349,8 +323,6 @@ pub const MODES: &[(&str, &str)] = &[
     ("readonly", "Read only"),
 ];
 
-/// Reasoning levels the effort pill row accepts — mirrors the CLI's
-/// THINKING_LEVELS.
 pub const EFFORT_LEVELS: &[&str] = &["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 pub fn mode_label(id: &str) -> &'static str {
@@ -361,9 +333,6 @@ pub fn mode_label(id: &str) -> &'static str {
         .unwrap_or("Full access")
 }
 
-/// `gray --dump-models`: the same providers and model rows the CLI's /models
-/// rail shows, in the same order. None when the installed gray is too old or
-/// fails — callers fall back to the static gray entry.
 pub fn load_model_catalog() -> Option<Vec<ProviderEntry>> {
     let out = Command::new(gray_bin())
         .arg("--dump-models")
@@ -377,8 +346,6 @@ pub fn load_model_catalog() -> Option<Vec<ProviderEntry>> {
     parse_model_catalog(&v)
 }
 
-/// The provider/model catalog shape shared by `gray --dump-models` and the
-/// stdio `list_models` result's `catalog` field.
 pub fn parse_model_catalog(v: &serde_json::Value) -> Option<Vec<ProviderEntry>> {
     let list = v.get("providers")?.as_array()?;
     let mut out_v = Vec::new();

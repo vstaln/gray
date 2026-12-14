@@ -316,7 +316,6 @@ pub(crate) fn run_modal_child(
     child.status()
 }
 
-/// Theme colors for a child that draws its own UI: `role=#rrggbb,...`.
 pub(crate) fn modal_theme_env() -> String {
     let th = crate::theme::theme();
     let roles = [

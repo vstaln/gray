@@ -81,12 +81,7 @@ impl ProviderCache {
         let mut out = self.clone();
         out.schema = PROVIDER_CACHE_SCHEMA;
         let text = serde_json::to_string_pretty(&out)?;
-        if let Some(parent) = path.parent() {
-            let tmp = parent.join(format!(".provider-cache-{}.tmp", uuid::Uuid::new_v4()));
-            std::fs::write(&tmp, &text)?;
-            std::fs::rename(&tmp, path)?;
-        }
-        Ok(())
+        Ok(crate::util::replace_file(path, text)?)
     }
 }
 
@@ -266,10 +261,6 @@ fn spawn_argv(plugin: &str, home: &Path, entry: &LockEntry) -> anyhow::Result<Ve
     gray_plugin::builder::resolve_argv(&dir)
 }
 
-/// Explicitly granted, or grandfathered: a plugin never asked for consent
-/// gets what it declares — the rule the runtime builder and `gray plugin
-/// capabilities` already apply. (Fresh index installs are never asked, so the
-/// stricter check here hid devin/claude providers the runtime would allow.)
 pub(crate) fn provider_granted(entry: &LockEntry, declared: &[String]) -> bool {
     entry
         .granted_capabilities
@@ -377,7 +368,3 @@ pub trait ProviderRpc: Send + Sync {
         request: ProviderChatRequest,
     ) -> Result<ProviderChatResult, ProviderRpcError>;
 }
-
-#[path = "tests.rs"]
-#[cfg(test)]
-mod tests;

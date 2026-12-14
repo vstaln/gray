@@ -104,16 +104,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d3fb67a6e08acf24fdeccbac2cb6ac4305825bd1f117462e0e6f2f193345ad56"
 
 [[package]]
-name = "assert-json-diff"
-version = "2.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47e4f2b81832e72834d7518d8487a0396a28cc408186a2e8854c0f98011faf12"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "async-trait"
 version = "0.1.92"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -545,24 +535,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "deadpool"
-version = "0.12.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0be2b1d1d6ec8d846f05e137292d0b89133caf95ef33695424c09568bdd39b1b"
-dependencies = [
- "deadpool-runtime",
- "lazy_static",
- "num_cpus",
- "tokio",
-]
-
-[[package]]
-name = "deadpool-runtime"
-version = "0.1.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "092966b41edc516079bdf31ec78a2e0588d1d0c08f78b91d8307215928642b2b"
-
-[[package]]
 name = "deranged"
 version = "0.5.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -895,7 +867,7 @@ dependencies = [
 
 [[package]]
 name = "gray"
-version = "0.2.45"
+version = "0.2.50"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -915,7 +887,6 @@ dependencies = [
  "log",
  "portable-pty",
  "ratatui",
- "rayon",
  "regex",
  "reqwest",
  "serde",
@@ -936,9 +907,8 @@ dependencies = [
 
 [[package]]
 name = "gray-acp"
-version = "0.2.45"
+version = "0.2.50"
 dependencies = [
- "anyhow",
  "libc",
  "serde",
  "serde_json",
@@ -948,7 +918,7 @@ dependencies = [
 
 [[package]]
 name = "gray-core"
-version = "0.2.45"
+version = "0.2.50"
 dependencies = [
  "async-trait",
  "base64",
@@ -958,7 +928,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "tempfile",
  "thiserror 2.0.20",
  "tokio",
  "tokio-util",
@@ -968,7 +937,7 @@ dependencies = [
 
 [[package]]
 name = "gray-markdown"
-version = "0.2.45"
+version = "0.2.50"
 dependencies = [
  "anstyle",
  "anstyle-lossy",
@@ -987,7 +956,7 @@ dependencies = [
 
 [[package]]
 name = "gray-pkg"
-version = "0.2.45"
+version = "0.2.50"
 dependencies = [
  "anyhow",
  "axum",
@@ -1007,11 +976,10 @@ dependencies = [
 
 [[package]]
 name = "gray-plugin"
-version = "0.2.45"
+version = "0.2.50"
 dependencies = [
  "anyhow",
  "async-trait",
- "futures",
  "gray-core",
  "gray-provider",
  "gray-tools",
@@ -1029,7 +997,7 @@ dependencies = [
 
 [[package]]
 name = "gray-provider"
-version = "0.2.45"
+version = "0.2.50"
 dependencies = [
  "async-trait",
  "base64",
@@ -1043,12 +1011,11 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
- "wiremock",
 ]
 
 [[package]]
 name = "gray-tools"
-version = "0.2.45"
+version = "0.2.50"
 dependencies = [
  "async-trait",
  "base64",
@@ -1107,25 +1074,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "h2"
-version = "0.4.18"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "839c0e8a181239723652be9062bb56ca5bf5f64011f73b623f6f4fc59086a228"
-dependencies = [
- "atomic-waker",
- "bytes",
- "fnv",
- "futures-core",
- "futures-sink",
- "http",
- "indexmap",
- "slab",
- "tokio",
- "tokio-util",
- "tracing",
-]
-
-[[package]]
 name = "hashbrown"
 version = "0.15.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1147,12 +1095,6 @@ name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
-
-[[package]]
-name = "hermit-abi"
-version = "0.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fc0fef456e4baa96da950455cd02c081ca953b141298e41db3fc7e36b1da849c"
 
 [[package]]
 name = "html-escape"
@@ -1215,7 +1157,6 @@ dependencies = [
  "bytes",
  "futures-channel",
  "futures-core",
- "h2",
  "http",
  "http-body",
  "httparse",
@@ -1714,16 +1655,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "num_cpus"
-version = "1.17.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "91df4bbde75afed763b708b7eee1e8e7651e02d97f6d5dd763e89367e957b23b"
-dependencies = [
- "hermit-abi",
- "libc",
-]
-
-[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2003,26 +1934,6 @@ dependencies = [
  "unicode-segmentation",
  "unicode-truncate",
  "unicode-width 0.2.0",
-]
-
-[[package]]
-name = "rayon"
-version = "1.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fb39b166781f92d482534ef4b4b1b2568f42613b53e5b6c160e24cfbfa30926d"
-dependencies = [
- "either",
- "rayon-core",
-]
-
-[[package]]
-name = "rayon-core"
-version = "1.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91"
-dependencies = [
- "crossbeam-deque",
- "crossbeam-utils",
 ]
 
 [[package]]
@@ -2687,7 +2598,6 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-sink",
- "libc",
  "pin-project-lite",
  "tokio",
 ]
@@ -3225,29 +3135,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "80d0f4e272c85def139476380b12f9ac60926689dd2e01d4923222f40580869d"
 dependencies = [
  "winapi",
-]
-
-[[package]]
-name = "wiremock"
-version = "0.6.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "08db1edfb05d9b3c1542e521aea074442088292f00b5f28e435c714a98f85031"
-dependencies = [
- "assert-json-diff",
- "base64",
- "deadpool",
- "futures",
- "http",
- "http-body-util",
- "hyper",
- "hyper-util",
- "log",
- "once_cell",
- "regex",
- "serde",
- "serde_json",
- "tokio",
- "url",
 ]
 
 [[package]]

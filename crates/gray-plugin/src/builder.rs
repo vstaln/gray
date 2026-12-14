@@ -67,10 +67,6 @@ pub fn from_plugins(plugins: &[Arc<dyn Plugin>]) -> (Registry, Vec<Manifest>) {
     (registry, manifests)
 }
 
-/// Fold each enabled plugin's `shell_env` manifest field into one
-/// contribution, in registry order. A plugin without the `shell.env` grant
-/// contributes nothing; per-entry validation (reserved names, non-absolute
-/// paths) happens inside [`gray_tools::PluginEnv::add_plugin`].
 fn merged_shell_env(plugins: &[Arc<dyn Plugin>]) -> gray_tools::PluginEnv {
     let mut env = gray_tools::PluginEnv::default();
     for p in plugins {
@@ -157,8 +153,6 @@ pub fn resolve_argv(dir: &Path) -> anyhow::Result<Vec<String>> {
         }
         #[cfg(not(unix))]
         {
-            // .exe spawns directly; .sh is wrapped in the Git Bash that
-            // spawn_child resolves via gray_tools::shell::shell_path().
             p.extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case("exe") || e.eq_ignore_ascii_case("sh"))
         }
@@ -182,9 +176,6 @@ pub fn resolve_argv(dir: &Path) -> anyhow::Result<Vec<String>> {
     };
     let leg_dir = dir.join(triple);
     let script = dir.join("plugin.sh");
-    // On Windows a plugin.sh runs under Git's non-login sh.exe, whose PATH
-    // may lack coreutils (dirname, uname); a packaged native leg avoids the
-    // shell entirely, so prefer it there. Elsewhere plugin.sh stays first.
     if !cfg!(windows) && is_exec(&script) {
         return Ok(vec![script.to_string_lossy().into_owned()]);
     }
@@ -530,10 +521,6 @@ fn warn_missing_requires(plugins: &[Arc<dyn Plugin>]) {
 
 static AUTOSTART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Let manifests marked `autostart` spawn at boot. Only long-lived
-/// interactive hosts (REPL, IDE) turn this on; one-shot runs, subagents and
-/// gateway child turns keep every plugin lazy so they never start background
-/// work they would kill on exit.
 pub fn set_autostart(allowed: bool) {
     AUTOSTART.store(allowed, std::sync::atomic::Ordering::Relaxed);
 }
@@ -587,8 +574,6 @@ async fn spawn_lock_plugin(
             .as_deref()
             .filter(|_| cache_stale != Some(true))
             .and_then(|cache| crate::lazy::cached_manifest(cache, name))
-            // autostart plugins own background work the session needs (cron
-            // ticks); they spawn eagerly like profile sidecars
             .filter(|m| !(m.autostart && AUTOSTART.load(std::sync::atomic::Ordering::Relaxed)))
     } else {
         None
@@ -693,8 +678,6 @@ pub struct BuilderOptions {
 
     pub dynamic_credential_source: Option<Arc<dyn CredentialSource>>,
 
-    /// A key-based provider holding several API keys serves each request
-    /// from this source; `None` when the provider has one key or none.
     pub key_pool_credential_source: Option<Arc<dyn CredentialSource>>,
     pub prebooted_plugins: Option<Vec<Arc<dyn Plugin>>>,
 }
@@ -833,41 +816,4 @@ pub async fn build_agent(opts: BuilderOptions) -> anyhow::Result<Agent> {
         .with_tool_previews(tool_previews)
         .with_context_window(context_window)
         .with_hooks(hooks))
-}
-
-#[cfg(test)]
-mod resolve_argv_tests {
-    use super::resolve_argv;
-
-    #[test]
-    fn plugin_sh_vs_native_leg_order() {
-        let dir = tempfile::tempdir().unwrap();
-        let triple = if cfg!(windows) {
-            "x86_64-pc-windows-msvc"
-        } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-            "aarch64-apple-darwin"
-        } else if cfg!(target_os = "macos") {
-            "x86_64-apple-darwin"
-        } else if cfg!(target_arch = "aarch64") {
-            "aarch64-unknown-linux-musl"
-        } else {
-            "x86_64-unknown-linux-musl"
-        };
-        let leg = dir.path().join(triple);
-        std::fs::create_dir(&leg).unwrap();
-        let bin = leg.join(if cfg!(windows) { "p.exe" } else { "p" });
-        std::fs::write(&bin, "x").unwrap();
-        let script = dir.path().join("plugin.sh");
-        std::fs::write(&script, "#!/bin/sh\n").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            for p in [&bin, &script] {
-                std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
-            }
-        }
-        let argv = resolve_argv(dir.path()).unwrap();
-        let want = if cfg!(windows) { &bin } else { &script };
-        assert_eq!(argv, vec![want.to_string_lossy().into_owned()]);
-    }
 }

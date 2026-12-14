@@ -93,10 +93,6 @@ pub async fn connect_dynamic_provider(
     })
 }
 
-/// Provider sidecar started on first RPC use, not at connection time: a
-/// cached credential (the common `gray -p` case) never pays the spawn cost,
-/// and a failed sidecar surfaces as a credential error only when an RPC is
-/// actually required.
 struct LazyProviderRpc {
     installed: InstalledProvider,
     runtime: tokio::sync::OnceCell<Arc<ProviderRuntime>>,

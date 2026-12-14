@@ -3,9 +3,6 @@ use super::*;
 pub(crate) fn attach_image(tui: &mut Tui, path: PathBuf) {
     let marker = crate::repl::attachments::attachment_marker(&path);
     tui.attachments.push(path);
-    // The chip lands where the caret is, like pasted text: appending it to
-    // the end put it ahead of anything typed after a paste into an empty
-    // draft, and away from the caret when pasting mid-draft.
     tui.textarea.insert_element(&marker);
     let _ = tui.draw();
 }
@@ -148,9 +145,6 @@ pub(crate) fn try_attach_image_paste(tui: &mut Tui, pasted: &str) -> bool {
     false
 }
 
-/// Saves a Windows clipboard bitmap to the `__OUT__` path as PNG; exit 0 on
-/// success, 1 when the clipboard holds no image. `powershell -Command` folds
-/// trailing arguments into the command text, so the path is spliced in.
 #[cfg(target_os = "windows")]
 const WINDOWS_CLIPBOARD_PNG_SCRIPT: &str = "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; \
 $img=$null; \
@@ -158,13 +152,10 @@ for($i=0; $i -lt 10 -and $null -eq $img; $i++){ try { $img=[System.Windows.Forms
 if($null -ne $img){ $img.Save('__OUT__',[System.Drawing.Imaging.ImageFormat]::Png); $img.Dispose(); exit 0 }; \
 exit 1";
 
-/// Reads the Windows clipboard bitmap via PowerShell into a fresh temp PNG.
-/// Returns the path when an image was actually saved.
 #[cfg(target_os = "windows")]
 fn windows_clipboard_image() -> Option<PathBuf> {
     let (file, path) = clipboard_tempfile().ok()?.keep().ok()?;
     drop(file);
-    // An absent file afterwards means the clipboard held no image.
     let _ = std::fs::remove_file(&path);
     let script = WINDOWS_CLIPBOARD_PNG_SCRIPT
         .replace("__OUT__", &path.to_string_lossy().replace('\'', "''"));

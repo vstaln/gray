@@ -4,9 +4,6 @@ static EXIT_SESSION: StdMutex<Option<String>> = StdMutex::new(None);
 
 static RESUME_TRAILER: StdMutex<Option<String>> = StdMutex::new(None);
 
-/// Persist the last sent prompt-prefix fingerprint beside the session file,
-/// and seed the guard from it after a restart, so the first request of a
-/// resumed session can still name what changed ("tool list changed").
 pub(crate) fn wire_prefix_fingerprint(agent: &mut gray_core::Agent, state: &super::SessionState) {
     let path = state
         .store
@@ -736,9 +733,6 @@ pub(crate) fn dispatch_agent_event(
                         lines.extend(rows);
                     }
 
-                    // An answered ask was already drawn as an "Asked" card
-                    // by the host when its modal closed (ask.rs); a second
-                    // card here would repeat it.
                     let host_drew_ask = name == "request_user_input"
                         && !*is_error
                         && serde_json::from_str::<serde_json::Value>(output.trim())
@@ -773,16 +767,12 @@ pub(crate) fn dispatch_agent_event(
             AgentEvent::PrefixChanged { cause } => {
                 t.note_prefix_change(cause.clone());
             }
+            AgentEvent::StepUsage { usage } if usage.is_context_only() => {
+                t.seed_estimate_usage(usage.total());
+                t.streamed_bytes = 0;
+            }
             AgentEvent::StepUsage { usage } => {
                 t.set_usage(*usage);
-                let session = std::env::var("GRAY_SESSION_ID").ok();
-                t.cache_stats.observe(
-                    usage,
-                    wire_model,
-                    session.as_deref(),
-                    crate::setup::get_model_rate(model),
-                );
-
                 if let Some(miss) = t.note_cache_request(usage, model, wire_model)
                     && let Some(notice) = miss.notice()
                 {
@@ -805,7 +795,6 @@ pub(crate) fn dispatch_agent_event(
                 t.end_thinking();
                 t.mark_stream_round_boundary();
                 t.reset_cache();
-                t.cache_stats.reset();
                 t.push_dim(format!(
                     "↻ compacted {} → {} tok ({} → {} messages){}",
                     crate::repl::fmt_usage(*tokens_before),
@@ -834,7 +823,6 @@ pub(crate) fn dispatch_agent_event(
                 {
                     t.last_retry_detail = Some(details.clone());
                     let trunc = crate::repl::format::truncate_chars(details, 200);
-                    // A failed request, not a success: ⚠, not push_action's ✓.
                     t.push_warning(&format!("Request failed, retrying — {trunc}"));
                 }
             }

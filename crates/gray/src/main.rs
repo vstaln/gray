@@ -29,12 +29,31 @@ fn read_structured_input(path: &Path) -> Result<Vec<u8>, InputError> {
 }
 
 fn main() -> anyhow::Result<()> {
-    gray_main()
+    #[cfg(windows)]
+    {
+        std::thread::Builder::new()
+            .name("gray-main".into())
+            .stack_size(8 * 1024 * 1024)
+            .spawn(run_tokio)?
+            .join()
+            .map_err(|_| anyhow::anyhow!("main thread panicked"))?
+    }
+    #[cfg(not(windows))]
+    {
+        run_tokio()
+    }
 }
 
-#[tokio::main]
+fn run_tokio() -> anyhow::Result<()> {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(8 * 1024 * 1024)
+        .build()?
+        .block_on(gray_main())
+}
+
 async fn gray_main() -> anyhow::Result<()> {
-    let result = run().await;
+    let result = Box::pin(run()).await;
 
     if let Err(e) = &result
         && let Some(gray::session_store::SessionError::Locked { id, pid }) =
@@ -61,11 +80,6 @@ async fn run() -> anyhow::Result<()> {
     {
         cli.print = Some(words.join(" "));
         cli.command = None;
-    }
-
-    if cli.skill {
-        print!("{}", include_str!("../gray-skill.md"));
-        return Ok(());
     }
 
     if cli.command.is_some()
@@ -115,7 +129,6 @@ async fn run() -> anyhow::Result<()> {
         wait,
     }) = &cli.command
     {
-        // `gray send` lives in the gateway plugin; forward the parsed values.
         let mut argv: Vec<String> = vec!["session".into(), "send".into()];
         for p in attach {
             argv.push("--attach".into());
@@ -140,7 +153,6 @@ async fn run() -> anyhow::Result<()> {
         json,
     }) = &cli.command
     {
-        // `gray read` lives in the gateway plugin; forward the parsed values.
         let mut argv: Vec<String> = vec!["session".into(), "read".into()];
         if *live {
             argv.push("--live".into());
@@ -232,8 +244,6 @@ async fn run() -> anyhow::Result<()> {
             }
         }
     }
-    // Paste must work in every mode, --bare included.
-    gray::win_paste::ensure_ctrl_v_passthrough();
     gray::setup::set_user_context_window(config.context_window);
     gray::setup::set_user_reserve_tokens(config.context_reserve);
     gray::setup::set_user_keep_recent_tokens(config.context_keep);
@@ -245,7 +255,12 @@ async fn run() -> anyhow::Result<()> {
             .as_ref()
             .and_then(|r| r.as_deref())
             .or(cli.session.as_deref());
-        return gray::stdio::run_stdio_mode(&mut config, resume_last, session_arg).await;
+        return Box::pin(gray::stdio::run_stdio_mode(
+            &mut config,
+            resume_last,
+            session_arg,
+        ))
+        .await;
     }
 
     if let Some(cmd) = cli.command {
@@ -326,31 +341,42 @@ async fn run() -> anyhow::Result<()> {
             eprintln!("gray: -p got an empty prompt");
             std::process::exit(2);
         }
+        let limits = gray::print::PrintLimits {
+            max_requests: cli.max_requests,
+            input_price: cli.input_price,
+            output_price: cli.output_price,
+            cache_read_price: cli.cache_read_price,
+            cache_write_price: cli.cache_write_price,
+        };
         let result = if cli.json {
             gray::print::run_print_mode_json(
                 &config,
                 prompt,
                 session_arg,
                 cli.continue_last,
-                cli.max_requests,
-                cli.input_price,
-                cli.output_price,
+                limits,
             )
             .await
         } else {
-            run_print_mode_with_session(&config, prompt, session_arg, cli.continue_last).await
+            run_print_mode_with_session(&config, prompt, session_arg, cli.continue_last, limits)
+                .await
         };
         exit_after_print(result);
     } else if let Some(input) = structured_input.as_ref() {
         gray::update::auto::spawn_background(config.bare);
+        let limits = gray::print::PrintLimits {
+            max_requests: cli.max_requests,
+            input_price: cli.input_price,
+            output_price: cli.output_price,
+            cache_read_price: cli.cache_read_price,
+            cache_write_price: cli.cache_write_price,
+        };
         let result = gray::print::run_print_mode_json_input(
             &config,
             input,
             session_arg,
             cli.continue_last,
-            cli.max_requests,
-            cli.input_price,
-            cli.output_price,
+            limits,
         )
         .await;
         exit_after_print(result);
@@ -375,6 +401,8 @@ fn exit_after_print(result: anyhow::Result<()>) -> ! {
                 error.downcast_ref::<gray::session_store::SessionError>()
             {
                 eprintln!("{}", gray::resume::locked_session_card(id, *pid));
+            } else if error.is::<gray::print::SavedPrintFailure>() {
+                eprintln!("Error: {error}");
             } else {
                 eprintln!("Error: {error:?}");
             }

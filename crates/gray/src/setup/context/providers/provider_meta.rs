@@ -1,11 +1,5 @@
 use super::*;
 
-/// Runtime provider metadata: the connect catalog, popular presets, env-key
-/// hints, local endpoints, and key-check quirks. Loaded from
-/// ~/.gray/cache/providers.json (refreshed by fetch_provider_metadata) when
-/// present, else the snapshot compiled in from assets/providers.json — so
-/// provider/model metadata ships without a release while offline first-run
-/// and /models still work.
 #[derive(Clone, Debug, Default, serde::Deserialize)]
 pub struct ProviderMeta {
     #[serde(default)]
@@ -48,13 +42,10 @@ pub struct LocalEndpoint {
 
 #[derive(Clone, Debug, Default, serde::Deserialize)]
 pub struct KeyCheckMeta {
-    /// base-URL substrings with their own key-check endpoint.
     #[serde(default)]
     pub url_hosts: std::collections::BTreeMap<String, String>,
-    /// hosts that take x-api-key + anthropic-version instead of a bearer token.
     #[serde(default)]
     pub anthropic_hosts: Vec<String>,
-    /// hosts that answer a bad key with HTTP 400 instead of 401/403.
     #[serde(default)]
     pub reject_400_hosts: Vec<String>,
 }
@@ -109,15 +100,9 @@ pub(super) static PROVIDER_META: std::sync::OnceLock<
 
 pub(super) fn provider_meta_cell() -> &'static std::sync::RwLock<std::sync::Arc<ProviderMeta>> {
     PROVIDER_META.get_or_init(|| {
-        // Tests keep the embedded snapshot so runs never depend on the
-        // developer's real ~/.gray cache.
-        let disk = if cfg!(test) {
-            None
-        } else {
-            provider_meta_cache_path()
-                .and_then(|p| load_provider_meta_at(&p))
-                .and_then(backfill)
-        };
+        let disk = provider_meta_cache_path()
+            .and_then(|p| load_provider_meta_at(&p))
+            .and_then(backfill);
         std::sync::RwLock::new(disk.map_or_else(embedded_provider_meta, std::sync::Arc::new))
     })
 }
@@ -141,7 +126,10 @@ pub(super) fn apply_provider_meta(meta: ProviderMeta) -> usize {
 }
 
 pub async fn fetch_provider_metadata() -> usize {
-    let url = std::env::var("GRAY_PROVIDERS_URL")
-        .unwrap_or_else(|_| "https://gray.alignment.id/models/providers.json".to_string());
-    load_catalog("providers.json", &url, apply_provider_meta).await
+    load_catalog(
+        "providers.json",
+        "https://gray.alignment.id/models/providers.json",
+        apply_provider_meta,
+    )
+    .await
 }

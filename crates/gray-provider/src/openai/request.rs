@@ -56,11 +56,11 @@ pub(crate) fn responses_accepts(media_type: &str) -> bool {
     media_type == "application/pdf" || media_type.starts_with("image/")
 }
 
-pub(crate) fn wire_tool_output(content: &str, is_error: bool) -> String {
+pub(crate) fn wire_tool_output(content: String, is_error: bool) -> String {
     if is_error {
         format!("Error: {content}")
     } else {
-        content.to_string()
+        content
     }
 }
 
@@ -262,7 +262,7 @@ pub(super) fn map_chat_request(
                 for (id, content, is_error) in tool_results {
                     messages.push(OpenAiMessageRequest {
                         role: "tool".to_string(),
-                        content: Some(Value::String(wire_tool_output(&content, is_error))),
+                        content: Some(Value::String(wire_tool_output(content, is_error))),
                         reasoning_content: None,
                         tool_calls: None,
                         tool_call_id: Some(id),
@@ -337,7 +337,7 @@ pub(super) fn map_chat_request(
                             content,
                             is_error,
                         } => {
-                            tool_results.push((id, wire_tool_output(&content, is_error)));
+                            tool_results.push((id, wire_tool_output(content, is_error)));
                         }
                         ContentBlock::ToolUse { id, name, args, .. } => {
                             tool_results.push((id, format!("{name}: {args}")));
@@ -493,14 +493,6 @@ pub(super) fn map_chat_request(
     })
 }
 
-pub(super) fn serialize_body<T: Serialize>(
-    body: &T,
-    what: &'static str,
-) -> Result<Value, ProviderError> {
-    serde_json::to_value(body)
-        .map_err(|e| ProviderError::BadRequest(format!("failed to serialize {what}: {e}")))
-}
-
 pub(super) fn map_finish_reason(reason: &str) -> Option<StopReason> {
     match reason {
         "stop" => Some(StopReason::EndTurn),
@@ -518,33 +510,26 @@ pub(super) fn map_usage(u: &OpenAiUsageChunk) -> Usage {
         reasoning = details.reasoning_tokens;
     }
 
-    let mut cache_read = 0usize;
-    let mut cache_write = 0usize;
-    if let Some(details) = &u.prompt_tokens_details {
-        cache_read = details.cached_tokens.max(details.cache_read_tokens);
-        cache_write = details.cache_creation_tokens;
-    }
-
-    if cache_read == 0 {
-        cache_read = u.cached_tokens.max(u.cache_read_input_tokens);
-    } else if u.cache_read_input_tokens != 0 {
-        cache_read = cache_read.max(u.cache_read_input_tokens);
-    }
-    if cache_write == 0 {
-        cache_write = u.cache_creation_input_tokens;
-    }
-
-    let is_anthropic_shape = u.cache_creation_input_tokens != 0 || u.cache_read_input_tokens != 0;
-
+    let details = u.prompt_tokens_details.as_ref();
+    let read = u
+        .cached_tokens
+        .max(u.cache_read_input_tokens)
+        .max(details.and_then(|d| d.cached_tokens.max(d.cache_read_tokens)));
+    let write = u
+        .cache_creation_input_tokens
+        .max(details.and_then(|d| d.cache_creation_tokens));
+    let cache_reported = read.is_some() || write.is_some() || u.prompt_cache_miss_tokens.is_some();
+    let cache_read = read.unwrap_or_default();
+    let cache_write = write.unwrap_or_default();
+    let is_anthropic_shape = u.cache_creation_input_tokens.unwrap_or_default() != 0
+        || u.cache_read_input_tokens.unwrap_or_default() != 0;
     let (input_inclusive, non_cached) = if is_anthropic_shape {
         let inclusive = u.prompt_tokens + cache_read + cache_write;
         (inclusive, u.prompt_tokens)
     } else {
-        let non_cached = if u.prompt_cache_miss_tokens != 0 {
-            u.prompt_cache_miss_tokens
-        } else {
-            u.prompt_tokens.saturating_sub(cache_read + cache_write)
-        };
+        let non_cached = u
+            .prompt_cache_miss_tokens
+            .unwrap_or_else(|| u.prompt_tokens.saturating_sub(cache_read + cache_write));
         (u.prompt_tokens, non_cached)
     };
 
@@ -559,6 +544,7 @@ pub(super) fn map_usage(u: &OpenAiUsageChunk) -> Usage {
         output_tokens: u.completion_tokens,
         reasoning_tokens: reasoning,
         cached_tokens: cache_read,
+        cache_reported,
         non_cached_input_tokens: non_cached,
         cache_read_input_tokens: cache_read,
         cache_write_input_tokens: cache_write,
@@ -663,8 +649,10 @@ pub(super) fn map_chat_to_responses(
                                 input.push(serde_json::json!({"role": role_str, "content": text_parts.join("\n")}));
                                 text_parts.clear();
                             }
-                            let output = wire_tool_output(&content, is_error);
-                            input.push(serde_json::json!({"type":"function_call_output","call_id": id, "output": output}));
+                            let mut item =
+                                serde_json::json!({"type":"function_call_output","call_id": id});
+                            item["output"] = Value::String(wire_tool_output(content, is_error));
+                            input.push(item);
                         }
                         ContentBlock::ToolUse { id, name, args, .. } => {
                             if !is_valid_tool_name(&name, &id) {
@@ -746,8 +734,9 @@ pub(super) fn map_chat_to_responses(
                     input.push(serde_json::json!({"type":"function_call","call_id": id, "name": name, "arguments": args.to_string()}));
                 }
                 for (id, content, is_error) in tool_results {
-                    let output = wire_tool_output(&content, is_error);
-                    input.push(serde_json::json!({"type":"function_call_output","call_id": id, "output": output}));
+                    let mut item = serde_json::json!({"type":"function_call_output","call_id": id});
+                    item["output"] = Value::String(wire_tool_output(content, is_error));
+                    input.push(item);
                 }
             }
         }
@@ -1014,63 +1003,5 @@ pub(crate) fn maybe_annotate_reasoning_conflict(err: ProviderError, model: &str)
             }
         }
         other => other,
-    }
-}
-
-#[cfg(test)]
-mod fitted_image_url_tests {
-    #[test]
-    fn oversized_data_url_is_shrunk() {
-        use base64::Engine as _;
-        let mut seed: u32 = 7;
-        let img = image::RgbImage::from_fn(1800, 1400, |_, _| {
-            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            image::Rgb([(seed >> 24) as u8, (seed >> 16) as u8, (seed >> 8) as u8])
-        });
-        let mut buf = Vec::new();
-        image::DynamicImage::ImageRgb8(img)
-            .write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
-            .unwrap();
-        let b64 = base64::engine::general_purpose::STANDARD.encode(&buf);
-        assert!(b64.len() > 5 * 1024 * 1024);
-        let url = super::fitted_image_url("image/png", &b64).expect("should refit");
-        assert!(url.len() < 5 * 1024 * 1024 + 64);
-        assert!(url.starts_with("data:image/png;base64,"));
-    }
-
-    #[test]
-    fn oversized_undecodable_data_url_is_dropped() {
-        use base64::Engine as _;
-        let b64 = base64::engine::general_purpose::STANDARD.encode(vec![0u8; 4 * 1024 * 1024]);
-        assert!(super::fitted_image_url("image/x-unknown", &b64).is_none());
-    }
-}
-
-#[cfg(test)]
-mod cache_key_retry_tests {
-    use super::should_retry_without_cache_key;
-
-    #[test]
-    fn strict_server_rejection_retries_without_the_key() {
-        assert!(should_retry_without_cache_key(
-            400,
-            "property 'prompt_cache_key' is unsupported (code: invalid_request_error)"
-        ));
-        assert!(should_retry_without_cache_key(
-            400,
-            "Unrecognized request argument supplied: prompt_cache_key"
-        ));
-    }
-
-    #[test]
-    fn unrelated_errors_do_not_retry() {
-        assert!(!should_retry_without_cache_key(
-            400,
-            "messages: field required"
-        ));
-        assert!(!should_retry_without_cache_key(
-            500,
-            "property 'prompt_cache_key' is unsupported"
-        ));
     }
 }

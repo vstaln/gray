@@ -1,15 +1,10 @@
 use super::*;
 
-/// How the /context modal closed.
 pub enum ContextModalExit {
-    /// Closed; `Some` summarizes what changed.
     Closed(Option<String>),
-    /// Enter on the Compaction row: the caller runs the model picker (a
-    /// separate modal session) and reopens /context.
     PickCompaction(Option<String>),
 }
 
-/// The Compaction row's value: the configured model, or the chat model.
 pub fn compaction_label(config: &Config) -> String {
     config
         .compaction_model
@@ -171,7 +166,6 @@ pub fn run_context_modal(
                         .unwrap_or(0)
                 };
 
-                // Stacked bar: one segment per category, scaled to the modal width.
                 let bar_y = inner.y + 3;
                 let bar_w = inner.width as usize;
                 let colors = [c_sys, c_ctx, c_tools, c_msgs, c_free, c_reserve];
@@ -204,7 +198,6 @@ pub fn run_context_modal(
                     );
                 }
 
-                // Legend: swatch, label, tokens and share in aligned columns.
                 let legend = [
                     ("■", c_sys, "System prompt", parts.system_prompt, false),
                     ("■", c_ctx, "Project context", parts.project_context, false),
@@ -257,7 +250,7 @@ pub fn run_context_modal(
                     }
                     let y = set_y + i as u16;
                     if i == sel && editing.is_none() {
-                        let raw = format!("{} {text}", icon("arrow"));
+                        let raw = format!("> {text}");
                         let fill = (inner.width as usize).saturating_sub(raw.chars().count());
                         frame.render_widget(
                             Paragraph::new(Line::from(Span::styled(
@@ -288,7 +281,7 @@ pub fn run_context_modal(
 
                 let foot_y = inner.y + inner.height - 1;
                 if let Some(idx) = editing {
-                    let line = format!("{} {}: {buf}█", icon("arrow"), setting_labels[idx]);
+                    let line = format!("> {}: {buf}█", setting_labels[idx]);
                     frame.render_widget(
                         Paragraph::new(Line::from(Span::styled(
                             line,

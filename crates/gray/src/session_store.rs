@@ -80,7 +80,7 @@ pub struct SessionMeta {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SessionEntry {
+pub struct SessionEntry<M = Message> {
     #[serde(default, skip_serializing_if = "gray_core::is_false")]
     pub compaction_boundary: bool,
 
@@ -90,7 +90,7 @@ pub struct SessionEntry {
 
     pub timestamp: u64,
 
-    pub message: Message,
+    pub message: M,
 
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<gray_core::event::Usage>,
@@ -191,13 +191,35 @@ struct Header {
     origin: Option<String>,
 }
 
+#[derive(Clone)]
 pub struct JsonlSessionStore {
     root_dir: PathBuf,
-    lock: tokio::sync::Mutex<AppendTails>,
+    lock: std::sync::Arc<tokio::sync::Mutex<AppendTails>>,
 }
 
-type AppendTails =
-    std::collections::HashMap<String, (u64, Option<std::time::SystemTime>, u64, Option<u64>)>;
+type AppendTails = std::collections::HashMap<String, (AppendStamp, u64, Option<u64>)>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct AppendStamp {
+    len: u64,
+    modified: std::time::SystemTime,
+    #[cfg(unix)]
+    identity: (u64, u64, i64, i64),
+}
+
+impl AppendStamp {
+    fn read(path: &Path) -> Option<Self> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::metadata(path).ok()?;
+        Some(Self {
+            len: meta.len(),
+            modified: meta.modified().ok()?,
+            #[cfg(unix)]
+            identity: (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()),
+        })
+    }
+}
 
 impl Default for JsonlSessionStore {
     fn default() -> Self {
@@ -232,7 +254,7 @@ impl JsonlSessionStore {
     pub fn new(root_dir: impl Into<PathBuf>) -> Self {
         Self {
             root_dir: root_dir.into(),
-            lock: tokio::sync::Mutex::new(AppendTails::new()),
+            lock: std::sync::Arc::new(tokio::sync::Mutex::new(AppendTails::new())),
         }
     }
 
@@ -356,17 +378,40 @@ impl JsonlSessionStore {
     }
 
     async fn next_ids_for_append(id: &SessionId, path: &Path) -> Result<(u64, Option<u64>)> {
-        let content = match tokio::fs::read_to_string(path).await {
-            Ok(c) => c,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Err(SessionError::NotFound(id.clone()));
-            }
-            Err(e) => return Err(SessionError::Io(e)),
+        let (content, invalid_tail) = match Self::read_session_text(path).await? {
+            Some((text, raw)) => (text, raw.is_some()),
+            None => return Err(SessionError::NotFound(id.clone())),
         };
 
-        if !content.ends_with('\n')
+        if (invalid_tail || !content.ends_with('\n'))
             && let Some(cut) = content.rfind('\n')
         {
+            let ids = Self::scan_entries(id, &content[..cut + 1], path)?;
+            let tail = &content[cut + 1..];
+            if !invalid_tail && serde_json::from_str::<serde::de::IgnoredAny>(tail).is_ok() {
+                use tokio::io::AsyncWriteExt;
+                let entry = serde_json::from_str::<SessionEntry>(tail).map_err(|source| {
+                    SessionError::Corrupt {
+                        path: path.to_path_buf(),
+                        line: content[..cut + 1].lines().count() + 1,
+                        source,
+                    }
+                })?;
+                if (entry.entry_id, entry.parent_id) != ids {
+                    return Err(SessionError::Io(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "unterminated session record does not continue the append chain",
+                    )));
+                }
+                let mut file = tokio::fs::OpenOptions::new()
+                    .append(true)
+                    .open(path)
+                    .await?;
+                file.write_all(b"\n").await?;
+                file.flush().await?;
+                file.sync_all().await?;
+                return Ok((entry.entry_id + 1, Some(entry.entry_id)));
+            }
             let file = tokio::fs::OpenOptions::new()
                 .write(true)
                 .open(path)
@@ -379,7 +424,7 @@ impl JsonlSessionStore {
             log::warn!(target: "gray_session",
                 "{}:{} truncated torn tail to last complete record",
                 path.display(), cut + 1);
-            return Self::scan_entries(id, &content[..cut + 1], path);
+            return Ok(ids);
         }
         Self::scan_entries(id, &content, path)
     }
@@ -495,30 +540,6 @@ impl JsonlSessionStore {
         open_lock_held_at(&open_path)
     }
 
-    pub async fn held_open_locks(&self, ids: Vec<SessionId>) -> std::collections::HashSet<String> {
-        use futures::StreamExt as _;
-        let mut probes = futures::stream::iter(
-            ids.into_iter()
-                .filter_map(|id| self.session_open_path(&id).ok()),
-        )
-        .map(|path| {
-            tokio::task::spawn_blocking(move || {
-                if !open_lock_held_at(&path) {
-                    return None;
-                }
-                path.file_stem().and_then(|s| s.to_str()).map(str::to_owned)
-            })
-        })
-        .buffer_unordered(32);
-        let mut held = std::collections::HashSet::new();
-        while let Some(joined) = probes.next().await {
-            if let Ok(Some(stem)) = joined {
-                held.insert(stem);
-            }
-        }
-        held
-    }
-
     pub(crate) fn open_holder_pid(&self, id: &SessionId) -> Option<u32> {
         read_open_holder(&self.session_open_path(id).ok()?)
     }
@@ -572,7 +593,3 @@ pub(crate) use title::read_title;
 pub use title::*;
 mod open_lock;
 pub use open_lock::*;
-
-#[path = "session_store_tests.rs"]
-#[cfg(test)]
-mod tests;

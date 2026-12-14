@@ -1,5 +1,3 @@
-//! Wall-clock Unix time. Pre-epoch clocks read as 0.
-
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub fn now_secs() -> u64 {

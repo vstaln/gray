@@ -207,7 +207,8 @@ pub(crate) async fn run_prompt_turn(
             }
         })));
     }
-    let agent = agent.as_mut().expect("agent built above");
+    let agent_slot = agent;
+    let agent = agent_slot.as_mut().expect("agent built above");
     let turn_cancel = super::TurnCancel::arm();
     let cancel = turn_cancel.token();
 
@@ -215,6 +216,7 @@ pub(crate) async fn run_prompt_turn(
     crate::term_signals::turn_start(cwd);
     super::session::ensure_session_state(session_state, config, cwd).await;
     let ctx = turn_tool_context(cwd, &cancel, session_state);
+    let turn_session_id = ctx.session_id.clone();
     let mut images = std::mem::take(&mut *pending_images);
 
     let link_scan: String = {
@@ -241,9 +243,16 @@ pub(crate) async fn run_prompt_turn(
     let watcher_stopped = watch_stop.clone();
     let watcher_tui = tui_stream.clone();
     let cwd_for_watcher = cwd.to_path_buf();
+    let model_slot = std::sync::Arc::new(std::sync::Mutex::new(key_watcher::ModelSlot {
+        config: config.clone(),
+        picked: false,
+        removed: false,
+        connect: None,
+    }));
     let turn_locals = tui_stream
         .as_ref()
         .map(|shared| key_watcher::TurnLocalCommands {
+            model: model_slot.clone(),
             tui: shared.clone(),
             cwd: cwd.to_path_buf(),
             session_id: ctx.session_id.clone(),
@@ -252,7 +261,6 @@ pub(crate) async fn run_prompt_turn(
         });
     let key_watcher = {
         if crate::stdio::is_active() {
-            // The protocol owns stdin — a key watcher would eat request bytes.
             tokio::task::spawn_blocking(|| {})
         } else {
             key_watcher::spawn_key_watcher_with_typing(
@@ -312,9 +320,7 @@ pub(crate) async fn run_prompt_turn(
     let checkpointed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(initial_count));
     let checkpoint_failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     if let Some(state) = session_state.as_ref().filter(|s| !s.full_save_pending) {
-        let store = std::sync::Arc::new(crate::session_store::JsonlSessionStore::new(
-            state.store.root_dir(),
-        ));
+        let store = std::sync::Arc::new(state.store.clone());
         let sid = state.session_id.clone();
         let (done, failed) = (checkpointed.clone(), checkpoint_failed.clone());
         agent.set_checkpoint(Some(std::sync::Arc::new(
@@ -430,8 +436,6 @@ pub(crate) async fn run_prompt_turn(
     }
 
     watch_stop.store(true, std::sync::atomic::Ordering::Relaxed);
-    // A run that ended but left "Working…" up for hours had nothing in the
-    // log after "agent run end"; these name which step held the turn open.
     let run_returned = std::time::Instant::now();
     let _ = key_watcher.await;
     slow_turn_end_step("key watcher stop", run_returned);
@@ -583,6 +587,25 @@ pub(crate) async fn run_prompt_turn(
             .end_turn(stream_clock.streamed_ms().unwrap_or(0));
     }
 
+    let model_switch = {
+        let slot = model_slot.lock().unwrap_or_else(|e| e.into_inner());
+        key_watcher::ModelSlot {
+            config: slot.config.clone(),
+            picked: slot.picked,
+            removed: slot.removed,
+            connect: slot.connect.clone(),
+        }
+    };
+    super::handlers::apply_turn_model_switch(
+        model_switch,
+        config,
+        cwd,
+        agent_slot,
+        tui_stream.as_ref(),
+        turn_session_id.as_deref(),
+        pending_command,
+    )
+    .await;
     if interactive {
         drain_queued_input(tui, pending_command, pending_images);
     }
@@ -686,8 +709,6 @@ fn steer_direct_send(
     msg.map(|m| crate::session_send::prompt_for(&m.from, &m.text))
 }
 
-/// Inbox deliveries (a finished subagent, a cron wake) that land mid-turn
-/// join the running turn instead of waiting for it to end.
 fn steer_inbox(tui: Option<&crate::composer::SharedTui>, sid: Option<&str>) -> Option<String> {
     let home = crate::setup::gray_home().ok()?;
     let delivered = crate::session_mailbox::drain_session_inbox(&home, sid?);

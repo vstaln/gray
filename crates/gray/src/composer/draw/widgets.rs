@@ -231,9 +231,6 @@ pub(crate) fn build_input_box(
             }
             vis_of_char.push(0);
         } else {
-            // attachment markers render as chips at their position in the
-            // draft — vis_of_char maps raw char indices to cell indices so
-            // the caret lands right of a chip anywhere inside or past it
             let markers = crate::repl::attachments::attachment_markers(raw_line);
             let t = crate::theme::theme();
             let pill = Style::default().fg(t.text_bright).bg(t.input_bg);
@@ -528,8 +525,8 @@ pub(crate) fn tail_starts_blank(tail: &[Line<'static>]) -> bool {
     tail.first().is_some_and(row_is_blank)
 }
 
-pub(crate) fn status_dock_h(has_status: bool, needs_seam: bool) -> u16 {
-    u16::from(needs_seam) + if has_status { 2 } else { 0 }
+pub(crate) fn status_dock_h(has_status: bool, needs_seam: bool, thinking_gap: bool) -> u16 {
+    u16::from(needs_seam) + 2 * u16::from(has_status) + u16::from(thinking_gap)
 }
 
 pub(crate) fn needs_seam(transcript: &[Line<'static>]) -> bool {
@@ -567,8 +564,6 @@ pub(crate) fn queued_preview_lines(
     for (text, attached) in queued.iter().chain(sends.iter()).take(max_show) {
         let mut it = text.lines();
         let first = it.next().unwrap_or("").trim();
-        // Sends store "↳ from <sender>\n<body>" — preview sender + first
-        // body line, not the bare header.
         let body = if let Some(from) = first.strip_prefix(crate::session_send::SEND_FROM_PREFIX) {
             let rest = it.find(|l| !l.trim().is_empty()).unwrap_or("").trim();
             format!("↳ {}: {rest}", from.trim())

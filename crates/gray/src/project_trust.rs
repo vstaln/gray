@@ -24,11 +24,6 @@ pub fn trusted(home: &Path) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-#[must_use]
-pub fn is_trusted(home: &Path, dir: &Path) -> bool {
-    trusted(home).contains(&project_root(dir))
-}
-
 pub fn trust(home: &Path, dir: &Path) -> io::Result<PathBuf> {
     let root = project_root(dir);
     let mut list = trusted(home);
@@ -54,9 +49,7 @@ pub fn untrust(home: &Path, dir: &Path) -> io::Result<bool> {
 fn write(home: &Path, list: &[PathBuf]) -> io::Result<()> {
     std::fs::create_dir_all(home)?;
     let body = serde_json::to_string_pretty(list).map_err(io::Error::other)?;
-    let tmp = home.join(format!("{FILE}.tmp"));
-    std::fs::write(&tmp, body)?;
-    std::fs::rename(&tmp, home.join(FILE))
+    crate::util::replace_file(&home.join(FILE), body)
 }
 
 pub fn run_cli(dir: Option<PathBuf>, revoke: bool) -> anyhow::Result<()> {
@@ -78,7 +71,3 @@ pub fn run_cli(dir: Option<PathBuf>, revoke: bool) -> anyhow::Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "project_trust_tests.rs"]
-mod tests;

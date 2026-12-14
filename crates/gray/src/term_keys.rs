@@ -14,15 +14,6 @@ fn write_mode(seq: &str) {
     let _ = out.flush();
 }
 
-pub const DISABLE_ENV: &str = "GRAY_NO_KEYBOARD_ENHANCEMENT";
-
-pub fn disabled() -> bool {
-    matches!(
-        std::env::var(DISABLE_ENV).ok().as_deref().map(str::trim),
-        Some("1" | "true" | "TRUE" | "yes" | "YES")
-    )
-}
-
 pub fn flags_for(
     term_program: Option<&str>,
     tmux_extended_keys_format: Option<&str>,
@@ -83,12 +74,6 @@ pub struct KeyboardEnhancementGuard {
 
 impl KeyboardEnhancementGuard {
     pub fn push() -> Self {
-        if disabled() {
-            return Self {
-                pushed: false,
-                modify_other_keys: false,
-            };
-        }
         let in_tmux = in_multiplexer();
         let format = if in_tmux {
             tmux_extended_keys_format()

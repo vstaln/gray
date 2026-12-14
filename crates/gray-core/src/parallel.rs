@@ -9,30 +9,19 @@ use crate::agent::ToolOutput;
 pub fn bash_is_batchable(command: &str) -> bool {
     let scrubbed = command.replace("2>&1", "").replace("2>/dev/null", "");
 
-    if scrubbed.contains('>') {
+    if scrubbed.contains(['>', '`']) || scrubbed.contains("$(") {
         return false;
     }
 
-    let toks: Vec<&str> = scrubbed
+    scrubbed.split([';', '&', '|', '\n']).all(batchable_stage)
+}
+
+fn batchable_stage(command: &str) -> bool {
+    let toks: Vec<&str> = command
         .split(|c: char| {
             matches!(
                 c,
-                ' ' | '\t'
-                    | '\n'
-                    | '\r'
-                    | ';'
-                    | '&'
-                    | '|'
-                    | '('
-                    | ')'
-                    | '{'
-                    | '}'
-                    | '`'
-                    | '"'
-                    | '\''
-                    | '$'
-                    | ','
-                    | '/'
+                ' ' | '\t' | '\r' | '(' | ')' | '{' | '}' | '`' | '"' | '\'' | '$' | ',' | '/'
             )
         })
         .filter(|t| !t.is_empty())
@@ -62,6 +51,7 @@ pub fn bash_is_batchable(command: &str) -> bool {
             "git" => first_verb_allowed(&toks, i, GIT_READ_ONLY, &["-c", "--config", "-C"]),
             "cargo" => first_verb_allowed(&toks, i, CARGO_READ_ONLY, &[]),
             "npm" => first_verb_allowed(&toks, i, NPM_READ_ONLY, &[]),
+            "env" if i == first => i + 1 == toks.len(),
             _ => i != first || READ_ONLY_COMMANDS.contains(t),
         };
         if !ok {
@@ -233,7 +223,6 @@ pub enum Segment {
     Single(usize),
 }
 
-/// A call can join a parallel run only if it is read-only.
 fn batchable(name: &str, args: &Value, read_only: &HashSet<String>) -> bool {
     read_only.contains(name) || batchable_bash(name, args)
 }
@@ -246,8 +235,6 @@ fn batchable_bash(name: &str, args: &Value) -> bool {
             .is_some_and(bash_is_batchable)
 }
 
-/// Groups consecutive read-only tool calls into parallel runs; everything
-/// else runs on its own, in order.
 pub fn plan_segments(
     tool_uses: &[(String, String, Value)],
     known: &HashSet<String>,
@@ -275,7 +262,6 @@ pub fn plan_segments(
     out
 }
 
-/// Positions of calls a `tool_before` hook rewrote out of the read-only form.
 pub fn rewrite_conflicts(calls: &[(&str, &Value)], read_only: &HashSet<String>) -> Vec<usize> {
     calls
         .iter()

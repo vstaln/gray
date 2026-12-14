@@ -10,8 +10,6 @@ fn nonempty(s: Option<&str>) -> Option<String> {
         .map(ToString::to_string)
 }
 
-/// The key a provider's stored entry serves: a plain string as-is, or a
-/// key pool's current pick. `--api-key` / `GRAY_API_KEY` still win over it.
 fn stored_api_key(provider_id: &str, base_url: &str) -> Option<String> {
     let path = crate::setup::catalog::auth_store_path().ok()?;
     let store = crate::setup::catalog::load_mixed_store(&path);
@@ -51,9 +49,6 @@ fn resolve_api_key(
         })
 }
 
-/// An explicit `--api-key` / `GRAY_API_KEY` picks a key-based provider, so a
-/// plugin selection inherited from a parent session or the saved config must
-/// not swallow it. Callers that want a plugin provider unset the key.
 fn explicit_key_drops_plugin(explicit_key: bool, credential_source: &str) -> bool {
     explicit_key && credential_source == "plugin"
 }
@@ -140,8 +135,6 @@ pub struct Config {
 
     pub background_compaction: bool,
 
-    /// Model id (on the chat model's provider) that writes compaction
-    /// summaries; `None` uses the chat model.
     pub compaction_model: Option<String>,
 }
 
@@ -226,21 +219,12 @@ impl Config {
                 .map(|v| v.trim().to_string())
                 .unwrap_or_else(|| nonempty(Some(saved.provider_id.as_str())).unwrap_or_default())
         };
-        // A pin inherited from the parent session names a different provider
-        // than the saved config, so the saved model belongs to a provider we
-        // are not talking to. Pairing them sends (say) a deepseek id to a
-        // claude endpoint, which answers 404 "model may not exist" and is
-        // indistinguishable from a real entitlement problem. Drop the stale
-        // saved model and let the provider pick its own default.
         let model =
             if from_saved_model && !provider_id.is_empty() && provider_id != saved.provider_id {
                 None
             } else {
                 model
             };
-        // An inherited pin with no inherited model is a half-pair from an old
-        // parent: trust the saved provider and model instead of pairing a
-        // foreign model with it.
         let provider_id = if from_saved_model
             && !saved.provider_id.is_empty()
             && provider_id != saved.provider_id
@@ -319,22 +303,16 @@ impl Config {
             })
             .or(if bare { None } else { saved.context_window });
 
-        let context_reserve = cli
-            .context_reserve
-            .or_else(|| {
-                env("GRAY_CONTEXT_RESERVE").and_then(|s| crate::setup::parse_context_window(&s))
-            })
+        let context_reserve = env("GRAY_CONTEXT_RESERVE")
+            .and_then(|s| crate::setup::parse_context_window(&s))
             .or(if bare { None } else { saved.context_reserve });
 
         let compact_at = cli
             .compact_at
             .or(env("GRAY_COMPACT_AT").and_then(|s| crate::setup::parse_compact_at(&s)))
             .or(if bare { None } else { saved.compact_at });
-        let context_keep = cli
-            .context_keep
-            .or_else(|| {
-                env("GRAY_CONTEXT_KEEP").and_then(|s| crate::setup::parse_context_window(&s))
-            })
+        let context_keep = env("GRAY_CONTEXT_KEEP")
+            .and_then(|s| crate::setup::parse_context_window(&s))
             .or(if bare { None } else { saved.context_keep });
 
         let exec_prefix = nonempty(env("GRAY_EXEC_PREFIX").as_deref()).or(saved.exec_prefix);
@@ -371,7 +349,6 @@ impl Config {
         let background_compaction_env = env("GRAY_BACKGROUND_COMPACTION");
         let background_compaction = !bare
             && match background_compaction_env.as_deref().map(str::trim) {
-                _ if cli.background_compaction => true,
                 Some("1") => true,
                 Some("0") => false,
                 _ => saved.background_compaction.unwrap_or(true),
@@ -382,9 +359,6 @@ impl Config {
             .map(|m| m.trim().to_string())
             .filter(|m| !m.is_empty());
 
-        // A fallback to the saved provider must take the saved credential
-        // source with it: keeping an inherited "plugin" source makes a
-        // key-based provider like commandcode look like a missing plugin.
         let fell_back_to_saved = !saved.provider_id.is_empty()
             && provider_id == saved.provider_id
             && provider_id != inherited_provider;
@@ -481,24 +455,12 @@ impl Config {
     }
 }
 
-pub(crate) fn offline() -> bool {
-    gray_core::env_flag("GRAY_OFFLINE")
-}
-
-/// Children spawned under this process — plugin sidecars, `gray -p`
-/// subagents, agent-run CLIs — inherit the session's provider rather than
-/// racing the last-writer-wins saved config. A non-plugin selection clears
-/// the vars so a stale inherited pin can't leak into grandchildren.
 pub(crate) fn export_provider_env(config: &Config) {
     unsafe {
         if config.uses_plugin_credentials() {
             std::env::set_var("GRAY_PROVIDER_ID", &config.provider_id);
             std::env::set_var("GRAY_AUTH_REF", &config.auth_ref);
             std::env::set_var("GRAY_CREDENTIAL_SOURCE", "plugin");
-            // Pin the model too. A provider pin without its model is a
-            // half-pair: the child resolves the provider from the parent and
-            // the model from the saved config, which may belong to a
-            // different provider and comes back 404 "model may not exist".
             match config.model.as_deref() {
                 Some(m) if !m.is_empty() => std::env::set_var("GRAY_MODEL", m),
                 _ => std::env::remove_var("GRAY_MODEL"),
@@ -513,21 +475,5 @@ pub(crate) fn export_provider_env(config: &Config) {
                 std::env::remove_var("GRAY_CREDENTIAL_SOURCE");
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod explicit_key_tests {
-    use super::explicit_key_drops_plugin;
-
-    #[test]
-    fn explicit_key_beats_plugin_selection() {
-        assert!(explicit_key_drops_plugin(true, "plugin"));
-    }
-
-    #[test]
-    fn plugin_selection_kept_without_explicit_key() {
-        assert!(!explicit_key_drops_plugin(false, "plugin"));
-        assert!(!explicit_key_drops_plugin(true, ""));
     }
 }

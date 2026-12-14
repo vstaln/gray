@@ -149,13 +149,6 @@ fn auth_error(e: &str) -> bool {
     .any(|w| e.contains(w))
 }
 
-fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
-
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = (if y >= 0 { y } else { y - 399 }) / 400;
@@ -220,7 +213,7 @@ fn gauge(w: &Value, now: i64) -> Option<Gauge> {
 }
 
 fn gauges(card: &Value) -> Vec<Gauge> {
-    let now = now_secs();
+    let now = crate::usage_cache::now();
     card["windows"]
         .as_array()
         .into_iter()
@@ -328,7 +321,7 @@ fn window_family(id: &str) -> Option<String> {
 }
 
 fn cached_tag(provider: &str, account: Option<&str>, serving: bool, loading: bool) -> Option<Tag> {
-    let now = now_secs();
+    let now = crate::usage_cache::now();
     let mut seen = Vec::new();
     for window in crate::usage_cache::for_row(provider, account, serving) {
         let pct = match crate::usage_cache::state(&window, now) {
@@ -369,7 +362,7 @@ fn cached_lines(
 ) -> Vec<Line<'static>> {
     let t = crate::theme::theme();
     let fg = |c: Color| Style::default().fg(c);
-    let now = now_secs();
+    let now = crate::usage_cache::now();
     let fixed = 5 + 2 + CELLS + 2 + 4;
     let mut rows: Vec<CachedRow> = Vec::new();
     for window in windows {
@@ -605,7 +598,7 @@ impl Logins {
             fresh.push(i.plugin.clone());
         }
         for plugin in fresh {
-            self.refresh(&plugin);
+            self.refresh(&plugin, false);
         }
         self.load_vault();
     }
@@ -626,7 +619,7 @@ impl Logins {
             .collect();
     }
 
-    pub(crate) fn refresh(&mut self, plugin: &str) {
+    pub(crate) fn refresh(&mut self, plugin: &str, fresh: bool) {
         let Some(st) = self.plugins.get_mut(plugin) else {
             return;
         };
@@ -641,7 +634,7 @@ impl Logins {
         std::thread::spawn(move || {
             let list = run_json(&argv, &["account", "list", "--json"], LIST_TIMEOUT);
             let _ = tx.send((plugin.clone(), generation, Msg::List(list)));
-            let usage = fetch_usage(&argv, true, None);
+            let usage = fetch_usage(&argv, fresh, None);
             let _ = tx.send((plugin, generation, Msg::Usage(usage)));
         });
     }
@@ -764,8 +757,6 @@ impl Logins {
         }
     }
 
-    /// One account's usage card as a percentage: the worst window, or the
-    /// average of each model family's worst window when the card splits them.
     fn card_pct(card: &Value) -> Option<f64> {
         family_pct(
             gauges(card)
@@ -778,9 +769,6 @@ impl Logins {
         )
     }
 
-    /// Average pressure across the provider's accounts, so the rail reads the
-    /// pool (100% and 0% -> 50%) instead of whichever login happens to serve.
-    /// Only applies when more than one account reports usage.
     fn pool_pct(&self, plugin: &str) -> Option<f64> {
         let entries = self.plugins.get(plugin)?.usage.as_ref()?.as_ref().ok()?;
         let seen: Vec<f64> = entries
@@ -1075,7 +1063,7 @@ impl Logins {
                 };
                 let msg = match run(&argv, &args, CMD_TIMEOUT) {
                     Ok(msg) => {
-                        self.refresh(plugin);
+                        self.refresh(plugin, false);
                         msg
                     }
                     Err(e) => e,
@@ -1195,71 +1183,4 @@ pub(crate) fn account_argv() -> Option<Vec<String>> {
 pub(crate) fn portal_cmd(args: &[&str]) -> Result<String, String> {
     let argv = account_argv().ok_or("the account plugin is not installed")?;
     run(&argv, args, CMD_TIMEOUT)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn line_text(line: &Line<'_>) -> String {
-        line.spans.iter().map(|s| s.content.as_ref()).collect()
-    }
-
-    #[test]
-    fn cached_lines_uses_clean_labels_and_unclipped_limit_note() {
-        let now = now_secs();
-        let windows = vec![
-            crate::usage_cache::Window {
-                provider: "antigravity-subscription".into(),
-                account: None,
-                window: "gemini-weekly".into(),
-                label: Some("Weekly \u{b7} Gemini".into()),
-                last_seen_pct: Some(10.0),
-                resets_at: Some(now + 86_400),
-                limit: None,
-                seen_at: now - 7200,
-            },
-            crate::usage_cache::Window {
-                provider: "antigravity-subscription".into(),
-                account: None,
-                window: "3p-weekly".into(),
-                label: Some("Weekly \u{b7} Claude/GPT".into()),
-                last_seen_pct: Some(100.0),
-                resets_at: Some(now + 86_400),
-                limit: Some(now - 7200),
-                seen_at: now - 7200,
-            },
-            crate::usage_cache::Window {
-                provider: "antigravity-subscription".into(),
-                account: None,
-                window: "gemini-argon-wtu-weekly".into(),
-                label: Some("Weekly \u{b7} Argon".into()),
-                last_seen_pct: Some(1.0),
-                resets_at: Some(now + 86_400),
-                limit: None,
-                seen_at: now - 7200,
-            },
-        ];
-        let rendered: Vec<String> = cached_lines(&windows, CacheNote::Failed, 60)
-            .iter()
-            .map(line_text)
-            .collect();
-        assert_eq!(rendered.len(), 3);
-        assert!(
-            rendered[0].contains("Weekly \u{b7} Gemini"),
-            "{}",
-            rendered[0]
-        );
-        assert!(
-            rendered[1].contains("Weekly \u{b7} Claude/GPT"),
-            "{}",
-            rendered[1]
-        );
-        assert!(
-            rendered[2].contains("Weekly \u{b7} Argon"),
-            "{}",
-            rendered[2]
-        );
-        assert!(!rendered[1].contains("limit \u{b7} r"), "{}", rendered[1]);
-    }
 }

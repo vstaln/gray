@@ -2,7 +2,15 @@ type Cancel = tokio_util::sync::CancellationToken;
 type Stop = std::sync::Arc<std::sync::atomic::AtomicBool>;
 type TuiOpt = Option<crate::composer::SharedTui>;
 
+pub(crate) struct ModelSlot {
+    pub config: crate::config::Config,
+    pub picked: bool,
+    pub removed: bool,
+    pub connect: Option<String>,
+}
+
 pub(crate) struct TurnLocalCommands {
+    pub model: std::sync::Arc<std::sync::Mutex<ModelSlot>>,
     pub tui: crate::composer::SharedTui,
     pub cwd: std::path::PathBuf,
     pub session_id: Option<String>,
@@ -31,7 +39,11 @@ pub(crate) fn is_turn_local_command(
     hooks: &[std::sync::Arc<dyn gray_core::agent::PluginHooks>],
 ) -> bool {
     match super::parse_command(text) {
-        super::ReplCommand::Jobs | super::ReplCommand::Help => true,
+        super::ReplCommand::Jobs
+        | super::ReplCommand::Help
+        | super::ReplCommand::Settings
+        | super::ReplCommand::Model(_)
+        | super::ReplCommand::ModelPanes(_) => true,
 
         super::ReplCommand::Plugins | super::ReplCommand::Reload | super::ReplCommand::Hehe => true,
         super::ReplCommand::Unknown(_) => plugin_turn_local_args(text, hooks).is_some(),
@@ -51,8 +63,61 @@ fn run_turn_local_command(ctx: &TurnLocalCommands, text: &str) {
             ),
             Err(e) => super::say_err(tui, &format!("jobs dashboard failed: {e}")),
         },
+        super::ReplCommand::Settings => {
+            crate::settings::run_settings_picker(tui, &ctx.cwd);
+        }
+        super::ReplCommand::Model(id) => {
+            let mut next = lock_tui(&ctx.model).config.clone();
+            match super::handlers::apply_model_selection(&mut next, &id, None, None) {
+                Ok(applied) => {
+                    let mut slot = lock_tui(&ctx.model);
+                    slot.config = next;
+                    slot.picked = true;
+                    drop(slot);
+                    super::say(
+                        tui,
+                        &format!("Model set to {} for the next turn", applied.model),
+                    );
+                }
+                Err(msg) => super::say(tui, &msg),
+            }
+        }
+        super::ReplCommand::ModelPanes(focus) => {
+            use crate::setup::PanesOutcome;
+            let mut next = lock_tui(&ctx.model).config.clone();
+            let bg = lock_tui(&ctx.tui).snapshot();
+            let result = super::with_modal_sync(tui, || {
+                crate::setup::run_model_panes(&mut next, Some(&bg), focus.as_deref())
+            });
+            match result {
+                Ok(PanesOutcome::Picked) => {
+                    let mut slot = lock_tui(&ctx.model);
+                    slot.config = next;
+                    slot.picked = true;
+                    drop(slot);
+                    super::say(tui, "Model change applies to the next turn");
+                }
+                Ok(PanesOutcome::Removed(name)) => {
+                    let mut slot = lock_tui(&ctx.model);
+                    slot.config = next;
+                    slot.removed = true;
+                    drop(slot);
+                    super::say(tui, &format!("removed {name}"));
+                }
+                Ok(PanesOutcome::Connect(id)) => {
+                    lock_tui(&ctx.model).connect = Some(id);
+                    super::say(tui, "Sign-in opens when the turn ends");
+                }
+                Ok(PanesOutcome::Install(_)) => {
+                    super::say(tui, "Install the provider plugin after the turn ends");
+                }
+                Ok(PanesOutcome::Dismissed) => {
+                    let _ = lock_tui(&ctx.tui).draw();
+                }
+                Err(e) => super::say_err(tui, &format!("model picker failed: {e}")),
+            }
+        }
         super::ReplCommand::Help => {
-            // A command picked mid-turn runs after the turn, like any queued input.
             if let Some(name) = super::dispatch::help_picker(&ctx.tui, &ctx.hooks) {
                 let mut t = ctx.tui.lock().expect("tui lock");
                 t.queued_inputs.push_back((name, Vec::new()));
@@ -116,8 +181,6 @@ fn run_turn_local_command(ctx: &TurnLocalCommands, text: &str) {
                         t.queued_inputs.push_back((prompt, Vec::new()));
                         let _ = t.draw();
                     }
-                    // A read-only list (a turn-local plugin declared it safe)
-                    // opens over the running turn; the pick runs mid-turn too.
                     CommandOutcome::Picker(spec) if !spec.items.is_empty() => {
                         match super::picker::run_spec_picker(&ctx.tui, &spec) {
                             Ok(Some(id)) => {
@@ -144,9 +207,6 @@ fn run_turn_local_command(ctx: &TurnLocalCommands, text: &str) {
                     CommandOutcome::HostPicker { .. }
                     | CommandOutcome::Panel(_)
                     | CommandOutcome::Terminal { .. } => {
-                        // Host pickers, panels and terminal handoffs mutate
-                        // session state or own the screen: rerun through the
-                        // full dispatch once the turn ends.
                         let mut t = ctx.tui.lock().expect("tui lock");
                         t.queued_inputs.push_back((cmd.clone(), Vec::new()));
                         let _ = t.draw();
@@ -193,10 +253,6 @@ pub(crate) fn spawn_key_watcher_with_typing(
             if crate::composer::input::stdin_gone_confirmed() {
                 return;
             }
-            // A live ask modal (tool approval, request_user_input) reads
-            // stdin itself. Polling here too races it for every key and
-            // the watcher's `continue` below drops whatever it wins, so
-            // Esc/arrows/Enter in the modal were mostly swallowed.
             if crate::ask::is_ask_live() {
                 std::thread::sleep(std::time::Duration::from_millis(20));
                 continue;
@@ -245,10 +301,6 @@ pub(crate) fn spawn_key_watcher_with_typing(
                     if ev.kind == KeyEventKind::Release {
                         continue;
                     }
-                    // A decoded Esc with bytes still queued is the head of a
-                    // split or unknown escape sequence, not a keypress — drop
-                    // it and drain the tail so it can't cancel the turn or
-                    // type into the composer. A real Esc arrives alone.
                     if matches!(ev.code, KeyCode::Esc)
                         && crate::composer::input::esc_is_sequence_head()
                     {
@@ -267,8 +319,6 @@ pub(crate) fn spawn_key_watcher_with_typing(
                         crate::keymap::Action::Interrupt,
                     ));
                     if interrupts {
-                        // Unexplained mid-turn interrupts were reported; name
-                        // the exact event so a stray terminal sequence shows up.
                         log::info!(target: "gray_repl", "turn interrupt key {ev:?}");
                     }
                     let Some(shared) = watcher_tui.as_ref() else {
@@ -315,9 +365,6 @@ pub(crate) fn spawn_key_watcher_with_typing(
                                 crate::composer::input::clear_draft(&mut t);
                                 let _ = t.draw();
                             } else if !text.is_empty() {
-                                // "Cancel the turn, or clear the draft": a
-                                // draft is cleared first — only an empty
-                                // composer cancels the turn.
                                 crate::composer::input::clear_draft(&mut t);
                                 let _ = t.draw();
                                 continue;

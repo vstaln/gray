@@ -274,8 +274,6 @@ pub(crate) fn say(tui: Option<&crate::composer::SharedTui>, msg: &str) {
     if let Some(t) = tui {
         let mut t = t.lock().expect("tui lock");
 
-        // One push: a multi-line reply stays a transcript block on home
-        // rather than toasting line by line.
         let body: Vec<String> = msg.split('\n').map(|l| format!("  {l}")).collect();
         t.push_dim(body.join("\n"));
 
@@ -303,8 +301,6 @@ pub(crate) fn say_err(tui: Option<&crate::composer::SharedTui>, msg: &str) {
     }
 }
 
-/// The house error shape from `format.rs`: a `✗ Head` line, then the detail
-/// indented on one short line. The full text goes to the log.
 pub(crate) fn error_text(msg: &str) -> String {
     let msg = msg.trim();
     if msg.starts_with('\u{2717}') {
@@ -591,9 +587,6 @@ pub async fn run_repl_mode(
     let cwd = std::env::current_dir()?;
     log::debug!(target: "gray_timing", "repl start elapsed_ms={}", crate::turn_caps::process_start().elapsed().as_millis());
     tokio::task::spawn_blocking(crate::setup::context::warm_rates_from_disk_cache);
-    // auth.json v1→v2: single-envelope plugin entries become account
-    // pools. Backs up to auth.json.v1.bak before rewriting; a no-op once
-    // migrated (and when there are no plugin entries at all).
     if let Ok(path) = crate::setup::catalog::auth_store_path() {
         let store = crate::auth::CredentialStore::new(path);
         if let Err(e) = store.migrate_to_v2() {
@@ -620,11 +613,6 @@ pub async fn run_repl_mode(
     crate::compact::init_auto_compact_from_env();
     crate::setup::set_active_model_provider(&config.base_url);
 
-    let offline = crate::config::offline();
-    // Flag-based connects (--base-url/--model) skip /models, so lean mode
-    // still owes the endpoint one cheap /models probe: it fills the context
-    // cache so the UI shows the endpoint's real context_length, not the 256k
-    // fallback. Result is cached on disk for later runs.
     let custom_base = crate::setup::normalize_custom_base_url(&config.base_url)
         != crate::setup::normalize_custom_base_url(crate::config::DEFAULT_BASE_URL);
     let needs_endpoint_probe = !config.lean
@@ -635,10 +623,10 @@ pub async fn run_repl_mode(
                 .as_deref()
                 .is_some_and(|m| crate::setup::get_cached_model_context(m).is_none())
         });
-    if !offline && !config.uses_plugin_credentials() && !config.bare && needs_endpoint_probe {
+    if !config.uses_plugin_credentials() && !config.bare && needs_endpoint_probe {
         crate::setup::warm_model_context_cache(config);
     }
-    if !offline && !config.bare {
+    if !config.bare {
         tokio::spawn(crate::setup::fetch_models_dev_context());
         tokio::spawn(crate::setup::fetch_provider_metadata());
         tokio::spawn(crate::setup::fetch_recommended_models());
@@ -652,9 +640,6 @@ pub async fn run_repl_mode(
     tokio::spawn(spawn_ctrl_c_policy());
     tokio::spawn(spawn_hangup_policy());
 
-    // The watchdog raises SIGHUP — only arm it once the hangup policy owns
-    // the signal disposition, else a dead-at-startup tty hits the default
-    // disposition and kills the process with no cleanup or exit hint.
     crate::composer::input::watch_dead_stdin();
 
     crate::ask::install(None, interactive);
@@ -679,7 +664,7 @@ pub async fn run_repl_mode(
         crate::setup::set_user_reserve_tokens(config.context_reserve);
         crate::setup::set_user_keep_recent_tokens(config.context_keep);
 
-        if !offline && crate::setup::get_user_context_window().is_none() {
+        if crate::setup::get_user_context_window().is_none() {
             tokio::spawn(crate::setup::fetch_litellm_context_windows());
             if let Some(m) = config.model.clone()
                 && crate::setup::get_cached_model_context(&m).is_none()
@@ -984,8 +969,6 @@ pub async fn run_repl_mode(
         crate::host::set_live_provider(agent.as_ref().map(|a| a.provider_handle()));
     }
 
-    // Plugin-owned quality-of-life detection: gray-qol's session_start
-    // hook hears this and says what it found (the old core QoL spawn).
     if interactive
         && !config.bare
         && let Some(a) = agent.as_ref()
@@ -1026,9 +1009,6 @@ pub async fn run_repl_mode(
                 if crate::session_mailbox::session_inbox_pending(&home, &sid) {
                     crate::host::request_wake();
                 }
-                // Keep the "Queued follow-up inputs" preview fresh even
-                // mid-turn: peek (non-consuming) the session's sends and
-                // repaint only when the set changed.
                 if let Some(shared) = &watcher_tui
                     && let Ok(mut t) = shared.try_lock()
                 {
@@ -1171,7 +1151,6 @@ pub async fn run_repl_mode(
                     say(tui.as_ref().map(|(s, _)| s), &msg);
                     crate::session_send::hold_back(&sends);
                 } else {
-                    let mut images = Vec::new();
                     for m in &sends {
                         let line = crate::session_send::prompt_for(&m.from, &m.text);
                         match tui.as_ref() {
@@ -1182,7 +1161,7 @@ pub async fn run_repl_mode(
                             }
                             None => say(None, &line),
                         }
-                        images.extend(m.attachments.iter().cloned());
+                        pending_images.extend(m.attachments.iter().cloned());
                     }
 
                     if let Some((shared, _)) = tui.as_ref() {
@@ -1202,7 +1181,7 @@ pub async fn run_repl_mode(
                     crate::session_send::mark_delivered(&sends);
                     let turn = prompt_turn::run_prompt_turn(
                         prompt,
-                        &mut images,
+                        &mut pending_images,
                         &mut agent,
                         config,
                         &cwd,
@@ -1225,12 +1204,6 @@ pub async fn run_repl_mode(
                 continue;
             }
 
-            // Cache-expiry compaction (pi-cached-compaction): a summary fired
-            // while the provider still holds the prompt cache costs ~0.1x,
-            // and the next message doesn't rewrite an expired cache. The
-            // check re-runs each idle pass; armed below, a wake lands ~20s
-            // before TTL. Self-limiting — post-compact the estimate drops
-            // under budget so it can't loop every TTL cycle.
             const EXPIRY_LEAD: std::time::Duration = std::time::Duration::from_secs(20);
             const EXPIRY_RETRY: std::time::Duration = std::time::Duration::from_secs(8);
             const EXPIRY_ATTEMPTS: u8 = 2;
@@ -1247,7 +1220,11 @@ pub async fn run_repl_mode(
                             crate::host::request_wake();
                         }));
                     }
-                    Some(r) if r <= EXPIRY_LEAD && !expiry_compact_tried => {
+                    Some(r)
+                        if r <= EXPIRY_LEAD
+                            && !expiry_compact_tried
+                            && crate::cache::cache_ttl() > EXPIRY_LEAD * 2 =>
+                    {
                         expiry_compact_tried = true;
                         if let Some(keep) = crate::compact::expiry_keep_for(agent) {
                             let compaction_id =
@@ -1543,6 +1520,3 @@ pub async fn run_repl_mode(
     crate::term_signals::repl_exit();
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

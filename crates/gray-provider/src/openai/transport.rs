@@ -73,26 +73,23 @@ pub(super) async fn send_json_once(
     client: &reqwest::Client,
     url: &Url,
     api_key: &str,
-    body: &Value,
+    body: &impl Serialize,
     attempt: usize,
     sticky_key: Option<&str>,
 ) -> Result<reqwest::Response, (ProviderError, Option<Duration>, u16)> {
     let mut sticky_headers = HeaderMap::new();
     attach_sticky_routing_headers(&mut sticky_headers, sticky_key);
     let res_result = send_with_retries("send", || {
-        let base = if api_key.is_empty() {
-            client.post(url.clone())
+        let request = client
+            .post(url.clone())
+            .headers(sticky_headers.clone())
+            .header(CONTENT_TYPE, "application/json");
+        let request = if api_key.is_empty() {
+            request
         } else {
-            client
-                .post(url.clone())
-                .header("Authorization", format!("Bearer {api_key}"))
+            request.header(AUTHORIZATION, format!("Bearer {api_key}"))
         };
-        let base = if sticky_headers.is_empty() {
-            base
-        } else {
-            base.headers(sticky_headers.clone())
-        };
-        base.header("Content-Type", "application/json").json(body)
+        request.json(body)
     })
     .await;
     log::debug!(target: "gray_provider", "request sent to {url} (attempt {attempt})");

@@ -22,8 +22,6 @@ struct PluginAction {
 
 static ACTIONS: RwLock<Vec<PluginAction>> = RwLock::new(Vec::new());
 
-/// The gray home the actions came from and the keybindings.json mtime they
-/// saw, so an edited keymap (e.g. a plugin changing its hotkey) applies live.
 static SOURCE: RwLock<Option<(std::path::PathBuf, Option<std::time::SystemTime>)>> =
     RwLock::new(None);
 
@@ -152,8 +150,6 @@ pub(crate) struct ActionTick {
 pub(crate) enum ActionState {
     #[default]
     Idle,
-    /// The child reads `down`/`up` lines on stdin as its key is pressed and
-    /// released, and its latest stderr line replaces `busy` as the status.
     Running {
         child: Child,
         started: Instant,
@@ -305,7 +301,6 @@ impl ActionState {
         if let Some(pipe) = child.stdout.as_mut() {
             let _ = pipe.read_to_string(&mut out);
         }
-        // The stderr reader may still be draining the last line.
         std::thread::sleep(Duration::from_millis(20));
         let err = line.lock().expect("status lock").clone();
         let late = std::mem::take(&mut *inserts.lock().expect("inserts lock"));
@@ -357,8 +352,6 @@ impl ActionState {
         }
     }
 
-    /// Tell the running action its key went down or up. False when `ev`
-    /// is not that action's key.
     fn key(&mut self, ev: &KeyEvent, down: bool) -> bool {
         let ActionState::Running { child, chords, .. } = self else {
             return false;
@@ -408,8 +401,6 @@ impl Tui {
         self.action.key(ev, false);
     }
 
-    /// Start the composer action bound to `key` (e.g. `f8`), as a key press
-    /// would. False when no plugin binds that key.
     pub(crate) fn start_action_for_key(&mut self, key: &str) -> bool {
         let Ok(chord) = Chord::parse(key) else {
             return false;

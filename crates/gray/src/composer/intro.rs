@@ -12,18 +12,14 @@ pub(crate) fn home_column(w: usize) -> (usize, usize) {
     (w.saturating_sub(col_w) / 2, col_w)
 }
 
-/// The mark draws and the title fades in over this window …
 pub(super) const DRAW_MS: u64 = 1200;
 
 pub(super) const INTRO_TOTAL_MS: u64 = DRAW_MS;
 
-/// … then the steady home band (input box, model row, hints) fades in.
 pub(crate) const HOME_REVEAL_MS: u64 = 300;
 
-/// The mark fades up from the background over its first beat.
 pub(super) const MARK_FADE_MS: f32 = 300.0;
 
-/// The title fades in once the mark is mostly drawn.
 pub(super) const TITLE_FADE_MS: (f32, f32) = (600.0, 1100.0);
 
 pub(super) fn ease_out_cubic(t: f32) -> f32 {
@@ -35,8 +31,6 @@ pub(super) fn intro_progress(elapsed: Duration) -> f32 {
     0.6 * t + 0.4 * (1.0 - (1.0 - t) * (1.0 - t))
 }
 
-/// Colour a fade starts from: the window background when it's a real
-/// colour, black for the terminal default (the stock palette is dark).
 pub(crate) fn fade_floor() -> ratatui::style::Color {
     match crate::theme::theme().window() {
         c @ ratatui::style::Color::Rgb(..) => c,
@@ -44,8 +38,6 @@ pub(crate) fn fade_floor() -> ratatui::style::Color {
     }
 }
 
-/// `color` at `alpha` (0 = background, 1 = itself). Non-RGB colours
-/// (NO_COLOR, named palettes) have nothing to blend and show as-is.
 pub(crate) fn faded(color: ratatui::style::Color, alpha: f32) -> ratatui::style::Color {
     if alpha >= 1.0 {
         return color;
@@ -56,7 +48,6 @@ pub(crate) fn faded(color: ratatui::style::Color, alpha: f32) -> ratatui::style:
     }
 }
 
-/// Fade every cell of a drawn frame toward the background.
 pub(crate) fn fade_buffer(buf: &mut ratatui::buffer::Buffer, alpha: f32) {
     if alpha >= 1.0 {
         return;

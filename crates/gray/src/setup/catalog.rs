@@ -102,7 +102,6 @@ pub struct SavedConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_compaction: Option<bool>,
 
-    /// Resend cost (USD) at which a cold cache asks for a second Enter; 0 is off.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cold_confirm_usd: Option<f64>,
 
@@ -337,38 +336,7 @@ pub fn save_saved_config_at(path: &Path, cfg: &SavedConfig) -> anyhow::Result<()
         }
     }
     let body = serde_json::to_string_pretty(&persisted)?;
-    save_private_json(path, &serde_json::from_str::<serde_json::Value>(&body)?)
-}
-
-pub(crate) fn save_private_json(path: &Path, value: &serde_json::Value) -> anyhow::Result<()> {
-    use std::io::Write as _;
-    let body = serde_json::to_vec_pretty(value)?;
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(parent)?;
-    let tmp = parent.join(format!(".gray-{}.tmp", uuid::Uuid::new_v4()));
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let result = (|| -> anyhow::Result<()> {
-        let mut file = options.open(&tmp)?;
-        file.write_all(&body)?;
-        file.sync_all()?;
-        std::fs::rename(&tmp, path)?;
-        #[cfg(unix)]
-        std::fs::File::open(parent)?.sync_all()?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    result
+    crate::util::atomic_write_json(path, &serde_json::from_str::<serde_json::Value>(&body)?)
 }
 
 pub(crate) fn auth_store_path() -> anyhow::Result<PathBuf> {
@@ -396,9 +364,6 @@ pub struct StoredAuth {
     pub email: Option<String>,
 }
 
-/// One labeled credential in a v2 plugin pool. `accounts` in
-/// [`PluginAuthPool`] is a vec: file order is the `fill_first` priority
-/// order, matching the plugin-owned pools.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginAccount {
     pub label: String,
@@ -408,7 +373,6 @@ pub struct PluginAccount {
     pub email: Option<String>,
     #[serde(default)]
     pub added_at: u64,
-    /// Unix seconds the cooldown ends; 0 = not cooling.
     #[serde(default)]
     pub cooldown_until: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -419,13 +383,10 @@ pub struct PluginAccount {
     pub last_used_at: u64,
 }
 
-/// One labeled API key in a [`KeyPool`]. `label` is the row a pool panel
-/// shows; `key` is the secret itself.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PooledKey {
     pub label: String,
     pub key: String,
-    /// Unix seconds the cooldown ends; 0 = not cooling.
     #[serde(default)]
     pub cooldown_until: u64,
     #[serde(default)]
@@ -442,16 +403,11 @@ impl std::fmt::Debug for PooledKey {
     }
 }
 
-/// auth.json entry for an API-key provider holding several keys under the
-/// provider id. Written only once a provider has a second key: a lone key
-/// stays a plain [`AuthEntry::Key`] string, exactly as before.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyPool {
     pub version: u8,
     #[serde(default)]
     pub selected: Option<String>,
-    /// "" and "fill_first" both mean pool order; "least_used" takes the
-    /// oldest use.
     #[serde(default)]
     pub strategy: String,
     pub keys: Vec<PooledKey>,
@@ -469,7 +425,6 @@ impl std::fmt::Debug for KeyPool {
 }
 
 impl KeyPool {
-    /// Wrap one plain key as a one-key pool labelled `default`.
     pub fn from_key(key: &str) -> Self {
         Self {
             version: 1,
@@ -484,7 +439,6 @@ impl KeyPool {
         }
     }
 
-    /// The first free `key N` label, so adding never collides.
     pub fn next_label(&self) -> String {
         (1..)
             .map(|n| format!("key {n}"))
@@ -493,7 +447,6 @@ impl KeyPool {
     }
 }
 
-/// One pool member, whichever pool kind it is in.
 pub struct PoolSlot<'a> {
     pub label: &'a str,
     pub cooldown_until: u64,
@@ -506,9 +459,6 @@ impl PoolSlot<'_> {
     }
 }
 
-/// The serving pick over any labeled pool: the pinned member when it is
-/// not cooling, else `least_used` (oldest use) or pool order. Shared by
-/// plugin account pools and API key pools so both pick identically.
 pub fn pick_from_pool<'a>(
     selected: Option<&str>,
     strategy: &str,
@@ -531,7 +481,6 @@ pub fn pick_from_pool<'a>(
 }
 
 impl KeyPool {
-    /// The key a request should run as, by the shared pool rule.
     pub fn pick(&self) -> Option<&PooledKey> {
         let slots: Vec<PoolSlot<'_>> = self
             .keys
@@ -546,9 +495,6 @@ impl KeyPool {
         self.keys.iter().find(|k| k.label == picked.label)
     }
 
-    /// The serving key, else the first when every key is cooling: a stale
-    /// key is a better answer than none for read-only uses like showing
-    /// "connected" or naming models.
     pub fn first_key(&self) -> Option<&str> {
         self.pick()
             .or_else(|| self.keys.first())
@@ -556,9 +502,6 @@ impl KeyPool {
     }
 }
 
-/// auth.json v2 plugin entry: several labeled credential envelopes under
-/// one `plugin:<lock>:<provider>:<method>` auth_ref. `selected` pins an
-/// account; `strategy` orders the rest (`fill_first`, `least_used`).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginAuthPool {
     pub version: u8,
@@ -573,7 +516,6 @@ pub struct PluginAuthPool {
 }
 
 impl PluginAuthPool {
-    /// Wrap a v1 single-credential entry as a one-account pool.
     pub fn from_envelope(value: &CredentialEnvelope) -> Self {
         Self {
             version: 2,
@@ -596,8 +538,6 @@ impl PluginAuthPool {
         }
     }
 
-    /// The pool entry as one envelope, for callers that still want a
-    /// single credential (the serving pick is the account's material).
     pub fn envelope_for(&self, account: &PluginAccount) -> CredentialEnvelope {
         CredentialEnvelope {
             version: 1,
@@ -676,7 +616,7 @@ pub fn load_mixed_store_strict(path: &Path) -> anyhow::Result<BTreeMap<String, A
 }
 
 pub fn save_mixed_store(path: &Path, store: &BTreeMap<String, AuthEntry>) -> anyhow::Result<()> {
-    save_private_json(
+    crate::util::atomic_write_json(
         path,
         &serde_json::to_value(store).map_err(|e| anyhow::anyhow!("{e}"))?,
     )
@@ -694,27 +634,6 @@ pub fn load_auth_keys() -> BTreeMap<String, String> {
         .collect()
 }
 
-/// Every key a provider holds, in pool order: the one entry a plain string
-/// gives, or one line per pooled key. Secrets for a pool panel and nothing
-/// else.
-pub fn load_auth_key_pool(pid: &str) -> Vec<PooledKey> {
-    let Ok(path) = auth_store_path() else {
-        return Vec::new();
-    };
-    match load_mixed_store(&path).remove(pid) {
-        Some(AuthEntry::Key(key)) => vec![PooledKey {
-            label: "default".to_string(),
-            key,
-            cooldown_until: 0,
-            last_used_at: 0,
-        }],
-        Some(AuthEntry::KeyPool(pool)) => pool.keys,
-        _ => Vec::new(),
-    }
-}
-
-/// The auth.json id a config's API key lives under: the provider id when one
-/// is set, else the `custom:<slug>` id of its base URL.
 pub fn key_pool_id(config: &crate::config::Config) -> String {
     if config.provider_id.is_empty() {
         custom_key_id(&config.base_url)
@@ -728,7 +647,6 @@ pub(crate) fn save_auth_key(pid: &str, key: &str) -> anyhow::Result<()> {
     save_auth_key_at(&path, pid, key)
 }
 
-/// [`add_auth_key_at`] against the live auth store.
 pub(crate) fn add_auth_key(pid: &str, key: &str) -> anyhow::Result<()> {
     let path = auth_store_path()?;
     add_auth_key_at(&path, pid, key)
@@ -741,10 +659,6 @@ pub(crate) fn save_auth_key_at(path: &Path, pid: &str, key: &str) -> anyhow::Res
     save_mixed_store(path, &store)
 }
 
-/// Store `key` under `pid`, appending it to whatever the provider already
-/// holds and pinning it. The first key keeps the plain-string shape; the
-/// second turns the entry into a [`KeyPool`] with the old key labelled
-/// `default`.
 pub(crate) fn add_auth_key_at(path: &Path, pid: &str, key: &str) -> anyhow::Result<()> {
     let _lock = crate::auth::CredentialStore::new(path.to_path_buf()).lock()?;
     let mut store = load_mixed_store_strict(path)?;
@@ -851,11 +765,7 @@ pub(crate) struct Detected {
 type ProviderActivity = BTreeMap<u64, BTreeMap<String, u64>>;
 
 fn activity_day() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-        / 86_400
+    gray_core::time::now_secs() / 86_400
 }
 
 fn load_provider_activity(path: &Path) -> ProviderActivity {
@@ -897,7 +807,7 @@ pub(crate) fn record_provider_turn(config: &crate::config::Config) {
     let count = history.entry(day).or_default().entry(key).or_default();
     *count = count.saturating_add(1);
     if let Ok(value) = serde_json::to_value(history) {
-        let _ = save_private_json(&path, &value);
+        let _ = crate::util::atomic_write_json(&path, &value);
     }
 }
 
@@ -1082,7 +992,7 @@ pub(crate) fn load_custom_endpoints_at(path: &Path) -> Vec<CustomEndpoint> {
 }
 
 fn save_custom_endpoints_at(path: &Path, eps: &[CustomEndpoint]) -> anyhow::Result<()> {
-    save_private_json(path, &serde_json::to_value(eps)?)
+    crate::util::atomic_write_json(path, &serde_json::to_value(eps)?)
 }
 
 pub(crate) fn upsert_custom_endpoint_at(
@@ -1144,15 +1054,6 @@ pub fn effort_memory_key(provider_id: &str, base_url: &str, model: &str) -> Stri
 
 pub const GRAY_PORTAL_ID: &str = "gray-portal";
 
-/// OpenAI-compatible endpoint for models hosted by the Gray registry.
-pub(crate) fn gray_portal_base_url() -> String {
-    std::env::var("GRAY_PORTAL_BASE_URL")
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-        .unwrap_or_else(|| "https://api-gray.alignment.id/api/portal/v1".to_string())
-}
-
-/// The account token written by `gray login` — doubles as the portal key.
 pub(crate) fn load_registry_token() -> Option<String> {
     let path = gray_home().ok()?.join("registry-token.json");
     let raw = std::fs::read_to_string(path).ok()?;
@@ -1216,7 +1117,7 @@ pub fn build_connect_items(
         id: GRAY_PORTAL_ID.to_string(),
         name: "Gray".to_string(),
         sublabel: "(models hosted by Gray)".to_string(),
-        base_url: gray_portal_base_url(),
+        base_url: "https://api-gray.alignment.id/api/portal/v1".to_string(),
         no_auth: false,
         auth: ConnectAuth::ApiKey,
     });

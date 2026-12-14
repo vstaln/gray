@@ -1,5 +1,5 @@
 use std::fmt;
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::hash::{DefaultHasher, Hasher};
 use std::sync::Arc;
 
 use crate::message::{ChatRequest, Message, ToolDef};
@@ -36,10 +36,17 @@ impl fmt::Display for Change {
 }
 
 fn digest<T: serde::Serialize + ?Sized>(value: &T) -> u64 {
+    digest_into(value, &mut Vec::new())
+}
+
+fn digest_into<T: serde::Serialize + ?Sized>(value: &T, buf: &mut Vec<u8>) -> u64 {
+    buf.clear();
+    if serde_json::to_writer(&mut *buf, value).is_err() {
+        buf.clear();
+    }
     let mut h = DefaultHasher::new();
-    serde_json::to_string(value)
-        .unwrap_or_default()
-        .hash(&mut h);
+    h.write(buf);
+    h.write_u8(0xff);
     h.finish()
 }
 
@@ -48,16 +55,10 @@ impl Fingerprint {
         self.messages.len()
     }
 
-    /// Digest of the stored message at `index`; lets a caller re-derive
-    /// wire-only entries (the synthetic continue tail) during prefix proofs.
     pub fn message_digest_at(&self, index: usize) -> Option<u64> {
         self.messages.get(index).copied()
     }
 
-    /// True when a request built from `model_id`/`system`/`tools`/`messages`
-    /// provably repeats the last sent request as a prefix — the provider
-    /// would serve it from the prompt cache. Extra trailing entries are
-    /// fine: they extend the cache rather than invalidating it.
     pub fn shared_prefix_ok(
         &self,
         model_id: &str,
@@ -65,6 +66,7 @@ impl Fingerprint {
         tools: &[ToolDef],
         messages: &[Message],
     ) -> bool {
+        let mut buf = Vec::new();
         self.provider == digest(model_id)
             && self.system == digest(&system.unwrap_or_default())
             && self.tools == digest(&tools)
@@ -73,27 +75,28 @@ impl Fingerprint {
                 .messages
                 .iter()
                 .zip(messages.iter())
-                .all(|(stored, m)| *stored == digest(m))
+                .all(|(stored, m)| *stored == digest_into(m, &mut buf))
     }
 }
 
-/// Digest of one message, exposed for re-deriving wire-only tail entries.
 pub(crate) fn message_digest(m: &Message) -> u64 {
     digest(m)
 }
 
 pub fn fingerprint(model_id: &str, req: &ChatRequest) -> Fingerprint {
+    let mut buf = Vec::new();
     Fingerprint {
         provider: digest(model_id),
         system: digest(req.system.as_deref().unwrap_or_default()),
         tools: digest(&req.tools),
-        messages: req.messages.iter().map(digest).collect(),
+        messages: req
+            .messages
+            .iter()
+            .map(|m| digest_into(m, &mut buf))
+            .collect(),
     }
 }
 
-/// Plain-language cause for a cache-miss notice. `None` when the change sits at
-/// the tail of the history (normal growth), which cannot cost a cache miss
-/// worth explaining.
 pub fn describe(change: Change, announced: Option<&str>, prev_len: usize) -> Option<String> {
     let known = |r: &str| match r {
         "media payload budget" => "older images dropped from context".to_string(),
@@ -141,8 +144,6 @@ pub fn diff(prev: &Fingerprint, next: &Fingerprint) -> Option<Change> {
     })
 }
 
-/// Where each sent request's fingerprint is reported; the REPL persists it
-/// beside the session file.
 pub type FingerprintSink = Arc<dyn Fn(&Fingerprint) + Send + Sync>;
 
 #[derive(Debug, Default)]
@@ -160,8 +161,6 @@ impl PrefixGuard {
         self.last.as_ref()
     }
 
-    /// Seed from a saved session so the first request after a restart is
-    /// compared with the last one sent before it.
     pub fn seed(&mut self, fp: Fingerprint) {
         if self.last.is_none() {
             self.last = Some(fp);

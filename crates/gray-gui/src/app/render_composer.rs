@@ -16,8 +16,6 @@ impl GrayApp {
         let effort = thread
             .map(|t| t.effort.clone())
             .unwrap_or_else(|| "medium".into());
-        // A live engine reports its real model/effort via `status` — that is
-        // the truth the chip shows (a /model change inside gray lands too).
         let (provider, model, effort) = match self
             .active_thread
             .as_ref()
@@ -80,9 +78,8 @@ impl GrayApp {
                         .child(self.render_composer_pop(cx))
                     })
                     .border_1()
-                    .border_color(t.foreground.opacity(if focused { 0.22 } else { 0.12 }))
-                    .bg(glass_bg(&t))
-                    .child(glass_fx(&t))
+                    .border_color(if focused { t.ring } else { t.border })
+                    .bg(t.popover)
                     .children(
                         self.attachments
                             .iter()
@@ -174,8 +171,6 @@ impl GrayApp {
                                         })
                                         .on_click(
                                             cx.listener(|this, _, window, cx| {
-                                                // A click outside just closed the picker: that same
-                                                // click landing on the chip must not reopen it.
                                                 if this.model_closed_at.take().is_some_and(|at| {
                                                     at.elapsed() < Duration::from_millis(400)
                                                 }) {
@@ -241,12 +236,11 @@ impl GrayApp {
                                     .flex_none()
                                     .items_center()
                                     .justify_center()
-                                    .rounded(px(7.))
-                                    .bg(t.foreground.opacity(0.10))
-                                    .text_color(t.foreground)
+                                    .bg(t.primary)
+                                    .text_color(t.primary_foreground)
                                     .cursor_pointer()
-                                    .hover(|s| s.bg(t.foreground.opacity(0.16)))
-                                    .active(|s| s.bg(t.foreground.opacity(0.22)))
+                                    .hover(|s| s.bg(t.primary_hover))
+                                    .active(|s| s.bg(t.primary_active))
                                     .tooltip(|w, cx| Tooltip::new("Send (Enter)").build(w, cx))
                                     .on_click(
                                         cx.listener(|this, _, window, cx| this.send(window, cx)),
@@ -256,7 +250,6 @@ impl GrayApp {
                             }),
                     ),
             )
-            // Engine status: model · effort · ctx · cost · cache · queued.
             .when_some(self.engine_status_line(), |s, line| {
                 s.child(
                     div()
@@ -267,7 +260,6 @@ impl GrayApp {
                         .child(line),
                 )
             });
-        // First send: slide from the centered welcome slot down into the dock.
         if self
             .dock_slide_at
             .is_some_and(|at| at.elapsed() < motion::ms(motion::DOCK_MS + 200))
@@ -287,8 +279,6 @@ impl GrayApp {
         }
     }
 
-    /// Anchored popover above the composer for the `@`/`/` token under the
-    /// caret. Same row styling and arrow-key nav as the palette.
     pub(super) fn render_composer_pop(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme().clone();
         let mut list = v_flex()
@@ -370,9 +360,9 @@ impl GrayApp {
                                 .px(px(10.))
                                 .pt_2()
                                 .pb_1()
-                                .text_size(px(10.))
-                                .font_medium()
-                                .text_color(t.muted_foreground.opacity(faint(&t, 0.55)))
+                                .text_size(px(11.))
+                                .font_family(t.mono_font_family.clone())
+                                .text_color(t.muted_foreground)
                                 .child(cmd.group.to_uppercase()),
                         );
                         child_ix += 1;
@@ -408,13 +398,12 @@ impl GrayApp {
             .relative()
             .border_1()
             .border_color(float_border(&t))
-            .bg(glass_bg(&t))
+            .bg(t.popover)
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.composer_pop = None;
                 cx.notify();
             }))
-            .child(list)
-            .child(glass_fx(&t));
+            .child(list);
         div()
             .absolute()
             .bottom_full()

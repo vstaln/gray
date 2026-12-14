@@ -437,7 +437,6 @@ impl Keymap {
 }
 
 fn is_known_pi_only(id: &str) -> bool {
-    // `plugin.<name>.<id>` rebinds a plugin's composer action (composer/action.rs).
     id.starts_with("app.") || id.starts_with("tui.") || id.starts_with("plugin.")
 }
 
@@ -462,9 +461,6 @@ pub fn resolve_event(ev: &KeyEvent) -> Vec<Binding> {
     }
 }
 
-/// Direction `ev` should move a list selection, when it resolves to
-/// tui.select.up/down: `Some(true)` = up, `Some(false)` = down. Every list
-/// picker routes through this so rebindings apply everywhere.
 pub fn select_move(ev: &KeyEvent) -> Option<bool> {
     resolve_event(ev).into_iter().find_map(|b| match b {
         Binding::Action(Action::SelectUp) => Some(true),

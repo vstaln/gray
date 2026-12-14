@@ -1,9 +1,3 @@
-//! Motion tokens and small animated pieces for the IDE.
-//!
-//! Everything here goes through gpui's `with_animation`, which already honors
-//! `App::reduce_motion()`: one-shot enters jump to their end state and loops
-//! hold their first frame, so callers never need their own flag.
-
 use gpui_kit::base::animation::cubic_bezier;
 use gpui_kit::component::shimmer::ShimmerText;
 use gpui_kit::component::{Theme, h_flex};
@@ -11,12 +5,10 @@ use gpui_kit::*;
 use std::f32::consts::TAU;
 use std::time::Duration;
 
-/// Enter curve, monocode `--motion-ease-out`.
 pub fn ease_out() -> impl Fn(f32) -> f32 {
     cubic_bezier(0.22, 1.0, 0.36, 1.0)
 }
 
-/// Snappier curve for popovers and modals.
 pub fn ease_pop() -> impl Fn(f32) -> f32 {
     cubic_bezier(0.16, 1.0, 0.3, 1.0)
 }
@@ -25,29 +17,22 @@ pub const BACKDROP_MS: u64 = 160;
 pub const POPOVER_MS: u64 = 170;
 pub const MODAL_MS: u64 = 200;
 pub const CARD_MS: u64 = 180;
-/// Message rise-in, monocode `prompt-turn-reveal`.
 pub const RISE_MS: u64 = 320;
-/// In-app toast auto-dismiss.
 pub const TOAST_MS: u64 = 4000;
-/// Composer dock-slide on the first send (monocode `useComposerDockMotion`).
 pub const DOCK_MS: u64 = 480;
 pub const HOME_INTRO_MS: u64 = 500;
-/// Only prompt bubbles this fresh get the celebration burst (monocode FRESH_MS).
 pub const FRESH_MS: i64 = 4_000;
-/// Loops are capped so a running turn doesn't re-render the window at 60 Hz.
 const LOOP_FPS: f32 = 30.;
 
 pub fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
 }
 
-/// Raised cosine in `0..=1` that peaks once per cycle at `phase`.
 fn wave(x: f32, phase: f32) -> f32 {
     let p = (x - phase).rem_euclid(1.0);
     0.5 + 0.5 * (p * TAU).cos()
 }
 
-/// Fade in and slide `travel` px (positive = from above) into place.
 pub fn enter<E: Styled + IntoElement + 'static>(
     el: E,
     id: impl Into<ElementId>,
@@ -62,7 +47,6 @@ pub fn enter<E: Styled + IntoElement + 'static>(
     )
 }
 
-/// Plain opacity fade for backdrops.
 pub fn fade_in<E: Styled + IntoElement + 'static>(
     el: E,
     id: impl Into<ElementId>,
@@ -103,7 +87,6 @@ pub fn fade_in_after<E: Styled + IntoElement + 'static>(
     })
 }
 
-/// Eight accent squares with a comet of light running through them.
 pub fn churner(t: &Theme) -> impl IntoElement {
     let on = t.primary;
     h_flex().gap_0p5().children((0..8usize).map(move |i| {
@@ -120,7 +103,6 @@ pub fn churner(t: &Theme) -> impl IntoElement {
     }))
 }
 
-/// Three dots bobbing in sequence: the agent is thinking, nothing streamed yet.
 pub fn typing_dots(t: &Theme) -> impl IntoElement {
     let c = t.muted_foreground;
     h_flex()
@@ -141,7 +123,6 @@ pub fn typing_dots(t: &Theme) -> impl IntoElement {
         }))
 }
 
-/// Status word with a light sweep across it.
 pub fn shimmer_label(id: &'static str, text: impl Into<SharedString>, t: &Theme) -> ShimmerText {
     ShimmerText::new(text)
         .id(id)
@@ -149,7 +130,6 @@ pub fn shimmer_label(id: &'static str, text: impl Into<SharedString>, t: &Theme)
         .highlight_color(t.primary)
 }
 
-/// Slow opacity breathing (0.35 ↔ 0.9 over 1.8 s) for "waiting" labels.
 pub fn breathe<E: Styled + IntoElement + 'static>(
     el: E,
     id: impl Into<ElementId>,
@@ -163,7 +143,6 @@ pub fn breathe<E: Styled + IntoElement + 'static>(
     )
 }
 
-/// Three bars that light up in turn while a terminal command runs.
 pub fn running_bars(t: &Theme) -> impl IntoElement {
     let c = t.primary;
     h_flex()
@@ -183,7 +162,6 @@ pub fn running_bars(t: &Theme) -> impl IntoElement {
         }))
 }
 
-/// Braille terminal spinner (monocode `TerminalSpinner`): one frame per 80 ms.
 pub fn braille_spinner(id: impl Into<ElementId>, t: &Theme) -> impl IntoElement {
     const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
     div()
@@ -197,7 +175,6 @@ pub fn braille_spinner(id: impl Into<ElementId>, t: &Theme) -> impl IntoElement 
         )
 }
 
-/// Fade in and slide along x (`travel` px; positive = from the right).
 pub fn enter_x<E: Styled + IntoElement + 'static>(
     el: E,
     id: impl Into<ElementId>,
@@ -212,8 +189,6 @@ pub fn enter_x<E: Styled + IntoElement + 'static>(
     )
 }
 
-/// Word-by-word fade for streaming markdown (monocode `wordFade`): each
-/// burst's appended text fades in over ~320ms, words ~24ms apart.
 pub fn word_fade() -> gpui_kit::base::TextViewMotion {
     use gpui_kit::base::motion::Easing;
     gpui_kit::base::TextViewMotion::default()
@@ -224,9 +199,6 @@ pub fn word_fade() -> gpui_kit::base::TextViewMotion {
         )
 }
 
-/// Halo ring + sheen sweep + ember glow on a just-submitted prompt bubble
-/// (monocode turn-mode-halo / turn-mode-sheen / monocode-ember-glow).
-/// One-shot overlays keyed by the message id, hugging the bubble not the row.
 pub fn celebrate<E: IntoElement + 'static>(bubble: E, id: &str, t: &Theme) -> impl IntoElement {
     let glow = t.primary;
     div()
@@ -285,9 +257,6 @@ pub fn celebrate<E: IntoElement + 'static>(bubble: E, id: &str, t: &Theme) -> im
         ))
 }
 
-/// Split-flap/odometer text: each glyph is its own animated element keyed on
-/// its value, so only the chars that change replay a quick mechanical flip;
-/// unchanged chars hold still. One-shot per change — no idle repaints.
 pub fn flap(prefix: &str, text: &str, t: &Theme) -> impl IntoElement {
     let prefix = prefix.to_string();
     let mono = t.mono_font_family.clone();
@@ -301,8 +270,6 @@ pub fn flap(prefix: &str, text: &str, t: &Theme) -> impl IntoElement {
     }))
 }
 
-/// Scramble-decode: unresolved chars show as mono glyphs and lock in
-/// left-to-right as `x` sweeps 0→1. One-shot on mount/animation-id change.
 const SCRAMBLE: &[char] = &[
     '#', '%', '&', '@', '*', '+', '=', '/', '\\', '<', '>', '_', '|', '~',
 ];

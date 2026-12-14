@@ -112,10 +112,6 @@ fn modern_windows_terminal() -> bool {
         || var("ConEmuANSI").is_ok_and(|v| v == "ON")
 }
 
-/// Bare conhost only gained a text renderer with font fallback in Windows 11
-/// 22H2 (build 22621); before that, a glyph missing from the console font —
-/// braille patterns are missing from Consolas entirely — draws a box. Gate
-/// unicode art on bare consoles to builds that can actually shape it.
 #[cfg(windows)]
 fn console_font_fallback() -> bool {
     use windows_sys::Wdk::System::SystemServices::RtlGetVersion;
@@ -129,17 +125,6 @@ fn console_font_fallback() -> bool {
 }
 
 pub fn unicode_safe() -> bool {
-    if std::env::var("GRAY_ASCII_ART").is_ok_and(|v| {
-        matches!(
-            v.trim().to_lowercase().as_str(),
-            "0" | "false" | "no" | "off"
-        )
-    }) {
-        return true;
-    }
-    if gray_core::env_flag("GRAY_ASCII_ART") {
-        return false;
-    }
     if !std::io::stdout().is_terminal() {
         return true;
     }
@@ -154,8 +139,6 @@ pub fn unicode_safe() -> bool {
     true
 }
 
-/// Density ramp for a braille cell: the intro and the spinners bake
-/// frames in braille space, so the ASCII path maps dots to a ramp.
 pub(crate) fn braille_fallback(ch: char) -> char {
     if !('\u{2800}'..='\u{28ff}').contains(&ch) {
         return ch;
@@ -168,10 +151,6 @@ pub(crate) fn braille_fallback(ch: char) -> char {
     }
 }
 
-/// Map one decorative glyph to an ASCII stand-in. Returns None for ASCII
-/// and for characters we never emit decoratively — letters, accents, CJK,
-/// emoji — which pass through untouched: a CJK-locale console font has
-/// those glyphs, and mangling user content is worse than a fallback box.
 fn ascii_char(ch: char) -> Option<char> {
     Some(match ch {
         '\u{2800}'..='\u{28ff}' => braille_fallback(ch),
@@ -230,11 +209,6 @@ fn ascii_char(ch: char) -> Option<char> {
     })
 }
 
-/// Transliterate a cell's symbol for consoles that cannot shape decorative
-/// glyphs (bare Windows 10 conhost fonts carry no braille or dingbats at
-/// all). Returns the replacement, or None to leave the symbol as written —
-/// plain ASCII, Latin-1 punctuation, CJK, emoji, and control sequences
-/// (hyperlinks, kitty placeholders) all pass through untouched.
 pub(crate) fn ascii_symbol(symbol: &str) -> Option<std::borrow::Cow<'static, str>> {
     if symbol.is_ascii() || symbol.starts_with('\x1b') {
         return None;
@@ -307,12 +281,6 @@ pub(crate) fn ansi_supported() -> bool {
     true
 }
 
-/// SGR sequence selecting `color` for the foreground / background:
-/// `38;2`/`48;2` only when `color` is still RGB, `38;5`/`48;5` for a
-/// 256-color index, a named `30-37`/`90-97` (or `40-47`/`100-107`) code for
-/// ANSI colors, and the default `39`/`49` for `Reset`. Feed colors through
-/// `gray_markdown::adapt_ratatui_color` first and the emitted escape always
-/// matches the terminal's level.
 pub(crate) fn sgr_fg(color: ratatui::style::Color) -> String {
     sgr_color(color, false)
 }

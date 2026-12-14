@@ -7,9 +7,10 @@ impl GrayApp {
         let mut icons = v_flex()
             .id("rail-scroll")
             .flex_1()
+            .min_h_0()
             .overflow_y_scroll()
             .p_2()
-            .gap_2()
+            .gap(px(2.))
             .items_center();
         for p in &self.store.state.projects {
             let pid = p.id.clone();
@@ -29,35 +30,69 @@ impl GrayApp {
                     })),
             );
             if active {
-                let threads: Vec<_> = self
-                    .store
-                    .state
-                    .threads_for(&p.id, self.show_archived)
-                    .into_iter()
-                    .filter(|t| self.show_archived || t.snoozed_until <= now())
-                    .collect();
+                let mut threads = self.store.state.threads_for(&p.id, self.show_archived);
+                let timestamp = now();
+                threads.retain(|th| self.show_archived || th.snoozed_until <= timestamp);
                 for th in threads {
                     let id = th.id.clone();
                     let sel = Some(&th.id) == self.active_thread.as_ref();
-                    let color = if self.turns.contains_key(&th.id) {
-                        t.info
+                    let (icon, color, status) = if let Some(reason) = self.input_needed(&th.id) {
+                        (
+                            GIcon::TriangleAlert,
+                            if t.mode.is_dark() {
+                                t.warning
+                            } else {
+                                t.foreground
+                            },
+                            reason,
+                        )
+                    } else if self.turns.contains_key(&th.id) {
+                        (GIcon::Bot, t.foreground, "Running")
                     } else if th.last_status == "error" {
-                        t.danger
-                    } else if th.last_status == "completed" {
-                        t.success
+                        (GIcon::CircleX, t.danger, "Failed")
+                    } else if self.done_unseen.contains(&th.id) {
+                        (GIcon::Check, t.success, "Finished")
+                    } else if th.pinned {
+                        (GIcon::Star, t.warning, "Pinned")
                     } else {
-                        t.muted_foreground
+                        (
+                            GIcon::Square,
+                            if sel {
+                                t.foreground
+                            } else {
+                                t.muted_foreground
+                            },
+                            "",
+                        )
                     };
+                    let tip = SharedString::from(if status.is_empty() {
+                        th.title.clone()
+                    } else {
+                        format!("{} · {status}", th.title)
+                    });
                     icons = icons.child(
                         div()
                             .id(SharedString::from(format!("rail-thread-{}", th.id)))
-                            .w(px(10.))
-                            .h(px(10.))
-                            .bg(if sel { color } else { color.opacity(0.55) })
+                            .w(px(32.))
+                            .h(px(28.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .border_l_2()
+                            .border_color(if sel {
+                                t.list_active_border
+                            } else {
+                                t.sidebar_border
+                            })
+                            .when(sel, |s| s.bg(t.list_active))
+                            .hover(|s| s.bg(t.list_hover))
                             .cursor_pointer()
+                            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.run(Cmd::Thread(id.clone()), window, cx)
-                            })),
+                            }))
+                            .child(Icon::new(icon).size(px(14.)).text_color(color)),
                     );
                 }
             }
@@ -78,16 +113,44 @@ impl GrayApp {
             .h_full()
             .flex_none()
             .bg(t.sidebar)
+            .child(
+                h_flex()
+                    .h(px(44.))
+                    .w_full()
+                    .flex_none()
+                    .justify_center()
+                    .border_b_1()
+                    .border_color(t.sidebar_border)
+                    .child(icon_btn(
+                        "rail-expand",
+                        GIcon::Maximize,
+                        "Expand sidebar",
+                        Cmd::SetLayout("focus".into()),
+                        cx,
+                    )),
+            )
+            .child(self.render_attention(true, cx))
             .child(icons)
             .child(
                 v_flex()
                     .p_2()
                     .gap_1()
+                    .flex_none()
                     .items_center()
+                    .border_t_1()
+                    .border_color(t.sidebar_border)
                     .child(icon_btn(
                         "rail-new",
-                        GIcon::Plus,
-                        "New thread",
+                        if self.active_project.is_some() {
+                            GIcon::Plus
+                        } else {
+                            GIcon::FolderOpen
+                        },
+                        if self.active_project.is_some() {
+                            "New thread (Ctrl+N)"
+                        } else {
+                            "Open project (Ctrl+N)"
+                        },
                         Cmd::NewThread,
                         cx,
                     ))
@@ -462,7 +525,6 @@ impl GrayApp {
                 .unwrap_or_else(|| id.to_string())
         };
 
-        // ── Rail: favorites, then one tab per provider ──────────────────
         let rail_btn = |key: SharedString, active: bool, icon: AnyElement, tip: SharedString| {
             div()
                 .id(SharedString::from(format!("model-rail-{key}")))
@@ -521,7 +583,6 @@ impl GrayApp {
             );
         }
 
-        // ── Model rows: one flat list for the open tab ──────────────────
         const ROW_H: f32 = 32.;
         let mut list = v_flex()
             .id("model-list")
@@ -548,7 +609,6 @@ impl GrayApp {
             let current = m.provider == cp && m.id == cm;
             let key = format!("{}:{}", m.provider, m.id);
             let fav = favs.contains(&key);
-            // In favorites, rows come from many providers: name the source.
             let source = (tab == FAV_TAB).then(|| label_of(&m.provider));
             list = list.child(
                 h_flex()
@@ -590,7 +650,6 @@ impl GrayApp {
                                 .text_color(t.foreground.opacity(0.7)),
                         )
                     })
-                    // Star: always shown when starred, on the hovered row otherwise.
                     .when(fav || selected, |s| {
                         s.child(
                             div()
@@ -623,9 +682,6 @@ impl GrayApp {
                     }),
             );
         }
-        // Cap the list so the panel stays inside the pane: the composer
-        // card, tab strip and status bar take ~180px below it, the picker's
-        // own chrome (search, label, effort) ~100px above the list.
         let pane = self.pane_bounds.borrow().get(&self.focused_pane).cloned();
         let viewport: gpui_kit::Size<Pixels> = window.viewport_size();
         let pane_h: f32 = pane
@@ -643,7 +699,6 @@ impl GrayApp {
             self.model_scroll.scroll_to_item(sel);
         }
 
-        // ── Effort: stepped slider for the highlighted model ────────────
         let effort_row = items.get(sel).filter(|m| m.efforts.len() > 1).map(|m| {
             let row_current = m.provider == cp && m.id == cm;
             let cur = self.model_effort_for(m);
@@ -652,7 +707,6 @@ impl GrayApp {
             let cur_ix = levels.iter().position(|e| *e == cur).unwrap_or(0);
             let key = format!("{}:{}", m.provider, m.id);
             let frac = cur_ix as f32 / (n - 1) as f32;
-            // Click or drag across equal-width zones; each zone is one level.
             let mut zones = h_flex().absolute().inset_0();
             for (j, e) in levels.iter().enumerate() {
                 let (k1, e1) = (key.clone(), e.clone());
@@ -662,7 +716,6 @@ impl GrayApp {
                         return;
                     }
                     this.model_efforts.insert(k.clone(), e.clone());
-                    // Live model: apply to the running engine right away.
                     if row_current && let Some(tid) = this.active_thread.clone() {
                         this.engine_set_model(&tid, None, None, Some(e));
                     }
@@ -685,7 +738,6 @@ impl GrayApp {
                         })),
                 );
             }
-            // Track spans zone centers: inset by half a zone on each side.
             let inset = 100. / (2. * n as f32);
             let track = div()
                 .relative()
@@ -787,9 +839,6 @@ impl GrayApp {
             .child(list)
             .children(effort_row);
 
-        // The rail sits in normal flow, so the panel is as tall as the taller
-        // of rail and list (a one-model tab no longer clips the rail); past
-        // the pane-derived cap the rail scrolls.
         let rail = rail
             .id("model-rail")
             .w(px(44.))
@@ -831,8 +880,6 @@ impl GrayApp {
             }))
             .child(rail)
             .child(col);
-        // Sits on the composer box's top edge, left-aligned with the chip;
-        // deferred so it paints over the timeline.
         div()
             .absolute()
             .bottom_full()

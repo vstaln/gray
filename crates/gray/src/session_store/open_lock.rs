@@ -101,13 +101,6 @@ pub(super) fn open_lock_held_at(open_path: &Path) -> bool {
     }
 }
 
-/// On Windows `/restart` spawns the new process while the old one is
-/// still exiting, so the session open-lock can briefly remain held by
-/// the dying parent. Give the holder a short grace period to release
-/// the lock before reporting the session as locked. A restarting parent
-/// that sets RESTART_PARENT_ENV gets a longer budget, and a lock held
-/// by any other pid then fails immediately; without the hint (e.g. the
-/// parent is an older build) a few seconds still covers the exit.
 pub(super) async fn wait_out_restart_parent(file: &mut std::fs::File, open_path: &Path) -> bool {
     let wait_pid = RESTART_PARENT_PID.get().copied().flatten();
     let budget = if wait_pid.is_some() {
@@ -141,11 +134,6 @@ pub(super) async fn wait_out_restart_parent(file: &mut std::fs::File, open_path:
     }
 }
 
-/// Releases the OS-level lock on every session open-file this process
-/// holds, without dropping the guards. Windows `/restart` needs this:
-/// the spawned child has to acquire the same lock while the parent is
-/// still alive supervising it. The parent stays in `child.wait()` so
-/// the launching shell cannot reclaim the console and steal input.
 #[cfg(not(unix))]
 pub(crate) fn release_open_locks() {
     let Ok(held) = OPEN_LOCKS.lock() else {

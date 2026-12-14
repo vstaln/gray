@@ -77,8 +77,6 @@ impl GrayApp {
                     .px_3()
                     .py_2()
                     .gap_3()
-                    // The prompt is the title; id, model, age and cwd are
-                    // the muted detail line.
                     .child(
                         v_flex()
                             .flex_1()

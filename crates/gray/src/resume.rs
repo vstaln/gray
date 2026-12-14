@@ -279,17 +279,6 @@ fn session_matches_with(
             .contains(&q)
 }
 
-pub fn latest_summary<'a>(
-    summaries: &'a [SessionSummary],
-    cwd_filter: Option<&Path>,
-) -> Option<&'a SessionSummary> {
-    summaries
-        .iter()
-        .filter(|s| cwd_filter.is_none_or(|cwd| paths_match(&s.cwd, cwd)))
-        .filter(|s| !is_empty_session(s) && !is_auxiliary_session(s))
-        .max_by_key(|s| s.last_message_at)
-}
-
 pub async fn latest_session(
     store: &JsonlSessionStore,
     cwd: Option<&Path>,

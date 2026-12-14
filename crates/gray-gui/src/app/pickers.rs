@@ -1,7 +1,5 @@
 use super::*;
 
-/// Owned slash-menu row: local `SlashCmd`s and dynamic gray commands share
-/// one shape so the popover can mix them.
 #[derive(Clone)]
 pub(super) struct SlashRow {
     pub(super) name: String,
@@ -12,8 +10,6 @@ pub(super) struct SlashRow {
 
 pub(super) const FAV_TAB: &str = "\u{2605}favorites";
 
-/// Catalog names often repeat their provider ("Gemini 3.8 Flash
-/// (Antigravity)" under "Antigravity subscription") — drop that suffix.
 pub(super) fn model_display_name(provider_label: &str, name: &str) -> String {
     let first = provider_label
         .split_whitespace()
@@ -54,8 +50,6 @@ impl GrayApp {
         cx.notify();
     }
 
-    /// Current (provider, model) resolved through the catalog: a thread on
-    /// the legacy "gray" provider displays as the CLI's active connection.
     pub(super) fn current_model(&self) -> (String, String) {
         let thread = self
             .active_thread
@@ -84,10 +78,6 @@ impl GrayApp {
         self.resolve_model(&p, &m)
     }
 
-    /// Provider list for the rail and palette: the gray CLI's catalog (or a
-    /// single fallback "gray" entry), then the installed external CLIs with
-    /// the models they reported. The fake
-    /// provider only appears when the e2e harness enables it.
     pub(super) fn providers(&self) -> Vec<provider::ProviderEntry> {
         let mut out = match &self.model_catalog.entries {
             Some(c) if !c.is_empty() => c.clone(),
@@ -122,8 +112,6 @@ impl GrayApp {
             .unwrap_or_else(|| "default".into())
     }
 
-    /// Resolve the legacy "gray" provider to the CLI's active connection so
-    /// display and checkmarks line up with the catalog.
     pub(super) fn resolve_model(&self, provider: &str, model: &str) -> (String, String) {
         if provider == "gray"
             && let Some(ap) = self
@@ -147,8 +135,6 @@ impl GrayApp {
         (provider.to_string(), model.to_string())
     }
 
-    /// Kick a fresh `gray --dump-models` load when the catalog is not already
-    /// loading — cheap enough to repeat on every picker open.
     pub(super) fn refresh_model_catalog(&mut self) {
         if !self.model_catalog.should_refresh(Duration::from_secs(60)) {
             return;
@@ -158,20 +144,12 @@ impl GrayApp {
         std::thread::spawn(move || {
             let _ = tx.send(provider::load_model_catalog());
         });
-        // Re-ask the external CLIs too: they may have been installed,
-        // logged in or updated since.
         let tx = self.cli_providers_tx.clone();
         std::thread::spawn(move || {
             let _ = tx.send(provider::load_cli_providers());
         });
     }
 
-    /// Models shown in the picker, filtered by the rail and the search box.
-    /// Rows carry the CLI's group tags (composite/recent/recommended/other) so
-    /// the list can draw the same dividers the /models modal does.
-    /// Picker tab: one provider at a time, or the favorites list — never the
-    /// whole catalog at once (that was ~1000 rows of noise). Search filters
-    /// within the open tab, like MonoCode's picker.
     pub(super) fn model_items(&self) -> Vec<ModelEntry> {
         let q = self.model_query.trim().to_lowercase();
         let tab = self.model_tab();
@@ -191,8 +169,6 @@ impl GrayApp {
         };
         if tab == FAV_TAB {
             for key in &favs {
-                // Provider ids and model ids can both contain ':', so match
-                // on the full "provider:" prefix rather than splitting.
                 if let Some((p, m)) = providers.iter().find_map(|p| {
                     let mid = key.strip_prefix(p.id.as_str())?.strip_prefix(':')?;
                     p.models.iter().find(|m| m.id == mid).map(|m| (p, m))
@@ -210,8 +186,6 @@ impl GrayApp {
         out
     }
 
-    /// Human name for a model id ("claude-opus-5-5" → "Claude Opus 5.5"),
-    /// falling back to the id when the catalog doesn't know it.
     pub(super) fn model_name(&self, provider: &str, model: &str) -> String {
         self.providers()
             .iter()
@@ -224,8 +198,6 @@ impl GrayApp {
             .unwrap_or_else(|| model.to_string())
     }
 
-    /// The open picker tab: the explicit choice, else the current model's
-    /// provider (falling back to the first provider).
     pub(super) fn model_tab(&self) -> String {
         if let Some(r) = &self.model_rail {
             return r.clone();
@@ -239,7 +211,6 @@ impl GrayApp {
         }
     }
 
-    /// Starred models as "provider:model" keys, in the order they were added.
     pub(super) fn model_favorites(&self) -> Vec<String> {
         self.store
             .state
@@ -290,9 +261,6 @@ impl GrayApp {
         cx.notify();
     }
 
-    /// Effort a pick should apply for this row: the stepped value when the
-    /// user changed it in the picker, else the thread effort clamped to the
-    /// model's levels (default "medium", same as a new thread).
     pub(super) fn model_effort_for(&self, m: &ModelEntry) -> String {
         if m.efforts.is_empty() {
             return String::new();
@@ -335,9 +303,6 @@ impl GrayApp {
         self.close_overlays(window, cx);
     }
 
-    /// Token under the composer's caret that can drive a popover:
-    /// `@path` anywhere after whitespace, `/cmd` only at a line start.
-    /// Returns (kind, token start byte offset, query).
     pub(super) fn composer_token(&self, cx: &App) -> Option<(PopKind, usize, String)> {
         let st = self.composer.read(cx);
         let v = st.value().to_string();
@@ -373,7 +338,6 @@ impl GrayApp {
         cx.notify();
     }
 
-    /// Project files ranked for the mention query (see `path_score`).
     pub(super) fn mention_items(&self, query: &str) -> Vec<String> {
         let Some(root) = self.work_root() else {
             return Vec::new();
@@ -381,10 +345,6 @@ impl GrayApp {
         rank_paths(workspace::all_files(&root, 5000), &query.to_lowercase(), 50)
     }
 
-    /// `/`-menu rows: IDE-local commands (minus names gray owns) plus the
-    /// engine's real command list — builtins from `list_commands`, or the
-    /// static builtin names until its answer lands. Gray rows always type
-    /// `/name ` so nothing destructive fires from a menu click.
     pub(super) fn slash_items(&self, query: &str) -> Vec<SlashRow> {
         let q = query.to_lowercase();
         let tid = self.active_thread.as_deref();
@@ -476,8 +436,6 @@ impl GrayApp {
         cx.stop_propagation();
     }
 
-    /// Enter while a composer popover is open takes the highlighted row.
-    /// Returns false when nothing is selectable so Enter still sends.
     pub(super) fn accept_pop(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.composer_pop.is_none() {
             return false;
@@ -527,8 +485,6 @@ impl GrayApp {
         true
     }
 
-    /// Ctrl+Shift+H: kick a find-in-files worker when the query changed.
-    /// rg first (respects .gitignore), plain grep as the fallback.
     pub(super) fn grep_spawn(&mut self) {
         if self.palette_mode != PaletteMode::Grep {
             return;
@@ -567,7 +523,6 @@ impl GrayApp {
         let mut items: Vec<(String, String, Cmd)> = Vec::new();
         if self.palette_mode == PaletteMode::Files {
             if let Some(root) = self.work_root() {
-                // The row is the path; a per-row "Open file" hint was noise.
                 for f in rank_paths(workspace::all_files(&root, 5000), &q, 50) {
                     items.push((f.clone(), String::new(), Cmd::OpenFile(f)));
                 }
@@ -635,6 +590,7 @@ impl GrayApp {
         }
         items.push((k("Open settings"), k("Settings"), Cmd::Settings));
         items.push((k("Toggle theme"), k("Theme"), Cmd::ToggleTheme));
+        items.push((k("Reload theme"), k("theme.json"), Cmd::ReloadTheme));
         items.push((k("Create checkpoint"), k("Git"), Cmd::Checkpoint));
         items.push((k("Plugins"), k("View"), Cmd::TogglePlugins));
         items.push((k("Sessions"), k("Gray"), Cmd::ToggleSessions));
@@ -741,7 +697,7 @@ impl GrayApp {
         ));
         items.push((k("Autosave: On"), k("Settings"), Cmd::SetAutosave(true)));
         items.push((k("Autosave: Off"), k("Settings"), Cmd::SetAutosave(false)));
-        if self.pending_approval.is_some() {
+        if self.active_approval().is_some() {
             items.push((k("Approve pending action"), k("Action"), Cmd::Approve(true)));
             items.push((k("Reject pending action"), k("Action"), Cmd::Approve(false)));
         }
@@ -849,7 +805,6 @@ impl GrayApp {
                 Cmd::Worktree(raw.into()),
             ));
         }
-        // Stable: keeps match order inside a group, one header per group.
         out.sort_by_key(|(_, _, c)| cmd_group(c).0);
         if !raw.is_empty() && Path::new(raw).is_dir() {
             out.insert(
@@ -864,9 +819,6 @@ impl GrayApp {
         out
     }
 
-    /// Cross-thread search (ctrl-shift-f): thread titles first, then
-    /// message text with a snippet around the hit. Empty query lists recent
-    /// threads across every project.
     pub(super) fn search_items(&self, q: &str) -> Vec<(String, String, Cmd)> {
         let mut threads: Vec<&crate::store::Thread> = self.store.state.threads.iter().collect();
         threads.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
@@ -914,11 +866,7 @@ impl GrayApp {
     }
 }
 
-/// One find-in-files pass: `path:line:col:text` rows capped at 60, with the
-/// match text as the label and `path:line` as the hint.
 fn grep_run(root: &Path, q: &str) -> Vec<(String, String, Cmd)> {
-    // `rg` on PATH isn't always ripgrep: keep its rows only when some
-    // actually parse, otherwise fall through to plain grep.
     if let Ok(out) = std::process::Command::new("rg")
         .args([
             "--vimgrep",
@@ -989,8 +937,6 @@ fn grep_run(root: &Path, q: &str) -> Vec<(String, String, Cmd)> {
     Vec::new()
 }
 
-/// Pick `cur` when the model supports it, else the nearest level downward
-/// (then upward) — the same clamp the CLI applies to reasoning effort.
 fn clamp_effort(levels: &[String], cur: &str) -> String {
     const ORDER: &[&str] = &["off", "minimal", "low", "medium", "high", "xhigh", "max"];
     if levels.iter().any(|l| l == cur) {

@@ -15,10 +15,6 @@ impl Tui {
         self.model_name = model;
     }
 
-    pub fn set_home_notice(&mut self, notice: Option<String>) {
-        self.home_notice = notice;
-    }
-
     pub(crate) fn set_home_row(&mut self, key: String, row: Option<(String, String)>) -> bool {
         if !self.is_home() {
             return false;
@@ -53,13 +49,6 @@ impl Tui {
         self.home_update = notice;
     }
 
-    /// The centered home layout holds only while the transcript is empty
-    /// of conversation. Local slash commands retract their echo
-    /// (`retract_slash_echo`) right after submit, so a bare trailing echo
-    /// is still home. Once a slash echo has output after it — a plugin
-    /// command like `/cloud` printing its receipt — the session has started
-    /// talking: drop to the chat layout instead of stacking transcript rows
-    /// above a still-centered home composer.
     pub(crate) fn is_home(&self) -> bool {
         if self.left_home {
             return false;
@@ -103,10 +92,6 @@ impl Tui {
         self.hint_line = None;
     }
 
-    /// On the home screen a one-line command reply is a transient toast
-    /// above the input box rather than a transcript row that would scroll
-    /// the welcome banner away. False (nothing shown) off home or when the
-    /// line is too wide for the home column.
     pub(crate) fn home_toast(&mut self, line: Line<'static>) -> bool {
         if !self.is_home() || self.intro_started.is_some() {
             return false;
@@ -122,7 +107,6 @@ impl Tui {
         true
     }
 
-    /// The hint while it is still fresh; None once HINT_TTL has elapsed.
     pub(crate) fn hint_active(&self) -> Option<&str> {
         match &self.hint {
             Some((shown, text)) if shown.elapsed() < HINT_TTL => Some(text.as_str()),
@@ -130,7 +114,6 @@ impl Tui {
         }
     }
 
-    /// A stored hint that has outlived HINT_TTL and should be dropped.
     pub(crate) fn hint_expired(&self) -> bool {
         self.hint.is_some() && self.hint_active().is_none()
     }

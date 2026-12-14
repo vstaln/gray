@@ -26,8 +26,6 @@ pub struct ActiveToolCall {
     pub preview: Option<String>,
 }
 
-/// Wrap `text` in an SGR style only when stdout is a terminal and NO_COLOR is
-/// unset — piped `gray -p` output must stay plain text.
 fn sgr(open: &str, text: impl std::fmt::Display) -> String {
     static ANSI: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let on = *ANSI.get_or_init(|| {
@@ -41,8 +39,6 @@ fn sgr(open: &str, text: impl std::fmt::Display) -> String {
     }
 }
 
-/// Status chrome (token footer, retries, compaction): dimmed inline on a
-/// terminal; on stderr when stdout is piped so `$(gray -p …)` is the answer only.
 fn meta<W: Write>(w: &mut W, text: String) -> std::io::Result<()> {
     use std::io::IsTerminal as _;
     if std::io::stdout().is_terminal() {
@@ -244,12 +240,21 @@ pub fn render_event_with_context<W: Write>(
     }
 }
 
+pub use crate::print_meter::PrintLimits;
+
 pub async fn run_print_mode_with_session(
     config: &Config,
     prompt: &str,
     session: Option<&str>,
     continue_last: bool,
+    limits: PrintLimits,
 ) -> anyhow::Result<()> {
+    let meter = crate::print_meter::Meter::new(
+        limits,
+        config.model.as_deref(),
+        config.max_cost_micros,
+        config.max_wall_secs,
+    )?;
     run_print_inner(
         config,
         Some(prompt),
@@ -257,6 +262,7 @@ pub async fn run_print_mode_with_session(
         session,
         continue_last,
         None,
+        Some(&meter),
     )
     .await
 }
@@ -266,23 +272,12 @@ pub async fn run_print_mode_json(
     prompt: &str,
     session: Option<&str>,
     continue_last: bool,
-    max_requests: Option<u32>,
-    input_price: Option<f64>,
-    output_price: Option<f64>,
+    limits: PrintLimits,
 ) -> anyhow::Result<()> {
     let cwd = std::env::current_dir().unwrap_or_default();
     let inline = crate::repl::attachments::extract_inline_image_paths(prompt, &cwd);
     let msg = crate::repl::build_user_message_with_attachments(prompt, &inline);
-    run_print_mode_json_message(
-        config,
-        msg,
-        session,
-        continue_last,
-        max_requests,
-        input_price,
-        output_price,
-    )
-    .await
+    run_print_mode_json_message(config, msg, session, continue_last, limits).await
 }
 
 pub async fn run_print_mode_json_input(
@@ -290,18 +285,14 @@ pub async fn run_print_mode_json_input(
     input: &InputEnvelope,
     session: Option<&str>,
     continue_last: bool,
-    max_requests: Option<u32>,
-    input_price: Option<f64>,
-    output_price: Option<f64>,
+    limits: PrintLimits,
 ) -> anyhow::Result<()> {
     run_print_mode_json_message(
         config,
         Message::structured_input(input.clone()),
         session,
         continue_last,
-        max_requests,
-        input_price,
-        output_price,
+        limits,
     )
     .await
 }
@@ -311,9 +302,7 @@ async fn run_print_mode_json_message(
     user_message: Message,
     session: Option<&str>,
     continue_last: bool,
-    max_requests: Option<u32>,
-    input_price: Option<f64>,
-    output_price: Option<f64>,
+    limits: PrintLimits,
 ) -> anyhow::Result<()> {
     let mut output = JsonOutput {
         turn_id: uuid::Uuid::new_v4().to_string(),
@@ -330,13 +319,13 @@ async fn run_print_mode_json_message(
         previews: HashMap::new(),
     };
     let result = match crate::print_meter::Meter::new(
-        max_requests.unwrap_or(if config.bare { 0 } else { 32 }),
-        input_price,
-        output_price,
+        limits,
+        config.model.as_deref(),
         config.max_cost_micros,
+        config.max_wall_secs,
     ) {
         Ok(meter) => {
-            output.meter = Some(meter);
+            output.meter = Some(meter.clone());
             run_print_inner(
                 config,
                 None,
@@ -344,6 +333,7 @@ async fn run_print_mode_json_message(
                 session,
                 continue_last,
                 Some(&mut output),
+                Some(&meter),
             )
             .await
         }
@@ -402,6 +392,10 @@ pub fn write_structured_input_error(error: &InputError) {
 
 pub const EXIT_TURN_FAILED: i32 = 1;
 pub const EXIT_INFRA: i32 = 3;
+
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct SavedPrintFailure(String);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrintFailure {
@@ -470,6 +464,7 @@ impl PrintFailure {
             "connection_failed" => "Could not reach the provider.",
             "timeout" => "The provider did not answer in time.",
             "loop_detected" => "Agent stopped on a repeated-tool loop.",
+            "budget_exhausted" => "Execution budget reached.",
             "cancelled" => "Cancelled.",
             "serialization" => "Serialization failure.",
             "session_locked" => "The session is already open in another process.",
@@ -568,14 +563,6 @@ fn scrub(text: &str) -> String {
 
 fn stream_text_enabled() -> bool {
     gray_core::env_flag("GRAY_STREAM_TEXT")
-}
-
-/// `GRAY_PRINT_WAIT_BACKGROUND=0` restores exit-at-turn-end for `-p`.
-fn background_wait_enabled() -> bool {
-    !matches!(
-        std::env::var("GRAY_PRINT_WAIT_BACKGROUND").as_deref(),
-        Ok("0" | "false" | "off")
-    )
 }
 
 fn steer_enabled() -> bool {
@@ -1003,6 +990,7 @@ async fn run_print_inner(
     session: Option<&str>,
     continue_last: bool,
     mut json: Option<&mut JsonOutput>,
+    meter: Option<&crate::print_meter::Meter>,
 ) -> anyhow::Result<()> {
     let mut config_owned = config.clone();
     let _ = crate::repl::normalize_adopted_model(&mut config_owned);
@@ -1011,14 +999,9 @@ async fn run_print_inner(
     crate::setup::set_user_reserve_tokens(config.context_reserve);
     crate::setup::set_user_keep_recent_tokens(config.context_keep);
 
-    // Flag-based connects (--base-url/--model) never passed /models, so probe
-    // the endpoint once (async, cheap) — it fills the context cache so the
-    // endpoint's real context_length drives compaction instead of the 256k
-    // fallback. Cached on disk for later runs.
     let custom_base = crate::setup::normalize_custom_base_url(&config.base_url)
         != crate::setup::normalize_custom_base_url(crate::config::DEFAULT_BASE_URL);
-    if !crate::config::offline()
-        && custom_base
+    if custom_base
         && config.context_window.is_none()
         && !config.uses_plugin_credentials()
         && !config.bare
@@ -1037,8 +1020,6 @@ async fn run_print_inner(
         });
     }
 
-    // Plugin providers: same gap, filled from the provider's own catalog —
-    // awaited, since the running row below records the ceiling.
     if config.uses_plugin_credentials() && config.context_window.is_none() {
         crate::setup::context::warm_plugin_model_context(config).await;
     }
@@ -1209,7 +1190,8 @@ async fn run_print_inner(
             Err(e) => log::warn!("session open-lock failed: {e}"),
         }
     }
-    if let Some(meter) = json.as_ref().and_then(|output| output.meter.as_ref()) {
+    agent.set_max_steps(config.max_turns);
+    if let Some(meter) = meter {
         agent = agent.map_provider(|provider| meter.wrap(provider));
     }
     if !history.is_empty() {
@@ -1236,7 +1218,7 @@ async fn run_print_inner(
     let checkpointed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(initial_count));
     let checkpoint_failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     agent.set_checkpoint(Some(session_checkpoint(
-        JsonlSessionStore::new(store.root_dir()),
+        store.clone(),
         session_id.clone(),
         checkpointed.clone(),
         checkpoint_failed.clone(),
@@ -1281,6 +1263,21 @@ async fn run_print_inner(
         }
     });
 
+    let wall_expired = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let wall_task = config.max_wall_secs.map(|max| {
+        let wall_cancel = cancel.clone();
+        let expired = wall_expired.clone();
+        let deadline = crate::turn_caps::process_start() + Duration::from_secs(max);
+        tokio::spawn(async move {
+            let now = Instant::now();
+            if deadline > now {
+                tokio::time::sleep(deadline - now).await;
+            }
+            expired.store(true, std::sync::atomic::Ordering::Relaxed);
+            wall_cancel.cancel();
+        })
+    });
+
     let stdout = std::io::stdout();
     let mut in_flight: HashMap<String, ActiveToolCall> = HashMap::new();
     let mut render_err: Option<std::io::Error> = None;
@@ -1322,17 +1319,22 @@ async fn run_print_inner(
         .await
         .map_err(map_err);
 
-    // A turn that ends with background jobs still running (a bash call that
-    // yielded at its timeout) is not done: wait for each completion notice
-    // and wake the agent on it, the way the REPL's idle wake does. Without
-    // this a `gray -p` child — every subagent — exits mid-task, orphaning
-    // the job and reporting "I'll resume when it wakes me" as its answer.
-    let wait_background = background_wait_enabled();
     let exec = agent.executor_handle();
     let mut quota_resumes: u8 = 0;
     let mut quota_probes: u16 = 0;
     loop {
         if cancel.is_cancelled() {
+            break;
+        }
+        if let Some(max) = config.max_wall_secs
+            && crate::turn_caps::process_start().elapsed().as_secs() >= max
+        {
+            wall_expired.store(true, std::sync::atomic::Ordering::Relaxed);
+            run_result = Err(map_err(gray_core::error::CoreError::BudgetExhausted(
+                format!(
+                    "max wall time {max}s reached — stopping (raise with --max-wall-secs SECS)"
+                ),
+            )));
             break;
         }
         if let Err(error) = &run_result {
@@ -1384,7 +1386,18 @@ async fn run_print_inner(
             }
             tokio::select! {
                 _ = tokio::time::sleep(wait) => {}
-                _ = cancel.cancelled() => break,
+                _ = cancel.cancelled() => {
+                    if wall_expired.load(std::sync::atomic::Ordering::Relaxed)
+                        && let Some(max) = config.max_wall_secs
+                    {
+                        run_result = Err(map_err(gray_core::error::CoreError::BudgetExhausted(
+                            format!(
+                                "max wall time {max}s reached — stopping (raise with --max-wall-secs SECS)"
+                            ),
+                        )));
+                    }
+                    break;
+                }
             }
             if json_turn.is_some() {
                 let row = quota_row(
@@ -1422,18 +1435,25 @@ async fn run_print_inner(
                 .map_err(map_err);
             continue;
         }
-        if !wait_background {
-            break;
-        }
         let notices = agent.drain_background_notifications(&ctx);
         if notices.is_empty() {
             if !exec.has_pending_background(&ctx) {
                 break;
             }
-            // Short slices keep steers responsive while a job runs.
             tokio::select! {
                 _ = exec.wait_for_notification(&ctx, std::time::Duration::from_secs(1)) => {}
-                _ = cancel.cancelled() => break,
+                _ = cancel.cancelled() => {
+                    if wall_expired.load(std::sync::atomic::Ordering::Relaxed)
+                        && let Some(max) = config.max_wall_secs
+                    {
+                        run_result = Err(map_err(gray_core::error::CoreError::BudgetExhausted(
+                            format!(
+                                "max wall time {max}s reached — stopping (raise with --max-wall-secs SECS)"
+                            ),
+                        )));
+                    }
+                    break;
+                }
             }
             continue;
         }
@@ -1452,6 +1472,17 @@ async fn run_print_inner(
             .map_err(map_err);
     }
     sigint_task.abort();
+    if let Some(t) = wall_task {
+        t.abort();
+    }
+    if wall_expired.load(std::sync::atomic::Ordering::Relaxed)
+        && let Some(max) = config.max_wall_secs
+        && run_result.as_ref().err().is_some_and(is_cancelled)
+    {
+        run_result = Err(map_err(gray_core::error::CoreError::BudgetExhausted(
+            format!("max wall time {max}s reached — stopping (raise with --max-wall-secs SECS)"),
+        )));
+    }
     agent.set_checkpoint(None);
     let turn_duration_ms = turn_start.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
     if run_result.is_ok()
@@ -1527,6 +1558,11 @@ async fn run_print_inner(
             (Err(r), Err(p)) => Err(anyhow::anyhow!(
                 "{r:#}; also failed to persist session: {p:#}"
             )),
+            (Err(r), Ok(())) if json.is_none() && !agent.messages().is_empty() => {
+                let mode = if config.bare { " --bare" } else { "" };
+                let message = format!("{r}\nTo resume: gray{mode} --resume={session_id}");
+                Err(r.context(SavedPrintFailure(message)))
+            }
             (Err(r), _) => Err(r),
             (_, Err(p)) => Err(p),
             (Ok(_), Ok(_)) => Ok(()),

@@ -57,26 +57,21 @@ impl GrayApp {
                 last_group = Some(group);
                 list = list.child(
                     div()
-                        // Inside the scrolling column a header without this
-                        // shrinks to nothing and overlaps the first row.
                         .flex_shrink_0()
                         .px(px(10.))
                         .pt_2()
                         .pb_1()
-                        .text_size(px(10.))
-                        .font_medium()
-                        .text_color(t.muted_foreground.opacity(faint(&t, 0.55)))
+                        .text_size(px(11.))
+                        .font_family(t.mono_font_family.clone())
+                        .text_color(t.muted_foreground)
                         .child(group.to_uppercase()),
                 );
                 child_ix += 1;
             }
             if i == sel {
-                // Reveal the group header too when the first row is selected.
                 sel_child = if i == 0 { 0 } else { child_ix };
             }
             child_ix += 1;
-            // Bare category hints repeat the group header; keep real detail
-            // (project path, skill source, command description).
             let hint = if grouped && PALETTE_CATEGORY_HINTS.contains(&hint.as_str()) {
                 String::new()
             } else {
@@ -98,14 +93,10 @@ impl GrayApp {
                     .gap_2()
                     .text_size(px(13.))
                     .cursor_pointer()
-                    // A soft tint marks the selection; a solid accent fill
-                    // shouted over every row it passed.
                     .when(selected, |s| s.bg(t.foreground.opacity(0.09)))
                     .when(!selected, |s| s.hover(|s| s.bg(t.foreground.opacity(0.05))))
                     .active(|s| s.bg(t.foreground.opacity(0.12)))
                     .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                        // Mouse movement (not hover) moves the highlight, so a
-                        // list scrolling under a resting pointer doesn't steal it.
                         if this.palette_sel != i {
                             this.palette_sel = i;
                             cx.notify();
@@ -169,7 +160,7 @@ impl GrayApp {
                     .max_h(px(460.))
                     .border_1()
                     .border_color(float_border(&t))
-                    .bg(glass_bg(&t))
+                    .bg(t.popover)
                     .relative()
                     .child(
                         div().p_2().child(
@@ -183,8 +174,7 @@ impl GrayApp {
                                 }),
                         ),
                     )
-                    .child(list)
-                    .child(glass_fx(&t)),
+                    .child(list),
                 "palette-in",
                 motion::POPOVER_MS,
                 6.,
@@ -326,9 +316,6 @@ impl GrayApp {
             cx,
         ));
 
-        // The label column keeps a readable minimum width; the control is
-        // capped and wraps (a long option list used to squeeze the label to
-        // one character per line).
         let row = |label: &str, desc: &str, control: AnyElement| {
             h_flex()
                 .py_3()
@@ -456,6 +443,18 @@ impl GrayApp {
                                             }
                                         })),
                                 )
+                                .child(
+                                    Button::new("settings-reload-palette")
+                                        .small()
+                                        .icon(GIcon::RefreshCw)
+                                        .tooltip(format!(
+                                            "Reload {}",
+                                            crate::data_dir().join("theme.json").display()
+                                        ))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.run(Cmd::ReloadTheme, window, cx);
+                                        })),
+                                )
                                 .into_any_element(),
                         ))
                     })
@@ -536,7 +535,6 @@ impl GrayApp {
                     ));
             }
             _ => {
-                // w = None: a full-width bar (a px(f32::MAX) width overflows the card).
                 let bar = |w: Option<f32>, h: f32, c: Hsla| {
                     let d = div().h(px(h)).bg(c).max_w_full();
                     match w {
@@ -796,7 +794,6 @@ impl GrayApp {
                 .absolute()
                 .inset_0()
                 .bg(t.background)
-                .child(glass_fx(&t))
                 .child(motion::enter(
                     h_flex().size_full().child(nav_col).child(content),
                     "settings-panel-in",

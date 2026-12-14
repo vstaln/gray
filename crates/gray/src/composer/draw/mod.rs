@@ -60,9 +60,6 @@ pub(crate) fn attachment_cells(attachments: &[std::path::PathBuf], text: &str) -
     )
 }
 
-/// Completion rows that fit in `room` band rows: the panel needs one spacer
-/// row above the box, and a panel that cannot fit at least one row is hidden
-/// rather than drawn over the box.
 pub(crate) fn popup_rows(matches: usize, room: u16) -> usize {
     matches
         .min(PANEL_ROWS)
@@ -94,8 +91,6 @@ pub(crate) fn trim_to_allowance(counts: &mut [u16], allowance: u16) {
     }
 }
 
-/// The footer's `effort` segment. A composite (Fusion) label already names
-/// the lead's effort, so the segment stays empty there.
 fn effort_segment_text(effort_display: &str, composite: bool) -> String {
     match composite {
         false => effort_display.to_string(),
@@ -209,16 +204,15 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
     let stream_tail: Vec<Line<'static>> = tui.stream_tail_rows(w);
     let needs_seam = needs_seam(&tui.transcript) && !tail_starts_blank(&stream_tail);
     let dock_live = tui.status.is_some() || tui.hint_active().is_some();
-    // Home keeps one fixed toast row above the box, so a hint appearing or
-    // expiring never shifts the centered box.
+    let tail_gap = tail_gap_h(dock_live, &stream_tail);
+    let thinking_gap =
+        tui.status.is_some() && stream_tail.is_empty() && tui.between_thinking_lines();
     let status_h: u16 = if home_mode {
         1
     } else if tui.ask_modal.is_some() {
-        // A question carries its own "esc cancel" hint; the status pill's
-        // two rows would only sit blank above it.
         u16::from(needs_seam)
     } else {
-        status_dock_h(dock_live, needs_seam)
+        status_dock_h(dock_live, needs_seam, thinking_gap)
     };
 
     let seam_h: u16 = u16::from(needs_seam);
@@ -252,7 +246,6 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
         })
         .sum::<u16>()
         .saturating_add(u16::from(tui.live_tool_overflow() > 0));
-    let tail_gap = tail_gap_h(dock_live, &stream_tail);
     let tail_est = stream_tail.len() as u16 + tail_gap;
 
     let chips = attachment_cells(&tui.attachments, &text);
@@ -287,8 +280,6 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
             tui.action.prompt_glyph(),
         )
     };
-    // An approval/question prompt owns the bottom band: the input box (and
-    // its cursor) step aside until it closes.
     let asking = tui.ask_modal.is_some();
     let ask_gap = u16::from(asking);
     let box_h = if asking {
@@ -297,12 +288,6 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
         ibox.lines.len().max(1) as u16
     };
 
-    // The completion popup shows only as many rows as the band can hold
-    // next to the box and footer, so the whole panel always paints and the
-    // band grows by exactly the panel it draws.
-    // On home the popup drops down from the input band over the model and
-    // hint rows instead of opening above it: the box stays put and the
-    // welcome banner above is never scrolled away by a transient menu.
     let below_band = (ibox.lines.len().saturating_sub(ibox.lead_h + ibox.band_h)) as u16;
     let home_room = rows
         .saturating_sub(tui.terminal.viewport_area.y + status_h + box_h.saturating_sub(below_band));
@@ -422,7 +407,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
             uncached.map(|t| {
                 (
                     format!(
-                        "~{} uncached \u{b7} /new to start fresh",
+                        "~{} uncached \u{b7} /continue to start fresh",
                         crate::setup::format_context_length(t)
                     ),
                     crate::theme::theme().hue_orange,
@@ -487,7 +472,6 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
         if let Some(m) = ask_modal.as_ref()
             && ask_rows.len() > rows_h[0] as usize
         {
-            // Too tall for the band: fold the subject, keep the options.
             ask_rows = ask::ask_lines(m, w, rows_h[0] as usize);
         }
         queued_preview.truncate(rows_h[1] as usize);
@@ -533,7 +517,6 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
         let footer_y = panel_y;
 
         if asking {
-            // No status pill while a question owns the band (see status_h).
         } else if let Some((started, label)) = &tui.status {
             let label_text = format!(" {} {label}\u{2026}", crate::tui::glyph("\u{2b21}", "o"));
 
@@ -555,7 +538,12 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
             ));
             frame.render_widget(
                 Paragraph::new(Line::from(spans)),
-                Rect::new(area.x, status_y + seam_h + tail_h, area.width, 1),
+                Rect::new(
+                    area.x,
+                    status_y + seam_h + tail_h + u16::from(thinking_gap),
+                    area.width,
+                    1,
+                ),
             );
         } else if let Some((shown, hint)) = &tui.hint
             && shown.elapsed() < super::HINT_TTL
@@ -567,7 +555,6 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
                 ))
             });
             line.spans.insert(0, Span::raw(" "));
-            // On home the toast sits over the centered box, not at column 0.
             let x = if home_mode {
                 (area.x + ibox.x as u16).min(area.right())
             } else {
@@ -624,8 +611,6 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
                 );
             }
         }
-        // The rows framing a question are band padding, like the input
-        // box's own top/bottom rows: paint them, or they read as black bars.
         if asking {
             for y in [ask_y.saturating_sub(ask_gap), ask_y + ask_h] {
                 if y >= area.y && y < area.bottom() {
@@ -742,7 +727,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
             let th = crate::theme::theme();
             let (text, style) = match banner {
                 crate::composer::action::ActionBanner::Error(e) => {
-                    (e, Style::default().fg(th.error))
+                    (format!(" {e}"), Style::default().fg(th.error))
                 }
                 crate::composer::action::ActionBanner::Running { text, hint } => {
                     let hint_w = hint.chars().count();
@@ -838,8 +823,6 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
             };
             let rect = Rect::new(pop_x, pop_y, pop_w, pop_h);
             if home_drop {
-                // Blank the home rows the dropdown covers, edge to edge, so
-                // no half-hidden model/hint text pokes out beside it.
                 let covered = Rect::new(area.x, pop_y, area.width, pop_h).intersection(area);
                 frame.render_widget(ratatui::widgets::Clear, covered);
                 frame.render_widget(
@@ -848,9 +831,6 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
                 );
             }
             if !home_drop {
-                // The menu rows and the spacer above them are band padding,
-                // like the rows framing a question: paint them edge to edge
-                // or the cells beside the menu read as a black bar.
                 let top = pop_y.saturating_sub(1).max(area.y);
                 let band = Rect::new(area.x, top, area.width, box_y.saturating_sub(top))
                     .intersection(area);
@@ -957,18 +937,11 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
         if !home_mode {
             let (max_tokens, max_label) = crate::setup::model_context_info(&tui.model_name);
 
-            let has_usage = tui.latest_usage.or(tui.cumulative_usage).is_some();
-            let (used_tokens, hit_rate) = if let Some(u) = tui.latest_usage.or(tui.cumulative_usage)
-            {
-                (
-                    super::live_context_total(Some(u), tui.streamed_bytes),
-                    u.cache_hit_rate() * 100.0,
-                )
-            } else if tui.streamed_bytes > 0 {
-                (super::live_context_total(None, tui.streamed_bytes), 0.0)
-            } else {
-                (0, 0.0)
-            };
+            let used_tokens = super::live_context_total(
+                tui.latest_usage.or(tui.cumulative_usage),
+                tui.streamed_bytes,
+            );
+            let hit_rate = tui.cache.hit_rate();
             let ctx_pct = (used_tokens * 100).checked_div(max_tokens).unwrap_or(0);
             let ctx_display = format!(
                 "{} / {}",
@@ -976,9 +949,11 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
                 max_label
             );
             let ctx_compact = format!("ctx {ctx_pct}%");
-            let cache_display = format!("{hit_rate:.1}% cache");
+            let cache_display = hit_rate
+                .map(|rate| format!("{:.1}% cache", rate * 100.0))
+                .unwrap_or_default();
 
-            let cache_color = if hit_rate > 0.0 {
+            let cache_color = if hit_rate.is_some_and(|rate| rate > 0.0) {
                 crate::theme::theme().cache_hit
             } else {
                 crate::theme::theme().text_faint
@@ -1036,7 +1011,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
                     },
                     "context" if level.get() > 2 => Seg::new(ctx_compact.clone(), muted),
                     "context" => Seg::new(ctx_display.clone(), muted),
-                    "cache" if !has_usage || uncached.is_some() => Seg::new("", muted),
+                    "cache" if hit_rate.is_none() || uncached.is_some() => Seg::new("", muted),
                     "cache" => Seg::new(cache_display.clone(), cache_color),
                     "timer" => cache_timer
                         .as_ref()

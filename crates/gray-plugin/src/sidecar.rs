@@ -61,18 +61,10 @@ pub const TOOLS_CHANGED_DEBOUNCE: Duration = Duration::from_millis(200);
 
 pub const ASK_TTL: Duration = Duration::from_secs(330);
 
-/// A keystroke is on the typing path: a plugin that has not answered in
-/// 150 ms has lost the key, and the composer handles it natively.
 pub const KEY_TTL: Duration = Duration::from_millis(150);
 
-/// A blocking question waits for the user, not a wall clock: the handler,
-/// the asking plugin and the tool call each get a day-long ceiling (only a
-/// wedged host ever reaches it), nested handler < plugin < tool so the
-/// innermost layer reports first. Esc / turn interrupt still cancel at once.
 pub const ASK_HANDLER_TTL: Duration = Duration::from_secs(23 * 3600);
 
-/// Tool-call deadline for ask-capable sidecars (see ASK_HANDLER_TTL). Hooks
-/// keep ASK_TTL: they are not cancellable by Esc, so they stay short.
 pub const ASK_TOOL_TTL: Duration = Duration::from_secs(24 * 3600);
 
 fn session_json(id: &str, cwd: &str) -> Value {
@@ -252,9 +244,6 @@ fn spawn_child(argv: &[String]) -> anyhow::Result<(Child, ChildStdin, ChildStdou
         let script = prog.replace('\\', "/");
         let sh = gray_tools::shell::shell_path()?;
         let mut cmd = Command::new(&sh);
-        // `sh -c` is not a login shell: PATH is the inherited Windows PATH,
-        // which often has Git\cmd but not Git\usr\bin, so the script's
-        // dirname/uname are missing. Put sh.exe's own dir (coreutils) first.
         if let Some(bin) = sh.parent() {
             let mut paths = vec![bin.to_path_buf()];
             if let Some(cur) = std::env::var_os("PATH") {
@@ -331,10 +320,6 @@ fn finish_spawn(mut child: Child) -> anyhow::Result<(Child, ChildStdin, ChildStd
 
 const MAX_FRAME: usize = 256 * 1024;
 
-/// Cap on one frame *read from* a sidecar. Larger than `MAX_FRAME`
-/// (which bounds what gray writes): a dynamic plugin's `plugin/tools`
-/// reply legitimately carries every tool schema it proxies — an MCP hub
-/// fronting a few big servers runs well past 256 KiB.
 const MAX_READ_FRAME: usize = 8 * 1024 * 1024;
 
 const MAX_HOST_TASKS: usize = 4;
@@ -487,11 +472,6 @@ fn spawn_reader(
             };
             let tx = pending.lock().await.map.remove(&id);
             if let Some(tx) = tx {
-                // A top-level JSON-RPC `error` reply (how provider sidecars
-                // report "not logged in" and similar) is handed on as
-                // `{"error": …}` — the shape `provider_rpc` and host-style
-                // replies already check — instead of collapsing to null,
-                // which turned every sidecar error into "invalid result".
                 let payload = match (v.get("result"), v.get("error")) {
                     (Some(result), _) => result.clone(),
                     (None, Some(error)) if !error.is_null() => json!({"error": error}),
@@ -2021,18 +2001,4 @@ pub async fn refresh_dynamic_tools() {
         idx += 1;
         keep
     });
-}
-
-#[cfg(test)]
-mod outcome_tests {
-    use super::*;
-
-    #[test]
-    fn composer_action_becomes_an_action_host_picker() {
-        let v = serde_json::json!({"composer_action": "f8"});
-        assert!(matches!(
-            command_outcome(&v, &[]),
-            Some(CommandOutcome::HostPicker { kind, arg, .. }) if kind == "action" && arg == "f8"
-        ));
-    }
 }

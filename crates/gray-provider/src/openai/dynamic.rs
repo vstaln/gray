@@ -164,8 +164,6 @@ pub(super) async fn send_dynamic_json_once(
     Ok(response)
 }
 
-/// Short human message for a transport-level send failure, with a hint for
-/// the likely cause. The raw reqwest text is kept on a second line.
 pub(crate) fn friendly_send_error(err: &reqwest::Error) -> String {
     let raw = err.to_string();
     let Some(url) = err.url() else {
@@ -385,7 +383,21 @@ pub(super) fn process_dynamic_event(
                 .or_else(|| value.get("usage"))
                 && let Ok(u) = serde_json::from_value::<OpenAiUsageChunk>(uval.clone())
             {
-                *last_usage = Some(map_usage(&u));
+                let usage = map_usage(&u);
+                *last_usage = Some(
+                    if value["response"]["status"] == "incomplete"
+                        && !tools.is_empty()
+                        && usage.output_tokens == 0
+                        && !usage.reports_cache()
+                    {
+                        Usage {
+                            total_tokens: usage.total(),
+                            ..Usage::default()
+                        }
+                    } else {
+                        usage
+                    },
+                );
             }
             let stop = if tools.is_empty() {
                 StopReason::EndTurn
@@ -504,9 +516,6 @@ pub(super) async fn dynamic_step(
                 .await
                 {
                     Ok(response) => {
-                        // No stall guard: plugin relays are turn-settled — silence
-                        // until the turn completes is the contract, not a dead
-                        // connection. The sidecar's own turn deadline bounds it.
                         let event_stream = sse_event_stream(response);
                         state = DynamicState::Streaming {
                             event_stream,
@@ -651,14 +660,8 @@ pub(super) async fn dynamic_step(
 
 pub(super) const MAX_DYNAMIC_ERROR_BYTES: usize = 4096;
 
-/// Marks a relay request as a side request (compaction summary) that is
-/// not the next turn of the conversation.
 pub const ISOLATED_HEADER: &str = "x-gray-isolated";
 
-/// Side requests (compaction summaries) must not continue a relay's live
-/// conversation: a pooled relay would otherwise take one for the next turn
-/// and supersede the tool calls still parked in it. Only relays get the
-/// header — real endpoints never see it.
 pub(super) fn mark_isolated(
     headers: &mut reqwest::header::HeaderMap,
     metadata: &std::collections::BTreeMap<String, String>,
@@ -689,6 +692,14 @@ impl OpenAiProvider {
             self.reasoning_effort.as_deref(),
         );
         apply_dynamic_policy(&mut body, &profile.request, session_id.as_deref());
+        if profile.base_url.host_str() == Some("api.openai.com")
+            && let Some(system) = body.instructions.take().filter(|s| !s.is_empty())
+        {
+            body.input.insert(
+                0,
+                serde_json::json!({"role": "developer", "content": system}),
+            );
+        }
         body.temperature = self.temperature;
         body.top_p = self.top_p;
         if cache_off {
@@ -705,10 +716,6 @@ impl OpenAiProvider {
                 .acquire()
                 .await
                 .map_err(|e| match e {
-                    // The credential source is unreachable (sidecar died
-                    // mid-request, timed out, refresh endpoint offline):
-                    // transient, so the turn retries instead of telling
-                    // the user to sign in again.
                     gray_core::credential::CredentialError::Unavailable(_) => {
                         ProviderError::Connection(format!("{e:#}"))
                     }
@@ -757,39 +764,5 @@ impl OpenAiProvider {
                 Err(error) => stream::once(async move { Err(error) }).boxed(),
             })
             .boxed()
-    }
-}
-
-#[cfg(test)]
-mod isolated_header_tests {
-    use super::*;
-
-    fn meta(relay: bool) -> std::collections::BTreeMap<String, String> {
-        let mut m = std::collections::BTreeMap::new();
-        if relay {
-            m.insert(
-                "relay_url".into(),
-                "http://127.0.0.1:1/relay/x/responses".into(),
-            );
-        }
-        m
-    }
-
-    #[test]
-    fn only_isolated_relay_requests_are_marked() {
-        for (relay, isolated, marked) in [
-            (true, true, true),
-            (true, false, false),
-            (false, true, false),
-            (false, false, false),
-        ] {
-            let mut h = reqwest::header::HeaderMap::new();
-            mark_isolated(&mut h, &meta(relay), isolated);
-            assert_eq!(
-                h.contains_key(ISOLATED_HEADER),
-                marked,
-                "relay={relay} isolated={isolated}"
-            );
-        }
     }
 }

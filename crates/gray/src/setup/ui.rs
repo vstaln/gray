@@ -9,7 +9,7 @@ pub struct BackgroundSnapshot {
     pub thinking_effort: String,
     pub prompt_text: String,
     pub used_tokens: usize,
-    pub cache_hit_rate: f64,
+    pub cache_hit_rate: Option<f64>,
     pub home: bool,
     pub home_notice: Option<String>,
     pub plugin_stats: Option<String>,
@@ -18,15 +18,10 @@ pub struct BackgroundSnapshot {
     pub home_session: Option<String>,
     pub attachments: Vec<std::path::PathBuf>,
     pub screen: Option<ratatui::buffer::Buffer>,
-    /// Memoized `rebuild_transcript` keyed on (cols, rows). Modal loops
-    /// repaint this backdrop every frame, but the snapshot is frozen —
-    /// shared across clones so a modal's copy stays warm.
     #[allow(clippy::type_complexity)]
     pub transcript_cache: std::rc::Rc<
         std::cell::RefCell<Option<(usize, u16, std::rc::Rc<Vec<ratatui::text::Line<'static>>>)>>,
     >,
-    /// Memoized painted backdrop keyed on (area, theme); see
-    /// [`render_dimmed_background`].
     pub backdrop_cache: std::rc::Rc<
         std::cell::RefCell<
             Option<(
@@ -54,7 +49,7 @@ impl BackgroundSnapshot {
             thinking_effort: "high".to_string(),
             prompt_text: String::new(),
             used_tokens: 0,
-            cache_hit_rate: 0.0,
+            cache_hit_rate: None,
             home: true,
             home_notice: None,
             plugin_stats: None,
@@ -69,8 +64,6 @@ impl BackgroundSnapshot {
     }
 
     pub fn rebuild_transcript(&self, w: usize) -> std::rc::Rc<Vec<ratatui::text::Line<'static>>> {
-        // Skip the ioctl off-tty (tests, pipes): the fallback is constant and
-        // a terminal's ownness can't change for stdout.
         static IS_TTY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let rows = if *IS_TTY.get_or_init(|| std::io::IsTerminal::is_terminal(&std::io::stdout())) {
             crossterm::terminal::size().map(|(_, r)| r).unwrap_or(24)
@@ -180,9 +173,6 @@ fn pad_backdrop_line(
     line
 }
 
-/// Paint the frozen backdrop behind a modal. Modal loops call this every
-/// frame, but the snapshot never changes while the modal is open, so the
-/// painted cells are memoized per (area, theme) and copied in afterwards.
 pub fn render_dimmed_background(frame: &mut ratatui::Frame, bg: &BackgroundSnapshot) {
     let area = frame.area();
     if area.width == 0 || area.height == 0 {
@@ -355,7 +345,10 @@ fn paint_dimmed_background(
 
     let (_, max_label) = model_context_info(&bg.model_name);
     let ctx_display = format!("{}/{}", format_context_length(bg.used_tokens), max_label);
-    let cache_display = format!("{:.1}% cache", bg.cache_hit_rate * 100.0);
+    let cache_display = bg
+        .cache_hit_rate
+        .map(|rate| format!(" · {:.1}% cache", rate * 100.0))
+        .unwrap_or_default();
 
     let model_display = friendly_model_name(&bg.model_name);
 
@@ -381,20 +374,13 @@ fn paint_dimmed_background(
     } else {
         model_display.clone()
     };
-    let left_len = 2 + ctx_display.chars().count() + 3 + cache_display.chars().count();
+    let left_len = 2 + ctx_display.chars().count() + cache_display.chars().count();
     let pad_len = w.saturating_sub(left_len + right_text.chars().count());
 
     let footer_line = Line::from(vec![
         Span::styled("  ", Style::default().bg(backdrop_bg())),
         Span::styled(
             ctx_display,
-            Style::default()
-                .fg(footer_cwd_color)
-                .add_modifier(Modifier::DIM)
-                .bg(backdrop_bg()),
-        ),
-        Span::styled(
-            " · ",
             Style::default()
                 .fg(footer_cwd_color)
                 .add_modifier(Modifier::DIM)
@@ -512,8 +498,6 @@ fn paint_dimmed_background(
     if needs_gap {
         full_screen_lines.push(pad_backdrop_line(Line::from(""), w));
     }
-    // Same as the home band above: keep the composer box's silhouette but
-    // drop its text so a dimmed prompt can't peek out beside the modal.
     for l in bottom_box_lines {
         let mut line = Line::from("").style(l.style);
         if line.style.bg.is_none() {

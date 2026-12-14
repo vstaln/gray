@@ -1,7 +1,5 @@
 use super::*;
 
-/// What survives a history rewrite: a tool round by its call id (soft
-/// elision rewrites the result body, not the id), anything else by content.
 pub(super) fn carry_key(m: &Message) -> Option<String> {
     let id = m.content.iter().find_map(|b| match b {
         ContentBlock::ToolUse { id, .. } | ContentBlock::ToolResult { id, .. } => Some(id),
@@ -13,9 +11,6 @@ pub(super) fn carry_key(m: &Message) -> Option<String> {
     }
 }
 
-/// Timestamp/usage/duration of the active entries (after the last
-/// boundary), so a replacement re-states kept messages as they were rather
-/// than stamping the whole transcript with the rewrite time.
 pub(super) fn carried_meta(
     text: &str,
 ) -> std::collections::HashMap<String, std::collections::VecDeque<CarriedMeta>> {

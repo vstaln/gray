@@ -1,90 +1,34 @@
 use super::*;
 
-/// Hairline for floating surfaces — a step up from the page hairline.
 pub(super) fn float_border(t: &Theme) -> Hsla {
     t.foreground.opacity(0.24)
 }
 
-pub(super) fn glass_bg(t: &Theme) -> Hsla {
-    // Nearly opaque: without a backdrop blur (X11), lower alphas let the
-    // transcript text read through palettes and popovers.
-    if t.mode.is_dark() {
-        hex(0x232325).opacity(0.95)
-    } else {
-        hex(0xf7f6f4).opacity(0.96)
-    }
-}
-
-/// Absolute overlays that make a sharp box read as glass: bright top + left
-/// catch-light hairlines and a faint sheen fading over the top ~90px.
-pub(super) fn glass_fx(t: &Theme) -> Div {
-    div()
-        .absolute()
-        .inset_0()
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .h(px(1.))
-                .bg(t.foreground.opacity(0.13)),
-        )
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left_0()
-                .w(px(1.))
-                .bg(t.foreground.opacity(0.10)),
-        )
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .h(px(88.))
-                .bg(linear_gradient(
-                    180.,
-                    linear_color_stop(t.foreground.opacity(0.05), 0.),
-                    linear_color_stop(transparent_black(), 1.),
-                )),
-        )
-}
-
-/// Overlay scrim: lighter in light mode so the page doesn't go muddy.
 pub(super) fn scrim(t: &Theme) -> Hsla {
     hsla(0., 0., 0., if t.mode.is_dark() { 0.4 } else { 0.18 })
 }
 
-/// Lineless divider for the main split: paints nothing at rest, a soft pill
-/// when the pointer owns the handle (hit band + cursor stay with gpui-base).
-pub(super) fn lineless_handle() -> base::ResizeHandleRenderer {
+pub(super) fn workbench_handle() -> base::ResizeHandleRenderer {
     std::rc::Rc::new(|handle, _w, cx| {
         let engaged = handle.state() != base::ResizeHandleState::Idle;
+        let t = cx.theme();
         Some(
             div()
                 .size_full()
                 .flex()
                 .items_center()
                 .justify_center()
-                .when(engaged, |s| {
-                    s.child(
-                        div()
-                            .w(px(3.))
-                            .h(px(24.))
-                            .rounded_full()
-                            .bg(cx.theme().foreground.opacity(0.18)),
-                    )
-                })
+                .child(
+                    div()
+                        .w(px(if engaged { 2. } else { 1. }))
+                        .h_full()
+                        .bg(if engaged { t.ring } else { t.border }),
+                )
                 .into_any_element(),
         )
     })
 }
 
-/// Palette group (sort rank, header) for a command.
 pub(super) fn cmd_group(cmd: &Cmd) -> (u8, &'static str) {
     use Cmd::*;
     match cmd {
@@ -117,7 +61,7 @@ pub(super) fn cmd_group(cmd: &Cmd) -> (u8, &'static str) {
         Checkpoint | Restore | TurnDiff | HeadDiff | Branch(_) | NewBranch(_) | Worktree(_)
         | DiscardChanges => (5, "Git"),
         Settings | SettingsSection(_) | SetNotify(_) | SetAutoAccept(_) | SetAutosave(_)
-        | ToggleTheme | SetBackground(_) => (6, "Settings"),
+        | ToggleTheme | ReloadTheme | SetBackground(_) => (6, "Settings"),
         Project(_) | AddProject(_) => (7, "Project"),
         UseSkill(_) | ResumeSession(_) | Gray(_) => (8, "Gray"),
         PluginInstall(_) | PluginRemove(_) | PluginEnable(..) => (9, "Plugins"),
@@ -136,10 +80,6 @@ pub(super) fn fuzzy(hay: &str, needle: &str) -> bool {
         .all(|c| it.any(|h| h == c))
 }
 
-/// Rank a path for a lowercase query; higher is better, None = no match.
-/// Filename hits beat directory hits, contiguous beats scattered, and a
-/// subsequence that falls apart into many fragments is no match at all (a
-/// loose subsequence matched "session" against `assets/app-icon.png`).
 pub(super) fn path_score(path: &str, q: &str) -> Option<i32> {
     let q: String = q.chars().filter(|c| !c.is_whitespace()).collect();
     if q.is_empty() {
@@ -161,9 +101,6 @@ pub(super) fn path_score(path: &str, q: &str) -> Option<i32> {
         let boundary = at == 0 || matches!(lower.as_bytes()[at - 1], b'/' | b'_' | b'-' | b'.');
         return Some(4_000 + if boundary { 500 } else { 0 } + short);
     }
-    // Subsequence: try each start of the first char, extend preferring the
-    // adjacent char, then a word-boundary hit, then the nearest; keep the
-    // attempt with the fewest fragments.
     let hay: Vec<char> = lower.chars().collect();
     let qc: Vec<char> = q.chars().collect();
     let name_start = hay.len() - name.chars().count();
@@ -214,7 +151,6 @@ pub(super) fn path_score(path: &str, q: &str) -> Option<i32> {
     Some(2_000 - runs as i32 * 100 + bonus + short)
 }
 
-/// Best `limit` paths for `q`, best first.
 pub(super) fn rank_paths(paths: Vec<String>, q: &str, limit: usize) -> Vec<String> {
     let mut scored: Vec<(i32, String)> = paths
         .into_iter()
@@ -254,9 +190,6 @@ pub(super) fn provider_brand(provider: &str) -> Option<&'static str> {
         _ if has("nous") => "icons/nous.svg",
         _ if has("muse") => "icons/muse.svg",
         _ if has("gmi") => "icons/gmi-cloud.svg",
-        // The gray CLI itself gets the gray mark; any other provider it routes
-        // to without a logo of its own gets a neutral chip, so unknown
-        // providers don't all look like gray.
         _ if p == "gray" => "icons/gray-logo.svg",
         _ if crate::provider::is_gray_provider(provider) => "icons/provider.svg",
         _ => return None,
@@ -294,7 +227,7 @@ pub(super) fn chip(
         .h(px(20.))
         .px(px(6.))
         .text_size(px(11.5))
-        .text_color(t.muted_foreground.opacity(faint(t, 0.9)))
+        .text_color(t.muted_foreground)
         .cursor_pointer()
         .hover(|s| s.bg(t.foreground.opacity(0.06)).text_color(t.foreground))
         .active(|s| s.bg(t.foreground.opacity(0.10)))
@@ -302,8 +235,6 @@ pub(super) fn chip(
         .child(label.into())
 }
 
-/// Message rise-in (opacity + 10px), only for items that arrived after the
-/// thread was opened. Keyed by item id so it plays once per mount.
 pub(super) fn rise(el: AnyElement, item: &Item, new: bool) -> AnyElement {
     if !new {
         return el;
@@ -318,8 +249,6 @@ pub(super) fn rise(el: AnyElement, item: &Item, new: bool) -> AnyElement {
     .into_any_element()
 }
 
-/// Opacity for secondary text: dark mode keeps the subtle value; light mode
-/// floors it so it stays readable (>= ~3:1) on a white background.
 pub(super) fn faint(t: &Theme, dark: f32) -> f32 {
     if t.mode.is_dark() {
         dark
@@ -328,8 +257,6 @@ pub(super) fn faint(t: &Theme, dark: f32) -> f32 {
     }
 }
 
-/// The keystroke actually bound to `action`, formatted for display
-/// ("Ctrl+Shift+F"), so hints can't drift from `bind_keys`.
 pub(super) fn key_hint(action: &dyn Action, cx: &App) -> Option<String> {
     let keymap = cx.key_bindings();
     let keymap = keymap.borrow();
@@ -338,8 +265,6 @@ pub(super) fn key_hint(action: &dyn Action, cx: &App) -> Option<String> {
     Some(Kbd::format(ks.as_keystroke()))
 }
 
-/// A keycap chip for a formatted binding ("Ctrl+Shift+F" -> Ctrl Shift F).
-/// `on_accent` inverts it for the solid amber selection bar.
 pub(super) fn key_chip(keys: &str, t: &Theme, on_accent: bool) -> Div {
     let mut row = h_flex().gap_0p5().flex_none();
     for part in keys.split('+') {
@@ -370,7 +295,119 @@ pub(super) fn hex(v: u32) -> Hsla {
     rgb(v).into()
 }
 
+#[derive(Default)]
+pub(super) struct ThemeOverrides {
+    dark: HashMap<String, u32>,
+    light: HashMap<String, u32>,
+}
+
+impl ThemeOverrides {
+    fn read() -> Result<Option<Self>, String> {
+        use std::io::{ErrorKind, Read};
+
+        const LIMIT: u64 = 65_536;
+        const COLORS: &[&str] = &[
+            "accent",
+            "accent_ink",
+            "signal",
+            "background",
+            "ink",
+            "surface",
+            "raised",
+            "line",
+            "muted",
+        ];
+        let path = crate::data_dir().join("theme.json");
+        let meta = match std::fs::metadata(&path) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.to_string()),
+        };
+        if !meta.is_file() || meta.len() > LIMIT {
+            return Err("Expected a file of at most 64 KiB.".into());
+        }
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)
+            .and_then(|file| file.take(LIMIT + 1).read_to_end(&mut bytes))
+            .map_err(|e| e.to_string())?;
+        if bytes.len() as u64 > LIMIT {
+            return Err("File exceeds 64 KiB.".into());
+        }
+        let data: serde_json::Value = serde_json::from_slice(&bytes)
+            .map_err(|e| format!("Invalid JSON at line {}, column {}.", e.line(), e.column()))?;
+        let mut result = Self::default();
+        for (mode, colors) in data
+            .as_object()
+            .ok_or("Expected an object with dark or light colors.")?
+        {
+            let palette = match mode.as_str() {
+                "dark" => &mut result.dark,
+                "light" => &mut result.light,
+                _ => return Err("Only dark and light groups are supported.".into()),
+            };
+            let colors = colors
+                .as_object()
+                .ok_or_else(|| format!("{mode} must be an object."))?;
+            for (name, value) in colors {
+                if !COLORS.contains(&name.as_str()) {
+                    return Err(format!("Unknown color in {mode}. Check the field names."));
+                }
+                let color = value
+                    .as_str()
+                    .and_then(|s| s.strip_prefix('#'))
+                    .filter(|s| s.len() == 6 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                    .and_then(|s| u32::from_str_radix(s, 16).ok())
+                    .ok_or_else(|| format!("{mode}.{name} needs #RRGGBB."))?;
+                palette.insert(name.clone(), color);
+            }
+        }
+        Ok(Some(result))
+    }
+}
+
+impl GrayApp {
+    pub(super) fn reload_theme(&mut self, explicit: bool, cx: &mut App) {
+        match ThemeOverrides::read() {
+            Ok(Some(next)) => {
+                self.theme_overrides = next;
+                if explicit {
+                    self.toast("Theme reloaded", false);
+                }
+            }
+            Ok(None) if explicit => {
+                let mode = if cx.theme().mode.is_dark() {
+                    "dark"
+                } else {
+                    "light"
+                };
+                self.toast(
+                    format!(r##"No theme.json. Try {{"{mode}":{{"accent":"#78B8A4"}}}}."##),
+                    true,
+                );
+                return;
+            }
+            Ok(None) => {}
+            Err(reason) => {
+                self.toast(format!("theme.json: {reason}"), true);
+                if explicit {
+                    return;
+                }
+            }
+        }
+        let colors = if cx.theme().mode.is_dark() {
+            &self.theme_overrides.dark
+        } else {
+            &self.theme_overrides.light
+        };
+        apply_palette(cx, colors);
+    }
+}
+
 pub fn apply_brand(cx: &mut App) {
+    apply_palette(cx, &HashMap::new());
+}
+
+fn apply_palette(cx: &mut App, palette: &HashMap<String, u32>) {
     let dark = cx.theme().mode.is_dark();
     let t = Theme::global_mut(cx);
     t.font_family = "Plus Jakarta Sans".into();
@@ -379,65 +416,57 @@ pub fn apply_brand(cx: &mut App) {
     t.mono_font_size = px(12.5);
     t.radius = px(0.);
     t.radius_lg = px(0.);
-    let accent = hex(0xd4a373);
+    let color = |name: &str, default: u32| hex(palette.get(name).copied().unwrap_or(default));
+    let accent = color("accent", 0xd4a373);
+    let accent_ink = color("accent_ink", 0x000000);
+    let hover = accent.blend(hex(0xffffff).opacity(0.22));
+    let active = accent.blend(hex(0xffffff).opacity(0.40));
     t.primary = accent;
-    t.primary_hover = hex(0xdfb891);
-    t.primary_active = hex(0xe8cdb0);
+    t.primary_hover = hover;
+    t.primary_active = active;
     t.ring = accent;
     t.caret = accent;
     t.button_primary = accent;
-    t.button_primary_hover = hex(0xdfb891);
-    t.button_primary_active = hex(0xe8cdb0);
-    t.danger = hex(0xb7513f);
+    t.button_primary_hover = hover;
+    t.button_primary_active = active;
+    t.danger = color("signal", 0xb7513f);
     t.warning = accent;
-    t.primary_foreground = hex(0x050506);
-    t.button_primary_foreground = hex(0x050506);
-    // One neutral ink at fixed alphas for every line and fill (monocode's trick).
-    let (bg, ink, side, pop, a) = if dark {
-        (
-            hex(0x1c1c1d),
-            hex(0xeceae7),
-            hex(0x18181a),
-            hex(0x232325),
-            [0.05, 0.06, 0.07, 0.10, 0.12, 0.15],
-        )
-    } else {
-        (
-            hex(0xf7f6f4),
-            hex(0x2b2a28),
-            hex(0xefeeeb),
-            hex(0xfdfcfb),
-            [0.05, 0.06, 0.07, 0.10, 0.12, 0.14],
-        )
-    };
+    t.primary_foreground = accent_ink;
+    t.button_primary_foreground = accent_ink;
+    let bg = color("background", if dark { 0x000000 } else { 0xf7f6f4 });
+    let ink = color("ink", if dark { 0xeceae7 } else { 0x2b2a28 });
+    let side = color("surface", if dark { 0x0b0b0d } else { 0xefeeeb });
+    let pop = color("raised", if dark { 0x141417 } else { 0xfdfcfb });
+    let line = color("line", if dark { 0x232329 } else { 0xd5d3cf });
+    let a = [0.05, 0.06, 0.10, 0.12, if dark { 0.15 } else { 0.14 }];
     let solid = |f: f32| bg.blend(ink.opacity(f));
     t.background = bg;
     t.foreground = ink;
     t.muted = solid(a[1]);
-    t.muted_foreground = if dark { hex(0x8b8a86) } else { hex(0x75736f) };
-    t.border = ink.opacity(a[2]);
-    t.input = ink.opacity(a[3] + 0.04);
+    t.muted_foreground = color("muted", if dark { 0x8b8a86 } else { 0x696763 });
+    t.border = line;
+    t.input = ink.opacity(a[2] + 0.04);
     t.popover = pop;
     t.popover_foreground = ink;
     t.secondary = ink.opacity(a[1]);
-    t.secondary_hover = ink.opacity(a[4]);
-    t.secondary_active = ink.opacity(a[5]);
+    t.secondary_hover = ink.opacity(a[3]);
+    t.secondary_active = ink.opacity(a[4]);
     t.secondary_foreground = ink;
-    t.accent = ink.opacity(a[3]);
+    t.accent = ink.opacity(a[2]);
     t.accent_foreground = ink;
     t.sidebar = side;
     t.sidebar_foreground = ink;
-    t.sidebar_border = ink.opacity(a[2]);
-    t.sidebar_accent = ink.opacity(a[3]);
+    t.sidebar_border = line;
+    t.sidebar_accent = ink.opacity(a[2]);
     t.sidebar_accent_foreground = ink;
     t.title_bar = bg;
-    t.title_bar_border = ink.opacity(a[2]);
+    t.title_bar_border = line;
     t.status_bar = side;
-    t.status_bar_border = ink.opacity(a[2]);
+    t.status_bar_border = line;
     t.list_hover = ink.opacity(a[0]);
-    t.list_active = ink.opacity(a[3]);
+    t.list_active = ink.opacity(a[2]);
     t.list_active_border = accent;
-    t.tab_active = ink.opacity(a[3]);
+    t.tab_active = ink.opacity(a[2]);
     t.tab_active_foreground = ink;
     t.selection = accent.opacity(0.30);
     t.tokens = gpui_kit::component::ThemeTokens::from(&t.colors);

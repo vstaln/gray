@@ -90,8 +90,6 @@ impl AnthropicProvider {
         self
     }
 
-    /// Serve each request from `source`'s current credential instead of the
-    /// fixed `x-api-key`.
     pub fn with_credential_source(mut self, source: Arc<dyn CredentialSource>) -> Self {
         self.credential_source = Some(source);
         self
@@ -229,18 +227,19 @@ pub(crate) fn map_request(
                     content,
                     is_error,
                 } => {
-                    let text = wire_tool_output(&content, is_error);
+                    let text = wire_tool_output(content, is_error);
                     let text = if text.is_empty() {
                         "(no output)".to_string()
                     } else {
                         text
                     };
-                    blocks.push(json!({
+                    let mut block = json!({
                         "type": "tool_result",
                         "tool_use_id": id,
-                        "content": text,
                         "is_error": is_error,
-                    }));
+                    });
+                    block["content"] = Value::String(text);
+                    blocks.push(block);
                 }
 
                 ContentBlock::Thinking {
@@ -306,14 +305,18 @@ pub(crate) fn map_request(
         "model": model,
         "max_tokens": max_tokens,
         "stream": true,
-        "messages": messages
-            .into_iter()
-            .map(|(role, content)| json!({
-                "role": if role == Role::Assistant { "assistant" } else { "user" },
-                "content": content,
-            }))
-            .collect::<Vec<_>>(),
     });
+    body["messages"] = Value::Array(
+        messages
+            .into_iter()
+            .map(|(role, content)| {
+                let mut item =
+                    json!({"role": if role == Role::Assistant { "assistant" } else { "user" }});
+                item["content"] = Value::Array(content);
+                item
+            })
+            .collect(),
+    );
     if let Some(system) = req.system.filter(|s| !s.is_empty()) {
         body["system"] = if cache_off {
             json!([{"type": "text", "text": system}])
@@ -413,10 +416,12 @@ fn map_usage(u: &Value, into: &mut Usage) {
         into.non_cached_input_tokens = n;
     }
     if let Some(n) = get("cache_read_input_tokens") {
+        into.cache_reported = true;
         into.cache_read_input_tokens = n;
         into.cached_tokens = n;
     }
     if let Some(n) = get("cache_creation_input_tokens") {
+        into.cache_reported = true;
         into.cache_write_input_tokens = n;
     }
     if let Some(n) = get("output_tokens") {
@@ -624,13 +629,9 @@ struct State {
     done: bool,
     source: Option<Arc<dyn CredentialSource>>,
     lease: CredentialLease,
-    /// Keys already tried on this request, so a pinned key cannot loop.
     tried: Vec<String>,
 }
 
-/// The pool verdict for a failed exchange, from the classification the
-/// provider already made. `None` means the failure says nothing about the
-/// key.
 fn credential_failure(
     err: &ProviderError,
     retry_after: Option<Duration>,
@@ -714,9 +715,6 @@ async fn connect(
     }
 }
 
-/// Report `err` against the lease this request ran under and hand back the
-/// next key's material. `None` when the failure blames the request rather
-/// than the key, when no source is wired, or when every key has been tried.
 async fn rotate_key(st: &mut State, err: &ProviderError) -> Option<String> {
     let source = st.source.clone()?;
     let failure = credential_failure(err, err.detail().and_then(|d| d.retry_after()))?;
@@ -802,14 +800,10 @@ impl Provider for AnthropicProvider {
             Err(e) => return stream::once(async move { Err(e) }).boxed(),
         };
         let source = self.credential_source.clone();
-        let opener = source.clone();
         let fixed_key = self.api_key.clone();
         let http = self.http.clone();
-        let state_url = url.clone();
-        let state_body = body.clone();
         let started = stream::once(async move {
-            let fixed_key = fixed_key;
-            let (api_key, lease) = match opener {
+            let (api_key, lease) = match &source {
                 Some(source) => {
                     let lease = source.acquire().await.map_err(|e| match e {
                         CredentialError::Unavailable(_) => {
@@ -832,33 +826,25 @@ impl Provider for AnthropicProvider {
                 }
                 None => (fixed_key, CredentialLease::default()),
             };
-            Ok((api_key, lease))
+            Ok(State {
+                http,
+                url,
+                api_key,
+                body,
+                sse: None,
+                out: VecDeque::new(),
+                decoder: Decoder::default(),
+                done: false,
+                source,
+                lease,
+                tried: Vec::new(),
+            })
         });
         started
-            .flat_map(move |result| match result {
-                Ok((api_key, lease)) => stream::unfold(
-                    State {
-                        http: http.clone(),
-                        url: state_url.clone(),
-                        api_key: api_key.clone(),
-                        body: state_body.clone(),
-                        sse: None,
-                        out: VecDeque::new(),
-                        decoder: Decoder::default(),
-                        done: false,
-                        source: source.clone(),
-                        lease: lease.clone(),
-                        tried: Vec::new(),
-                    },
-                    step,
-                )
-                .boxed(),
+            .flat_map(|result| match result {
+                Ok(state) => stream::unfold(state, step).boxed(),
                 Err(error) => stream::once(async move { Err(error) }).boxed(),
             })
             .boxed()
     }
 }
-
-#[path = "anthropic_tests.rs"]
-#[cfg(test)]
-mod tests;

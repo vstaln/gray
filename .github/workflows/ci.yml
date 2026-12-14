@@ -26,8 +26,7 @@ jobs:
   changes:
     # Docs-only changes (docs/, top-level *.md) cannot change the binary or a
     # test, so the Rust jobs below are skipped for them. A job skipped by `if`
-    # reports success, so required checks still resolve. crates/gray/gray-skill.md
-    # is compiled in and is deliberately NOT excluded.
+    # reports success, so required checks still resolve.
     runs-on: ubuntu-latest
     permissions:
       contents: read

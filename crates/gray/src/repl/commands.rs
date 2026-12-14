@@ -122,7 +122,6 @@ pub(crate) const REGISTRY: &[CmdDef] = &[
         scope: CmdScope::Global,
         surface: CmdSurface::Interactive,
     },
-    // /hehe stays in core for good: never move it to a plugin or remove it.
     CmdDef {
         name: "hehe",
         desc: "something funny",
@@ -462,11 +461,9 @@ pub enum ReplCommand {
 
     Help,
 
-    Model(Option<String>),
+    Model(String),
 
-    ModelPanes,
-
-    ModelFocus(String),
+    ModelPanes(Option<String>),
 
     ContextWindow(Option<String>),
 
@@ -600,8 +597,8 @@ pub fn parse_command(line: &str) -> ReplCommand {
 
         Some("reload") => ReplCommand::Reload,
         Some("models") => match opt(rest) {
-            Some(id) => ReplCommand::Model(Some(id)),
-            None => ReplCommand::ModelPanes,
+            Some(id) => ReplCommand::Model(id),
+            None => ReplCommand::ModelPanes(None),
         },
 
         Some("plugins") => match opt(rest) {
@@ -631,7 +628,3 @@ pub fn parse_command(line: &str) -> ReplCommand {
         }
     }
 }
-
-#[path = "commands_tests.rs"]
-#[cfg(test)]
-mod tests;

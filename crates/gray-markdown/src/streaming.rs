@@ -49,8 +49,6 @@ impl StreamingMarkdownRenderer {
     }
 
     pub fn set_max_table_width(&mut self, width: Option<usize>) {
-        // Frozen lines were already emitted to the terminal and can never be
-        // re-rendered; only the tail below them may pick up a new width.
         self.max_table_width = width;
     }
 
@@ -177,10 +175,6 @@ impl StreamingMarkdownRenderer {
         &self.output
     }
 
-    /// Finalize like `finish` but keep the frozen prefix verbatim instead of
-    /// re-parsing the whole source. Callers that already emitted the frozen
-    /// lines to a terminal can slice `output.lines` by the emitted count —
-    /// the prefix is guaranteed identical to what `view()` returned.
     pub fn finish_tail_into_output(mut self, syntect: Option<&Syntect>) -> MarkdownRenderOutput {
         self.rerender_tail(syntect);
         self.frozen = FrozenState {

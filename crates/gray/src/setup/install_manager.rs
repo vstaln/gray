@@ -12,7 +12,6 @@ pub(crate) struct ManagerSpec {
     pub title: &'static str,
     pub empty_hint: &'static str,
     pub error_verb: &'static str,
-    /// What `u` does to the selected row, shown in the key hints.
     pub action: &'static str,
 }
 
@@ -62,7 +61,6 @@ pub(crate) fn run_install_manager(
                     .clamp(56, 116)
                     .min(area.width.saturating_sub(4))
                     .min(area.width);
-                // header, gap, rows, gap, [notice], keys
                 let notice = op_err.is_some() || pending_remove.is_some();
                 let needed_h = items.len().max(1) as u16 + 6 + u16::from(notice);
                 let modal_h = needed_h.min(area.height.saturating_sub(2)).min(area.height);

@@ -1,5 +1,18 @@
 use super::*;
 
+fn json_line(value: &impl Serialize) -> Result<Vec<u8>> {
+    let mut line = serde_json::to_vec(value)?;
+    line.push(b'\n');
+    Ok(line)
+}
+
+struct SessionSnapshot {
+    meta: SessionMeta,
+    active: Vec<SessionEntry>,
+    content: String,
+    prefix_lines: usize,
+}
+
 impl JsonlSessionStore {
     pub async fn create(&self, meta: SessionMeta) -> Result<SessionId> {
         let _guard = self.lock.lock().await;
@@ -17,8 +30,7 @@ impl JsonlSessionStore {
             origin: meta.origin,
         };
 
-        let json = serde_json::to_string(&header)?;
-        let line = format!("{json}\n");
+        let line = json_line(&header)?;
 
         let mut options = tokio::fs::OpenOptions::new();
         options.write(true).create_new(true);
@@ -29,7 +41,7 @@ impl JsonlSessionStore {
         match options.open(&path).await {
             Ok(mut file) => {
                 use tokio::io::AsyncWriteExt;
-                file.write_all(line.as_bytes()).await?;
+                file.write_all(&line).await?;
                 file.flush().await?;
                 file.sync_all().await?;
                 tighten_file_mode(&path);
@@ -93,14 +105,8 @@ impl JsonlSessionStore {
         let _lock_file = self.lock_session_file(id).await?;
         let mut tails = self.lock.lock().await;
         let path = self.session_path(id)?;
-        let stamp = |p: &Path| {
-            std::fs::metadata(p)
-                .ok()
-                .map(|m| (m.len(), m.modified().ok()))
-        };
-
-        let (next_id, parent_id) = match (tails.get(id.as_str()), stamp(&path)) {
-            (Some(&(len, mtime, next, last)), Some(now)) if (len, mtime) == now => (next, last),
+        let (next_id, parent_id) = match (tails.get(id.as_str()), AppendStamp::read(&path)) {
+            (Some(&(stamp, next, last)), Some(now)) if stamp == now => (next, last),
             _ => Self::next_ids_for_append(id, &path).await?,
         };
 
@@ -109,13 +115,12 @@ impl JsonlSessionStore {
             entry_id: next_id,
             parent_id,
             timestamp: now_millis(),
-            message: msg.clone(),
+            message: msg,
             usage,
             duration_ms,
         };
 
-        let json = serde_json::to_string(&entry)?;
-        let line = format!("{}\n", json);
+        let line = json_line(&entry)?;
 
         use tokio::io::AsyncWriteExt;
         let mut file = tokio::fs::OpenOptions::new()
@@ -131,15 +136,14 @@ impl JsonlSessionStore {
                 }
             })?;
 
-        file.write_all(line.as_bytes()).await?;
+        file.write_all(&line).await?;
         file.flush().await?;
         file.sync_all().await?;
         tighten_file_mode(&path);
-        if let Some((len, mtime)) = stamp(&path) {
-            tails.insert(
-                id.as_str().to_string(),
-                (len, mtime, next_id + 1, Some(next_id)),
-            );
+        if let Some(stamp) = AppendStamp::read(&path) {
+            tails.insert(id.as_str().to_string(), (stamp, next_id + 1, Some(next_id)));
+        } else {
+            tails.remove(id.as_str());
         }
 
         Ok(next_id)
@@ -160,20 +164,13 @@ impl JsonlSessionStore {
             None => Default::default(),
         };
 
-        let mut out = String::new();
-
-        let mut msgs = Vec::with_capacity(replacement.len() + 1);
-        msgs.push((
-            true,
-            Message::system(
-                "compaction boundary: entries before this point are superseded; replay starts after it",
-            ),
-        ));
-        for msg in replacement {
-            msgs.push((false, msg.clone()));
-        }
-        for (boundary, msg) in msgs {
-            let (timestamp, usage, duration_ms) = carry_key(&msg)
+        let mut out = Vec::new();
+        let marker = Message::system(
+            "compaction boundary: entries before this point are superseded; replay starts after it",
+        );
+        for (index, msg) in std::iter::once(&marker).chain(replacement).enumerate() {
+            let boundary = index == 0;
+            let (timestamp, usage, duration_ms) = carry_key(msg)
                 .and_then(|k| carried.get_mut(&k)?.pop_front())
                 .filter(|_| !boundary)
                 .unwrap_or((now_millis(), None, None));
@@ -186,9 +183,8 @@ impl JsonlSessionStore {
                 usage,
                 duration_ms,
             };
-            let json = serde_json::to_string(&entry)?;
-            out.push_str(&json);
-            out.push('\n');
+            serde_json::to_writer(&mut out, &entry)?;
+            out.push(b'\n');
             parent_id = Some(next_id);
             next_id += 1;
         }
@@ -207,7 +203,7 @@ impl JsonlSessionStore {
                 }
             })?;
 
-        file.write_all(out.as_bytes()).await?;
+        file.write_all(&out).await?;
         file.flush().await?;
         file.sync_all().await?;
         tighten_file_mode(&path);
@@ -394,40 +390,37 @@ impl JsonlSessionStore {
     pub async fn rewind(&self, id: &SessionId, keep: usize) -> Result<Vec<SessionEntry>> {
         use std::io::Write;
 
-        let (_meta, active) = self.load(id).await?;
-        if keep >= active.len() {
+        let path = self.session_path(id)?;
+        let expected = AppendStamp::read(&path);
+        let _lock_file = self.lock_session_file(id).await?;
+        let mut tails = self.lock.lock().await;
+        if expected != AppendStamp::read(&path) {
+            return Err(SessionError::Io(std::io::Error::other(
+                "session changed while waiting to rewind; reload and try again",
+            )));
+        }
+        let mut snapshot = self.load_locked(id, true).await?;
+        if keep >= snapshot.active.len() {
             return Ok(Vec::new());
         }
-        let dropped = active[keep..].to_vec();
-        let _lock_file = self.lock_session_file(id).await?;
-        let _guard = self.lock.lock().await;
-        let path = self.session_path(id)?;
-        let content = std::fs::read_to_string(&path)?;
-        let mut lines = content.lines().filter(|line| !line.trim().is_empty());
-        let header_line = lines
-            .next()
-            .ok_or_else(|| SessionError::Io(std::io::Error::other("session file has no header")))?;
-        let records: Vec<&str> = lines.collect();
-        let superseded = records
-            .iter()
-            .rposition(|line| {
-                serde_json::from_str::<SessionEntry>(line)
-                    .map(|entry| entry.compaction_boundary)
-                    .unwrap_or(false)
-            })
-            .map(|index| index + 1)
-            .unwrap_or(0);
-        let keep_records = superseded + keep;
+        let dropped = snapshot.active.split_off(keep);
+        let mut lines = snapshot
+            .content
+            .lines()
+            .filter(|line| !line.trim().is_empty());
         let mut replacement = tempfile::NamedTempFile::new_in(&self.root_dir)?;
-        writeln!(replacement, "{header_line}")?;
-        for record in &records[..keep_records] {
-            writeln!(replacement, "{record}")?;
+        for _ in 0..snapshot.prefix_lines + keep {
+            let line = lines.next().ok_or_else(|| {
+                SessionError::Io(std::io::Error::other("incomplete rewind snapshot"))
+            })?;
+            writeln!(replacement, "{line}")?;
         }
         replacement.as_file().sync_all()?;
         self.archive_original(id, &path)?;
         replacement
             .persist(&path)
             .map_err(|e| SessionError::Io(e.error))?;
+        tails.remove(id.as_str());
         Ok(dropped)
     }
 
@@ -463,6 +456,11 @@ impl JsonlSessionStore {
     pub async fn load(&self, id: &SessionId) -> Result<(SessionMeta, Vec<SessionEntry>)> {
         let _lock_file = self.lock_session_file(id).await?;
         let _guard = self.lock.lock().await;
+        let snapshot = self.load_locked(id, false).await?;
+        Ok((snapshot.meta, snapshot.active))
+    }
+
+    async fn load_locked(&self, id: &SessionId, for_rewind: bool) -> Result<SessionSnapshot> {
         let path = self.session_path(id)?;
         let (content, raw) = match Self::read_session_text(&path).await? {
             Some(both) => both,
@@ -492,23 +490,33 @@ impl JsonlSessionStore {
 
         let mut damaged_tail = false;
         let entry_lines = &all_lines[1..];
-        let parsed: Vec<std::result::Result<SessionEntry, serde_json::Error>> =
-            if content.len() > (1 << 21) {
-                use rayon::prelude::*;
-                entry_lines
-                    .par_iter()
-                    .map(|(_, line_str)| serde_json::from_str::<SessionEntry>(line_str))
-                    .collect()
-            } else {
-                entry_lines
+        let parse =
+            |lines: &[(usize, &str)]| -> Vec<std::result::Result<SessionEntry, serde_json::Error>> {
+                lines
                     .iter()
                     .map(|(_, line_str)| serde_json::from_str::<SessionEntry>(line_str))
                     .collect()
             };
+        let parsed = if content.len() > (1 << 21) {
+            let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+            let chunk = entry_lines.len().div_ceil(threads).max(1);
+            std::thread::scope(|s| {
+                let handles: Vec<_> = entry_lines
+                    .chunks(chunk)
+                    .map(|c| s.spawn(move || parse(c)))
+                    .collect();
+                handles
+                    .into_iter()
+                    .flat_map(|h| h.join().expect("session parse thread"))
+                    .collect()
+            })
+        } else {
+            parse(entry_lines)
+        };
         let mut entries = Vec::with_capacity(entry_lines.len());
         let mut entry_line_nums = Vec::with_capacity(entry_lines.len());
 
-        for (idx, ((line_num, _), result)) in entry_lines.iter().zip(parsed).enumerate() {
+        for (idx, ((line_num, line), result)) in entry_lines.iter().zip(parsed).enumerate() {
             let is_final_line = idx == entry_lines.len() - 1;
             match result {
                 Ok(entry) => {
@@ -516,7 +524,7 @@ impl JsonlSessionStore {
                     entry_line_nums.push(*line_num);
                 }
                 Err(e) => {
-                    if is_final_line {
+                    if is_final_line && (!for_rewind || content.ends_with(*line)) {
                         damaged_tail = true;
                         log::warn!(
                             "ignoring corrupt or torn final line in {}:{}: {}",
@@ -585,11 +593,17 @@ impl JsonlSessionStore {
         }
 
         let mut active = entries;
-        if let Some(last) = active.iter().rposition(|e| e.compaction_boundary) {
-            active.drain(..=last);
-        }
-
-        Ok((meta, active))
+        let superseded = active
+            .iter()
+            .rposition(|e| e.compaction_boundary)
+            .map_or(0, |i| i + 1);
+        active.drain(..superseded);
+        Ok(SessionSnapshot {
+            meta,
+            active,
+            content,
+            prefix_lines: 1 + superseded,
+        })
     }
 
     pub async fn list(&self) -> Vec<SessionSummary> {

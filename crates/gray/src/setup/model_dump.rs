@@ -1,10 +1,3 @@
-//! Machine-readable view of the `/models` provider rail and model lists, for
-//! embedding surfaces (gray-gui) that must mirror the picker's contents without
-//! reimplementing provider/plugin resolution. `--dump-models` prints
-//! [`model_catalog_json`]; `--provider <id>` switches this process's provider
-//! in memory via [`select_cli_provider`] — the same resolution the panes apply
-//! on pick, minus the saved-config write.
-
 use std::collections::HashMap;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -25,18 +18,12 @@ use super::variants::Parts;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum DumpModels {
-    /// Cached model lists; providers with an empty cache are fetched live.
     Cached,
-    /// Refresh every usable provider's list live before printing.
     Live,
 }
 
 const LIVE_BUDGET: Duration = Duration::from_secs(15);
 
-/// Total wall-clock budget for catalog work. Provider metadata, model-list
-/// fetches and the saved-config lock can all block far longer than an
-/// embedding surface can wait, so the public entry points always answer
-/// within this window — partial or empty results beat a hang.
 const DUMP_BUDGET: Duration = Duration::from_secs(20);
 
 fn bounded<T: Send + 'static>(d: Duration, f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
@@ -47,7 +34,6 @@ fn bounded<T: Send + 'static>(d: Duration, f: impl FnOnce() -> T + Send + 'stati
     rx.recv_timeout(d).ok()
 }
 
-/// Providers found without a saved credential (env API key, running ollama).
 type Detected = std::collections::BTreeMap<String, super::catalog::Detected>;
 
 fn rail_ctx(
@@ -63,7 +49,6 @@ fn rail_ctx(
     (rail, keys, detected)
 }
 
-/// Can this provider run right now — saved credential, no-auth, or detected?
 fn usable(
     p: &PaneProvider,
     keys: &std::collections::BTreeMap<String, String>,
@@ -87,10 +72,6 @@ fn env_key(
     })
 }
 
-/// The picker's row order for one provider, exactly as `model_picker_loop`
-/// composes it: composites first, then the recent/current prefix, then a
-/// recommended head (when no recents lead), then everything else. Each row is
-/// tagged so callers can draw the same dividers the modal does.
 fn ordered_rows(p: &PaneProvider, config: &Config, models: &[(String, String)]) -> Vec<Value> {
     let (mut current_id, recent_ids) = recent_head_for(&p.item.base_url);
     if !provider_is_active(p, config) {
@@ -136,9 +117,6 @@ fn ordered_rows(p: &PaneProvider, config: &Config, models: &[(String, String)]) 
         .collect()
 }
 
-/// `gray --dump-models[cached|live]`: the /models rail, in rail order, each
-/// usable provider with its model rows in picker order and effort levels. No
-/// credentials are emitted.
 pub fn dump_model_catalog_json(config: &Config, mode: DumpModels) -> Value {
     let config = config.clone();
     bounded(DUMP_BUDGET, move || build_model_catalog(&config, mode)).unwrap_or_else(|| {
@@ -265,10 +243,6 @@ fn build_model_catalog(config: &Config, mode: DumpModels) -> Value {
     })
 }
 
-/// `gray --provider <id>`: point this process's config at a provider from the
-/// /models rail — same credential/model resolution the panes use on pick, but
-/// in memory only (the saved selection is left alone). `cli_model`/`GRAY_MODEL`
-/// keep their override; otherwise the provider's saved or first model is used.
 pub fn select_cli_provider(
     config: &mut Config,
     want: &str,
@@ -345,8 +319,6 @@ pub fn select_cli_provider(
             .find(|(id, _)| !is_composite_id(id))
             .map(|(id, _)| id.clone());
     }
-    // Canonicalize and split variant suffixes (`id-high`, `id-fast`, …) the way
-    // `/models <id>` does, so the wire model and effort land correctly.
     if let Some(raw) = config.model.clone()
         && let Ok(canonical) = super::model_modal::validate_direct_model_id(&raw, &models)
     {

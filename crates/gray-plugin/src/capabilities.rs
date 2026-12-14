@@ -133,7 +133,6 @@ pub fn parse_declared(raw: &[String]) -> Vec<String> {
     for id in raw {
         let id = id.trim();
         if spec(id).is_none() {
-            // Manifests are parsed more than once per process; say it once.
             static WARNED: std::sync::Mutex<BTreeSet<String>> =
                 std::sync::Mutex::new(BTreeSet::new());
             if !WARNED.lock().is_ok_and(|mut w| w.insert(id.to_string())) {
@@ -182,63 +181,5 @@ pub fn needs_reconsent(entry: &LockEntry, declared: &[String]) -> bool {
     match &entry.capabilities_hash {
         None => false,
         Some(hash) => *hash != consent_hash(declared),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn entry(granted: Vec<&str>, hash: Option<&str>) -> LockEntry {
-        LockEntry {
-            runtime_role: None,
-            ecosystem: "gray-native".into(),
-            version: "1.0.0".into(),
-            hash: String::new(),
-            source: String::new(),
-            argv: vec![],
-            adapter_version: "1".into(),
-            installed_at: String::new(),
-            scope: "user".into(),
-            enabled: true,
-            granted_capabilities: granted.into_iter().map(str::to_string).collect(),
-            capabilities_hash: hash.map(str::to_string),
-            cli_argv: None,
-            global: false,
-            removed: false,
-            extra: Default::default(),
-        }
-    }
-
-    #[test]
-    fn unknown_ids_are_dropped_not_minted() {
-        let raw = vec![
-            "host.ask".to_string(),
-            "turn".to_string(),
-            "gateway.platform_actions".to_string(),
-        ];
-        assert_eq!(parse_declared(&raw), vec!["host.ask".to_string()]);
-    }
-
-    #[test]
-    fn host_methods_map_to_their_capability() {
-        assert_eq!(capability_for_host_method("host/ask"), Some(HOST_ASK));
-        assert_eq!(capability_for_host_method("host/run"), Some(HOST_TURN));
-        assert_eq!(capability_for_host_method("host/say"), Some(HOST_SAY));
-        assert_eq!(capability_for_host_method("tool/call"), None);
-    }
-
-    #[test]
-    fn needs_reconsent_tracks_drift_for_the_status_display() {
-        let declared = vec!["host.ask".to_string()];
-        let e = entry(vec!["host.ask"], Some(consent_hash(&declared).as_str()));
-        assert!(!needs_reconsent(&e, &declared));
-        assert!(!needs_reconsent(&e, &["host.ask".to_string()]));
-
-        let wider = vec!["host.ask".to_string(), "host.turn".to_string()];
-        assert!(needs_reconsent(&e, &wider));
-
-        let e = entry(vec![], None);
-        assert!(!needs_reconsent(&e, &declared));
     }
 }

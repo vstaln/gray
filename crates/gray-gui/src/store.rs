@@ -310,9 +310,6 @@ impl State {
         self.projects.iter().find(|p| p.id == id)
     }
 
-    /// The "fake" provider is e2e scaffolding. If a test run ever leaked it
-    /// into a real data dir, map it back to the gray CLI on load so the
-    /// composer never shows or runs it.
     pub fn drop_test_provider(&mut self) {
         if self.settings.get("default_provider").map(String::as_str) == Some("fake") {
             self.settings.remove("default_provider");

@@ -492,8 +492,6 @@ fn keyboard_shortcuts_toggle_every_surface() {
     g.wait_for("palette closed", |s| s["palette_open"] == false);
     g.key("ctrl+n");
     g.wait_for("new thread", |s| s["thread"]["title"] == "New thread");
-    // Each Ctrl+N opens another tab; untitled ones are named after the
-    // project folder and numbered.
     g.key("ctrl+n");
     g.wait_for("second new thread tab", |s| {
         let tabs: Vec<&str> = s["thread_tabs"]
@@ -506,9 +504,6 @@ fn keyboard_shortcuts_toggle_every_surface() {
 
 #[test]
 fn palette_switches_provider_model_and_mode() {
-    // A stand-in `claude` CLI: answers the stream-json `initialize` and
-    // `list_models` control requests the way Claude Code does, so the
-    // picker's model list comes from the CLI rather than a hardcoded table.
     let stub_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gray-e2e-claude-stub");
     fs::create_dir_all(&stub_dir).unwrap();
     let stub = stub_dir.join("claude");
@@ -669,7 +664,6 @@ fn terminal_runs_shell_commands_in_project() {
     g.wait_for("terminal", |s| s["terminal_open"] == true);
     g.type_text("echo gray-e2e && pwd");
     g.key("Return");
-    // Success prints no `[exit 0]` trailer; the pwd line is the last output.
     let s = g.wait_for("output", |s| {
         s["terminal"]
             .as_array()
@@ -771,6 +765,71 @@ fn failed_turn_surfaces_error_and_theme_persists() {
     g.wait_for("light after restart", |s| s["theme"] == "light");
 }
 
+#[test]
+fn reload_theme_preserves_both_palettes_until_the_entire_file_is_valid() {
+    let Some(mut g) = Gray::start("theme-reload") else {
+        return;
+    };
+    let file = g.home.join("theme.json");
+    let default =
+        g.wait_for("initial accent", |s| s["theme_accent"].is_string())["theme_accent"].clone();
+    fs::write(
+        &file,
+        r##"{"dark":{"accent":"#ff3344"},"light":{"accent":"#0066bb"}}"##,
+    )
+    .unwrap();
+    g.palette("Reload theme");
+    let dark = g.wait_for("custom dark accent", |s| {
+        s["theme_accent"] != default && s["toast"] == "Theme reloaded"
+    })["theme_accent"]
+        .clone();
+    g.key("ctrl+shift+l");
+    let light = g.wait_for("custom light accent", |s| {
+        s["theme"] == "light" && s["theme_accent"] != dark && s["theme_accent"] != default
+    })["theme_accent"]
+        .clone();
+    g.restart();
+    g.wait_for("restore custom light accent", |s| {
+        s["theme"] == "light" && s["theme_accent"] == light
+    });
+    fs::remove_file(&file).unwrap();
+    g.palette("Reload theme");
+    let missing = g.wait_for("missing file in light mode", |s| {
+        s["toast"]
+            .as_str()
+            .is_some_and(|msg| msg.contains("theme.json") && msg.contains("light"))
+    });
+    assert_eq!(missing["theme_accent"], light);
+    fs::write(
+        &file,
+        r##"{"light":{"accent":"#eeeeee"},"dark":{"accent":"#00zzff"}}"##,
+    )
+    .unwrap();
+    g.palette("Reload theme");
+    let invalid = g.wait_for("invalid inactive color", |s| {
+        s["toast"]
+            .as_str()
+            .is_some_and(|msg| msg.contains("dark.accent"))
+    });
+    assert_eq!(invalid["theme_accent"], light);
+    g.key("ctrl+shift+l");
+    let switched = g.wait_for("switch to cached dark colors", |s| s["theme"] == "dark");
+    assert_eq!(switched["theme_accent"], dark);
+    fs::write(&file, r#"{"dark":"#).unwrap();
+    g.palette("Reload theme");
+    let incomplete = g.wait_for("parse error", |s| {
+        s["toast"]
+            .as_str()
+            .is_some_and(|msg| msg.contains("line 1"))
+    });
+    assert_eq!(incomplete["theme_accent"], dark);
+    fs::write(&file, "{}").unwrap();
+    g.palette("Reload theme");
+    g.wait_for("restore default accent", |s| {
+        s["theme_accent"] == default && s["toast"] == "Theme reloaded"
+    });
+}
+
 struct MockLlm {
     url: String,
     requests: Arc<Mutex<Vec<String>>>,
@@ -812,8 +871,6 @@ fn mock_llm() -> MockLlm {
                 continue;
             }
             let body = String::from_utf8_lossy(&body).to_string();
-            // Side requests (session title, compaction) carry no tools: answer
-            // them without counting, so `turn N` tracks the agent turns only.
             let n = if body.contains("\"tools\"") {
                 let mut l = log.lock().unwrap();
                 l.push(body);
@@ -887,8 +944,6 @@ fn real_gray_cli_provider_streams_and_resumes_session() {
         return;
     };
     g.send("first question for gray");
-    // The engine reports its session id alongside/after the reply; on a slow
-    // runner it can land a beat after the turn finishes.
     let s = g.wait_for("gray reply with session", |s| {
         finished(s)
             && s["thread"]["session"]
@@ -1001,8 +1056,6 @@ fn plugins_panel_browses_hub_and_manages_real_gray_plugins() {
     let Some(g) = Gray::start_with("plugins", "fake", env) else {
         return;
     };
-    // Like `palette()`: under Xvfb a key press can land before the window
-    // takes focus, so re-press until the panel is up.
     for _ in 0..10 {
         if g.state()["panel"] == "Plugins" {
             break;
@@ -1061,14 +1114,14 @@ fn brand_logo_and_churning_loader_render() {
     };
     let mut shot = g.screenshot("brand-hero");
     for _ in 0..12 {
-        if max_pixel(&shot, 772, 268, 60, 60) > 150 {
+        if max_pixel(&shot, 1180, 70, 110, 90) > 150 {
             break;
         }
         sleep(Duration::from_millis(250));
         shot = g.screenshot("brand-hero");
     }
     assert!(
-        max_pixel(&shot, 772, 268, 60, 60) > 150,
+        max_pixel(&shot, 1180, 70, 110, 90) > 150,
         "hero logo invisible"
     );
     assert!(
@@ -1091,7 +1144,14 @@ fn background_wallpaper_renders_and_persists() {
     };
     g.send("/background andromeda");
     g.wait_for("background set", |s| s["background"] == "andromeda");
-    let shot = g.screenshot("bg-andromeda");
+    let mut shot = g.screenshot("bg-andromeda");
+    for _ in 0..12 {
+        if max_pixel(&shot, 700, 300, 200, 150) > 45 {
+            break;
+        }
+        sleep(Duration::from_millis(250));
+        shot = g.screenshot("bg-andromeda");
+    }
     assert!(
         max_pixel(&shot, 700, 300, 200, 150) > 45,
         "dithered wallpaper not visible"

@@ -18,7 +18,6 @@ pub(crate) const PANEL_ROWS: usize = 6;
 pub(crate) const MIN_VIEWPORT_H: u16 = 4;
 
 pub(crate) mod action;
-pub(crate) mod cache_stats;
 pub(crate) mod kitty;
 mod plugin_widget;
 mod terminal;
@@ -45,9 +44,6 @@ pub(crate) const MAX_LIVE_TOOLS: usize = 3;
 mod text_area;
 pub(crate) use text_area::TextArea;
 
-/// Reverse-history-search state: while set, the composer textarea previews
-/// the currently matched history entry and the query is drawn on a
-/// dedicated `search:` line above the box.
 pub(crate) struct HistSearch {
     pub query: String,
     pub saved: KilledDraft,
@@ -55,11 +51,8 @@ pub(crate) struct HistSearch {
     pub idx: Option<usize>,
 }
 
-/// How long a transient composer hint stays on screen.
 pub(crate) const HINT_TTL: Duration = Duration::from_secs(4);
 
-/// One-slot kill ring: the draft (with its paste payloads and attachments)
-/// last wiped by esc/ctrl-c, restored into the composer by ctrl-y.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct KilledDraft {
     pub(crate) text: String,
@@ -103,11 +96,7 @@ pub struct Tui {
     pub(crate) background: BackgroundSlot,
     pub(crate) textarea: TextArea,
     pub(crate) matches: Vec<(String, String)>,
-    /// Text the completion popup was dismissed for: sync_completion keeps
-    /// the popup closed while the draft still equals it, and re-arms as
-    /// soon as the text changes.
     pub(crate) muted_text: Option<String>,
-    /// Active ctrl-r reverse-history-search state (None when not searching).
     pub(crate) search: Option<HistSearch>,
     pub(crate) input_badge: Option<String>,
     pub(crate) action: action::ActionState,
@@ -151,13 +140,9 @@ pub struct Tui {
     pub(crate) history_idx: Option<usize>,
     pub(crate) draft: KilledDraft,
 
-    /// One-slot kill ring for ctrl-y (see KilledDraft).
     pub(crate) killed_draft: Option<KilledDraft>,
 
-    /// Short-lived composer hint drawn in the status dock slot while fresh.
     pub(crate) hint: Option<(Instant, String)>,
-    /// Styled body for `hint` (a home-screen command receipt); plain dim
-    /// `hint` text when None.
     pub(crate) hint_line: Option<Line<'static>>,
 
     pub(crate) attachments: Vec<PathBuf>,
@@ -182,13 +167,10 @@ pub struct Tui {
 
     pub(crate) cache: crate::cache::CacheTracker,
 
-    /// The agent's warm-ping stamp, so warm refreshes keep `cache` warm.
     pub(crate) warm_refreshed: Option<gray_core::cache_warm::WarmRefreshed>,
 
-    /// Draft the cold-cache confirm was shown for; Enter on the same draft sends.
     pub(crate) cold_confirm_armed: Option<String>,
 
-    pub(crate) cache_stats: crate::composer::cache_stats::CacheStats,
     markdown_renderer: gray_markdown::StreamingMarkdownRenderer,
     committed_markdown_lines: usize,
     reveal_buf: String,
@@ -225,8 +207,6 @@ pub struct Tui {
     pub(crate) left_home: bool,
 
     pub(crate) intro_started: Option<std::time::Instant>,
-    /// Set when the intro hands off: the steady home band fades in from
-    /// the background over `HOME_REVEAL_MS` (`draw::frame` applies it).
     pub(crate) home_reveal: Option<std::time::Instant>,
     pub(crate) replay_queue: Option<Box<ReplayQueue>>,
 
@@ -449,7 +429,6 @@ impl Tui {
             cache: crate::cache::CacheTracker::default(),
             warm_refreshed: None,
             cold_confirm_armed: None,
-            cache_stats: crate::composer::cache_stats::CacheStats::default(),
             markdown_renderer: gray_markdown::StreamingMarkdownRenderer::new(
                 gray_markdown::gray_markdown_style(),
                 true,

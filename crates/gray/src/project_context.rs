@@ -132,8 +132,6 @@ impl gray_plugin::Plugin for ProjectContextPlugin {
         project_context_block(Path::new(cwd))
     }
 
-    /// Project rules are the user's own instructions, not a plugin extra:
-    /// lean mode keeps them.
     fn is_global(&self) -> bool {
         true
     }

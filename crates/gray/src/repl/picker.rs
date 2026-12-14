@@ -18,7 +18,6 @@ pub(crate) struct ListPicker<'a, T> {
     pub(crate) on_highlight: OnHighlight<'a, T>,
     pub(crate) gap_before: GapBefore<'a, T>,
     pub(crate) selected: usize,
-    /// The item in effect now; drawn with a check mark.
     pub(crate) current: Option<usize>,
 }
 
@@ -100,8 +99,6 @@ pub(crate) fn underline_match(label: &str, filter: &str, style: Style) -> Vec<Sp
     .collect()
 }
 
-/// The `/models` key-hint row: `key label` pairs, dimmed when not live,
-/// dropping keys in `drop_order` until the row fits `width`.
 pub(crate) fn key_hints<'k>(
     mut keys: Vec<(&'k str, &'k str, bool)>,
     drop_order: &[&str],
@@ -159,7 +156,6 @@ pub(crate) fn draw_list_picker<T>(
     }
     crate::setup::render_dimmed_background(frame, bg);
     let footer_lines = picker.footer.as_ref().map(|f| f()).unwrap_or_default();
-    // header, gap, list, gap, [detail lines, gap], keys
     let detail_h = if footer_lines.is_empty() {
         0
     } else {
@@ -330,7 +326,6 @@ pub(crate) fn draw_list_picker<T>(
             .map(|f| f(item))
             .unwrap_or_default();
         if is_sel {
-            // Text recolors on the accent bar; swatches (a set bg) keep theirs.
             for s in &mut trailing {
                 if s.style.bg.is_none() {
                     s.style = s.style.fg(th.on_selection);
@@ -537,8 +532,6 @@ pub(crate) fn run_list_picker_keys<T>(
     }
 }
 
-/// A plugin's picker as a modal over the transcript: the picked item's id,
-/// `None` on esc, an error when no modal can open (no tty).
 pub(crate) fn run_spec_picker(
     shared: &crate::composer::SharedTui,
     spec: &PickerSpec,
@@ -596,8 +589,6 @@ pub(crate) fn run_spec_picker(
     })
 }
 
-/// Wait for one key press and return it as a keymap chord (`ctrl+space`).
-/// Esc cancels.
 fn capture_key(prompt: &str, bg: &BackgroundSnapshot) -> anyhow::Result<Option<String>> {
     use crossterm::event::{Event, KeyCode, KeyEventKind, read};
     let (_session, mut terminal) = crate::setup::open_modal()?;

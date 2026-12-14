@@ -112,16 +112,7 @@ pub(crate) fn save_provider_model_rows_at(
     let Ok(s) = serde_json::to_string(&map) else {
         return;
     };
-
-    let tmp = path.with_extension(format!(
-        "json.tmp-{}-{}",
-        std::process::id(),
-        uuid::Uuid::new_v4()
-    ));
-    if std::fs::write(&tmp, s).is_err() {
-        return;
-    }
-    let _ = std::fs::rename(&tmp, path);
+    let _ = crate::util::replace_file(&path, s);
 }
 
 pub(super) const PROVIDER_MODELS_TTL_SECS: u64 = 30 * 24 * 3600;
@@ -196,9 +187,6 @@ pub(crate) fn load_provider_model_rows_at(
 }
 
 pub(crate) fn save_provider_model_list(base_url: &str, models: &[(String, String)]) {
-    if cfg!(test) {
-        return;
-    }
     if let Ok(home) = crate::setup::catalog::gray_home() {
         save_provider_model_list_at(&home, base_url, models);
     }
@@ -208,9 +196,6 @@ pub(crate) fn save_provider_model_rows(
     base_url: &str,
     rows: Vec<crate::setup::variants::CachedRow>,
 ) {
-    if cfg!(test) {
-        return;
-    }
     if let Ok(home) = crate::setup::catalog::gray_home() {
         save_provider_model_rows_at(&home, base_url, rows);
     }
@@ -229,9 +214,6 @@ pub(crate) fn load_provider_model_list(base_url: &str) -> Vec<(String, String)> 
     rows.iter().map(|r| r.pair()).collect()
 }
 
-/// [`load_provider_model_list`] against an already-parsed
-/// [`provider_model_lists`] map, for callers that resolve many providers in
-/// one go (the /models rail) and shouldn't re-read the file for each.
 pub(crate) fn provider_model_list_in(
     home: &std::path::Path,
     lists: &std::collections::BTreeMap<String, Vec<crate::setup::variants::CachedRow>>,

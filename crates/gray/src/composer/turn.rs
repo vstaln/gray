@@ -212,12 +212,11 @@ impl Tui {
     }
 
     pub fn snapshot(&self) -> crate::setup::BackgroundSnapshot {
-        let (used_tokens, cache_hit_rate) =
-            if let Some(u) = self.latest_usage.or(self.cumulative_usage) {
-                (u.total(), u.cache_hit_rate())
-            } else {
-                (0, 0.0)
-            };
+        let used_tokens = self
+            .latest_usage
+            .or(self.cumulative_usage)
+            .map_or(0, |u| u.total());
+        let cache_hit_rate = self.cache.hit_rate();
         let snap = crate::setup::BackgroundSnapshot {
             transcript: self.transcript.clone(),
             history_entries: self.history_entries.clone(),

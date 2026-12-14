@@ -1,7 +1,3 @@
-//! End-to-end tests for `gray --stdio`: a stub OpenAI-compatible endpoint
-//! stands in for the provider (the same "fake" the IDE e2e uses in spirit),
-//! and the test drives the persistent NDJSON session over pipes.
-
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
@@ -11,8 +7,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-
-// ---------- stub provider ---------------------------------------------------
 
 const CHAT_REPLY: &str = "fake-response";
 
@@ -32,7 +26,6 @@ fn sse_events(finish: bool) -> String {
     out
 }
 
-/// Read one HTTP request; returns the request path.
 fn read_request(stream: &mut std::net::TcpStream) -> Option<String> {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let mut buf = Vec::new();
@@ -69,7 +62,6 @@ fn read_request(stream: &mut std::net::TcpStream) -> Option<String> {
     head.split_whitespace().nth(1).map(str::to_string)
 }
 
-/// `stall_ms` > 0: send one delta, stall, then finish (or die on disconnect).
 fn serve(listener: TcpListener, stall_ms: u64) {
     thread::spawn(move || {
         for conn in listener.incoming() {
@@ -99,7 +91,7 @@ fn serve(listener: TcpListener, stall_ms: u64) {
                     for _ in 0..(stall_ms / 50) {
                         thread::sleep(Duration::from_millis(50));
                         if stream.write_all(b": ka\n\n").is_err() {
-                            return; // client hung up (interrupted turn)
+                            return;
                         }
                         let _ = stream.flush();
                     }
@@ -117,8 +109,6 @@ fn stub_server(stall_ms: u64) -> String {
     serve(listener, stall_ms);
     format!("http://127.0.0.1:{port}")
 }
-
-// ---------- stdio client ----------------------------------------------------
 
 struct Proc {
     child: Child,
@@ -138,7 +128,6 @@ impl Proc {
         serde_json::from_str(&line).ok()
     }
 
-    /// Collect events until `pred` matches (returns all collected rows).
     fn wait_for(&self, pred: impl Fn(&Value) -> bool, timeout: Duration) -> Vec<Value> {
         let deadline = Instant::now() + timeout;
         let mut out = Vec::new();
@@ -188,8 +177,6 @@ impl Proc {
 }
 
 fn spawn_stdio(base_url: &str) -> Proc {
-    // `{:?}` of an Instant contains `:` and spaces, which Windows paths
-    // reject; a process id plus a counter is unique and portable.
     static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let tmp: PathBuf = std::env::temp_dir().join(format!(
         "gray-stdio-test-{}-{}",
@@ -201,8 +188,6 @@ fn spawn_stdio(base_url: &str) -> Proc {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_gray"));
     cmd.env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default());
-    // Windows can't open sockets without these (Winsock reads SystemRoot);
-    // carry them over so the child can reach the stub server.
     for key in ["SystemRoot", "SYSTEMROOT", "windir", "TEMP", "TMP"] {
         if let Some(v) = std::env::var_os(key) {
             cmd.env(key, v);
@@ -288,7 +273,6 @@ fn stdio_roundtrip() {
     let hello = hello(&p);
     assert_eq!(hello["model"], json!("test-model"), "hello {hello}");
 
-    // prompt → turn events + result
     p.send(&json!({"type": "prompt", "id": 1, "text": "say hi"}));
     let rows = p.wait_for(
         |v| {
@@ -318,7 +302,6 @@ fn stdio_roundtrip() {
         "prompt result missing: {rows:?}"
     );
 
-    // queued steer runs as its own turn once idle
     p.send(&json!({"type": "steer", "id": 2, "text": "again"}));
     let rows = p.wait_for(
         |v| {
@@ -335,7 +318,6 @@ fn stdio_roundtrip() {
     );
     assert!(rows.iter().any(|v| v["type"] == "turn_start"));
 
-    // slash command via the real dispatcher: /help emits `say` + result
     p.send(&json!({"type": "command", "id": 3, "line": "/help"}));
     let rows = p.wait_for(
         |v| {
@@ -350,14 +332,12 @@ fn stdio_roundtrip() {
         "no help output: {rows:?}"
     );
 
-    // status
     p.send(&json!({"type": "status", "id": 4}));
     let r = p.result(4, T).expect("status result");
     assert_eq!(r["status"]["model"], json!("test-model"), "{r}");
     assert_eq!(r["status"]["bare"], json!(true));
     assert!(r["status"]["session_id"].is_string(), "{r}");
 
-    // list_commands
     p.send(&json!({"type": "list_commands", "id": 5}));
     let r = p.result(5, T).expect("list_commands result");
     let names: Vec<&str> = r["commands"]
@@ -370,27 +350,22 @@ fn stdio_roundtrip() {
         assert!(names.contains(&want), "missing /{want} in {names:?}");
     }
 
-    // list_models → catalog shape (same JSON as --dump-models)
     p.send(&json!({"type": "list_models", "id": 6}));
     let r = p.result(6, T).expect("list_models result");
     assert!(r["catalog"]["providers"].is_array(), "{r}");
     assert!(r["catalog"].get("active").is_some(), "{r}");
 
-    // set_model
     p.send(&json!({"type": "set_model", "id": 7, "model": "test-model", "effort": "low"}));
     let r = p.result(7, T).expect("set_model result");
     assert_eq!(r["ok"], json!(true), "{r}");
 
-    // list_sessions
     p.send(&json!({"type": "list_sessions", "id": 8, "all": true}));
     let r = p.result(8, T).expect("list_sessions result");
     assert!(r["sessions"].is_array(), "{r}");
 
-    // resume with a bogus id → result, not a hang
     p.send(&json!({"type": "resume", "id": 9, "session": "no-such-session"}));
     let _r = p.result(9, T).expect("resume result");
 
-    // clean shutdown
     p.send(&json!({"type": "shutdown", "id": 10}));
     let _ = p.result(10, Duration::from_secs(10));
     drop(p.stdin);
@@ -409,7 +384,6 @@ fn stdio_interrupt() {
     let rows = p.wait_for(|v| v["type"] == "turn_start" || v["type"] == "text", T);
     assert!(!rows.is_empty(), "turn never started");
 
-    // mid-turn queueing gets an immediate ack, runs later
     p.send(&json!({"type": "prompt", "id": 2, "text": "queued follow-up"}));
     let queued = p.wait_for(
         |v| v["type"] == "result" && v["id"].as_i64() == Some(2) && v["queued"] == true,
@@ -423,10 +397,6 @@ fn stdio_interrupt() {
     );
 
     p.send(&json!({"type": "interrupt", "id": 3}));
-    // Collect everything through the interrupted turn_end. The queued
-    // prompt may resolve two ways — consumed mid-turn as a steer (a
-    // `steered` event + `result {steered:true}`) or run as turn 2 after —
-    // and its steered result can land anywhere in this window.
     let rows = p.wait_for(
         |v| v["type"] == "turn_end" && v["req"].as_i64() == Some(1) && v["interrupted"] == true,
         T,
@@ -461,7 +431,6 @@ fn stdio_interrupt() {
         );
     }
 
-    // process still serves requests afterwards
     p.send(&json!({"type": "status", "id": 4}));
     let r = p.result(4, T).expect("status after interrupt");
     assert_eq!(r["ok"], json!(true), "{r}");

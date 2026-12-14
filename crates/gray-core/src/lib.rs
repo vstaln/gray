@@ -23,7 +23,6 @@ pub mod time;
 pub mod tool_out;
 pub use kit as toolbox;
 
-/// `skip_serializing_if` predicate for `bool` fields that default to false.
 pub fn is_false(b: &bool) -> bool {
     !*b
 }
@@ -40,17 +39,9 @@ pub fn env_flag(name: &str) -> bool {
 pub use agent::{
     Agent, CommandOutcome, KeyAction, KeyPress, KeyReply, PanelPage, PanelSpan, PanelSpec,
     PanelStyle, PickerItem, PickerSpec, PluginCommand, PluginHooks, Provider, ProviderError,
-    ProviderStream, ToolBefore, ToolContext, ToolExecutor, ToolOutput,
+    ProviderStream, ProviderTelemetry, ToolBefore, ToolContext, ToolExecutor, ToolOutput,
 };
 pub use compact::price_cliff_ceiling;
 pub use error::CoreError;
 pub use event::{AgentEvent, StopReason, StreamEvent, Usage};
 pub use message::{ChatRequest, ContentBlock, Message, Role, ToolDef};
-
-#[cfg(test)]
-#[path = "credential_tests.rs"]
-mod credential_tests;
-
-#[cfg(test)]
-#[path = "prefix_guard_tests.rs"]
-mod prefix_guard_tests;

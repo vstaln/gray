@@ -1,7 +1,3 @@
-//! Handlers for the non-turn request verbs. Turn verbs (`prompt`,
-//! `command`, `steer`) live in mod.rs; everything here either answers from
-//! state (status/list_*) or drives session machinery (set_model/resume).
-
 use std::sync::atomic::Ordering;
 
 use serde_json::{Value, json};
@@ -14,8 +10,6 @@ use super::{
     sync_session,
 };
 
-/// `interrupt` — cancel the running turn, same token SIGINT cancels in the
-/// REPL. Answers immediately (it's serviced from the reader thread too).
 pub(crate) fn interrupt(id: &Value) {
     let token = lock(&crate::repl::TURN_STATE).as_ref().cloned();
     match token {
@@ -28,8 +22,6 @@ pub(crate) fn interrupt(id: &Value) {
     }
 }
 
-/// `approve` — answer a pending `ask` event. `answers` maps each question
-/// id to the picked option labels (the shape `ask` events carry).
 pub(crate) fn approve(v: &Value, id: &Value) {
     let Some(ask_id) = v.get("ask_id").and_then(|a| a.as_u64()) else {
         emit_result(id, false, json!({"error": "approve needs ask_id"}));
@@ -55,7 +47,6 @@ pub(crate) fn approve(v: &Value, id: &Value) {
     }
 }
 
-/// `status` — session/model/context/usage snapshot.
 pub(crate) fn status(sess: &mut Session, config: &Config, cwd: &std::path::Path, id: &Value) {
     let last = *lock(&LAST_USAGE);
     let window = config
@@ -64,7 +55,7 @@ pub(crate) fn status(sess: &mut Session, config: &Config, cwd: &std::path::Path,
         .map(crate::setup::resolve_model_context_length)
         .unwrap_or(0);
     let t = &sess.totals;
-    let cache_pct = (t.input > 0).then(|| t.cache_read as f64 * 100.0 / t.input as f64);
+    let cache_pct = (t.cache_input > 0).then(|| t.cache_read as f64 * 100.0 / t.cache_input as f64);
     emit_result(
         id,
         true,
@@ -104,8 +95,6 @@ pub(crate) fn status(sess: &mut Session, config: &Config, cwd: &std::path::Path,
     );
 }
 
-/// `list_commands` — builtin registry + forwardable plugin CLI commands +
-/// in-process plugin hook commands (the same union /help prints).
 pub(crate) fn list_commands(sess: &Session, id: &Value) {
     let mut out: Vec<Value> = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -151,8 +140,6 @@ pub(crate) fn list_commands(sess: &Session, id: &Value) {
     emit_result(id, true, json!({"commands": out}));
 }
 
-/// `list_models` — the `/models` rail verbatim, via the same
-/// `dump_model_catalog_json` that backs `gray --dump-models`.
 pub(crate) async fn list_models(config: &Config, v: &Value, id: &Value) {
     let live = v.get("live").and_then(|a| a.as_bool()).unwrap_or(false);
     let mode = if live {
@@ -169,10 +156,6 @@ pub(crate) async fn list_models(config: &Config, v: &Value, id: &Value) {
     }
 }
 
-/// `set_model {provider?, model?, effort?}` — provider adoption goes through
-/// `select_cli_provider` (the `--provider` path: scoped config + credentials,
-/// in memory), model/effort through `apply_model_selection` (the `/models
-/// <id>` path), then the agent is rebuilt like `handle_model` does.
 pub(crate) async fn set_model(
     sess: &mut Session,
     config: &mut Config,
@@ -198,7 +181,6 @@ pub(crate) async fn set_model(
         emit_result(id, false, json!({"error": format!("{e:#}")}));
         return;
     }
-    // Effort alone applies onto the current model.
     let target = model
         .map(str::to_string)
         .or_else(|| effort.and_then(|_| config.model.clone()));
@@ -245,7 +227,6 @@ pub(crate) async fn set_model(
     );
 }
 
-/// `list_sessions {all?}` — recent saved sessions (this cwd unless `all`).
 pub(crate) async fn list_sessions(v: &Value, id: &Value) -> anyhow::Result<()> {
     let all = v.get("all").and_then(|a| a.as_bool()).unwrap_or(false);
     let Some(root) = default_root() else {
@@ -258,8 +239,6 @@ pub(crate) async fn list_sessions(v: &Value, id: &Value) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `resume {session|target, all?, last?}` — dispatches `ReplCommand::Resume`
-/// through the real handler, so locking/history/model adoption match `/sessions`.
 pub(crate) async fn resume(
     sess: &mut Session,
     config: &mut Config,
@@ -277,8 +256,6 @@ pub(crate) async fn resume(
     let last = v.get("last").and_then(|a| a.as_bool()).unwrap_or(false);
     let all = v.get("all").and_then(|a| a.as_bool()).unwrap_or(false);
     if target.is_none() && !last {
-        // Bare resume in the headless REPL prints the recent-session list;
-        // here the client asks for it explicitly instead.
         emit_result(
             id,
             false,
