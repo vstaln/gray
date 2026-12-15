@@ -1271,6 +1271,19 @@ impl Agent {
         &self.messages
     }
 
+    pub fn system_prompt(&self) -> &str {
+        &self.system
+    }
+
+    pub fn set_system_prompt(&mut self, system: String) {
+        self.system = system;
+        self.turn_system = None;
+    }
+
+    pub fn push_injected(&mut self, text: String) {
+        self.messages.push(Message::user_injected(text));
+    }
+
     pub fn set_messages(&mut self, messages: Vec<Message>) {
         self.messages = messages;
         self.history_rewritten();

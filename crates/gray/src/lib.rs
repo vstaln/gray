@@ -185,13 +185,20 @@ fn cache_warm_policy(
     enabled: bool,
 ) -> Option<gray_core::cache_warm::CacheWarmPolicy> {
     let cacheable = !config.uses_plugin_credentials() || plugin_warm_replay;
-    if !cacheable {
-        log::info!(target: "gray_agent",
-            "cache warm disabled: provider is plugin-credentialed without request.warm_replay");
+    static LOGGED: std::sync::Mutex<Option<(String, bool)>> = std::sync::Mutex::new(None);
+    let state = (config.provider_id.clone(), cacheable);
+    let mut logged = LOGGED.lock().unwrap_or_else(|e| e.into_inner());
+    if logged.as_ref() != Some(&state) {
+        if !cacheable {
+            log::info!(target: "gray_agent",
+                "cache warm disabled: provider is plugin-credentialed without request.warm_replay");
+        }
+        if config.uses_plugin_credentials() && plugin_warm_replay {
+            log::info!(target: "gray_agent", "cache warm enabled: plugin declares request.warm_replay");
+        }
+        *logged = Some(state);
     }
-    if config.uses_plugin_credentials() && plugin_warm_replay {
-        log::info!(target: "gray_agent", "cache warm enabled: plugin declares request.warm_replay");
-    }
+    drop(logged);
     if config.bare || !enabled || !cacheable || std::env::var_os("GRAY_NO_CACHE_WARM").is_some() {
         return None;
     }

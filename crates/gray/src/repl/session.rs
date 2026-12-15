@@ -21,6 +21,48 @@ pub(crate) fn wire_prefix_fingerprint(agent: &mut gray_core::Agent, state: &supe
     })));
 }
 
+pub(crate) fn freeze_system_prompt(agent: &mut gray_core::Agent, state: &super::SessionState) {
+    let path = state
+        .store
+        .root_dir()
+        .join(format!("{}.system.json", state.session_id.as_str()));
+    let model = agent.provider_handle().model_id().to_string();
+    let fresh = agent.system_prompt().to_string();
+    let frozen = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .filter(|saved| saved["model"].as_str() == Some(model.as_str()))
+        .and_then(|saved| saved["system"].as_str().map(str::to_string));
+    let Some(frozen) = frozen else {
+        let saved = serde_json::json!({ "model": model, "system": fresh });
+        if let Err(e) = std::fs::write(&path, saved.to_string()) {
+            log::warn!(target: "gray_repl", "could not save the session system prompt: {e}");
+        }
+        return;
+    };
+    if frozen == fresh {
+        return;
+    }
+    let known: std::collections::HashSet<&str> = frozen.lines().map(str::trim).collect();
+    let changed: Vec<&str> = fresh
+        .lines()
+        .filter(|line| !line.trim().is_empty() && !known.contains(line.trim()))
+        .collect();
+    agent.set_system_prompt(frozen);
+    if changed.is_empty() {
+        return;
+    }
+    let note = format!("[Context update]\n{}", changed.join("\n"));
+    let sent = agent.messages().iter().any(|m| {
+        m.content
+            .iter()
+            .any(|b| matches!(b, gray_core::message::ContentBlock::Text { text } if *text == note))
+    });
+    if !sent {
+        agent.push_injected(note);
+    }
+}
+
 pub(crate) fn note_resume_trailer(id: &str) {
     *RESUME_TRAILER.lock().unwrap_or_else(|e| e.into_inner()) = Some(id.to_string());
 }
