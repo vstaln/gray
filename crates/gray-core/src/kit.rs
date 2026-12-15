@@ -1,28 +1,12 @@
 use std::collections::BTreeSet;
 
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use crate::agent::ToolOutput;
 use crate::message::ToolDef;
 
 pub const NAME: &str = "kit";
 pub const LEGACY_NAME: &str = "toolbox";
-
-pub const DIRECT: &[&str] = &[
-    "bash",
-    "read",
-    "edit",
-    "write",
-    "grep",
-    "glob",
-    "Read",
-    "Edit",
-    "Write",
-    "Grep",
-    "Glob",
-    "apply_patch",
-    "request_user_input",
-];
 
 pub const LINE_BYTES: usize = 100;
 pub const MAX_MENU_BYTES: usize = 32 * 1024;
@@ -33,52 +17,16 @@ pub fn is_kit_name(name: &str) -> bool {
     name == NAME || name == LEGACY_NAME
 }
 
-pub fn bash_only() -> bool {
-    std::env::var("GRAY_KIT_BASH_ONLY")
-        .ok()
-        .as_deref()
-        .map(str::trim)
-        == Some("1")
-}
-
 pub fn is_direct(t: &ToolDef) -> bool {
-    if bash_only() {
-        return t.name == "bash";
-    }
-    t.direct || DIRECT.contains(&t.name.as_str())
-}
-
-pub fn def() -> ToolDef {
-    ToolDef::new(
-        NAME,
-        "Run plugin, MCP, and host tools that are not listed directly. The <kit> menu in the \
-         conversation names them. Prefer running them from bash as `kit <name> --flag value` \
-         (`kit <name> --help` prints the flags), or call this tool with action=search|open|run.",
-        json!({
-            "type": "object",
-            "properties": {
-                "action": {"type": "string", "enum": ["search", "open", "run"]},
-                "target": {"type": "string", "description": "search: keywords; open/run: exact tool name"},
-                "arguments": {"type": "object", "description": "run: the tool's arguments"},
-                "limit": {"type": "integer", "description": "search: max matches (default 5, max 20)"}
-            },
-            "required": ["action", "target"]
-        }),
-    )
+    t.name == "bash"
 }
 
 pub fn request_tools(all: &[ToolDef]) -> Vec<ToolDef> {
-    if bash_only() {
-        return all
-            .iter()
-            .find(|t| t.name == "bash")
-            .cloned()
-            .into_iter()
-            .collect();
-    }
-    let mut out: Vec<ToolDef> = all.iter().filter(|t| is_direct(t)).cloned().collect();
-    out.push(def());
-    out
+    all.iter()
+        .find(|t| t.name == "bash")
+        .cloned()
+        .into_iter()
+        .collect()
 }
 
 pub fn hidden(all: &[ToolDef]) -> impl Iterator<Item = &ToolDef> {

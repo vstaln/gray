@@ -865,7 +865,7 @@ impl Agent {
             warm_cache_reported: None,
             prefix_rewrite_ok: true,
             pending_tools: None,
-            toolbox: false,
+            toolbox: true,
             toolbox_frozen: None,
             toolbox_announced: Default::default(),
             kit_bridge: None,
@@ -1058,7 +1058,9 @@ impl Agent {
     }
 
     pub(crate) fn ensure_kit_bridge(&mut self) {
-        if !self.toolbox {
+        if !self.toolbox
+            || (self.kit_bridge.is_none() && crate::kit::hidden(&self.tools).next().is_none())
+        {
             return;
         }
         if let Some(ref bridge) = self.kit_bridge {

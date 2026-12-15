@@ -114,10 +114,7 @@ const BARE_SHELL_EXAMPLES: &str = "Useful commands:
 - View lines with numbers: nl -ba path | sed -n '10,20p'";
 
 pub fn bare_sys_prompt() -> String {
-    match gray_tools::fs::guidance() {
-        Some(g) => format!("{BARE_CORE}\n\n{g}"),
-        None => format!("{BARE_CORE}\n\n{BARE_SHELL_EXAMPLES}"),
-    }
+    format!("{BARE_CORE}\n\n{BARE_SHELL_EXAMPLES}")
 }
 
 pub fn sys_prompt_path() -> anyhow::Result<PathBuf> {
@@ -505,14 +502,7 @@ async fn build_agent_inner(
     agent.set_prefix_rewrite_ok(!config.uses_plugin_credentials() || plugin_warm_replay);
 
     agent.set_lean_prompt(config.lean);
-    agent.set_kit(
-        !config.bare
-            && match std::env::var("GRAY_KIT").ok().as_deref().map(str::trim) {
-                Some("1") => true,
-                Some("0") => false,
-                _ => saved.toolbox.unwrap_or(true),
-            },
-    );
+    agent.set_kit(!config.bare);
     agent.set_background_compaction(config.background_compaction);
 
     Ok(agent
@@ -692,16 +682,6 @@ pub struct Cli {
         help = "Bare mode: no plugins, memory, background jobs or auto-compact"
     )]
     pub bare: bool,
-    #[arg(
-        long,
-        value_name = "DIALECT",
-        num_args = 0..=1,
-        default_missing_value = "auto",
-        require_equals = true,
-        help = "Add file tools: plain, claude (Read/Edit/Write/Grep/Glob), codex (apply_patch) or auto by model (env GRAY_FILE_TOOLS)"
-    )]
-    pub file_tools: Option<String>,
-
     #[arg(long, help = "Lean system prompt: skip plugin-provided prompt extras")]
     pub lean: bool,
 
