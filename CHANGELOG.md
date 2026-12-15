@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.52] - 2026-12-16
+
 ### Changed
 - **Plugins choose their own direct tool.** Gray's only built-in JSON tool is `bash`. A plugin can mark one tool `"direct_tool": true` to have it sent to the model as a JSON tool, with at most three across all plugins; the rest stay behind `kit`. `/plugins` shows which plugins declare one. Versions of gray-essentials that do not mark `request_user_input` as direct serve it through `kit`. The older `"direct"` field that some plugins still set is ignored.
 - **The answer card follows the shape of a tool call, not its name.** Any tool that takes `questions` and returns `answers` gets the card, also when a session is reopened.
