@@ -160,18 +160,18 @@ sidecar keeps each item under the native media cap (8 MiB).
 
 For a complete 1.3 sidecar, see [gray-mcp](https://github.com/vstaln/gray-mcp).
 
-## Direct tools: `direct`
+## Direct tools: `direct_tool`
 
 Gray sends the model one built-in JSON tool, `bash`. Plugin tools are reached
 through `kit <name> --flag value` inside it. A tool entry may set
-`"direct": true` to be sent to the model as a JSON tool of its own. Use it only
+`"direct_tool": true` to be sent to the model as a JSON tool of its own. Use it only
 for a tool that cannot work through a shell command, such as one that waits for
 the user, because every direct tool costs prompt space on every request.
 
 A plugin can have one direct tool, and Gray sends at most three in total, in
 the order the plugins load. Any further ones stay available through `kit`, and
 Gray logs a warning. `/plugins` shows a plugin's direct tool in its details.
-`--bare` sends only `bash`. Gray 0.2.51 ignores the field.
+`--bare` sends only `bash`. Gray 0.2.51 ignores the field. The `direct` field read by Gray 0.2.50 and earlier is ignored, so plugins can keep it for those versions.
 
 A tool whose arguments have a `questions` array and whose output is JSON with
 an `answers` object, as returned by `host/ask`, is drawn as an answer card.

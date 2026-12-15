@@ -182,7 +182,7 @@ pub fn parse_tool_entry(v: &Value) -> Option<ToolDef> {
         .and_then(Value::as_bool)
         .unwrap_or(false);
     def.hide_body = obj.get("body").and_then(Value::as_bool) == Some(false);
-    def.direct = obj.get("direct").and_then(Value::as_bool) == Some(true);
+    def.direct_tool = obj.get("direct_tool").and_then(Value::as_bool) == Some(true);
     if let Some(label) = obj.get("label").and_then(|l| l.as_str()) {
         let label = label.trim();
         if !label.is_empty() {
@@ -221,8 +221,8 @@ pub(crate) fn parse_tools(tools: &Value) -> Vec<(ToolDef, &Value)> {
         .filter_map(|raw| Some((parse_tool_entry(raw)?, raw)))
         .collect();
     let mut extra = Vec::new();
-    for (def, _) in parsed.iter_mut().filter(|(def, _)| def.direct).skip(1) {
-        def.direct = false;
+    for (def, _) in parsed.iter_mut().filter(|(def, _)| def.direct_tool).skip(1) {
+        def.direct_tool = false;
         extra.push(def.name.as_str());
     }
     if !extra.is_empty() {

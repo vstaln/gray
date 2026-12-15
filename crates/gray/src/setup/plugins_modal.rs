@@ -85,7 +85,7 @@ fn direct_tool(home: &Path, name: &str) -> Option<String> {
     let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
     gray_plugin::manifest_tools(&manifest)
         .into_iter()
-        .find(|t| t.direct)
+        .find(|t| t.direct_tool)
         .map(|t| t.name)
 }
 

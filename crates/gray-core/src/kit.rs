@@ -21,7 +21,7 @@ pub fn is_kit_name(name: &str) -> bool {
 
 fn declared_direct(all: &[ToolDef]) -> impl Iterator<Item = &ToolDef> {
     all.iter()
-        .filter(|t| t.direct && t.name != BUILTIN && !is_kit_name(&t.name))
+        .filter(|t| t.direct_tool && t.name != BUILTIN && !is_kit_name(&t.name))
 }
 
 fn direct(all: &[ToolDef]) -> impl Iterator<Item = &ToolDef> {
