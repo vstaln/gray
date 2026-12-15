@@ -26,8 +26,13 @@ pub fn from_plugins(plugins: &[Arc<dyn Plugin>]) -> (Registry, Vec<Manifest>) {
     let manifests: Vec<Manifest> = plugins.iter().map(|p| p.manifest()).collect();
     let owners = merge_manifests(manifests.clone());
 
+    let desktop = plugins
+        .iter()
+        .any(|p| p.tools().iter().any(|t| t.def().name == "desktop_act"));
     let mut tools: Vec<Arc<dyn Tool>> = vec![Arc::new(
-        gray_tools::BashTool::default().with_plugin_env(merged_shell_env(plugins)),
+        gray_tools::BashTool::default()
+            .with_plugin_env(merged_shell_env(plugins))
+            .with_desktop_tools(desktop),
     )];
     for p in plugins {
         let owner_name = p.manifest().name;
