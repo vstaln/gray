@@ -10,9 +10,32 @@ pub struct AskedRow {
     pub answers: Vec<String>,
 }
 
-pub(super) fn ask_body(args: Option<&serde_json::Value>, output: &str) -> Vec<Line<'static>> {
+fn questions(args: &serde_json::Value) -> &[serde_json::Value] {
+    args.get("questions")
+        .and_then(|v| v.as_array())
+        .map_or(&[], Vec::as_slice)
+}
+
+pub fn question_ids(args: &serde_json::Value) -> Vec<&str> {
+    questions(args)
+        .iter()
+        .filter_map(|q| q.get("id")?.as_str())
+        .collect()
+}
+
+pub fn is_answered(args: &serde_json::Value, output: &str) -> bool {
+    !questions(args).is_empty()
+        && serde_json::from_str::<serde_json::Value>(output.trim())
+            .is_ok_and(|v| v.get("answers").is_some_and(|a| a.is_object()))
+}
+
+pub fn answered_header(args: &serde_json::Value) -> Vec<Line<'static>> {
+    vec![asked_header(questions(args).len())]
+}
+
+pub(super) fn ask_body(args: &serde_json::Value, output: &str) -> Vec<Line<'static>> {
     let qs: Vec<(String, String)> = args
-        .and_then(|a| a.get("questions"))
+        .get("questions")
         .and_then(|v| v.as_array())
         .map(|a| {
             a.iter()
@@ -29,11 +52,6 @@ pub(super) fn ask_body(args: Option<&serde_json::Value>, output: &str) -> Vec<Li
     }
     let parsed: Option<serde_json::Value> = serde_json::from_str(output.trim()).ok();
     let answers = parsed.as_ref().and_then(|v| v.get("answers"));
-    let fallback = if parsed.is_none() && !output.trim().is_empty() {
-        "no answer yet"
-    } else {
-        "skipped"
-    };
     let rows: Vec<AskedRow> = qs
         .into_iter()
         .map(|(id, question)| AskedRow {
@@ -51,7 +69,7 @@ pub(super) fn ask_body(args: Option<&serde_json::Value>, output: &str) -> Vec<Li
                 .unwrap_or_default(),
         })
         .collect();
-    asked_lines(&rows, fallback)
+    asked_lines(&rows, "skipped")
 }
 
 pub fn asked_header(n: usize) -> Line<'static> {
@@ -60,7 +78,7 @@ pub fn asked_header(n: usize) -> Line<'static> {
         Span::styled(
             format!("{} ", crate::tui::glyph("\u{2b22}", "#")),
             Style::default()
-                .fg(super::tool_hue("request_user_input"))
+                .fg(theme.tool_accent)
                 .add_modifier(Modifier::BOLD),
         ),
         Span::styled(

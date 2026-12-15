@@ -1146,5 +1146,7 @@ fn push_ask_summary(
                 .unwrap_or_default(),
         })
         .collect();
+    t.drawn_asks
+        .push(questions.iter().map(|q| q.id.clone()).collect());
     t.push_tool_box(asked_header(rows.len()), asked_lines(&rows, "skipped"));
 }

@@ -259,7 +259,7 @@ async fn dispatch(req: Value, state: &BridgeState) -> Value {
             if name == "bash" || kit::is_kit_name(&name) {
                 return json!({"ok": false, "error": format!("kit: cannot recurse into '{name}'")});
             }
-            if tools.iter().any(|t| t.name == name && kit::is_direct(t)) {
+            if kit::is_direct(&tools, &name) {
                 return json!({"ok": false, "error": format!("kit: '{name}' is not a kit command; call the {name} tool directly")});
             }
 

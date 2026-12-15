@@ -833,24 +833,16 @@ impl Transport {
 }
 
 fn build_tools(transport: &Arc<Transport>, tools: &Value, asks: bool) -> Vec<Arc<dyn Tool>> {
-    tools
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|raw| {
-                    let def = crate::parse_tool_entry(raw)?;
-                    let timeout_secs = raw
-                        .get("timeout_secs")
-                        .and_then(|v| v.as_u64())
-                        .map(|n| n.min(21600));
-                    Some(
-                        Arc::new(SidecarTool::new(def, transport.clone(), asks, timeout_secs))
-                            as Arc<dyn Tool>,
-                    )
-                })
-                .collect()
+    crate::parse_tools(tools)
+        .into_iter()
+        .map(|(def, raw)| {
+            let timeout_secs = raw
+                .get("timeout_secs")
+                .and_then(|v| v.as_u64())
+                .map(|n| n.min(21600));
+            Arc::new(SidecarTool::new(def, transport.clone(), asks, timeout_secs)) as Arc<dyn Tool>
         })
-        .unwrap_or_default()
+        .collect()
 }
 
 fn manifest_commands(manifest: &Value) -> Value {

@@ -775,16 +775,23 @@ pub(crate) fn dispatch_agent_event(
                         lines.extend(rows);
                     }
 
-                    let host_drew_ask = name == "request_user_input"
-                        && !*is_error
-                        && serde_json::from_str::<serde_json::Value>(output.trim())
-                            .is_ok_and(|v| v.get("answers").is_some());
+                    let answered = args.as_ref().filter(|a| {
+                        !*is_error && crate::tool_fmt::ask_card::is_answered(a, output)
+                    });
+                    let host_drew_ask = answered.is_some_and(|a| {
+                        let ids = crate::tool_fmt::ask_card::question_ids(a);
+                        let drawn = t.drawn_asks.iter().position(|d| *d == ids);
+                        drawn.map(|i| t.drawn_asks.remove(i)).is_some()
+                    });
                     t.atomic(|t| {
                         t.remove_live_tool(id);
                         if host_drew_ask {
                             return;
                         }
                         let mut header = match args.as_ref() {
+                            Some(a) if answered.is_some() => {
+                                crate::tool_fmt::ask_card::answered_header(a)
+                            }
                             Some(a) => tool_header(display, &name, a, Some(cwd)),
                             None => crate::tool_fmt::format_live_tool_header(
                                 &name,

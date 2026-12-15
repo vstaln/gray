@@ -1082,6 +1082,7 @@ impl Agent {
         if !self.toolbox {
             return;
         }
+        crate::kit::warn_over_cap(&self.tools);
         let direct = crate::kit::request_tools(&self.tools);
         match &self.toolbox_frozen {
             None => self.toolbox_frozen = Some(direct),
