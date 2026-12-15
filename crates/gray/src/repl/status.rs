@@ -156,20 +156,24 @@ async fn pick_compaction_model(
         return None;
     }
     config.compaction_model = new.clone();
-    if let Ok(path) = crate::setup::saved_config_path() {
+    let stored = crate::setup::saved_config_path().and_then(|path| {
         let _lock = crate::setup::lock_saved_config_at(&path).ok();
         let mut saved = crate::setup::load_saved_config_at(&path);
         saved.compaction_model = new;
-        let _ = crate::setup::save_saved_config_at(&path, &saved);
-    }
+        crate::setup::save_saved_config_at(&path, &saved)
+    });
     if let Some(a) = agent.as_mut() {
         let sid = a.session_id().map(str::to_string);
         a.set_compaction_provider(crate::compaction_provider(config, cwd, sid.as_deref()).await);
     }
-    Some(format!(
-        "compaction → {}",
-        crate::setup::compaction_label(config)
-    ))
+    let label = crate::setup::compaction_label(config);
+    Some(match stored {
+        Ok(()) => format!("compaction → {label}"),
+        Err(e) => {
+            log::error!(target: "gray_config", "compaction model not saved: {e:#}");
+            format!("compaction → {label} for this session only; not saved: {e:#}")
+        }
+    })
 }
 
 pub(crate) async fn handle_context_window(

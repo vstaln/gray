@@ -24,14 +24,12 @@ fn saved() -> SavedConfig {
     s
 }
 
-fn update(f: impl FnOnce(&mut SavedConfig)) {
-    let Ok(path) = crate::setup::saved_config_path() else {
-        return;
-    };
+fn update(f: impl FnOnce(&mut SavedConfig)) -> anyhow::Result<()> {
+    let path = crate::setup::saved_config_path()?;
     let _lock = crate::setup::lock_saved_config_at(&path).ok();
     let mut s = crate::setup::load_saved_config_at(&path);
     f(&mut s);
-    let _ = crate::setup::save_saved_config_at(&path, &s);
+    crate::setup::save_saved_config_at(&path, &s)
 }
 
 fn flag(field: BoolField, default: bool) -> bool {
@@ -227,6 +225,7 @@ pub(crate) fn run_settings_picker(tui: Option<&crate::composer::SharedTui>, cwd:
     let bg = crate::setup::BackgroundSnapshot::default_initial();
     let home = crate::setup::gray_home().ok();
     let mut selected = 0;
+    let mut save_error: Option<String> = None;
     loop {
         let mut current = saved();
         let mut items: Vec<Item> = CORE
@@ -270,7 +269,9 @@ pub(crate) fn run_settings_picker(tui: Option<&crate::composer::SharedTui>, cwd:
                 })),
                 footer: Some(Box::new(|| {
                     vec![ratatui::text::Line::from(ratatui::text::Span::styled(
-                        "Enter changes · Esc closes",
+                        save_error
+                            .clone()
+                            .unwrap_or_else(|| "Enter changes · Esc closes".to_string()),
                         ratatui::style::Style::default().fg(crate::theme::theme().text_muted),
                     ))]
                 })),
@@ -284,7 +285,12 @@ pub(crate) fn run_settings_picker(tui: Option<&crate::composer::SharedTui>, cwd:
         let Ok(Some(i)) = picked else { return };
         selected = i;
         match items[i].act {
-            Act::Core(c) => update(|s| core_step(&CORE[c].kind, s)),
+            Act::Core(c) => {
+                save_error = update(|s| core_step(&CORE[c].kind, s)).err().map(|e| {
+                    log::error!(target: "gray_config", "settings not saved: {e:#}");
+                    format!("Not saved: {e:#}")
+                });
+            }
             Act::Plugin(p) => {
                 if let Some(h) = home.as_deref() {
                     step_plugin(h, &prows[p]);

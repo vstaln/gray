@@ -733,8 +733,10 @@ pub(crate) fn dispatch_agent_event(
                         lines.extend(rows);
                     }
 
-                    let host_drew_ask = !*is_error
-                        && crate::tool_fmt::is_answered_ask(&name, args.as_ref(), output);
+                    let host_drew_ask = name == "request_user_input"
+                        && !*is_error
+                        && serde_json::from_str::<serde_json::Value>(output.trim())
+                            .is_ok_and(|v| v.get("answers").is_some());
                     t.atomic(|t| {
                         t.remove_live_tool(id);
                         if host_drew_ask {

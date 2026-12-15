@@ -1082,8 +1082,18 @@ impl Agent {
         if !self.toolbox {
             return;
         }
-        if self.toolbox_frozen.is_none() {
-            self.toolbox_frozen = Some(crate::kit::request_tools(&self.tools));
+        let direct = crate::kit::request_tools(&self.tools);
+        match &self.toolbox_frozen {
+            None => self.toolbox_frozen = Some(direct),
+            Some(frozen)
+                if direct
+                    .iter()
+                    .any(|t| !frozen.iter().any(|f| f.name == t.name)) =>
+            {
+                self.toolbox_frozen = Some(direct);
+                self.prefix_guard.expect_change("tool list changed");
+            }
+            Some(_) => {}
         }
         if let Some(text) = crate::kit::announcement(&self.tools, &self.toolbox_announced) {
             self.toolbox_announced = crate::kit::hidden_names(&self.tools);

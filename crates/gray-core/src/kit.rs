@@ -7,6 +7,7 @@ use crate::message::ToolDef;
 
 pub const NAME: &str = "kit";
 pub const LEGACY_NAME: &str = "toolbox";
+const DIRECT: &[&str] = &["bash", "request_user_input"];
 
 pub const LINE_BYTES: usize = 100;
 pub const MAX_MENU_BYTES: usize = 32 * 1024;
@@ -18,14 +19,14 @@ pub fn is_kit_name(name: &str) -> bool {
 }
 
 pub fn is_direct(t: &ToolDef) -> bool {
-    t.name == "bash"
+    DIRECT.contains(&t.name.as_str())
 }
 
 pub fn request_tools(all: &[ToolDef]) -> Vec<ToolDef> {
-    all.iter()
-        .find(|t| t.name == "bash")
+    DIRECT
+        .iter()
+        .filter_map(|name| all.iter().find(|t| t.name == *name))
         .cloned()
-        .into_iter()
         .collect()
 }
 
@@ -85,10 +86,7 @@ fn lines<'a>(defs: impl Iterator<Item = &'a ToolDef>) -> String {
 }
 
 pub fn list_text(all: &[ToolDef]) -> String {
-    let items: Vec<&ToolDef> = all
-        .iter()
-        .filter(|t| t.name != "bash" && !is_kit_name(&t.name))
-        .collect();
+    let items: Vec<&ToolDef> = hidden(all).collect();
     if items.is_empty() {
         return "No kit tools available.".to_string();
     }
@@ -101,9 +99,7 @@ pub fn search_text(all: &[ToolDef], query: &str, limit: usize) -> String {
         .split_whitespace()
         .map(|w| w.to_ascii_lowercase())
         .collect();
-    let mut scored: Vec<(usize, &ToolDef)> = all
-        .iter()
-        .filter(|t| t.name != "bash" && !is_kit_name(&t.name))
+    let mut scored: Vec<(usize, &ToolDef)> = hidden(all)
         .map(|t| {
             let name = t.name.to_ascii_lowercase();
             let desc = t.description.to_ascii_lowercase();

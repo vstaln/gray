@@ -259,6 +259,9 @@ async fn dispatch(req: Value, state: &BridgeState) -> Value {
             if name == "bash" || kit::is_kit_name(&name) {
                 return json!({"ok": false, "error": format!("kit: cannot recurse into '{name}'")});
             }
+            if tools.iter().any(|t| t.name == name && kit::is_direct(t)) {
+                return json!({"ok": false, "error": format!("kit: '{name}' is not a kit command; call the {name} tool directly")});
+            }
 
             let Some(ctx) = state.ctx.lock().ok().and_then(|g| g.clone()) else {
                 return json!({"ok": false, "error": "kit: no active session turn"});
