@@ -293,7 +293,7 @@ impl Config {
             .filter(|p| *p > 0.0 && *p <= 1.0)
             .or(saved.top_p);
 
-        let bare = cli.bare || env("GRAY_BARE").is_some_and(|v| v.trim() == "1");
+        let bare = cli.is_bare();
 
         let context_window = cli
             .context_window

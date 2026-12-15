@@ -706,6 +706,12 @@ pub struct Cli {
     pub command: Option<Commands>,
 }
 
+impl Cli {
+    pub fn is_bare(&self) -> bool {
+        self.bare || std::env::var("GRAY_BARE").is_ok_and(|v| v.trim() == "1")
+    }
+}
+
 fn parse_context_window_cli(s: &str) -> Result<usize, String> {
     crate::setup::parse_context_window(s)
         .ok_or_else(|| format!("invalid context window '{s}' — use e.g. 128000, 128k, 1m"))

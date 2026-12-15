@@ -1568,6 +1568,31 @@ pub fn format_tool_result_lines_with_context(
     rows
 }
 
+pub(crate) fn is_answered_ask(name: &str, args: Option<&serde_json::Value>, output: &str) -> bool {
+    let body = match name {
+        "request_user_input" => output,
+        "bash" => {
+            let asks = args
+                .and_then(|a| a.get("command"))
+                .and_then(|v| v.as_str())
+                .is_some_and(|c| {
+                    c.split_whitespace()
+                        .take(2)
+                        .eq(["kit", "request_user_input"])
+                });
+            let fenced = output
+                .split_once("<untrusted-output>\n")
+                .and_then(|(_, rest)| rest.rsplit_once("\n</untrusted-output>"));
+            match fenced {
+                Some((body, _)) if asks => body,
+                _ => return false,
+            }
+        }
+        _ => return false,
+    };
+    serde_json::from_str::<serde_json::Value>(body.trim()).is_ok_and(|v| v.get("answers").is_some())
+}
+
 fn drop_view_echo<'a>(args: Option<&serde_json::Value>, output: &'a str) -> &'a str {
     let viewed = args
         .and_then(|a| a.get("command"))

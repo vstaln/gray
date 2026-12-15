@@ -98,6 +98,10 @@ async fn run() -> anyhow::Result<()> {
         return Ok(());
     }
     if cli.dump_manifest {
+        if cli.is_bare() {
+            println!("[]");
+            return Ok(());
+        }
         match gray::build_registry().await {
             Ok((_registry, manifests, fallback)) => {
                 if fallback {
