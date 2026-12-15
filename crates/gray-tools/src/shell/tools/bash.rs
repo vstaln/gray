@@ -272,18 +272,15 @@ fn tool_def(jobs: bool, desktop: bool) -> ToolDef {
     const CAT: &str =
         "`cat` bare image, video, PDF or audio paths (as the whole command) to view them.";
     const GUI_ONLY: &str = "GUI-only includes verification: never inspect output files directly, even metadata. Use a GUI viewer if needed.";
-    const XDOTOOL_DIALOG: &str = "Wait for new dialogs (`timeout 3 xdotool search --sync --onlyvisible --name TITLE`), then `xdotool windowfocus ID`.";
     const FIELDS: &str = "Select the field, stop if focus changes and verify values, range and recipients once before confirming. If a shortcut fails, use the visible control. \
          In sheets type each value separately with explicit Tab/Return keys, verify row one, match existing dates and never write scratch checks. \
          Wait for UI changes BEFORE capture.";
-    const XDOTOOL_VIEW: &str = "View once: end one line with `scrot PATH && cat PATH` using the same fresh private literal path. No `; cat`, variables, rereads or wildcard cleanup. \
-         Use `xdotool mousemove X Y click 1`, pace the first drag and enter text mode before typing labels.";
     const FINISH: &str = "Only correct visible defects. Never undo or nudge to probe. Once done, stop; don't rewrite equivalent dates or polish.";
     const DESKTOP: &str = "For desktop apps and the screen, run the desktop tools through the kit tool, not bash, so screenshots come back: action=run with target desktop_observe, desktop_act, desktop_shot, desktop_click, desktop_type or desktop_key. Never use xdotool, scrot or import for this.";
     let view = if desktop {
         format!("{CAT} {DESKTOP} {GUI_ONLY} {FIELDS} {FINISH}")
     } else {
-        format!("{CAT} {GUI_ONLY} {XDOTOOL_DIALOG} {FIELDS} {XDOTOOL_VIEW} {FINISH}")
+        CAT.to_string()
     };
     if !jobs {
         return ToolDef::new(
