@@ -1665,7 +1665,9 @@ fn context_frame_floor(messages: &[Message]) -> usize {
                 gray_core::message::ContentBlock::ToolUse { args, .. } => {
                     serialized_len(args).min(MIN_STUB_BYTES + 64)
                 }
-                gray_core::message::ContentBlock::Thinking { text, .. } => text.len() + 64,
+                thinking @ gray_core::message::ContentBlock::Thinking { .. } => {
+                    serialized_len(thinking).min(MIN_STUB_BYTES + 64)
+                }
                 _ => 128,
             };
         }
@@ -1685,6 +1687,9 @@ fn largest_scrubbable(wire: &[Message]) -> Option<(usize, usize)> {
                 gray_core::message::ContentBlock::Text { text } => text.len(),
                 gray_core::message::ContentBlock::ToolResult { content, .. } => content.len(),
                 gray_core::message::ContentBlock::ToolUse { args, .. } => serialized_len(args),
+                thinking @ gray_core::message::ContentBlock::Thinking { .. } => {
+                    serialized_len(thinking)
+                }
                 _ => 0,
             };
             if size >= MIN_STUB_BYTES && best.is_none_or(|(.., n)| size > n) {

@@ -865,7 +865,7 @@ impl Agent {
             warm_cache_reported: None,
             prefix_rewrite_ok: true,
             pending_tools: None,
-            toolbox: false,
+            toolbox: true,
             toolbox_frozen: None,
             toolbox_announced: Default::default(),
             kit_bridge: None,
@@ -1058,7 +1058,9 @@ impl Agent {
     }
 
     pub(crate) fn ensure_kit_bridge(&mut self) {
-        if !self.toolbox {
+        if !self.toolbox
+            || (self.kit_bridge.is_none() && crate::kit::hidden(&self.tools).next().is_none())
+        {
             return;
         }
         if let Some(ref bridge) = self.kit_bridge {
@@ -1080,8 +1082,18 @@ impl Agent {
         if !self.toolbox {
             return;
         }
-        if self.toolbox_frozen.is_none() {
-            self.toolbox_frozen = Some(crate::kit::request_tools(&self.tools));
+        let direct = crate::kit::request_tools(&self.tools);
+        match &self.toolbox_frozen {
+            None => self.toolbox_frozen = Some(direct),
+            Some(frozen)
+                if direct
+                    .iter()
+                    .any(|t| !frozen.iter().any(|f| f.name == t.name)) =>
+            {
+                self.toolbox_frozen = Some(direct);
+                self.prefix_guard.expect_change("tool list changed");
+            }
+            Some(_) => {}
         }
         if let Some(text) = crate::kit::announcement(&self.tools, &self.toolbox_announced) {
             self.toolbox_announced = crate::kit::hidden_names(&self.tools);
@@ -1257,6 +1269,19 @@ impl Agent {
 
     pub fn messages(&self) -> &[Message] {
         &self.messages
+    }
+
+    pub fn system_prompt(&self) -> &str {
+        &self.system
+    }
+
+    pub fn set_system_prompt(&mut self, system: String) {
+        self.system = system;
+        self.turn_system = None;
+    }
+
+    pub fn push_injected(&mut self, text: String) {
+        self.messages.push(Message::user_injected(text));
     }
 
     pub fn set_messages(&mut self, messages: Vec<Message>) {

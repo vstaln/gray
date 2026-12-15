@@ -158,7 +158,6 @@ impl Config {
         {
             unsafe { std::env::set_var(gray_tools::shell::spawn::EXEC_PREFIX_ENV, prefix) };
         }
-        gray_tools::fs::resolve_auto(config.model.as_deref().unwrap_or(""));
         if config.bare {
             unsafe {
                 std::env::set_var("GRAY_NO_JOBS", "1");
@@ -294,7 +293,7 @@ impl Config {
             .filter(|p| *p > 0.0 && *p <= 1.0)
             .or(saved.top_p);
 
-        let bare = cli.bare || env("GRAY_BARE").is_some_and(|v| v.trim() == "1");
+        let bare = cli.is_bare();
 
         let context_window = cli
             .context_window

@@ -114,10 +114,7 @@ const BARE_SHELL_EXAMPLES: &str = "Useful commands:
 - View lines with numbers: nl -ba path | sed -n '10,20p'";
 
 pub fn bare_sys_prompt() -> String {
-    match gray_tools::fs::guidance() {
-        Some(g) => format!("{BARE_CORE}\n\n{g}"),
-        None => format!("{BARE_CORE}\n\n{BARE_SHELL_EXAMPLES}"),
-    }
+    format!("{BARE_CORE}\n\n{BARE_SHELL_EXAMPLES}")
 }
 
 pub fn sys_prompt_path() -> anyhow::Result<PathBuf> {
@@ -188,13 +185,20 @@ fn cache_warm_policy(
     enabled: bool,
 ) -> Option<gray_core::cache_warm::CacheWarmPolicy> {
     let cacheable = !config.uses_plugin_credentials() || plugin_warm_replay;
-    if !cacheable {
-        log::info!(target: "gray_agent",
-            "cache warm disabled: provider is plugin-credentialed without request.warm_replay");
+    static LOGGED: std::sync::Mutex<Option<(String, bool)>> = std::sync::Mutex::new(None);
+    let state = (config.provider_id.clone(), cacheable);
+    let mut logged = LOGGED.lock().unwrap_or_else(|e| e.into_inner());
+    if logged.as_ref() != Some(&state) {
+        if !cacheable {
+            log::info!(target: "gray_agent",
+                "cache warm disabled: provider is plugin-credentialed without request.warm_replay");
+        }
+        if config.uses_plugin_credentials() && plugin_warm_replay {
+            log::info!(target: "gray_agent", "cache warm enabled: plugin declares request.warm_replay");
+        }
+        *logged = Some(state);
     }
-    if config.uses_plugin_credentials() && plugin_warm_replay {
-        log::info!(target: "gray_agent", "cache warm enabled: plugin declares request.warm_replay");
-    }
+    drop(logged);
     if config.bare || !enabled || !cacheable || std::env::var_os("GRAY_NO_CACHE_WARM").is_some() {
         return None;
     }
@@ -505,14 +509,7 @@ async fn build_agent_inner(
     agent.set_prefix_rewrite_ok(!config.uses_plugin_credentials() || plugin_warm_replay);
 
     agent.set_lean_prompt(config.lean);
-    agent.set_kit(
-        !config.bare
-            && match std::env::var("GRAY_KIT").ok().as_deref().map(str::trim) {
-                Some("1") => true,
-                Some("0") => false,
-                _ => saved.toolbox.unwrap_or(true),
-            },
-    );
+    agent.set_kit(!config.bare);
     agent.set_background_compaction(config.background_compaction);
 
     Ok(agent
@@ -692,16 +689,6 @@ pub struct Cli {
         help = "Bare mode: no plugins, memory, background jobs or auto-compact"
     )]
     pub bare: bool,
-    #[arg(
-        long,
-        value_name = "DIALECT",
-        num_args = 0..=1,
-        default_missing_value = "auto",
-        require_equals = true,
-        help = "Add file tools: plain, claude (Read/Edit/Write/Grep/Glob), codex (apply_patch) or auto by model (env GRAY_FILE_TOOLS)"
-    )]
-    pub file_tools: Option<String>,
-
     #[arg(long, help = "Lean system prompt: skip plugin-provided prompt extras")]
     pub lean: bool,
 
@@ -724,6 +711,12 @@ pub struct Cli {
 
     #[command(subcommand)]
     pub command: Option<Commands>,
+}
+
+impl Cli {
+    pub fn is_bare(&self) -> bool {
+        self.bare || std::env::var("GRAY_BARE").is_ok_and(|v| v.trim() == "1")
+    }
 }
 
 fn parse_context_window_cli(s: &str) -> Result<usize, String> {

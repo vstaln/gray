@@ -353,6 +353,7 @@ pub(crate) async fn run_prompt_turn(
     let wire_model = crate::setup::wire_model_for(config)
         .unwrap_or_else(|| config.model.clone().unwrap_or_default());
     if let Some(state) = session_state.as_ref() {
+        super::session::freeze_system_prompt(agent, state);
         super::session::wire_prefix_fingerprint(agent, state);
     }
     agent.defer_turn_end();

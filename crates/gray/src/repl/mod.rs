@@ -62,7 +62,7 @@ pub(crate) fn mark_turn_in_flight() -> TurnInFlightGuard {
     TurnInFlightGuard
 }
 
-const TURN_DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+pub(crate) const TURN_DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
 async fn drain_in_flight_turn(limit: std::time::Duration) -> bool {
     let deadline = tokio::time::Instant::now() + limit;

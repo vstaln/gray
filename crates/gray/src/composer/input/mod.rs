@@ -72,7 +72,7 @@ pub(crate) fn watch_dead_stdin() {
                 unsafe {
                     libc::raise(libc::SIGHUP)
                 };
-                std::thread::sleep(Duration::from_secs(2));
+                std::thread::sleep(crate::repl::TURN_DRAIN_TIMEOUT + Duration::from_secs(3));
                 log::error!("stdin watchdog: hangup policy did not exit — hard exit 129");
                 std::process::exit(129);
             }

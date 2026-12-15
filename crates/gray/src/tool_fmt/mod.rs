@@ -1190,7 +1190,7 @@ fn tool_name_parts(name: &str) -> (Option<&str>, &str) {
     if let Some((server, tool)) = mcp_parts(name) {
         return (Some(server), without_tool_namespace(tool, server));
     }
-    if !gray_core::kit::DIRECT.contains(&name)
+    if name != "request_user_input"
         && let Some((group, action)) = name.split_once(['_', '-'])
         && !group.is_empty()
         && !action.is_empty()
