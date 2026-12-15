@@ -707,6 +707,9 @@ fn replay_tool_result(
         (name, args)
     };
     let mut header = match args.as_ref() {
+        Some(a) if !is_error && crate::tool_fmt::ask_card::is_answered(a, content) => {
+            crate::tool_fmt::ask_card::answered_header(a)
+        }
         Some(a) => crate::tool_fmt::format_tool_card_lines(
             &name,
             a,

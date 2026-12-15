@@ -182,6 +182,7 @@ pub fn parse_tool_entry(v: &Value) -> Option<ToolDef> {
         .and_then(Value::as_bool)
         .unwrap_or(false);
     def.hide_body = obj.get("body").and_then(Value::as_bool) == Some(false);
+    def.direct_tool = obj.get("direct_tool").and_then(Value::as_bool) == Some(true);
     if let Some(label) = obj.get("label").and_then(|l| l.as_str()) {
         let label = label.trim();
         if !label.is_empty() {
@@ -212,11 +213,34 @@ pub fn completion_args(v: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
+pub(crate) fn parse_tools(tools: &Value) -> Vec<(ToolDef, &Value)> {
+    let mut parsed: Vec<(ToolDef, &Value)> = tools
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|raw| Some((parse_tool_entry(raw)?, raw)))
+        .collect();
+    let mut extra = Vec::new();
+    for (def, _) in parsed.iter_mut().filter(|(def, _)| def.direct_tool).skip(1) {
+        def.direct_tool = false;
+        extra.push(def.name.as_str());
+    }
+    if !extra.is_empty() {
+        static WARNED: std::sync::Mutex<std::collections::BTreeSet<String>> =
+            std::sync::Mutex::new(std::collections::BTreeSet::new());
+        let extra = extra.join(", ");
+        if WARNED.lock().is_ok_and(|mut w| w.insert(extra.clone())) {
+            log::warn!("a plugin can have one direct tool; available through kit instead: {extra}");
+        }
+    }
+    parsed
+}
+
 pub fn manifest_tools(v: &Value) -> Vec<ToolDef> {
-    v.get("tools")
-        .and_then(|t| t.as_array())
-        .map(|a| a.iter().filter_map(parse_tool_entry).collect())
-        .unwrap_or_default()
+    parse_tools(v.get("tools").unwrap_or(&Value::Null))
+        .into_iter()
+        .map(|(def, _)| def)
+        .collect()
 }
 
 impl Manifest {

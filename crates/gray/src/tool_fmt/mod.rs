@@ -688,13 +688,6 @@ pub fn format_tool_call_lines(
                 Span::styled(shorten_path(raw_path, cwd), path_style),
             ])
         }
-        "request_user_input" => {
-            let n = args
-                .get("questions")
-                .and_then(|v| v.as_array())
-                .map_or(0, |a| a.len());
-            ask_card::asked_header(n)
-        }
         n if mcp_parts(n).is_some() => {
             let mut spans = vec![
                 bullet,
@@ -1190,8 +1183,7 @@ fn tool_name_parts(name: &str) -> (Option<&str>, &str) {
     if let Some((server, tool)) = mcp_parts(name) {
         return (Some(server), without_tool_namespace(tool, server));
     }
-    if name != "request_user_input"
-        && let Some((group, action)) = name.split_once(['_', '-'])
+    if let Some((group, action)) = name.split_once(['_', '-'])
         && !group.is_empty()
         && !action.is_empty()
     {
@@ -1405,7 +1397,7 @@ pub fn note_tool_defs(defs: &[gray_core::message::ToolDef]) {
 }
 
 pub fn tool_may_render_body(tool_name: &str) -> bool {
-    !matches!(tool_name, "read" | "request_user_input")
+    tool_name != "read"
         && !TOOL_DEFS
             .read()
             .unwrap_or_else(|e| e.into_inner())
@@ -1520,7 +1512,7 @@ pub fn format_tool_result_lines_with_context(
         return Vec::new();
     }
 
-    if tool_name == "request_user_input" {
+    if let Some(args) = args.filter(|a| ask_card::is_answered(a, output)) {
         return ask_card::ask_body(args, output);
     }
     if !tool_may_render_body(tool_name) {

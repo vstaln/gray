@@ -341,6 +341,9 @@ pub struct ToolDef {
 
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hide_body: bool,
+
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub direct_tool: bool,
 }
 
 impl ToolDef {
@@ -357,6 +360,7 @@ impl ToolDef {
             preview: None,
             read_only: false,
             hide_body: false,
+            direct_tool: false,
         }
     }
 
