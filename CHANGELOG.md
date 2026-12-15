@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [0.2.51] - 2026-12-16
+
+### Changed
+- **Models get two JSON tools: `bash` and `request_user_input`.** The built-in file tools (read, write, edit, search and patch) and `--file-tools` are gone. Every plugin, MCP and host tool runs as a `kit <name> --flag value` command inside `bash`. `request_user_input` stays a direct call, so asking a question no longer triggers a bash permission prompt or the bash timeout.
+- **The `bash` description carries GUI guidance only when desktop tools are loaded.** Headless, `-p` and `--bare` sessions and sessions without gray-desktop or gray-hands no longer receive xdotool, scrot and spreadsheet instructions. With desktop tools loaded, the description points at them instead of xdotool and scrot.
+
+### Fixed
+- **Reopening a session keeps its prompt cache.** The first turn saves the system prompt, and a reopened session on the same model reuses it. Changes such as a new git branch arrive as a context update at the end of the conversation instead of rewriting the system prompt.
+- **Plugins keep their context on long Claude sessions.** Thinking blocks are shrunk to fit the plugin context frame and restored afterwards.
+- **A hangup finishes saving the turn before Gray exits.** The dead-terminal watchdog used to force-exit after two seconds while cleanup was still running.
+- **`/settings` and the compaction model picker report a failed save** instead of silently ignoring it.
+- **`--bare --dump-manifest` prints an empty list.**
+- **"cache warm disabled" is logged once** instead of on every agent build.
+
 ## [0.2.50] - 2026-12-14
 
 ### Fixed
