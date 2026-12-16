@@ -113,8 +113,7 @@ impl OpenAiProvider {
     }
 
     fn http_client(follow_redirects: bool) -> reqwest::Client {
-        let read_timeout = env_secs("GRAY_PROVIDER_STALL_SECS").unwrap_or(DEFAULT_STREAM_STALL)
-            + STREAM_STALL_READ_MARGIN;
+        let read_timeout = DEFAULT_STREAM_STALL + STREAM_STALL_READ_MARGIN;
         reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
             .read_timeout(read_timeout)

@@ -199,16 +199,6 @@ fn silent_stall(e: &ProviderError) -> bool {
 
 const MAX_TURN_RETRY_WAIT: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 
-fn turn_retry_delay() -> std::time::Duration {
-    std::env::var("GRAY_TURN_RETRY_DELAY_MS")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .map_or(
-            std::time::Duration::from_secs(3),
-            std::time::Duration::from_millis,
-        )
-}
-
 fn retry_budget() -> std::time::Duration {
     std::time::Duration::from_secs(60)
 }
@@ -441,7 +431,7 @@ fn turn_retry_wait(e: &ProviderError, attempt: u8) -> Option<std::time::Duration
     if !e.retryable() && !quota_flavored(e) && !routing_flavored(e) {
         return None;
     }
-    let backoff = turn_retry_delay().saturating_mul(1u32 << attempt.min(10));
+    let backoff = std::time::Duration::from_secs(3).saturating_mul(1u32 << attempt.min(10));
     Some(hint.map_or(backoff, |h| h.max(backoff)))
 }
 

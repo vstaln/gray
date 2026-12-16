@@ -284,14 +284,8 @@ impl Config {
             })
             .or(saved.fast_mode);
 
-        let temperature = env("GRAY_TEMPERATURE")
-            .and_then(|s| s.trim().parse::<f32>().ok())
-            .filter(|t| (0.0..=2.0).contains(t))
-            .or(saved.temperature);
-        let top_p = env("GRAY_TOP_P")
-            .and_then(|s| s.trim().parse::<f32>().ok())
-            .filter(|p| *p > 0.0 && *p <= 1.0)
-            .or(saved.top_p);
+        let temperature = saved.temperature;
+        let top_p = saved.top_p;
 
         let bare = cli.is_bare();
 
@@ -302,17 +296,13 @@ impl Config {
             })
             .or(if bare { None } else { saved.context_window });
 
-        let context_reserve = env("GRAY_CONTEXT_RESERVE")
-            .and_then(|s| crate::setup::parse_context_window(&s))
-            .or(if bare { None } else { saved.context_reserve });
+        let context_reserve = if bare { None } else { saved.context_reserve };
 
         let compact_at = cli
             .compact_at
             .or(env("GRAY_COMPACT_AT").and_then(|s| crate::setup::parse_compact_at(&s)))
             .or(if bare { None } else { saved.compact_at });
-        let context_keep = env("GRAY_CONTEXT_KEEP")
-            .and_then(|s| crate::setup::parse_context_window(&s))
-            .or(if bare { None } else { saved.context_keep });
+        let context_keep = if bare { None } else { saved.context_keep };
 
         let exec_prefix = nonempty(env("GRAY_EXEC_PREFIX").as_deref()).or(saved.exec_prefix);
 
@@ -345,16 +335,11 @@ impl Config {
             saved.lean.unwrap_or(true)
         };
 
-        let background_compaction_env = env("GRAY_BACKGROUND_COMPACTION");
-        let background_compaction = !bare
-            && match background_compaction_env.as_deref().map(str::trim) {
-                Some("1") => true,
-                Some("0") => false,
-                _ => saved.background_compaction.unwrap_or(true),
-            };
+        let background_compaction = !bare && saved.background_compaction.unwrap_or(true);
 
-        let compaction_model = env("GRAY_COMPACTION_MODEL")
-            .or_else(|| saved.compaction_model.clone())
+        let compaction_model = saved
+            .compaction_model
+            .clone()
             .map(|m| m.trim().to_string())
             .filter(|m| !m.is_empty());
 

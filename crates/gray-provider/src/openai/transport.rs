@@ -187,23 +187,15 @@ impl Stream for StallGuard {
     }
 }
 
-pub(super) fn env_secs(name: &str) -> Option<Duration> {
-    std::env::var(name)
-        .ok()
-        .and_then(|v| v.trim().parse::<u64>().ok())
-        .filter(|v| *v > 0)
-        .map(Duration::from_secs)
-}
-
 pub(super) fn stream_stall_cap() -> Duration {
-    let base = env_secs("GRAY_PROVIDER_STALL_SECS").unwrap_or(DEFAULT_STREAM_STALL);
+    let base = DEFAULT_STREAM_STALL;
     let last = LAST_STREAM_STALL_SECS.load(std::sync::atomic::Ordering::Relaxed);
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
     if last > 0 && now.saturating_sub(last) < STREAM_STALL_MEMORY_SECS {
-        base.min(env_secs("GRAY_PROVIDER_RETRY_STALL_SECS").unwrap_or(RETRY_STREAM_STALL))
+        base.min(RETRY_STREAM_STALL)
     } else {
         base
     }
