@@ -296,7 +296,6 @@ impl Tui {
     pub fn shutdown(&mut self) {
         let _ = self.hide_background();
         self.background = BackgroundSlot::Closed;
-        crate::composer::kitty::flush_transmits();
 
         self.gap_owed = true;
         self.pay_gap();

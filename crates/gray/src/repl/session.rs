@@ -769,7 +769,6 @@ pub(crate) fn dispatch_agent_event(
                             &name,
                             args.as_ref(),
                             cwd,
-                            t.width(),
                         )
                     {
                         lines.extend(rows);

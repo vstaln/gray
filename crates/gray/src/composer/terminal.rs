@@ -156,7 +156,6 @@ where
 
     pub(crate) fn clear_scrollback_and_screen(&mut self, screen_size: Size) -> io::Result<()> {
         write!(self.backend, "\x1b[r\x1b[0m\x1b[H\x1b[2J\x1b[3J\x1b[H")?;
-        crate::composer::kitty::reset_transmitted();
         Backend::flush(&mut self.backend)?;
         self.last_known_screen_size = screen_size;
         self.set_viewport_area(Rect::new(0, 0, screen_size.width, 0));
@@ -235,7 +234,6 @@ where
         }
         let mut frame = self.get_frame();
         render_callback(&mut frame);
-        crate::composer::kitty::flush_transmits();
 
         let cursor_position = frame.cursor_position;
 
@@ -264,7 +262,6 @@ where
         }
         let mut buffer = Buffer::empty(Rect::new(0, 0, width, height));
         draw_fn(&mut buffer);
-        crate::composer::kitty::flush_transmits();
         let all_rows: Vec<&[Cell]> = buffer.content.chunks(width as usize).collect();
         let mut rows = all_rows.as_slice();
 
@@ -301,7 +298,6 @@ where
             self.insert_full_screen(rows)?;
         }
         Backend::flush(&mut self.backend)?;
-        crate::composer::kitty::flush_transmits();
         Ok(())
     }
 

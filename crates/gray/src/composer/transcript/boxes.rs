@@ -742,20 +742,14 @@ fn replay_tool_result(
         Some(cwd),
     );
     if !is_error {
-        let rows = crate::composer::transcript::rows::viewed_image_lines(
-            &name,
-            args.as_ref(),
-            cwd,
-            tui.width(),
-        )
-        .or_else(|| {
-            let rows =
-                crate::composer::transcript::rows::attached_image_lines(stub_images, tui.width());
-            if rows.is_some() {
-                stub_images.clear();
-            }
-            rows
-        });
+        let rows = crate::composer::transcript::rows::viewed_image_lines(&name, args.as_ref(), cwd)
+            .or_else(|| {
+                let rows = crate::composer::transcript::rows::attached_image_lines(stub_images);
+                if rows.is_some() {
+                    stub_images.clear();
+                }
+                rows
+            });
         if let Some(rows) = rows {
             lines.extend(rows);
         }
