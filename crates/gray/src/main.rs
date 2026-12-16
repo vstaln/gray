@@ -346,8 +346,6 @@ async fn run() -> anyhow::Result<()> {
             max_requests: cli.max_requests,
             input_price: cli.input_price,
             output_price: cli.output_price,
-            cache_read_price: cli.cache_read_price,
-            cache_write_price: cli.cache_write_price,
         };
         let result = if cli.json {
             gray::print::run_print_mode_json(
@@ -369,8 +367,6 @@ async fn run() -> anyhow::Result<()> {
             max_requests: cli.max_requests,
             input_price: cli.input_price,
             output_price: cli.output_price,
-            cache_read_price: cli.cache_read_price,
-            cache_write_price: cli.cache_write_price,
         };
         let result = gray::print::run_print_mode_json_input(
             &config,

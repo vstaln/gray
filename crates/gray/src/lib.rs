@@ -609,22 +609,6 @@ pub struct Cli {
     )]
     pub output_price: Option<f64>,
 
-    #[arg(
-        long,
-        requires = "one_shot_input",
-        value_name = "USD",
-        help = "USD per 1M cached input tokens, for cost accounting"
-    )]
-    pub cache_read_price: Option<f64>,
-
-    #[arg(
-        long,
-        requires = "one_shot_input",
-        value_name = "USD",
-        help = "USD per 1M cache-write input tokens, for cost accounting"
-    )]
-    pub cache_write_price: Option<f64>,
-
     #[arg(long, help = "Provider API key (env GRAY_API_KEY)")]
     pub api_key: Option<String>,
 
