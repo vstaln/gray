@@ -635,15 +635,15 @@ impl Agent {
 
     async fn apply_tool_after(&self, name: &str, output: &ToolOutput) -> ToolOutput {
         let mut output = output.clone();
-        for hook in &self.hooks {
-            if let Some(replacement) = hook.tool_after(name, &output).await {
-                output = replacement;
-            }
-        }
         if name == "bash"
             && let Some(bridge) = &self.kit_bridge
         {
             bridge.attach_carried(&mut output);
+        }
+        for hook in &self.hooks {
+            if let Some(replacement) = hook.tool_after(name, &output).await {
+                output = replacement;
+            }
         }
         output
     }

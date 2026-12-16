@@ -21,6 +21,7 @@ pub(crate) struct BridgeState {
     pub(crate) ctx: Arc<Mutex<Option<ToolContext>>>,
     pub(crate) token: Option<String>,
     pub(crate) carried: Arc<Mutex<ToolOutput>>,
+    pub(crate) turn: Arc<AtomicU64>,
 }
 
 pub(crate) struct KitBridge {
@@ -87,6 +88,7 @@ impl KitBridge {
                 ctx: Arc::new(Mutex::new(None)),
                 token: None,
                 carried: Arc::new(Mutex::new(ToolOutput::ok(""))),
+                turn: Arc::new(AtomicU64::new(0)),
             };
             let st = state.clone();
             let task = tokio::spawn(async move {
@@ -117,6 +119,7 @@ impl KitBridge {
                 ctx: Arc::new(Mutex::new(None)),
                 token: Some(tok.clone()),
                 carried: Arc::new(Mutex::new(ToolOutput::ok(""))),
+                turn: Arc::new(AtomicU64::new(0)),
             };
             let st = state.clone();
             let task = tokio::spawn(async move {
@@ -161,6 +164,7 @@ impl KitBridge {
         if let Ok(mut guard) = self.state.ctx.lock() {
             *guard = ctx;
         }
+        self.state.turn.fetch_add(1, Ordering::SeqCst);
         self.state.take_carried();
     }
 
@@ -175,8 +179,11 @@ impl BridgeState {
         std::mem::replace(&mut *carried, ToolOutput::ok(""))
     }
 
-    fn carry(&self, out: ToolOutput) {
+    fn carry(&self, out: ToolOutput, turn: u64) {
         let mut carried = self.carried.lock().unwrap_or_else(|e| e.into_inner());
+        if self.turn.load(Ordering::SeqCst) != turn {
+            return;
+        }
         merge_attachments(&mut carried, out);
         let extra = carried.images.len().saturating_sub(MAX_CARRIED_ATTACHMENTS);
         carried.images.drain(..extra);
@@ -299,6 +306,7 @@ async fn dispatch(req: Value, state: &BridgeState) -> Value {
                 return json!({"ok": false, "error": format!("kit: '{name}' is not a kit command; call the {name} tool directly")});
             }
 
+            let turn = state.turn.load(Ordering::SeqCst);
             let Some(ctx) = state.ctx.lock().ok().and_then(|g| g.clone()) else {
                 return json!({"ok": false, "error": "kit: no active session turn"});
             };
@@ -335,7 +343,7 @@ async fn dispatch(req: Value, state: &BridgeState) -> Value {
                 "content": out.content,
                 "is_error": out.is_error,
             });
-            state.carry(out);
+            state.carry(out, turn);
             reply
         }
         other => json!({"ok": false, "error": format!("kit: unknown action '{other}'")}),
