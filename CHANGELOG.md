@@ -12,6 +12,7 @@
 
 ### Changed
 - **Gray no longer names any desktop tool.** The GUI instructions in the `bash` description pointed at a `kit` JSON tool that 0.2.51 removed. That guidance belongs to the plugin that provides the tools.
+- **Large kit menus keep their descriptions.** Past 20 tools the notice listed bare names, so a model could not tell what `secret_request` or most other plugin tools were for. Plugin tools now keep a one-line description, and MCP tools collapse to one line per server.
 - **The kit notice tells models to prefer a kit tool over a raw shell utility** when one covers the job, and that images come back attached to the `bash` result.
 
 ## [0.2.52] - 2026-12-16

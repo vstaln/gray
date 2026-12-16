@@ -556,18 +556,29 @@ fn menu<'a>(defs: impl Iterator<Item = &'a ToolDef>) -> String {
     if tools.len() <= MAX_LIMIT {
         return lines(tools.into_iter());
     }
-    let mut out = String::new();
+    let mut servers: Vec<(&str, usize)> = Vec::new();
+    let mut plain = Vec::new();
     for t in tools {
-        if out.len() + t.name.len() + 1 > MAX_MENU_BYTES {
-            out.push_str("… more: run `kit search <query>`");
-            break;
+        match mcp_server(&t.name) {
+            Some(server) => match servers.iter_mut().find(|(s, _)| *s == server) {
+                Some((_, n)) => *n += 1,
+                None => servers.push((server, 1)),
+            },
+            None => plain.push(t),
         }
-        out.push_str(&t.name);
-        out.push(' ');
     }
-    out.truncate(out.trim_end().len());
-    out.push('\n');
+    let mut out = lines(plain.into_iter());
+    for (server, n) in servers {
+        out.push_str(&format!(
+            "- mcp__{server}__*: {n} tool{} from the {server} MCP server; `kit search {server} <words>` finds them\n",
+            if n == 1 { "" } else { "s" }
+        ));
+    }
     out
+}
+
+fn mcp_server(name: &str) -> Option<&str> {
+    name.strip_prefix("mcp__")?.split_once("__").map(|(s, _)| s)
 }
 
 pub fn announcement(all: &[ToolDef], announced: &BTreeSet<String>) -> Option<String> {
