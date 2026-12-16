@@ -194,7 +194,6 @@ pub(crate) async fn switch_agent_model(
 pub(crate) struct ModelApply {
     pub(crate) model: String,
     pub(crate) clamped: Option<(String, String)>,
-    pub(crate) prev_effort: Option<String>,
 }
 
 pub(crate) fn apply_model_selection(
@@ -267,7 +266,6 @@ pub(crate) fn apply_model_selection_at(
     }
     config.model = Some(m.clone());
 
-    let prev_effort = config.thinking_effort.clone();
     match variant_tier.or_else(|| effort.map(str::to_string)) {
         Some(e) if std::env::var_os("GRAY_THINKING_EFFORT").is_none() => {
             config.thinking_effort = Some(e.clone());
@@ -295,12 +293,15 @@ pub(crate) fn apply_model_selection_at(
         crate::setup::save_saved_config_at(path, saved)
             .map_err(|e| format!("could not save the model choice: {e:#}"))?;
     }
-    Ok(ModelApply {
-        model: m,
-        clamped,
-        prev_effort,
-    })
+    Ok(ModelApply { model: m, clamped })
 }
+
+type PrevPick = (
+    Option<String>,
+    Option<bool>,
+    Option<bool>,
+    Option<(String, String)>,
+);
 
 async fn finish_model_pick(
     config: &mut Config,
@@ -309,9 +310,9 @@ async fn finish_model_pick(
     tui: Option<&crate::composer::SharedTui>,
     session_id: Option<&str>,
     hide_thinking: &mut bool,
-    (prev_effort, prev_show, prev_fast): (Option<String>, Option<bool>, Option<bool>),
+    (prev_effort, prev_show, prev_fast, clamped): PrevPick,
 ) {
-    let clamped = super::clamp_thinking_to_model(config);
+    let clamped = super::clamp_thinking_to_model(config).or(clamped);
     let show_changed = config.show_reasoning != prev_show;
     let fast_changed = config.fast_mode != prev_fast;
     if clamped.is_some() || config.thinking_effort != prev_effort || show_changed {
@@ -374,6 +375,7 @@ pub(crate) async fn apply_turn_model_switch(
             config.thinking_effort.clone(),
             config.show_reasoning,
             config.fast_mode,
+            None,
         );
         *config = slot.config;
         let mut hide_thinking = config.reasoning_hidden();
@@ -485,7 +487,7 @@ pub(crate) async fn handle_model_panes(
                 tui,
                 session_id,
                 hide_thinking,
-                (prev_effort, prev_show, prev_fast),
+                (prev_effort, prev_show, prev_fast, None),
             )
             .await;
         }
@@ -528,6 +530,8 @@ pub(crate) async fn handle_model(
     session_id: Option<&str>,
     hide_thinking: &mut bool,
 ) {
+    let prev_effort = config.thinking_effort.clone();
+    let (prev_show, prev_fast) = (config.show_reasoning, config.fast_mode);
     let applied = match apply_model_selection(config, &m, None, None) {
         Ok(a) => a,
         Err(msg) => {
@@ -535,47 +539,17 @@ pub(crate) async fn handle_model(
             return;
         }
     };
-    let m = applied.model;
-    if applied.clamped.is_some() || config.thinking_effort != applied.prev_effort {
-        *hide_thinking = config.reasoning_hidden();
+    if tui.is_none() {
+        say(None, &format!("✓ Model set to {}", applied.model));
     }
-    if let Some(shared) = tui {
-        let mut t = shared.lock().expect("tui lock");
-        t.set_model(m.clone());
-        t.set_model_label(crate::setup::composite_label_for(config));
-        t.set_model_label_parts(crate::setup::composite_label_parts_for(config));
-        if config.thinking_effort != applied.prev_effort
-            && let Some(eff) = &config.thinking_effort
-        {
-            t.set_thinking_effort(crate::setup::effort_chip(eff, config));
-            t.set_hide_thinking(*hide_thinking);
-        }
-        t.push_action("Model set to", Some(&m));
-        if let Some((old, new)) = &applied.clamped {
-            super::notice::push_notice(
-                &mut t,
-                "Thinking effort clamped",
-                &format!("from {old} to {new} (not supported by this model)"),
-                false,
-            );
-        }
-        t.ensure_gap();
-        let _ = t.draw();
-    } else {
-        say(None, &format!("✓ Model set to {m}"));
-        if let Some((old, new)) = &applied.clamped {
-            say(
-                None,
-                &format!(
-                    "Thinking effort clamped from {old} to {new} (not supported by this model)"
-                ),
-            );
-        }
-    }
-    if crate::setup::get_user_context_window().is_none()
-        && crate::setup::get_cached_model_context(&m).is_none()
-    {
-        crate::setup::warm_model_context_cache(config);
-    }
-    switch_agent_model(agent, config, cwd, session_id, tui).await;
+    finish_model_pick(
+        config,
+        cwd,
+        agent,
+        tui,
+        session_id,
+        hide_thinking,
+        (prev_effort, prev_show, prev_fast, applied.clamped),
+    )
+    .await;
 }
