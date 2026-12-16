@@ -640,6 +640,11 @@ impl Agent {
                 output = replacement;
             }
         }
+        if name == "bash"
+            && let Some(bridge) = &self.kit_bridge
+        {
+            bridge.attach_carried(&mut output);
+        }
         output
     }
 

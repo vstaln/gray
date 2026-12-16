@@ -286,6 +286,8 @@ fn spawn_child(argv: &[String]) -> anyhow::Result<(Child, ChildStdin, ChildStdou
     finish_spawn(child)
 }
 
+const SIDECAR_LOG_MAX_BYTES: u64 = 10 * 1024 * 1024;
+
 fn sidecar_stderr(prog: &str) -> std::process::Stdio {
     use std::io::Write;
     let Some(home) = std::env::var_os("HOME") else {
@@ -293,10 +295,14 @@ fn sidecar_stderr(prog: &str) -> std::process::Stdio {
     };
     let dir = std::path::Path::new(&home).join(".gray").join("logs");
     let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("sidecar-stderr.log");
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > SIDECAR_LOG_MAX_BYTES) {
+        let _ = std::fs::rename(&path, dir.join("sidecar-stderr.log.1"));
+    }
     match std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(dir.join("sidecar-stderr.log"))
+        .open(&path)
     {
         Ok(mut f) => {
             let _ = writeln!(f, "--- spawn {prog} (gray pid {})", std::process::id());

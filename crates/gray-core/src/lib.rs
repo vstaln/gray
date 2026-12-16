@@ -21,7 +21,6 @@ pub mod redaction;
 pub mod spill;
 pub mod time;
 pub mod tool_out;
-pub use kit as toolbox;
 
 pub fn is_false(b: &bool) -> bool {
     !*b

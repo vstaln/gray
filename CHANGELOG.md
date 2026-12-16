@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.2.60] - 2026-12-17
+
+### Fixed
+- **Screenshots and other media from `kit` tools reach the model again.** Since 0.2.51 every plugin tool runs as a `kit` command inside `bash`, which kept only the text of the reply and dropped images, video and audio. They are now attached to the `bash` result, up to the latest eight images and eight media files per result.
+- **Model spend reported by `kit` tools counts toward the turn.** The same path also dropped the usage a tool reports.
+- **`~/.gray/running` no longer fills up with dead processes.** Headless runs that were killed left their row behind forever; each new run now removes the rows of processes that are gone.
+- **`sidecar-stderr.log` rolls over at 10 MB,** keeping one older file.
+
+### Changed
+- **Gray no longer names any desktop tool.** The GUI instructions in the `bash` description pointed at a `kit` JSON tool that 0.2.51 removed. That guidance belongs to the plugin that provides the tools.
+- **The kit notice tells models to prefer a kit tool over a raw shell utility** when one covers the job, and that images come back attached to the `bash` result.
+
 ## [0.2.52] - 2026-12-16
 
 ### Changed

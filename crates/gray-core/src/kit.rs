@@ -577,7 +577,7 @@ pub fn announcement(all: &[ToolDef], announced: &BTreeSet<String>) -> Option<Str
     }
     if announced.is_empty() {
         return Some(format!(
-            "<kit>\n`kit search <words>` finds tools by description. Use `kit <name> --help` for flags, `kit <name> --flag value` to run.\n{}</kit>",
+            "<kit>\n`kit search <words>` finds tools by description. Use `kit <name> --help` for flags, `kit <name> --flag value` to run. When one of these covers the job, use it instead of a raw shell utility; images it returns are attached to the bash result.\n{}</kit>",
             menu(hidden(all))
         ));
     }

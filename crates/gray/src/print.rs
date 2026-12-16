@@ -788,31 +788,34 @@ fn tool_detail(name: &str, args: &serde_json::Value, preview: Option<&str>) -> O
     }
     match name {
         "bash" | "shell" => arg("command").map(|c| disclose(c, DETAIL_CAP)),
-        "read" | "view" | "cat" => {
-            let path = arg("path")?;
-
-            let (Some(start), Some(limit)) = (
-                args.get("offset").and_then(|v| v.as_u64()),
-                args.get("limit").and_then(|v| v.as_u64()),
-            ) else {
-                return Some(disclose(path, DETAIL_CAP));
-            };
-            if start == 0 || limit == 0 {
-                return Some(disclose(path, DETAIL_CAP));
-            }
-            Some(disclose(
-                &format!("{path} L{start}-{}", start + limit - 1),
-                DETAIL_CAP,
-            ))
-        }
-        "write" | "edit" | "apply_patch" | "create" | "str_replace" => {
-            arg("path").map(|p| disclose(p, DETAIL_CAP))
-        }
         _ => None,
     }
 }
 
 struct RunningGuard(Option<std::path::PathBuf>);
+
+#[cfg(unix)]
+fn remove_dead_running_rows(dir: &std::path::Path) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let Some(pid) = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.parse::<libc::pid_t>().ok())
+            .filter(|pid| *pid > 0)
+        else {
+            continue;
+        };
+        let gone = unsafe { libc::kill(pid, 0) } != 0
+            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+        if gone {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn remove_dead_running_rows(_dir: &std::path::Path) {}
 
 #[cfg(unix)]
 fn parent_id() -> u32 {
@@ -833,6 +836,7 @@ impl RunningGuard {
         if std::fs::create_dir_all(&dir).is_err() {
             return Self(None);
         }
+        remove_dead_running_rows(&dir);
         let pid = std::process::id();
         let path = dir.join(format!("{pid}.json"));
         let task: String = task.split_whitespace().collect::<Vec<_>>().join(" ");

@@ -65,8 +65,6 @@ pub struct BashTool {
     cwd: Mutex<BTreeMap<String, (PathBuf, PathBuf)>>,
 
     plugin_env: std::sync::RwLock<PluginEnv>,
-
-    desktop: bool,
 }
 
 impl BashTool {
@@ -74,11 +72,6 @@ impl BashTool {
     /// merged once when the registry is built.
     pub fn with_plugin_env(self, env: PluginEnv) -> Self {
         *self.plugin_env.write().unwrap_or_else(|e| e.into_inner()) = env;
-        self
-    }
-
-    pub fn with_desktop_tools(mut self, desktop: bool) -> Self {
-        self.desktop = desktop;
         self
     }
 
@@ -161,7 +154,7 @@ impl Tool for BashTool {
     }
 
     fn def(&self) -> ToolDef {
-        tool_def(jobs_enabled(), self.desktop)
+        tool_def(jobs_enabled())
     }
 
     fn drain_notifications(&self, ctx: &ToolContext) -> Vec<String> {
@@ -268,24 +261,13 @@ impl Tool for BashTool {
     }
 }
 
-fn tool_def(jobs: bool, desktop: bool) -> ToolDef {
-    const CAT: &str =
+fn tool_def(jobs: bool) -> ToolDef {
+    const VIEW: &str =
         "`cat` bare image, video, PDF or audio paths (as the whole command) to view them.";
-    const GUI_ONLY: &str = "GUI-only includes verification: never inspect output files directly, even metadata. Use a GUI viewer if needed.";
-    const FIELDS: &str = "Select the field, stop if focus changes and verify values, range and recipients once before confirming. If a shortcut fails, use the visible control. \
-         In sheets type each value separately with explicit Tab/Return keys, verify row one, match existing dates and never write scratch checks. \
-         Wait for UI changes BEFORE capture.";
-    const FINISH: &str = "Only correct visible defects. Never undo or nudge to probe. Once done, stop; don't rewrite equivalent dates or polish.";
-    const DESKTOP: &str = "For desktop apps and the screen, run the desktop tools through the kit tool, not bash, so screenshots come back: action=run with target desktop_observe, desktop_act, desktop_shot, desktop_click, desktop_type or desktop_key. Never use xdotool, scrot or import for this.";
-    let view = if desktop {
-        format!("{CAT} {DESKTOP} {GUI_ONLY} {FIELDS} {FINISH}")
-    } else {
-        CAT.to_string()
-    };
     if !jobs {
         return ToolDef::new(
             "bash",
-            format!("Run a shell command; no default timeout. {view}"),
+            format!("Run a shell command; no default timeout. {VIEW}"),
             json!({
                 "type": "object",
                 "properties": {
@@ -306,7 +288,7 @@ fn tool_def(jobs: bool, desktop: bool) -> ToolDef {
              To wait for it, end your turn: a finished job wakes you, no polling needed. Peek with \
              `tail <log>`. A command that exits while leaving its process group alive (`nohup ... &`, \
              `cmd &`) is registered as a background job the same way. If a command sleeps, pass a `timeout` longer than the sleep. For a hard \
-             limit, write `timeout N cmd` yourself. {view}"
+             limit, write `timeout N cmd` yourself. {VIEW}"
         ),
         json!({
             "type": "object",

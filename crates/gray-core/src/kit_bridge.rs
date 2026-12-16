@@ -5,9 +5,11 @@ use std::sync::{Arc, Mutex, RwLock};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-use crate::agent::{PluginHooks, ToolBefore, ToolContext, ToolExecutor};
+use crate::agent::{PluginHooks, ToolBefore, ToolContext, ToolExecutor, ToolOutput};
 use crate::kit;
 use crate::message::ToolDef;
+
+const MAX_CARRIED_ATTACHMENTS: usize = 8;
 
 static BRIDGE_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -18,6 +20,7 @@ pub(crate) struct BridgeState {
     pub(crate) hooks: Arc<RwLock<Vec<Arc<dyn PluginHooks>>>>,
     pub(crate) ctx: Arc<Mutex<Option<ToolContext>>>,
     pub(crate) token: Option<String>,
+    pub(crate) carried: Arc<Mutex<ToolOutput>>,
 }
 
 pub(crate) struct KitBridge {
@@ -83,6 +86,7 @@ impl KitBridge {
                 hooks: Arc::new(RwLock::new(hooks)),
                 ctx: Arc::new(Mutex::new(None)),
                 token: None,
+                carried: Arc::new(Mutex::new(ToolOutput::ok(""))),
             };
             let st = state.clone();
             let task = tokio::spawn(async move {
@@ -112,6 +116,7 @@ impl KitBridge {
                 hooks: Arc::new(RwLock::new(hooks)),
                 ctx: Arc::new(Mutex::new(None)),
                 token: Some(tok.clone()),
+                carried: Arc::new(Mutex::new(ToolOutput::ok(""))),
             };
             let st = state.clone();
             let task = tokio::spawn(async move {
@@ -156,6 +161,37 @@ impl KitBridge {
         if let Ok(mut guard) = self.state.ctx.lock() {
             *guard = ctx;
         }
+        self.state.take_carried();
+    }
+
+    pub(crate) fn attach_carried(&self, output: &mut ToolOutput) {
+        merge_attachments(output, self.state.take_carried());
+    }
+}
+
+impl BridgeState {
+    fn take_carried(&self) -> ToolOutput {
+        let mut carried = self.carried.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::replace(&mut *carried, ToolOutput::ok(""))
+    }
+
+    fn carry(&self, out: ToolOutput) {
+        let mut carried = self.carried.lock().unwrap_or_else(|e| e.into_inner());
+        merge_attachments(&mut carried, out);
+        let extra = carried.images.len().saturating_sub(MAX_CARRIED_ATTACHMENTS);
+        carried.images.drain(..extra);
+        let extra = carried.media.len().saturating_sub(MAX_CARRIED_ATTACHMENTS);
+        carried.media.drain(..extra);
+    }
+}
+
+fn merge_attachments(into: &mut ToolOutput, from: ToolOutput) {
+    into.images.extend(from.images);
+    into.media.extend(from.media);
+    if let Some(usage) = from.usage {
+        into.usage
+            .get_or_insert_with(Default::default)
+            .accumulate(&usage);
     }
 }
 
@@ -294,11 +330,13 @@ async fn dispatch(req: Value, state: &BridgeState) -> Value {
             for hook in &hooks {
                 hook.post_tool(&name, &out).await;
             }
-            json!({
+            let reply = json!({
                 "ok": !out.is_error,
                 "content": out.content,
                 "is_error": out.is_error,
-            })
+            });
+            state.carry(out);
+            reply
         }
         other => json!({"ok": false, "error": format!("kit: unknown action '{other}'")}),
     }
