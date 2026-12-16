@@ -32,6 +32,30 @@ pub(crate) fn open_modal() -> std::io::Result<(TuiSession, ModalTerminal)> {
     Ok((session, terminal))
 }
 
+pub(crate) fn run_on_tty(
+    terminal: &mut ModalTerminal,
+    cmd: &mut std::process::Command,
+) -> std::io::Result<std::process::ExitStatus> {
+    let mut stdout = std::io::stdout();
+    crossterm::execute!(
+        stdout,
+        crossterm::terminal::LeaveAlternateScreen,
+        crossterm::cursor::Show,
+        crossterm::style::Print("\r\n")
+    )?;
+    crossterm::terminal::disable_raw_mode()?;
+    let status = crate::term_keys::with_plain_keys(|| cmd.status());
+    crossterm::terminal::enable_raw_mode()?;
+    crossterm::execute!(
+        stdout,
+        crossterm::terminal::EnterAlternateScreen,
+        crossterm::cursor::Hide
+    )?;
+    terminal.clear()?;
+    drain_queued_events();
+    status
+}
+
 static TYPEAHEAD: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
 pub(crate) fn take_typeahead() -> String {
@@ -125,7 +149,6 @@ pub use ui::{BackgroundSnapshot, dim_color, render_dimmed_background};
 pub(crate) mod composite_rows;
 mod context_modal;
 mod install_manager;
-mod login_pty;
 mod logins;
 mod model_dump;
 mod model_modal;
