@@ -12,13 +12,6 @@ use crate::{
     ToolBefore,
 };
 
-pub fn lazy_enabled() -> bool {
-    match std::env::var("GRAY_LAZY_PLUGINS") {
-        Ok(v) => !matches!(v.as_str(), "0" | "false" | "off" | "no"),
-        Err(_) => true,
-    }
-}
-
 pub fn cached_manifest(path: &std::path::Path, lock_name: &str) -> Option<Manifest> {
     let text = std::fs::read_to_string(path).ok()?;
     let v: Value = serde_json::from_str(&text).ok()?;

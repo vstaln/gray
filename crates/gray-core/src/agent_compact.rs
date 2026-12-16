@@ -464,9 +464,6 @@ pub(crate) fn needs_pre_turn_compact(
 }
 
 pub(crate) fn needs_soft_elide(estimate: usize, window: Option<usize>) -> bool {
-    if std::env::var_os("GRAY_NO_SOFT_ELIDE").is_some() {
-        return false;
-    }
     window.is_some_and(|w| estimate >= crate::compact::soft_elide_threshold(w))
 }
 

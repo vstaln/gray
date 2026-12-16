@@ -568,15 +568,11 @@ async fn spawn_lock_plugin(
     let cache_stale = lazy_cache
         .as_deref()
         .and_then(|cache| crate::lazy::cache_is_stale(cache, &argv));
-    let lazy_manifest = if crate::lazy::lazy_enabled() {
-        lazy_cache
-            .as_deref()
-            .filter(|_| cache_stale != Some(true))
-            .and_then(|cache| crate::lazy::cached_manifest(cache, name))
-            .filter(|m| !(m.autostart && AUTOSTART.load(std::sync::atomic::Ordering::Relaxed)))
-    } else {
-        None
-    };
+    let lazy_manifest = lazy_cache
+        .as_deref()
+        .filter(|_| cache_stale != Some(true))
+        .and_then(|cache| crate::lazy::cached_manifest(cache, name))
+        .filter(|m| !(m.autostart && AUTOSTART.load(std::sync::atomic::Ordering::Relaxed)));
     if let Some(m) = lazy_manifest {
         let p = crate::lazy::LazySidecarPlugin::new(argv.clone(), m);
         if let Some(h) = handler {
