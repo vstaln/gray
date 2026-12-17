@@ -34,6 +34,18 @@ pub fn write_private(dir: &Path, name: &str, body: &str) -> anyhow::Result<()> {
     Ok(replace_file(&dir.join(name), body)?)
 }
 
+pub const USER_AGENT: &str = concat!("gray/", env!("CARGO_PKG_VERSION"));
+
+pub fn http_client() -> &'static reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .pool_max_idle_per_host(0)
+            .build()
+            .unwrap_or_default()
+    })
+}
+
 pub fn open_in_browser(url: &str) {
     let spawn = |prog: &str, args: &[&str]| {
         std::process::Command::new(prog)

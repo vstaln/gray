@@ -78,14 +78,13 @@ async fn load_profile_plugins(profile: &str) -> (Vec<String>, Option<Index>) {
     if matches!(profile, "bare" | "custom") {
         return (Vec::new(), None);
     }
-    let fetched = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .ok();
-    let index = match fetched {
-        Some(client) => fetch_index(&client).await.ok(),
-        None => None,
-    };
+    let index = tokio::time::timeout(
+        Duration::from_secs(10),
+        fetch_index(crate::util::http_client()),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok);
     if let Some(ref idx) = index
         && let Some(list) = idx.profiles.get(profile)
     {

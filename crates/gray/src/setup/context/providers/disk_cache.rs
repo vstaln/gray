@@ -43,12 +43,13 @@ pub(super) async fn load_catalog<T: serde::de::DeserializeOwned>(
 }
 
 pub(super) async fn fetch_body(url: &str) -> Option<impl AsRef<[u8]>> {
-    let client = reqwest::Client::builder()
+    let resp = crate::util::http_client()
+        .get(url)
         .timeout(std::time::Duration::from_secs(10))
-        .user_agent(concat!("gray/", env!("CARGO_PKG_VERSION")))
-        .build()
+        .header(reqwest::header::USER_AGENT, crate::util::USER_AGENT)
+        .send()
+        .await
         .ok()?;
-    let resp = client.get(url).send().await.ok()?;
     if !resp.status().is_success() {
         return None;
     }

@@ -52,13 +52,7 @@ pub(super) async fn key_check_async(
     reject_400: bool,
     key: String,
 ) -> KeyCheck {
-    let Ok(client) = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(5))
-        .user_agent(concat!("gray/", env!("CARGO_PKG_VERSION")))
-        .build()
-    else {
-        return KeyCheck::Unknown;
-    };
+    let client = crate::util::http_client();
     let req = match style {
         AuthStyle::Bearer => client.get(&url).bearer_auth(key),
         AuthStyle::Anthropic => client
@@ -67,7 +61,12 @@ pub(super) async fn key_check_async(
             .header("anthropic-version", "2023-06-01"),
     };
 
-    match req.send().await {
+    match req
+        .timeout(std::time::Duration::from_secs(5))
+        .header(reqwest::header::USER_AGENT, crate::util::USER_AGENT)
+        .send()
+        .await
+    {
         Ok(resp) => classify_key_status(resp.status().as_u16(), reject_400),
         Err(_) => KeyCheck::Unknown,
     }
@@ -111,14 +110,9 @@ pub(super) fn probe_ollama() -> bool {
                 .build()
             {
                 Ok(rt) => rt.block_on(async {
-                    let Ok(client) = reqwest::Client::builder()
-                        .timeout(std::time::Duration::from_millis(300))
-                        .build()
-                    else {
-                        return false;
-                    };
-                    client
+                    crate::util::http_client()
                         .get("http://localhost:11434/api/tags")
+                        .timeout(std::time::Duration::from_millis(300))
                         .send()
                         .await
                         .map(|r| r.status().is_success())
