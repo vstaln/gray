@@ -25,7 +25,6 @@ use crate::shell::view::{
 };
 use crate::view::Attached;
 
-const READ_CHUNK: u64 = 4 * 1024;
 use crate::{fail, get_opt_u64, get_str, resolve_path};
 
 mod jobs;
@@ -119,7 +118,7 @@ impl BashTool {
                 .content
                 .lines()
                 .take_while(|l| !l.starts_with("<untrusted-output>"))
-                .any(|l| l == "exit 0" || l.starts_with("exit 0 \u{00b7} "));
+                .all(|l| !l.starts_with("exit ") && !l.starts_with("killed after "));
         if !succeeded {
             let mut out = earlier;
             out.content.push_str(&format!(
@@ -244,15 +243,7 @@ impl Tool for BashTool {
         self.adopt_reported_cwd(ctx, &cwd_report);
 
         if let Some(footer) = self.jobs.footer(ctx, &running_before) {
-            let at = out
-                .content
-                .rfind("\n[")
-                .filter(|&i| {
-                    let line = &out.content[i + 1..];
-                    line.starts_with("[exit code:") || line.starts_with("[killed:")
-                })
-                .unwrap_or(out.content.len());
-            out.content.insert_str(at, &format!("\n{footer}"));
+            out.content.push_str(&format!("\n{footer}"));
         }
         if let Some(tail) = image_tail {
             return self.claim_trailing_image(ctx, &tail, out);
@@ -783,10 +774,7 @@ async fn settle_command(
                 }
             }
             Some(if timed_out {
-                format!(
-                    "timed out after {}s (process group killed) \u{b7} rerun without `timeout` to let it finish, or with a larger one (max {MAX_TIMEOUT_SECS}s)",
-                    secs.unwrap_or_default()
-                )
+                format!("killed after {}s timeout", secs.unwrap_or_default())
             } else {
                 format!(
                     "cancelled by user after {}",
@@ -850,7 +838,6 @@ async fn settle_command(
         start,
         first,
         pipe_stages,
-        timed_out.then(|| format!("[killed: timeout after {}s]", secs.unwrap_or_default())),
     ))
 }
 
@@ -958,11 +945,9 @@ async fn run_command(
 }
 
 fn handoff_notice(id: &str, secs: u64, handle: &str, stop: &str, log: &Path) -> ToolOutput {
-    let quoted = shell_quote_path(log);
+    let _ = (secs, handle);
     let mut text = format!(
-        "still running \u{b7} job {id} \u{b7} yielded after {secs}s \u{b7} {handle} \u{b7} log {}\n\
-         Not killed: it keeps running in the background. To wait, end your turn; you are woken when it \
-         finishes (no polling needed). Peek: `tail {quoted}`. Stop: `{stop}`.",
+        "still running \u{b7} job {id} \u{b7} log {} \u{b7} stop: `{stop}`",
         log.display()
     );
     let summary = truncated_summary_from_disk(log);
@@ -972,14 +957,6 @@ fn handoff_notice(id: &str, secs: u64, handle: &str, stop: &str, log: &Path) -> 
         text.push_str(&fence(&squeeze_view(&view.body)));
     }
     ToolOutput::ok(text)
-}
-
-fn shell_quote_path(path: &Path) -> String {
-    let raw = path
-        .to_string_lossy()
-        .replace('\\', "/")
-        .replace('\'', "'\"'\"'");
-    format!("'{raw}'")
 }
 
 fn shell_dir() -> PathBuf {
@@ -1038,45 +1015,23 @@ fn finish_inline(
     start: Instant,
     first_line: Option<String>,
     pipe_stages: Option<Vec<i32>>,
-    killed: Option<String>,
 ) -> ToolOutput {
-    let elapsed = start.elapsed();
+    let _ = start;
     let report = exit_report(status, command, pipe_stages.as_deref());
     let mut view = build_view(log_path, summary);
 
     view.body = squeeze_view(&view.body);
-    let head = header(&report, Some(&view), elapsed, log_path);
-    let mut out = match first_line {
-        Some(first) => format!("{first}\n{head}"),
-        None => head,
-    };
-
+    let head = header(&report, Some(&view), log_path);
+    let mut out = [first_line.unwrap_or_default(), head]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
     if !view.body.is_empty() {
-        out.push('\n');
-        out.push_str(&fence(&view.body));
-    }
-    if let Some((start, end)) = view.omitted_range {
-        let path = shell_quote_path(log_path);
-        let command = if small_log_on_disk(log_path, summary) {
-            let first = view.shown_lines.0.max(1);
-            let last = first.saturating_add(199);
-            format!("sed -n '{first},{last}p;{last}q' {path} | head -c {READ_CHUNK}")
-        } else {
-            let count = end.saturating_sub(start).min(READ_CHUNK);
-            format!("dd if={path} bs=1 skip={start} count={count} 2>/dev/null")
-        };
-
-        let next = start + READ_CHUNK;
-        if next < end {
-            out.push_str(&format!(
-                "\nThen skip={next} for the next {READ_CHUNK} bytes."
-            ));
+        if !out.is_empty() {
+            out.push('\n');
         }
-        out.push_str(&format!("\nRead more: {command}"));
-    }
-    if let Some(killed) = killed {
-        out.push('\n');
-        out.push_str(&killed);
+        out.push_str(&fence(&view.body));
     }
     ToolOutput::ok(out)
 }

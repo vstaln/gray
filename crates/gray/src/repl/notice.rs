@@ -154,8 +154,9 @@ pub(super) fn parse_job_notice(notice: &str) -> Option<JobCard> {
     let head = notice.lines().next()?;
     let rest = head.strip_prefix("Background job ")?;
     let (id, rest) = rest.split_once(" finished (")?;
-    let (outcome, rest) = rest.split_once(") after ")?;
+    let (outcome, rest) = rest.split_once(')')?;
     let (elapsed, log) = rest.split_once(" \u{b7} log ")?;
+    let elapsed = elapsed.trim_start().strip_prefix("after ").unwrap_or("");
     Some(JobCard {
         id: id.to_string(),
         outcome: outcome.to_string(),
@@ -228,7 +229,9 @@ pub(super) fn job_card_lines(
                 .add_modifier(Modifier::BOLD),
         )
     });
-    spans.push(Span::styled(format!(" \u{b7} {}", card.elapsed), dim));
+    if !card.elapsed.is_empty() {
+        spans.push(Span::styled(format!(" \u{b7} {}", card.elapsed), dim));
+    }
     let log = match std::env::var("HOME") {
         Ok(home) if !home.is_empty() => card
             .log

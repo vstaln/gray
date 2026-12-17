@@ -75,21 +75,26 @@ impl Jobs {
 
     pub(super) fn notifications(&self, ctx: &ToolContext) -> Vec<String> {
         let mut jobs = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        jobs.iter_mut().filter_map(|(id, job)| {
-            if !Self::in_session(job, ctx) || job.notified { return None; }
-            if job.result.borrow().is_none() && job.result.has_changed().is_ok() { return None; }
-            job.notified = true;
+        jobs.iter_mut()
+            .filter_map(|(id, job)| {
+                if !Self::in_session(job, ctx) || job.notified {
+                    return None;
+                }
+                if job.result.borrow().is_none() && job.result.has_changed().is_ok() {
+                    return None;
+                }
+                job.notified = true;
 
-            let outcome = match job.result.borrow().as_ref() {
-                Some(out) => outcome(out),
-                None => "worker stopped without a result".to_string(),
-            };
-            Some(format!(
-                "Background job {id} finished ({outcome}) after {} \u{b7} log {}\nRead its output with `tail` (or `grep`) on that log.",
-                format_elapsed(job.started.elapsed()),
-                job.log.display()
-            ))
-        }).collect()
+                let outcome = match job.result.borrow().as_ref() {
+                    Some(out) => outcome(out),
+                    None => "worker stopped without a result".to_string(),
+                };
+                Some(format!(
+                    "Background job {id} finished ({outcome}) \u{b7} log {}",
+                    job.log.display()
+                ))
+            })
+            .collect()
     }
 
     pub(super) fn live_ids(&self, ctx: &ToolContext) -> Vec<String> {
@@ -225,10 +230,10 @@ fn outcome(out: &ToolOutput) -> String {
         .is_some_and(|code| code.parse::<i64>().is_ok());
     if is_exit {
         word.to_string()
-    } else if out.is_error {
+    } else if out.is_error || first.starts_with("killed after ") {
         "failed".into()
     } else {
-        "done".into()
+        "exit 0".into()
     }
 }
 
@@ -252,8 +257,7 @@ impl Jobs {
             .iter()
             .map(|(id, j)| {
                 format!(
-                    "background job {id} still going ({}) \u{b7} log {} \u{b7} stop: `{}`",
-                    format_elapsed(j.started.elapsed()),
+                    "background job {id} still running \u{b7} log {} \u{b7} stop: `{}`",
                     j.log.display(),
                     j.stop
                 )

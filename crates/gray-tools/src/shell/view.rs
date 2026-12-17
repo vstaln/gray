@@ -315,53 +315,41 @@ pub fn resume_hint(view: &View, log_path: &std::path::Path) -> String {
         return String::new();
     }
 
-    let first = view.shown_lines.0 + 1;
-    let last = view.shown_lines.0 + view.omitted_lines;
-    format!(
-        "[\u{2026} {} lines / {} chars omitted (bytes {}\u{2013}{}, lines {first}\u{2013}{last}). page: sed -n '{first},{last}p' {}]",
-        fmt_num(view.omitted_lines),
-        fmt_num(view.omitted_bytes),
-        fmt_num_u64(a),
-        fmt_num_u64(b),
-        log_path.display(),
-    )
+    let _ = (a, b, log_path);
+    if view.omitted_lines > 0 {
+        format!("[\u{2026} {} lines omitted]", fmt_num(view.omitted_lines))
+    } else {
+        format!("[\u{2026} {} chars omitted]", fmt_num(view.omitted_bytes))
+    }
 }
 
-pub fn header(
-    report: &ExitReport,
-    view: Option<&View>,
-    elapsed: Duration,
-    log_path: &std::path::Path,
-) -> String {
-    let label = report.label.clone();
-    let note = report
-        .note
-        .as_ref()
-        .map(|n| format!(" ({n})"))
-        .unwrap_or_default();
-    let total = view.map(|v| v.total_lines).unwrap_or(0);
-    let showing = match view {
-        Some(v) if v.omitted_lines > 0 || v.omitted_bytes > 0 => format!(
-            " \u{00b7} {} lines, showing first {} + last {} \u{00b7} log {}",
-            fmt_num(total),
-            fmt_num(v.shown_lines.0),
-            fmt_num(v.shown_lines.1),
-            home_relative(log_path),
-        ),
-        _ => String::new(),
-    };
-    let folded = match view {
-        Some(v) if v.has_cr => " \u{00b7} CR folded for display",
-        _ => "",
-    };
-    let mut out = format!(
-        "{label}{note} \u{00b7} {}{showing}{folded}",
-        format_elapsed(elapsed),
-    );
-    if total == 0 {
-        out.push_str(" \u{00b7} no output");
+pub fn header(report: &ExitReport, view: Option<&View>, log_path: &std::path::Path) -> String {
+    let mut parts = Vec::new();
+    if report.code != 0 || report.note.is_some() {
+        let note = report
+            .note
+            .as_ref()
+            .map(|n| format!(" ({n})"))
+            .unwrap_or_default();
+        parts.push(format!("{}{note}", report.label));
     }
-    out
+    let total = view.map(|v| v.total_lines).unwrap_or(0);
+    if let Some(v) = view
+        && (v.omitted_lines > 0 || v.omitted_bytes > 0)
+    {
+        parts.push(format!(
+            "{} lines, cut \u{00b7} log {}",
+            fmt_num(total),
+            home_relative(log_path)
+        ));
+    }
+    if view.is_some_and(|v| v.has_cr) {
+        parts.push("CR folded for display".to_string());
+    }
+    if total == 0 {
+        parts.push("no output".to_string());
+    }
+    parts.join(" \u{00b7} ")
 }
 
 #[cfg(test)]
