@@ -137,35 +137,62 @@ pub struct SessionSummary {
     pub origin: Option<String>,
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 pub enum SessionError {
-    #[error("I/O error: {0}")]
-    Io(#[from] std::io::Error),
-
-    #[error("JSON error: {0}")]
-    Json(#[from] serde_json::Error),
-
-    #[error("session {0} not found")]
+    Io(std::io::Error),
+    Json(serde_json::Error),
     NotFound(SessionId),
-
-    #[error("session {0} already exists")]
     AlreadyExists(SessionId),
-
-    #[error(
-        "session '{id}' is already open in another process{}. Close the other instance before opening it here.",
-        .pid.map(|p| format!(" (PID {p})")).unwrap_or_default()
-    )]
-    Locked { id: SessionId, pid: Option<u32> },
-
-    #[error("corrupt entry at {}:{}: {source}", path.display(), line)]
+    Locked {
+        id: SessionId,
+        pid: Option<u32>,
+    },
     Corrupt {
         path: PathBuf,
-
         line: usize,
-
-        #[source]
         source: serde_json::Error,
     },
+}
+
+impl std::fmt::Display for SessionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(e) => write!(f, "I/O error: {e}"),
+            Self::Json(e) => write!(f, "JSON error: {e}"),
+            Self::NotFound(id) => write!(f, "session {id} not found"),
+            Self::AlreadyExists(id) => write!(f, "session {id} already exists"),
+            Self::Locked { id, pid } => write!(
+                f,
+                "session '{id}' is already open in another process{}. Close the other instance before opening it here.",
+                pid.map(|p| format!(" (PID {p})")).unwrap_or_default()
+            ),
+            Self::Corrupt { path, line, source } => {
+                write!(f, "corrupt entry at {}:{}: {source}", path.display(), line)
+            }
+        }
+    }
+}
+
+impl std::error::Error for SessionError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io(e) => Some(e),
+            Self::Json(e) | Self::Corrupt { source: e, .. } => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl From<std::io::Error> for SessionError {
+    fn from(e: std::io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
+impl From<serde_json::Error> for SessionError {
+    fn from(e: serde_json::Error) -> Self {
+        Self::Json(e)
+    }
 }
 
 pub type Result<T> = std::result::Result<T, SessionError>;

@@ -817,7 +817,6 @@ dependencies = [
  "shlex",
  "strsim",
  "tempfile",
- "thiserror 2.0.20",
  "tokio",
  "tokio-util",
  "unicode-width 0.2.0",
