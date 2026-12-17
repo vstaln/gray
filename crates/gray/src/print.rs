@@ -249,19 +249,43 @@ pub async fn run_print_mode_with_session(
     continue_last: bool,
     limits: PrintLimits,
 ) -> anyhow::Result<()> {
+    run_metered(
+        config,
+        Some(prompt),
+        Message::user(prompt),
+        session,
+        continue_last,
+        limits,
+        None,
+    )
+    .await
+}
+
+async fn run_metered(
+    config: &Config,
+    prompt: Option<&str>,
+    user_message: Message,
+    session: Option<&str>,
+    continue_last: bool,
+    limits: PrintLimits,
+    mut output: Option<&mut JsonOutput>,
+) -> anyhow::Result<()> {
     let meter = crate::print_meter::Meter::new(
         limits,
         config.model.as_deref(),
         config.max_cost_micros,
         config.max_wall_secs,
     )?;
+    if let Some(out) = output.as_deref_mut() {
+        out.meter = Some(meter.clone());
+    }
     run_print_inner(
         config,
-        Some(prompt),
-        Message::user(prompt),
+        prompt,
+        user_message,
         session,
         continue_last,
-        None,
+        output,
         Some(&meter),
     )
     .await
@@ -318,27 +342,16 @@ async fn run_print_mode_json_message(
         labels: HashMap::new(),
         previews: HashMap::new(),
     };
-    let result = match crate::print_meter::Meter::new(
+    let result = run_metered(
+        config,
+        None,
+        user_message,
+        session,
+        continue_last,
         limits,
-        config.model.as_deref(),
-        config.max_cost_micros,
-        config.max_wall_secs,
-    ) {
-        Ok(meter) => {
-            output.meter = Some(meter.clone());
-            run_print_inner(
-                config,
-                None,
-                user_message,
-                session,
-                continue_last,
-                Some(&mut output),
-                Some(&meter),
-            )
-            .await
-        }
-        Err(error) => Err(error),
-    };
+        Some(&mut output),
+    )
+    .await;
 
     for row in output.take_text(true) {
         output.write(row)?;

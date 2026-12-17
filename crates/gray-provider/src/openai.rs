@@ -401,6 +401,7 @@ pub use errors::*;
 mod transport;
 use transport::*;
 mod pool;
+pub(crate) use pool::credential_failure;
 use pool::*;
 mod dynamic;
 pub(crate) use dynamic::*;

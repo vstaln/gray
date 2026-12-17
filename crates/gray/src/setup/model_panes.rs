@@ -661,16 +661,21 @@ fn commit_pick(
     p: &PaneProvider,
     keys: &BTreeMap<String, String>,
     model: &str,
-    shown: Option<&str>,
-    stepped: bool,
+    parts: Option<&Parts>,
+    (shown, stepped): (Option<&str>, bool),
     toggles: PickerToggles,
 ) -> anyhow::Result<()> {
-    config.model_parts.clear();
+    if parts.is_none() {
+        config.model_parts.clear();
+    }
     match &p.installed {
         Some(installed) => activate_plugin_connection(config, installed, model)?,
         None => *config = scoped_config(config, p, keys),
     }
     config.model = Some(model.to_string());
+    if let Some(parts) = parts {
+        config.model_parts = parts.clone();
+    }
     let path = saved_config_path()?;
     let _lock = lock_saved_config_at(&path)?;
     let mut saved = load_saved_config_at(&path);
@@ -678,38 +683,15 @@ fn commit_pick(
         save_key_connection(config, &mut saved);
     }
     saved.model = config.model.clone();
+    if let Some(parts) = parts {
+        let mem_key = crate::setup::effort_memory_key(&config.provider_id, &config.base_url, model);
+        saved.remember_parts(&mem_key, parts);
+    }
     commit_row_effort(config, &mut saved, shown, stepped);
     toggles.commit(config, &mut saved);
-    save_saved_config_at(&path, &saved)
-}
-
-fn commit_composite_pick(
-    config: &mut Config,
-    p: &PaneProvider,
-    keys: &BTreeMap<String, String>,
-    model: &str,
-    parts: &Parts,
-    effort: Option<&str>,
-    toggles: PickerToggles,
-) -> anyhow::Result<()> {
-    match &p.installed {
-        Some(installed) => activate_plugin_connection(config, installed, model)?,
-        None => *config = scoped_config(config, p, keys),
+    if parts.is_some() {
+        crate::config::export_provider_env(config);
     }
-    config.model = Some(model.to_string());
-    config.model_parts = parts.clone();
-    let path = saved_config_path()?;
-    let _lock = lock_saved_config_at(&path)?;
-    let mut saved = load_saved_config_at(&path);
-    if p.installed.is_none() {
-        save_key_connection(config, &mut saved);
-    }
-    saved.model = config.model.clone();
-    let mem_key = crate::setup::effort_memory_key(&config.provider_id, &config.base_url, model);
-    saved.remember_parts(&mem_key, parts);
-    commit_row_effort(config, &mut saved, effort, effort.is_some());
-    toggles.commit(config, &mut saved);
-    crate::config::export_provider_env(config);
     save_saved_config_at(&path, &saved)
 }
 
@@ -2098,13 +2080,13 @@ pub(crate) fn model_panes_loop(
                             }
                         }
                         KeyCode::Enter => {
-                            commit_composite_pick(
+                            commit_pick(
                                 config,
                                 p,
                                 &keys,
                                 id,
-                                &slot_parts,
-                                slot_effort.as_deref(),
+                                Some(&slot_parts),
+                                (slot_effort.as_deref(), slot_effort.is_some()),
                                 toggles,
                             )?;
                             return Ok(PanesOutcome::Picked);
@@ -2185,7 +2167,7 @@ pub(crate) fn model_panes_loop(
                             continue;
                         }
                         let stepped = efforts.was_stepped(p, id);
-                        commit_pick(config, p, &keys, id, shown, stepped, toggles)?;
+                        commit_pick(config, p, &keys, id, None, (shown, stepped), toggles)?;
                         return Ok(PanesOutcome::Picked);
                     }
                 },
