@@ -159,7 +159,7 @@ struct Transport {
 
     spawned_mtime: std::sync::Mutex<Option<std::time::SystemTime>>,
 
-    on_respawn: std::sync::Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    on_respawn: Arc<std::sync::Mutex<Option<RespawnHandler>>>,
 }
 
 fn program_mtime(argv: &[String]) -> Option<std::time::SystemTime> {
@@ -196,20 +196,38 @@ fn respawn_backoff(failures: u32) -> std::time::Duration {
 
 pub struct SidecarPlugin {
     manifest: Manifest,
-    raw_manifest: Value,
+    argv: Vec<String>,
+    live: tokio::sync::OnceCell<Live>,
+    deferred: bool,
+    links: Links,
 
     tools: Arc<std::sync::RwLock<Vec<Arc<dyn Tool>>>>,
-    transport: Arc<Transport>,
-
-    cwd: String,
-
-    asks: bool,
 
     session_id: std::sync::Mutex<String>,
 
     global: std::sync::atomic::AtomicBool,
 
     context_oversize_logged: std::sync::atomic::AtomicBool,
+
+    self_ref: std::sync::Weak<SidecarPlugin>,
+}
+
+struct Live {
+    raw_manifest: Value,
+    transport: Arc<Transport>,
+    cwd: String,
+    asks: bool,
+    dynamic: bool,
+}
+
+type RespawnHandler = Arc<dyn Fn() + Send + Sync>;
+
+#[derive(Clone, Default)]
+struct Links {
+    host_handler: Arc<Mutex<Option<HostHandler>>>,
+    notify: Arc<std::sync::Mutex<Option<NotifyHandler>>>,
+    grants: Arc<std::sync::Mutex<BTreeSet<String>>>,
+    on_respawn: Arc<std::sync::Mutex<Option<RespawnHandler>>>,
 }
 
 fn spawn_retrying_etxtbsy(
@@ -554,17 +572,25 @@ impl Transport {
         stem.unwrap_or_else(|| "this plugin".to_string())
     }
 
-    fn new(child: Child, stdin: ChildStdin, stdout: ChildStdout, argv: Vec<String>) -> Arc<Self> {
+    fn new(
+        child: Child,
+        stdin: ChildStdin,
+        stdout: ChildStdout,
+        argv: Vec<String>,
+        links: &Links,
+    ) -> Arc<Self> {
         let pending = Arc::new(Mutex::new(Pending {
             epoch: 0,
             map: HashMap::new(),
         }));
         let stdin = Arc::new(Mutex::new(stdin));
-        let host_handler = Arc::new(Mutex::new(None));
-        let notify = Arc::new(std::sync::Mutex::new(None));
+        let Links {
+            host_handler,
+            notify,
+            grants,
+            on_respawn,
+        } = links.clone();
         let host_slots = Arc::new(tokio::sync::Semaphore::new(MAX_HOST_TASKS));
-        let grants: Arc<std::sync::Mutex<BTreeSet<String>>> =
-            Arc::new(std::sync::Mutex::new(BTreeSet::new()));
         spawn_reader(
             stdout,
             stdin.clone(),
@@ -587,7 +613,7 @@ impl Transport {
             grants,
             respawn: std::sync::Mutex::new(RespawnState::default()),
             spawned_mtime: std::sync::Mutex::new(program_mtime(&argv)),
-            on_respawn: std::sync::Mutex::new(None),
+            on_respawn,
             argv,
         })
     }
@@ -889,6 +915,58 @@ async fn refresh_tools_into(
     Ok(n)
 }
 
+async fn start(
+    argv: &[String],
+    links: &Links,
+    tools: &Arc<std::sync::RwLock<Vec<Arc<dyn Tool>>>>,
+) -> anyhow::Result<(Manifest, Live)> {
+    let started = std::time::Instant::now();
+    let (child, stdin, stdout) = spawn_child(argv)?;
+    let transport = Transport::new(child, stdin, stdout, argv.to_vec(), links);
+    let result = transport
+        .request("plugin/manifest", None, HOST_TTL)
+        .await
+        .map_err(|e| {
+            let prog = Path::new(&argv[0])
+                .file_name()
+                .map(|f| f.to_string_lossy().into_owned())
+                .unwrap_or_else(|| argv[0].clone());
+            e.context(format!(
+                "{prog} gave no manifest (stderr: ~/.gray/logs/sidecar-stderr.log)"
+            ))
+        })?;
+    let mut manifest = Manifest::from_result(&result);
+    let name = manifest.name.trim().to_string();
+    if name.is_empty() {
+        anyhow::bail!(
+            "sidecar manifest has missing/empty name (argv: {})",
+            argv.join(" ")
+        );
+    }
+    manifest.name = name;
+    let dynamic = manifest.protocol.as_deref() == Some(DYNAMIC_PROTOCOL);
+    let asks = knows_asks(manifest.protocol.as_deref());
+    *tools.write().unwrap_or_else(|e| e.into_inner()) = build_tools(
+        &transport,
+        result.get("tools").unwrap_or(&Value::Null),
+        asks,
+    );
+    let cwd = std::env::current_dir()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| ".".to_string());
+    log::debug!(target: "gray_timing", "sidecar spawn name={} elapsed_ms={}", manifest.name, started.elapsed().as_millis());
+    Ok((
+        manifest,
+        Live {
+            raw_manifest: result,
+            transport,
+            cwd,
+            asks,
+            dynamic,
+        },
+    ))
+}
+
 impl SidecarPlugin {
     fn note_context_oversize(&self) {
         if !self
@@ -900,70 +978,67 @@ impl SidecarPlugin {
     }
 
     pub fn raw_manifest(&self) -> &Value {
-        &self.raw_manifest
+        static NULL: Value = Value::Null;
+        self.live.get().map_or(&NULL, |l| &l.raw_manifest)
     }
 
     pub async fn spawn(argv: Vec<String>) -> anyhow::Result<Self> {
-        let started = std::time::Instant::now();
-        let spawned = Self::spawn_inner(argv).await;
-        if let Ok(p) = &spawned {
-            log::debug!(target: "gray_timing", "sidecar spawn name={} elapsed_ms={}", p.manifest.name, started.elapsed().as_millis());
-        }
-        spawned
-    }
-
-    async fn spawn_inner(argv: Vec<String>) -> anyhow::Result<Self> {
-        let (child, stdin, stdout) = spawn_child(&argv)?;
-        let transport = Transport::new(child, stdin, stdout, argv.clone());
-        let result = transport
-            .request("plugin/manifest", None, HOST_TTL)
-            .await
-            .map_err(|e| {
-                let prog = Path::new(&argv[0])
-                    .file_name()
-                    .map(|f| f.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| argv[0].clone());
-                e.context(format!(
-                    "{prog} gave no manifest (stderr: ~/.gray/logs/sidecar-stderr.log)"
-                ))
-            })?;
-        let mut manifest = Manifest::from_result(&result);
-        let name = manifest.name.trim().to_string();
-        if name.is_empty() {
-            anyhow::bail!(
-                "sidecar manifest has missing/empty name (argv: {})",
-                argv.join(" ")
-            );
-        }
-        manifest.name = name;
-        let dynamic = manifest.protocol.as_deref() == Some(DYNAMIC_PROTOCOL);
-        let asks = knows_asks(manifest.protocol.as_deref());
-        let tools = Arc::new(std::sync::RwLock::new(build_tools(
-            &transport,
-            result.get("tools").unwrap_or(&Value::Null),
-            asks,
-        )));
-        let cwd = std::env::current_dir()
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_else(|_| ".".to_string());
+        let links = Links::default();
+        let tools = Arc::default();
+        let (manifest, live) = start(&argv, &links, &tools).await?;
         let plugin = Self {
             manifest,
-            raw_manifest: result,
+            argv,
+            live: tokio::sync::OnceCell::new(),
+            deferred: false,
+            links,
             tools,
-            transport,
-            cwd,
-            asks,
             session_id: std::sync::Mutex::new(String::new()),
             global: std::sync::atomic::AtomicBool::new(false),
             context_oversize_logged: std::sync::atomic::AtomicBool::new(false),
+            self_ref: std::sync::Weak::new(),
         };
-        plugin.install_notify_handler(dynamic);
+        plugin.wire(&live);
+        let _ = plugin.live.set(live);
+        Ok(plugin)
+    }
+
+    pub fn lazy(argv: Vec<String>, manifest: Manifest) -> Arc<Self> {
+        Arc::new_cyclic(|me| Self {
+            manifest,
+            argv,
+            live: tokio::sync::OnceCell::new(),
+            deferred: true,
+            links: Links::default(),
+            tools: Arc::default(),
+            session_id: std::sync::Mutex::new(String::new()),
+            global: std::sync::atomic::AtomicBool::new(false),
+            context_oversize_logged: std::sync::atomic::AtomicBool::new(false),
+            self_ref: me.clone(),
+        })
+    }
+
+    async fn live(&self) -> Result<&Live, String> {
+        self.live
+            .get_or_try_init(|| async {
+                let (_, live) = start(&self.argv, &self.links, &self.tools)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                self.wire(&live);
+                Ok(live)
+            })
+            .await
+    }
+
+    fn wire(&self, live: &Live) {
+        let dynamic = live.dynamic;
+        self.install_notify_handler(live);
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
-            let transport = Arc::downgrade(&plugin.transport);
-            let tools = Arc::downgrade(&plugin.tools);
-            let asks = plugin.asks;
-            let name = plugin.manifest.name.clone();
-            plugin.set_on_respawn(Arc::new(move || {
+            let transport = Arc::downgrade(&live.transport);
+            let tools = Arc::downgrade(&self.tools);
+            let asks = live.asks;
+            let name = self.manifest.name.clone();
+            self.set_on_respawn(Arc::new(move || {
                 let (Some(transport), Some(tools)) = (transport.upgrade(), tools.upgrade()) else {
                     return;
                 };
@@ -987,10 +1062,10 @@ impl SidecarPlugin {
         }
         if dynamic {
             {
-                let transport = Arc::downgrade(&plugin.transport);
-                let tools = Arc::downgrade(&plugin.tools);
-                let asks = plugin.asks;
-                let name = plugin.manifest.name.clone();
+                let transport = Arc::downgrade(&live.transport);
+                let tools = Arc::downgrade(&self.tools);
+                let asks = live.asks;
+                let name = self.manifest.name.clone();
                 dynamic_refreshers().push(Arc::new(move || {
                     let (Some(t), Some(tl)) = (transport.upgrade(), tools.upgrade()) else {
                         return Box::pin(async { false });
@@ -1005,10 +1080,10 @@ impl SidecarPlugin {
                 }));
             }
 
-            let transport = Arc::downgrade(&plugin.transport);
-            let tools = Arc::downgrade(&plugin.tools);
-            let asks = plugin.asks;
-            let name = plugin.manifest.name.clone();
+            let transport = Arc::downgrade(&live.transport);
+            let tools = Arc::downgrade(&self.tools);
+            let asks = live.asks;
+            let name = self.manifest.name.clone();
             tokio::spawn(async move {
                 let (Some(transport), Some(tools)) = (transport.upgrade(), tools.upgrade()) else {
                     return;
@@ -1018,7 +1093,6 @@ impl SidecarPlugin {
                 }
             });
         }
-        Ok(plugin)
     }
 
     pub fn is_dynamic(&self) -> bool {
@@ -1029,17 +1103,19 @@ impl SidecarPlugin {
         if !self.is_dynamic() {
             return Ok(self.tools.read().unwrap_or_else(|e| e.into_inner()).len());
         }
-        refresh_tools_into(&self.transport, &self.tools, self.asks).await
+        let live = self.live().await.map_err(anyhow::Error::msg)?;
+        refresh_tools_into(&live.transport, &self.tools, live.asks).await
     }
 
-    fn install_notify_handler(&self, dynamic: bool) {
+    fn install_notify_handler(&self, live: &Live) {
         let Ok(rt) = tokio::runtime::Handle::try_current() else {
             return;
         };
 
-        let transport = Arc::downgrade(&self.transport);
+        let dynamic = live.dynamic;
+        let transport = Arc::downgrade(&live.transport);
         let tools = Arc::downgrade(&self.tools);
-        let asks = self.asks;
+        let asks = live.asks;
         let name = self.manifest.name.clone();
         let pending = Arc::new(AtomicBool::new(false));
         let commands_pending = Arc::new(AtomicBool::new(false));
@@ -1099,21 +1175,20 @@ impl SidecarPlugin {
     }
 
     pub async fn shutdown(&self, grace: Duration) {
-        let _ = self
+        let Some(live) = self.live.get() else {
+            return;
+        };
+        let _ = live
             .transport
             .send_notification("plugin/shutdown", json!({"reason": "session_end"}))
             .await;
-        let mut child = self.transport.child.lock().await;
+        let mut child = live.transport.child.lock().await;
         let _ = timeout(grace, child.wait()).await;
         let _ = child.kill().await;
     }
 
     pub fn set_capabilities(&self, granted: Vec<String>) {
-        let mut set = self
-            .transport
-            .grants
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut set = self.links.grants.lock().unwrap_or_else(|e| e.into_inner());
         *set = granted
             .into_iter()
             .filter(|c| !c.trim().is_empty())
@@ -1121,7 +1196,7 @@ impl SidecarPlugin {
     }
 
     pub fn capabilities(&self) -> Vec<String> {
-        self.transport
+        self.links
             .grants
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -1151,7 +1226,8 @@ impl SidecarPlugin {
         ttl: Duration,
     ) -> Result<Value, ProviderRpcError> {
         self.require_provider_credentials()?;
-        let value = self
+        let live = self.live().await.map_err(ProviderRpcError::Unavailable)?;
+        let value = live
             .transport
             .request_sensitive(method, Some(params), ttl)
             .await
@@ -1265,20 +1341,16 @@ impl SidecarPlugin {
     }
 
     pub async fn set_host_handler(&self, handler: HostHandler) {
-        *self.transport.host_handler.lock().await = Some(handler);
+        *self.links.host_handler.lock().await = Some(handler);
     }
 
     pub fn set_notify_handler(&self, handler: NotifyHandler) {
-        *self
-            .transport
-            .notify
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(handler);
+        *self.links.notify.lock().unwrap_or_else(|e| e.into_inner()) = Some(handler);
     }
 
-    pub fn set_on_respawn(&self, handler: Arc<dyn Fn() + Send + Sync>) {
+    pub fn set_on_respawn(&self, handler: RespawnHandler) {
         *self
-            .transport
+            .links
             .on_respawn
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Some(handler);
@@ -1336,7 +1408,19 @@ impl Plugin for SidecarPlugin {
         self.manifest.clone()
     }
     fn tools(&self) -> Vec<Arc<dyn Tool>> {
-        self.tools.read().unwrap_or_else(|e| e.into_inner()).clone()
+        if !self.deferred {
+            return self.tools.read().unwrap_or_else(|e| e.into_inner()).clone();
+        }
+        self.manifest
+            .tools
+            .iter()
+            .map(|def| {
+                Arc::new(LazyTool {
+                    def: def.clone(),
+                    owner: self.self_ref.clone(),
+                }) as Arc<dyn Tool>
+            })
+            .collect()
     }
     fn set_session_id(&self, id: &str) {
         *self.session_id.lock().expect("session_id") = id.to_string();
@@ -1352,8 +1436,9 @@ impl Plugin for SidecarPlugin {
         if !self.manifest.claims("prompt/context") {
             return None;
         }
+        let live = self.live().await.ok()?;
         let params = json!({"cwd": cwd, "session": session_json(&self.pinned_sid(), cwd)});
-        let v = self
+        let v = live
             .transport
             .request("prompt/context", Some(params), HOST_TTL)
             .await
@@ -1367,15 +1452,26 @@ impl Plugin for SidecarPlugin {
         if !self.manifest.claims("tool/before") {
             return ToolBefore::Allow;
         }
-        let params = json!({"name": name, "args": args, "session": session_json(&self.pinned_sid(), &self.cwd)});
-        let ttl = if self.asks { ASK_TTL } else { HOST_TTL };
-        let mut res = self
+        let live = match self.live().await {
+            Ok(live) => live,
+            Err(e) => {
+                log::warn!(target: "gray_plugin", "lazy sidecar {} spawn for tool/before failed: {e}", self.manifest.name);
+                return ToolBefore::Deny(format!(
+                    "plugin '{}' policy check failed to start ({:.160}); tool not executed — retry may succeed",
+                    self.manifest.name,
+                    e.to_string()
+                ));
+            }
+        };
+        let params = json!({"name": name, "args": args, "session": session_json(&self.pinned_sid(), &live.cwd)});
+        let ttl = if live.asks { ASK_TTL } else { HOST_TTL };
+        let mut res = live
             .transport
             .request("tool/before", Some(params.clone()), ttl)
             .await;
 
         if matches!(&res, Err(e) if e.to_string().contains("closed stdout")) {
-            res = self
+            res = live
                 .transport
                 .request("tool/before", Some(params), ttl)
                 .await;
@@ -1396,9 +1492,12 @@ impl Plugin for SidecarPlugin {
         if !self.manifest.claims("input/submit") {
             return InputSubmit::Pass;
         }
-        let params = json!({"text": text, "session": session_json(&self.pinned_sid(), &self.cwd)});
-        let ttl = if self.asks { ASK_TTL } else { HOST_TTL };
-        match self
+        let Ok(live) = self.live().await else {
+            return InputSubmit::Pass;
+        };
+        let params = json!({"text": text, "session": session_json(&self.pinned_sid(), &live.cwd)});
+        let ttl = if live.asks { ASK_TTL } else { HOST_TTL };
+        match live
             .transport
             .request("input/submit", Some(params), ttl)
             .await
@@ -1415,12 +1514,13 @@ impl Plugin for SidecarPlugin {
         if !self.manifest.claims("input/key") {
             return None;
         }
-        if !self.transport.ensure_alive(true).await {
+        let live = self.live().await.ok()?;
+        if !live.transport.ensure_alive(true).await {
             return None;
         }
         let mut params = press.to_json();
-        params["session"] = session_json(&self.pinned_sid(), &self.cwd);
-        let v = self
+        params["session"] = session_json(&self.pinned_sid(), &live.cwd);
+        let v = live
             .transport
             .request("input/key", Some(params), KEY_TTL)
             .await
@@ -1431,9 +1531,10 @@ impl Plugin for SidecarPlugin {
         if !self.manifest.claims("agent/before_start") {
             return None;
         }
-        let params = json!({"session": session_json(&self.pinned_sid(), &self.cwd)});
-        let ttl = if self.asks { ASK_TTL } else { HOST_TTL };
-        let v = self
+        let live = self.live().await.ok()?;
+        let params = json!({"session": session_json(&self.pinned_sid(), &live.cwd)});
+        let ttl = if live.asks { ASK_TTL } else { HOST_TTL };
+        let v = live
             .transport
             .request("agent/before_start", Some(params), ttl)
             .await
@@ -1447,8 +1548,9 @@ impl Plugin for SidecarPlugin {
         if !self.manifest.claims("context/build") {
             return None;
         }
+        let live = self.live().await.ok()?;
 
-        let session = session_json(&self.pinned_sid(), &self.cwd);
+        let session = session_json(&self.pinned_sid(), &live.cwd);
         if context_frame_floor(messages) + serialized_len(&session) + 128 > MAX_FRAME {
             self.note_context_oversize();
             return None;
@@ -1461,8 +1563,8 @@ impl Plugin for SidecarPlugin {
             return None;
         }
         let params = json!({"messages": wire, "session": session});
-        let ttl = if self.asks { ASK_TTL } else { HOST_TTL };
-        match self
+        let ttl = if live.asks { ASK_TTL } else { HOST_TTL };
+        match live
             .transport
             .request("context/build", Some(params), ttl)
             .await
@@ -1489,10 +1591,17 @@ impl Plugin for SidecarPlugin {
         if !self.manifest.claims("tool/after") {
             return None;
         }
-        let params = json!({"name": name, "content": output.content, "is_error": output.is_error, "session": session_json(&self.pinned_sid(), &self.cwd)});
-        let ttl = if self.asks { ASK_TTL } else { HOST_TTL };
+        let live = match self.live().await {
+            Ok(live) => live,
+            Err(e) if self.manifest.requires("tool/after") => {
+                return Some(self.manifest.tool_after_withheld(&e));
+            }
+            Err(_) => return None,
+        };
+        let params = json!({"name": name, "content": output.content, "is_error": output.is_error, "session": session_json(&self.pinned_sid(), &live.cwd)});
+        let ttl = if live.asks { ASK_TTL } else { HOST_TTL };
         let required = self.manifest.requires("tool/after");
-        let v = match self
+        let v = match live
             .transport
             .request("tool/after", Some(params), ttl)
             .await
@@ -1535,19 +1644,31 @@ impl Plugin for SidecarPlugin {
         {
             return None;
         }
-        let params = json!({"name": name, "argv": argv, "raw": raw, "session": session_json(&self.pinned_sid(), &self.cwd)});
-        let v = self
+        let live = match self.live().await {
+            Ok(live) => live,
+            Err(e) => {
+                return Some(CommandOutcome::Say(format!(
+                    "plugin {} failed to start: {e}",
+                    self.manifest.name
+                )));
+            }
+        };
+        let params = json!({"name": name, "argv": argv, "raw": raw, "session": session_json(&self.pinned_sid(), &live.cwd)});
+        let v = live
             .transport
             .request("command/run", Some(params), HOST_TTL)
             .await
             .ok()?;
-        command_outcome(&v, &self.transport.argv)
+        command_outcome(&v, &live.transport.argv)
     }
     async fn on_event(&self, e: CoreEvent) {
         if !self.manifest.claims(e.hook_name()) {
             return;
         }
-        let session = session_json(&self.pinned_sid(), &self.cwd);
+        let Ok(live) = self.live().await else {
+            return;
+        };
+        let session = session_json(&self.pinned_sid(), &live.cwd);
         let params = match &e {
             CoreEvent::PreTool { name, args } => {
                 json!({"type": "pre_tool", "name": name, "args": args, "session": session})
@@ -1579,7 +1700,7 @@ impl Plugin for SidecarPlugin {
         };
         let name = self.manifest.name.clone();
 
-        if !self
+        if !live
             .transport
             .send_notification("event/notify", params)
             .await
@@ -1745,6 +1866,46 @@ fn restore_text(
         }
     }
     msgs
+}
+
+struct LazyTool {
+    def: ToolDef,
+    owner: std::sync::Weak<SidecarPlugin>,
+}
+
+#[async_trait]
+impl Tool for LazyTool {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn def(&self) -> ToolDef {
+        self.def.clone()
+    }
+
+    async fn execute(&self, ctx: &ToolContext, args: Value) -> ToolOutput {
+        let Some(owner) = self.owner.upgrade() else {
+            return ToolOutput::error(format!("plugin tool {} unloaded", self.def.name));
+        };
+        let name = self.def.name.clone();
+        if let Err(e) = owner.live().await {
+            return ToolOutput::error(format!(
+                "plugin {} failed to start for {name}: {e}",
+                owner.manifest.name
+            ));
+        }
+        let tool = owner
+            .tools
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|t| t.def().name == name)
+            .cloned();
+        let Some(tool) = tool else {
+            return ToolOutput::error(format!("plugin tool {name} not found after spawn"));
+        };
+        tool.execute(ctx, args).await
+    }
 }
 
 struct SidecarTool {
