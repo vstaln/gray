@@ -18,8 +18,8 @@
 
 ### Removed
 - **The `--cache-read-price` and `--cache-write-price` flags.** With `--input-price`, cached and cache-write input tokens are now priced at the input rate. Without explicit prices, the model catalog prices them as before.
-- **The `GRAY_NO_SPILL`, `GRAY_NO_SOFT_ELIDE` and `GRAY_LAZY_PLUGINS` switches.** The output spill store, soft elision and lazy plugin startup are always on, which was already the default.
-- **Undocumented environment overrides.** `GRAY_TEMPERATURE`, `GRAY_TOP_P`, `GRAY_CONTEXT_RESERVE`, `GRAY_CONTEXT_KEEP`, `GRAY_BACKGROUND_COMPACTION` and `GRAY_COMPACTION_MODEL` are gone. Set these values in `config.json` instead. `GRAY_TURN_RETRY_DELAY_MS`, `GRAY_PROVIDER_STALL_SECS`, `GRAY_PROVIDER_RETRY_STALL_SECS` and `GRAY_REASONING_REPLAY` are gone too, and their built-in defaults apply.
+- **The `GRAY_NO_SOFT_ELIDE` and `GRAY_LAZY_PLUGINS` switches.** Soft elision and lazy plugin startup are always on, which was already the default.
+- **Undocumented environment overrides.** `GRAY_BACKGROUND_COMPACTION` and `GRAY_COMPACTION_MODEL` are gone. Set these values in `config.json` instead. `GRAY_TURN_RETRY_DELAY_MS`, `GRAY_PROVIDER_STALL_SECS` and `GRAY_PROVIDER_RETRY_STALL_SECS` are gone too, and their built-in defaults apply.
 
 ## [0.2.52] - 2026-12-16
 

@@ -50,6 +50,9 @@ pub fn footer(handle: &str, raw_bytes: usize, raw_lines: usize) -> String {
 }
 
 pub fn store(text: &str) -> Option<String> {
+    if std::env::var_os("GRAY_NO_SPILL").is_some() {
+        return None;
+    }
     let dir = dir()?;
     if let Err(e) = std::fs::create_dir_all(&dir) {
         log::warn!(target: "gray_spill", "cannot create {}: {e}", dir.display());
