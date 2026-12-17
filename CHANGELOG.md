@@ -17,8 +17,6 @@
 - **A smaller gray with the same behaviour.** This release removes duplicated helpers and several niche extras. The agent loop, compaction, resume, plugins, kit, providers, logins, `/models`, headless mode and the stdio protocol work as before, and the requests sent to models are unchanged. `/model <id>` now shows the same receipt as the picker, including effort.
 
 ### Removed
-- **Inline image previews in the transcript.** Attached and viewed images now show a muted `image <path>` line instead of a kitty-graphics or half-block preview. Open the file to see it.
-- **The embedded login pane in `/models`.** Logging in or adding a login for a plugin provider now suspends the picker and runs the plugin's own `account login` or `account add` command on the terminal, then returns to the picker. The `portable-pty` and `vt100` dependencies went with it.
 - **The `--cache-read-price` and `--cache-write-price` flags.** With `--input-price`, cached and cache-write input tokens are now priced at the input rate. Without explicit prices, the model catalog prices them as before.
 - **The `GRAY_NO_SPILL`, `GRAY_NO_SOFT_ELIDE` and `GRAY_LAZY_PLUGINS` switches.** The output spill store, soft elision and lazy plugin startup are always on, which was already the default.
 - **Undocumented environment overrides.** `GRAY_TEMPERATURE`, `GRAY_TOP_P`, `GRAY_CONTEXT_RESERVE`, `GRAY_CONTEXT_KEEP`, `GRAY_BACKGROUND_COMPACTION` and `GRAY_COMPACTION_MODEL` are gone. Set these values in `config.json` instead. `GRAY_TURN_RETRY_DELAY_MS`, `GRAY_PROVIDER_STALL_SECS`, `GRAY_PROVIDER_RETRY_STALL_SECS` and `GRAY_REASONING_REPLAY` are gone too, and their built-in defaults apply.

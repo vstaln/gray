@@ -37,21 +37,6 @@ pub fn should_enable_modify_other_keys(
     in_tmux && matches!(tmux_extended_keys_format, Some("csi-u"))
 }
 
-static PUSHED_FLAGS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-
-pub fn with_plain_keys<T>(f: impl FnOnce() -> T) -> T {
-    let pushed = PUSHED_FLAGS.load(std::sync::atomic::Ordering::Relaxed);
-    if pushed != 0 {
-        let _ = crossterm::execute!(stdout(), PopKeyboardEnhancementFlags);
-    }
-    let out = f();
-    if pushed != 0 {
-        let flags = KeyboardEnhancementFlags::from_bits_truncate(pushed);
-        let _ = crossterm::execute!(stdout(), PushKeyboardEnhancementFlags(flags));
-    }
-    out
-}
-
 pub fn in_multiplexer() -> bool {
     std::env::var_os("TMUX").is_some() || std::env::var_os("STY").is_some()
 }
@@ -101,9 +86,6 @@ impl KeyboardEnhancementGuard {
         );
         let modify_other_keys = should_enable_modify_other_keys(in_tmux, format.as_deref());
         let pushed = crossterm::execute!(stdout(), PushKeyboardEnhancementFlags(flags)).is_ok();
-        if pushed {
-            PUSHED_FLAGS.store(flags.bits(), std::sync::atomic::Ordering::Relaxed);
-        }
         if modify_other_keys {
             write_mode(MODIFY_OTHER_KEYS_ON);
         }
@@ -120,7 +102,6 @@ impl Drop for KeyboardEnhancementGuard {
             write_mode(MODIFY_OTHER_KEYS_OFF);
         }
         if self.pushed {
-            PUSHED_FLAGS.store(0, std::sync::atomic::Ordering::Relaxed);
             let _ = crossterm::execute!(stdout(), PopKeyboardEnhancementFlags);
         }
     }

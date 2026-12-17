@@ -450,11 +450,7 @@ pub(crate) fn format_user_prompt_lines(
             }
         }
     }
-    lines.extend(
-        preview_bands(attached)
-            .into_iter()
-            .map(|l| l.style(bg_style)),
-    );
+    lines.extend(preview_bands(attached, max_w, margin_row()));
     lines.insert(0, margin_row());
     lines.push(margin_row());
     lines
@@ -464,6 +460,7 @@ pub(crate) fn viewed_image_lines(
     name: &str,
     args: Option<&serde_json::Value>,
     cwd: &std::path::Path,
+    max_w: usize,
 ) -> Option<Vec<Line<'static>>> {
     let args = args?;
     const MAX_PREVIEWS: usize = 4;
@@ -504,28 +501,122 @@ pub(crate) fn viewed_image_lines(
             paths.push(path);
         }
     }
-    attached_image_lines(&paths)
+    attached_image_lines(&paths, max_w)
 }
 
-pub(crate) fn attached_image_lines(paths: &[std::path::PathBuf]) -> Option<Vec<Line<'static>>> {
-    let lines = preview_bands(paths);
+pub(crate) fn attached_image_lines(
+    paths: &[std::path::PathBuf],
+    max_w: usize,
+) -> Option<Vec<Line<'static>>> {
+    let lines = preview_bands(paths, max_w, Line::default());
     (!lines.is_empty()).then_some(lines)
 }
 
-fn preview_bands(paths: &[std::path::PathBuf]) -> Vec<Line<'static>> {
-    let home = gray_core::paths::user_home();
-    let style = Style::default().fg(crate::theme::theme().text_muted);
-    paths
+fn preview_bands(
+    paths: &[std::path::PathBuf],
+    max_w: usize,
+    sep: Line<'static>,
+) -> Vec<Line<'static>> {
+    let previews = paths
         .iter()
-        .map(|path| {
-            let shown = home
-                .as_deref()
-                .and_then(|h| gray_core::paths::tilde(path, h))
-                .unwrap_or_else(|| path.display().to_string());
-            Line::from(vec![
-                Span::raw(" ".repeat(GUTTER + 2)),
-                Span::styled(format!("image {shown}"), style),
-            ])
+        .filter_map(|path| image_preview_lines(path, max_w))
+        .collect();
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    for band in tile_previews(previews, max_w) {
+        if !lines.is_empty() {
+            lines.push(sep.clone());
+        }
+        lines.extend(band);
+    }
+    lines
+}
+
+const PREVIEW_GAP: usize = 2;
+
+fn tile_previews(previews: Vec<Vec<Line<'static>>>, max_w: usize) -> Vec<Vec<Line<'static>>> {
+    let surface = Style::default().bg(crate::theme::theme().surface_bg);
+    let blank = |n: usize| Span::styled(" ".repeat(n), surface);
+    let mut bands: Vec<Vec<(usize, Vec<Line<'static>>)>> = Vec::new();
+    let mut used = 0;
+    for p in previews {
+        let w = p
+            .iter()
+            .map(|l| l.spans.len().saturating_sub(1))
+            .max()
+            .unwrap_or(0);
+        match bands.last_mut() {
+            Some(band) if used + PREVIEW_GAP + w <= max_w => {
+                used += PREVIEW_GAP + w;
+                band.push((w, p));
+            }
+            _ => {
+                used = w;
+                bands.push(vec![(w, p)]);
+            }
+        }
+    }
+    bands
+        .into_iter()
+        .map(|band| {
+            let height = band.iter().map(|(_, p)| p.len()).max().unwrap_or(0);
+            (0..height)
+                .map(|y| {
+                    let mut spans = vec![blank(GUTTER + 2)];
+                    for (i, (w, p)) in band.iter().enumerate() {
+                        if i > 0 {
+                            spans.push(blank(PREVIEW_GAP));
+                        }
+                        let cells: Vec<Span<'static>> = p
+                            .get(y)
+                            .map(|l| l.spans.iter().skip(1).cloned().collect())
+                            .unwrap_or_default();
+                        let pad = w.saturating_sub(cells.len());
+                        spans.extend(cells);
+                        if pad > 0 {
+                            spans.push(blank(pad));
+                        }
+                    }
+                    Line::from(spans)
+                })
+                .collect()
         })
         .collect()
+}
+
+fn image_preview_lines(path: &std::path::Path, max_w: usize) -> Option<Vec<Line<'static>>> {
+    if let Some(rows) = crate::composer::kitty::preview_lines(path, max_w, GUTTER + 2) {
+        return Some(rows);
+    }
+    let img = image::open(path).ok()?;
+    let cols = max_w.clamp(8, 48) as u32;
+    let thumb = img.thumbnail(cols, 48).to_rgba8();
+    let (tw, th) = thumb.dimensions();
+    if tw == 0 || th == 0 {
+        return None;
+    }
+    let surface = crate::theme::theme().surface_bg;
+    let to_color = |px: &image::Rgba<u8>| -> ratatui::style::Color {
+        if px[3] < 128 {
+            surface
+        } else {
+            ratatui::style::Color::Rgb(px[0], px[1], px[2])
+        }
+    };
+    let hang = " ".repeat(GUTTER + 2);
+    let mut lines = Vec::new();
+    let mut y = 0u32;
+    while y < th {
+        let mut spans = vec![Span::styled(hang.clone(), Style::default().bg(surface))];
+        for x in 0..tw {
+            let top = thumb.get_pixel(x, y);
+            let bottom = thumb.get_pixel(x, (y + 1).min(th - 1));
+            spans.push(Span::styled(
+                "\u{2580}",
+                Style::default().fg(to_color(top)).bg(to_color(bottom)),
+            ));
+        }
+        lines.push(Line::from(spans));
+        y += 2;
+    }
+    Some(lines)
 }

@@ -738,6 +738,7 @@ struct PaneView<'a> {
     strip_lines: &'a [Line<'static>],
     strip_live: bool,
     usage_plugin: Option<&'a str>,
+    pty: Option<&'a super::login_pty::PtyPane>,
     portal: Option<&'a PortalBox>,
     portal_in: bool,
     adding: bool,
@@ -1018,7 +1019,9 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
         );
     }
 
-    if let Some(pb) = v.portal {
+    if let Some(pty) = v.pty {
+        pty.draw(frame, g.pane);
+    } else if let Some(pb) = v.portal {
         let w = pane_w as usize;
         let mut lines = vec![
             Line::from(Span::styled(
@@ -1301,7 +1304,17 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
     };
     let has_strip = v.strip_live;
     let portal_row = provider.is_some_and(|p| p.item.id == catalog::GRAY_PORTAL_ID);
-    let keys = if v.portal.is_some() {
+    let keys = if let Some(pty) = v.pty {
+        let mut keys = if pty.exited() {
+            vec![("enter", "return", true), ("F2", "details", true)]
+        } else {
+            vec![("esc", "cancel", true), ("F2", "details", true)]
+        };
+        if !pty.exited() && pty.link().is_some() {
+            keys.insert(0, ("ctrl+o", "open link", true));
+        }
+        keys
+    } else if v.portal.is_some() {
         vec![("enter", "sign in", true), ("esc", "cancel", true)]
     } else if v.adding {
         vec![("enter", "add login", true), ("esc", "cancel", true)]
@@ -1390,23 +1403,6 @@ pub(crate) fn run_model_panes(
     model_panes_loop(&mut terminal, config, bg, focus_row)
 }
 
-fn account_cli(
-    terminal: &mut super::ModalTerminal,
-    argv: &[String],
-    args: &[&str],
-) -> Option<String> {
-    let (prog, base) = argv.split_first()?;
-    let mut cmd = std::process::Command::new(prog);
-    cmd.args(base)
-        .args(args)
-        .env("GRAY_BIN", super::logins::gray_bin());
-    match super::run_on_tty(terminal, &mut cmd) {
-        Ok(status) if status.success() => None,
-        Ok(status) => Some(status.to_string()),
-        Err(e) => Some(e.to_string()),
-    }
-}
-
 pub(crate) fn model_panes_loop(
     terminal: &mut super::ModalTerminal,
     config: &mut Config,
@@ -1479,6 +1475,7 @@ pub(crate) fn model_panes_loop(
     let mut adding: Option<String> = None;
     let mut confirm_login: Option<String> = None;
     let mut confirm_logout = false;
+    let mut pty: Option<super::login_pty::PtyPane> = None;
     let mut portal: Option<PortalBox> = None;
     let mut portal_opened = false;
     let mut portal_in = catalog::load_registry_token().is_some();
@@ -1732,7 +1729,7 @@ pub(crate) fn model_panes_loop(
             let (strip_lines, strip_live) = match pane_section(
                 provider,
                 strip.as_ref(),
-                portal.is_some(),
+                pty.is_some() || portal.is_some(),
                 portal_in && portal_who.is_some(),
             ) {
                 PaneSection::Logins(st) => {
@@ -1762,6 +1759,15 @@ pub(crate) fn model_panes_loop(
                 ),
                 PaneSection::None => (Vec::new(), false),
             };
+            if let Some(pt) = pty.as_mut() {
+                let pane = geo(term_area).pane;
+                pt.tick(Rect::new(
+                    pane.x + 1,
+                    pane.y + 1,
+                    pane.width.saturating_sub(2),
+                    pane.height.saturating_sub(2),
+                ));
+            }
             let list_h = list_height(term.height);
             let model_h = list_h
                 .saturating_sub(strip_rows(list_h, strip_lines.len()))
@@ -1833,6 +1839,7 @@ pub(crate) fn model_panes_loop(
                             strip_lines: &strip_lines,
                             strip_live,
                             usage_plugin: strip.as_ref().and_then(|st| st.plugin()),
+                            pty: pty.as_ref(),
                             portal: portal.as_ref(),
                             portal_in,
                             adding: adding.is_some(),
@@ -1847,7 +1854,8 @@ pub(crate) fn model_panes_loop(
                 log::debug!(target: "gray_timing", "model_panes first_draw elapsed_ms={}", opened.elapsed().as_millis());
             }
 
-            if !poll(std::time::Duration::from_millis(200))? {
+            let wait = if pty.is_some() { 30 } else { 200 };
+            if !poll(std::time::Duration::from_millis(wait))? {
                 continue;
             }
             let key = match read()? {
@@ -1856,7 +1864,9 @@ pub(crate) fn model_panes_loop(
                     let clean = || -> String {
                         text.chars().filter(|c| !c.is_control()).collect::<String>()
                     };
-                    if let Some(pb) = portal.as_mut() {
+                    if let Some(pt) = pty.as_mut() {
+                        pt.paste(&text);
+                    } else if let Some(pb) = portal.as_mut() {
                         pb.buf.push_str(clean().trim());
                     } else if let Some(buf) = adding.as_mut() {
                         buf.push_str(clean().trim());
@@ -1869,6 +1879,14 @@ pub(crate) fn model_panes_loop(
             let shift = key.modifiers.contains(KeyModifiers::SHIFT);
             notice = None;
             let logout_armed = std::mem::take(&mut confirm_logout);
+            if let Some(pt) = pty.as_mut() {
+                if let super::login_pty::PtyKey::Close = pt.key(key) {
+                    let plugin = pt.plugin.clone();
+                    pty = None;
+                    logins.refresh(&plugin, false);
+                }
+                continue;
+            }
             if let Some(pb) = portal.as_mut() {
                 match key.code {
                     KeyCode::Esc => portal = None,
@@ -1908,9 +1926,23 @@ pub(crate) fn model_panes_loop(
                         let Some(argv) = logins.has_cli(plugin) else {
                             continue;
                         };
-                        notice = account_cli(terminal, &argv, &["account", "add", &label])
-                            .map(|e| format!("add login failed: {e}"));
-                        logins.refresh(plugin, false);
+                        let pane = geo(term_area).pane;
+                        let inner = Rect::new(
+                            pane.x + 1,
+                            pane.y + 1,
+                            pane.width.saturating_sub(2),
+                            pane.height.saturating_sub(2),
+                        );
+                        match super::login_pty::PtyPane::spawn(
+                            plugin,
+                            format!("add login · {label}"),
+                            &argv,
+                            &["account", "add", &label],
+                            inner,
+                        ) {
+                            Ok(p) => pty = Some(p),
+                            Err(e) => notice = Some(format!("add login failed: {e}")),
+                        }
                     }
                     KeyCode::Backspace => {
                         buf.pop();
@@ -1965,9 +1997,23 @@ pub(crate) fn model_panes_loop(
                         let Some(argv) = logins.has_cli(plugin) else {
                             continue;
                         };
-                        notice = account_cli(terminal, &argv, &["account", "login", &label])
-                            .map(|e| format!("log in failed: {e}"));
-                        logins.refresh(plugin, false);
+                        let pane = geo(term_area).pane;
+                        let inner = Rect::new(
+                            pane.x + 1,
+                            pane.y + 1,
+                            pane.width.saturating_sub(2),
+                            pane.height.saturating_sub(2),
+                        );
+                        match super::login_pty::PtyPane::spawn(
+                            plugin,
+                            format!("log in · {label}"),
+                            &argv,
+                            &["account", "login", &label],
+                            inner,
+                        ) {
+                            Ok(p) => pty = Some(p),
+                            Err(e) => notice = Some(format!("log in failed: {e}")),
+                        }
                     }
                     KeyCode::Enter => {
                         if let Some(l) = &sel_label {

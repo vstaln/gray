@@ -18,6 +18,7 @@ pub(crate) const PANEL_ROWS: usize = 6;
 pub(crate) const MIN_VIEWPORT_H: u16 = 4;
 
 pub(crate) mod action;
+pub(crate) mod kitty;
 mod plugin_widget;
 mod terminal;
 pub(crate) use terminal::{CustomTerminal, LeveledBackend};
@@ -300,10 +301,12 @@ pub(crate) fn palette_repaint_due(
 
 impl Tui {
     pub fn new() -> anyhow::Result<Self> {
+        crate::composer::kitty::warm_cell_pixels();
         Self::with_intro(true)
     }
 
     pub fn new_no_intro() -> anyhow::Result<Self> {
+        crate::composer::kitty::warm_cell_pixels();
         Self::with_intro(false)
     }
 
@@ -465,6 +468,7 @@ impl Tui {
 
 impl Drop for Tui {
     fn drop(&mut self) {
+        crate::composer::kitty::flush_transmits();
         let _ = self.hide_background();
         let _ = crossterm::terminal::disable_raw_mode();
         let _ = crossterm::execute!(
