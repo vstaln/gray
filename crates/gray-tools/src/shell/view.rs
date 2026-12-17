@@ -342,11 +342,11 @@ pub fn header(
     let total = view.map(|v| v.total_lines).unwrap_or(0);
     let showing = match view {
         Some(v) if v.omitted_lines > 0 || v.omitted_bytes > 0 => format!(
-            " \u{00b7} showing first {} + last {} \u{00b7} {} lines / {} chars omitted \u{00b7} grep the log for more",
+            " \u{00b7} {} lines, showing first {} + last {} \u{00b7} log {}",
+            fmt_num(total),
             fmt_num(v.shown_lines.0),
             fmt_num(v.shown_lines.1),
-            fmt_num(v.omitted_lines),
-            fmt_num(v.omitted_bytes),
+            home_relative(log_path),
         ),
         _ => String::new(),
     };
@@ -355,10 +355,8 @@ pub fn header(
         _ => "",
     };
     let mut out = format!(
-        "{label}{note} \u{00b7} {} \u{00b7} {} lines{showing}{folded} \u{00b7} log {}",
+        "{label}{note} \u{00b7} {}{showing}{folded}",
         format_elapsed(elapsed),
-        fmt_num(total),
-        home_relative(log_path),
     );
     if total == 0 {
         out.push_str(" \u{00b7} no output");

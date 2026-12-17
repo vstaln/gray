@@ -118,8 +118,8 @@ impl BashTool {
             && earlier
                 .content
                 .lines()
-                .last()
-                .is_some_and(|l| l.starts_with("[exit code: 0,"));
+                .take_while(|l| !l.starts_with("<untrusted-output>"))
+                .any(|l| l == "exit 0" || l.starts_with("exit 0 \u{00b7} "));
         if !succeeded {
             let mut out = earlier;
             out.content.push_str(&format!(
@@ -282,19 +282,16 @@ fn tool_def(jobs: bool) -> ToolDef {
     ToolDef::new(
         "bash",
         format!(
-            "Run a shell command. Independent commands can go as separate bash calls in the same turn \
-             (read-only ones run concurrently). It blocks until the command exits or `timeout` passes; then it is \
-             NOT killed but keeps running as a background job, and you get its log and a stop command. \
-             To wait for it, end your turn: a finished job wakes you, no polling needed. Peek with \
-             `tail <log>`. A command that exits while leaving its process group alive (`nohup ... &`, \
-             `cmd &`) is registered as a background job the same way. If a command sleeps, pass a `timeout` longer than the sleep. For a hard \
-             limit, write `timeout N cmd` yourself. {VIEW}"
+            "Run a shell command. Independent calls can go in one turn; read-only ones run concurrently. \
+             A command still running after `timeout` is not killed: it moves to the background and you get its log. \
+             End your turn to wait; you are woken when it finishes, so don't poll. For a hard limit, write \
+             `timeout N cmd`. {VIEW}"
         ),
         json!({
             "type": "object",
             "properties": {
                 "command": {"type": "string"},
-                "timeout": {"type": "integer", "description": format!("Seconds to block before it moves to the background (default {default}, max {MAX_TIMEOUT_SECS}); never kills")}
+                "timeout": {"type": "integer", "description": format!("Seconds before it moves to the background (default {default}, max {MAX_TIMEOUT_SECS})")}
             }
         }),
     )
@@ -1077,12 +1074,10 @@ fn finish_inline(
         }
         out.push_str(&format!("\nRead more: {command}"));
     }
-    out.push('\n');
-    out.push_str(
-        &killed.unwrap_or_else(|| {
-            format!("[exit code: {}, {}]", report.code, format_elapsed(elapsed))
-        }),
-    );
+    if let Some(killed) = killed {
+        out.push('\n');
+        out.push_str(&killed);
+    }
     ToolOutput::ok(out)
 }
 
