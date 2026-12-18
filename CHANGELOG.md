@@ -17,6 +17,7 @@
 - **Updated plugins are picked up on the next launch.** Gray compared its cached plugin manifests against the date of `plugin.sh`, which release tarballs ship with a 1970 date, so a plugin update could keep serving the old tool list and guidance indefinitely. The cache now also checks the plugin's binary.
 - **Cut bash output comes with one correct command for reading the rest.** A leftover paging hint told the model to use `skip=N` with a `sed` command that has no such option.
 - **ACP agents that report only their context size no longer show a false cache miss.**
+- **A background job's finish notice gives the job's own run time.** It used to measure until the notice was delivered, so a 3-second job that ended during a long call was reported as taking 9 seconds.
 - **`kit <tool> --help` shows the fields inside nested arguments,** so a model can fill in `kit request_user_input` on the first try instead of guessing at the shape of each question.
 
 ### Changed
