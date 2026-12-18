@@ -254,7 +254,7 @@ enum CommandBody {
 
 fn command_body(command: &str) -> Option<CommandBody> {
     let full = command.trim();
-    if full.is_empty() || gray_tools::shell::label::read_only(full).is_some() {
+    if full.is_empty() {
         return None;
     }
     let core = gray_tools::shell::label::core_command(full).command;
@@ -629,7 +629,7 @@ pub fn format_tool_call_lines(
     let dim_style = Style::default().fg(crate::theme::theme().tool_dim);
 
     let head = match name {
-        "bash" => bash_header(args, cwd, bullet, action_style, cmd_style, dim_style),
+        "bash" => bash_header(args, bullet, action_style, cmd_style, dim_style),
         "write" => {
             let path = shorten_path(arg_path(args), cwd);
             let content = arg_content(args);
@@ -789,7 +789,6 @@ pub fn format_tool_call_lines(
 
 fn bash_header(
     args: &serde_json::Value,
-    cwd: Option<&Path>,
     bullet: Span<'static>,
     action_style: Style,
     cmd_style: Style,
@@ -839,18 +838,6 @@ fn bash_header(
                 .trim();
             let core = gray_tools::shell::label::core_command(full);
             let background = args.get("background").and_then(|v| v.as_bool()) == Some(true);
-
-            if !background && let Some(read) = gray_tools::shell::label::read_only(full) {
-                return read_header(
-                    &read,
-                    core.cwd,
-                    cwd,
-                    bullet,
-                    action_style,
-                    cmd_style,
-                    dim_style,
-                );
-            }
             let cli = cli_card_command(core.command);
             let shown = cli.unwrap_or(core.command);
             let cut = truncate_cmd(shown);
@@ -935,63 +922,13 @@ pub(crate) fn verbless_card(name: &str, args: &serde_json::Value) -> bool {
     if matches!(action, "output" | "status" | "cancel" | "list") {
         return false;
     }
-    let background = args.get("background").and_then(|v| v.as_bool()) == Some(true);
     let full = args
         .get("command")
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .trim();
     let core = gray_tools::shell::label::core_command(full);
-    if !background && gray_tools::shell::label::read_only(full).is_some() {
-        return false;
-    }
     cli_card_command(core.command).is_some()
-}
-
-fn read_header(
-    read: &gray_tools::shell::label::ReadOnly,
-    peeled_cd: Option<&str>,
-    cwd: Option<&Path>,
-    bullet: Span<'static>,
-    action_style: Style,
-    cmd_style: Style,
-    dim_style: Style,
-) -> Line<'static> {
-    use gray_tools::shell::label::Look;
-    let verb = match read.look {
-        Look::Viewed => "Viewed ",
-        Look::Read => "Read ",
-        Look::Listed => "Listed ",
-        Look::Searched => "Searched ",
-    };
-    let target = match read.look {
-        Look::Searched => read.targets.join(" "),
-        _ => read
-            .targets
-            .iter()
-            .map(|t| shorten_path(t, cwd))
-            .collect::<Vec<_>>()
-            .join(", "),
-    };
-    let target_style = match read.look {
-        Look::Viewed => Style::default()
-            .fg(crate::theme::theme().tool_path)
-            .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
-        _ => cmd_style,
-    };
-    let target = ellipsize_cells(&target);
-    let mut spans = vec![
-        bullet,
-        Span::styled(verb, action_style),
-        Span::styled(target, target_style),
-    ];
-    if let Some(detail) = &read.detail {
-        spans.push(Span::styled(format!(" \u{00b7} {detail}"), dim_style));
-    }
-    if let Some(dir) = peeled_cd.filter(|d| !d.trim().is_empty()) {
-        spans.push(Span::styled(format!(" \u{00b7} {dir}"), dim_style));
-    }
-    Line::from(spans)
 }
 
 pub fn is_background_bash(name: &str, args: Option<&serde_json::Value>) -> bool {
@@ -1622,8 +1559,11 @@ fn drop_view_echo<'a>(args: Option<&serde_json::Value>, output: &'a str) -> &'a 
     let viewed = args
         .and_then(|a| a.get("command"))
         .and_then(|v| v.as_str())
-        .and_then(gray_tools::shell::label::read_only)
-        .is_some_and(|r| r.look == gray_tools::shell::label::Look::Viewed);
+        .is_some_and(|c| {
+            gray_tools::shell::label::core_command(c)
+                .command
+                .starts_with("cat ")
+        });
     let (first, rest) = output.split_once('\n').unwrap_or((output, ""));
     if viewed
         && first.starts_with("Shown: ")

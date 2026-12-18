@@ -480,9 +480,18 @@ pub(crate) fn viewed_image_lines(
     } else if matches!(name, "bash" | "shell") {
         args.get("command")
             .and_then(|v| v.as_str())
-            .and_then(gray_tools::shell::label::read_only)
-            .filter(|r| r.look == gray_tools::shell::label::Look::Viewed)
-            .map(|r| r.targets)
+            .and_then(|c| {
+                gray_tools::shell::label::core_command(c)
+                    .command
+                    .strip_prefix("cat ")
+                    .filter(|rest| !rest.contains(['|', '>', ';', '&', '$', '`']))
+            })
+            .map(|rest| {
+                rest.split_whitespace()
+                    .filter(|w| !w.starts_with('-'))
+                    .map(|w| w.trim_matches(['\'', '"']).to_string())
+                    .collect()
+            })
             .unwrap_or_default()
     } else {
         return None;
