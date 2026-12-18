@@ -214,7 +214,7 @@ pub(super) fn job_card_lines(
     use ratatui::style::{Modifier, Style};
     use ratatui::text::{Line, Span};
     let th = crate::theme::theme();
-    let ok = card.outcome == "exit 0";
+    let ok = card.outcome == "exit 0" || card.outcome == "done";
     let dim = Style::default().fg(th.tool_dim);
     let mut spans = card_header_spans("Background job ", card.id.clone(), !ok);
     spans.push(Span::styled(" \u{b7} ", dim));

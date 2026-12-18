@@ -119,7 +119,7 @@ impl BashTool {
                 .content
                 .lines()
                 .take_while(|l| !l.starts_with("<untrusted-output>"))
-                .any(|l| l == "exit 0" || l.starts_with("exit 0 \u{00b7} "));
+                .all(|l| !l.starts_with("exit ") || l.starts_with("exit 0 ("));
         if !succeeded {
             let mut out = earlier;
             out.content.push_str(&format!(
@@ -1044,13 +1044,16 @@ fn finish_inline(
 
     view.body = squeeze_view(&view.body);
     let head = header(&report, Some(&view), log_path);
-    let mut out = match first_line {
-        Some(first) => format!("{first}\n{head}"),
-        None => head,
-    };
+    let mut out = [first_line.unwrap_or_default(), head]
+        .into_iter()
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
 
     if !view.body.is_empty() {
-        out.push('\n');
+        if !out.is_empty() {
+            out.push('\n');
+        }
         out.push_str(&fence(&view.body));
     }
     if let Some((start, end)) = view.omitted_range {

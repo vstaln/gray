@@ -328,32 +328,32 @@ pub fn resume_hint(view: &View, log_path: &std::path::Path) -> String {
 }
 
 pub fn header(report: &ExitReport, view: Option<&View>, log_path: &std::path::Path) -> String {
-    let label = report.label.clone();
-    let note = report
-        .note
-        .as_ref()
-        .map(|n| format!(" ({n})"))
-        .unwrap_or_default();
+    let mut parts = Vec::new();
+    if report.code != 0 || report.note.is_some() {
+        let note = report
+            .note
+            .as_ref()
+            .map(|n| format!(" ({n})"))
+            .unwrap_or_default();
+        parts.push(format!("{}{note}", report.label));
+    }
     let total = view.map(|v| v.total_lines).unwrap_or(0);
-    let showing = match view {
-        Some(v) if v.omitted_lines > 0 || v.omitted_bytes > 0 => format!(
-            " \u{00b7} {} lines, showing first {} + last {} \u{00b7} log {}",
+    if let Some(v) = view.filter(|v| v.omitted_lines > 0 || v.omitted_bytes > 0) {
+        parts.push(format!(
+            "{} lines, showing first {} + last {} \u{00b7} log {}",
             fmt_num(total),
             fmt_num(v.shown_lines.0),
             fmt_num(v.shown_lines.1),
             home_relative(log_path),
-        ),
-        _ => String::new(),
-    };
-    let folded = match view {
-        Some(v) if v.has_cr => " \u{00b7} CR folded for display",
-        _ => "",
-    };
-    let mut out = format!("{label}{note}{showing}{folded}");
-    if total == 0 {
-        out.push_str(" \u{00b7} no output");
+        ));
     }
-    out
+    if view.is_some_and(|v| v.has_cr) {
+        parts.push("CR folded for display".to_string());
+    }
+    if total == 0 {
+        parts.push("no output".to_string());
+    }
+    parts.join(" \u{00b7} ")
 }
 
 #[cfg(test)]

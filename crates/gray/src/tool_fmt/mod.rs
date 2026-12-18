@@ -1434,6 +1434,28 @@ fn strip_shell_fence(trimmed: &str) -> String {
         .replace("<\\/untrusted-output>", "</untrusted-output>")
 }
 
+fn drop_success_header(output: &str) -> String {
+    let lines: Vec<&str> = output.lines().collect();
+    let head_end = lines
+        .iter()
+        .position(|l| l.trim_start().starts_with("<untrusted-output"))
+        .unwrap_or(lines.len().min(1));
+    let is_header = |l: &str| {
+        let first = l.trim().split(" \u{00b7} ").next().unwrap_or("");
+        first == "no output"
+            || first == "CR folded for display"
+            || first.contains(" lines, showing first ")
+    };
+    match lines[..head_end].iter().position(|l| is_header(l)) {
+        Some(i) => {
+            let mut kept = lines.clone();
+            kept.remove(i);
+            kept.join("\n")
+        }
+        None => output.to_string(),
+    }
+}
+
 fn strip_bash_summary(text: &str) -> String {
     let mut lines: Vec<&str> = text.lines().collect();
     if lines.first().is_some_and(|l| bash_exit_label(l).is_some()) {
@@ -1560,7 +1582,9 @@ pub fn format_tool_result_lines_with_context(
 
     let trimmed = if tool_name == "bash" {
         let output = drop_view_echo(args, output.trim());
-        strip_bash_summary(&strip_shell_fence(&humanize_bash_notices(output)))
+        strip_bash_summary(&strip_shell_fence(&humanize_bash_notices(
+            &drop_success_header(output),
+        )))
     } else {
         strip_shell_fence(output.trim())
     };
