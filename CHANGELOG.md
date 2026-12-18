@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [0.2.60] - 2026-12-17
+## [0.2.60] - 2026-12-19
 
 ### Added
 - **`/undo` restores the files the turn changed, and Ctrl+Z runs it.** Before and after every turn, gray records the working directory in a separate git object store under `~/.gray/snapshot`, the way opencode does. Undo puts back every file the dropped turn touched, deletes files it created and puts your prompt back in the input box so you can edit and resend it. It only covers files inside a git worktree, never ignored files or untracked files over 2 MB, and it does nothing when gray runs in your home folder. Your repository's index, branches and commits are never touched. Effects outside files, such as commits, installs or running processes, are not reversed. Files are restored only for turns made since gray started, so after reopening a session `/undo` drops the messages alone.
@@ -14,16 +14,28 @@
 - **Model spend reported by `kit` tools counts toward the turn.** The same path also dropped the usage a tool reports.
 - **`~/.gray/running` no longer fills up with dead processes.** Headless runs that were killed left their row behind forever; each new run now removes the rows of processes that are gone.
 - **`sidecar-stderr.log` rolls over at 10 MB,** keeping one older file.
+- **Updated plugins are picked up on the next launch.** Gray compared its cached plugin manifests against the date of `plugin.sh`, which release tarballs ship with a 1970 date, so a plugin update could keep serving the old tool list and guidance indefinitely. The cache now also checks the plugin's binary.
+- **Cut bash output comes with one correct command for reading the rest.** A leftover paging hint told the model to use `skip=N` with a `sed` command that has no such option.
+- **ACP agents that report only their context size no longer show a false cache miss.**
+- **`kit <tool> --help` shows the fields inside nested arguments,** so a model can fill in `kit request_user_input` on the first try instead of guessing at the shape of each question.
 
 ### Changed
 - **Gray no longer names any desktop tool.** The GUI instructions in the `bash` description pointed at a `kit` JSON tool that 0.2.51 removed. That guidance belongs to the plugin that provides the tools.
-- **Large kit menus keep their descriptions.** Past 20 tools the notice listed bare names, so a model could not tell what `secret_request` or most other plugin tools were for. Plugin tools now keep a one-line description, and MCP tools collapse to one line per server.
+- **The kit menu is shorter and still says what each tool is for.** Tools that share a prefix with two or more others collapse to one line, such as `comms_{join, say, dm, ...}`, because their names explain them. Tools that stand alone or in pairs keep a one-line description, and MCP tools collapse to one line per server. On a machine with many plugins the menu went from 7.8k to 2.9k characters.
 - **The kit notice tells models to prefer a kit tool over a raw shell utility** when one covers the job, and that images come back attached to the `bash` result.
-- **A smaller gray with the same behaviour.** This release removes duplicated helpers and several niche extras. The agent loop, compaction, resume, plugins, kit, providers, logins, `/models`, headless mode and the stdio protocol work as before, and the requests sent to models are unchanged. `/model <id>` now shows the same receipt as the picker, including effort.
+- **A smaller gray with the same behaviour.** This release removes duplicated helpers and several niche extras. The agent loop, compaction, resume, plugins, kit, providers, logins, `/models`, headless mode and the stdio protocol work as before. `/model <id>` now shows the same receipt as the picker, including effort.
+- **Bash results say only what the model can use.** A successful command returns its output and nothing else. A failure starts with `exit N`, and a pipe whose earlier stage failed names it, as in ``…`false` failed (exit 1)``. Run times, line counts and the log path are gone unless the output was cut, and the notes about background jobs and carriage-return output appear once instead of on every later result. The `bash` description is down to what the model cannot guess: calls run concurrently, a slow command moves to the background at its timeout, and the model is woken when it finishes.
+- **Every bash call in one message runs concurrently.** Gray used to guess from the command text whether a call was read-only and ran the rest one after another, which serialised most real batches.
+- **The turn loop no longer adds its own messages.** The warnings about repeated identical calls and the abort after twelve of them, the abort after twenty rounds of waiting on background jobs, the silent re-asks after an empty reply and the nudge for replies that sound like they promise a tool call are gone. In practice they fired mostly when the model was correctly waiting on a background job.
+- **A plugin's long context lines are sent once per conversation,** even when other lines in the same block change from turn to turn.
+- **Bash boxes in the TUI read `Ran <command>`,** with a failed exit flagged in the title and the model-only status lines hidden. The read, list and search titles and the second shell parser behind them are gone.
+- **Idle cache warming needs prices.** For models without a known price, such as subscriptions, gray keeps the prompt cache warm only while a turn is running, instead of re-sending the conversation for up to thirty minutes after you stop.
+- **OpenRouter is the only model catalog.** Context windows, prices and capability flags come from its 0.9 MB list. The models.dev and LiteLLM catalogs (11 MB together, mostly for models nobody runs) are no longer downloaded. The price tiers above 200k tokens, which only models.dev listed, are gone from cost estimates.
 
 ### Removed
 - **The `--cache-read-price` and `--cache-write-price` flags.** With `--input-price`, cached and cache-write input tokens are now priced at the input rate. Without explicit prices, the model catalog prices them as before.
 - **The `GRAY_NO_SOFT_ELIDE` and `GRAY_LAZY_PLUGINS` switches.** Soft elision and lazy plugin startup are always on, which was already the default.
+- **The migration of `plugins/commands.json`,** a file that existed only between September 22 and October 5. It ran at the start of fourteen plugin commands.
 - **Undocumented environment overrides.** `GRAY_BACKGROUND_COMPACTION` and `GRAY_COMPACTION_MODEL` are gone. Set these values in `config.json` instead. `GRAY_TURN_RETRY_DELAY_MS`, `GRAY_PROVIDER_STALL_SECS` and `GRAY_PROVIDER_RETRY_STALL_SECS` are gone too, and their built-in defaults apply.
 
 ## [0.2.52] - 2026-12-16
