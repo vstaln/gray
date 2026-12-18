@@ -267,6 +267,7 @@ pub enum TranscriptEntry {
     ToolBoxLines {
         header: Vec<Line<'static>>,
         body: Vec<Line<'static>>,
+        links: Vec<HyperlinkTarget>,
     },
     StyledLines {
         lines: Vec<Line<'static>>,

@@ -1,9 +1,12 @@
 use std::ops::Range;
-use std::sync::{Mutex, RwLock};
+use std::sync::{LazyLock, Mutex, RwLock};
 
 use gray_markdown::HyperlinkTarget;
 use ratatui::text::Line;
+use regex::Regex;
 use unicode_width::UnicodeWidthStr;
+
+use super::GUTTER;
 
 type Fence = (u8, usize);
 
@@ -291,25 +294,121 @@ pub(crate) fn rewrite_final(chunk: &str) -> String {
     out
 }
 
+static PATH_TOKEN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?:^|[\s(\[`'"=:])(~?/[^/\s`'"()\[\]<>][^\s`'"()\[\]<>]*)"#)
+        .expect("path token pattern")
+});
+
 pub(crate) fn plain_links(lines: &[Line<'static>], first_id: u32) -> Vec<HyperlinkTarget> {
-    if !has_rules() {
-        return Vec::new();
+    let mut out = Vec::new();
+    let mut id = first_id;
+    if has_rules() {
+        for (line_index, line) in lines.iter().enumerate() {
+            let content = line_text(line);
+            for h in hits(&content, &[]) {
+                let column_range = margin_columns(&content, h.range);
+                out.push(HyperlinkTarget {
+                    line_index,
+                    column_range,
+                    url: h.url,
+                    id,
+                });
+                id += 1;
+            }
+        }
     }
+    with_file_links(lines, out)
+}
+
+pub(crate) fn with_file_links(
+    lines: &[Line<'static>],
+    mut links: Vec<HyperlinkTarget>,
+) -> Vec<HyperlinkTarget> {
+    let next = links.iter().map(|h| h.id + 1).max().unwrap_or(0);
+    let files: Vec<HyperlinkTarget> = file_links(lines, next)
+        .into_iter()
+        .filter(|f| {
+            !links
+                .iter()
+                .any(|h| h.line_index == f.line_index && overlaps(&h.column_range, &f.column_range))
+        })
+        .collect();
+    links.extend(files);
+    links
+}
+
+pub(crate) fn merge_file_links(
+    line: &Line<'static>,
+    mut links: Vec<HyperlinkTarget>,
+) -> Vec<HyperlinkTarget> {
+    let next = links.iter().map(|h| h.id + 1).max().unwrap_or(0);
+    let files: Vec<HyperlinkTarget> = file_links(std::slice::from_ref(line), next)
+        .into_iter()
+        .filter(|f| {
+            !links
+                .iter()
+                .any(|h| overlaps(&h.column_range, &f.column_range))
+        })
+        .collect();
+    links.extend(files);
+    links
+}
+
+pub(crate) fn file_links(lines: &[Line<'static>], first_id: u32) -> Vec<HyperlinkTarget> {
     let mut out = Vec::new();
     let mut id = first_id;
     for (line_index, line) in lines.iter().enumerate() {
-        let content: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
-        for h in hits(&content, &[]) {
-            let start = content[..h.range.start].width();
-            let end = start + content[h.range.clone()].width();
+        let content = line_text(line);
+        for range in path_tokens(&content) {
+            let token = &content[range.clone()];
+            let path = gray_core::paths::expand_tilde(token)
+                .unwrap_or_else(|| std::path::PathBuf::from(token));
+            if std::fs::metadata(&path).is_err() {
+                continue;
+            }
+            let column_range = margin_columns(&content, range);
             out.push(HyperlinkTarget {
                 line_index,
-                column_range: start..end,
-                url: h.url,
+                column_range,
+                url: file_url(&path),
                 id,
             });
             id += 1;
         }
     }
     out
+}
+
+pub(crate) fn file_url(path: &std::path::Path) -> String {
+    let mut url = String::from("file://");
+    for &b in path.as_os_str().as_encoded_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'/') {
+            url.push(char::from(b));
+        } else {
+            url.push_str(&format!("%{b:02X}"));
+        }
+    }
+    url
+}
+
+fn line_text(line: &Line<'static>) -> String {
+    line.spans.iter().map(|s| s.content.as_ref()).collect()
+}
+
+fn margin_columns(content: &str, range: Range<usize>) -> Range<usize> {
+    let start = content[..range.start].width().saturating_sub(GUTTER);
+    let end = content[..range.end].width().saturating_sub(GUTTER);
+    start..end
+}
+
+fn path_tokens(content: &str) -> impl Iterator<Item = Range<usize>> + '_ {
+    PATH_TOKEN.captures_iter(content).filter_map(|caps| {
+        let m = caps.get(1)?;
+        let token = m.as_str().trim_end_matches(['.', ',', ';', ':', '!', '?']);
+        (token.len() > 1).then(|| m.start()..m.start() + token.len())
+    })
+}
+
+fn overlaps(a: &Range<usize>, b: &Range<usize>) -> bool {
+    a.start < b.end && b.start < a.end
 }

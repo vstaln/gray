@@ -119,7 +119,7 @@ pub(crate) fn layout_history(
                 place(
                     &mut out,
                     &mut owed,
-                    format_user_prompt_lines(text, attached, w),
+                    format_user_prompt_lines(text, attached, w).0,
                 );
             }
             TranscriptEntry::ToolBox { header, body } => {
@@ -129,11 +129,15 @@ pub(crate) fn layout_history(
                     format_tool_box_lines(header.clone(), body, w),
                 );
             }
-            TranscriptEntry::ToolBoxLines { header, body } => {
+            TranscriptEntry::ToolBoxLines {
+                header,
+                body,
+                links,
+            } => {
                 place(
                     &mut out,
                     &mut owed,
-                    format_tool_box_lines_multi(header, body, w),
+                    format_tool_box_lines_multi(header, body, links, w).0,
                 );
             }
             TranscriptEntry::StyledLines { lines, .. } => place(&mut out, &mut owed, lines.clone()),
@@ -317,7 +321,9 @@ impl Tui {
         bg: Color,
     ) {
         self.drain_reveal();
-        let shaped = margins::shape_block(rows, hyperlinks);
+        let mut shaped = margins::shape_block(rows, hyperlinks);
+        shaped.hyperlinks =
+            linkify::with_file_links(&shaped.lines, std::mem::take(&mut shaped.hyperlinks));
         self.atomic(|t| {
             if margins::admit(&mut t.gap_owed, &t.transcript, &shaped) {
                 t.write_gap();
@@ -592,12 +598,11 @@ impl Tui {
         self.atomic(|t| {
             t.flush_markdown();
             t.ensure_gap();
-            let lines = format_user_prompt_lines(text, attached, t.width().max(10));
+            let (lines, links) = format_user_prompt_lines(text, attached, t.width().max(10));
             t.history_entries.push(super::TranscriptEntry::UserPrompt(
                 text.to_string(),
                 attached.to_vec(),
             ));
-            let links = linkify::plain_links(&lines, 1 << 30);
             t.emit_rows_with_hyperlinks(lines, links, crate::theme::theme().surface_bg);
             if trailing_gap {
                 t.ensure_gap();

@@ -764,15 +764,18 @@ pub(crate) fn dispatch_agent_event(
                         *is_error,
                         Some(cwd),
                     );
+                    let mut links = Vec::new();
                     if !*is_error
-                        && let Some(rows) = crate::composer::transcript::rows::viewed_image_lines(
+                        && let Some(images) = crate::composer::transcript::rows::viewed_image_lines(
                             &name,
                             args.as_ref(),
                             cwd,
                             t.width(),
                         )
                     {
-                        lines.extend(rows);
+                        crate::composer::transcript::rows::append_preview(
+                            &mut lines, &mut links, images,
+                        );
                     }
 
                     t.atomic(|t| {
@@ -796,7 +799,7 @@ pub(crate) fn dispatch_agent_event(
                             crate::tool_fmt::append_tool_duration(&mut header, started.elapsed());
                         }
                         crate::tool_fmt::append_bash_exit(&mut header, &name, output);
-                        t.push_tool_box_lines(header, lines);
+                        t.push_tool_box_lines(header, lines, links);
                     });
                 }
             }
