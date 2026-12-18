@@ -196,8 +196,6 @@ impl Tool for BashTool {
             explicit
         };
 
-        let running_before = self.jobs.live_ids(ctx);
-
         let log_path = log_path(ctx);
         let start = Instant::now();
 
@@ -226,7 +224,7 @@ impl Tool for BashTool {
         };
         #[cfg(not(windows))]
         let guard = crate::shell::kill::GroupGuard::new(spawned.pgid);
-        let mut out = run_command(
+        let out = run_command(
             command,
             log_path,
             secs,
@@ -243,17 +241,6 @@ impl Tool for BashTool {
 
         self.adopt_reported_cwd(ctx, &cwd_report);
 
-        if let Some(footer) = self.jobs.footer(ctx, &running_before) {
-            let at = out
-                .content
-                .rfind("\n[")
-                .filter(|&i| {
-                    let line = &out.content[i + 1..];
-                    line.starts_with("[exit code:") || line.starts_with("[killed:")
-                })
-                .unwrap_or(out.content.len());
-            out.content.insert_str(at, &format!("\n{footer}"));
-        }
         if let Some(tail) = image_tail {
             return self.claim_trailing_image(ctx, &tail, out);
         }
@@ -911,18 +898,12 @@ async fn run_command(
             let jobs = adopt.expect("a handoff is only armed on the jobs lane");
 
             #[cfg(not(windows))]
-            let (handle, stop) = (
-                format!("pgid {}", spawned.pgid),
-                format!("kill -- -{}", spawned.pgid),
-            );
+            let stop = format!("kill -- -{}", spawned.pgid);
             #[cfg(windows)]
-            let (handle, stop) = (
-                format!("pid {}", spawned.pid),
-                format!("taskkill /T /F /PID {}", spawned.pid),
-            );
+            let stop = format!("taskkill /T /F /PID {}", spawned.pid);
             let (id, tx, worker_ctx) =
                 jobs.register(&ctx, &command, log_path.clone(), start, stop.clone());
-            let notice = handoff_notice(&id, secs.unwrap_or_default(), &handle, &stop, &log_path);
+            let notice = handoff_notice(&id, &stop, &log_path);
             tokio::spawn(async move {
                 let out = match settle_command(
                     &command,
@@ -955,12 +936,9 @@ async fn run_command(
     }
 }
 
-fn handoff_notice(id: &str, secs: u64, handle: &str, stop: &str, log: &Path) -> ToolOutput {
-    let quoted = shell_quote_path(log);
+fn handoff_notice(id: &str, stop: &str, log: &Path) -> ToolOutput {
     let mut text = format!(
-        "still running \u{b7} job {id} \u{b7} yielded after {secs}s \u{b7} {handle} \u{b7} log {}\n\
-         Not killed: it keeps running in the background. To wait, end your turn; you are woken when it \
-         finishes (no polling needed). Peek: `tail {quoted}`. Stop: `{stop}`.",
+        "still running \u{b7} job {id} \u{b7} log {} \u{b7} stop: `{stop}`",
         log.display()
     );
     let summary = truncated_summary_from_disk(log);
@@ -1043,7 +1021,7 @@ fn finish_inline(
     let mut view = build_view(log_path, summary);
 
     view.body = squeeze_view(&view.body);
-    let head = header(&report, Some(&view), log_path);
+    let head = header(&report, Some(&view));
     let mut out = [first_line.unwrap_or_default(), head]
         .into_iter()
         .filter(|l| !l.is_empty())
@@ -1058,20 +1036,14 @@ fn finish_inline(
     }
     if let Some((start, end)) = view.omitted_range {
         let path = shell_quote_path(log_path);
-        let command = if small_log_on_disk(log_path, summary) {
+        let command = if view.omitted_lines > 0 {
             let first = view.shown_lines.0 + 1;
             let last = first
                 .saturating_add(199)
-                .min(view.shown_lines.0 + view.omitted_lines.max(1));
+                .min(view.shown_lines.0 + view.omitted_lines);
             format!("sed -n '{first},{last}p;{last}q' {path} | head -c {READ_CHUNK}")
         } else {
             let count = end.saturating_sub(start).min(READ_CHUNK);
-            let next = start + READ_CHUNK;
-            if next < end {
-                out.push_str(&format!(
-                    "\nThen skip={next} for the next {READ_CHUNK} bytes."
-                ));
-            }
             format!("dd if={path} bs=1 skip={start} count={count} 2>/dev/null")
         };
         out.push_str(&format!("\nRead more: {command}"));
@@ -1106,7 +1078,7 @@ fn build_view(log_path: &std::path::Path, summary: &PumpSummary) -> View {
     if use_disk && let Ok(bytes) = std::fs::read(log_path) {
         let mut view = middle_out(&bytes, inline_budget_bytes(), VIEW_BUDGET_LINES, 0);
         if view.omitted_range.is_some() {
-            let hint = resume_hint(&view, log_path);
+            let hint = resume_hint(&view);
             view.body = view.body.replace("{{MARKER}}", &hint);
         }
         return view;
@@ -1143,7 +1115,7 @@ fn build_view(log_path: &std::path::Path, summary: &PumpSummary) -> View {
         total_lines: summary.total_lines,
         has_cr: summary.has_cr,
     };
-    let hint = resume_hint(&view, log_path);
+    let hint = resume_hint(&view);
 
     view.body = format!(
         "{}\n{}\n{}",

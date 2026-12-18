@@ -42,33 +42,6 @@ pub fn format_elapsed(d: Duration) -> String {
     }
 }
 
-pub fn home_relative(p: &Path) -> String {
-    let s = p.to_string_lossy();
-
-    let under = |root: &str| -> bool {
-        !root.is_empty()
-            && (s.as_ref() == root
-                || s.starts_with(&format!("{root}/"))
-                || s.starts_with(&format!("{root}\\"))
-                || s.eq_ignore_ascii_case(root))
-    };
-    if let Ok(gray) = std::env::var("GRAY_HOME")
-        && !gray.trim().is_empty()
-        && under(gray.trim())
-    {
-        return format!(
-            "~/{}",
-            s[gray.trim().len()..].trim_start_matches(['/', '\\'])
-        );
-    }
-    if let Ok(home) = std::env::var("HOME")
-        && under(&home)
-    {
-        return format!("~/{}", s[home.len()..].trim_start_matches(['/', '\\']));
-    }
-    s.into_owned()
-}
-
 fn sanitize(log: &[u8]) -> String {
     let filtered: Vec<u8> = log
         .iter()
@@ -77,7 +50,10 @@ fn sanitize(log: &[u8]) -> String {
         .collect();
     String::from_utf8_lossy(&filtered)
         .replace("\r\n", "\n")
-        .replace('\r', "\n")
+        .split('\n')
+        .map(|line| line.rsplit('\r').find(|s| !s.is_empty()).unwrap_or(""))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 const BINARY_SAMPLE: usize = 8192;
@@ -307,7 +283,7 @@ fn collapse_repeats(s: &str) -> String {
     out
 }
 
-pub fn resume_hint(view: &View, log_path: &std::path::Path) -> String {
+pub fn resume_hint(view: &View) -> String {
     let Some((a, b)) = view.omitted_range else {
         return String::new();
     };
@@ -315,19 +291,24 @@ pub fn resume_hint(view: &View, log_path: &std::path::Path) -> String {
         return String::new();
     }
 
+    if view.omitted_lines == 0 {
+        return format!(
+            "[\u{2026} bytes {}\u{2013}{} omitted]",
+            fmt_num_u64(a),
+            fmt_num_u64(b)
+        );
+    }
     let first = view.shown_lines.0 + 1;
     let last = view.shown_lines.0 + view.omitted_lines;
     format!(
-        "[\u{2026} {} lines / {} chars omitted (bytes {}\u{2013}{}, lines {first}\u{2013}{last}). page: sed -n '{first},{last}p' {}]",
-        fmt_num(view.omitted_lines),
-        fmt_num(view.omitted_bytes),
-        fmt_num_u64(a),
-        fmt_num_u64(b),
-        log_path.display(),
+        "[\u{2026} lines {}\u{2013}{} of {} omitted]",
+        fmt_num(first),
+        fmt_num(last),
+        fmt_num(view.total_lines),
     )
 }
 
-pub fn header(report: &ExitReport, view: Option<&View>, log_path: &std::path::Path) -> String {
+pub fn header(report: &ExitReport, view: Option<&View>) -> String {
     let mut parts = Vec::new();
     if report.code != 0 || report.note.is_some() {
         let note = report
@@ -338,15 +319,6 @@ pub fn header(report: &ExitReport, view: Option<&View>, log_path: &std::path::Pa
         parts.push(format!("{}{note}", report.label));
     }
     let total = view.map(|v| v.total_lines).unwrap_or(0);
-    if let Some(v) = view.filter(|v| v.omitted_lines > 0 || v.omitted_bytes > 0) {
-        parts.push(format!(
-            "{} lines, showing first {} + last {} \u{00b7} log {}",
-            fmt_num(total),
-            fmt_num(v.shown_lines.0),
-            fmt_num(v.shown_lines.1),
-            home_relative(log_path),
-        ));
-    }
     if view.is_some_and(|v| v.has_cr) {
         parts.push("CR folded for display".to_string());
     }

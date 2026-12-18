@@ -1130,7 +1130,7 @@ const MODEL_HINTS: &[&str] = &[
 fn running_line(fields: &str) -> String {
     let mut parts = fields.split(" \u{00b7} ");
     let id = job_label(parts.next().unwrap_or("job"));
-    let mut out = format!("running in background as {id}");
+    let mut out = format!("running in background as job {id}");
     for field in parts {
         if let Some(after) = field.strip_prefix("yielded after ") {
             let after = after.split(" (").next().unwrap_or(after);
@@ -1442,9 +1442,7 @@ fn drop_success_header(output: &str) -> String {
         .unwrap_or(lines.len().min(1));
     let is_header = |l: &str| {
         let first = l.trim().split(" \u{00b7} ").next().unwrap_or("");
-        first == "no output"
-            || first == "CR folded for display"
-            || first.contains(" lines, showing first ")
+        first == "no output" || first == "CR folded for display"
     };
     match lines[..head_end].iter().position(|l| is_header(l)) {
         Some(i) => {
@@ -1461,7 +1459,10 @@ fn strip_bash_summary(text: &str) -> String {
     if lines.first().is_some_and(|l| bash_exit_label(l).is_some()) {
         lines.remove(0);
     }
-    lines.retain(|l| !(l.starts_with("[exit code: ") && l.ends_with(']')));
+    lines.retain(|l| {
+        !(l.starts_with("[exit code: ") && l.ends_with(']'))
+            && !(l.starts_with("[\u{2026} ") && l.ends_with(" omitted]"))
+    });
     lines.join("\n").trim().to_string()
 }
 

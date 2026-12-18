@@ -252,8 +252,7 @@ impl Jobs {
             .iter()
             .map(|(id, j)| {
                 format!(
-                    "background job {id} still going ({}) \u{b7} log {} \u{b7} stop: `{}`",
-                    format_elapsed(j.started.elapsed()),
+                    "background job {id} still going \u{b7} log {} \u{b7} stop: `{}`",
                     j.log.display(),
                     j.stop
                 )
