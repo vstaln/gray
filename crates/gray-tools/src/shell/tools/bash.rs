@@ -250,7 +250,7 @@ impl Tool for BashTool {
 
 fn tool_def(jobs: bool) -> ToolDef {
     const VIEW: &str =
-        "`cat` bare image, video, PDF or audio paths (as the whole command) to view them.";
+        "`cat` an image, video, PDF or audio path (as the whole command) to view it.";
     if !jobs {
         return ToolDef::new(
             "bash",
@@ -269,16 +269,14 @@ fn tool_def(jobs: bool) -> ToolDef {
     ToolDef::new(
         "bash",
         format!(
-            "Run a shell command. Calls in one turn run concurrently, so put steps that need an earlier result in one command with `&&` or in a later turn. \
-             A command still running after `timeout` is not killed: it moves to the background and you get its log. \
-             End your turn to wait; you are woken when it finishes, so don't poll. For a hard limit, write \
-             `timeout N cmd`. {VIEW}"
+            "Run a shell command. Calls in one turn run concurrently. \
+             A command still running at `timeout` moves to the background; end your turn and you are woken when it finishes. {VIEW}"
         ),
         json!({
             "type": "object",
             "properties": {
                 "command": {"type": "string"},
-                "timeout": {"type": "integer", "description": format!("Seconds before it moves to the background (default {default}, max {MAX_TIMEOUT_SECS})")}
+                "timeout": {"type": "integer", "description": format!("Seconds before backgrounding (default {default}, max {MAX_TIMEOUT_SECS})")}
             }
         }),
     )

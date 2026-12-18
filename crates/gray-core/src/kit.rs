@@ -567,10 +567,26 @@ fn menu<'a>(defs: impl Iterator<Item = &'a ToolDef>) -> String {
             None => plain.push(t),
         }
     }
-    let mut out = lines(plain.into_iter());
+    let mut families: Vec<(&str, Vec<&ToolDef>)> = Vec::new();
+    for t in plain {
+        let prefix = t.name.split_once('_').map_or(t.name.as_str(), |(p, _)| p);
+        match families.iter_mut().find(|(p, _)| *p == prefix) {
+            Some((_, ts)) => ts.push(t),
+            None => families.push((prefix, vec![t])),
+        }
+    }
+    let mut out = String::new();
+    for (prefix, ts) in families {
+        if ts.len() < 3 {
+            out.push_str(&lines(ts.into_iter()));
+            continue;
+        }
+        let rest: Vec<&str> = ts.iter().map(|t| &t.name[prefix.len() + 1..]).collect();
+        out.push_str(&format!("- {prefix}_{{{}}}\n", rest.join(", ")));
+    }
     for (server, n) in servers {
         out.push_str(&format!(
-            "- mcp__{server}__*: {n} tool{} from the {server} MCP server; `kit search {server} <words>` finds them\n",
+            "- mcp__{server}__*: {n} tool{}\n",
             if n == 1 { "" } else { "s" }
         ));
     }
