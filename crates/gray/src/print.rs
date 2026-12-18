@@ -1353,11 +1353,6 @@ async fn run_print_inner(
             && crate::turn_caps::process_start().elapsed().as_secs() >= max
         {
             wall_expired.store(true, std::sync::atomic::Ordering::Relaxed);
-            run_result = Err(map_err(gray_core::error::CoreError::BudgetExhausted(
-                format!(
-                    "max wall time {max}s reached — stopping (raise with --max-wall-secs SECS)"
-                ),
-            )));
             break;
         }
         if let Err(error) = &run_result {
@@ -1409,18 +1404,7 @@ async fn run_print_inner(
             }
             tokio::select! {
                 _ = tokio::time::sleep(wait) => {}
-                _ = cancel.cancelled() => {
-                    if wall_expired.load(std::sync::atomic::Ordering::Relaxed)
-                        && let Some(max) = config.max_wall_secs
-                    {
-                        run_result = Err(map_err(gray_core::error::CoreError::BudgetExhausted(
-                            format!(
-                                "max wall time {max}s reached — stopping (raise with --max-wall-secs SECS)"
-                            ),
-                        )));
-                    }
-                    break;
-                }
+                _ = cancel.cancelled() => break,
             }
             if json_turn.is_some() {
                 let row = quota_row(
@@ -1465,18 +1449,7 @@ async fn run_print_inner(
             }
             tokio::select! {
                 _ = exec.wait_for_notification(&ctx, std::time::Duration::from_secs(1)) => {}
-                _ = cancel.cancelled() => {
-                    if wall_expired.load(std::sync::atomic::Ordering::Relaxed)
-                        && let Some(max) = config.max_wall_secs
-                    {
-                        run_result = Err(map_err(gray_core::error::CoreError::BudgetExhausted(
-                            format!(
-                                "max wall time {max}s reached — stopping (raise with --max-wall-secs SECS)"
-                            ),
-                        )));
-                    }
-                    break;
-                }
+                _ = cancel.cancelled() => break,
             }
             continue;
         }
@@ -1500,7 +1473,6 @@ async fn run_print_inner(
     }
     if wall_expired.load(std::sync::atomic::Ordering::Relaxed)
         && let Some(max) = config.max_wall_secs
-        && run_result.as_ref().err().is_some_and(is_cancelled)
     {
         run_result = Err(map_err(gray_core::error::CoreError::BudgetExhausted(
             format!("max wall time {max}s reached — stopping (raise with --max-wall-secs SECS)"),
