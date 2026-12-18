@@ -1105,7 +1105,9 @@ impl Agent {
         }
         if let Some(text) = crate::kit::announcement(&self.tools, &self.toolbox_announced) {
             self.toolbox_announced = crate::kit::hidden_names(&self.tools);
-            self.messages.push(Message::user_injected(text));
+            if !self.messages.iter().any(|m| m.text_content() == text) {
+                self.messages.push(Message::user_injected(text));
+            }
         }
     }
 
