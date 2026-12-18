@@ -626,14 +626,7 @@ pub(crate) const CONTEXT_UPDATE_MARKER: &str = "[Context update]";
 
 pub(crate) const SUBAGENT_DONE_MARKER: &str = "Subagent finished";
 
-const NUDGE_LINE_PREFIXES: &[&str] = &[
-    "previous response truncated",
-    "executed tool calls but returned empty",
-    "no tool calls have run yet",
-    "your last message contained raw tool-call markup",
-    "Before finishing, verify the deliverable:",
-    "Continue the pending user request",
-];
+const NUDGE_LINE_PREFIXES: &[&str] = &["Continue the pending user request"];
 
 pub(crate) enum SyntheticNotice {
     Dim(String),
