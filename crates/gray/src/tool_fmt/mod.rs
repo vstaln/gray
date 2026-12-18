@@ -1123,6 +1123,8 @@ const MODEL_HINTS: &[&str] = &[
     "Continue other work",
     "Moved to a background job",
     "Not killed",
+    "Then skip=",
+    "Read more: ",
 ];
 
 fn running_line(fields: &str) -> String {

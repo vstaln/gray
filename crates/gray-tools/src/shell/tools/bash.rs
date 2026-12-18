@@ -1058,20 +1058,21 @@ fn finish_inline(
     if let Some((start, end)) = view.omitted_range {
         let path = shell_quote_path(log_path);
         let command = if small_log_on_disk(log_path, summary) {
-            let first = view.shown_lines.0.max(1);
-            let last = first.saturating_add(199);
+            let first = view.shown_lines.0 + 1;
+            let last = first
+                .saturating_add(199)
+                .min(view.shown_lines.0 + view.omitted_lines.max(1));
             format!("sed -n '{first},{last}p;{last}q' {path} | head -c {READ_CHUNK}")
         } else {
             let count = end.saturating_sub(start).min(READ_CHUNK);
+            let next = start + READ_CHUNK;
+            if next < end {
+                out.push_str(&format!(
+                    "\nThen skip={next} for the next {READ_CHUNK} bytes."
+                ));
+            }
             format!("dd if={path} bs=1 skip={start} count={count} 2>/dev/null")
         };
-
-        let next = start + READ_CHUNK;
-        if next < end {
-            out.push_str(&format!(
-                "\nThen skip={next} for the next {READ_CHUNK} bytes."
-            ));
-        }
         out.push_str(&format!("\nRead more: {command}"));
     }
     if let Some(killed) = killed {
