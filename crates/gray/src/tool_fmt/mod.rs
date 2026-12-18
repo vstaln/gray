@@ -1505,9 +1505,6 @@ pub fn format_tool_result_lines_with_context(
         return Vec::new();
     }
 
-    if let Some(args) = args.filter(|a| ask_card::is_answered(a, output)) {
-        return ask_card::ask_body(args, output);
-    }
     if !tool_may_render_body(tool_name) {
         return Vec::new();
     }

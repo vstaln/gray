@@ -168,7 +168,6 @@ impl Tui {
         self.active_compaction = None;
 
         self.live_tools.clear();
-        self.drawn_asks.clear();
 
         let elapsed = self.turn_started.take().map(|s| s.elapsed());
         let had_thinking = self.turn_had_thinking;

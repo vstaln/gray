@@ -187,7 +187,6 @@ pub struct Tui {
     pub(crate) turn_stream_ms: u64,
 
     live_tools: Vec<LiveTool>,
-    pub(crate) drawn_asks: Vec<Vec<String>>,
     plugin_widget: plugin_widget::Widget,
     pub(crate) ask_modal: Option<AskModal>,
 
@@ -444,7 +443,6 @@ impl Tui {
             turn_output_accum: 0,
             turn_stream_ms: 0,
             live_tools: Vec::new(),
-            drawn_asks: Vec::new(),
             plugin_widget: plugin_widget::Widget::new(std::env::current_dir().unwrap_or_default()),
             status_line_seen: crate::statusline::version(),
             ask_modal: None,
