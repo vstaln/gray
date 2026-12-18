@@ -627,14 +627,10 @@ pub async fn run_repl_mode(
         crate::setup::warm_model_context_cache(config);
     }
     if !config.bare {
-        tokio::spawn(crate::setup::fetch_models_dev_context());
+        tokio::spawn(crate::setup::fetch_openrouter_catalog());
         tokio::spawn(crate::setup::fetch_provider_metadata());
         tokio::spawn(crate::setup::fetch_recommended_models());
         crate::default_plugins::spawn_migrate();
-        if crate::setup::get_user_context_window().is_none() {
-            tokio::spawn(crate::setup::fetch_litellm_context_windows());
-            tokio::spawn(crate::setup::fetch_openrouter_rates());
-        }
     }
 
     tokio::spawn(spawn_ctrl_c_policy());
@@ -665,7 +661,7 @@ pub async fn run_repl_mode(
         crate::setup::set_user_keep_recent_tokens(config.context_keep);
 
         if crate::setup::get_user_context_window().is_none() {
-            tokio::spawn(crate::setup::fetch_litellm_context_windows());
+            tokio::spawn(crate::setup::fetch_openrouter_catalog());
             if let Some(m) = config.model.clone()
                 && crate::setup::get_cached_model_context(&m).is_none()
             {
