@@ -1462,29 +1462,6 @@ impl Agent {
                         return Err(CoreError::Cancelled);
                     }
 
-                    let demoted = {
-                        let calls: Vec<(&str, &serde_json::Value)> =
-                            ready.iter().map(|(_, n, a)| (n.as_str(), a)).collect();
-                        crate::parallel::rewrite_conflicts(&calls, &read_only)
-                    };
-                    if !demoted.is_empty() {
-                        let mut keep = Vec::with_capacity(ready.len());
-                        for (pos, item) in ready.drain(..).enumerate() {
-                            if demoted.contains(&pos) {
-                                inline_errors.insert(
-                                    item.0,
-                                    ToolOutput::error(format!(
-                                        "Tool '{}' was rewritten by a hook into a form that cannot run in parallel; not executed.",
-                                        item.1
-                                    )),
-                                );
-                            } else {
-                                keep.push(item);
-                            }
-                        }
-                        ready = keep;
-                    }
-
                     for (idx, _, _) in &ready {
                         let (id, _, args) = &tool_uses[*idx];
                         emit!(AgentEvent::tool_call_end(id.clone(), args.clone()));
