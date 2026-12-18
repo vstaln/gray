@@ -224,6 +224,7 @@ pub(crate) fn map_request(
                     id,
                     content,
                     is_error,
+                    ..
                 } => {
                     let text = wire_tool_output(content, is_error);
                     let text = if text.is_empty() {

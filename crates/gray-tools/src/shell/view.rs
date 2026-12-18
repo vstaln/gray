@@ -327,12 +327,7 @@ pub fn resume_hint(view: &View, log_path: &std::path::Path) -> String {
     )
 }
 
-pub fn header(
-    report: &ExitReport,
-    view: Option<&View>,
-    elapsed: Duration,
-    log_path: &std::path::Path,
-) -> String {
+pub fn header(report: &ExitReport, view: Option<&View>, log_path: &std::path::Path) -> String {
     let label = report.label.clone();
     let note = report
         .note
@@ -354,10 +349,7 @@ pub fn header(
         Some(v) if v.has_cr => " \u{00b7} CR folded for display",
         _ => "",
     };
-    let mut out = format!(
-        "{label}{note} \u{00b7} {}{showing}{folded}",
-        format_elapsed(elapsed),
-    );
+    let mut out = format!("{label}{note}{showing}{folded}");
     if total == 0 {
         out.push_str(" \u{00b7} no output");
     }

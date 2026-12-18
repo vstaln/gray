@@ -604,6 +604,7 @@ fn claim_images(paths: &[String], cwd: &Path) -> Option<ToolOutput> {
         images,
         media,
         usage: None,
+        elapsed_ms: None,
     })
 }
 
@@ -788,10 +789,7 @@ async fn settle_command(
                     secs.unwrap_or_default()
                 )
             } else {
-                format!(
-                    "cancelled by user after {}",
-                    format_elapsed(start.elapsed())
-                )
+                "cancelled by user".to_string()
             })
         }
     };
@@ -1045,7 +1043,7 @@ fn finish_inline(
     let mut view = build_view(log_path, summary);
 
     view.body = squeeze_view(&view.body);
-    let head = header(&report, Some(&view), elapsed, log_path);
+    let head = header(&report, Some(&view), log_path);
     let mut out = match first_line {
         Some(first) => format!("{first}\n{head}"),
         None => head,
@@ -1079,7 +1077,10 @@ fn finish_inline(
         out.push('\n');
         out.push_str(&killed);
     }
-    ToolOutput::ok(out)
+    ToolOutput {
+        elapsed_ms: Some(elapsed.as_millis() as u64),
+        ..ToolOutput::ok(out)
+    }
 }
 
 fn small_log_on_disk(log_path: &std::path::Path, summary: &PumpSummary) -> bool {

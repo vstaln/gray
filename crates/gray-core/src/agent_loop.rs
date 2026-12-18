@@ -463,6 +463,7 @@ impl Agent {
                             id,
                             content,
                             is_error,
+                            ..
                         } if content.len() >= crate::compact::ARC_STUB_MIN_BYTES => {
                             ContentBlock::ToolResult {
                                 id: id.clone(),
@@ -472,6 +473,7 @@ impl Agent {
                                     self.session_id.as_deref(),
                                 ),
                                 is_error: *is_error,
+                                elapsed_ms: None,
                             }
                         }
                         _ => block.clone(),
@@ -632,7 +634,10 @@ impl Agent {
         }
         for hook in &self.hooks {
             if let Some(replacement) = hook.tool_after(name, &output).await {
-                output = replacement;
+                output = ToolOutput {
+                    elapsed_ms: replacement.elapsed_ms.or(output.elapsed_ms),
+                    ..replacement
+                };
             }
         }
         output
@@ -1463,6 +1468,7 @@ impl Agent {
                             id: id.clone(),
                             content,
                             is_error: true,
+                            elapsed_ms: None,
                         }],
                     });
                 }
@@ -1696,6 +1702,7 @@ impl Agent {
                                     id: id.clone(),
                                     content: err.content,
                                     is_error: err.is_error,
+                                    elapsed_ms: None,
                                 }],
                             });
                             continue;
@@ -1768,6 +1775,7 @@ impl Agent {
                                 id: id.clone(),
                                 content: err.content,
                                 is_error: err.is_error,
+                                elapsed_ms: None,
                             }],
                         });
                         if ctx.cancel.is_cancelled() {
@@ -1822,6 +1830,7 @@ impl Agent {
                                 id: id.clone(),
                                 content: report.content,
                                 is_error: report.is_error,
+                                elapsed_ms: None,
                             }],
                         });
 
