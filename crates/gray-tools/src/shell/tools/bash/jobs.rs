@@ -80,13 +80,13 @@ impl Jobs {
             if job.result.borrow().is_none() && job.result.has_changed().is_ok() { return None; }
             job.notified = true;
 
-            let outcome = match job.result.borrow().as_ref() {
-                Some(out) => outcome(out),
-                None => "worker stopped without a result".to_string(),
+            let (outcome, ran) = match job.result.borrow().as_ref() {
+                Some(out) => (outcome(out), out.elapsed_ms.map(Duration::from_millis)),
+                None => ("worker stopped without a result".to_string(), None),
             };
             Some(format!(
                 "Background job {id} finished ({outcome}) after {} \u{b7} log {}\nRead its output with `tail` (or `grep`) on that log.",
-                format_elapsed(job.started.elapsed()),
+                format_elapsed(ran.unwrap_or_else(|| job.started.elapsed())),
                 job.log.display()
             ))
         }).collect()

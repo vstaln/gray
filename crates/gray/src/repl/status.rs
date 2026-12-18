@@ -206,8 +206,8 @@ pub(crate) async fn handle_context_window(
     ) -> crate::setup::ContextParts {
         let messages: &[Message] = agent.as_ref().map(|a| a.messages()).unwrap_or(&[]);
         let latest = tui.and_then(|t| t.lock().ok().and_then(|g| g.latest_usage));
-        let tools = agent.as_ref().map(|a| a.tool_defs());
-        collect_context_parts(cwd, messages, latest, tools)
+        let tools = agent.as_ref().map(|a| a.request_tools());
+        collect_context_parts(cwd, messages, latest, tools.as_deref())
     }
     let Some(val) = direct else {
         if tui.is_some() {

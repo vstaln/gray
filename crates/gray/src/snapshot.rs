@@ -46,6 +46,7 @@ pub(crate) fn is_prompt(message: &Message) -> bool {
 
 fn git(repo: &Repo) -> Command {
     let mut cmd = Command::new("git");
+    cmd.env_remove("GIT_INDEX_FILE");
     cmd.arg("--git-dir")
         .arg(&repo.git_dir)
         .arg("--work-tree")
@@ -98,7 +99,7 @@ fn open(cwd: &Path) -> Option<Repo> {
         return None;
     }
     let work = std::fs::canonicalize(source_git(&cwd, &["rev-parse", "--show-toplevel"])?).ok()?;
-    let scope = cwd.strip_prefix(&work).ok()?.to_string_lossy().into_owned();
+    let scope = cwd.strip_prefix(&work).ok()?.to_str()?.to_owned();
     let scope = if scope.is_empty() {
         ".".to_string()
     } else {
@@ -182,12 +183,14 @@ fn changed(repo: &Repo, from: &str, to: &str) -> anyhow::Result<Vec<String>> {
         "--no-renames",
         from,
         to,
+        "--",
+        &repo.scope,
     ]);
-    Ok(run(diff)?
+    run(diff)?
         .split(|b| *b == 0)
         .filter(|p| !p.is_empty())
-        .map(|p| String::from_utf8_lossy(p).into_owned())
-        .collect())
+        .map(|p| Ok(std::str::from_utf8(p)?.to_owned()))
+        .collect()
 }
 
 fn restore(repo: &Repo, tree: &str, files: &[String]) -> anyhow::Result<()> {

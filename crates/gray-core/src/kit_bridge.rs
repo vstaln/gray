@@ -162,10 +162,10 @@ impl KitBridge {
 
     pub(crate) fn set_turn(&self, ctx: Option<ToolContext>) {
         if let Ok(mut guard) = self.state.ctx.lock() {
+            self.state.turn.fetch_add(1, Ordering::SeqCst);
+            self.state.take_carried();
             *guard = ctx;
         }
-        self.state.turn.fetch_add(1, Ordering::SeqCst);
-        self.state.take_carried();
     }
 
     pub(crate) fn attach_carried(&self, output: &mut ToolOutput) {
@@ -306,8 +306,11 @@ async fn dispatch(req: Value, state: &BridgeState) -> Value {
                 return json!({"ok": false, "error": format!("kit: '{name}' is not a kit command; call the {name} tool directly")});
             }
 
-            let turn = state.turn.load(Ordering::SeqCst);
-            let Some(ctx) = state.ctx.lock().ok().and_then(|g| g.clone()) else {
+            let active = state.ctx.lock().ok().and_then(|guard| {
+                let ctx = guard.clone()?;
+                Some((ctx, state.turn.load(Ordering::SeqCst)))
+            });
+            let Some((ctx, turn)) = active else {
                 return json!({"ok": false, "error": "kit: no active session turn"});
             };
 
