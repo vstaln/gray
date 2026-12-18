@@ -1483,7 +1483,7 @@ pub fn append_bash_exit(headers: &mut [Line<'static>], name: &str, output: &str)
         .lines()
         .next()
         .and_then(bash_exit_label)
-        .filter(|label| *label != "exit 0")
+        .filter(|label| !label.starts_with("exit 0"))
     else {
         return;
     };
