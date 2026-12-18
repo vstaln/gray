@@ -296,8 +296,8 @@ pub fn format_help(t: &ToolDef) -> String {
     }
     if nested {
         out.push_str(&format!(
-            "\nNested input: pipe the whole input as one JSON object on stdin, flags still apply on top:\n  kit {} <<'EOF'\n  {{\"key\": \"value\"}}\n  EOF\n",
-            t.name
+            "\nNested input: pipe the whole input as one JSON object on stdin, flags still apply on top:\n  kit {} <<'EOF'\n  {{...}}\n  EOF\nInput schema: {}\n",
+            t.name, t.parameters
         ));
     }
     out
