@@ -310,13 +310,10 @@ pub fn resume_hint(view: &View) -> String {
 
 pub fn header(report: &ExitReport, view: Option<&View>) -> String {
     let mut parts = Vec::new();
-    if report.code != 0 || report.note.is_some() {
-        let note = report
-            .note
-            .as_ref()
-            .map(|n| format!(" ({n})"))
-            .unwrap_or_default();
-        parts.push(format!("{}{note}", report.label));
+    if let Some(note) = &report.note {
+        parts.push(note.clone());
+    } else if report.code != 0 {
+        parts.push(report.label.clone());
     }
     let total = view.map(|v| v.total_lines).unwrap_or(0);
     if view.is_some_and(|v| v.has_cr) {

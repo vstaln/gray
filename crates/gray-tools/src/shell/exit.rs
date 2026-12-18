@@ -74,7 +74,7 @@ fn masked_note(command: &str, stages: Option<&[i32]>) -> Option<String> {
         .zip(stages)
         .take(segs.len() - 1)
         .filter(|(_, c)| **c != 0 && **c != sigpipe)
-        .map(|(seg, c)| format!("`{}` exited {c}", base_head(seg)))
+        .map(|(seg, c)| format!("`{}` failed (exit {c})", base_head(seg)))
         .collect();
     (!failed.is_empty()).then(|| failed.join(", "))
 }
