@@ -61,7 +61,14 @@ pub(crate) const REGISTRY: &[CmdDef] = &[
     },
     CmdDef {
         name: "undo",
-        desc: "drop the last exchange",
+        desc: "drop the last turn and restore the files it changed (Ctrl+Z)",
+        aliases: &[],
+        scope: CmdScope::Conversation,
+        surface: CmdSurface::Text,
+    },
+    CmdDef {
+        name: "redo",
+        desc: "bring back the turn /undo dropped",
         aliases: &[],
         scope: CmdScope::Conversation,
         surface: CmdSurface::Text,
@@ -457,6 +464,8 @@ pub enum ReplCommand {
 
     Undo,
 
+    Redo,
+
     Retry,
 
     Help,
@@ -584,6 +593,7 @@ pub fn parse_command(line: &str) -> ReplCommand {
         Some("new") => ReplCommand::New(opt(rest)),
         Some("compact") => ReplCommand::Compact(opt(rest)),
         Some("undo") => ReplCommand::Undo,
+        Some("redo") => ReplCommand::Redo,
         Some("retry") => ReplCommand::Retry,
         Some("context") => ReplCommand::ContextWindow(opt(rest)),
         Some("update") => ReplCommand::Update(opt(rest)),

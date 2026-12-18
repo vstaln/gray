@@ -4,7 +4,12 @@
 
 ## [0.2.60] - 2026-12-17
 
+### Added
+- **`/undo` restores the files the turn changed, and Ctrl+Z runs it.** Before and after every turn, gray records the working directory in a separate git object store under `~/.gray/snapshot`, the way opencode does. Undo puts back every file the dropped turn touched, deletes files it created and puts your prompt back in the input box so you can edit and resend it. It only covers files inside a git worktree, never ignored files or untracked files over 2 MB, and it does nothing when gray runs in your home folder. Your repository's index, branches and commits are never touched. Effects outside files, such as commits, installs or running processes, are not reversed. Files are restored only for turns made since gray started, so after reopening a session `/undo` drops the messages alone.
+- **`/redo` brings back a turn that `/undo` dropped,** with its messages and its files, until you send the next prompt.
+
 ### Fixed
+- **`/undo` and `/retry` drop the whole turn.** They cut at the last message with the user role, which after any tool call was a tool result, so they removed only the final reply and left half the turn in context. They now cut at your last prompt.
 - **Screenshots and other media from `kit` tools reach the model again.** Since 0.2.51 every plugin tool runs as a `kit` command inside `bash`, which kept only the text of the reply and dropped images, video and audio. They are now attached to the `bash` result, up to the latest eight images and eight media files per result.
 - **Model spend reported by `kit` tools counts toward the turn.** The same path also dropped the usage a tool reports.
 - **`~/.gray/running` no longer fills up with dead processes.** Headless runs that were killed left their row behind forever; each new run now removes the rows of processes that are gone.

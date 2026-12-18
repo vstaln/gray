@@ -206,7 +206,7 @@ pub(crate) use commands::{REGISTRY, completion_fill, completion_matches_dyn, is_
 pub use commands::{ReplCommand, ResumeArgs, SysAction, parse_command};
 pub(crate) use format::build_user_message_with_attachments;
 pub use format::{THINKING_STYLE, fmt_usage, format_core_error};
-pub(crate) use handlers::{handle_model, handle_sys, handle_undo, reload_agent};
+pub(crate) use handlers::{handle_model, handle_redo, handle_sys, handle_undo, reload_agent};
 pub(crate) use plugin_cmds::handle_plugin_command;
 pub(crate) use session::{
     dispatch_agent_event, handle_resume, maybe_overflow_compact, persist_turn_messages,

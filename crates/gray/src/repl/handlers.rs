@@ -97,9 +97,21 @@ pub(crate) async fn handle_sys(
 }
 
 pub(crate) fn undo_cut(messages: &[Message]) -> Option<usize> {
-    messages
-        .iter()
-        .rposition(|message| message.role == gray_core::message::Role::User)
+    messages.iter().rposition(crate::snapshot::is_prompt)
+}
+
+fn file_summary(files: &[String]) -> String {
+    match files.len() {
+        0 => String::new(),
+        1 => format!(" · restored {}", files[0]),
+        n if n <= 3 => format!(" · restored {}", files.join(", ")),
+        n => format!(
+            " · restored {}, {} and {} more files",
+            files[0],
+            files[1],
+            n - 2
+        ),
+    }
 }
 
 pub(crate) async fn handle_undo(
@@ -118,11 +130,6 @@ pub(crate) async fn handle_undo(
         say(tui, "nothing to undo (no turn of your own to drop)");
         return None;
     };
-    let resent = if retry {
-        messages[cut].text_content()
-    } else {
-        String::new()
-    };
     let kept: Vec<Message> = messages[..cut].to_vec();
 
     if let Some(state) = session_state
@@ -133,12 +140,96 @@ pub(crate) async fn handle_undo(
     }
     ag.set_messages(kept.clone());
     std::sync::Arc::make_mut(pending_history).truncate(kept.len());
+    let sid = session_state
+        .as_ref()
+        .map(|s| s.session_id.as_str().to_string());
+    let draft = tui
+        .map(|t| t.lock().expect("tui lock").textarea.text().to_string())
+        .unwrap_or_default();
+    let undone = crate::snapshot::undo(sid.as_deref(), cut, &messages, &draft).await;
     let dropped = messages.len() - kept.len();
     say(
         tui,
-        &format!("undid the last turn · {dropped} messages out of context"),
+        &format!(
+            "undid the last turn · {dropped} messages out of context{}{}",
+            file_summary(&undone.files),
+            if retry {
+                ""
+            } else {
+                " · /redo brings it back"
+            }
+        ),
     );
-    (!resent.is_empty()).then_some(resent)
+    if let Some(e) = &undone.error {
+        say_err(tui, &format!("could not restore files: {e}"));
+    }
+    let prompt = messages[cut].text_content();
+    if retry {
+        return (!prompt.is_empty()).then_some(prompt);
+    }
+    if let (Some(t), Some(text)) = (tui, undone.replace_draft) {
+        let mut t = t.lock().expect("tui lock");
+        t.textarea.set_text(&text);
+        t.textarea.set_cursor(text.len());
+        let _ = t.draw();
+    }
+    None
+}
+
+pub(crate) async fn handle_redo(
+    agent: &mut Option<Agent>,
+    session_state: &mut Option<SessionState>,
+    pending_history: &mut std::sync::Arc<Vec<Message>>,
+    tui: Option<&crate::composer::SharedTui>,
+) {
+    let Some(ag) = agent.as_mut() else {
+        say(tui, "nothing to redo");
+        return;
+    };
+    let sid = session_state
+        .as_ref()
+        .map(|s| s.session_id.as_str().to_string());
+    let Some(redo) = crate::snapshot::redo(sid.as_deref(), ag.messages().len()).await else {
+        say(
+            tui,
+            "nothing to redo (send a new prompt and the undone turn is gone)",
+        );
+        return;
+    };
+    if let Some(state) = session_state.as_ref() {
+        for message in &redo.dropped {
+            if let Err(e) = state.store.append(&state.session_id, message).await {
+                say_err(tui, &format!("redo could not save the turn: {e}"));
+                break;
+            }
+        }
+    }
+    let mut messages = ag.messages().to_vec();
+    messages.extend(redo.dropped.iter().cloned());
+    std::sync::Arc::make_mut(pending_history).extend(redo.dropped.iter().cloned());
+    ag.set_messages(messages);
+    let files = match redo.files {
+        0 => String::new(),
+        1 => " · put 1 file back".to_string(),
+        n => format!(" · put {n} files back"),
+    };
+    say(
+        tui,
+        &format!(
+            "redid the turn · {} messages back in context{files}",
+            redo.dropped.len()
+        ),
+    );
+    if let Some(e) = &redo.error {
+        say_err(tui, &format!("could not put files back: {e}"));
+    }
+    if let Some(t) = tui {
+        let mut t = t.lock().expect("tui lock");
+        if t.textarea.text() == redo.prompt {
+            t.textarea.set_text("");
+            let _ = t.draw();
+        }
+    }
 }
 
 pub(crate) async fn reload_agent(

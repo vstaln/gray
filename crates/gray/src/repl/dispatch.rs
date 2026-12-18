@@ -276,6 +276,16 @@ pub(crate) async fn dispatch_command(
             }
             Flow::Continue
         }
+        ReplCommand::Redo => {
+            handle_redo(
+                &mut *agent,
+                session_state,
+                pending_history,
+                tui.as_ref().map(|(s, _)| s),
+            )
+            .await;
+            Flow::Continue
+        }
         ReplCommand::Compact(instructions) => {
             handle_compact(
                 config,

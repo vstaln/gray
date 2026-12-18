@@ -1,0 +1,390 @@
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
+
+use gray_core::message::{ContentBlock, Message, Role};
+
+const MAX_UNTRACKED_BYTES: u64 = 2 * 1024 * 1024;
+
+#[derive(Clone, Debug)]
+pub(crate) struct Repo {
+    work: PathBuf,
+    git_dir: PathBuf,
+    scope: String,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Turn {
+    session: Option<String>,
+    at: usize,
+    prompt: String,
+    repo: Repo,
+    start: String,
+    files: Vec<String>,
+}
+
+struct Undone {
+    session: Option<String>,
+    at: usize,
+    prompt: String,
+    dropped: Vec<Message>,
+    turns: Vec<Turn>,
+    before: Option<String>,
+}
+
+static TURNS: Mutex<Vec<Turn>> = Mutex::new(Vec::new());
+static UNDONE: Mutex<Vec<Undone>> = Mutex::new(Vec::new());
+
+pub(crate) fn is_prompt(message: &Message) -> bool {
+    message.role == Role::User
+        && !message.injected
+        && !message
+            .content
+            .iter()
+            .any(|block| matches!(block, ContentBlock::ToolResult { .. }))
+}
+
+fn git(repo: &Repo) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.arg("--git-dir")
+        .arg(&repo.git_dir)
+        .arg("--work-tree")
+        .arg(&repo.work)
+        .args([
+            "--literal-pathspecs",
+            "-c",
+            "core.autocrlf=false",
+            "-c",
+            "core.quotepath=false",
+            "-c",
+            "advice.addEmbeddedRepo=false",
+        ])
+        .current_dir(&repo.work)
+        .stdin(Stdio::null())
+        .stderr(Stdio::piped());
+    cmd
+}
+
+fn run(mut cmd: Command) -> anyhow::Result<Vec<u8>> {
+    let out = cmd.output()?;
+    if !out.status.success() {
+        anyhow::bail!(
+            "git failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(out.stdout)
+}
+
+fn source_git(cwd: &Path, args: &[&str]) -> Option<String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn open(cwd: &Path) -> Option<Repo> {
+    let cwd = std::fs::canonicalize(cwd).ok()?;
+    let home = std::env::var_os("HOME").and_then(|h| std::fs::canonicalize(h).ok());
+    if cwd.parent().is_none() || home.as_deref() == Some(cwd.as_path()) {
+        return None;
+    }
+    let work = std::fs::canonicalize(source_git(&cwd, &["rev-parse", "--show-toplevel"])?).ok()?;
+    let scope = cwd.strip_prefix(&work).ok()?.to_string_lossy().into_owned();
+    let scope = if scope.is_empty() {
+        ".".to_string()
+    } else {
+        scope
+    };
+    let common = PathBuf::from(source_git(
+        &cwd,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )?);
+    let exclude = PathBuf::from(source_git(
+        &cwd,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "info/exclude",
+        ],
+    )?);
+    use sha2::Digest;
+    let key = sha2::Sha256::digest(work.to_string_lossy().as_bytes());
+    let name: String = key[..8].iter().map(|b| format!("{b:02x}")).collect();
+    let git_dir = gray_core::paths::gray_home()?.join("snapshot").join(name);
+    let repo = Repo {
+        work,
+        git_dir,
+        scope,
+    };
+    if !repo.git_dir.join("HEAD").exists() {
+        std::fs::create_dir_all(&repo.git_dir).ok()?;
+        let mut init = Command::new("git");
+        init.arg("init")
+            .arg("--quiet")
+            .arg("--bare")
+            .arg(&repo.git_dir)
+            .stdin(Stdio::null())
+            .stderr(Stdio::piped());
+        run(init).ok()?;
+        let alternates = repo.git_dir.join("objects/info/alternates");
+        std::fs::write(
+            alternates,
+            format!("{}\n", common.join("objects").display()),
+        )
+        .ok()?;
+    }
+    let mut excludes = std::fs::read_to_string(&exclude).unwrap_or_default();
+    let mut list = git(&repo);
+    list.args(["ls-files", "-z", "--others", "--exclude-standard", "--"])
+        .arg(&repo.scope);
+    for path in run(list).ok()?.split(|b| *b == 0).filter(|p| !p.is_empty()) {
+        let path = String::from_utf8_lossy(path);
+        let big = std::fs::symlink_metadata(repo.work.join(path.as_ref()))
+            .is_ok_and(|m| m.is_file() && m.len() > MAX_UNTRACKED_BYTES);
+        if big {
+            excludes.push_str(&format!(
+                "\n/{}",
+                path.replace(['*', '?', '[', '\\', '!', '#'], "?")
+            ));
+        }
+    }
+    std::fs::create_dir_all(repo.git_dir.join("info")).ok()?;
+    std::fs::write(repo.git_dir.join("info/exclude"), excludes).ok()?;
+    Some(repo)
+}
+
+fn capture_in(repo: &Repo) -> anyhow::Result<String> {
+    let mut add = git(repo);
+    add.args(["add", "--all", "--"]).arg(&repo.scope);
+    run(add)?;
+    let mut tree = git(repo);
+    tree.arg("write-tree");
+    Ok(String::from_utf8_lossy(&run(tree)?).trim().to_string())
+}
+
+fn changed(repo: &Repo, from: &str, to: &str) -> anyhow::Result<Vec<String>> {
+    let mut diff = git(repo);
+    diff.args([
+        "diff-tree",
+        "-r",
+        "-z",
+        "--name-only",
+        "--no-renames",
+        from,
+        to,
+    ]);
+    Ok(run(diff)?
+        .split(|b| *b == 0)
+        .filter(|p| !p.is_empty())
+        .map(|p| String::from_utf8_lossy(p).into_owned())
+        .collect())
+}
+
+fn restore(repo: &Repo, tree: &str, files: &[String]) -> anyhow::Result<()> {
+    for file in files {
+        let target = repo.work.join(file);
+        if !target.starts_with(&repo.work) || file.split('/').any(|part| part == "..") {
+            anyhow::bail!("refusing to restore a path outside the worktree: {file}");
+        }
+        let mut probe = git(repo);
+        probe.args(["ls-tree", "--full-tree", "--name-only", tree, "--", file]);
+        if run(probe)?.is_empty() {
+            match std::fs::remove_file(&target) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
+        } else {
+            let mut checkout = git(repo);
+            checkout.args(["checkout", tree, "--", file]);
+            run(checkout)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) struct Start {
+    repo: Repo,
+    tree: String,
+    at: usize,
+}
+
+pub(crate) async fn begin(cwd: &Path, session: Option<&str>, at: usize) -> Option<Start> {
+    UNDONE
+        .lock()
+        .expect("undo lock")
+        .retain(|u| u.session.as_deref() != session);
+    let cwd = cwd.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let repo = open(&cwd)?;
+        match capture_in(&repo) {
+            Ok(tree) => Some(Start { repo, tree, at }),
+            Err(e) => {
+                log::warn!("snapshot capture failed: {e}");
+                None
+            }
+        }
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+pub(crate) async fn finish(start: Start, session: Option<&str>, messages: &[Message]) {
+    let Some(at) = (start.at..messages.len()).find(|&i| is_prompt(&messages[i])) else {
+        return;
+    };
+    let prompt = messages[at].text_content();
+    let session = session.map(str::to_string);
+    let files = tokio::task::spawn_blocking(move || {
+        let end = capture_in(&start.repo)?;
+        let files = changed(&start.repo, &start.tree, &end)?;
+        anyhow::Ok((start, files))
+    })
+    .await;
+    match files {
+        Ok(Ok((start, files))) if !files.is_empty() => {
+            TURNS.lock().expect("undo lock").push(Turn {
+                session,
+                at,
+                prompt,
+                repo: start.repo,
+                start: start.tree,
+                files,
+            });
+        }
+        Ok(Err(e)) => log::warn!("snapshot capture failed: {e}"),
+        _ => {}
+    }
+}
+
+pub(crate) struct Undo {
+    pub(crate) files: Vec<String>,
+    pub(crate) error: Option<String>,
+    pub(crate) replace_draft: Option<String>,
+}
+
+pub(crate) async fn undo(
+    session: Option<&str>,
+    cut: usize,
+    messages: &[Message],
+    draft: &str,
+) -> Undo {
+    let turns: Vec<Turn> = {
+        let mut all = TURNS.lock().expect("undo lock");
+        let (mine, rest): (Vec<Turn>, Vec<Turn>) = all
+            .drain(..)
+            .partition(|t| t.session.as_deref() == session && t.at >= cut);
+        *all = rest;
+        mine.into_iter()
+            .filter(|t| {
+                messages
+                    .get(t.at)
+                    .is_some_and(|m| is_prompt(m) && m.text_content() == t.prompt)
+            })
+            .collect()
+    };
+    let prompt = messages[cut].text_content();
+    let replace = {
+        let undone = UNDONE.lock().expect("undo lock");
+        draft.trim().is_empty()
+            || undone
+                .iter()
+                .rev()
+                .find(|u| u.session.as_deref() == session)
+                .is_some_and(|u| u.prompt == draft)
+    };
+    let mut files: Vec<String> = Vec::new();
+    let mut before = None;
+    let mut error = None;
+    if !turns.is_empty() {
+        let work = turns.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            let before = capture_in(&work[0].repo)?;
+            for turn in work.iter().rev() {
+                restore(&turn.repo, &turn.start, &turn.files)?;
+            }
+            anyhow::Ok(before)
+        })
+        .await
+        .map_err(anyhow::Error::from)
+        .and_then(|r| r);
+        match result {
+            Ok(tree) => before = Some(tree),
+            Err(e) => error = Some(e.to_string()),
+        }
+        for turn in &turns {
+            for file in &turn.files {
+                if !files.contains(file) {
+                    files.push(file.clone());
+                }
+            }
+        }
+    }
+    UNDONE.lock().expect("undo lock").push(Undone {
+        session: session.map(str::to_string),
+        at: cut,
+        prompt: prompt.clone(),
+        dropped: messages[cut..].to_vec(),
+        turns,
+        before,
+    });
+    Undo {
+        files,
+        error,
+        replace_draft: replace.then_some(prompt),
+    }
+}
+
+pub(crate) struct Redo {
+    pub(crate) dropped: Vec<Message>,
+    pub(crate) prompt: String,
+    pub(crate) files: usize,
+    pub(crate) error: Option<String>,
+}
+
+pub(crate) async fn redo(session: Option<&str>, len: usize) -> Option<Redo> {
+    let undone = {
+        let mut all = UNDONE.lock().expect("undo lock");
+        let i = all
+            .iter()
+            .rposition(|u| u.session.as_deref() == session && u.at == len)?;
+        all.remove(i)
+    };
+    let mut error = None;
+    let mut files = 0;
+    if let Some(before) = undone.before.clone() {
+        let turns = undone.turns.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            let mut count = 0;
+            for turn in &turns {
+                restore(&turn.repo, &before, &turn.files)?;
+                count += turn.files.len();
+            }
+            anyhow::Ok(count)
+        })
+        .await
+        .map_err(anyhow::Error::from)
+        .and_then(|r| r);
+        match result {
+            Ok(n) => files = n,
+            Err(e) => error = Some(e.to_string()),
+        }
+    }
+    TURNS.lock().expect("undo lock").extend(undone.turns);
+    Some(Redo {
+        dropped: undone.dropped,
+        prompt: undone.prompt,
+        files,
+        error,
+    })
+}

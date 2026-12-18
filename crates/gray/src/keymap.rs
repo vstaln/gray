@@ -34,6 +34,7 @@ pub enum Action {
     DeleteToLineStart,
     DeleteToLineEnd,
     Yank,
+    Undo,
 }
 
 pub const ALL: &[Action] = &[
@@ -65,6 +66,7 @@ pub const ALL: &[Action] = &[
     Action::DeleteToLineStart,
     Action::DeleteToLineEnd,
     Action::Yank,
+    Action::Undo,
 ];
 
 impl Action {
@@ -98,6 +100,7 @@ impl Action {
             Action::DeleteToLineStart => "tui.editor.deleteToLineStart",
             Action::DeleteToLineEnd => "tui.editor.deleteToLineEnd",
             Action::Yank => "tui.editor.yank",
+            Action::Undo => "app.undo",
         }
     }
 
@@ -134,6 +137,7 @@ impl Action {
             Action::DeleteToLineStart => &["ctrl+u"],
             Action::DeleteToLineEnd => &["ctrl+k"],
             Action::Yank => &["ctrl+y"],
+            Action::Undo => &["ctrl+z"],
         }
     }
 }

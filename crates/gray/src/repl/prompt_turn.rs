@@ -357,6 +357,11 @@ pub(crate) async fn run_prompt_turn(
         super::session::wire_prefix_fingerprint(agent, state);
     }
     agent.defer_turn_end();
+    let snapshot_sid = session_state
+        .as_ref()
+        .map(|s| s.session_id.as_str().to_string());
+    let snapshot_start =
+        crate::snapshot::begin(cwd, snapshot_sid.as_deref(), agent.messages().len()).await;
 
     let mut run_result = {
         let mut on_event = |ev: &AgentEvent| {
@@ -427,6 +432,9 @@ pub(crate) async fn run_prompt_turn(
     }
     turn_cancel.release();
     agent.set_checkpoint(None);
+    if let Some(start) = snapshot_start {
+        crate::snapshot::finish(start, snapshot_sid.as_deref(), agent.messages()).await;
+    }
 
     if checkpoint_failed.load(std::sync::atomic::Ordering::Relaxed) {
         if let Some(state) = session_state.as_mut() {

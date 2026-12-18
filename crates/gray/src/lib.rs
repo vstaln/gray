@@ -34,6 +34,7 @@ pub mod session_store;
 pub(crate) mod settings;
 pub mod setup;
 pub mod shell_drain;
+pub(crate) mod snapshot;
 pub mod spill;
 pub mod statusline;
 pub mod stdio;
