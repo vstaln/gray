@@ -63,8 +63,8 @@ impl Eng {
 
 pub(super) const GRAY_BUILTINS: &[&str] = &[
     "models", "model", "provider", "context", "sessions", "resume", "new", "clear", "reset",
-    "compact", "compress", "undo", "redo", "retry", "update", "upgrade", "restart", "reboot", "jobs",
-    "reload", "agentsmd", "sys", "plugins", "hehe", "help", "quit", "exit",
+    "compact", "compress", "undo", "redo", "retry", "update", "upgrade", "restart", "reboot",
+    "jobs", "reload", "agentsmd", "sys", "plugins", "hehe", "help", "quit", "exit",
 ];
 
 impl GrayApp {
