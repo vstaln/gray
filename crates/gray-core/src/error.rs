@@ -62,9 +62,6 @@ pub enum CoreError {
     #[error("Request timed out: {0}")]
     Timeout(String),
 
-    #[error("Tool loop detected: {0}")]
-    LoopDetected(String),
-
     #[error("Budget exhausted: {0}")]
     BudgetExhausted(String),
 
@@ -110,7 +107,6 @@ impl CoreError {
             Self::Stream(_) => "stream_broken",
             Self::Connection(_) => "connection_failed",
             Self::Timeout(_) => "timeout",
-            Self::LoopDetected(_) => "loop_detected",
             Self::BudgetExhausted(_) => "budget_exhausted",
             Self::Cancelled => "cancelled",
             Self::Serialization(_) => "serialization",

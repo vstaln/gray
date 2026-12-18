@@ -483,7 +483,6 @@ impl PrintFailure {
             "stream_broken" => "The provider dropped the response stream.",
             "connection_failed" => "Could not reach the provider.",
             "timeout" => "The provider did not answer in time.",
-            "loop_detected" => "Agent stopped on a repeated-tool loop.",
             "budget_exhausted" => "Execution budget reached.",
             "cancelled" => "Cancelled.",
             "serialization" => "Serialization failure.",

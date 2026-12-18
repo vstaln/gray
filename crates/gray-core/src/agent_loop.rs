@@ -10,22 +10,11 @@ use crate::error::CoreError;
 use crate::event::{AgentEvent, CompactReason, StopReason, StreamEvent, Usage};
 use crate::message::{ChatRequest, ContentBlock, Message, Role, ThoughtSignature};
 
-const MAX_EMPTY_RETRIES: u8 = 2;
-
 const MAX_CUTOFFS: u8 = 3;
 
 const CUTOFF_NUDGE: &str = "Your last response hit the output token limit. Do not apologize, recap, or repeat yourself. Break the remaining work into smaller pieces.";
 
 const OUTPUT_ROOM_CAP: usize = 32_000;
-
-fn repeat_nudge(name: &str, count: usize) -> Option<String> {
-    match count {
-        3 => Some(format!("\n\n[gray] This is the 3rd identical {name} call with the same arguments. Read the earlier result; if the task isn't done, change the approach or the arguments.")),
-        5 => Some(format!("\n\n[gray] 5 identical {name} calls in a row. The same call will keep giving the same result: try something different.")),
-        8 => Some("\n\n[gray] 8 identical calls in a row. Stop calling tools and reply with what you have and where you are stuck.".to_string()),
-        _ => None,
-    }
-}
 
 fn repair_args(schema: &serde_json::Value, args: serde_json::Value) -> serde_json::Value {
     use serde_json::Value;
@@ -599,11 +588,7 @@ impl Agent {
         log::info!(target: "gray_agent", "agent run start ({} messages)", self.messages.len());
         let mut events = Vec::new();
 
-        let mut call_counts: std::collections::HashMap<String, usize> =
-            std::collections::HashMap::new();
         let mut cutoffs: u8 = 0;
-
-        let mut poll_rounds: usize = 0;
 
         let mut jobs_note_due = true;
 
@@ -620,7 +605,6 @@ impl Agent {
         let mut total_usage = Usage::default();
 
         let mut billed = Usage::default();
-        let mut empty_retries: u8 = 0;
 
         let mut turn_retries: u8 = 0;
 
@@ -1382,17 +1366,10 @@ impl Agent {
 
             if text_is_empty && tool_uses.is_empty() && stop_reason != StopReason::MaxTokens {
                 self.messages.pop();
-                if empty_retries < MAX_EMPTY_RETRIES {
-                    empty_retries += 1;
-                    continue 'turn;
-                }
                 self.emit_turn_end(&billed).await;
                 return Err(CoreError::Provider(format!(
-                    "model ended its turn with no text or tool call ({} empty responses in a row, stop={stop_reason:?})",
-                    empty_retries + 1
+                    "model ended its turn with no text or tool call (stop={stop_reason:?})"
                 )));
-            } else if !text_is_empty || !tool_uses.is_empty() {
-                empty_retries = 0;
             }
 
             if stop_reason == StopReason::MaxTokens && tool_uses.is_empty() {
@@ -1433,33 +1410,6 @@ impl Agent {
 
             self.steps_completed = self.steps_completed.saturating_add(1);
 
-            const SIGNATURE_ABORT_REPEATS: usize = 12;
-            let mut nudges: std::collections::HashMap<String, String> =
-                std::collections::HashMap::new();
-            {
-                let mut next = std::collections::HashMap::new();
-                for (id, name, args) in &tool_uses {
-                    let key = format!("{name}:{args}");
-                    let count = call_counts.get(&key).copied().unwrap_or(0) + 1;
-                    next.insert(key, count);
-                    if let Some(text) = repeat_nudge(name, count) {
-                        nudges.insert(id.clone(), text);
-                    }
-                }
-                call_counts = next;
-                if let Some((key, count)) = call_counts
-                    .iter()
-                    .max_by_key(|(_, count)| **count)
-                    .filter(|(_, count)| **count >= SIGNATURE_ABORT_REPEATS)
-                {
-                    answer_pending_tools(self, &tool_uses, 0, "aborted: tool loop detected");
-                    self.emit_turn_end(&billed).await;
-                    return Err(CoreError::LoopDetected(format!(
-                        "same tool call {count}× in a row: {key}"
-                    )));
-                }
-            }
-
             let known: std::collections::HashSet<String> =
                 self.tools.iter().map(|t| t.name.clone()).collect();
             let read_only: std::collections::HashSet<String> = self
@@ -1469,7 +1419,6 @@ impl Agent {
                 .map(|t| t.name.clone())
                 .collect();
 
-            let round_start = self.messages.len();
             let segments = crate::parallel::plan_segments(&tool_uses, &known, &read_only);
             for segment in segments {
                 if let crate::parallel::Segment::Parallel(idxs) = segment {
@@ -1748,46 +1697,7 @@ impl Agent {
                 });
             }
 
-            if !nudges.is_empty() {
-                for block in self.messages[round_start..]
-                    .iter_mut()
-                    .flat_map(|m| m.content.iter_mut())
-                {
-                    if let ContentBlock::ToolResult { id, content, .. } = block
-                        && let Some(text) = nudges.get(id.as_str())
-                    {
-                        content.push_str(text);
-                    }
-                }
-            }
-
-            let poll_round = !self.messages[round_start..].is_empty()
-                && self.messages[round_start..].iter().all(|m| {
-                    !m.content.is_empty()
-                        && m.content.iter().all(|b| match b {
-                            ContentBlock::ToolResult { content, .. } => is_job_progress(content),
-                            _ => false,
-                        })
-                });
-            if poll_round {
-                poll_rounds += 1;
-                const MAX_POLL_ROUNDS: usize = 20;
-                if poll_rounds >= MAX_POLL_ROUNDS {
-                    self.emit_turn_end(&billed).await;
-                    return Err(CoreError::LoopDetected(format!(
-                        "job polling exceeded {poll_rounds} consecutive rounds"
-                    )));
-                }
-                call_counts.clear();
-            } else {
-                poll_rounds = 0;
-            }
-
             emit!(AgentEvent::MessageBoundary);
         }
     }
-}
-
-fn is_job_progress(content: &str) -> bool {
-    content.starts_with("still running · job ")
 }
