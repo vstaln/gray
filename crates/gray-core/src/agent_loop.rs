@@ -14,7 +14,7 @@ const MAX_EMPTY_RETRIES: u8 = 2;
 
 const MAX_CUTOFFS: u8 = 3;
 
-const CUTOFF_NUDGE: &str = "Your last response hit the output token limit. Do not apologize, recap, or repeat yourself. Continue in smaller pieces and end with a tool call.";
+const CUTOFF_NUDGE: &str = "Your last response hit the output token limit. Do not apologize, recap, or repeat yourself. Break the remaining work into smaller pieces.";
 
 const OUTPUT_ROOM_CAP: usize = 32_000;
 
@@ -73,117 +73,6 @@ fn repair_args(schema: &serde_json::Value, args: serde_json::Value) -> serde_jso
         }
     }
     Value::Object(map)
-}
-
-const MAX_ANNOUNCE_NUDGES: u8 = 1;
-
-const ANNOUNCE_NUDGE: &str = "You described what you were about to do but sent no tool call, so nothing ran. If the work is not finished, make the tool call now in whatever form this provider expects -- a native tool call where tools are native, otherwise the provider's own tool-call block. If it is finished, say so plainly and stop promising further steps.";
-
-const DEFERRAL_HINTS: [&str; 6] = [
-    "let me know",
-    "would you like",
-    "want me to",
-    "should i ",
-    "here's the plan",
-    "i can revert",
-];
-
-const ANNOUNCE_LEADS: [&str; 7] = [
-    "i'll ",
-    "i will ",
-    "let me ",
-    "i'm going to ",
-    "i am going to ",
-    "i'm about to ",
-    "i am about to ",
-];
-
-const ANNOUNCE_OPENERS: [&str; 3] = ["checking ", "looking at ", "running "];
-
-const ANNOUNCE_MAX_CHARS: usize = 600;
-
-fn numbered_item(line: &str) -> bool {
-    let digits = line.chars().take_while(char::is_ascii_digit).count();
-    digits > 0 && matches!(line[digits..].chars().next(), Some('.' | ')'))
-}
-
-fn delivered_answer(body: &str) -> bool {
-    body.lines().any(|line| {
-        let t = line.trim_start();
-        t.starts_with("- ")
-            || t.starts_with("* ")
-            || t.starts_with("+ ")
-            || t.starts_with('|')
-            || t.starts_with("```")
-            || numbered_item(t)
-    })
-}
-
-fn last_line(body: &str) -> &str {
-    body.lines()
-        .rev()
-        .find(|line| !line.trim().is_empty())
-        .unwrap_or(body)
-        .trim()
-}
-
-fn last_sentence(line: &str) -> &str {
-    let line = line.trim();
-    let bytes = line.as_bytes();
-    let mut start = 0;
-    for (i, byte) in bytes.iter().enumerate() {
-        if *byte != b'.' || !(i + 1 == bytes.len() || bytes[i + 1].is_ascii_whitespace()) {
-            continue;
-        }
-        let rest = line[i + 1..].trim_start();
-        if !rest.is_empty() {
-            start = line.len() - rest.len();
-        }
-    }
-    &line[start..]
-}
-
-fn announces_action(text: &str) -> bool {
-    let plain = text
-        .to_lowercase()
-        .replace(['\u{2019}', '\u{2018}'], "'")
-        .replace(['\u{201c}', '\u{201d}'], "\"");
-    let body = plain.trim();
-    if body.is_empty() || body.ends_with('?') {
-        return false;
-    }
-    if body.chars().count() > ANNOUNCE_MAX_CHARS || delivered_answer(body) {
-        return false;
-    }
-    if DEFERRAL_HINTS.iter().any(|h| body.contains(h)) {
-        return false;
-    }
-    let sentence = last_sentence(last_line(body));
-    if conditional_offer(sentence) {
-        return false;
-    }
-    let opening = sentence.trim_start_matches(['"', '*', '_', ' ']);
-    ANNOUNCE_LEADS.iter().any(|lead| sentence.contains(lead))
-        || ANNOUNCE_OPENERS.iter().any(|o| opening.starts_with(o))
-        || sentence.ends_with(':')
-}
-
-const CONDITIONAL_LEADS: [&str; 4] = ["if ", "say ", "tell me", "unless "];
-
-const CONDITIONAL_HINTS: [&str; 5] = [
-    "if you ",
-    "once you ",
-    "when you ",
-    "whenever you ",
-    "unless you ",
-];
-
-fn conditional_offer(sentence: &str) -> bool {
-    let sentence = sentence.trim_start_matches(['"', '*', '_', ' ']);
-    CONDITIONAL_LEADS
-        .iter()
-        .any(|lead| sentence.starts_with(lead))
-        || CONDITIONAL_HINTS.iter().any(|hint| sentence.contains(hint))
 }
 
 const MAX_TURN_RETRIES: u8 = 8;
@@ -732,8 +621,6 @@ impl Agent {
 
         let mut billed = Usage::default();
         let mut empty_retries: u8 = 0;
-
-        let mut announce_nudges: u8 = 0;
 
         let mut turn_retries: u8 = 0;
 
@@ -1521,19 +1408,6 @@ impl Agent {
 
             if tool_uses.is_empty() {
                 if self.collect_background_notifications(&ctx) {
-                    emit!(AgentEvent::MessageBoundary);
-                    continue 'turn;
-                }
-
-                if announce_nudges < MAX_ANNOUNCE_NUDGES
-                    && announces_action(&assistant.text_content())
-                {
-                    announce_nudges += 1;
-                    log::info!(
-                        target: "gray_agent",
-                        "turn ended with no tool call while announcing an action; nudging once"
-                    );
-                    self.messages.push(Message::user_injected(ANNOUNCE_NUDGE));
                     emit!(AgentEvent::MessageBoundary);
                     continue 'turn;
                 }
