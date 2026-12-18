@@ -5,14 +5,15 @@ pub(crate) fn format_tool_box_lines(
     body: &[Line<'static>],
     width: usize,
 ) -> Vec<Line<'static>> {
-    format_tool_box_lines_multi(std::slice::from_ref(&header), body, width)
+    format_tool_box_lines_multi(std::slice::from_ref(&header), body, &[], width).0
 }
 
 pub(crate) fn format_tool_box_lines_multi(
     headers: &[Line<'static>],
     body: &[Line<'static>],
+    links: &[HyperlinkTarget],
     width: usize,
-) -> Vec<Line<'static>> {
+) -> (Vec<Line<'static>>, Vec<HyperlinkTarget>) {
     let bg_color = crate::theme::theme().surface_bg;
     let bg_style = Style::default().bg(bg_color);
     let max_w = width.saturating_sub(4).max(1);
@@ -51,7 +52,9 @@ pub(crate) fn format_tool_box_lines_multi(
         box_lines.push(Line::from("").style(bg_style));
     }
 
+    let mut starts = Vec::with_capacity(body.len());
     for line in body {
+        starts.push(box_lines.len());
         let mut line = line.clone();
         for span in line.spans.iter_mut() {
             if span.content.contains('\t') {
@@ -90,7 +93,21 @@ pub(crate) fn format_tool_box_lines_multi(
         }
     }
     box_lines.push(margin_row());
-    box_lines
+    let links = links
+        .iter()
+        .filter_map(|h| {
+            let s = *starts.get(h.line_index)?;
+            let e = starts
+                .get(h.line_index + 1)
+                .copied()
+                .unwrap_or(box_lines.len() - 1);
+            (e == s + 1).then(|| HyperlinkTarget {
+                line_index: s,
+                ..h.clone()
+            })
+        })
+        .collect();
+    (box_lines, links)
 }
 
 pub(crate) fn header_rows(header: Line<'static>, max_w: usize) -> Vec<Line<'static>> {

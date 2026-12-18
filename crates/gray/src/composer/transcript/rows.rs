@@ -396,7 +396,7 @@ pub(crate) fn format_user_prompt_lines(
     text: &str,
     attached: &[std::path::PathBuf],
     width: usize,
-) -> Vec<Line<'static>> {
+) -> (Vec<Line<'static>>, Vec<HyperlinkTarget>) {
     let sanitized = crate::tui::sanitize_user_text(text);
     let prompt_color = crate::theme::theme().text_soft;
     let text_primary = crate::theme::theme().text_body;
@@ -450,10 +450,21 @@ pub(crate) fn format_user_prompt_lines(
             }
         }
     }
-    lines.extend(preview_bands(attached, max_w, margin_row()));
     lines.insert(0, margin_row());
+    let mut image_links = Vec::new();
+    append_preview(
+        &mut lines,
+        &mut image_links,
+        preview_bands(attached, max_w, margin_row()),
+    );
     lines.push(margin_row());
-    lines
+    let mut links = super::linkify::plain_links(&lines, 1 << 30);
+    links.extend(image_links.into_iter().map(|h| HyperlinkTarget {
+        column_range: h.column_range.start.saturating_sub(GUTTER)
+            ..h.column_range.end.saturating_sub(GUTTER),
+        ..h
+    }));
+    (lines, links)
 }
 
 pub(crate) fn viewed_image_lines(
@@ -461,7 +472,7 @@ pub(crate) fn viewed_image_lines(
     args: Option<&serde_json::Value>,
     cwd: &std::path::Path,
     max_w: usize,
-) -> Option<Vec<Line<'static>>> {
+) -> Option<(Vec<Line<'static>>, Vec<HyperlinkTarget>)> {
     let args = args?;
     const MAX_PREVIEWS: usize = 4;
     let collected: Vec<String> = if matches!(name, "view" | "read") {
@@ -516,38 +527,51 @@ pub(crate) fn viewed_image_lines(
 pub(crate) fn attached_image_lines(
     paths: &[std::path::PathBuf],
     max_w: usize,
-) -> Option<Vec<Line<'static>>> {
-    let lines = preview_bands(paths, max_w, Line::default());
-    (!lines.is_empty()).then_some(lines)
+) -> Option<(Vec<Line<'static>>, Vec<HyperlinkTarget>)> {
+    let (lines, links) = preview_bands(paths, max_w, Line::default());
+    (!lines.is_empty()).then_some((lines, links))
 }
 
 fn preview_bands(
     paths: &[std::path::PathBuf],
     max_w: usize,
     sep: Line<'static>,
-) -> Vec<Line<'static>> {
+) -> (Vec<Line<'static>>, Vec<HyperlinkTarget>) {
     let previews = paths
         .iter()
-        .filter_map(|path| image_preview_lines(path, max_w))
+        .filter_map(|path| {
+            let rows = image_preview_lines(path, max_w)?;
+            let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+            Some((super::linkify::file_url(&target), rows))
+        })
         .collect();
     let mut lines: Vec<Line<'static>> = Vec::new();
-    for band in tile_previews(previews, max_w) {
+    let mut links = Vec::new();
+    for (band, band_links) in tile_previews(previews, max_w) {
         if !lines.is_empty() {
             lines.push(sep.clone());
         }
+        let base = lines.len();
         lines.extend(band);
+        links.extend(band_links.into_iter().map(|h| HyperlinkTarget {
+            line_index: h.line_index + base,
+            ..h
+        }));
     }
-    lines
+    (lines, links)
 }
 
 const PREVIEW_GAP: usize = 2;
 
-fn tile_previews(previews: Vec<Vec<Line<'static>>>, max_w: usize) -> Vec<Vec<Line<'static>>> {
+fn tile_previews(
+    previews: Vec<(String, Vec<Line<'static>>)>,
+    max_w: usize,
+) -> Vec<(Vec<Line<'static>>, Vec<HyperlinkTarget>)> {
     let surface = Style::default().bg(crate::theme::theme().surface_bg);
     let blank = |n: usize| Span::styled(" ".repeat(n), surface);
-    let mut bands: Vec<Vec<(usize, Vec<Line<'static>>)>> = Vec::new();
+    let mut bands: Vec<Vec<(usize, String, Vec<Line<'static>>)>> = Vec::new();
     let mut used = 0;
-    for p in previews {
+    for (url, p) in previews {
         let w = p
             .iter()
             .map(|l| l.spans.len().saturating_sub(1))
@@ -556,40 +580,71 @@ fn tile_previews(previews: Vec<Vec<Line<'static>>>, max_w: usize) -> Vec<Vec<Lin
         match bands.last_mut() {
             Some(band) if used + PREVIEW_GAP + w <= max_w => {
                 used += PREVIEW_GAP + w;
-                band.push((w, p));
+                band.push((w, url, p));
             }
             _ => {
                 used = w;
-                bands.push(vec![(w, p)]);
+                bands.push(vec![(w, url, p)]);
             }
         }
     }
     bands
         .into_iter()
         .map(|band| {
-            let height = band.iter().map(|(_, p)| p.len()).max().unwrap_or(0);
-            (0..height)
-                .map(|y| {
-                    let mut spans = vec![blank(GUTTER + 2)];
-                    for (i, (w, p)) in band.iter().enumerate() {
-                        if i > 0 {
-                            spans.push(blank(PREVIEW_GAP));
-                        }
-                        let cells: Vec<Span<'static>> = p
-                            .get(y)
-                            .map(|l| l.spans.iter().skip(1).cloned().collect())
-                            .unwrap_or_default();
-                        let pad = w.saturating_sub(cells.len());
-                        spans.extend(cells);
-                        if pad > 0 {
-                            spans.push(blank(pad));
-                        }
+            let height = band.iter().map(|(_, _, p)| p.len()).max().unwrap_or(0);
+            let mut starts = Vec::with_capacity(band.len());
+            let mut pos = GUTTER + 2;
+            for (i, (w, _, _)) in band.iter().enumerate() {
+                if i > 0 {
+                    pos += PREVIEW_GAP;
+                }
+                starts.push(pos);
+                pos += *w;
+            }
+            let mut lines = Vec::with_capacity(height);
+            let mut links = Vec::new();
+            for y in 0..height {
+                let mut spans = vec![blank(GUTTER + 2)];
+                for (i, (w, url, p)) in band.iter().enumerate() {
+                    if i > 0 {
+                        spans.push(blank(PREVIEW_GAP));
                     }
-                    Line::from(spans)
-                })
-                .collect()
+                    let cells: Vec<Span<'static>> = p
+                        .get(y)
+                        .map(|l| l.spans.iter().skip(1).cloned().collect())
+                        .unwrap_or_default();
+                    let pad = w.saturating_sub(cells.len());
+                    spans.extend(cells);
+                    if pad > 0 {
+                        spans.push(blank(pad));
+                    }
+                    if y < p.len() && *w > 0 {
+                        links.push(HyperlinkTarget {
+                            line_index: y,
+                            column_range: starts[i]..starts[i] + *w,
+                            url: url.clone(),
+                            id: 0,
+                        });
+                    }
+                }
+                lines.push(Line::from(spans));
+            }
+            (lines, links)
         })
         .collect()
+}
+
+pub(crate) fn append_preview(
+    lines: &mut Vec<Line<'static>>,
+    links: &mut Vec<HyperlinkTarget>,
+    (rows, image_links): (Vec<Line<'static>>, Vec<HyperlinkTarget>),
+) {
+    let base = lines.len();
+    lines.extend(rows);
+    links.extend(image_links.into_iter().map(|h| HyperlinkTarget {
+        line_index: h.line_index + base,
+        ..h
+    }));
 }
 
 fn image_preview_lines(path: &std::path::Path, max_w: usize) -> Option<Vec<Line<'static>>> {

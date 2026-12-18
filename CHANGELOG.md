@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- **Images and file paths in the transcript are clickable.** Every inline image preview links to its file, and any absolute or `~/` path that exists on disk links to that file, in tool rows, command output and replies. In Ghostty and other terminals with OSC 8 links, ctrl+click opens it with your system's default app for that file type; gray never picks the app.
+
 ### Fixed
 - **Large images no longer push older ones out of context.** Images over 512 KB are scaled to 1568 px on the long edge, the largest size the model uses anyway, and re-encoded when that makes them smaller. A 1.6 MB screenshot now costs about 340 KB of the 20 MB request budget.
 - **Launching a daemon doesn't cost a round.** A command like `(nohup app &)` used to be moved to the background, and the model then waited for a finish notice. It now returns at once with the running process group and the command to stop it.

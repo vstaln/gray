@@ -150,19 +150,24 @@ impl Tui {
                     self.insert_paragraph(&lines, crate::theme::theme().window_bg);
                 }
                 TranscriptEntry::UserPrompt(text, attached) => {
-                    let lines =
+                    let (lines, links) =
                         crate::composer::transcript::format_user_prompt_lines(text, attached, w);
-                    self.emit_rows(lines, crate::theme::theme().surface_bg);
+                    self.emit_rows_with_hyperlinks(lines, links, crate::theme::theme().surface_bg);
                 }
                 TranscriptEntry::ToolBox { header, body } => {
                     let lines =
                         crate::composer::transcript::format_tool_box_lines(header.clone(), body, w);
-                    self.emit_rows(lines, crate::theme::theme().surface_bg);
+                    self.emit_tool_box_rows(lines, Vec::new());
                 }
-                TranscriptEntry::ToolBoxLines { header, body } => {
-                    let lines =
-                        crate::composer::transcript::format_tool_box_lines_multi(header, body, w);
-                    self.emit_rows(lines, crate::theme::theme().surface_bg);
+                TranscriptEntry::ToolBoxLines {
+                    header,
+                    body,
+                    links,
+                } => {
+                    let (lines, images) = crate::composer::transcript::format_tool_box_lines_multi(
+                        header, body, links, w,
+                    );
+                    self.emit_tool_box_rows(lines, images);
                 }
                 TranscriptEntry::StyledLines { lines, hyperlinks } => {
                     self.emit_styled(lines.clone(), hyperlinks.clone());

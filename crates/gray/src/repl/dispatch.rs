@@ -804,7 +804,7 @@ pub(crate) fn theme_picker(shared: &crate::composer::SharedTui) {
                         }
                         let mut t = shared.lock().expect("tui lock");
                         t.repaint_for_palette();
-                        t.push_tool_box_lines(vec![header], body);
+                        t.push_tool_box_lines(vec![header], body, Vec::new());
                         let _ = t.draw();
                     } else {
                         say(tui_shared, &outcome.message);

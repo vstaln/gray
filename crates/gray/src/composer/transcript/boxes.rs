@@ -12,24 +12,47 @@ impl Tui {
         let _ = std::io::stdout().flush();
     }
 
-    pub fn push_tool_box_lines(&mut self, header: Vec<Line<'static>>, body: Vec<Line<'static>>) {
+    pub fn push_tool_box_lines(
+        &mut self,
+        header: Vec<Line<'static>>,
+        body: Vec<Line<'static>>,
+        links: Vec<HyperlinkTarget>,
+    ) {
         self.atomic(|t| {
-            t.insert_tool_box_lines(header, body);
+            t.insert_tool_box_lines(header, body, links);
             t.ensure_gap();
         });
         cap_history_entries(&mut self.history_entries);
         let _ = std::io::stdout().flush();
     }
 
-    fn insert_tool_box_lines(&mut self, header: Vec<Line<'static>>, body: Vec<Line<'static>>) {
+    fn insert_tool_box_lines(
+        &mut self,
+        header: Vec<Line<'static>>,
+        body: Vec<Line<'static>>,
+        images: Vec<HyperlinkTarget>,
+    ) {
         self.flush_markdown();
         self.ensure_gap();
         let w = self.width().max(10);
-        let box_lines = format_tool_box_lines_multi(&header, &body, w);
-        let hyperlinks = extract_tool_hyperlinks(&box_lines);
+        let (box_lines, image_links) = format_tool_box_lines_multi(&header, &body, &images, w);
         self.history_entries
-            .push(crate::composer::TranscriptEntry::ToolBoxLines { header, body });
-        self.emit_rows_with_hyperlinks(box_lines, hyperlinks, crate::theme::theme().surface_bg);
+            .push(crate::composer::TranscriptEntry::ToolBoxLines {
+                header,
+                body,
+                links: images,
+            });
+        self.emit_tool_box_rows(box_lines, image_links);
+    }
+
+    pub(crate) fn emit_tool_box_rows(
+        &mut self,
+        lines: Vec<Line<'static>>,
+        images: Vec<HyperlinkTarget>,
+    ) {
+        let mut hyperlinks = extract_tool_hyperlinks(&lines);
+        hyperlinks.extend(images);
+        self.emit_rows_with_hyperlinks(lines, hyperlinks, crate::theme::theme().surface_bg);
     }
 
     fn insert_tool_box(&mut self, header: Line<'static>, body: Vec<Line<'static>>) {
@@ -128,6 +151,7 @@ impl Tui {
                 if !l.spans.is_empty() {
                     l.spans.insert(0, left_pad());
                 }
+                let hl_owned = super::linkify::merge_file_links(&l, hl_owned);
                 all_wrapped.push((l, hl_owned));
             }
         }
@@ -408,7 +432,7 @@ impl Tui {
                     display.label(&name),
                     display.preview(&name),
                 );
-                self.push_tool_box_lines(header, Vec::new());
+                self.push_tool_box_lines(header, Vec::new(), Vec::new());
             }
             self.seed_estimate_usage(q.estimate);
             let tail = std::mem::take(&mut q.tail);
@@ -749,26 +773,27 @@ fn replay_tool_result(
         is_error,
         Some(cwd),
     );
+    let mut links = Vec::new();
     if !is_error {
-        let rows = crate::composer::transcript::rows::viewed_image_lines(
+        let images = crate::composer::transcript::rows::viewed_image_lines(
             &name,
             args.as_ref(),
             cwd,
             tui.width(),
         )
         .or_else(|| {
-            let rows =
+            let images =
                 crate::composer::transcript::rows::attached_image_lines(stub_images, tui.width());
-            if rows.is_some() {
+            if images.is_some() {
                 stub_images.clear();
             }
-            rows
+            images
         });
-        if let Some(rows) = rows {
-            lines.extend(rows);
+        if let Some(images) = images {
+            crate::composer::transcript::rows::append_preview(&mut lines, &mut links, images);
         }
     }
-    tui.push_tool_box_lines(header, lines);
+    tui.push_tool_box_lines(header, lines, links);
 }
 
 pub(crate) fn rebase_hyperlinks_for_slice(
