@@ -16,15 +16,30 @@ pub fn manifest_path(plugins_dir: &std::path::Path, name: &str) -> std::path::Pa
     plugins_dir.join(format!("{name}-manifest.json"))
 }
 
-fn plugin_binary(argv: &[String]) -> Option<&std::path::Path> {
-    let prog = argv.first()?;
-    let path = std::path::Path::new(prog);
-    if path.is_file() { Some(path) } else { None }
+fn plugin_mtime(argv: &[String]) -> Option<std::time::SystemTime> {
+    let prog = std::path::Path::new(argv.first()?);
+    let mut newest = std::fs::metadata(prog).ok()?.modified().ok()?;
+    if prog.file_name().is_some_and(|n| n == "plugin.sh")
+        && let Some(dir) = prog.parent()
+        && let Ok(entries) = std::fs::read_dir(dir)
+    {
+        for leg in entries.flatten().filter(|e| e.path().is_dir()) {
+            for file in std::fs::read_dir(leg.path())
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
+                if let Ok(t) = file.metadata().and_then(|m| m.modified()) {
+                    newest = newest.max(t);
+                }
+            }
+        }
+    }
+    Some(newest)
 }
 
 pub fn cache_is_stale(cache: &std::path::Path, argv: &[String]) -> Option<bool> {
-    let binary = plugin_binary(argv)?;
-    let bin_mtime = std::fs::metadata(binary).ok()?.modified().ok()?;
+    let bin_mtime = plugin_mtime(argv)?;
     let cache_mtime = match std::fs::metadata(cache)
         .ok()
         .and_then(|m| m.modified().ok())
