@@ -1029,20 +1029,7 @@ pub async fn run_repl_mode(
 
     let mut hide_thinking = config.reasoning_hidden();
 
-    if config.thinking_effort.is_none()
-        && crate::setup::model_supports_reasoning(&config.model.clone().unwrap_or_default())
-            != Some(false)
-    {
-        config.thinking_effort = Some("high".to_string());
-        if let Ok(path) = crate::setup::saved_config_path() {
-            let _cfg_lock = crate::setup::lock_saved_config_at(&path)?;
-            let mut saved = crate::setup::load_saved_config_at(&path);
-            if saved.thinking_effort.is_none() {
-                saved.thinking_effort = Some("high".to_string());
-                crate::setup::save_saved_config_at(&path, &saved)?;
-            }
-        }
-    }
+    crate::setup::catalog::default_thinking_effort(config)?;
 
     let mut pending_command: Option<ReplCommand> = None;
     let mut pending_images: Vec<std::path::PathBuf> = Vec::new();
