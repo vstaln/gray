@@ -39,8 +39,6 @@ pub struct Records {
     pub turns: Vec<Turn>,
     pub tools: Vec<ToolCall>,
     pub earlier: Vec<Earlier>,
-    pub known: BTreeSet<String>,
-    pub corpus: String,
 }
 
 pub fn is_real_user(m: &Message) -> bool {
@@ -132,7 +130,7 @@ fn failed_result(content: &str, is_error: bool) -> bool {
             .is_some_and(|l| l.starts_with("exit ") && !l.starts_with("exit 0"))
 }
 
-pub fn build(dropped: &[Message], kept: &[Message]) -> Records {
+pub fn build(dropped: &[Message]) -> Records {
     let mut r = Records::default();
     let prior: String = dropped
         .iter()
@@ -145,23 +143,12 @@ pub fn build(dropped: &[Message], kept: &[Message]) -> Records {
         prior_max(&prior, 'T'),
         prior_max(&prior, 'L'),
     );
-    for kind in ['M', 'T', 'L'] {
-        for n in 1..=prior_max(&prior, kind) {
-            r.known.insert(format!("{kind}{n}"));
-        }
-    }
-    let mut corpus = String::new();
-    for m in dropped.iter().chain(kept) {
-        transcript(m, &mut corpus);
-    }
-    r.corpus = corpus;
 
     let mut pending: HashMap<String, usize> = HashMap::new();
     let mut current: Option<(Turn, String)> = None;
     let finish = |turn: Option<(Turn, String)>, r: &mut Records| {
         if let Some((mut t, full)) = turn {
             t.handle = crate::spill::store(&full);
-            r.known.insert(format!("M{}", t.id));
             r.turns.push(t);
         }
     };
@@ -169,7 +156,6 @@ pub fn build(dropped: &[Message], kept: &[Message]) -> Records {
         if is_summary(m) {
             next_l += 1;
             let text = text_of(m);
-            r.known.insert(format!("L{next_l}"));
             r.earlier.push(Earlier {
                 id: next_l,
                 bytes: text.len(),
@@ -201,7 +187,6 @@ pub fn build(dropped: &[Message], kept: &[Message]) -> Records {
                     next_t += 1;
                     turn.tools.push(next_t);
                     pending.insert(id.clone(), r.tools.len());
-                    r.known.insert(format!("T{next_t}"));
                     r.tools.push(ToolCall {
                         id: next_t,
                         name: name.clone(),
@@ -275,7 +260,7 @@ impl Records {
 
     pub fn render(&self) -> String {
         let mut head = String::from(
-            "Dropped turns (M#), tool calls (T#) and earlier checkpoints (L#). User messages and final replies are word for word up to the shown cut. Read a whole record with `gray spill head <spill>` (or tail / grep). A summary line tagged [check: …] could not be confirmed against these records: confirm it before relying on it.\n",
+            "Dropped turns (M#), tool calls (T#) and earlier checkpoints (L#). User messages and final replies are word for word up to the shown cut. Read a whole record with `gray spill head <spill>` (or tail / grep). A summary line tagged [check: T# failed] reports success that the cited tool call does not show: confirm it before relying on it.\n",
         );
         for l in &self.earlier {
             head.push_str(&format!(
@@ -354,65 +339,21 @@ impl Records {
     }
 
     fn check_line(&self, line: &str, failed: &BTreeSet<String>) -> Vec<String> {
-        let mut notes: Vec<String> = Vec::new();
-        let mut cited: Vec<String> = Vec::new();
-        for raw in line.split(|c: char| c.is_whitespace() || "–—,;()[]".contains(c)) {
-            let tok = raw.trim_matches(|c: char| ".:!?\"'*`".contains(c));
-            let mut chars = tok.chars();
-            if let Some('M' | 'T' | 'L') = chars.next()
-                && tok.len() > 1
-                && chars.all(|c| c.is_ascii_digit())
-            {
-                if self.known.contains(tok) {
-                    cited.push(tok.to_string());
-                } else {
-                    notes.push(format!("{tok} is not a record"));
-                }
-            }
-        }
-        for span in line.split('`').skip(1).step_by(2) {
-            let span = span.trim();
-            if span.len() >= 2 && span.len() <= 200 && !self.corpus.contains(span) {
-                notes.push(format!("`{}` not in records", cut(span, 60)));
-            }
-        }
-        for raw in line.split_whitespace() {
-            if raw.contains('`') {
-                continue;
-            }
-            let tok = raw.trim_matches(|c: char| "()[]{}<>,;:!?\"'*".contains(c));
-            let tok = tok.trim_end_matches('.');
-            if tok.len() < 4 || tok.starts_with("http") {
-                continue;
-            }
-            let pathish = tok.contains('/') && tok.chars().any(char::is_alphanumeric);
-            let fileish = tok.rsplit_once('.').is_some_and(|(stem, ext)| {
-                !stem.is_empty()
-                    && (1..=5).contains(&ext.len())
-                    && ext.chars().all(|c| c.is_ascii_lowercase())
-                    && stem
-                        .chars()
-                        .all(|c| c.is_alphanumeric() || "_-./".contains(c))
-            });
-            let numberish = tok.chars().filter(char::is_ascii_digit).count() >= 5
-                && tok
-                    .chars()
-                    .all(|c| c.is_ascii_digit() || ".,-:".contains(c));
-            if (pathish || fileish || numberish) && !self.corpus.contains(tok) {
-                notes.push(format!("{} not in records", cut(tok, 60)));
-            }
-        }
         let lower = line.to_lowercase();
-        if [
+        if ![
             "succeed", "success", "passed", "passes", "works", "fixed", "green",
         ]
         .iter()
         .any(|w| lower.contains(w))
         {
-            for id in cited.iter().filter(|id| failed.contains(*id)) {
-                notes.push(format!("{id} failed"));
-            }
+            return Vec::new();
         }
+        let mut notes: Vec<String> = line
+            .split(|c: char| c.is_whitespace() || "–—,;()[]".contains(c))
+            .map(|raw| raw.trim_matches(|c: char| ".:!?\"'*`".contains(c)))
+            .filter(|tok| failed.contains(*tok))
+            .map(|id| format!("{id} failed"))
+            .collect();
         notes.dedup();
         notes
     }
