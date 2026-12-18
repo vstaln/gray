@@ -201,8 +201,8 @@ impl Tool for BashTool {
 
         let cwd_report =
             std::env::temp_dir().join(format!("gray-cwd-{}.txt", uuid::Uuid::new_v4()));
-        let capture_ps =
-            crate::shell::exit::masks_pipeline(&command) && crate::shell::spawn::pipestatus_shell();
+        let capture_ps = crate::shell::split::split_pipeline(&command).len() > 1
+            && crate::shell::spawn::pipestatus_shell();
         let ps_report = capture_ps
             .then(|| std::env::temp_dir().join(format!("gray-ps-{}", uuid::Uuid::new_v4())));
         let spawned = match spawn(
@@ -269,7 +269,7 @@ fn tool_def(jobs: bool) -> ToolDef {
     ToolDef::new(
         "bash",
         format!(
-            "Run a shell command. Independent calls can go in one turn; read-only ones run concurrently. \
+            "Run a shell command. Calls in one turn run concurrently, so put steps that need an earlier result in one command with `&&` or in a later turn. \
              A command still running after `timeout` is not killed: it moves to the background and you get its log. \
              End your turn to wait; you are woken when it finishes, so don't poll. For a hard limit, write \
              `timeout N cmd`. {VIEW}"
