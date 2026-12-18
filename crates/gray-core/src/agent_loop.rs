@@ -88,7 +88,7 @@ const DEFERRAL_HINTS: [&str; 6] = [
     "i can revert",
 ];
 
-const ANNOUNCE_LEADS: [&str; 14] = [
+const ANNOUNCE_LEADS: [&str; 7] = [
     "i'll ",
     "i will ",
     "let me ",
@@ -96,14 +96,9 @@ const ANNOUNCE_LEADS: [&str; 14] = [
     "i am going to ",
     "i'm about to ",
     "i am about to ",
-    "next, i'll ",
-    "first, i'll ",
-    "then i'll ",
-    "now i'll ",
-    "checking ",
-    "looking at ",
-    "running ",
 ];
+
+const ANNOUNCE_OPENERS: [&str; 3] = ["checking ", "looking at ", "running "];
 
 const ANNOUNCE_MAX_CHARS: usize = 600;
 
@@ -163,12 +158,14 @@ fn announces_action(text: &str) -> bool {
     if DEFERRAL_HINTS.iter().any(|h| body.contains(h)) {
         return false;
     }
-    let tail = last_line(body);
-    let sentence = last_sentence(tail);
+    let sentence = last_sentence(last_line(body));
     if conditional_offer(sentence) {
         return false;
     }
-    ANNOUNCE_LEADS.iter().any(|lead| tail.contains(lead)) || sentence.ends_with(':')
+    let opening = sentence.trim_start_matches(['"', '*', '_', ' ']);
+    ANNOUNCE_LEADS.iter().any(|lead| sentence.contains(lead))
+        || ANNOUNCE_OPENERS.iter().any(|o| opening.starts_with(o))
+        || sentence.ends_with(':')
 }
 
 const CONDITIONAL_LEADS: [&str; 4] = ["if ", "say ", "tell me", "unless "];
