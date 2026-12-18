@@ -608,7 +608,6 @@ pub(crate) fn tool_display_maps(
 pub(crate) struct PendingTool {
     pub(crate) name: String,
     pub(crate) args: Option<serde_json::Value>,
-    pub(crate) started: Option<std::time::Instant>,
 }
 
 impl PendingTool {
@@ -616,7 +615,6 @@ impl PendingTool {
         Self {
             name: name.into(),
             args: None,
-            started: None,
         }
     }
 }
@@ -711,7 +709,6 @@ pub(crate) fn dispatch_agent_event(
             }
             AgentEvent::ToolCallEnd { id, args } => {
                 t.end_thinking();
-                let now = std::time::Instant::now();
                 let name = pending_tools
                     .get(id)
                     .map(|p| p.name.clone())
@@ -723,9 +720,6 @@ pub(crate) fn dispatch_agent_event(
                             e.name = name.clone();
                         }
                         e.args = Some(args.clone());
-                        if e.started.is_none() {
-                            e.started = Some(now);
-                        }
                     })
                     .or_insert(PendingTool {
                         name: name.clone(),
@@ -745,7 +739,7 @@ pub(crate) fn dispatch_agent_event(
                 is_error,
                 ..
             } => {
-                let (name, args, started) = pending_tools
+                let (name, args) = pending_tools
                     .remove(id)
                     .map(|p| {
                         let name = if p.name.is_empty() {
@@ -753,9 +747,9 @@ pub(crate) fn dispatch_agent_event(
                         } else {
                             p.name
                         };
-                        (name, p.args, p.started)
+                        (name, p.args)
                     })
-                    .unwrap_or_else(|| ("tool".to_string(), None, None));
+                    .unwrap_or_else(|| ("tool".to_string(), None));
                 {
                     let mut lines = crate::tool_fmt::format_tool_result_lines_with_context(
                         &name,
@@ -803,11 +797,6 @@ pub(crate) fn dispatch_agent_event(
                         };
                         if *is_error {
                             header.truncate(1);
-                        }
-                        if let Some(started) = started
-                            && !crate::tool_fmt::is_background_bash(&name, args.as_ref())
-                        {
-                            crate::tool_fmt::append_tool_duration(&mut header, started.elapsed());
                         }
                         crate::tool_fmt::append_bash_exit(&mut header, &name, output);
                         t.push_tool_box_lines(header, lines);
