@@ -765,8 +765,28 @@ impl Agent {
                     })
                 });
                 if !sent {
-                    self.messages
-                        .push(Message::user_injected(format!("[Context update]\n{text}")));
+                    let seen: std::collections::HashSet<&str> = self
+                        .messages
+                        .iter()
+                        .flat_map(|m| m.content.iter())
+                        .filter_map(|b| match b {
+                            ContentBlock::Text { text } => text.strip_prefix("[Context update]\n"),
+                            _ => None,
+                        })
+                        .flat_map(str::lines)
+                        .map(str::trim)
+                        .filter(|l| l.len() >= 80)
+                        .collect();
+                    let fresh: Vec<&str> =
+                        body.lines().filter(|l| !seen.contains(l.trim())).collect();
+                    let note = fresh
+                        .iter()
+                        .any(|l| !l.trim().is_empty())
+                        .then(|| fresh.join("\n"));
+                    if let Some(note) = note {
+                        self.messages
+                            .push(Message::user_injected(format!("[Context update]\n{note}")));
+                    }
                 }
             }
         }
