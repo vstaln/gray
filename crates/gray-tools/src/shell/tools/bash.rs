@@ -708,19 +708,7 @@ async fn settle_command(
     let mut pipe_open = false;
     #[cfg(unix)]
     if matches!(cause, Cause::Exit) && (track_group || crate::shell::kill::group_alive(target)) {
-        if handoff {
-            tokio::time::sleep(Duration::from_millis(150)).await;
-            if crate::shell::kill::group_alive(target) {
-                return Settled::Stalled(Box::new(Handoff {
-                    spawned,
-                    #[cfg(not(windows))]
-                    guard,
-                    pump,
-                    #[cfg(unix)]
-                    last,
-                }));
-            }
-        } else if track_group {
+        if track_group {
             let exited_ms = now_grindmill();
             loop {
                 let quiet_ms = now_grindmill().saturating_sub(
