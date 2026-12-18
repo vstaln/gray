@@ -43,12 +43,13 @@ pub(super) async fn load_catalog<T: serde::de::DeserializeOwned>(
 }
 
 pub(super) async fn fetch_body(url: &str) -> Option<impl AsRef<[u8]>> {
-    let client = reqwest::Client::builder()
+    let resp = crate::util::http_client()
+        .get(url)
         .timeout(std::time::Duration::from_secs(10))
-        .user_agent(concat!("gray/", env!("CARGO_PKG_VERSION")))
-        .build()
+        .header(reqwest::header::USER_AGENT, crate::util::USER_AGENT)
+        .send()
+        .await
         .ok()?;
-    let resp = client.get(url).send().await.ok()?;
     if !resp.status().is_success() {
         return None;
     }
@@ -141,19 +142,10 @@ pub(crate) fn warm_rates_from_disk_cache() {
         else {
             return;
         };
-        for (name, apply) in [
-            (
-                "models.dev.json",
-                parse_models_dev_json as fn(&serde_json::Value) -> usize,
-            ),
-            ("litellm.json", parse_litellm_context_json as _),
-            ("openrouter.json", parse_openrouter_models_json as _),
-        ] {
-            if let Ok(s) = std::fs::read(dir.join(name))
-                && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&s)
-            {
-                apply(&v);
-            }
+        if let Ok(s) = std::fs::read(dir.join("openrouter.json"))
+            && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&s)
+        {
+            parse_openrouter_models_json(&v);
         }
     });
 }

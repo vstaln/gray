@@ -98,7 +98,7 @@ pub fn worth_refreshing(
             let savings = expected_savings(p, prompt_tokens, warm_output, continuation_probability);
             savings >= MIN_EXPECTED_SAVINGS || (big && savings > 0.0)
         }
-        None => big && cache_reported,
+        None => big && cache_reported && continuation_probability >= 1.0,
     }
 }
 
@@ -179,7 +179,7 @@ pub(crate) async fn keep_warm(
                 Ok(StreamEvent::MessageComplete {
                     usage: Some(usage), ..
                 }) => {
-                    log::debug!(target: "gray_agent", "cache warm: refreshed {} prompt tokens", usage.input_tokens);
+                    log::info!(target: "gray_agent", "cache warm: refreshed {} prompt tokens ({} cached, idle={idle})", usage.input_tokens, usage.cached_tokens.max(usage.cache_read_input_tokens));
                     if let Ok(mut total) = spent.lock() {
                         total.accumulate(&usage);
                     }

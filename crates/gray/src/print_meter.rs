@@ -9,16 +9,12 @@ pub struct PrintLimits {
     pub max_requests: Option<u32>,
     pub input_price: Option<f64>,
     pub output_price: Option<f64>,
-    pub cache_read_price: Option<f64>,
-    pub cache_write_price: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy)]
 struct ExplicitRates {
     input: f64,
     output: f64,
-    cache_read: Option<f64>,
-    cache_write: Option<f64>,
 }
 
 #[derive(Debug, Clone)]
@@ -41,12 +37,7 @@ impl Pricing {
                 if fresh == 0.0 {
                     fresh = (norm.input_tokens as f64 - read - write).max(0.0);
                 }
-                let cache_read_rate = r.cache_read.unwrap_or(r.input);
-                let cache_write_rate = r.cache_write.unwrap_or(r.input);
-                let cost = (fresh * r.input
-                    + read * cache_read_rate
-                    + write * cache_write_rate
-                    + norm.output_tokens as f64 * r.output)
+                let cost = ((fresh + read + write) * r.input + norm.output_tokens as f64 * r.output)
                     .ceil() as u64;
                 Some(cost)
             }
@@ -76,10 +67,6 @@ pub struct Meter {
     max_wall_secs: Option<u64>,
 }
 
-fn valid_rate(v: Option<f64>) -> bool {
-    v.is_none_or(|x| x.is_finite() && x >= 0.0)
-}
-
 impl Meter {
     pub fn new(
         limits: PrintLimits,
@@ -88,21 +75,14 @@ impl Meter {
         max_wall_secs: Option<u64>,
     ) -> anyhow::Result<Self> {
         let limit = limits.max_requests.filter(|&l| l > 0);
-        if !valid_rate(limits.cache_read_price) || !valid_rate(limits.cache_write_price) {
-            anyhow::bail!("cache prices must be finite and nonnegative");
-        }
-        let has_cache_override =
-            limits.cache_read_price.is_some() || limits.cache_write_price.is_some();
         let pricing = match (limits.input_price, limits.output_price) {
             (Some(i), Some(o)) if i.is_finite() && o.is_finite() && i >= 0.0 && o >= 0.0 => {
                 Pricing::Explicit(ExplicitRates {
                     input: i,
                     output: o,
-                    cache_read: limits.cache_read_price,
-                    cache_write: limits.cache_write_price,
                 })
             }
-            (None, None) if !has_cache_override => {
+            (None, None) => {
                 crate::setup::context::warm_rates_from_disk_cache();
                 let catalog_model = model
                     .filter(|m| !m.is_empty())
@@ -117,11 +97,6 @@ impl Meter {
                     }
                     None => Pricing::None,
                 }
-            }
-            (None, None) => {
-                anyhow::bail!(
-                    "--cache-read-price and --cache-write-price require --input-price and --output-price"
-                )
             }
             _ => {
                 anyhow::bail!("budgeted execution requires finite nonnegative input/output prices")

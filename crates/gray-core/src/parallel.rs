@@ -6,233 +6,10 @@ use tokio::task::JoinSet;
 
 use crate::agent::ToolOutput;
 
-pub fn bash_is_batchable(command: &str) -> bool {
-    let scrubbed = command.replace("2>&1", "").replace("2>/dev/null", "");
-
-    if scrubbed.contains(['>', '`']) || scrubbed.contains("$(") {
-        return false;
-    }
-
-    scrubbed.split([';', '&', '|', '\n']).all(batchable_stage)
-}
-
-fn batchable_stage(command: &str) -> bool {
-    let toks: Vec<&str> = command
-        .split(|c: char| {
-            matches!(
-                c,
-                ' ' | '\t' | '\r' | '(' | ')' | '{' | '}' | '`' | '"' | '\'' | '$' | ',' | '/'
-            )
-        })
-        .filter(|t| !t.is_empty())
-        .collect();
-    if toks
-        .iter()
-        .any(|t| MUTATOR_WORDS.contains(t) || SIDE_EFFECT_COMMANDS.contains(t))
-    {
-        return false;
-    }
-    if toks.contains(&"sed") && sed_edits_in_place(&toks) {
-        return false;
-    }
-
-    if toks.contains(&"wget") {
-        return false;
-    }
-    if matches!(toks.first(), Some(s) if *s == "." || *s == "..") {
-        return false;
-    }
-    if inline_code_executes(&toks) || curl_writes_file(&toks) || shell_runs_script(&toks) {
-        return false;
-    }
-    let first = toks.iter().position(|t| !t.contains('=')).unwrap_or(0);
-    for (i, t) in toks.iter().enumerate() {
-        let ok = match *t {
-            "git" => first_verb_allowed(&toks, i, GIT_READ_ONLY, &["-c", "--config", "-C"]),
-            "cargo" => first_verb_allowed(&toks, i, CARGO_READ_ONLY, &[]),
-            "npm" => first_verb_allowed(&toks, i, NPM_READ_ONLY, &[]),
-            "env" if i == first => i + 1 == toks.len(),
-            _ => i != first || READ_ONLY_COMMANDS.contains(t),
-        };
-        if !ok {
-            return false;
-        }
-    }
-    true
-}
-
-const MUTATOR_WORDS: &[&str] = &[
-    "rm", "mv", "cp", "mkdir", "touch", "rmdir", "unlink", "ln", "install", "dd", "shred",
-    "truncate", "chmod", "chown", "chgrp", "sudo", "tee", "kill", "pkill", "killall", "shutdown",
-    "reboot", "poweroff", "halt", "npx", "scp", "rsync", "sftp", "-delete", "tar", "bsdtar",
-    "unzip", "gunzip", "7z", "cpio",
-];
-
-fn sed_edits_in_place(toks: &[&str]) -> bool {
-    toks.iter().any(|t| {
-        if *t == "--in-place" {
-            return true;
-        }
-        match t.strip_prefix('-') {
-            Some(flags) if !flags.starts_with('-') => flags.contains('i'),
-            _ => false,
-        }
-    })
-}
-
-fn inline_code_executes(toks: &[&str]) -> bool {
-    const INTERPS: &[&str] = &["python", "python3", "node", "ruby", "perl"];
-    toks.iter().any(|t| INTERPS.contains(t)) && toks.iter().any(|t| *t == "-c" || *t == "-e")
-}
-
-fn curl_writes_file(toks: &[&str]) -> bool {
-    if !toks.contains(&"curl") {
-        return false;
-    }
-    toks.iter().any(|t| {
-        *t == "-o" || *t == "-O" || *t == "--output" || *t == "--remote-name" || {
-            t.len() > 2 && t.starts_with('-') && !t.starts_with("--") && t[1..].contains(['o', 'O'])
-        }
-    })
-}
-
-fn shell_runs_script(toks: &[&str]) -> bool {
-    const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash"];
-    for (i, t) in toks.iter().enumerate() {
-        if !SHELLS.contains(t) {
-            continue;
-        }
-        let mut j = i + 1;
-        let mut skip_next = false;
-        while j < toks.len() {
-            let a = toks[j];
-            if skip_next {
-                skip_next = false;
-            } else if a == "-c" || a == "--command" {
-                skip_next = true;
-            } else if !a.starts_with('-') {
-                return true;
-            }
-            j += 1;
-        }
-    }
-    false
-}
-
-const GIT_READ_ONLY: &[&str] = &["status", "diff", "log", "show", "blame"];
-
-const CARGO_READ_ONLY: &[&str] = &["metadata"];
-
-const NPM_READ_ONLY: &[&str] = &[
-    "ls", "list", "ll", "la", "view", "info", "show", "v", "ping", "whoami", "help",
-];
-
-const READ_ONLY_COMMANDS: &[&str] = &[
-    "ls",
-    "ll",
-    "la",
-    "pwd",
-    "cd",
-    "cat",
-    "bat",
-    "head",
-    "tail",
-    "wc",
-    "echo",
-    "printf",
-    "grep",
-    "egrep",
-    "fgrep",
-    "rg",
-    "ag",
-    "find",
-    "fd",
-    "tree",
-    "stat",
-    "file",
-    "du",
-    "df",
-    "cut",
-    "tr",
-    "nl",
-    "awk",
-    "sed",
-    "jq",
-    "yq",
-    "diff",
-    "cmp",
-    "comm",
-    "md5sum",
-    "sha1sum",
-    "sha256sum",
-    "shasum",
-    "basename",
-    "dirname",
-    "realpath",
-    "readlink",
-    "date",
-    "whoami",
-    "id",
-    "uname",
-    "hostname",
-    "env",
-    "printenv",
-    "which",
-    "type",
-    "ps",
-    "free",
-    "nproc",
-    "seq",
-    "column",
-    "xxd",
-    "od",
-    "strings",
-    "rev",
-    "fold",
-    "test",
-    "true",
-    "false",
-    "sleep",
-];
-
-const SIDE_EFFECT_COMMANDS: &[&str] = &[
-    "make", "cmake", "ninja", "meson", "bazel", "docker", "podman", "python", "python3", "node",
-    "deno", "bun", "go", "rustc", "gcc", "cc", "clang", "javac", "java", "gradle", "mvn", "dotnet",
-    "pytest", "tox", "jest", "mocha", "pnpm", "yarn", "pip", "pip3", "uv", "poetry", "bundle",
-    "rake", "webpack", "vite", "tsc", "esbuild",
-];
-
-fn first_verb_allowed(toks: &[&str], at: usize, allowed: &[&str], takes_value: &[&str]) -> bool {
-    let mut i = at + 1;
-    while i < toks.len() {
-        let t = toks[i];
-        if takes_value.contains(&t) {
-            i += 2;
-        } else if t.starts_with('-') || t.starts_with('+') {
-            i += 1;
-        } else {
-            return allowed.contains(&t);
-        }
-    }
-    true
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Segment {
     Parallel(Vec<usize>),
     Single(usize),
-}
-
-fn batchable(name: &str, args: &Value, read_only: &HashSet<String>) -> bool {
-    read_only.contains(name) || batchable_bash(name, args)
-}
-
-fn batchable_bash(name: &str, args: &Value) -> bool {
-    name == "bash"
-        && args
-            .get("command")
-            .and_then(Value::as_str)
-            .is_some_and(bash_is_batchable)
 }
 
 pub fn plan_segments(
@@ -240,7 +17,6 @@ pub fn plan_segments(
     known: &HashSet<String>,
     read_only: &HashSet<String>,
 ) -> Vec<Segment> {
-    let lane = known.contains("bash");
     let mut out = Vec::new();
     let mut run: Vec<usize> = Vec::new();
     let flush = |run: &mut Vec<usize>, out: &mut Vec<Segment>| {
@@ -250,8 +26,8 @@ pub fn plan_segments(
             out.extend(run.drain(..).map(Segment::Single));
         }
     };
-    for (idx, (_, name, args)) in tool_uses.iter().enumerate() {
-        if (lane && batchable_bash(name, args)) || read_only.contains(name) {
+    for (idx, (_, name, _)) in tool_uses.iter().enumerate() {
+        if (name == "bash" && known.contains(name)) || read_only.contains(name) {
             run.push(idx);
         } else {
             flush(&mut run, &mut out);
@@ -260,15 +36,6 @@ pub fn plan_segments(
     }
     flush(&mut run, &mut out);
     out
-}
-
-pub fn rewrite_conflicts(calls: &[(&str, &Value)], read_only: &HashSet<String>) -> Vec<usize> {
-    calls
-        .iter()
-        .enumerate()
-        .filter(|(_, (name, args))| !batchable(name, args, read_only))
-        .map(|(pos, _)| pos)
-        .collect()
 }
 
 pub const CANCEL_REPORT_GRACE: std::time::Duration = std::time::Duration::from_secs(3);

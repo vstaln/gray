@@ -523,6 +523,7 @@ impl Tui {
                                 id,
                                 content,
                                 is_error,
+                                elapsed_ms,
                             } => replay_tool_result(
                                 self,
                                 tool_calls,
@@ -530,6 +531,7 @@ impl Tui {
                                     id,
                                     content,
                                     is_error: *is_error,
+                                    elapsed_ms: *elapsed_ms,
                                 },
                                 cwd,
                                 display,
@@ -638,6 +640,7 @@ impl Tui {
                             id,
                             content,
                             is_error,
+                            elapsed_ms,
                         } = block
                         {
                             replay_tool_result(
@@ -647,6 +650,7 @@ impl Tui {
                                     id,
                                     content,
                                     is_error: *is_error,
+                                    elapsed_ms: *elapsed_ms,
                                 },
                                 cwd,
                                 display,
@@ -679,6 +683,7 @@ struct ReplayResult<'a> {
     id: &'a str,
     content: &'a str,
     is_error: bool,
+    elapsed_ms: Option<u64>,
 }
 
 fn replay_tool_result(
@@ -693,6 +698,7 @@ fn replay_tool_result(
         id,
         content,
         is_error,
+        elapsed_ms,
     } = result;
     let (name, args) = tool_calls
         .remove(id)
@@ -728,12 +734,17 @@ fn replay_tool_result(
     if is_error {
         header.truncate(1);
     }
-    if name == "bash"
-        && !crate::tool_fmt::is_background_bash(&name, args.as_ref())
-        && let Some(dur) = crate::tool_fmt::bash_output_elapsed(content)
-    {
-        crate::tool_fmt::append_tool_duration_str(&mut header, dur);
+    if name == "bash" && !crate::tool_fmt::is_background_bash(&name, args.as_ref()) {
+        if let Some(ms) = elapsed_ms {
+            crate::tool_fmt::append_tool_duration(
+                &mut header,
+                std::time::Duration::from_millis(ms),
+            );
+        } else if let Some(dur) = crate::tool_fmt::bash_output_elapsed(content) {
+            crate::tool_fmt::append_tool_duration_str(&mut header, dur);
+        }
     }
+    crate::tool_fmt::append_bash_exit(&mut header, &name, content);
     let mut lines = crate::tool_fmt::format_tool_result_lines_with_context(
         &name,
         args.as_ref(),

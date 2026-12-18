@@ -26,13 +26,8 @@ pub fn from_plugins(plugins: &[Arc<dyn Plugin>]) -> (Registry, Vec<Manifest>) {
     let manifests: Vec<Manifest> = plugins.iter().map(|p| p.manifest()).collect();
     let owners = merge_manifests(manifests.clone());
 
-    let desktop = plugins
-        .iter()
-        .any(|p| p.tools().iter().any(|t| t.def().name == "desktop_act"));
     let mut tools: Vec<Arc<dyn Tool>> = vec![Arc::new(
-        gray_tools::BashTool::default()
-            .with_plugin_env(merged_shell_env(plugins))
-            .with_desktop_tools(desktop),
+        gray_tools::BashTool::default().with_plugin_env(merged_shell_env(plugins)),
     )];
     for p in plugins {
         let owner_name = p.manifest().name;
@@ -573,17 +568,13 @@ async fn spawn_lock_plugin(
     let cache_stale = lazy_cache
         .as_deref()
         .and_then(|cache| crate::lazy::cache_is_stale(cache, &argv));
-    let lazy_manifest = if crate::lazy::lazy_enabled() {
-        lazy_cache
-            .as_deref()
-            .filter(|_| cache_stale != Some(true))
-            .and_then(|cache| crate::lazy::cached_manifest(cache, name))
-            .filter(|m| !(m.autostart && AUTOSTART.load(std::sync::atomic::Ordering::Relaxed)))
-    } else {
-        None
-    };
+    let lazy_manifest = lazy_cache
+        .as_deref()
+        .filter(|_| cache_stale != Some(true))
+        .and_then(|cache| crate::lazy::cached_manifest(cache, name))
+        .filter(|m| !(m.autostart && AUTOSTART.load(std::sync::atomic::Ordering::Relaxed)));
     if let Some(m) = lazy_manifest {
-        let p = crate::lazy::LazySidecarPlugin::new(argv.clone(), m);
+        let p = SidecarPlugin::lazy(argv.clone(), m);
         if let Some(h) = handler {
             p.set_host_handler(h.clone()).await;
         }
@@ -593,7 +584,7 @@ async fn spawn_lock_plugin(
             name: name.to_string(),
             error: None,
         });
-        return Some(p.arc() as Arc<dyn Plugin>);
+        return Some(p as Arc<dyn Plugin>);
     }
     match SidecarPlugin::spawn(argv).await {
         Ok(p) => {

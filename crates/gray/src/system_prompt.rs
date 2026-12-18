@@ -87,11 +87,8 @@ Before writing new code, check whether the codebase, the standard library, the p
 Before you finish, re-read the request and check every explicit requirement: names, formats, paths, and each \"must\".";
 
 const TOOL_BATCHING_GUIDANCE: &str = "\
-Tool batching: calls made in one turn all run, possibly concurrently, and their results \
-arrive together, so independent calls (several reads, build and tests) cost one round \
-instead of one each; chain across turns only when a call needs an earlier result. A bash \
-command still running at its timeout is not killed: it keeps running as a background job \
-and its completion wakes you later, so keep working or end your turn instead of polling.";
+Calls made in one turn cost one round, so batch independent calls (several reads, build \
+and tests); chain across turns only when a call needs an earlier result.";
 
 pub fn harness_facts(cache_ttl: Option<std::time::Duration>) -> String {
     let mut out = format!("{LEAN_GUIDANCE}\n\n{TOOL_BATCHING_GUIDANCE}");

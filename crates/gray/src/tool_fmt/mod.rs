@@ -254,7 +254,7 @@ enum CommandBody {
 
 fn command_body(command: &str) -> Option<CommandBody> {
     let full = command.trim();
-    if full.is_empty() || gray_tools::shell::label::read_only(full).is_some() {
+    if full.is_empty() {
         return None;
     }
     let core = gray_tools::shell::label::core_command(full).command;
@@ -629,7 +629,7 @@ pub fn format_tool_call_lines(
     let dim_style = Style::default().fg(crate::theme::theme().tool_dim);
 
     let head = match name {
-        "bash" => bash_header(args, cwd, bullet, action_style, cmd_style, dim_style),
+        "bash" => bash_header(args, bullet, action_style, cmd_style, dim_style),
         "write" => {
             let path = shorten_path(arg_path(args), cwd);
             let content = arg_content(args);
@@ -789,7 +789,6 @@ pub fn format_tool_call_lines(
 
 fn bash_header(
     args: &serde_json::Value,
-    cwd: Option<&Path>,
     bullet: Span<'static>,
     action_style: Style,
     cmd_style: Style,
@@ -839,18 +838,6 @@ fn bash_header(
                 .trim();
             let core = gray_tools::shell::label::core_command(full);
             let background = args.get("background").and_then(|v| v.as_bool()) == Some(true);
-
-            if !background && let Some(read) = gray_tools::shell::label::read_only(full) {
-                return read_header(
-                    &read,
-                    core.cwd,
-                    cwd,
-                    bullet,
-                    action_style,
-                    cmd_style,
-                    dim_style,
-                );
-            }
             let cli = cli_card_command(core.command);
             let shown = cli.unwrap_or(core.command);
             let cut = truncate_cmd(shown);
@@ -935,63 +922,13 @@ pub(crate) fn verbless_card(name: &str, args: &serde_json::Value) -> bool {
     if matches!(action, "output" | "status" | "cancel" | "list") {
         return false;
     }
-    let background = args.get("background").and_then(|v| v.as_bool()) == Some(true);
     let full = args
         .get("command")
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .trim();
     let core = gray_tools::shell::label::core_command(full);
-    if !background && gray_tools::shell::label::read_only(full).is_some() {
-        return false;
-    }
     cli_card_command(core.command).is_some()
-}
-
-fn read_header(
-    read: &gray_tools::shell::label::ReadOnly,
-    peeled_cd: Option<&str>,
-    cwd: Option<&Path>,
-    bullet: Span<'static>,
-    action_style: Style,
-    cmd_style: Style,
-    dim_style: Style,
-) -> Line<'static> {
-    use gray_tools::shell::label::Look;
-    let verb = match read.look {
-        Look::Viewed => "Viewed ",
-        Look::Read => "Read ",
-        Look::Listed => "Listed ",
-        Look::Searched => "Searched ",
-    };
-    let target = match read.look {
-        Look::Searched => read.targets.join(" "),
-        _ => read
-            .targets
-            .iter()
-            .map(|t| shorten_path(t, cwd))
-            .collect::<Vec<_>>()
-            .join(", "),
-    };
-    let target_style = match read.look {
-        Look::Viewed => Style::default()
-            .fg(crate::theme::theme().tool_path)
-            .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
-        _ => cmd_style,
-    };
-    let target = ellipsize_cells(&target);
-    let mut spans = vec![
-        bullet,
-        Span::styled(verb, action_style),
-        Span::styled(target, target_style),
-    ];
-    if let Some(detail) = &read.detail {
-        spans.push(Span::styled(format!(" \u{00b7} {detail}"), dim_style));
-    }
-    if let Some(dir) = peeled_cd.filter(|d| !d.trim().is_empty()) {
-        spans.push(Span::styled(format!(" \u{00b7} {dir}"), dim_style));
-    }
-    Line::from(spans)
 }
 
 pub fn is_background_bash(name: &str, args: Option<&serde_json::Value>) -> bool {
@@ -1119,16 +1056,12 @@ fn humanize_bash_notices(text: &str) -> String {
     out.join("\n")
 }
 
-const MODEL_HINTS: &[&str] = &[
-    "Continue other work",
-    "Moved to a background job",
-    "Not killed",
-];
+const MODEL_HINTS: &[&str] = &["Read more: "];
 
 fn running_line(fields: &str) -> String {
     let mut parts = fields.split(" \u{00b7} ");
     let id = job_label(parts.next().unwrap_or("job"));
-    let mut out = format!("running in background as {id}");
+    let mut out = format!("running in background as job {id}");
     for field in parts {
         if let Some(after) = field.strip_prefix("yielded after ") {
             let after = after.split(" (").next().unwrap_or(after);
@@ -1432,6 +1365,66 @@ fn strip_shell_fence(trimmed: &str) -> String {
         .replace("<\\/untrusted-output>", "</untrusted-output>")
 }
 
+fn drop_success_header(output: &str) -> String {
+    let lines: Vec<&str> = output.lines().collect();
+    let head_end = lines
+        .iter()
+        .position(|l| l.trim_start().starts_with("<untrusted-output"))
+        .unwrap_or(lines.len().min(1));
+    let is_header = |l: &str| {
+        let first = l.trim().split(" \u{00b7} ").next().unwrap_or("");
+        first == "no output" || first == "CR folded for display"
+    };
+    match lines[..head_end].iter().position(|l| is_header(l)) {
+        Some(i) => {
+            let mut kept = lines.clone();
+            kept.remove(i);
+            kept.join("\n")
+        }
+        None => output.to_string(),
+    }
+}
+
+fn strip_bash_summary(text: &str) -> String {
+    let mut lines: Vec<&str> = text.lines().collect();
+    if lines.first().is_some_and(|l| bash_exit_label(l).is_some()) {
+        lines.remove(0);
+    }
+    lines.retain(|l| {
+        !(l.starts_with("[exit code: ") && l.ends_with(']'))
+            && !(l.starts_with("[\u{2026} ") && l.ends_with(" omitted]"))
+    });
+    lines.join("\n").trim().to_string()
+}
+
+fn bash_exit_label(line: &str) -> Option<&str> {
+    let label = line.trim().split(" \u{00b7} ").next()?;
+    let code = label.strip_prefix("exit ")?;
+    code.split(' ')
+        .next()
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        .then_some(label)
+}
+
+pub fn append_bash_exit(headers: &mut [Line<'static>], name: &str, output: &str) {
+    let Some(line) = headers.first_mut().filter(|_| name == "bash") else {
+        return;
+    };
+    let Some(exit) = output
+        .trim_start()
+        .lines()
+        .next()
+        .and_then(bash_exit_label)
+        .filter(|label| !label.starts_with("exit 0"))
+    else {
+        return;
+    };
+    line.spans.push(Span::styled(
+        format!(" \u{00b7} {exit}"),
+        Style::default().fg(crate::theme::theme().error),
+    ));
+}
+
 fn drop_log_field(header: &str) -> String {
     const SEP: &str = " \u{00b7} ";
     let Some(start) = header.find(" \u{00b7} log ") else {
@@ -1521,7 +1514,9 @@ pub fn format_tool_result_lines_with_context(
 
     let trimmed = if tool_name == "bash" {
         let output = drop_view_echo(args, output.trim());
-        strip_shell_fence(&humanize_bash_notices(output))
+        strip_bash_summary(&strip_shell_fence(&humanize_bash_notices(
+            &drop_success_header(output),
+        )))
     } else {
         strip_shell_fence(output.trim())
     };
@@ -1564,8 +1559,11 @@ fn drop_view_echo<'a>(args: Option<&serde_json::Value>, output: &'a str) -> &'a 
     let viewed = args
         .and_then(|a| a.get("command"))
         .and_then(|v| v.as_str())
-        .and_then(gray_tools::shell::label::read_only)
-        .is_some_and(|r| r.look == gray_tools::shell::label::Look::Viewed);
+        .is_some_and(|c| {
+            gray_tools::shell::label::core_command(c)
+                .command
+                .starts_with("cat ")
+        });
     let (first, rest) = output.split_once('\n').unwrap_or((output, ""));
     if viewed
         && first.starts_with("Shown: ")

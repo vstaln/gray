@@ -20,43 +20,6 @@ fn load_lock(home: &Path) -> anyhow::Result<LockFile> {
     Ok(lock)
 }
 
-fn migrate_commands_json(home: &Path) {
-    let commands = home.join("plugins/commands.json");
-    if !commands.exists() {
-        return;
-    }
-    if let Err(e) = migrate_commands(home, &commands) {
-        log::warn!("commands.json migration skipped: {e:#}");
-    }
-}
-
-fn migrate_commands(home: &Path, commands: &Path) -> anyhow::Result<()> {
-    let _guard = gray_pkg::ops::hold_registry_lock_in(&home.join("plugins"))?;
-    let old = LockFile::load(commands)?;
-    let path = gray_plugin::lock::lock_path(home);
-    let mut lock = LockFile::load(&path)?;
-    let mut remaining = LockFile::default();
-    for (name, entry) in old.plugins {
-        match lock.plugins.get_mut(&name) {
-            Some(cur) => {
-                if cur.cli_argv.is_none() {
-                    cur.cli_argv = Some(entry.argv);
-                }
-            }
-            None => {
-                remaining.plugins.insert(name, entry);
-            }
-        }
-    }
-    lock.save(&path)?;
-    if remaining.plugins.is_empty() {
-        std::fs::rename(commands, commands.with_file_name("commands.json.migrated"))?;
-    } else {
-        remaining.save(commands)?;
-    }
-    Ok(())
-}
-
 fn validate_name(name: &str) -> anyhow::Result<()> {
     anyhow::ensure!(
         !name.is_empty()
@@ -194,7 +157,6 @@ fn unknown_part(bundle: &str, part: &str, parts: &[PartInfo]) -> anyhow::Error {
 }
 
 pub fn print_parts(home: &Path, target: &str) -> anyhow::Result<()> {
-    migrate_commands_json(home);
     let bundle = &installed_name(&load_lock(home)?, target);
     ensure_installed(home, bundle)?;
     let parts = parts_of(home, bundle);
@@ -540,7 +502,6 @@ fn disabled_bundle_note(lock: &LockFile, bundle: &str, line: String) -> String {
 
 pub fn toggle_managed(target: &str, on: bool) -> anyhow::Result<String> {
     let home = home()?;
-    migrate_commands_json(&home);
     let lock = load_lock(&home)?;
     if let Some((bundle, raw)) = target.split_once('/') {
         let bundle = installed_name(&lock, bundle);
@@ -792,7 +753,6 @@ async fn install_spec_body(
     force: bool,
     gate: TrustGate,
 ) -> anyhow::Result<Vec<String>> {
-    migrate_commands_json(home);
     if let Some(path) = std::env::var_os("GRAY_PLUGIN_PATH") {
         anyhow::ensure!(!path.is_empty(), "GRAY_PLUGIN_PATH is set but empty");
         return register_native_gated(home, Some(spec), Path::new(&path), force, gate).await;
@@ -1243,7 +1203,6 @@ pub fn print_capabilities(only: Option<&str>) -> anyhow::Result<()> {
 }
 
 pub(crate) fn grant_capability(home: &Path, name: &str, capability: &str) -> anyhow::Result<bool> {
-    migrate_commands_json(home);
     let declared = gray_plugin::capabilities::parse_declared(
         &metadata(home, name)
             .context("no cached manifest — is the plugin installed?")?
@@ -1277,7 +1236,6 @@ pub(crate) fn grant_capability(home: &Path, name: &str, capability: &str) -> any
 
 pub fn grant_all_capabilities(name: &str) -> anyhow::Result<()> {
     let home = home()?;
-    migrate_commands_json(&home);
     let declared = gray_plugin::capabilities::parse_declared(
         &metadata(&home, name)
             .context("no cached manifest — is the plugin installed?")?
@@ -1322,7 +1280,6 @@ pub fn installed_names(home: &Path) -> std::collections::BTreeSet<String> {
 }
 
 pub fn list_managed(home: &Path) -> anyhow::Result<Vec<ManagedPlugin>> {
-    migrate_commands_json(home);
     let lock = load_lock(home)?;
     Ok(lock
         .plugins
@@ -1377,7 +1334,6 @@ pub fn list_rows() -> anyhow::Result<Vec<ManagedRow>> {
 
 pub fn remove_managed(name: &str) -> anyhow::Result<()> {
     let home = home()?;
-    migrate_commands_json(&home);
     validate_name(name)?;
     let name = &installed_name(&load_lock(&home)?, name);
     ensure_installed(&home, name)?;
@@ -1426,7 +1382,6 @@ pub fn remove_managed(name: &str) -> anyhow::Result<()> {
 
 pub fn set_managed_enabled(name: &str, on: bool) -> anyhow::Result<()> {
     let home = home()?;
-    migrate_commands_json(&home);
     let name = &installed_name(&load_lock(&home)?, name);
     ensure_installed(&home, name)?;
     gray_pkg::ops::set_enabled(name, on)
@@ -1444,7 +1399,6 @@ pub fn global_target(name: &str) -> String {
 
 pub fn set_managed_global(name: &str, on: bool) -> anyhow::Result<()> {
     let home = home()?;
-    migrate_commands_json(&home);
     let name = &installed_name(&load_lock(&home)?, name);
     ensure_installed(&home, name)?;
     gray_pkg::ops::set_global(name, on)
@@ -1700,7 +1654,6 @@ fn disabled_hint(home: &Path, entry_home: &Path, project: Option<&LockFile>, nam
 fn user_home_lock(home: &Path) -> Option<(PathBuf, LockFile)> {
     let user = gray_core::paths::gray_user_home()
         .filter(|u| crate::providers::registry::differs(home, u))?;
-    migrate_commands_json(&user);
     let lock = load_lock(&user).ok()?;
     Some((user, lock))
 }
@@ -1772,7 +1725,6 @@ fn alias_cli_target(
 
 pub async fn forward(home: &Path, name: &str, rest: &[String]) -> anyhow::Result<()> {
     validate_name(name)?;
-    migrate_commands_json(home);
     let mut lock = load_lock(home)?;
     let project = std::env::current_dir()
         .ok()
@@ -2181,7 +2133,6 @@ pub async fn capture_slash(name: &str, args: &[String]) -> anyhow::Result<Option
         return Ok(None);
     }
     let home = home()?;
-    migrate_commands_json(&home);
     let mut lock = load_lock(&home)?;
     let project = std::env::current_dir()
         .ok()
@@ -2459,7 +2410,6 @@ fn build_completion_table(home: &Path, user_home: Option<&Path>) -> Option<Compl
     if let Some(user) = user_home.filter(|u| crate::providers::registry::differs(home, u)) {
         let user_lock_path = gray_plugin::lock::lock_path(user);
         stamps.push((user_lock_path.clone(), file_mtime(&user_lock_path)));
-        migrate_commands_json(user);
         if let Ok(user_lock) = load_lock(user) {
             scan_lock_completions(
                 user,
@@ -2505,7 +2455,6 @@ pub(crate) fn completions(query: &str) -> Vec<(String, String)> {
         return Vec::new();
     }
     let Ok(home) = home() else { return Vec::new() };
-    migrate_commands_json(&home);
     let user_home = gray_core::paths::gray_user_home();
     let mut out = Vec::new();
     let Ok(mut guard) = COMPLETIONS.lock() else {

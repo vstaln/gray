@@ -34,6 +34,7 @@ pub mod session_store;
 pub(crate) mod settings;
 pub mod setup;
 pub mod shell_drain;
+pub(crate) mod snapshot;
 pub mod spill;
 pub mod statusline;
 pub mod stdio;
@@ -608,22 +609,6 @@ pub struct Cli {
         help = "USD per 1M output tokens, for cost accounting"
     )]
     pub output_price: Option<f64>,
-
-    #[arg(
-        long,
-        requires = "one_shot_input",
-        value_name = "USD",
-        help = "USD per 1M cached input tokens, for cost accounting"
-    )]
-    pub cache_read_price: Option<f64>,
-
-    #[arg(
-        long,
-        requires = "one_shot_input",
-        value_name = "USD",
-        help = "USD per 1M cache-write input tokens, for cost accounting"
-    )]
-    pub cache_write_price: Option<f64>,
 
     #[arg(long, help = "Provider API key (env GRAY_API_KEY)")]
     pub api_key: Option<String>,

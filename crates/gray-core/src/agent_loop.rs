@@ -10,22 +10,11 @@ use crate::error::CoreError;
 use crate::event::{AgentEvent, CompactReason, StopReason, StreamEvent, Usage};
 use crate::message::{ChatRequest, ContentBlock, Message, Role, ThoughtSignature};
 
-const MAX_EMPTY_RETRIES: u8 = 2;
-
 const MAX_CUTOFFS: u8 = 3;
 
-const CUTOFF_NUDGE: &str = "Your last response hit the output token limit. Do not apologize, recap, or repeat yourself. Continue in smaller pieces and end with a tool call.";
+const CUTOFF_NUDGE: &str = "Your last response hit the output token limit. Do not apologize, recap, or repeat yourself. Break the remaining work into smaller pieces.";
 
 const OUTPUT_ROOM_CAP: usize = 32_000;
-
-fn repeat_nudge(name: &str, count: usize) -> Option<String> {
-    match count {
-        3 => Some(format!("\n\n[gray] This is the 3rd identical {name} call with the same arguments. Read the earlier result; if the task isn't done, change the approach or the arguments.")),
-        5 => Some(format!("\n\n[gray] 5 identical {name} calls in a row. The same call will keep giving the same result: try something different.")),
-        8 => Some("\n\n[gray] 8 identical calls in a row. Stop calling tools and reply with what you have and where you are stuck.".to_string()),
-        _ => None,
-    }
-}
 
 fn repair_args(schema: &serde_json::Value, args: serde_json::Value) -> serde_json::Value {
     use serde_json::Value;
@@ -75,120 +64,6 @@ fn repair_args(schema: &serde_json::Value, args: serde_json::Value) -> serde_jso
     Value::Object(map)
 }
 
-const MAX_ANNOUNCE_NUDGES: u8 = 1;
-
-const ANNOUNCE_NUDGE: &str = "You described what you were about to do but sent no tool call, so nothing ran. If the work is not finished, make the tool call now in whatever form this provider expects -- a native tool call where tools are native, otherwise the provider's own tool-call block. If it is finished, say so plainly and stop promising further steps.";
-
-const DEFERRAL_HINTS: [&str; 6] = [
-    "let me know",
-    "would you like",
-    "want me to",
-    "should i ",
-    "here's the plan",
-    "i can revert",
-];
-
-const ANNOUNCE_LEADS: [&str; 14] = [
-    "i'll ",
-    "i will ",
-    "let me ",
-    "i'm going to ",
-    "i am going to ",
-    "i'm about to ",
-    "i am about to ",
-    "next, i'll ",
-    "first, i'll ",
-    "then i'll ",
-    "now i'll ",
-    "checking ",
-    "looking at ",
-    "running ",
-];
-
-const ANNOUNCE_MAX_CHARS: usize = 600;
-
-fn numbered_item(line: &str) -> bool {
-    let digits = line.chars().take_while(char::is_ascii_digit).count();
-    digits > 0 && matches!(line[digits..].chars().next(), Some('.' | ')'))
-}
-
-fn delivered_answer(body: &str) -> bool {
-    body.lines().any(|line| {
-        let t = line.trim_start();
-        t.starts_with("- ")
-            || t.starts_with("* ")
-            || t.starts_with("+ ")
-            || t.starts_with('|')
-            || t.starts_with("```")
-            || numbered_item(t)
-    })
-}
-
-fn last_line(body: &str) -> &str {
-    body.lines()
-        .rev()
-        .find(|line| !line.trim().is_empty())
-        .unwrap_or(body)
-        .trim()
-}
-
-fn last_sentence(line: &str) -> &str {
-    let line = line.trim();
-    let bytes = line.as_bytes();
-    let mut start = 0;
-    for (i, byte) in bytes.iter().enumerate() {
-        if *byte != b'.' || !(i + 1 == bytes.len() || bytes[i + 1].is_ascii_whitespace()) {
-            continue;
-        }
-        let rest = line[i + 1..].trim_start();
-        if !rest.is_empty() {
-            start = line.len() - rest.len();
-        }
-    }
-    &line[start..]
-}
-
-fn announces_action(text: &str) -> bool {
-    let plain = text
-        .to_lowercase()
-        .replace(['\u{2019}', '\u{2018}'], "'")
-        .replace(['\u{201c}', '\u{201d}'], "\"");
-    let body = plain.trim();
-    if body.is_empty() || body.ends_with('?') {
-        return false;
-    }
-    if body.chars().count() > ANNOUNCE_MAX_CHARS || delivered_answer(body) {
-        return false;
-    }
-    if DEFERRAL_HINTS.iter().any(|h| body.contains(h)) {
-        return false;
-    }
-    let tail = last_line(body);
-    let sentence = last_sentence(tail);
-    if conditional_offer(sentence) {
-        return false;
-    }
-    ANNOUNCE_LEADS.iter().any(|lead| tail.contains(lead)) || sentence.ends_with(':')
-}
-
-const CONDITIONAL_LEADS: [&str; 4] = ["if ", "say ", "tell me", "unless "];
-
-const CONDITIONAL_HINTS: [&str; 5] = [
-    "if you ",
-    "once you ",
-    "when you ",
-    "whenever you ",
-    "unless you ",
-];
-
-fn conditional_offer(sentence: &str) -> bool {
-    let sentence = sentence.trim_start_matches(['"', '*', '_', ' ']);
-    CONDITIONAL_LEADS
-        .iter()
-        .any(|lead| sentence.starts_with(lead))
-        || CONDITIONAL_HINTS.iter().any(|hint| sentence.contains(hint))
-}
-
 const MAX_TURN_RETRIES: u8 = 8;
 
 const MAX_STREAM_STALL_RETRIES: u8 = 2;
@@ -198,16 +73,6 @@ fn silent_stall(e: &ProviderError) -> bool {
 }
 
 const MAX_TURN_RETRY_WAIT: std::time::Duration = std::time::Duration::from_secs(20 * 60);
-
-fn turn_retry_delay() -> std::time::Duration {
-    std::env::var("GRAY_TURN_RETRY_DELAY_MS")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .map_or(
-            std::time::Duration::from_secs(3),
-            std::time::Duration::from_millis,
-        )
-}
 
 fn retry_budget() -> std::time::Duration {
     std::time::Duration::from_secs(60)
@@ -441,7 +306,7 @@ fn turn_retry_wait(e: &ProviderError, attempt: u8) -> Option<std::time::Duration
     if !e.retryable() && !quota_flavored(e) && !routing_flavored(e) {
         return None;
     }
-    let backoff = turn_retry_delay().saturating_mul(1u32 << attempt.min(10));
+    let backoff = std::time::Duration::from_secs(3).saturating_mul(1u32 << attempt.min(10));
     Some(hint.map_or(backoff, |h| h.max(backoff)))
 }
 
@@ -473,6 +338,7 @@ impl Agent {
                             id,
                             content,
                             is_error,
+                            ..
                         } if content.len() >= crate::compact::ARC_STUB_MIN_BYTES => {
                             ContentBlock::ToolResult {
                                 id: id.clone(),
@@ -482,6 +348,7 @@ impl Agent {
                                     self.session_id.as_deref(),
                                 ),
                                 is_error: *is_error,
+                                elapsed_ms: None,
                             }
                         }
                         _ => block.clone(),
@@ -635,9 +502,17 @@ impl Agent {
 
     async fn apply_tool_after(&self, name: &str, output: &ToolOutput) -> ToolOutput {
         let mut output = output.clone();
+        if name == "bash"
+            && let Some(bridge) = &self.kit_bridge
+        {
+            bridge.attach_carried(&mut output);
+        }
         for hook in &self.hooks {
             if let Some(replacement) = hook.tool_after(name, &output).await {
-                output = replacement;
+                output = ToolOutput {
+                    elapsed_ms: replacement.elapsed_ms.or(output.elapsed_ms),
+                    ..replacement
+                };
             }
         }
         output
@@ -713,11 +588,7 @@ impl Agent {
         log::info!(target: "gray_agent", "agent run start ({} messages)", self.messages.len());
         let mut events = Vec::new();
 
-        let mut call_counts: std::collections::HashMap<String, usize> =
-            std::collections::HashMap::new();
         let mut cutoffs: u8 = 0;
-
-        let mut poll_rounds: usize = 0;
 
         let mut jobs_note_due = true;
 
@@ -734,9 +605,6 @@ impl Agent {
         let mut total_usage = Usage::default();
 
         let mut billed = Usage::default();
-        let mut empty_retries: u8 = 0;
-
-        let mut announce_nudges: u8 = 0;
 
         let mut turn_retries: u8 = 0;
 
@@ -768,8 +636,28 @@ impl Agent {
                     })
                 });
                 if !sent {
-                    self.messages
-                        .push(Message::user_injected(format!("[Context update]\n{text}")));
+                    let seen: std::collections::HashSet<&str> = self
+                        .messages
+                        .iter()
+                        .flat_map(|m| m.content.iter())
+                        .filter_map(|b| match b {
+                            ContentBlock::Text { text } => text.strip_prefix("[Context update]\n"),
+                            _ => None,
+                        })
+                        .flat_map(str::lines)
+                        .map(str::trim)
+                        .filter(|l| l.len() >= 80)
+                        .collect();
+                    let fresh: Vec<&str> =
+                        body.lines().filter(|l| !seen.contains(l.trim())).collect();
+                    let note = fresh
+                        .iter()
+                        .any(|l| !l.trim().is_empty())
+                        .then(|| fresh.join("\n"));
+                    if let Some(note) = note {
+                        self.messages
+                            .push(Message::user_injected(format!("[Context update]\n{note}")));
+                    }
                 }
             }
         }
@@ -1468,6 +1356,7 @@ impl Agent {
                             id: id.clone(),
                             content,
                             is_error: true,
+                            elapsed_ms: None,
                         }],
                     });
                 }
@@ -1477,17 +1366,10 @@ impl Agent {
 
             if text_is_empty && tool_uses.is_empty() && stop_reason != StopReason::MaxTokens {
                 self.messages.pop();
-                if empty_retries < MAX_EMPTY_RETRIES {
-                    empty_retries += 1;
-                    continue 'turn;
-                }
                 self.emit_turn_end(&billed).await;
                 return Err(CoreError::Provider(format!(
-                    "model ended its turn with no text or tool call ({} empty responses in a row, stop={stop_reason:?})",
-                    empty_retries + 1
+                    "model ended its turn with no text or tool call (stop={stop_reason:?})"
                 )));
-            } else if !text_is_empty || !tool_uses.is_empty() {
-                empty_retries = 0;
             }
 
             if stop_reason == StopReason::MaxTokens && tool_uses.is_empty() {
@@ -1503,19 +1385,6 @@ impl Agent {
 
             if tool_uses.is_empty() {
                 if self.collect_background_notifications(&ctx) {
-                    emit!(AgentEvent::MessageBoundary);
-                    continue 'turn;
-                }
-
-                if announce_nudges < MAX_ANNOUNCE_NUDGES
-                    && announces_action(&assistant.text_content())
-                {
-                    announce_nudges += 1;
-                    log::info!(
-                        target: "gray_agent",
-                        "turn ended with no tool call while announcing an action; nudging once"
-                    );
-                    self.messages.push(Message::user_injected(ANNOUNCE_NUDGE));
                     emit!(AgentEvent::MessageBoundary);
                     continue 'turn;
                 }
@@ -1541,33 +1410,6 @@ impl Agent {
 
             self.steps_completed = self.steps_completed.saturating_add(1);
 
-            const SIGNATURE_ABORT_REPEATS: usize = 12;
-            let mut nudges: std::collections::HashMap<String, String> =
-                std::collections::HashMap::new();
-            {
-                let mut next = std::collections::HashMap::new();
-                for (id, name, args) in &tool_uses {
-                    let key = format!("{name}:{args}");
-                    let count = call_counts.get(&key).copied().unwrap_or(0) + 1;
-                    next.insert(key, count);
-                    if let Some(text) = repeat_nudge(name, count) {
-                        nudges.insert(id.clone(), text);
-                    }
-                }
-                call_counts = next;
-                if let Some((key, count)) = call_counts
-                    .iter()
-                    .max_by_key(|(_, count)| **count)
-                    .filter(|(_, count)| **count >= SIGNATURE_ABORT_REPEATS)
-                {
-                    answer_pending_tools(self, &tool_uses, 0, "aborted: tool loop detected");
-                    self.emit_turn_end(&billed).await;
-                    return Err(CoreError::LoopDetected(format!(
-                        "same tool call {count}× in a row: {key}"
-                    )));
-                }
-            }
-
             let known: std::collections::HashSet<String> =
                 self.tools.iter().map(|t| t.name.clone()).collect();
             let read_only: std::collections::HashSet<String> = self
@@ -1577,7 +1419,6 @@ impl Agent {
                 .map(|t| t.name.clone())
                 .collect();
 
-            let round_start = self.messages.len();
             let segments = crate::parallel::plan_segments(&tool_uses, &known, &read_only);
             for segment in segments {
                 if let crate::parallel::Segment::Parallel(idxs) = segment {
@@ -1619,29 +1460,6 @@ impl Agent {
                         answer_pending_tools(self, &tool_uses, run_end, "cancelled by user");
                         self.emit_turn_end(&billed).await;
                         return Err(CoreError::Cancelled);
-                    }
-
-                    let demoted = {
-                        let calls: Vec<(&str, &serde_json::Value)> =
-                            ready.iter().map(|(_, n, a)| (n.as_str(), a)).collect();
-                        crate::parallel::rewrite_conflicts(&calls, &read_only)
-                    };
-                    if !demoted.is_empty() {
-                        let mut keep = Vec::with_capacity(ready.len());
-                        for (pos, item) in ready.drain(..).enumerate() {
-                            if demoted.contains(&pos) {
-                                inline_errors.insert(
-                                    item.0,
-                                    ToolOutput::error(format!(
-                                        "Tool '{}' was rewritten by a hook into a form that cannot run in parallel; not executed.",
-                                        item.1
-                                    )),
-                                );
-                            } else {
-                                keep.push(item);
-                            }
-                        }
-                        ready = keep;
                     }
 
                     for (idx, _, _) in &ready {
@@ -1701,6 +1519,7 @@ impl Agent {
                                     id: id.clone(),
                                     content: err.content,
                                     is_error: err.is_error,
+                                    elapsed_ms: None,
                                 }],
                             });
                             continue;
@@ -1773,6 +1592,7 @@ impl Agent {
                                 id: id.clone(),
                                 content: err.content,
                                 is_error: err.is_error,
+                                elapsed_ms: None,
                             }],
                         });
                         if ctx.cancel.is_cancelled() {
@@ -1827,6 +1647,7 @@ impl Agent {
                                 id: id.clone(),
                                 content: report.content,
                                 is_error: report.is_error,
+                                elapsed_ms: None,
                             }],
                         });
 
@@ -1853,46 +1674,7 @@ impl Agent {
                 });
             }
 
-            if !nudges.is_empty() {
-                for block in self.messages[round_start..]
-                    .iter_mut()
-                    .flat_map(|m| m.content.iter_mut())
-                {
-                    if let ContentBlock::ToolResult { id, content, .. } = block
-                        && let Some(text) = nudges.get(id.as_str())
-                    {
-                        content.push_str(text);
-                    }
-                }
-            }
-
-            let poll_round = !self.messages[round_start..].is_empty()
-                && self.messages[round_start..].iter().all(|m| {
-                    !m.content.is_empty()
-                        && m.content.iter().all(|b| match b {
-                            ContentBlock::ToolResult { content, .. } => is_job_progress(content),
-                            _ => false,
-                        })
-                });
-            if poll_round {
-                poll_rounds += 1;
-                const MAX_POLL_ROUNDS: usize = 20;
-                if poll_rounds >= MAX_POLL_ROUNDS {
-                    self.emit_turn_end(&billed).await;
-                    return Err(CoreError::LoopDetected(format!(
-                        "job polling exceeded {poll_rounds} consecutive rounds"
-                    )));
-                }
-                call_counts.clear();
-            } else {
-                poll_rounds = 0;
-            }
-
             emit!(AgentEvent::MessageBoundary);
         }
     }
-}
-
-fn is_job_progress(content: &str) -> bool {
-    content.starts_with("still running · job ")
 }

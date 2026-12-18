@@ -809,6 +809,7 @@ pub(crate) fn dispatch_agent_event(
                         {
                             crate::tool_fmt::append_tool_duration(&mut header, started.elapsed());
                         }
+                        crate::tool_fmt::append_bash_exit(&mut header, &name, output);
                         t.push_tool_box_lines(header, lines);
                     });
                 }

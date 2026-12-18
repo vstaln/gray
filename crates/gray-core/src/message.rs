@@ -57,6 +57,8 @@ pub enum ContentBlock {
         content: String,
         #[serde(default)]
         is_error: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        elapsed_ms: Option<u64>,
     },
 
     Thinking {
@@ -128,6 +130,7 @@ impl ContentBlock {
             id: id.into(),
             content: content.into(),
             is_error,
+            elapsed_ms: None,
         }
     }
 

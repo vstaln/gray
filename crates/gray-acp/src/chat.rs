@@ -406,12 +406,10 @@ impl Usage {
         })
         .unwrap_or(0);
         if input == 0 && output == 0 && total == 0 {
-            if used > 0 {
-                input = used;
-                total = used;
-            } else {
+            if used == 0 {
                 return None;
             }
+            total = used;
         }
         if cached > 0 && input < cached {
             input = input.saturating_add(cached);

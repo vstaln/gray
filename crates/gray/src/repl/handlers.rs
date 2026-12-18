@@ -97,9 +97,21 @@ pub(crate) async fn handle_sys(
 }
 
 pub(crate) fn undo_cut(messages: &[Message]) -> Option<usize> {
-    messages
-        .iter()
-        .rposition(|message| message.role == gray_core::message::Role::User)
+    messages.iter().rposition(crate::snapshot::is_prompt)
+}
+
+fn file_summary(files: &[String]) -> String {
+    match files.len() {
+        0 => String::new(),
+        1 => format!(" · restored {}", files[0]),
+        n if n <= 3 => format!(" · restored {}", files.join(", ")),
+        n => format!(
+            " · restored {}, {} and {} more files",
+            files[0],
+            files[1],
+            n - 2
+        ),
+    }
 }
 
 pub(crate) async fn handle_undo(
@@ -118,11 +130,6 @@ pub(crate) async fn handle_undo(
         say(tui, "nothing to undo (no turn of your own to drop)");
         return None;
     };
-    let resent = if retry {
-        messages[cut].text_content()
-    } else {
-        String::new()
-    };
     let kept: Vec<Message> = messages[..cut].to_vec();
 
     if let Some(state) = session_state
@@ -133,12 +140,89 @@ pub(crate) async fn handle_undo(
     }
     ag.set_messages(kept.clone());
     std::sync::Arc::make_mut(pending_history).truncate(kept.len());
-    let dropped = messages.len() - kept.len();
+    let sid = session_state
+        .as_ref()
+        .map(|s| s.session_id.as_str().to_string());
+    let draft = tui
+        .map(|t| t.lock().expect("tui lock").textarea.text().to_string())
+        .unwrap_or_default();
+    let undone = crate::snapshot::undo(sid.as_deref(), cut, &messages, &draft).await;
     say(
         tui,
-        &format!("undid the last turn · {dropped} messages out of context"),
+        &format!(
+            "\u{21b6} reverted{}{}",
+            file_summary(&undone.files),
+            if retry {
+                " · retrying"
+            } else {
+                " · /redo to bring it back"
+            }
+        ),
     );
-    (!resent.is_empty()).then_some(resent)
+    if let Some(e) = &undone.error {
+        say_err(tui, &format!("could not restore files: {e}"));
+    }
+    let prompt = messages[cut].text_content();
+    if retry {
+        return (!prompt.is_empty()).then_some(prompt);
+    }
+    if let (Some(t), Some(text)) = (tui, undone.replace_draft) {
+        let mut t = t.lock().expect("tui lock");
+        t.textarea.set_text(&text);
+        t.textarea.set_cursor(text.len());
+        let _ = t.draw();
+    }
+    None
+}
+
+pub(crate) async fn handle_redo(
+    agent: &mut Option<Agent>,
+    session_state: &mut Option<SessionState>,
+    pending_history: &mut std::sync::Arc<Vec<Message>>,
+    tui: Option<&crate::composer::SharedTui>,
+) {
+    let Some(ag) = agent.as_mut() else {
+        say(tui, "nothing to redo");
+        return;
+    };
+    let sid = session_state
+        .as_ref()
+        .map(|s| s.session_id.as_str().to_string());
+    let Some(redo) = crate::snapshot::redo(sid.as_deref(), ag.messages().len()).await else {
+        say(
+            tui,
+            "nothing to redo (send a new prompt and the undone turn is gone)",
+        );
+        return;
+    };
+    if let Some(state) = session_state.as_ref() {
+        for message in &redo.dropped {
+            if let Err(e) = state.store.append(&state.session_id, message).await {
+                say_err(tui, &format!("redo could not save the turn: {e}"));
+                break;
+            }
+        }
+    }
+    let mut messages = ag.messages().to_vec();
+    messages.extend(redo.dropped.iter().cloned());
+    std::sync::Arc::make_mut(pending_history).extend(redo.dropped.iter().cloned());
+    ag.set_messages(messages);
+    let files = match redo.files {
+        0 => String::new(),
+        1 => " · put 1 file back".to_string(),
+        n => format!(" · put {n} files back"),
+    };
+    say(tui, &format!("\u{21b7} brought the turn back{files}"));
+    if let Some(e) = &redo.error {
+        say_err(tui, &format!("could not put files back: {e}"));
+    }
+    if let Some(t) = tui {
+        let mut t = t.lock().expect("tui lock");
+        if t.textarea.text() == redo.prompt {
+            t.textarea.set_text("");
+            let _ = t.draw();
+        }
+    }
 }
 
 pub(crate) async fn reload_agent(
@@ -194,7 +278,6 @@ pub(crate) async fn switch_agent_model(
 pub(crate) struct ModelApply {
     pub(crate) model: String,
     pub(crate) clamped: Option<(String, String)>,
-    pub(crate) prev_effort: Option<String>,
 }
 
 pub(crate) fn apply_model_selection(
@@ -267,7 +350,6 @@ pub(crate) fn apply_model_selection_at(
     }
     config.model = Some(m.clone());
 
-    let prev_effort = config.thinking_effort.clone();
     match variant_tier.or_else(|| effort.map(str::to_string)) {
         Some(e) if std::env::var_os("GRAY_THINKING_EFFORT").is_none() => {
             config.thinking_effort = Some(e.clone());
@@ -295,12 +377,15 @@ pub(crate) fn apply_model_selection_at(
         crate::setup::save_saved_config_at(path, saved)
             .map_err(|e| format!("could not save the model choice: {e:#}"))?;
     }
-    Ok(ModelApply {
-        model: m,
-        clamped,
-        prev_effort,
-    })
+    Ok(ModelApply { model: m, clamped })
 }
+
+type PrevPick = (
+    Option<String>,
+    Option<bool>,
+    Option<bool>,
+    Option<(String, String)>,
+);
 
 async fn finish_model_pick(
     config: &mut Config,
@@ -309,9 +394,9 @@ async fn finish_model_pick(
     tui: Option<&crate::composer::SharedTui>,
     session_id: Option<&str>,
     hide_thinking: &mut bool,
-    (prev_effort, prev_show, prev_fast): (Option<String>, Option<bool>, Option<bool>),
+    (prev_effort, prev_show, prev_fast, clamped): PrevPick,
 ) {
-    let clamped = super::clamp_thinking_to_model(config);
+    let clamped = super::clamp_thinking_to_model(config).or(clamped);
     let show_changed = config.show_reasoning != prev_show;
     let fast_changed = config.fast_mode != prev_fast;
     if clamped.is_some() || config.thinking_effort != prev_effort || show_changed {
@@ -374,6 +459,7 @@ pub(crate) async fn apply_turn_model_switch(
             config.thinking_effort.clone(),
             config.show_reasoning,
             config.fast_mode,
+            None,
         );
         *config = slot.config;
         let mut hide_thinking = config.reasoning_hidden();
@@ -485,7 +571,7 @@ pub(crate) async fn handle_model_panes(
                 tui,
                 session_id,
                 hide_thinking,
-                (prev_effort, prev_show, prev_fast),
+                (prev_effort, prev_show, prev_fast, None),
             )
             .await;
         }
@@ -528,6 +614,8 @@ pub(crate) async fn handle_model(
     session_id: Option<&str>,
     hide_thinking: &mut bool,
 ) {
+    let prev_effort = config.thinking_effort.clone();
+    let (prev_show, prev_fast) = (config.show_reasoning, config.fast_mode);
     let applied = match apply_model_selection(config, &m, None, None) {
         Ok(a) => a,
         Err(msg) => {
@@ -535,47 +623,17 @@ pub(crate) async fn handle_model(
             return;
         }
     };
-    let m = applied.model;
-    if applied.clamped.is_some() || config.thinking_effort != applied.prev_effort {
-        *hide_thinking = config.reasoning_hidden();
+    if tui.is_none() {
+        say(None, &format!("✓ Model set to {}", applied.model));
     }
-    if let Some(shared) = tui {
-        let mut t = shared.lock().expect("tui lock");
-        t.set_model(m.clone());
-        t.set_model_label(crate::setup::composite_label_for(config));
-        t.set_model_label_parts(crate::setup::composite_label_parts_for(config));
-        if config.thinking_effort != applied.prev_effort
-            && let Some(eff) = &config.thinking_effort
-        {
-            t.set_thinking_effort(crate::setup::effort_chip(eff, config));
-            t.set_hide_thinking(*hide_thinking);
-        }
-        t.push_action("Model set to", Some(&m));
-        if let Some((old, new)) = &applied.clamped {
-            super::notice::push_notice(
-                &mut t,
-                "Thinking effort clamped",
-                &format!("from {old} to {new} (not supported by this model)"),
-                false,
-            );
-        }
-        t.ensure_gap();
-        let _ = t.draw();
-    } else {
-        say(None, &format!("✓ Model set to {m}"));
-        if let Some((old, new)) = &applied.clamped {
-            say(
-                None,
-                &format!(
-                    "Thinking effort clamped from {old} to {new} (not supported by this model)"
-                ),
-            );
-        }
-    }
-    if crate::setup::get_user_context_window().is_none()
-        && crate::setup::get_cached_model_context(&m).is_none()
-    {
-        crate::setup::warm_model_context_cache(config);
-    }
-    switch_agent_model(agent, config, cwd, session_id, tui).await;
+    finish_model_pick(
+        config,
+        cwd,
+        agent,
+        tui,
+        session_id,
+        hide_thinking,
+        (prev_effort, prev_show, prev_fast, applied.clamped),
+    )
+    .await;
 }

@@ -488,13 +488,9 @@ pub async fn run_stdio_mode(
     crate::setup::set_active_model_provider(&config.base_url);
 
     if !config.bare {
-        tokio::spawn(crate::setup::fetch_models_dev_context());
+        tokio::spawn(crate::setup::fetch_openrouter_catalog());
         tokio::spawn(crate::setup::fetch_provider_metadata());
         tokio::spawn(crate::setup::fetch_recommended_models());
-        if crate::setup::get_user_context_window().is_none() {
-            tokio::spawn(crate::setup::fetch_litellm_context_windows());
-            tokio::spawn(crate::setup::fetch_openrouter_rates());
-        }
         if !config.uses_plugin_credentials() && config.context_window.is_none() {
             let base = config.base_url.clone();
             let key = config.api_key.clone();
@@ -598,20 +594,7 @@ pub async fn run_stdio_mode(
         );
     }
 
-    if config.thinking_effort.is_none()
-        && crate::setup::model_supports_reasoning(&config.model.clone().unwrap_or_default())
-            != Some(false)
-    {
-        config.thinking_effort = Some("high".to_string());
-        if let Ok(path) = crate::setup::saved_config_path() {
-            let _cfg_lock = crate::setup::lock_saved_config_at(&path)?;
-            let mut saved = crate::setup::load_saved_config_at(&path);
-            if saved.thinking_effort.is_none() {
-                saved.thinking_effort = Some("high".to_string());
-                crate::setup::save_saved_config_at(&path, &saved)?;
-            }
-        }
-    }
+    crate::setup::catalog::default_thinking_effort(config)?;
 
     sync_session(&sess);
     emit(

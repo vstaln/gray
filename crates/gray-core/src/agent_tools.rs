@@ -12,6 +12,7 @@ pub(crate) fn insert_synthetic(agent: &mut Agent, at: usize, id: &str, reason: &
                 id: id.to_string(),
                 content: format!("[{reason}]"),
                 is_error: true,
+                elapsed_ms: None,
             }],
         },
     );

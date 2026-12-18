@@ -206,7 +206,7 @@ pub(crate) use commands::{REGISTRY, completion_fill, completion_matches_dyn, is_
 pub use commands::{ReplCommand, ResumeArgs, SysAction, parse_command};
 pub(crate) use format::build_user_message_with_attachments;
 pub use format::{THINKING_STYLE, fmt_usage, format_core_error};
-pub(crate) use handlers::{handle_model, handle_sys, handle_undo, reload_agent};
+pub(crate) use handlers::{handle_model, handle_redo, handle_sys, handle_undo, reload_agent};
 pub(crate) use plugin_cmds::handle_plugin_command;
 pub(crate) use session::{
     dispatch_agent_event, handle_resume, maybe_overflow_compact, persist_turn_messages,
@@ -627,14 +627,10 @@ pub async fn run_repl_mode(
         crate::setup::warm_model_context_cache(config);
     }
     if !config.bare {
-        tokio::spawn(crate::setup::fetch_models_dev_context());
+        tokio::spawn(crate::setup::fetch_openrouter_catalog());
         tokio::spawn(crate::setup::fetch_provider_metadata());
         tokio::spawn(crate::setup::fetch_recommended_models());
         crate::default_plugins::spawn_migrate();
-        if crate::setup::get_user_context_window().is_none() {
-            tokio::spawn(crate::setup::fetch_litellm_context_windows());
-            tokio::spawn(crate::setup::fetch_openrouter_rates());
-        }
     }
 
     tokio::spawn(spawn_ctrl_c_policy());
@@ -665,7 +661,7 @@ pub async fn run_repl_mode(
         crate::setup::set_user_keep_recent_tokens(config.context_keep);
 
         if crate::setup::get_user_context_window().is_none() {
-            tokio::spawn(crate::setup::fetch_litellm_context_windows());
+            tokio::spawn(crate::setup::fetch_openrouter_catalog());
             if let Some(m) = config.model.clone()
                 && crate::setup::get_cached_model_context(&m).is_none()
             {
@@ -1033,20 +1029,7 @@ pub async fn run_repl_mode(
 
     let mut hide_thinking = config.reasoning_hidden();
 
-    if config.thinking_effort.is_none()
-        && crate::setup::model_supports_reasoning(&config.model.clone().unwrap_or_default())
-            != Some(false)
-    {
-        config.thinking_effort = Some("high".to_string());
-        if let Ok(path) = crate::setup::saved_config_path() {
-            let _cfg_lock = crate::setup::lock_saved_config_at(&path)?;
-            let mut saved = crate::setup::load_saved_config_at(&path);
-            if saved.thinking_effort.is_none() {
-                saved.thinking_effort = Some("high".to_string());
-                crate::setup::save_saved_config_at(&path, &saved)?;
-            }
-        }
-    }
+    crate::setup::catalog::default_thinking_effort(config)?;
 
     let mut pending_command: Option<ReplCommand> = None;
     let mut pending_images: Vec<std::path::PathBuf> = Vec::new();

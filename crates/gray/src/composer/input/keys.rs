@@ -249,6 +249,7 @@ pub(super) fn apply(tui: &mut Tui, a: Action) -> Option<KeyOutcome> {
             t.textarea.replace_range(cur..end, "");
         }),
         Action::Yank => yank_killed(tui),
+        Action::Undo => (!tui.is_task_running).then(|| InlineCommand("/undo".to_string())),
     }
 }
 

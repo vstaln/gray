@@ -63,11 +63,7 @@ pub fn get_cached_model_context(model_id: &str) -> Option<usize> {
 }
 
 pub fn cache_model_context_if_absent(model_id: &str, length: usize) {
-    cache_model_context_with_source(model_id, length, "litellm", false);
-}
-
-pub fn cache_models_dev_if_absent(model_id: &str, length: usize) {
-    cache_model_context_with_source(model_id, length, "models.dev", false);
+    cache_model_context_with_source(model_id, length, "plugin", false);
 }
 
 pub(super) fn cache_model_context_with_source(

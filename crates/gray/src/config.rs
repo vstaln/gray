@@ -345,16 +345,11 @@ impl Config {
             saved.lean.unwrap_or(true)
         };
 
-        let background_compaction_env = env("GRAY_BACKGROUND_COMPACTION");
-        let background_compaction = !bare
-            && match background_compaction_env.as_deref().map(str::trim) {
-                Some("1") => true,
-                Some("0") => false,
-                _ => saved.background_compaction.unwrap_or(true),
-            };
+        let background_compaction = !bare && saved.background_compaction.unwrap_or(true);
 
-        let compaction_model = env("GRAY_COMPACTION_MODEL")
-            .or_else(|| saved.compaction_model.clone())
+        let compaction_model = saved
+            .compaction_model
+            .clone()
             .map(|m| m.trim().to_string())
             .filter(|m| !m.is_empty());
 

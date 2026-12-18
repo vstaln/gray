@@ -92,6 +92,9 @@ pub struct ToolOutput {
 
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<Box<Usage>>,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elapsed_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -117,6 +120,7 @@ impl ToolOutput {
             images: Vec::new(),
             media: Vec::new(),
             usage: None,
+            elapsed_ms: None,
         }
     }
     pub fn error(content: impl Into<String>) -> Self {
@@ -126,6 +130,7 @@ impl ToolOutput {
             images: Vec::new(),
             media: Vec::new(),
             usage: None,
+            elapsed_ms: None,
         }
     }
 
@@ -136,6 +141,7 @@ impl ToolOutput {
             images: vec![AttachedImage { media_type, data }],
             media: Vec::new(),
             usage: None,
+            elapsed_ms: None,
         }
     }
 
@@ -144,6 +150,7 @@ impl ToolOutput {
             id: id.to_string(),
             content: self.content.clone(),
             is_error: self.is_error,
+            elapsed_ms: self.elapsed_ms,
         }];
         for img in &self.images {
             blocks.push(ContentBlock::image(&img.media_type, &img.data));

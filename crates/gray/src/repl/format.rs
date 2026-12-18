@@ -309,9 +309,7 @@ pub(crate) fn error_detail_text(e: &CoreError) -> Option<String> {
         | CoreError::ContextOverflow(s)
         | CoreError::ServerError(s)
         | CoreError::Stream(s) => Some(display_provider_detail(s)),
-        CoreError::LoopDetected(s) | CoreError::BudgetExhausted(s) => {
-            Some(truncate_chars(s, 600).to_string())
-        }
+        CoreError::BudgetExhausted(s) => Some(truncate_chars(s, 600).to_string()),
         CoreError::Quota { message, .. } => Some(truncate_chars(message, 600).to_string()),
         _ => None,
     }
@@ -407,7 +405,6 @@ pub fn format_core_error(e: &CoreError, base_url: &str) -> String {
         CoreError::Stream(_) => format!(
             "✗ Stream broken (retryable):\n  {short}\n  Retrying the turn usually succeeds."
         ),
-        CoreError::LoopDetected(_) => format!("✗ Tool loop detected (not retryable): {short}"),
         CoreError::BudgetExhausted(_) => format!("✗ Budget reached: {short}"),
         CoreError::Cancelled => "■ Cancelled.".to_string(),
         _ => format!(

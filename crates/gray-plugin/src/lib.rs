@@ -20,7 +20,7 @@ mod provider;
 pub mod scan;
 pub mod sidecar;
 
-pub use lazy::{LazySidecarPlugin, cached_manifest, lazy_enabled};
+pub use lazy::cached_manifest;
 pub use live::LiveRegistry;
 pub use sidecar::{refresh_dynamic_tools, set_active_model};
 

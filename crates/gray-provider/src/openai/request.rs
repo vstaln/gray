@@ -224,6 +224,7 @@ pub(super) fn map_chat_request(
                             id,
                             content,
                             is_error,
+                            ..
                         } => {
                             tool_results.push((id, content, is_error));
                         }
@@ -336,6 +337,7 @@ pub(super) fn map_chat_request(
                             id,
                             content,
                             is_error,
+                            ..
                         } => {
                             tool_results.push((id, wire_tool_output(content, is_error)));
                         }
@@ -644,6 +646,7 @@ pub(super) fn map_chat_to_responses(
                             id,
                             content,
                             is_error,
+                            ..
                         } => {
                             if !text_parts.is_empty() {
                                 input.push(serde_json::json!({"role": role_str, "content": text_parts.join("\n")}));
@@ -716,6 +719,7 @@ pub(super) fn map_chat_to_responses(
                             id,
                             content,
                             is_error,
+                            ..
                         } => tool_results.push((id, content, is_error)),
                     }
                 }

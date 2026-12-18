@@ -26,15 +26,15 @@ pub enum EndpointProbe {
 }
 
 pub(super) async fn probe_endpoint_async(base: String) -> EndpointProbe {
-    let Ok(client) = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(3))
-        .user_agent(concat!("gray/", env!("CARGO_PKG_VERSION")))
-        .build()
-    else {
-        return EndpointProbe::Down;
-    };
+    let client = crate::util::http_client();
     for url in model_list_candidates(base.trim_end_matches('/')) {
-        let Ok(resp) = client.get(&url).send().await else {
+        let Ok(resp) = client
+            .get(&url)
+            .timeout(std::time::Duration::from_secs(3))
+            .header(reqwest::header::USER_AGENT, crate::util::USER_AGENT)
+            .send()
+            .await
+        else {
             continue;
         };
         let status = resp.status();
@@ -105,12 +105,9 @@ pub fn probe_local_endpoints() -> Vec<LocalEndpointSuggestion> {
                             .build()
                             .ok()?;
                         rt.block_on(async {
-                            let client = reqwest::Client::builder()
-                                .timeout(std::time::Duration::from_millis(250))
-                                .build()
-                                .ok()?;
-                            client
+                            crate::util::http_client()
                                 .get(format!("{url}/models"))
+                                .timeout(std::time::Duration::from_millis(250))
                                 .send()
                                 .await
                                 .ok()
@@ -127,17 +124,12 @@ pub fn probe_local_endpoints() -> Vec<LocalEndpointSuggestion> {
 }
 
 pub(super) async fn fetch_models_async(base: String, key: Option<String>) -> Vec<(String, String)> {
-    let client = match reqwest::Client::builder()
-        .timeout(std::time::Duration::from_millis(3000))
-        .user_agent(concat!("gray/", env!("CARGO_PKG_VERSION")))
-        .build()
-    {
-        Ok(c) => c,
-        Err(_) => return Vec::new(),
-    };
-
+    let client = crate::util::http_client();
     for url in model_list_candidates(base.trim_end_matches('/')) {
-        let mut req = client.get(&url);
+        let mut req = client
+            .get(&url)
+            .timeout(std::time::Duration::from_millis(3000))
+            .header(reqwest::header::USER_AGENT, crate::util::USER_AGENT);
         if let Some(k) = &key
             && !k.is_empty()
         {

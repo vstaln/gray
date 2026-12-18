@@ -249,19 +249,43 @@ pub async fn run_print_mode_with_session(
     continue_last: bool,
     limits: PrintLimits,
 ) -> anyhow::Result<()> {
+    run_metered(
+        config,
+        Some(prompt),
+        Message::user(prompt),
+        session,
+        continue_last,
+        limits,
+        None,
+    )
+    .await
+}
+
+async fn run_metered(
+    config: &Config,
+    prompt: Option<&str>,
+    user_message: Message,
+    session: Option<&str>,
+    continue_last: bool,
+    limits: PrintLimits,
+    mut output: Option<&mut JsonOutput>,
+) -> anyhow::Result<()> {
     let meter = crate::print_meter::Meter::new(
         limits,
         config.model.as_deref(),
         config.max_cost_micros,
         config.max_wall_secs,
     )?;
+    if let Some(out) = output.as_deref_mut() {
+        out.meter = Some(meter.clone());
+    }
     run_print_inner(
         config,
-        Some(prompt),
-        Message::user(prompt),
+        prompt,
+        user_message,
         session,
         continue_last,
-        None,
+        output,
         Some(&meter),
     )
     .await
@@ -318,27 +342,16 @@ async fn run_print_mode_json_message(
         labels: HashMap::new(),
         previews: HashMap::new(),
     };
-    let result = match crate::print_meter::Meter::new(
+    let result = run_metered(
+        config,
+        None,
+        user_message,
+        session,
+        continue_last,
         limits,
-        config.model.as_deref(),
-        config.max_cost_micros,
-        config.max_wall_secs,
-    ) {
-        Ok(meter) => {
-            output.meter = Some(meter.clone());
-            run_print_inner(
-                config,
-                None,
-                user_message,
-                session,
-                continue_last,
-                Some(&mut output),
-                Some(&meter),
-            )
-            .await
-        }
-        Err(error) => Err(error),
-    };
+        Some(&mut output),
+    )
+    .await;
 
     for row in output.take_text(true) {
         output.write(row)?;
@@ -393,9 +406,16 @@ pub fn write_structured_input_error(error: &InputError) {
 pub const EXIT_TURN_FAILED: i32 = 1;
 pub const EXIT_INFRA: i32 = 3;
 
-#[derive(Debug, thiserror::Error)]
-#[error("{0}")]
+#[derive(Debug)]
 pub struct SavedPrintFailure(String);
+
+impl std::fmt::Display for SavedPrintFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for SavedPrintFailure {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrintFailure {
@@ -463,7 +483,6 @@ impl PrintFailure {
             "stream_broken" => "The provider dropped the response stream.",
             "connection_failed" => "Could not reach the provider.",
             "timeout" => "The provider did not answer in time.",
-            "loop_detected" => "Agent stopped on a repeated-tool loop.",
             "budget_exhausted" => "Execution budget reached.",
             "cancelled" => "Cancelled.",
             "serialization" => "Serialization failure.",
@@ -788,31 +807,34 @@ fn tool_detail(name: &str, args: &serde_json::Value, preview: Option<&str>) -> O
     }
     match name {
         "bash" | "shell" => arg("command").map(|c| disclose(c, DETAIL_CAP)),
-        "read" | "view" | "cat" => {
-            let path = arg("path")?;
-
-            let (Some(start), Some(limit)) = (
-                args.get("offset").and_then(|v| v.as_u64()),
-                args.get("limit").and_then(|v| v.as_u64()),
-            ) else {
-                return Some(disclose(path, DETAIL_CAP));
-            };
-            if start == 0 || limit == 0 {
-                return Some(disclose(path, DETAIL_CAP));
-            }
-            Some(disclose(
-                &format!("{path} L{start}-{}", start + limit - 1),
-                DETAIL_CAP,
-            ))
-        }
-        "write" | "edit" | "apply_patch" | "create" | "str_replace" => {
-            arg("path").map(|p| disclose(p, DETAIL_CAP))
-        }
         _ => None,
     }
 }
 
 struct RunningGuard(Option<std::path::PathBuf>);
+
+#[cfg(unix)]
+fn remove_dead_running_rows(dir: &std::path::Path) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let Some(pid) = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.parse::<libc::pid_t>().ok())
+            .filter(|pid| *pid > 0)
+        else {
+            continue;
+        };
+        let gone = unsafe { libc::kill(pid, 0) } != 0
+            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+        if gone {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn remove_dead_running_rows(_dir: &std::path::Path) {}
 
 #[cfg(unix)]
 fn parent_id() -> u32 {
@@ -833,6 +855,7 @@ impl RunningGuard {
         if std::fs::create_dir_all(&dir).is_err() {
             return Self(None);
         }
+        remove_dead_running_rows(&dir);
         let pid = std::process::id();
         let path = dir.join(format!("{pid}.json"));
         let task: String = task.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -1330,11 +1353,6 @@ async fn run_print_inner(
             && crate::turn_caps::process_start().elapsed().as_secs() >= max
         {
             wall_expired.store(true, std::sync::atomic::Ordering::Relaxed);
-            run_result = Err(map_err(gray_core::error::CoreError::BudgetExhausted(
-                format!(
-                    "max wall time {max}s reached — stopping (raise with --max-wall-secs SECS)"
-                ),
-            )));
             break;
         }
         if let Err(error) = &run_result {
@@ -1386,18 +1404,7 @@ async fn run_print_inner(
             }
             tokio::select! {
                 _ = tokio::time::sleep(wait) => {}
-                _ = cancel.cancelled() => {
-                    if wall_expired.load(std::sync::atomic::Ordering::Relaxed)
-                        && let Some(max) = config.max_wall_secs
-                    {
-                        run_result = Err(map_err(gray_core::error::CoreError::BudgetExhausted(
-                            format!(
-                                "max wall time {max}s reached — stopping (raise with --max-wall-secs SECS)"
-                            ),
-                        )));
-                    }
-                    break;
-                }
+                _ = cancel.cancelled() => break,
             }
             if json_turn.is_some() {
                 let row = quota_row(
@@ -1442,18 +1449,7 @@ async fn run_print_inner(
             }
             tokio::select! {
                 _ = exec.wait_for_notification(&ctx, std::time::Duration::from_secs(1)) => {}
-                _ = cancel.cancelled() => {
-                    if wall_expired.load(std::sync::atomic::Ordering::Relaxed)
-                        && let Some(max) = config.max_wall_secs
-                    {
-                        run_result = Err(map_err(gray_core::error::CoreError::BudgetExhausted(
-                            format!(
-                                "max wall time {max}s reached — stopping (raise with --max-wall-secs SECS)"
-                            ),
-                        )));
-                    }
-                    break;
-                }
+                _ = cancel.cancelled() => break,
             }
             continue;
         }
@@ -1477,7 +1473,6 @@ async fn run_print_inner(
     }
     if wall_expired.load(std::sync::atomic::Ordering::Relaxed)
         && let Some(max) = config.max_wall_secs
-        && run_result.as_ref().err().is_some_and(is_cancelled)
     {
         run_result = Err(map_err(gray_core::error::CoreError::BudgetExhausted(
             format!("max wall time {max}s reached — stopping (raise with --max-wall-secs SECS)"),

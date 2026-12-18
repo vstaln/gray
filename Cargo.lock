@@ -789,7 +789,7 @@ dependencies = [
 
 [[package]]
 name = "gray"
-version = "0.2.52"
+version = "0.2.60"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -817,7 +817,6 @@ dependencies = [
  "shlex",
  "strsim",
  "tempfile",
- "thiserror 2.0.20",
  "tokio",
  "tokio-util",
  "unicode-width 0.2.0",
@@ -829,7 +828,7 @@ dependencies = [
 
 [[package]]
 name = "gray-acp"
-version = "0.2.52"
+version = "0.2.60"
 dependencies = [
  "libc",
  "serde",
@@ -840,7 +839,7 @@ dependencies = [
 
 [[package]]
 name = "gray-core"
-version = "0.2.52"
+version = "0.2.60"
 dependencies = [
  "async-trait",
  "base64",
@@ -859,7 +858,7 @@ dependencies = [
 
 [[package]]
 name = "gray-markdown"
-version = "0.2.52"
+version = "0.2.60"
 dependencies = [
  "anstyle",
  "anstyle-lossy",
@@ -878,7 +877,7 @@ dependencies = [
 
 [[package]]
 name = "gray-pkg"
-version = "0.2.52"
+version = "0.2.60"
 dependencies = [
  "anyhow",
  "axum",
@@ -898,7 +897,7 @@ dependencies = [
 
 [[package]]
 name = "gray-plugin"
-version = "0.2.52"
+version = "0.2.60"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -919,7 +918,7 @@ dependencies = [
 
 [[package]]
 name = "gray-provider"
-version = "0.2.52"
+version = "0.2.60"
 dependencies = [
  "async-trait",
  "base64",
@@ -937,7 +936,7 @@ dependencies = [
 
 [[package]]
 name = "gray-tools"
-version = "0.2.52"
+version = "0.2.60"
 dependencies = [
  "async-trait",
  "base64",

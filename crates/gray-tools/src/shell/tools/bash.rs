@@ -65,8 +65,6 @@ pub struct BashTool {
     cwd: Mutex<BTreeMap<String, (PathBuf, PathBuf)>>,
 
     plugin_env: std::sync::RwLock<PluginEnv>,
-
-    desktop: bool,
 }
 
 impl BashTool {
@@ -74,11 +72,6 @@ impl BashTool {
     /// merged once when the registry is built.
     pub fn with_plugin_env(self, env: PluginEnv) -> Self {
         *self.plugin_env.write().unwrap_or_else(|e| e.into_inner()) = env;
-        self
-    }
-
-    pub fn with_desktop_tools(mut self, desktop: bool) -> Self {
-        self.desktop = desktop;
         self
     }
 
@@ -125,8 +118,8 @@ impl BashTool {
             && earlier
                 .content
                 .lines()
-                .last()
-                .is_some_and(|l| l.starts_with("[exit code: 0,"));
+                .take_while(|l| !l.starts_with("<untrusted-output>"))
+                .all(|l| !l.starts_with("exit ") || l.starts_with("exit 0 ("));
         if !succeeded {
             let mut out = earlier;
             out.content.push_str(&format!(
@@ -161,7 +154,7 @@ impl Tool for BashTool {
     }
 
     fn def(&self) -> ToolDef {
-        tool_def(jobs_enabled(), self.desktop)
+        tool_def(jobs_enabled())
     }
 
     fn drain_notifications(&self, ctx: &ToolContext) -> Vec<String> {
@@ -203,15 +196,13 @@ impl Tool for BashTool {
             explicit
         };
 
-        let running_before = self.jobs.live_ids(ctx);
-
         let log_path = log_path(ctx);
         let start = Instant::now();
 
         let cwd_report =
             std::env::temp_dir().join(format!("gray-cwd-{}.txt", uuid::Uuid::new_v4()));
-        let capture_ps =
-            crate::shell::exit::masks_pipeline(&command) && crate::shell::spawn::pipestatus_shell();
+        let capture_ps = crate::shell::split::split_pipeline(&command).len() > 1
+            && crate::shell::spawn::pipestatus_shell();
         let ps_report = capture_ps
             .then(|| std::env::temp_dir().join(format!("gray-ps-{}", uuid::Uuid::new_v4())));
         let spawned = match spawn(
@@ -233,7 +224,7 @@ impl Tool for BashTool {
         };
         #[cfg(not(windows))]
         let guard = crate::shell::kill::GroupGuard::new(spawned.pgid);
-        let mut out = run_command(
+        let out = run_command(
             command,
             log_path,
             secs,
@@ -250,17 +241,6 @@ impl Tool for BashTool {
 
         self.adopt_reported_cwd(ctx, &cwd_report);
 
-        if let Some(footer) = self.jobs.footer(ctx, &running_before) {
-            let at = out
-                .content
-                .rfind("\n[")
-                .filter(|&i| {
-                    let line = &out.content[i + 1..];
-                    line.starts_with("[exit code:") || line.starts_with("[killed:")
-                })
-                .unwrap_or(out.content.len());
-            out.content.insert_str(at, &format!("\n{footer}"));
-        }
         if let Some(tail) = image_tail {
             return self.claim_trailing_image(ctx, &tail, out);
         }
@@ -268,24 +248,13 @@ impl Tool for BashTool {
     }
 }
 
-fn tool_def(jobs: bool, desktop: bool) -> ToolDef {
-    const CAT: &str =
-        "`cat` bare image, video, PDF or audio paths (as the whole command) to view them.";
-    const GUI_ONLY: &str = "GUI-only includes verification: never inspect output files directly, even metadata. Use a GUI viewer if needed.";
-    const FIELDS: &str = "Select the field, stop if focus changes and verify values, range and recipients once before confirming. If a shortcut fails, use the visible control. \
-         In sheets type each value separately with explicit Tab/Return keys, verify row one, match existing dates and never write scratch checks. \
-         Wait for UI changes BEFORE capture.";
-    const FINISH: &str = "Only correct visible defects. Never undo or nudge to probe. Once done, stop; don't rewrite equivalent dates or polish.";
-    const DESKTOP: &str = "For desktop apps and the screen, run the desktop tools through the kit tool, not bash, so screenshots come back: action=run with target desktop_observe, desktop_act, desktop_shot, desktop_click, desktop_type or desktop_key. Never use xdotool, scrot or import for this.";
-    let view = if desktop {
-        format!("{CAT} {DESKTOP} {GUI_ONLY} {FIELDS} {FINISH}")
-    } else {
-        CAT.to_string()
-    };
+fn tool_def(jobs: bool) -> ToolDef {
+    const VIEW: &str =
+        "`cat` an image, video, PDF or audio path (as the whole command) to view it.";
     if !jobs {
         return ToolDef::new(
             "bash",
-            format!("Run a shell command; no default timeout. {view}"),
+            format!("Run a shell command; no default timeout. {VIEW}"),
             json!({
                 "type": "object",
                 "properties": {
@@ -300,19 +269,14 @@ fn tool_def(jobs: bool, desktop: bool) -> ToolDef {
     ToolDef::new(
         "bash",
         format!(
-            "Run a shell command. Independent commands can go as separate bash calls in the same turn \
-             (read-only ones run concurrently). It blocks until the command exits or `timeout` passes; then it is \
-             NOT killed but keeps running as a background job, and you get its log and a stop command. \
-             To wait for it, end your turn: a finished job wakes you, no polling needed. Peek with \
-             `tail <log>`. A command that exits while leaving its process group alive (`nohup ... &`, \
-             `cmd &`) is registered as a background job the same way. If a command sleeps, pass a `timeout` longer than the sleep. For a hard \
-             limit, write `timeout N cmd` yourself. {view}"
+            "Run a shell command. Calls in one turn run concurrently. \
+             A command still running at `timeout` moves to the background; end your turn and you are woken when it finishes. {VIEW}"
         ),
         json!({
             "type": "object",
             "properties": {
                 "command": {"type": "string"},
-                "timeout": {"type": "integer", "description": format!("Seconds to block before it moves to the background (default {default}, max {MAX_TIMEOUT_SECS}); never kills")}
+                "timeout": {"type": "integer", "description": format!("Seconds before backgrounding (default {default}, max {MAX_TIMEOUT_SECS})")}
             }
         }),
     )
@@ -625,6 +589,7 @@ fn claim_images(paths: &[String], cwd: &Path) -> Option<ToolOutput> {
         images,
         media,
         usage: None,
+        elapsed_ms: None,
     })
 }
 
@@ -809,10 +774,7 @@ async fn settle_command(
                     secs.unwrap_or_default()
                 )
             } else {
-                format!(
-                    "cancelled by user after {}",
-                    format_elapsed(start.elapsed())
-                )
+                "cancelled by user".to_string()
             })
         }
     };
@@ -934,18 +896,12 @@ async fn run_command(
             let jobs = adopt.expect("a handoff is only armed on the jobs lane");
 
             #[cfg(not(windows))]
-            let (handle, stop) = (
-                format!("pgid {}", spawned.pgid),
-                format!("kill -- -{}", spawned.pgid),
-            );
+            let stop = format!("kill -- -{}", spawned.pgid);
             #[cfg(windows)]
-            let (handle, stop) = (
-                format!("pid {}", spawned.pid),
-                format!("taskkill /T /F /PID {}", spawned.pid),
-            );
+            let stop = format!("taskkill /T /F /PID {}", spawned.pid);
             let (id, tx, worker_ctx) =
                 jobs.register(&ctx, &command, log_path.clone(), start, stop.clone());
-            let notice = handoff_notice(&id, secs.unwrap_or_default(), &handle, &stop, &log_path);
+            let notice = handoff_notice(&id, &stop, &log_path);
             tokio::spawn(async move {
                 let out = match settle_command(
                     &command,
@@ -978,12 +934,9 @@ async fn run_command(
     }
 }
 
-fn handoff_notice(id: &str, secs: u64, handle: &str, stop: &str, log: &Path) -> ToolOutput {
-    let quoted = shell_quote_path(log);
+fn handoff_notice(id: &str, stop: &str, log: &Path) -> ToolOutput {
     let mut text = format!(
-        "still running \u{b7} job {id} \u{b7} yielded after {secs}s \u{b7} {handle} \u{b7} log {}\n\
-         Not killed: it keeps running in the background. To wait, end your turn; you are woken when it \
-         finishes (no polling needed). Peek: `tail {quoted}`. Stop: `{stop}`.",
+        "still running \u{b7} job {id} \u{b7} log {} \u{b7} stop: `{stop}`",
         log.display()
     );
     let summary = truncated_summary_from_disk(log);
@@ -1066,42 +1019,41 @@ fn finish_inline(
     let mut view = build_view(log_path, summary);
 
     view.body = squeeze_view(&view.body);
-    let head = header(&report, Some(&view), elapsed, log_path);
-    let mut out = match first_line {
-        Some(first) => format!("{first}\n{head}"),
-        None => head,
-    };
+    let head = header(&report, Some(&view));
+    let mut out = [first_line.unwrap_or_default(), head]
+        .into_iter()
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
 
     if !view.body.is_empty() {
-        out.push('\n');
+        if !out.is_empty() {
+            out.push('\n');
+        }
         out.push_str(&fence(&view.body));
     }
     if let Some((start, end)) = view.omitted_range {
         let path = shell_quote_path(log_path);
-        let command = if small_log_on_disk(log_path, summary) {
-            let first = view.shown_lines.0.max(1);
-            let last = first.saturating_add(199);
+        let command = if view.omitted_lines > 0 {
+            let first = view.shown_lines.0 + 1;
+            let last = first
+                .saturating_add(199)
+                .min(view.shown_lines.0 + view.omitted_lines);
             format!("sed -n '{first},{last}p;{last}q' {path} | head -c {READ_CHUNK}")
         } else {
             let count = end.saturating_sub(start).min(READ_CHUNK);
             format!("dd if={path} bs=1 skip={start} count={count} 2>/dev/null")
         };
-
-        let next = start + READ_CHUNK;
-        if next < end {
-            out.push_str(&format!(
-                "\nThen skip={next} for the next {READ_CHUNK} bytes."
-            ));
-        }
         out.push_str(&format!("\nRead more: {command}"));
     }
-    out.push('\n');
-    out.push_str(
-        &killed.unwrap_or_else(|| {
-            format!("[exit code: {}, {}]", report.code, format_elapsed(elapsed))
-        }),
-    );
-    ToolOutput::ok(out)
+    if let Some(killed) = killed {
+        out.push('\n');
+        out.push_str(&killed);
+    }
+    ToolOutput {
+        elapsed_ms: Some(elapsed.as_millis() as u64),
+        ..ToolOutput::ok(out)
+    }
 }
 
 fn small_log_on_disk(log_path: &std::path::Path, summary: &PumpSummary) -> bool {
@@ -1124,7 +1076,7 @@ fn build_view(log_path: &std::path::Path, summary: &PumpSummary) -> View {
     if use_disk && let Ok(bytes) = std::fs::read(log_path) {
         let mut view = middle_out(&bytes, inline_budget_bytes(), VIEW_BUDGET_LINES, 0);
         if view.omitted_range.is_some() {
-            let hint = resume_hint(&view, log_path);
+            let hint = resume_hint(&view);
             view.body = view.body.replace("{{MARKER}}", &hint);
         }
         return view;
@@ -1161,7 +1113,7 @@ fn build_view(log_path: &std::path::Path, summary: &PumpSummary) -> View {
         total_lines: summary.total_lines,
         has_cr: summary.has_cr,
     };
-    let hint = resume_hint(&view, log_path);
+    let hint = resume_hint(&view);
 
     view.body = format!(
         "{}\n{}\n{}",

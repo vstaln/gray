@@ -1122,3 +1122,21 @@ pub fn build_connect_items(
 
     items
 }
+
+pub fn default_thinking_effort(config: &mut crate::config::Config) -> anyhow::Result<()> {
+    if config.thinking_effort.is_none()
+        && crate::setup::model_supports_reasoning(&config.model.clone().unwrap_or_default())
+            != Some(false)
+    {
+        config.thinking_effort = Some("high".to_string());
+        if let Ok(path) = crate::setup::saved_config_path() {
+            let _cfg_lock = crate::setup::lock_saved_config_at(&path)?;
+            let mut saved = crate::setup::load_saved_config_at(&path);
+            if saved.thinking_effort.is_none() {
+                saved.thinking_effort = Some("high".to_string());
+                crate::setup::save_saved_config_at(&path, &saved)?;
+            }
+        }
+    }
+    Ok(())
+}

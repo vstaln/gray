@@ -215,6 +215,7 @@ pub fn build(dropped: &[Message], kept: &[Message]) -> Records {
                     id,
                     content,
                     is_error,
+                    ..
                 } => {
                     if let Some(&i) = pending.get(id) {
                         r.tools[i].failed = failed_result(content, *is_error);

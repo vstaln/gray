@@ -5,9 +5,7 @@ use std::time::Duration;
 use eventsource_stream::Eventsource;
 use futures::stream::{self, BoxStream, StreamExt};
 use gray_core::agent::{Provider, ProviderError, current_isolated_stream};
-use gray_core::credential::{
-    API_KEY_SECRET, CredentialError, CredentialFailure, CredentialLease, CredentialSource,
-};
+use gray_core::credential::{API_KEY_SECRET, CredentialError, CredentialLease, CredentialSource};
 use gray_core::event::{StopReason, StreamEvent, Usage};
 use gray_core::message::{
     ChatRequest, ContentBlock, IMAGE_OMITTED, IMAGE_TOO_LARGE, Role, resolve_media,
@@ -16,8 +14,8 @@ use reqwest::Url;
 use serde_json::{Value, json};
 
 use crate::openai::{
-    CONNECT_TIMEOUT, INITIAL_BACKOFF, backoff_delay, classify_http_error, filter_valid_tools,
-    parse_retry_after, wire_tool_output,
+    CONNECT_TIMEOUT, INITIAL_BACKOFF, backoff_delay, classify_http_error, credential_failure,
+    filter_valid_tools, parse_retry_after, wire_tool_output,
 };
 
 pub const DEFAULT_BASE_URL: &str = "https://api.anthropic.com/v1";
@@ -226,6 +224,7 @@ pub(crate) fn map_request(
                     id,
                     content,
                     is_error,
+                    ..
                 } => {
                     let text = wire_tool_output(content, is_error);
                     let text = if text.is_empty() {
@@ -630,20 +629,6 @@ struct State {
     source: Option<Arc<dyn CredentialSource>>,
     lease: CredentialLease,
     tried: Vec<String>,
-}
-
-fn credential_failure(
-    err: &ProviderError,
-    retry_after: Option<Duration>,
-) -> Option<CredentialFailure> {
-    match err.class() {
-        ProviderError::RateLimited(_) => Some(CredentialFailure::RateLimited { retry_after }),
-        ProviderError::Quota { resets_in, .. } => Some(CredentialFailure::Quota {
-            resets_in: *resets_in,
-        }),
-        ProviderError::Auth(_) => Some(CredentialFailure::Unauthorized),
-        _ => None,
-    }
 }
 
 async fn connect(

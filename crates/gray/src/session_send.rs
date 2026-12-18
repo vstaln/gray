@@ -36,14 +36,7 @@ pub fn is_held(text: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(text)
         .ok()
         .and_then(|v| v.get("not_before_ms")?.as_u64())
-        .is_some_and(|t| t > now_ms())
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+        .is_some_and(|t| t > gray_core::time::now_millis())
 }
 
 fn parse_send(text: &str, session: &str) -> Option<SendMsg> {
@@ -88,7 +81,7 @@ fn entry_json(
         "from": from,
         "text": text,
         "attachments": attachments.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
-        "created_ms": now_ms(),
+        "created_ms": gray_core::time::now_millis(),
     });
     if let Some(t) = not_before_ms {
         v["not_before_ms"] = serde_json::json!(t);
@@ -227,7 +220,7 @@ fn hold_back_one(home: &Path, m: &SendMsg) -> anyhow::Result<()> {
         &m.from,
         &m.text,
         &m.attachments,
-        Some(now_ms() + RETRY_MS),
+        Some(gray_core::time::now_millis() + RETRY_MS),
     );
     session_mailbox::write_entry(&dir, &body)?;
     remove_receipt(home, &m.id);
