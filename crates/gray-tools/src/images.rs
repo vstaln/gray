@@ -3,6 +3,10 @@ use std::path::Path;
 
 const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 
+const SHRINK_OVER_BYTES: usize = 512 * 1024;
+
+const MAX_EDGE: u32 = 1568;
+
 #[derive(Debug)]
 pub enum MediaError {
     Decode(String),
@@ -138,8 +142,35 @@ pub fn normalize_image_bytes(bytes: &[u8]) -> Result<(String, Vec<u8>), MediaErr
             )));
         }
     };
-    image::ImageReader::with_format(Cursor::new(bytes), format)
-        .into_decoder()
+    let reader = image::ImageReader::with_format(Cursor::new(bytes), format);
+    if format == ImageFormat::Gif || bytes.len() <= SHRINK_OVER_BYTES {
+        reader
+            .into_decoder()
+            .map_err(|e| MediaError::Decode(e.to_string()))?;
+        return Ok((mime.to_string(), bytes.to_vec()));
+    }
+    let img = reader
+        .decode()
         .map_err(|e| MediaError::Decode(e.to_string()))?;
-    Ok((mime.to_string(), bytes.to_vec()))
+    Ok(shrink(img)
+        .filter(|(_, out)| out.len() < bytes.len())
+        .unwrap_or_else(|| (mime.to_string(), bytes.to_vec())))
+}
+
+fn shrink(img: image::DynamicImage) -> Option<(String, Vec<u8>)> {
+    let img = if img.width().max(img.height()) > MAX_EDGE {
+        img.resize(MAX_EDGE, MAX_EDGE, image::imageops::FilterType::Lanczos3)
+    } else {
+        img
+    };
+    let mut out = Cursor::new(Vec::new());
+    let rgba = img.to_rgba8();
+    if rgba.pixels().any(|p| p[3] < 255) {
+        rgba.write_to(&mut out, image::ImageFormat::Png).ok()?;
+        return Some(("image/png".to_string(), out.into_inner()));
+    }
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85)
+        .encode_image(&img.to_rgb8())
+        .ok()?;
+    Some(("image/jpeg".to_string(), out.into_inner()))
 }

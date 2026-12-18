@@ -10,68 +10,6 @@ pub struct AskedRow {
     pub answers: Vec<String>,
 }
 
-fn questions(args: &serde_json::Value) -> &[serde_json::Value] {
-    args.get("questions")
-        .and_then(|v| v.as_array())
-        .map_or(&[], Vec::as_slice)
-}
-
-pub fn question_ids(args: &serde_json::Value) -> Vec<&str> {
-    questions(args)
-        .iter()
-        .filter_map(|q| q.get("id")?.as_str())
-        .collect()
-}
-
-pub fn is_answered(args: &serde_json::Value, output: &str) -> bool {
-    !questions(args).is_empty()
-        && serde_json::from_str::<serde_json::Value>(output.trim())
-            .is_ok_and(|v| v.get("answers").is_some_and(|a| a.is_object()))
-}
-
-pub fn answered_header(args: &serde_json::Value) -> Vec<Line<'static>> {
-    vec![asked_header(questions(args).len())]
-}
-
-pub(super) fn ask_body(args: &serde_json::Value, output: &str) -> Vec<Line<'static>> {
-    let qs: Vec<(String, String)> = args
-        .get("questions")
-        .and_then(|v| v.as_array())
-        .map(|a| {
-            a.iter()
-                .filter_map(|q| {
-                    let text = q.get("question")?.as_str()?.trim();
-                    let id = q.get("id").and_then(|v| v.as_str()).unwrap_or("");
-                    (!text.is_empty()).then(|| (id.to_string(), text.to_string()))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    if qs.is_empty() {
-        return Vec::new();
-    }
-    let parsed: Option<serde_json::Value> = serde_json::from_str(output.trim()).ok();
-    let answers = parsed.as_ref().and_then(|v| v.get("answers"));
-    let rows: Vec<AskedRow> = qs
-        .into_iter()
-        .map(|(id, question)| AskedRow {
-            question,
-            answers: answers
-                .and_then(|m| m.get(&id))
-                .and_then(|e| e.get("answers"))
-                .and_then(|a| a.as_array())
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|v| v.as_str())
-                        .map(str::to_string)
-                        .collect()
-                })
-                .unwrap_or_default(),
-        })
-        .collect();
-    asked_lines(&rows, "skipped")
-}
-
 pub fn asked_header(n: usize) -> Line<'static> {
     let theme = crate::theme::theme();
     let mut spans = vec![

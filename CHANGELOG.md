@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Fixed
+- **Large images no longer push older ones out of context.** Images over 512 KB are scaled to 1568 px on the long edge, the largest size the model uses anyway, and re-encoded when that makes them smaller. A 1.6 MB screenshot now costs about 340 KB of the 20 MB request budget.
+- **Launching a daemon doesn't cost a round.** A command like `(nohup app &)` used to be moved to the background, and the model then waited for a finish notice. It now returns at once with the running process group and the command to stop it.
+- **Compaction summaries stop tagging correct lines.** Summaries were tagged `[check: …]` whenever they paraphrased a path or command, or cited a source line number such as L711. Only a line that claims success for a tool call that failed is tagged now.
+
+### Removed
+- **The transcript no longer has a special card for `request_user_input` results.** The tool itself is gone from the essentials plugin.
+
 ## [0.2.60] - 2026-12-19
 
 ### Added

@@ -86,7 +86,7 @@ impl Agent {
         else {
             return;
         };
-        prepared.attach_records(crate::records::build(&self.messages[..covered], &[]).index());
+        prepared.attach_records(crate::records::build(&self.messages[..covered]).index());
         let prefix_digest = prefix_digest(&self.messages[..covered]);
         let system_digest = system_digest(self.system_text());
         let model = self.provider.model_id().to_string();

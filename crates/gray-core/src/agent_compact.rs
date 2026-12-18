@@ -166,7 +166,7 @@ impl Agent {
             next.push(anchor);
         }
         let cut = cut.min(self.messages.len());
-        let records = crate::records::build(&self.messages[..cut], &tail);
+        let records = crate::records::build(&self.messages[..cut]);
         let at = next.len();
         next.push(summary_with_records(summary, &records));
         next.extend(tail);
@@ -275,7 +275,7 @@ impl Agent {
         let mut prepared = prepared;
         let mut tail = prepared.retained_tail(self.session_id.as_deref());
         let cut = crate::records::cut_for_tail(&self.messages, &mut tail);
-        prepared.attach_records(crate::records::build(&self.messages[..cut], &tail).index());
+        prepared.attach_records(crate::records::build(&self.messages[..cut]).index());
         let (summary, spent) = run_compaction_summary(prepared.request).await?;
         self.unbilled.accumulate(&spent);
         if self
