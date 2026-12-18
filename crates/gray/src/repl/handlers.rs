@@ -147,16 +147,15 @@ pub(crate) async fn handle_undo(
         .map(|t| t.lock().expect("tui lock").textarea.text().to_string())
         .unwrap_or_default();
     let undone = crate::snapshot::undo(sid.as_deref(), cut, &messages, &draft).await;
-    let dropped = messages.len() - kept.len();
     say(
         tui,
         &format!(
-            "undid the last turn · {dropped} messages out of context{}{}",
+            "\u{21b6} reverted{}{}",
             file_summary(&undone.files),
             if retry {
-                ""
+                " · retrying"
             } else {
-                " · /redo brings it back"
+                " · /redo to bring it back"
             }
         ),
     );
@@ -213,13 +212,7 @@ pub(crate) async fn handle_redo(
         1 => " · put 1 file back".to_string(),
         n => format!(" · put {n} files back"),
     };
-    say(
-        tui,
-        &format!(
-            "redid the turn · {} messages back in context{files}",
-            redo.dropped.len()
-        ),
-    );
+    say(tui, &format!("\u{21b7} brought the turn back{files}"));
     if let Some(e) = &redo.error {
         say_err(tui, &format!("could not put files back: {e}"));
     }

@@ -1432,6 +1432,43 @@ fn strip_shell_fence(trimmed: &str) -> String {
         .replace("<\\/untrusted-output>", "</untrusted-output>")
 }
 
+fn strip_bash_summary(text: &str) -> String {
+    let mut lines: Vec<&str> = text.lines().collect();
+    if lines.first().is_some_and(|l| bash_exit_label(l).is_some()) {
+        lines.remove(0);
+    }
+    lines.retain(|l| !(l.starts_with("[exit code: ") && l.ends_with(']')));
+    lines.join("\n").trim().to_string()
+}
+
+fn bash_exit_label(line: &str) -> Option<&str> {
+    let label = line.trim().split(" \u{00b7} ").next()?;
+    let code = label.strip_prefix("exit ")?;
+    code.split(' ')
+        .next()
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        .then_some(label)
+}
+
+pub fn append_bash_exit(headers: &mut [Line<'static>], name: &str, output: &str) {
+    let Some(line) = headers.first_mut().filter(|_| name == "bash") else {
+        return;
+    };
+    let Some(exit) = output
+        .trim_start()
+        .lines()
+        .next()
+        .and_then(bash_exit_label)
+        .filter(|label| *label != "exit 0")
+    else {
+        return;
+    };
+    line.spans.push(Span::styled(
+        format!(" \u{00b7} {exit}"),
+        Style::default().fg(crate::theme::theme().error),
+    ));
+}
+
 fn drop_log_field(header: &str) -> String {
     const SEP: &str = " \u{00b7} ";
     let Some(start) = header.find(" \u{00b7} log ") else {
@@ -1521,7 +1558,7 @@ pub fn format_tool_result_lines_with_context(
 
     let trimmed = if tool_name == "bash" {
         let output = drop_view_echo(args, output.trim());
-        strip_shell_fence(&humanize_bash_notices(output))
+        strip_bash_summary(&strip_shell_fence(&humanize_bash_notices(output)))
     } else {
         strip_shell_fence(output.trim())
     };

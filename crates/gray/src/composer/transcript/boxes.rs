@@ -734,6 +734,7 @@ fn replay_tool_result(
     {
         crate::tool_fmt::append_tool_duration_str(&mut header, dur);
     }
+    crate::tool_fmt::append_bash_exit(&mut header, &name, content);
     let mut lines = crate::tool_fmt::format_tool_result_lines_with_context(
         &name,
         args.as_ref(),
