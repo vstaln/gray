@@ -20,6 +20,10 @@
 - **`/context` counts only the tools the model actually receives.** It used to count the tools behind kit too, showing about 40k of tools and 0 of messages.
 - **Resuming a session doesn't resend the kit menu** when the conversation already has it.
 - **A background job's finish notice gives the job's own run time.** It used to measure until the notice was delivered, so a 3-second job that ended during a long call was reported as taking 9 seconds.
+- **`/undo` only touches files in its own folder.** Snapshots of one worktree share a store, and a second session capturing a sibling folder during your turn made that folder's files look new, so undo could delete them.
+- **Snapshots never write to an index chosen through `GIT_INDEX_FILE`,** which git hooks and some tools set. Snapshot staging and restores used to land in that index instead of gray's own.
+- **Undo refuses file names it can't represent exactly** instead of approximating them, which could restore or delete a different file with a similar name.
+- **Images from a `kit` tool aren't dropped when a turn starts mid-call.** A request could pick up the new turn with the old turn's number and have its attachments discarded as stale.
 - **`kit <tool> --help` shows the fields inside nested arguments,** so a model can fill in `kit request_user_input` on the first try instead of guessing at the shape of each question.
 
 ### Changed
