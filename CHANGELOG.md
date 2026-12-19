@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.61] - 2026-12-19
+
 ### Added
 - **Images and file paths in the transcript are clickable.** Every inline image preview links to its file, and any absolute or `~/` path that exists on disk links to that file, in tool rows, command output and replies. In Ghostty and other terminals with OSC 8 links, ctrl+click opens it with your system's default app for that file type; gray never picks the app.
 
