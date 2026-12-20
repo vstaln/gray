@@ -1218,8 +1218,9 @@ impl Agent {
 
             let mut content: Vec<ContentBlock> = Vec::new();
             let thinking = std::mem::take(&mut thinking_text);
+            let had_thinking = !thinking.is_empty() || pending_reasoning.is_some();
 
-            if !thinking.is_empty() || pending_reasoning.is_some() {
+            if had_thinking {
                 content.push(thinking_block(
                     thinking,
                     &pending_reasoning,
@@ -1366,6 +1367,22 @@ impl Agent {
 
             if text_is_empty && tool_uses.is_empty() && stop_reason != StopReason::MaxTokens {
                 self.messages.pop();
+                if stop_reason == StopReason::EndTurn && had_thinking {
+                    if self.collect_background_notifications(&ctx) {
+                        emit!(AgentEvent::MessageBoundary);
+                        continue 'turn;
+                    }
+                    if let Some(warm) = &self.warm_run
+                        && let Ok(spent) = warm.spent.lock()
+                    {
+                        billed.accumulate(&spent);
+                    }
+                    billed.accumulate(&std::mem::take(&mut self.unbilled));
+                    self.steps_completed = self.steps_completed.saturating_add(1);
+                    emit!(AgentEvent::turn_end(stop_reason, billed));
+                    self.emit_turn_end(&billed).await;
+                    return Ok(events);
+                }
                 self.emit_turn_end(&billed).await;
                 return Err(CoreError::Provider(format!(
                     "model ended its turn with no text or tool call (stop={stop_reason:?})"
