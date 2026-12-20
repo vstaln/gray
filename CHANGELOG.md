@@ -6,6 +6,8 @@
 
 ### Fixed
 - **ChatGPT plan authorization URL is no longer truncated.** The authorizing dialog now wraps `verification_uri` and sizes its height for the wrapped lines instead of clipping the URL after `client_id=dynamic_agent_client`.
+- **Opening OAuth links on Windows no longer truncates at `&`.** `open_in_browser` now uses `rundll32 url.dll,FileProtocolHandler` instead of `cmd /c start`, which split query strings at `&` and caused ChatGPT sign-in to fail with `invalid_authorize_request`.
+- **Adding a login in `/models` no longer freezes on Windows.** The embedded login PTY now replies to ConPTY cursor-position queries (`ESC[6n` / `ESC[?6n`), preventing the `portable-pty` 0.9 `PSEUDOCONSOLE_INHERIT_CURSOR` startup deadlock.
 - **Thinking-only `EndTurn` replies no longer show a provider error.** When the model finishes with `StopReason::EndTurn`, thinking emitted, and no text or tool call, gray drops the empty assistant message and ends the turn cleanly instead of blaming the provider URL.
 
 ## [0.2.61] - 2026-12-19

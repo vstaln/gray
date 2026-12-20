@@ -59,7 +59,7 @@ pub fn open_in_browser(url: &str) {
     if cfg!(target_os = "macos") {
         let _ = spawn("open", &[url]);
     } else if cfg!(target_os = "windows") {
-        let _ = spawn("cmd", &["/c", "start", url]);
+        let _ = spawn("rundll32", &["url.dll,FileProtocolHandler", url]);
     } else {
         let _ = spawn("xdg-open", &[url]);
     }
