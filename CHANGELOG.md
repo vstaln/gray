@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.2.63] - 2026-12-20
+
+### Fixed
+- **Compaction cache misses are now labeled honestly.** `apply_compaction` now overrides `prefix_guard`'s expected change reason to `"compacted"` instead of leaving `"history rewrite"` from `set_messages`, so cache misses immediately after manual, inline, background, or idle-expiry compaction report `Cache miss (compacted)` instead of `Cache miss (history rewritten)`.
+
 ## [0.2.62] - 2026-12-20
 
 ### Fixed

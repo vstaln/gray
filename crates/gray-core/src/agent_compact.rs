@@ -180,6 +180,7 @@ impl Agent {
             return false;
         }
         self.set_messages(next);
+        self.prefix_guard.expect_change("compacted");
         self.background_failures = 0;
         true
     }
