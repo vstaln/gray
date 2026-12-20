@@ -14,7 +14,7 @@ pub(crate) struct PtyPane {
     title: String,
     parser: Arc<Mutex<vt100::Parser>>,
     master: Box<dyn MasterPty + Send>,
-    writer: Box<dyn Write + Send>,
+    writer: Arc<Mutex<Box<dyn Write + Send>>>,
     child: Box<dyn Child + Send + Sync>,
     size: (u16, u16),
     exited: Option<String>,
@@ -25,6 +25,41 @@ pub(crate) struct PtyPane {
 pub(crate) enum PtyKey {
     Stay,
     Close,
+}
+
+fn cursor_queries(tail: &mut Vec<u8>, chunk: &[u8]) -> usize {
+    let mut data = std::mem::take(tail);
+    data.extend_from_slice(chunk);
+    let mut count = 0usize;
+    let mut i = 0usize;
+    let mut end = 0usize;
+    while i < data.len() {
+        if data[i] == 0x1b {
+            if data[i..].starts_with(b"\x1b[6n") {
+                count += 1;
+                i += 4;
+                end = i;
+                continue;
+            }
+            if data[i..].starts_with(b"\x1b[?6n") {
+                count += 1;
+                i += 5;
+                end = i;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    let unmatched = &data[end..];
+    let keep = unmatched.len().min(4);
+    let suffix = &unmatched[unmatched.len() - keep..];
+    if let Some(pos) = suffix.iter().rposition(|&b| b == 0x1b) {
+        let cand = &suffix[pos..];
+        if b"\x1b[6n".starts_with(cand) || b"\x1b[?6n".starts_with(cand) {
+            tail.extend_from_slice(cand);
+        }
+    }
+    count
 }
 
 fn pty_size(rows: u16, cols: u16) -> PtySize {
@@ -60,17 +95,36 @@ impl PtyPane {
         let child = pair.slave.spawn_command(cmd)?;
         drop(pair.slave);
         let mut reader = pair.master.try_clone_reader()?;
-        let writer = pair.master.take_writer()?;
+        let writer = Arc::new(Mutex::new(pair.master.take_writer()?));
         let parser = Arc::new(Mutex::new(vt100::Parser::new(size.rows, size.cols, 500)));
         let sink = parser.clone();
+        let reply_writer = writer.clone();
         std::thread::spawn(move || {
             let mut buf = [0u8; 8192];
+            let mut tail = Vec::new();
             loop {
                 match reader.read(&mut buf) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
-                        if let Ok(mut p) = sink.lock() {
-                            p.process(&buf[..n]);
+                        let chunk = &buf[..n];
+                        let pos = sink.lock().ok().map(|mut p| {
+                            p.process(chunk);
+                            p.screen().cursor_position()
+                        });
+                        let queries = cursor_queries(&mut tail, chunk);
+                        if queries > 0
+                            && let Some((row, col)) = pos
+                            && let Ok(mut w) = reply_writer.lock()
+                        {
+                            let reply = format!(
+                                "\x1b[{};{}R",
+                                row.saturating_add(1),
+                                col.saturating_add(1)
+                            );
+                            for _ in 0..queries {
+                                let _ = w.write_all(reply.as_bytes());
+                            }
+                            let _ = w.flush();
                         }
                     }
                 }
@@ -115,8 +169,10 @@ impl PtyPane {
     }
 
     fn send(&mut self, bytes: &[u8]) {
-        let _ = self.writer.write_all(bytes);
-        let _ = self.writer.flush();
+        if let Ok(mut w) = self.writer.lock() {
+            let _ = w.write_all(bytes);
+            let _ = w.flush();
+        }
     }
 
     pub(crate) fn paste(&mut self, text: &str) {
