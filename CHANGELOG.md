@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.2.62] - 2026-12-20
+
+### Fixed
+- **ChatGPT plan authorization URL is no longer truncated.** The authorizing dialog now wraps `verification_uri` and sizes its height for the wrapped lines instead of clipping the URL after `client_id=dynamic_agent_client`.
+- **Thinking-only `EndTurn` replies no longer show a provider error.** When the model finishes with `StopReason::EndTurn`, thinking emitted, and no text or tool call, gray drops the empty assistant message and ends the turn cleanly instead of blaming the provider URL.
+
 ## [0.2.61] - 2026-12-19
 
 ### Added
