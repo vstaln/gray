@@ -723,15 +723,17 @@ pub(crate) fn render_authorizing_plugin(
         .saturating_sub(6)
         .max(1);
     let status_rows = (status.chars().count() as u16).div_ceil(text_w).clamp(1, 8);
-    let inner = centered_dialog(
-        frame,
-        area,
-        68,
-        if uri.is_empty() { 7 } else { 9 } + status_rows - 1,
-        42,
-        6,
-        colors,
-    );
+    let uri_rows = if uri.is_empty() {
+        0
+    } else {
+        (uri.chars().count() as u16).div_ceil(text_w).clamp(1, 12)
+    };
+    let dialog_h = if uri.is_empty() {
+        7 + status_rows - 1
+    } else {
+        8 + status_rows + uri_rows
+    };
+    let inner = centered_dialog(frame, area, 68, dialog_h, 42, 6, colors);
     let title = format!("Connect \u{2014} {}", item.name);
     render_header_esc(frame, inner, &title, colors);
     let status_style = if failed.is_some() {
@@ -777,7 +779,10 @@ pub(crate) fn render_authorizing_plugin(
         inner.width,
         inner.height.saturating_sub(3 + status_rows),
     );
-    frame.render_widget(Paragraph::new(lines), body);
+    frame.render_widget(
+        Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: false }),
+        body,
+    );
 }
 
 pub(crate) const LOGIN_FAILED: &str = "\u{0}failed:";
