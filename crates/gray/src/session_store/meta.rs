@@ -7,7 +7,7 @@ pub(super) fn carry_key(m: &Message) -> Option<String> {
     });
     match id {
         Some(id) => Some(format!("{:?}:{id}", m.role)),
-        None => serde_json::to_string(m).ok(),
+        None => serde_json::to_string(&reference_media(m)).ok(),
     }
 }
 

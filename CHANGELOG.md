@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+### Changed
+- **Images are saved as files next to the session, not as text inside it.** Each picture, video or audio clip goes into `~/.gray/sessions/<id>.media/` once, and the log points at it. Logs with images inside still open, and pruning a session deletes its media. Versions up to 0.2.63 cannot show images from logs written by this version.
+- **`gray sessions list` stops reading once it has enough sessions.** It used to read every saved session before applying `--limit`. It now also leaves out sessions started by subagents, `-p` runs and other tools, as the resume picker does.
+- **`gray --bare` says `bare` on the home screen,** where the plugin count normally is.
+
+### Fixed
+- **The claude, cursor, grok, muse and opencode plugins no longer start with every session.** Their manifest name differs from their install name, so gray ignored the cached manifest and started all five each time. They now start when you use them.
+- **Plan mode and goal reminders reach the model.** Plugins send them through `agent/before_start`, which lean mode skipped, and lean mode was on by default.
+
+### Removed
+- **Lean mode is no longer a setting.** It was already the default. `--lean` is still accepted and does nothing; the `lean` config field and `GRAY_LEAN` are ignored.
+- **Environment variables that duplicated a flag or config field, or that nothing used:** `GRAY_BASH_TIMEOUT_SECS`, `GRAY_CONTEXT_KEEP`, `GRAY_CONTEXT_RESERVE`, `GRAY_FAST`, `GRAY_MAX_COST_USD`, `GRAY_MAX_TURNS`, `GRAY_NO_RESUME`, `GRAY_NO_SPILL` and `GRAY_REASONING_REPLAY`.
+
 ## [0.2.63] - 2026-12-20
 
 ### Fixed

@@ -70,9 +70,8 @@ This file IS the stored system prompt. Comments like this one stay in the
 file but are stripped before the prompt reaches the model. After it, gray
 appends a small runtime block: identity, harness facts, and your working
 directory / repo / branch. Per turn it may also inject ephemeral context —
-<project_context> from every AGENTS.md / CLAUDE.md at or above cwd, plugin
-docs. Lean mode (default) keeps the project rules and skips plugin docs; opt
-in with "lean": false or GRAY_LEAN=0.
+<project_context> from every AGENTS.md / CLAUDE.md at or above cwd, and notes
+from plugins installed with --global.
 
 Edit with `/agentsmd` (Ctrl-S save & apply, Ctrl-R reset to default,
 Ctrl-X cancel).
@@ -496,7 +495,7 @@ async fn build_agent_inner(
     if let Some(t) = crate::host::registered_tui()
         && let Ok(mut t) = t.lock()
     {
-        t.set_plugin_stats(crate::plugin_status::stats_line());
+        t.set_plugin_stats(crate::plugin_status::stats_line(config.bare));
         if !t.modal_open {
             let _ = t.draw();
         }
@@ -509,7 +508,6 @@ async fn build_agent_inner(
 
     agent.set_prefix_rewrite_ok(!config.uses_plugin_credentials() || plugin_warm_replay);
 
-    agent.set_lean_prompt(config.lean);
     agent.set_kit(!config.bare);
     agent.set_background_compaction(config.background_compaction);
 
@@ -674,7 +672,7 @@ pub struct Cli {
         help = "Bare mode: no plugins, memory, background jobs or auto-compact"
     )]
     pub bare: bool,
-    #[arg(long, help = "Lean system prompt: skip plugin-provided prompt extras")]
+    #[arg(long, hide = true)]
     pub lean: bool,
 
     #[arg(long, value_name = "N", help = "Stop the turn after N agent steps")]

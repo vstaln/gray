@@ -75,7 +75,7 @@ v1 methods (unclaimed = no IPC):
 - `input/submit` — `{"text","session"}` → `{text}` rewrite,
   `{handled: true}` swallow (no turn, nothing recorded), else pass.
 - `agent/before_start` — `{"session"}` → `{text}` appended to history as a
-  user message before the turn's first request (skipped under `--lean`).
+  user message before the turn's first request.
 - `context/build` — `{"messages","session"}` → `{"messages":[...]}`
   replaces the outbound list for that request only; the persisted
   transcript is never touched. Hooks chain in claim order.

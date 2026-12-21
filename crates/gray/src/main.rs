@@ -636,14 +636,17 @@ async fn run_sessions(cmd: gray::SessionsCmd) -> anyhow::Result<()> {
             let root = gray::session_store::default_root()
                 .ok_or_else(|| anyhow::anyhow!("cannot resolve home"))?;
             let store = gray::session_store::JsonlSessionStore::new(root);
-            let mut sessions = if all {
-                store.list().await
+            let cwd = if all {
+                None
             } else {
-                store.list_in(&std::env::current_dir()?).await
+                Some(std::env::current_dir()?)
             };
-            sessions.retain(|s| !gray::resume::is_empty_session(s));
-            sessions.sort_by_key(|s| std::cmp::Reverse(s.last_message_at));
-            for s in sessions.iter().take(limit) {
+            let sessions = store
+                .latest_where(cwd, limit, |s| {
+                    !gray::resume::is_empty_session(s) && !gray::resume::is_auxiliary_session(s)
+                })
+                .await;
+            for s in &sessions {
                 let when = chrono::DateTime::from_timestamp_millis(s.last_message_at as i64)
                     .map(|t| {
                         t.with_timezone(&chrono::Local)

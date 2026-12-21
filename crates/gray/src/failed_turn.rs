@@ -21,10 +21,6 @@ pub(crate) struct FailedTurn {
     pub failed_at_ms: u64,
 }
 
-fn disabled() -> bool {
-    gray_core::env_flag("GRAY_NO_RESUME")
-}
-
 pub(crate) fn prompt_text(prompt: Option<&str>, message: &Message) -> String {
     match prompt {
         Some(p) => p.to_string(),
@@ -93,9 +89,6 @@ fn sweep(dir: &Path) {
 }
 
 pub(crate) fn record_failure(session_id: &SessionId, cwd: &Path, prompt_hash: &str) {
-    if disabled() {
-        return;
-    }
     let Some(dir) = checkpoints_dir() else {
         return;
     };
@@ -123,9 +116,6 @@ pub(crate) async fn resume_session(
     cwd: &Path,
     prompt_hash: &str,
 ) -> Option<SessionId> {
-    if disabled() {
-        return None;
-    }
     let dir = checkpoints_dir()?;
     let path = checkpoint_path(&dir, cwd, prompt_hash);
     let cp: FailedTurn = serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;

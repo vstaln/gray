@@ -2,11 +2,11 @@ use serde_json::Value;
 
 use crate::Manifest;
 
-pub fn cached_manifest(path: &std::path::Path, lock_name: &str) -> Option<Manifest> {
+pub fn cached_manifest(path: &std::path::Path) -> Option<Manifest> {
     let text = std::fs::read_to_string(path).ok()?;
     let v: Value = serde_json::from_str(&text).ok()?;
     let m = Manifest::from_result(&v);
-    if m.name != lock_name || m.protocol.as_deref() == Some(crate::DYNAMIC_PROTOCOL) {
+    if m.protocol.as_deref() == Some(crate::DYNAMIC_PROTOCOL) {
         return None;
     }
     Some(m)

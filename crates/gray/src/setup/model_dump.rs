@@ -330,7 +330,7 @@ pub fn select_cli_provider(
                 {
                     config.thinking_effort = Some(tier);
                 }
-                if fast && std::env::var_os("GRAY_FAST").is_none() {
+                if fast {
                     config.fast_mode = Some(true);
                 }
             }

@@ -131,8 +131,6 @@ pub struct Config {
 
     pub bare: bool,
 
-    pub lean: bool,
-
     pub background_compaction: bool,
 
     pub compaction_model: Option<String>,
@@ -275,14 +273,7 @@ impl Config {
             })
             .or(saved.show_reasoning);
 
-        let fast_mode = env("GRAY_FAST")
-            .map(|s| {
-                !matches!(
-                    s.trim().to_ascii_lowercase().as_str(),
-                    "0" | "false" | "no" | "off"
-                )
-            })
-            .or(saved.fast_mode);
+        let fast_mode = saved.fast_mode;
 
         let temperature = env("GRAY_TEMPERATURE")
             .and_then(|s| s.trim().parse::<f32>().ok())
@@ -302,48 +293,25 @@ impl Config {
             })
             .or(if bare { None } else { saved.context_window });
 
-        let context_reserve = env("GRAY_CONTEXT_RESERVE")
-            .and_then(|s| crate::setup::parse_context_window(&s))
-            .or(if bare { None } else { saved.context_reserve });
+        let context_reserve = if bare { None } else { saved.context_reserve };
 
         let compact_at = cli
             .compact_at
             .or(env("GRAY_COMPACT_AT").and_then(|s| crate::setup::parse_compact_at(&s)))
             .or(if bare { None } else { saved.compact_at });
-        let context_keep = env("GRAY_CONTEXT_KEEP")
-            .and_then(|s| crate::setup::parse_context_window(&s))
-            .or(if bare { None } else { saved.context_keep });
+        let context_keep = if bare { None } else { saved.context_keep };
 
         let exec_prefix = nonempty(env("GRAY_EXEC_PREFIX").as_deref()).or(saved.exec_prefix);
 
-        let max_turns = cli.max_turns.filter(|&n| n > 0).or_else(|| {
-            env("GRAY_MAX_TURNS").and_then(|s| s.trim().parse::<u32>().ok().filter(|&n| n > 0))
-        });
-        let parse_usd = |s: &str| {
-            s.trim()
-                .parse::<f64>()
-                .ok()
-                .filter(|c| c.is_finite() && *c > 0.0)
-                .map(|c| (c * 1_000_000.0).round() as u64)
-                .filter(|&m| m > 0)
-        };
+        let max_turns = cli.max_turns.filter(|&n| n > 0);
         let max_cost_micros = cli
             .max_cost_usd
             .filter(|c| c.is_finite() && *c > 0.0)
-            .and_then(|c| parse_usd(&c.to_string()))
-            .or_else(|| env("GRAY_MAX_COST_USD").as_deref().and_then(parse_usd));
+            .map(|c| (c * 1_000_000.0).round() as u64)
+            .filter(|&m| m > 0);
         let max_wall_secs = cli.max_wall_secs.filter(|&n| n > 0).or_else(|| {
             env("GRAY_MAX_WALL_SECS").and_then(|s| s.trim().parse::<u64>().ok().filter(|&n| n > 0))
         });
-
-        let lean_env = env("GRAY_LEAN").map(|v| v.trim().to_string());
-        let lean = if cli.lean || lean_env.as_deref() == Some("1") {
-            true
-        } else if lean_env.as_deref() == Some("0") {
-            false
-        } else {
-            saved.lean.unwrap_or(true)
-        };
 
         let background_compaction = !bare && saved.background_compaction.unwrap_or(true);
 
@@ -430,11 +398,10 @@ impl Config {
             max_cost_micros,
             max_wall_secs,
             bare,
-            lean,
             background_compaction,
             compaction_model,
         };
-        log::info!(target: "gray_config", "config resolved: model={:?}, base_url={}, api_key={}, context_window={:?}, bare={}, lean={}, background_compaction={}", config.model, scrub_url(&config.base_url), config.api_key.as_deref().map(|_| "set").unwrap_or("unset"), config.context_window, config.bare, config.lean, config.background_compaction);
+        log::info!(target: "gray_config", "config resolved: model={:?}, base_url={}, api_key={}, context_window={:?}, bare={}, background_compaction={}", config.model, scrub_url(&config.base_url), config.api_key.as_deref().map(|_| "set").unwrap_or("unset"), config.context_window, config.bare, config.background_compaction);
         Ok(config)
     }
 

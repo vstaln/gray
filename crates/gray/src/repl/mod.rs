@@ -615,14 +615,13 @@ pub async fn run_repl_mode(
 
     let custom_base = crate::setup::normalize_custom_base_url(&config.base_url)
         != crate::setup::normalize_custom_base_url(crate::config::DEFAULT_BASE_URL);
-    let needs_endpoint_probe = !config.lean
-        || (custom_base && config.context_window.is_none() && {
-            crate::setup::context::ensure_disk_loaded();
-            config
-                .model
-                .as_deref()
-                .is_some_and(|m| crate::setup::get_cached_model_context(m).is_none())
-        });
+    let needs_endpoint_probe = custom_base && config.context_window.is_none() && {
+        crate::setup::context::ensure_disk_loaded();
+        config
+            .model
+            .as_deref()
+            .is_some_and(|m| crate::setup::get_cached_model_context(m).is_none())
+    };
     if !config.uses_plugin_credentials() && !config.bare && needs_endpoint_probe {
         crate::setup::warm_model_context_cache(config);
     }
@@ -977,17 +976,14 @@ pub async fn run_repl_mode(
         });
     }
 
-    if interactive
-        && !config.bare
-        && let Some((shared, _)) = &tui
-    {
-        if agent.is_none() {
+    if interactive && let Some((shared, _)) = &tui {
+        if agent.is_none() && !config.bare {
             crate::plugin_status::kickoff(
                 shared.clone(),
                 crate::host::default_handler(cwd.to_path_buf()),
             );
         } else if let Ok(mut t) = shared.lock() {
-            t.set_plugin_stats(crate::plugin_status::stats_line());
+            t.set_plugin_stats(crate::plugin_status::stats_line(config.bare));
         }
     }
 

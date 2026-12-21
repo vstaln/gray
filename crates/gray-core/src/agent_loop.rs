@@ -617,7 +617,7 @@ impl Agent {
             hook(&self.messages, self.history_revision()).await;
         }
         for hook in &self.hooks {
-            if self.lean_prompt && !hook.is_global() {
+            if !hook.is_global() {
                 continue;
             }
             if let Some(text) = hook.prompt_context().await
@@ -662,11 +662,9 @@ impl Agent {
             }
         }
 
-        if !self.lean_prompt {
-            for hook in &self.hooks {
-                if let Some(text) = hook.agent_before_start().await {
-                    self.messages.push(Message::user_injected(text));
-                }
+        for hook in &self.hooks {
+            if let Some(text) = hook.agent_before_start().await {
+                self.messages.push(Message::user_injected(text));
             }
         }
 

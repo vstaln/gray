@@ -608,6 +608,8 @@ pub fn default_root() -> Option<PathBuf> {
 
 mod words;
 use words::*;
+mod media;
+use media::*;
 mod meta;
 use meta::*;
 mod origin;

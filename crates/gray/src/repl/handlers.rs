@@ -331,11 +331,7 @@ pub(crate) fn apply_model_selection_at(
         }
     };
 
-    let fast = if std::env::var_os("GRAY_FAST").is_some() {
-        None
-    } else {
-        fast.or(id_fast.then_some(true))
-    };
+    let fast = fast.or(id_fast.then_some(true));
     let _saved_lock = match saved_path {
         Some(path) => Some(crate::setup::lock_saved_config_at(path).map_err(|e| format!("{e:#}"))?),
         None => None,

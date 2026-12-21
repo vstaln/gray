@@ -571,7 +571,7 @@ async fn spawn_lock_plugin(
     let lazy_manifest = lazy_cache
         .as_deref()
         .filter(|_| cache_stale != Some(true))
-        .and_then(|cache| crate::lazy::cached_manifest(cache, name))
+        .and_then(crate::lazy::cached_manifest)
         .filter(|m| !(m.autostart && AUTOSTART.load(std::sync::atomic::Ordering::Relaxed)));
     if let Some(m) = lazy_manifest {
         let p = SidecarPlugin::lazy(argv.clone(), m);
@@ -594,7 +594,6 @@ async fn spawn_lock_plugin(
 
             p.set_capabilities(p.manifest().capabilities.to_vec());
             if cache_stale == Some(true)
-                && p.manifest().name == name
                 && p.manifest().protocol.as_deref() != Some(crate::DYNAMIC_PROTOCOL)
                 && let Some(cache) = lazy_cache.as_deref()
                 && let Err(e) = crate::lazy::persist_manifest(cache, p.raw_manifest())

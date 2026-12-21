@@ -265,7 +265,7 @@ fn tool_def(jobs: bool) -> ToolDef {
         );
     }
 
-    let default = default_timeout();
+    let default = DEFAULT_TIMEOUT_SECS;
     ToolDef::new(
         "bash",
         format!(
@@ -283,7 +283,7 @@ fn tool_def(jobs: bool) -> ToolDef {
 }
 
 fn block_bound(command: &str) -> u64 {
-    let default = default_timeout();
+    let default = DEFAULT_TIMEOUT_SECS;
     match leading_sleep(command) {
         Some(n) => default
             .max(n.saturating_add(SLEEP_SLACK_SECS))
@@ -317,15 +317,6 @@ fn skip_leading_cds(mut command: &str) -> &str {
         };
         command = next.trim_start();
     }
-}
-
-fn default_timeout() -> u64 {
-    std::env::var("GRAY_BASH_TIMEOUT_SECS")
-        .ok()
-        .and_then(|v| v.trim().parse::<u64>().ok())
-        .filter(|&s| s > 0)
-        .map(|s| s.min(MAX_TIMEOUT_SECS))
-        .unwrap_or(DEFAULT_TIMEOUT_SECS)
 }
 
 fn leading_sleep(command: &str) -> Option<u64> {
