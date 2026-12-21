@@ -523,32 +523,40 @@ impl JsonlSessionStore {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        let mut file = options.open(&open_path)?;
-        tighten_file_mode(&open_path);
+        let mut file = loop {
+            let mut file = options.open(&open_path)?;
+            tighten_file_mode(&open_path);
 
-        if let Some(inner) = take_registered_open_lock(&open_path) {
-            return Ok(SessionOpenGuard { _inner: inner });
-        }
+            if let Some(inner) = take_registered_open_lock(&open_path) {
+                return Ok(SessionOpenGuard { _inner: inner });
+            }
 
-        match file.try_lock() {
-            Ok(()) => {}
-            Err(std::fs::TryLockError::WouldBlock) => {
-                if !wait_out_restart_parent(&mut file, &open_path).await {
-                    return Err(SessionError::Locked {
-                        id: id.clone(),
-                        pid: read_open_holder(&open_path),
-                    });
+            match file.try_lock() {
+                Ok(()) => {}
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    if !wait_out_restart_parent(&mut file, &open_path).await {
+                        return Err(SessionError::Locked {
+                            id: id.clone(),
+                            pid: read_open_holder(&open_path),
+                        });
+                    }
+                }
+                Err(std::fs::TryLockError::Error(e)) => {
+                    log::warn!(
+                        "session open-lock unsupported on {} ({e}); proceeding unlocked",
+                        open_path.display()
+                    );
                 }
             }
-            Err(std::fs::TryLockError::Error(e)) => {
-                log::warn!(
-                    "session open-lock unsupported on {} ({e}); proceeding unlocked",
-                    open_path.display()
-                );
+            if is_current_open_file(&file, &open_path) {
+                break file;
             }
-        }
+        };
         write_open_holder(&mut file, &open_path);
-        let inner = std::sync::Arc::new(OpenLockInner { _file: file });
+        let inner = std::sync::Arc::new(OpenLockInner {
+            _file: file,
+            path: open_path.clone(),
+        });
         OPEN_LOCKS
             .lock()
             .expect("open-lock registry poisoned")
