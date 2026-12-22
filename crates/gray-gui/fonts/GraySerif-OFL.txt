@@ -1,5 +1,8 @@
-© 2014 - 2021 Adobe Systems Incorporated (http://www.adobe.com/), with Reserved Font Name ‘Source’. Redrawn as Gray Serif by the gray project.
-Copyright 2014 The Source Serif 4 Project Authors (https://github.com/adobe-fonts/source-serif)
+Copyright 2018 The Piazzolla Project Authors (https://github.com/huertatipografica/piazzolla).
+Copyright 2014 - 2021 Adobe Systems Incorporated (http://www.adobe.com/), with Reserved Font Name 'Source'.
+Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter).
+
+Gray Serif is a modified version of the fonts named above. It is not made or endorsed by their authors.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
