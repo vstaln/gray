@@ -49,8 +49,7 @@ Settings page writes it, and edits made by hand apply within a second.
   "light_theme": "Catppuccin",
   "light_colors": { "Catppuccin": { "accent": "#1e66f5", "background": "#ffffff" } },
   "text_font": "Inter",
-  "text_size": 17,
-  "prompt_font": "Gray Sans",
+  "text_size": 15,
   "code_font": "JetBrains Mono",
   "code_size": 13,
   "width": "wide",
@@ -65,23 +64,17 @@ a file in `~/.gray/themes`, so a theme written for the terminal works in the
 window as well, and replaces a built-in theme of the same name. `dark_colors`
 and `light_colors` change the `accent`, `background` and `text` of any theme,
 and each theme keeps its own changes. Colors too faint to read are
-strengthened. The default `text_font` is Gray Sans at size 16. Your own words
-use `prompt_font`, which is Gray Serif unless you change it.
+strengthened. The default `text_font` is Gray Sans; Gray Serif ships with the
+window as well.
 Without `mode` the window follows the system. `width` is `narrow`, `medium`,
 `wide` or `full`. `keys` maps a command (`search`, `new`, `folder`, `model`,
-`effort`, `theme`, `changes`, `sidebar`, `steps`, `settings`, `next`, `previous`, `stop`,
+`effort`, `theme`, `changes`, `sidebar`, `settings`, `next`, `previous`, `stop`,
 `quit`) or any slash command to a shortcut, and `null` removes one.
 
-The session list is on the right. Each session that is working, waiting for an
-answer, failed or finished since you last looked says so under its title. A
-session can be pinned above the folders, a click on a folder folds its quiet
-sessions, and the edge can be dragged; a double click on the edge resets it.
-
-The marks on the left of the page are the steps of each turn: longer marks took
-longer, thicker marks changed more lines, and red marks failed. Click one, or
-press Up in an empty prompt, to read that step without unfolding the turn. Up and
-Down then move between steps, Enter unfolds the turn there and Escape closes the
-step. Ctrl+E unfolds every step of the last turn, and Ctrl+. stops it.
+The sidebar lists every session, newest first, with its project above the title.
+A session that is working, waiting for an answer or finished since you last
+looked says so in place of its age. Hover a session to pin it to the top. The
+edge can be dragged; a double click on it resets the width.
 
 The Plugins page turns plugins on and off and shows the `settings` each one
 declares in its manifest. The plugin named in `~/.gray/plugins/widgets.json`

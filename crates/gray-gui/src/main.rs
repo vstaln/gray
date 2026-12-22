@@ -3,11 +3,9 @@ mod assets;
 mod engine;
 mod git;
 mod icons;
-mod index;
 mod model;
 mod plugins;
 mod prefs;
-mod ruler;
 mod settings;
 mod theme;
 mod view;
@@ -31,7 +29,7 @@ fn main() {
     env_logger::init();
     match std::env::args().nth(1).as_deref() {
         Some("--version" | "-V") => {
-            println!("gray-gui {}", env!("CARGO_PKG_VERSION"));
+            println!("Gray {}", env!("CARGO_PKG_VERSION"));
             return;
         }
         Some("--help" | "-h") => {

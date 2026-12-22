@@ -13,12 +13,11 @@ use crate::theme::Mode;
 pub const TEXT_FONT: &str = "Gray Sans";
 pub const SERIF_FONT: &str = "Gray Serif";
 pub const CODE_FONT: &str = "CommitMono";
-pub const TEXT_SIZE: f32 = 16.;
-pub const CODE_SIZE: f32 = 12.5;
-pub const PROMPT_SIZE: f32 = 17.;
+pub const TEXT_SIZE: f32 = 14.;
+pub const CODE_SIZE: f32 = 12.;
 pub const WIDTHS: [(&str, f32); 4] = [
     ("Narrow", 620.),
-    ("Medium", 704.),
+    ("Medium", 748.),
     ("Wide", 980.),
     ("Full", 100_000.),
 ];
@@ -44,7 +43,7 @@ const fn command(
     }
 }
 
-pub const COMMANDS: [Command; 14] = [
+pub const COMMANDS: [Command; 13] = [
     command("search", "Search", "secondary-k", GIcon::Search),
     command("new", "New session", "secondary-n", GIcon::Plus),
     command("folder", "Open folder", "secondary-o", GIcon::Folder),
@@ -53,11 +52,10 @@ pub const COMMANDS: [Command; 14] = [
     command("theme", "Change theme", "", GIcon::Theme),
     command("changes", "Toggle changes", "secondary-d", GIcon::Columns),
     command("sidebar", "Toggle sidebar", "secondary-b", GIcon::PanelLeft),
-    command("steps", "Toggle steps", "secondary-e", GIcon::Steps),
     command("settings", "Settings", "secondary-,", GIcon::Settings),
     command("next", "Next session", "alt-down", GIcon::ArrowDown),
     command("previous", "Previous session", "alt-up", GIcon::ArrowUp),
-    command("stop", "Stop", "secondary-.", GIcon::Square),
+    command("stop", "Stop", "", GIcon::Square),
     command("quit", "Quit", "secondary-q", GIcon::Close),
 ];
 
@@ -200,10 +198,6 @@ impl Prefs {
 
     pub fn text_font(&self) -> SharedString {
         self.text("text_font", TEXT_FONT).into()
-    }
-
-    pub fn prompt_font(&self) -> SharedString {
-        self.text("prompt_font", SERIF_FONT).into()
     }
 
     pub fn code_font(&self) -> SharedString {

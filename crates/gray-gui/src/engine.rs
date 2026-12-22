@@ -49,7 +49,7 @@ fn parse(line: &str) -> Option<Result<Value, String>> {
         return Some(Ok(row));
     }
     Some(Err(
-        "This gray speaks a different protocol. Update gray and Gray GUI together.".into(),
+        "This gray speaks a different protocol. Update both.".into()
     ))
 }
 

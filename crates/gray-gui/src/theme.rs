@@ -83,7 +83,7 @@ const SEEDS: [(&str, [u32; 10], [u32; 10]); 12] = [
     (
         "Gray",
         [
-            0x212326, 0xebece8, 0x8ea4ff, 0xf08a7a, 0x6fbf8b, 0xc3a6f0, 0x9ccba4, 0x93bbf0,
+            0x0a0a0a, 0xebece8, 0x8ea4ff, 0xf08a7a, 0x6fbf8b, 0xc3a6f0, 0x9ccba4, 0x93bbf0,
             0xe3b25c, 0xe8ae86,
         ],
         [
@@ -432,7 +432,7 @@ fn derive(seed: Seed) -> Shade {
         .find(|c| contrast(*c, page) >= 7.)
         .unwrap_or(end);
     let grey = |much| mix(page, text, much);
-    let (code, frame, pick) = (grey(0.045), grey(0.09), grey(0.18));
+    let (code, frame, pick) = (grey(0.045), grey(0.09), grey(0.12));
     let accent = reach(seed.accent, &[page, pick], text, 3.);
     let mut on_accent = if contrast(page, accent) > contrast(text, accent) {
         page
@@ -456,9 +456,9 @@ fn derive(seed: Seed) -> Shade {
         mute: reach(grey(0.62), &[pick, add_tint, del_tint], text, 4.6),
         frame,
         code,
-        hover: grey(0.13),
+        hover: grey(0.07),
         pick,
-        line: grey(0.22),
+        line: grey(0.13),
         tick: reach(grey(0.36), &[frame], text, 3.),
         accent,
         accent_text: reach(seed.accent, &[frame], text, 4.6),
@@ -666,10 +666,7 @@ pub struct Ink {
     pub hover: Hsla,
     pub pick: Hsla,
     pub line: Hsla,
-    pub tick: Hsla,
     pub accent: Hsla,
-    pub accent_text: Hsla,
-    pub on_accent: Hsla,
     pub add: Hsla,
     pub del: Hsla,
     pub warn: Hsla,
@@ -696,10 +693,7 @@ pub fn ink(cx: &App) -> Ink {
         hover: hex(shade.hover),
         pick: hex(shade.pick),
         line: hex(shade.line),
-        tick: hex(shade.tick),
         accent: hex(shade.accent),
-        accent_text: hex(shade.accent_text),
-        on_accent: hex(shade.on_accent),
         add: hex(shade.add),
         del: hex(shade.del),
         warn: hex(shade.warn),
