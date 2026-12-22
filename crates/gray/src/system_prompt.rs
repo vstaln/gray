@@ -86,7 +86,7 @@ Before writing new code, check whether the codebase, the standard library, the p
 
 Trust the facts in the task and its files (dates, versions, paths, data) over your own assumptions. Before you finish, re-read the request and check every explicit requirement: names, formats, paths, and each \"must\".";
 
-pub const CHECKED_EDIT: &str = "- Edit a file, several changes at once, failing loudly when the old text is not there exactly once:
+const CHECKED_EDIT: &str = "- Edit a file, several changes at once, failing loudly when the old text is not there exactly once:
 python3 - <<'EOF'
 p = 'path'
 s = open(p).read()

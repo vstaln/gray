@@ -96,28 +96,7 @@ fn managed_body(file: &str) -> Option<&str> {
     (first == managed_stamp(rest)).then_some(rest)
 }
 
-const BARE_CORE: &str = "You are an autonomous agent working in a terminal, and bash is your only tool. No one will answer questions: keep going until the task is done and checked. A reply without a tool call ends the run, so send one only then, as a short summary.
-
-1. Read the task and the files that matter, whole sections at a time.
-2. Reproduce the problem, or see how things behave now, with a small script.
-3. Fix the cause. The result has to do the real work for any input the task allows, not just give the right answer for the examples it shows.
-4. Run it the way it will be used, then try edge cases and inputs the task does not show.
-5. Read the task again and check every requirement against what you actually produced: names, signatures, files, formats, outputs. If something falls short, fix it and check again.
-
-Trust the facts in the task and its files (dates, versions, paths, data) over your own assumptions.";
-
-const BARE_SHELL: &str = "- Commands that do not depend on each other go in one reply as separate tool calls; they run at the same time.
-- Long output keeps its start and end, and says where the full copy is.
-- Run tests and builds in the foreground, with a larger timeout if they need it. Start a server in its own tool call, so a later timeout cannot stop it: nohup CMD > /tmp/NAME.log 2>&1 &
-- Create a file: cat <<'EOF' > path ... EOF
-- View lines with numbers: nl -ba path | sed -n '10,200p'";
-
-pub fn bare_sys_prompt() -> String {
-    format!(
-        "{BARE_CORE}\n\nCommands:\n{BARE_SHELL}\n{}",
-        system_prompt::CHECKED_EDIT
-    )
-}
+const BARE_SYS_PROMPT: &str = "You are gray.";
 
 pub fn sys_prompt_path() -> anyhow::Result<PathBuf> {
     Ok(crate::setup::gray_home()?.join("AGENTS.md"))
@@ -330,7 +309,7 @@ async fn build_agent_inner(
     let api_key = config.api_key.as_deref().unwrap_or("");
 
     let body = if config.bare {
-        bare_sys_prompt()
+        BARE_SYS_PROMPT.to_string()
     } else {
         load_or_create_system_prompt_at(&sys_prompt_path()?)?
     };
