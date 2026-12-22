@@ -1,4 +1,5 @@
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::color_picker::ColorPicker;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
@@ -8,8 +9,8 @@ use serde_json::{Value, json};
 
 use crate::app::{Act, Gray, Kinds, Tab};
 use crate::icons::GIcon;
-use crate::prefs::{CODE_SIZE, TEXT_SIZE, WIDTHS, label, theme_key};
-use crate::theme::{Ink, Mode, Skin, find, hex, ink};
+use crate::prefs::{CODE_SIZE, TEXT_SIZE, WIDTHS, label};
+use crate::theme::{Ink, Mode, Skin, hex, ink, titled};
 
 const TABS: [(&str, Tab); 3] = [
     ("Appearance", Tab::Appearance),
@@ -121,10 +122,7 @@ impl Gray {
         let shade = &skin.shade;
         let bar =
             |color: u32, width: f32| div().h(px(4.)).w(px(width)).rounded_full().bg(hex(color));
-        let act = Act::Set(
-            theme_key(skin.dark),
-            (skin.id != "Gray").then(|| json!(skin.id)),
-        );
+        let act = skin.wear();
         v_flex()
             .id(SharedString::from(format!("theme-{}", skin.id)))
             .w(px(126.))
@@ -139,7 +137,14 @@ impl Gray {
                     .border_2()
                     .border_color(if on { ink.accent } else { hex(shade.line) })
                     .bg(hex(shade.background))
-                    .child(div().w(px(26.)).h_full().flex_none().bg(hex(shade.surface)))
+                    .child(
+                        div()
+                            .w(px(26.))
+                            .h_full()
+                            .flex_none()
+                            .rounded_l(px(10.))
+                            .bg(hex(shade.surface)),
+                    )
                     .child(
                         v_flex()
                             .flex_1()
@@ -185,11 +190,45 @@ impl Gray {
                 (name.to_string(), name == width, Act::Set("width", value))
             })
             .collect();
-        let chosen = find(&self.skins, &self.prefs.theme(dark), dark).map(|s| s.name.clone());
+        let chosen = self.skin(dark).map(|s| s.id.clone());
         let mut tiles = h_flex().flex_wrap().items_start().gap(px(14.)).py(px(16.));
         for skin in self.skins.iter().filter(|s| s.dark == dark) {
-            let on = chosen.as_ref().is_some_and(|c| *c == skin.name);
+            let on = chosen.as_ref().is_some_and(|c| *c == skin.id);
             tiles = tiles.child(self.tile(skin, on, ink, cx));
+        }
+        let mut colors = h_flex().gap(px(18.));
+        if !self.colors(cx).is_empty() {
+            colors = colors.child(
+                Button::new("uncolor")
+                    .ghost()
+                    .small()
+                    .label("Reset")
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.act(Act::Uncolor, window, cx)),
+                    ),
+            );
+        }
+        for (name, state) in &self.swatches {
+            let title = titled(name);
+            colors = colors.child(
+                h_flex()
+                    .gap(px(8.))
+                    .text_color(ink.second)
+                    .child(
+                        div()
+                            .p(px(2.))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(ink.caption)
+                            .child(
+                                ColorPicker::new(state)
+                                    .small()
+                                    .anchor(Anchor::TopRight)
+                                    .accessibility_label(title.clone()),
+                            ),
+                    )
+                    .child(title),
+            );
         }
         let steps = self.prefs.open_steps();
         v_flex()
@@ -198,6 +237,7 @@ impl Gray {
                 self.segments("mode".into(), modes, ink, cx),
                 ink,
             ))
+            .child(row("Colors", colors, ink))
             .child(row(
                 "Text",
                 h_flex()

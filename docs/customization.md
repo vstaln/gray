@@ -47,6 +47,7 @@ Settings page writes it, and edits made by hand apply within a second.
   "mode": "dark",
   "dark_theme": "kanso",
   "light_theme": "Catppuccin",
+  "light_colors": { "Catppuccin": { "accent": "#1e66f5", "background": "#ffffff" } },
   "text_font": "Inter",
   "text_size": 15,
   "code_font": "JetBrains Mono",
@@ -57,13 +58,20 @@ Settings page writes it, and edits made by hand apply within a second.
 }
 ```
 
-A theme is one of the GUI's own (Gray, Catppuccin, Everforest, Rosé Pine) or
-the name of a file in `~/.gray/themes`, so a theme written for the terminal
-works in the window as well. Colors too faint to read are strengthened.
+A theme is one of the GUI's own (Gray, Catppuccin, Everforest, Rosé Pine, Nord,
+Gruvbox, Tokyo Night, Solarized, GitHub, One, Kanagawa, Dracula) or the name of
+a file in `~/.gray/themes`, so a theme written for the terminal works in the
+window as well, and replaces a built-in theme of the same name. `dark_colors`
+and `light_colors` change the `accent`, `background` and `text` of any theme,
+and each theme keeps its own changes. Colors too faint to read are
+strengthened. The default `text_font` is Gray Sans, which ships with the window.
 Without `mode` the window follows the system. `width` is `narrow`, `medium`,
 `wide` or `full`. `keys` maps a command (`search`, `new`, `folder`, `model`,
-`effort`, `changes`, `sidebar`, `settings`, `next`, `previous`, `stop`,
+`effort`, `theme`, `changes`, `sidebar`, `settings`, `next`, `previous`, `stop`,
 `quit`) or any slash command to a shortcut, and `null` removes one.
+
+In the sidebar, a session can be pinned above the folders, a click on a folder
+folds it, and the edge can be dragged; a double click on the edge resets it.
 
 The Plugins page turns plugins on and off and shows the `settings` each one
 declares in its manifest. The plugin named in `~/.gray/plugins/widgets.json`

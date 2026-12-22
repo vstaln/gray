@@ -26,6 +26,7 @@ pub enum GIcon {
     Square,
     SquareTerminal,
     Star,
+    Theme,
 }
 
 impl IconNamed for GIcon {
@@ -55,6 +56,7 @@ impl IconNamed for GIcon {
             Self::Square => "square",
             Self::SquareTerminal => "square-terminal",
             Self::Star => "star",
+            Self::Theme => "theme",
         };
         format!("icons/g/{name}.svg").into()
     }

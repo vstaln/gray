@@ -2,6 +2,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use gpui_kit::component::color_picker::{ColorPickerEvent, ColorPickerState};
 use gpui_kit::component::diff::{DiffFile, DiffState};
 use gpui_kit::component::input::{InputEvent, InputState, Position, TextareaState};
 use gpui_kit::component::notification::{Notification, NotificationType};
@@ -50,6 +51,7 @@ const EDITING: [&str; 6] = [
 const REWRITES: [&str; 4] = ["undo", "redo", "retry", "compact"];
 const IMAGES: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 
+pub const COLORS: [&str; 3] = ["accent", "background", "text"];
 pub const SIDEBAR: f32 = 268.;
 
 pub fn sidebar_width(width: f32) -> f32 {
@@ -124,6 +126,7 @@ pub enum Kinds {
     Files,
     TextFonts,
     CodeFonts,
+    Themes,
     Bindable,
 }
 
@@ -157,6 +160,7 @@ pub enum Act {
     Settings,
     Tab(Tab),
     Set(&'static str, Option<Value>),
+    Uncolor,
     Record(String),
     Unset(String),
     Toggle(String, bool),
@@ -206,6 +210,8 @@ pub struct Gray {
     pub folded: BTreeSet<PathBuf>,
     pub prefs: Prefs,
     pub skins: Vec<Skin>,
+    pub swatches: Vec<(&'static str, Entity<ColorPickerState>)>,
+    coloring: Option<Task<()>>,
     pub plugins: Vec<Plugin>,
     pub busy: BTreeSet<String>,
     pub settings: Option<Tab>,
@@ -306,7 +312,11 @@ impl Gray {
         });
         let search = cx.new(|cx| InputState::new(window, cx));
         let reply = cx.new(|cx| InputState::new(window, cx));
-        let subs = vec![
+        let swatches: Vec<_> = COLORS
+            .into_iter()
+            .map(|name| (name, cx.new(|cx| ColorPickerState::new(window, cx))))
+            .collect();
+        let mut subs = vec![
             cx.subscribe_in(
                 &composer,
                 window,
@@ -353,6 +363,18 @@ impl Gray {
                 })
             },
         ];
+        subs.extend(swatches.iter().map(|(name, state)| {
+            let name = *name;
+            cx.subscribe_in(state, window, move |this, _, event, window, cx| {
+                let ColorPickerEvent::Change(Some(color)) = event else {
+                    return;
+                };
+                let mut colors = this.colors(cx);
+                let color = format!("#{:06x}", theme::rgb_of(*color));
+                colors.insert(name.into(), json!(color));
+                this.recolor(colors, window, cx);
+            })
+        }));
         let list = ListState::new(0, ListAlignment::Top, px(600.));
         list.set_follow_mode(FollowMode::Tail);
         let mut this = Self {
@@ -382,6 +404,8 @@ impl Gray {
                 .collect(),
             prefs: Prefs::default(),
             skins: Vec::new(),
+            swatches,
+            coloring: None,
             plugins: Vec::new(),
             busy: BTreeSet::new(),
             settings: None,
@@ -483,11 +507,56 @@ impl Gray {
 
     fn paint(&self, window: &mut Window, cx: &mut Context<Self>) {
         let dark = theme::is_dark(self.prefs.mode(), window);
-        let skin = theme::find(&self.skins, &self.prefs.theme(dark), dark)
-            .or_else(|| theme::find(&self.skins, "Gray", dark));
-        if let Some(skin) = skin {
-            theme::paint(skin, &self.prefs, window, cx);
+        let Some(skin) = self.skin(dark) else {
+            return;
+        };
+        theme::paint(skin, &self.prefs, window, cx);
+        let own = self.prefs.colors(dark, &skin.id);
+        for (name, state) in &self.swatches {
+            let shade = match *name {
+                "accent" => skin.shade.accent,
+                "background" => skin.shade.background,
+                _ => skin.shade.ink,
+            };
+            let color = own.get(*name).and_then(theme::parse).unwrap_or(shade);
+            state.update(cx, |state, cx| {
+                if state.value().map(theme::rgb_of) != Some(color) {
+                    state.set_value(theme::hex(color), window, cx);
+                }
+            });
         }
+    }
+
+    pub fn skin(&self, dark: bool) -> Option<&Skin> {
+        theme::find(&self.skins, &self.prefs.theme(dark), dark)
+            .or_else(|| theme::find(&self.skins, "Gray", dark))
+    }
+
+    pub fn colors(&self, cx: &App) -> Map<String, Value> {
+        let dark = cx.theme().mode.is_dark();
+        self.skin(dark)
+            .map(|s| self.prefs.colors(dark, &s.id))
+            .unwrap_or_default()
+    }
+
+    fn recolor(&mut self, colors: Map<String, Value>, window: &mut Window, cx: &mut Context<Self>) {
+        let dark = cx.theme().mode.is_dark();
+        let Some(id) = self.skin(dark).map(|s| s.id.clone()) else {
+            return;
+        };
+        let group = prefs::colors_key(dark);
+        let value = (!colors.is_empty()).then_some(Value::Object(colors));
+        self.prefs.put(&[group, &id], value.clone());
+        self.skins = theme::skins(&self.prefs);
+        self.paint(window, cx);
+        self.coloring = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(300))
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.save(&[group, &id], value, window, cx);
+            });
+        }));
     }
 
     fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -497,7 +566,7 @@ impl Gray {
             Ok(prefs) => self.prefs = prefs,
             Err(e) => complain(e, window, cx),
         }
-        self.skins = theme::skins();
+        self.skins = theme::skins(&self.prefs);
         self.plugins = plugins::list();
         for dark in [true, false] {
             let id = self.prefs.theme(dark);
@@ -573,6 +642,7 @@ impl Gray {
             "folder" => Act::Pick(Kinds::Folders),
             "model" => Act::Pick(Kinds::Models),
             "effort" if !self.efforts().is_empty() => Act::Pick(Kinds::Efforts),
+            "theme" => Act::Pick(Kinds::Themes),
             "changes" => Act::Changes,
             "sidebar" => Act::Sidebar,
             "settings" => Act::Settings,
@@ -1450,6 +1520,13 @@ impl Gray {
                     .map(|(name, value)| choice(GIcon::FileText, &name, "", Act::Set(key, value)))
                     .collect()
             }
+            Kinds::Themes => {
+                let dark = cx.theme().mode.is_dark();
+                let skins = self.skins.iter().filter(|s| s.dark == dark);
+                skins
+                    .map(|s| choice(GIcon::Theme, &s.name, "", s.wear()))
+                    .collect()
+            }
             Kinds::Bindable => self
                 .commands
                 .iter()
@@ -1581,6 +1658,14 @@ impl Gray {
             }
             self.refocus(window, cx);
             self.sync(cx);
+        } else if let Some(open) = self
+            .swatches
+            .iter()
+            .map(|s| &s.1)
+            .find(|s| s.read(cx).is_open())
+        {
+            open.update(cx, |state, cx| state.set_open(false, cx));
+            self.refocus(window, cx);
         } else if self.settings.is_some() {
             self.act(Act::Settings, window, cx);
         } else if self.conv().running {
@@ -1611,6 +1696,7 @@ impl Gray {
                 Kinds::Efforts => "Effort",
                 Kinds::Folders => "Folder",
                 Kinds::TextFonts | Kinds::CodeFonts => "Font",
+                Kinds::Themes => "Theme",
                 Kinds::Bindable => "Command",
                 _ => "Search",
             };
@@ -1708,6 +1794,7 @@ impl Gray {
                 self.refocus(window, cx);
             }
             Act::Set(at, value) => self.save(&[at], value, window, cx),
+            Act::Uncolor => self.recolor(Map::new(), window, cx),
             Act::Record(id) => {
                 self.recording = Some(id);
                 self.refocus(window, cx);
@@ -2162,6 +2249,8 @@ impl Gray {
                 "theme": self.prefs.theme(cx.theme().mode.is_dark()),
                 "dark": cx.theme().mode.is_dark(),
                 "background": cx.theme().background.to_string(),
+                "accent": cx.theme().primary.to_string(),
+                "ink": cx.theme().foreground.to_string(),
                 "font": cx.theme().font_family,
                 "text": f32::from(cx.theme().font_size),
             },

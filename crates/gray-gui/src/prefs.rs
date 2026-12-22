@@ -42,12 +42,13 @@ const fn command(
     }
 }
 
-pub const COMMANDS: [Command; 12] = [
+pub const COMMANDS: [Command; 13] = [
     command("search", "Search", "secondary-k", GIcon::Search),
     command("new", "New session", "secondary-n", GIcon::Plus),
     command("folder", "Open folder", "secondary-o", GIcon::Folder),
     command("model", "Change model", "secondary-shift-m", GIcon::Bot),
     command("effort", "Change effort", "", GIcon::Star),
+    command("theme", "Change theme", "", GIcon::Theme),
     command("changes", "Toggle changes", "secondary-d", GIcon::Columns),
     command("sidebar", "Toggle sidebar", "secondary-b", GIcon::PanelLeft),
     command("settings", "Settings", "secondary-,", GIcon::Settings),
@@ -137,7 +138,15 @@ impl Prefs {
     }
 
     pub fn set(&mut self, at: &[&str], value: Option<Value>) -> Result<(), String> {
-        let mut saved = Self::load()?.0;
+        let mut saved = Self::load()?;
+        saved.put(at, value);
+        write_object(&path(), &saved.0)?;
+        *self = saved;
+        Ok(())
+    }
+
+    pub fn put(&mut self, at: &[&str], value: Option<Value>) {
+        let saved = &mut self.0;
         match at {
             [group, key] => {
                 let mut inner = saved
@@ -147,14 +156,17 @@ impl Prefs {
                     .unwrap_or_default();
                 put(&mut inner, key, value);
                 let inner = (!inner.is_empty()).then_some(Value::Object(inner));
-                put(&mut saved, group, inner);
+                put(saved, group, inner);
             }
-            [key] => put(&mut saved, key, value),
-            _ => return Ok(()),
+            [key] => put(saved, key, value),
+            _ => {}
         }
-        write_object(&path(), &saved)?;
-        self.0 = saved;
-        Ok(())
+    }
+
+    pub fn colors(&self, dark: bool, theme: &str) -> Map<String, Value> {
+        let group = self.0.get(colors_key(dark)).and_then(Value::as_object);
+        let colors = group.and_then(|g| g.get(theme)).and_then(Value::as_object);
+        colors.cloned().unwrap_or_default()
     }
 
     fn text(&self, key: &str, default: &str) -> String {
@@ -243,6 +255,10 @@ impl Prefs {
 
 pub fn theme_key(dark: bool) -> &'static str {
     if dark { "dark_theme" } else { "light_theme" }
+}
+
+pub fn colors_key(dark: bool) -> &'static str {
+    if dark { "dark_colors" } else { "light_colors" }
 }
 
 fn put(map: &mut Map<String, Value>, key: &str, value: Option<Value>) {

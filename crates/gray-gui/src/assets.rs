@@ -38,6 +38,7 @@ impl AssetSource for GrayAssets {
             }
             "icons/g/square.svg" => Some(include_bytes!("../assets/icons/g/square.svg")),
             "icons/g/star.svg" => Some(include_bytes!("../assets/icons/g/star.svg")),
+            "icons/g/theme.svg" => Some(include_bytes!("../assets/icons/g/theme.svg")),
             "icons/gray-logo.svg" => Some(include_bytes!("../assets/icons/gray-logo.svg")),
             _ => None,
         };
