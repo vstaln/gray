@@ -2764,13 +2764,11 @@ dependencies = [
 name = "gray-gui"
 version = "0.1.0"
 dependencies = [
- "anyhow",
- "chrono",
+ "async-channel",
  "env_logger",
  "gpui-kit",
  "serde",
  "serde_json",
- "uuid",
 ]
 
 [[package]]

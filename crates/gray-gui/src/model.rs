@@ -1,0 +1,354 @@
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde_json::Value;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Level {
+    Info,
+    Warn,
+    Error,
+}
+
+pub struct Tool {
+    pub id: String,
+    pub name: String,
+    pub args: Value,
+    pub output: String,
+    pub exit: Option<i64>,
+    pub failed: bool,
+    pub done: bool,
+}
+
+pub enum Kind {
+    User { text: String, files: Vec<PathBuf> },
+    Thinking(String),
+    Text(String),
+    Tool(Tool),
+    Notice { level: Level, text: String },
+    Compacted,
+}
+
+pub struct Item {
+    pub kind: Kind,
+    pub open: bool,
+}
+
+#[derive(Default)]
+pub struct Turn {
+    pub items: Vec<Item>,
+    pub started: u64,
+    pub duration: Option<u64>,
+    pub running: bool,
+    pub confirmed: bool,
+    pub interrupted: bool,
+    pub failed: bool,
+    pub open: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Row {
+    Head(usize),
+    Item(usize, usize),
+    Foot(usize),
+    Queued(usize),
+}
+
+pub fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or_default()
+}
+
+pub fn text_of(v: &Value, key: &str) -> String {
+    v[key].as_str().unwrap_or_default().to_string()
+}
+
+impl Tool {
+    fn read(v: &Value) -> Self {
+        Self {
+            id: text_of(v, "id"),
+            name: text_of(v, "name"),
+            args: args_of(&v["args"]),
+            output: text_of(v, "output"),
+            exit: v["exit"].as_i64(),
+            failed: v["is_error"].as_bool().unwrap_or(false),
+            done: false,
+        }
+    }
+
+    pub fn title(&self) -> String {
+        let name = self.name.rsplit("__").next().unwrap_or(&self.name);
+        match name {
+            "bash" | "shell" => return "Run".into(),
+            _ => {}
+        }
+        let words = name.replace(['_', '-'], " ");
+        let mut chars = words.chars();
+        match chars.next() {
+            Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+            None => "Tool".into(),
+        }
+    }
+
+    pub fn subject(&self) -> String {
+        const KEYS: [&str; 9] = [
+            "command",
+            "path",
+            "file_path",
+            "query",
+            "pattern",
+            "url",
+            "prompt",
+            "description",
+            "name",
+        ];
+        match &self.args {
+            Value::String(s) => s.clone(),
+            Value::Object(map) => KEYS
+                .iter()
+                .find_map(|k| map.get(*k).and_then(Value::as_str))
+                .or_else(|| map.values().find_map(Value::as_str))
+                .unwrap_or_default()
+                .to_string(),
+            _ => String::new(),
+        }
+    }
+}
+
+fn args_of(v: &Value) -> Value {
+    match v {
+        Value::String(s) => serde_json::from_str(s).unwrap_or_else(|_| v.clone()),
+        _ => v.clone(),
+    }
+}
+
+impl Item {
+    fn new(kind: Kind) -> Self {
+        Self { kind, open: false }
+    }
+
+    fn is_work(&self) -> bool {
+        matches!(self.kind, Kind::Thinking(_) | Kind::Tool(_))
+    }
+}
+
+impl Turn {
+    pub fn new(started: u64) -> Self {
+        Self {
+            started,
+            ..Self::default()
+        }
+    }
+
+    pub fn push(&mut self, kind: Kind) {
+        self.items.push(Item::new(kind));
+    }
+
+    pub fn say(&mut self, delta: &str) {
+        match self.items.last_mut().map(|i| &mut i.kind) {
+            Some(Kind::Text(text)) => text.push_str(delta),
+            _ if delta.trim().is_empty() => {}
+            _ => self.push(Kind::Text(delta.trim_start().to_string())),
+        }
+    }
+
+    pub fn think(&mut self, delta: &str) {
+        match self.items.last_mut().map(|i| &mut i.kind) {
+            Some(Kind::Thinking(text)) => text.push_str(delta),
+            _ if delta.trim().is_empty() => {}
+            _ => self.push(Kind::Thinking(delta.trim_start().to_string())),
+        }
+    }
+
+    pub fn tool(&mut self, row: &Value) {
+        let incoming = Tool::read(row);
+        let done = row["type"] == "tool_result" || row["kind"] == "tool";
+        let known = self.items.iter_mut().rev().find_map(|i| match &mut i.kind {
+            Kind::Tool(t) if t.id == incoming.id && !t.done => Some(t),
+            _ => None,
+        });
+        let tool = match known {
+            Some(tool) => tool,
+            None => {
+                self.push(Kind::Tool(incoming));
+                match self.items.last_mut().map(|i| &mut i.kind) {
+                    Some(Kind::Tool(tool)) => tool,
+                    _ => return,
+                }
+            }
+        };
+        if !row["args"].is_null() {
+            tool.args = args_of(&row["args"]);
+        }
+        if done {
+            tool.output = text_of(row, "output");
+            tool.exit = row["exit"].as_i64();
+            tool.failed =
+                row["is_error"].as_bool().unwrap_or(false) || tool.exit.is_some_and(|c| c != 0);
+            tool.done = true;
+        }
+    }
+
+    pub fn finish(&mut self, ok: bool, interrupted: bool, duration: Option<u64>) {
+        self.running = false;
+        self.interrupted = interrupted;
+        self.failed = !ok && !interrupted;
+        self.duration = duration;
+        for item in &mut self.items {
+            if let Kind::Tool(tool) = &mut item.kind {
+                tool.done = true;
+            }
+        }
+    }
+
+    pub fn answer(&self) -> String {
+        let after = self.work_end();
+        let parts: Vec<&str> = self.items[after..]
+            .iter()
+            .filter_map(|i| match &i.kind {
+                Kind::Text(text) => Some(text.trim()),
+                _ => None,
+            })
+            .collect();
+        parts.join("\n\n")
+    }
+
+    fn work_end(&self) -> usize {
+        self.items
+            .iter()
+            .rposition(Item::is_work)
+            .map_or(0, |i| i + 1)
+    }
+
+    pub fn headline(&self) -> String {
+        let took = |ms: u64| match ms / 1000 {
+            s if s < 60 => format!("{}s", s.max(1)),
+            s if s < 3600 => format!("{}m {}s", s / 60, s % 60),
+            s => format!("{}h {}m", s / 3600, s % 3600 / 60),
+        };
+        if self.running {
+            return format!("Working for {}", took(now().saturating_sub(self.started)));
+        }
+        let verb = if self.interrupted {
+            "Stopped"
+        } else if self.failed {
+            "Failed"
+        } else {
+            "Worked"
+        };
+        match (self.duration, verb) {
+            (Some(ms), "Worked") => format!("Worked for {}", took(ms)),
+            (Some(ms), _) => format!("{verb} after {}", took(ms)),
+            (None, _) => verb.into(),
+        }
+    }
+
+    fn rows(&self, t: usize, out: &mut Vec<Row>) {
+        let has_tool = self.items.iter().any(|i| matches!(i.kind, Kind::Tool(_)));
+        let grouped = self.running || self.interrupted || self.failed || has_tool;
+        let end = if self.running {
+            self.items.len()
+        } else {
+            self.work_end()
+        };
+        let steps = self.items[..end]
+            .iter()
+            .filter(|i| !matches!(i.kind, Kind::User { .. }))
+            .count();
+        let shown = match (self.open || !grouped, self.running) {
+            (true, _) => steps,
+            (false, true) => 6,
+            (false, false) => 0,
+        };
+        let mut left = steps;
+        let mut head = !grouped;
+        for (i, item) in self.items.iter().enumerate() {
+            let user = matches!(item.kind, Kind::User { .. });
+            if !head && (!user || i > 0) {
+                out.push(Row::Head(t));
+                head = true;
+            }
+            let hidden = i < end && !user && {
+                left -= 1;
+                left >= shown
+            };
+            let loud = matches!(&item.kind, Kind::Notice { level, .. } if *level != Level::Info);
+            if !hidden || loud {
+                out.push(Row::Item(t, i));
+            }
+        }
+        if !head {
+            out.push(Row::Head(t));
+        }
+        if !self.running && !self.answer().is_empty() {
+            out.push(Row::Foot(t));
+        }
+    }
+}
+
+pub fn rows(turns: &[Turn], queued: usize) -> Vec<Row> {
+    let mut out = Vec::new();
+    for (t, turn) in turns.iter().enumerate() {
+        turn.rows(t, &mut out);
+    }
+    out.extend((0..queued).map(Row::Queued));
+    out
+}
+
+pub fn files_of(v: &Value) -> Vec<PathBuf> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p.as_str().map(PathBuf::from))
+        .collect()
+}
+
+pub fn from_history(items: &[Value]) -> Vec<Turn> {
+    let mut turns: Vec<Turn> = Vec::new();
+    let mut closed = true;
+    for item in items {
+        let at = item["at"].as_u64().unwrap_or_default();
+        let kind = item["kind"].as_str().unwrap_or_default();
+        let steering = !closed
+            && turns
+                .last()
+                .and_then(|t| t.items.last())
+                .is_some_and(|i| matches!(i.kind, Kind::Tool(_) | Kind::User { .. }));
+        let opens = match kind {
+            "user" => !steering,
+            "turn_end" => false,
+            _ => turns.is_empty(),
+        };
+        if opens {
+            turns.push(Turn::new(at));
+        }
+        let Some(turn) = turns.last_mut() else {
+            continue;
+        };
+        closed = false;
+        match kind {
+            "user" => turn.push(Kind::User {
+                text: text_of(item, "text"),
+                files: files_of(&item["attachments"]),
+            }),
+            "thinking" => {
+                turn.push(Kind::Thinking(text_of(item, "text").trim().to_string()));
+            }
+            "text" => turn.push(Kind::Text(text_of(item, "text").trim().to_string())),
+            "tool" => turn.tool(item),
+            "notice" => turn.push(Kind::Notice {
+                level: Level::Info,
+                text: text_of(item, "text"),
+            }),
+            "compacted" => turn.push(Kind::Compacted),
+            "turn_end" => {
+                turn.duration = item["duration_ms"].as_u64();
+                closed = true;
+            }
+            _ => {}
+        }
+    }
+    turns
+}

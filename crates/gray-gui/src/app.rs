@@ -1,914 +1,1910 @@
-use crate::git;
-use crate::graycmds;
-use crate::icons::GIcon;
-use crate::motion;
-use crate::plugins::{self, HubEntry, Installed, PluginMsg};
-use crate::provider::{self, MODES, ModelEntry, ProviderEntry, ProviderEvent, Turn, TurnRequest};
-use crate::sessions::{self, GraySession};
-use crate::store::{Event, Item, Role, Store, new_id, now};
-use crate::workspace::{self, FileEntry};
-use gpui_kit::component::WindowExt;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::collapsible::Collapsible;
-use gpui_kit::component::diff::{Diff, DiffFile, DiffState};
-use gpui_kit::component::input::{
-    Editor, EditorState, Input, InputEvent, InputState, MoveDown, MoveUp, Textarea, TextareaState,
-};
-use gpui_kit::component::kbd::Kbd;
-use gpui_kit::component::notification::{Notification, NotificationType};
-use gpui_kit::component::text::{TextView, TextViewStyle};
-use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{
-    ActiveTheme, Icon, Sizable, StyledExt, Theme, ThemeMode, h_flex, v_flex,
-};
-use gpui_kit::component::{ResizableState, h_resizable, resizable_panel};
-use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, TryRecvError};
-use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
-use std::time::Instant;
+
+use gpui_kit::component::diff::{DiffFile, DiffState};
+use gpui_kit::component::input::{InputEvent, InputState, Position, TextareaState};
+use gpui_kit::component::notification::{Notification, NotificationType};
+use gpui_kit::component::{ActiveTheme, WindowExt};
+use gpui_kit::*;
+use serde_json::{Map, Value, json};
+
+use crate::engine::{Engine, EngineMsg, query};
+use crate::icons::GIcon;
+use crate::model::{self, Kind, Level, Row, Turn, text_of};
+use crate::{git, theme};
 
 actions!(
     gray,
     [
-        ToggleSidebar,
-        ToggleTerminal,
-        ToggleDiff,
-        ToggleFiles,
-        TogglePalette,
-        FilePicker,
-        NewThread,
-        ModelPicker,
-        ModePicker,
-        BranchPicker,
-        OpenSettings,
-        ToggleTheme,
+        Palette,
+        NewSession,
+        Sidebar,
+        Changes,
+        Models,
+        OpenFolder,
         Dismiss,
-        SaveFile,
-        StopTurn,
-        FocusComposer,
-        EffortPicker,
-        TogglePluginsPanel,
-        ToggleViewer,
-        SearchThreads,
-        SplitPane,
-        CloseTab,
-        NextTab,
-        PrevTab,
-        ActivatePaneLeft,
-        ActivatePaneRight,
-        ActivatePaneUp,
-        ActivatePaneDown,
-        SwapPaneLeft,
-        SwapPaneRight,
-        SwapPaneUp,
-        SwapPaneDown,
-        ToggleZoom,
-        ReopenClosed,
-        GoBack,
-        GoForward,
-        GoToLine,
-        MoveLineUp,
-        MoveLineDown,
-        DuplicateLine,
-        DeleteLine,
-        ToggleComment,
-        ProjectSearch
+        Complete,
+        NextSession,
+        PreviousSession,
+        Quit
     ]
 );
 
 pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("ctrl-b", ToggleSidebar, None),
-        KeyBinding::new("ctrl-j", ToggleTerminal, None),
-        KeyBinding::new("ctrl-d", ToggleDiff, None),
-        KeyBinding::new("ctrl-e", ToggleFiles, None),
-        KeyBinding::new("ctrl-k", TogglePalette, None),
-        KeyBinding::new("ctrl-p", FilePicker, None),
-        KeyBinding::new("ctrl-n", NewThread, None),
-        KeyBinding::new("ctrl-shift-m", ModelPicker, None),
-        KeyBinding::new("ctrl-shift-a", ModePicker, None),
-        KeyBinding::new("ctrl-shift-g", BranchPicker, None),
-        KeyBinding::new("ctrl-,", OpenSettings, None),
-        KeyBinding::new("ctrl-shift-l", ToggleTheme, None),
-        KeyBinding::new("escape", Dismiss, Some("GrayApp")),
-        KeyBinding::new("ctrl-s", SaveFile, None),
-        KeyBinding::new("ctrl-shift-x", StopTurn, None),
-        KeyBinding::new("ctrl-l", FocusComposer, None),
-        KeyBinding::new("ctrl-shift-e", EffortPicker, None),
-        KeyBinding::new("ctrl-shift-p", TogglePluginsPanel, None),
-        KeyBinding::new("ctrl-shift-v", ToggleViewer, None),
-        KeyBinding::new("ctrl-shift-f", SearchThreads, None),
-        KeyBinding::new("ctrl-\\", SplitPane, None),
-        KeyBinding::new("ctrl-w", CloseTab, None),
-        KeyBinding::new("ctrl-tab", NextTab, None),
-        KeyBinding::new("ctrl-shift-tab", PrevTab, None),
-        KeyBinding::new("ctrl-alt-left", ActivatePaneLeft, None),
-        KeyBinding::new("ctrl-alt-right", ActivatePaneRight, None),
-        KeyBinding::new("ctrl-alt-up", ActivatePaneUp, None),
-        KeyBinding::new("ctrl-alt-down", ActivatePaneDown, None),
-        KeyBinding::new("ctrl-alt-shift-left", SwapPaneLeft, None),
-        KeyBinding::new("ctrl-alt-shift-right", SwapPaneRight, None),
-        KeyBinding::new("ctrl-alt-shift-up", SwapPaneUp, None),
-        KeyBinding::new("ctrl-alt-shift-down", SwapPaneDown, None),
-        KeyBinding::new("shift-escape", ToggleZoom, None),
-        KeyBinding::new("ctrl-shift-t", ReopenClosed, None),
-        KeyBinding::new("ctrl-alt--", GoBack, None),
-        KeyBinding::new("ctrl-alt-_", GoForward, None),
-        KeyBinding::new("ctrl-alt-shift--", GoForward, None),
-        KeyBinding::new("ctrl-g", GoToLine, None),
-        KeyBinding::new("ctrl-shift-h", ProjectSearch, None),
-        KeyBinding::new("alt-up", MoveLineUp, Some("Input && mode == editor")),
-        KeyBinding::new("alt-down", MoveLineDown, Some("Input && mode == editor")),
-        KeyBinding::new(
-            "ctrl-shift-d",
-            DuplicateLine,
-            Some("Input && mode == editor"),
-        ),
-        KeyBinding::new("ctrl-shift-k", DeleteLine, Some("Input && mode == editor")),
-        KeyBinding::new("ctrl-/", ToggleComment, Some("Input && mode == editor")),
-    ]);
+    for context in [None, Some("Input")] {
+        cx.bind_keys([
+            KeyBinding::new("secondary-k", Palette, context),
+            KeyBinding::new("secondary-n", NewSession, context),
+            KeyBinding::new("secondary-b", Sidebar, context),
+            KeyBinding::new("secondary-d", Changes, context),
+            KeyBinding::new("secondary-shift-m", Models, context),
+            KeyBinding::new("secondary-o", OpenFolder, context),
+            KeyBinding::new("escape", Dismiss, context),
+            KeyBinding::new("tab", Complete, context),
+            KeyBinding::new("alt-down", NextSession, context),
+            KeyBinding::new("alt-up", PreviousSession, context),
+            KeyBinding::new("secondary-q", Quit, context),
+        ]);
+    }
+    cx.on_action(|_: &Quit, cx| cx.quit());
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Panel {
-    Files,
-    Diff,
-    Plugins,
-    Viewer,
-    Sessions,
-    Skills,
+const LIVE_ENGINES: usize = 4;
+const REWRITES: [&str; 4] = ["undo", "redo", "retry", "compact"];
+const IMAGES: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
+
+pub struct Session {
+    pub id: String,
+    pub cwd: PathBuf,
+    pub title: String,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum PaletteMode {
-    Commands,
-    Files,
-    Search,
-    Grep,
-    GoToLine,
+pub struct Prompt {
+    pub text: String,
+    pub files: Vec<PathBuf>,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum PopKind {
-    Mention,
-    Slash,
-}
-
-#[derive(Clone, Debug)]
-enum Cmd {
-    NewThread,
-    ToggleSidebar,
-    ToggleTerminal,
-    ToggleDiff,
-    ToggleFiles,
-    Settings,
-    ToggleTheme,
-    ReloadTheme,
-    Provider(String),
-    Model(String),
-    Mode(String),
-    Branch(String),
-    NewBranch(String),
-    Pin,
-    Archive,
-    Delete,
-    Rename(String),
-    OpenFile(String),
-    Checkpoint,
-    Restore,
-    Stop,
-    AddProject(String),
-    Project(String),
-    Thread(String),
-    ShowArchived,
-    TogglePlugins,
-    PluginInstall(String),
-    PluginRemove(String),
-    PluginEnable(String, bool),
-    Settle,
-    Snooze(i64),
-    Worktree(String),
-    Effort(String),
-    SetBackground(String),
-    ToggleViewer,
-    PreviewFile(String),
-    ToggleSessions,
-    ToggleSkills,
-    UseSkill(String),
-    ResumeSession(String),
-    DiscardChanges,
-    Gray(String),
-    TurnDiff,
-    HeadDiff,
-    Approve(bool),
-    AskPick(String, String),
-    AskSubmit,
-    AttachImage(String),
-    RemoveAttachment(usize),
-    SettingsSection(String),
-    SetLayout(String),
-    SetTerminalPlacement(String),
-    SetAutoAccept(bool),
-    SetAutosave(bool),
-    OpenMessage(String, Option<usize>),
-    SetNotify(bool),
-    SearchThreads,
-    SplitPane,
-    SplitTo(panes::SplitDir),
-    ClosePane,
-    FocusPaneDir(panes::SplitDir),
-    SwapPaneDir(panes::SplitDir),
-    ToggleZoom,
-    CloseFile(String, Option<bool>),
-    ReopenClosed,
-    GoBack,
-    GoForward,
-    GoToLine(usize, usize),
-    OpenFileAt(String, usize, usize),
-}
-
-struct ActiveTurn {
-    turn: Option<Turn>,
-    approval: Option<(String, String)>,
-    text: String,
-    thinking: String,
-    started: Instant,
-}
-
-struct Tab {
-    path: String,
-    editor: Entity<EditorState>,
-    saved: String,
-    edited_at: Option<Instant>,
-    _sub: Subscription,
-}
-
-type GrepBatch = (String, Vec<(String, String, Cmd)>);
-
-#[derive(Debug, Clone, Copy, Default)]
-pub(super) enum CatalogPhase {
-    #[default]
-    Unloaded,
-    Loading {
-        last_loaded_at: Option<Instant>,
-    },
-    Loaded(Instant),
+pub struct Ask {
+    pub id: Value,
+    pub questions: Vec<Value>,
+    pub at: usize,
+    pub picked: BTreeSet<String>,
+    pub cursor: usize,
+    answers: Map<String, Value>,
 }
 
 #[derive(Default)]
-pub(super) struct CatalogState {
-    pub(super) entries: Option<Vec<ProviderEntry>>,
-    pub(super) phase: CatalogPhase,
+pub struct Conv {
+    key: usize,
+    pub session: Option<String>,
+    pub cwd: PathBuf,
+    pub turns: Vec<Turn>,
+    pub queued: Vec<Prompt>,
+    engine: Option<Engine>,
+    generation: usize,
+    ready: bool,
+    outbox: Vec<(&'static str, Value)>,
+    pending: HashMap<u64, &'static str>,
+    rewriting: bool,
+    pub running: bool,
+    pub unread: bool,
+    pub loading: bool,
+    pub model: String,
+    provider: String,
+    pub effort: String,
+    pub context: Option<f32>,
+    pub ask: Option<Ask>,
+    pub files: Vec<PathBuf>,
+    draft: String,
+    pub trouble: Option<String>,
+    used: usize,
 }
 
-impl CatalogState {
-    pub(super) fn should_refresh(&self, ttl: Duration) -> bool {
-        match self.phase {
-            CatalogPhase::Loading { .. } => false,
-            CatalogPhase::Loaded(at) => at.elapsed() >= ttl,
-            CatalogPhase::Unloaded => true,
-        }
-    }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kinds {
+    Everything,
+    Models,
+    Efforts,
+    Folders,
+    Slash,
+    Files,
+}
 
-    pub(super) fn begin_loading(&mut self) {
-        let last_loaded_at = match self.phase {
-            CatalogPhase::Loaded(at) => Some(at),
-            CatalogPhase::Loading { last_loaded_at } => last_loaded_at,
-            CatalogPhase::Unloaded => None,
-        };
-        self.phase = CatalogPhase::Loading { last_loaded_at };
-    }
-
-    pub(super) fn finish_loading(&mut self, catalog: Option<Vec<ProviderEntry>>, now: Instant) {
-        if let Some(c) = catalog {
-            self.entries = Some(c);
-        }
-        self.phase = CatalogPhase::Loaded(now);
+impl Kinds {
+    pub fn inline(self) -> bool {
+        matches!(self, Self::Slash | Self::Files)
     }
 }
 
 #[derive(Clone)]
-pub(super) struct ActiveToast {
-    pub(super) msg: String,
-    pub(super) error: bool,
-    pub(super) shown_at: Instant,
-    pub(super) in_stack: bool,
+pub enum Act {
+    New,
+    NewIn(PathBuf),
+    Open(String),
+    Folder(PathBuf),
+    Browse,
+    Model(String, String),
+    Effort(String),
+    Pick(Kinds),
+    Changes,
+    Sidebar,
+    Theme,
+    Stop,
+    Slash(String),
+    Mention(String),
+    Attach,
 }
 
-pub struct GrayApp {
-    focus: FocusHandle,
-    store: Store,
-    active_project: Option<String>,
-    active_thread: Option<String>,
-    composer: Entity<TextareaState>,
-    palette_input: Entity<InputState>,
-    terminal_input: Entity<InputState>,
-    settings_search: Entity<InputState>,
-    palette_open: bool,
-    palette_mode: PaletteMode,
-    palette_query: String,
-    palette_sel: usize,
-    palette_scroll: ScrollHandle,
-    palette_reveal: std::cell::Cell<bool>,
-    composer_pop: Option<PopKind>,
-    pop_sel: usize,
-    pop_scroll: ScrollHandle,
-    pop_reveal: std::cell::Cell<bool>,
-    model_open: bool,
-    model_input: Entity<InputState>,
-    model_query: String,
-    model_sel: usize,
-    model_rail: Option<String>,
-    model_scroll: ScrollHandle,
-    model_reveal: std::cell::Cell<bool>,
-    model_closed_at: Option<Instant>,
-    model_catalog: CatalogState,
-    model_catalog_tx: Sender<Option<Vec<ProviderEntry>>>,
-    model_catalog_rx: Receiver<Option<Vec<ProviderEntry>>>,
-    cli_providers: Vec<ProviderEntry>,
-    cli_providers_tx: Sender<Vec<ProviderEntry>>,
-    cli_providers_rx: Receiver<Vec<ProviderEntry>>,
-    model_efforts: HashMap<String, String>,
-    done_unseen: HashSet<String>,
-    sidebar_open: bool,
-    projects_collapsed: bool,
-    terminal_open: bool,
-    settings_open: bool,
-    theme_overrides: ThemeOverrides,
-    show_archived: bool,
-    panel: Option<Panel>,
-    turns: HashMap<String, ActiveTurn>,
-    terminal_lines: Vec<String>,
-    terminal_rx: Vec<Receiver<workspace::ShellMsg>>,
-    terminal_cwd: Option<(PathBuf, PathBuf)>,
-    terminal_scroll: ScrollHandle,
-    scroll: ScrollHandle,
-    follow: bool,
-    last_offset: Pixels,
-    last_max: Pixels,
-    follow_thread: Option<String>,
-    group_open: HashMap<String, bool>,
-    rise_base: std::cell::RefCell<Option<(String, usize)>>,
-    expanded: HashSet<String>,
-    tree: Vec<FileEntry>,
-    tabs: Vec<Tab>,
-    viewer: Option<(String, Entity<EditorState>)>,
-    gray_sessions: Vec<GraySession>,
-    gray_cmds: Vec<(String, String)>,
-    engines: HashMap<String, engine::Eng>,
-    attachments: Vec<PathBuf>,
-    skills: Vec<crate::skills::Skill>,
-    settings_section: String,
-    settings_query: String,
-    pane_sizes: Vec<f32>,
-    gray_cmd_rx: Receiver<Vec<(String, String)>>,
-    active_tab: Option<usize>,
-    diff: Option<Entity<DiffState>>,
-    diff_base: Option<String>,
-    diff_files: Vec<String>,
-    branch: Option<String>,
-    branches: Vec<String>,
-    toast: Option<ActiveToast>,
-    toast_seq: u64,
-    toast_queue: Vec<(String, bool)>,
-    dock_slide_at: Option<Instant>,
-    items_scroll: ScrollHandle,
-    scroll_target: Option<(String, usize, u8)>,
-    state_file: Option<PathBuf>,
-    last_snapshot: String,
-    home_intro_at: Option<Instant>,
+#[derive(Clone)]
+pub struct Choice {
+    pub icon: GIcon,
+    pub title: String,
+    pub detail: String,
+    pub act: Act,
+}
+
+pub struct Picker {
+    pub kind: Kinds,
+    all: Vec<Choice>,
+    pub shown: Vec<Choice>,
+    pub at: usize,
+    pub scroll: ScrollHandle,
+}
+
+pub struct Gray {
+    pub convs: Vec<Conv>,
+    current: usize,
+    keys: usize,
+    pub sessions: Vec<Session>,
+    listing: bool,
+    list_again: bool,
+    catalog: Value,
+    commands: Vec<(String, String)>,
+    pub unconfigured: bool,
+    pub composer: Entity<TextareaState>,
+    pub search: Entity<InputState>,
+    pub reply: Entity<InputState>,
+    pub ask_focus: FocusHandle,
+    pub picker: Option<Picker>,
+    dismissed: String,
+    pub sidebar: bool,
+    pub expanded: BTreeSet<PathBuf>,
+    pub changes_open: bool,
+    pub changes: Option<Entity<DiffState>>,
+    pub stats: (usize, usize),
+    files: Option<(PathBuf, Vec<String>)>,
+    pub rows: Vec<Row>,
+    pub list: ListState,
     _subs: Vec<Subscription>,
-    ticks: u64,
-    pending_cmds: Vec<String>,
-    hub: Vec<HubEntry>,
-    hub_error: Option<String>,
-    installed: Vec<Installed>,
-    plugin_busy: Option<String>,
-    plugin_tx: Sender<PluginMsg>,
-    plugin_rx: Receiver<PluginMsg>,
-    thread_tabs: Vec<String>,
-    panes: Vec<panes::PaneView>,
-    focused_pane: usize,
-    last_layout: String,
-    zoomed: bool,
-    pane_tree: panes::PaneNode,
-    pane_drag: Option<panes::PaneDrag>,
-    split_bounds: std::rc::Rc<std::cell::RefCell<HashMap<Vec<usize>, Bounds<Pixels>>>>,
-    split_menu: Option<usize>,
-    pane_bounds: std::rc::Rc<std::cell::RefCell<HashMap<usize, Bounds<Pixels>>>>,
-    tab_drop: Option<(usize, Option<panes::SplitDir>)>,
-    confirm: Option<editing::Confirm>,
-    closed: Vec<editing::Closed>,
-    file_tabs_scroll: ScrollHandle,
-    file_tabs_reveal: bool,
-    composer_chips_scroll: ScrollHandle,
-    nav_back: Vec<String>,
-    nav_fwd: Vec<String>,
-    navigating: bool,
-    grep_q: String,
-    grep_items: Vec<(String, String, Cmd)>,
-    grep_rx: Option<Receiver<GrepBatch>>,
 }
 
-impl GrayApp {
-    pub fn new(
-        store: Store,
-        initial: Option<PathBuf>,
-        started_at: Instant,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let (composer, composer_sub) = Self::new_composer(window, cx);
-        let hollow = cx.new(|cx| TextareaState::new(window, cx));
-        let palette_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Type a command or search"));
-        let terminal_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Run a shell command"));
-        let model_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search models"));
-        let settings_search =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
+fn home() -> PathBuf {
+    std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from)
+}
 
-        let mut subs = Vec::new();
-        subs.push(composer_sub);
-        subs.push(cx.subscribe_in(
-            &palette_input,
-            window,
-            |this, state, ev: &InputEvent, window, cx| match ev {
-                InputEvent::Change => {
-                    this.palette_query = state.read(cx).value().to_string();
-                    this.palette_sel = 0;
-                    this.palette_reveal.set(true);
-                    this.grep_spawn();
-                    cx.notify();
+pub fn folder_name(path: &Path) -> String {
+    if path == home() {
+        return "Home".into();
+    }
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into(),
+    )
+}
+
+fn reading_dir(cwd: &Path) -> PathBuf {
+    if cwd.is_dir() {
+        cwd.to_path_buf()
+    } else {
+        home()
+    }
+}
+
+fn score(query: &str, text: &str) -> Option<usize> {
+    let text = text.to_lowercase();
+    let mut total = 0;
+    for word in query.to_lowercase().split_whitespace() {
+        total += match text.find(word) {
+            Some(at) => {
+                let boundary = at == 0 || !text.as_bytes()[at - 1].is_ascii_alphanumeric();
+                let last = text.rfind('/').is_some_and(|slash| at > slash);
+                at.min(60) + if boundary { 0 } else { 80 } + if last { 0 } else { 20 }
+            }
+            None => {
+                let mut rest = text.chars();
+                if !word.chars().all(|c| rest.any(|t| t == c)) {
+                    return None;
                 }
-                InputEvent::PressEnter { .. } => {
-                    let items = this.palette_items();
-                    let ix = this.palette_sel.min(items.len().saturating_sub(1));
-                    if let Some((_, _, cmd)) = items.into_iter().nth(ix) {
-                        this.run(cmd, window, cx);
-                    }
-                }
-                _ => {}
-            },
-        ));
-        subs.push(cx.subscribe_in(
-            &model_input,
-            window,
-            |this, state, ev: &InputEvent, window, cx| match ev {
-                InputEvent::Change => {
-                    this.model_query = state.read(cx).value().to_string();
-                    this.model_sel = 0;
-                    cx.notify();
-                }
-                InputEvent::PressEnter { .. } => this.pick_model(this.model_sel, window, cx),
-                _ => {}
-            },
-        ));
-        subs.push(cx.subscribe_in(
-            &settings_search,
-            window,
-            |this, state, _ev: &InputEvent, _window, cx| {
-                this.settings_query = state.read(cx).value().to_string();
-                cx.notify();
-            },
-        ));
-        subs.push(cx.subscribe_in(
-            &terminal_input,
-            window,
-            |this, state, ev: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { .. } = ev {
-                    let cmd = state.read(cx).value().to_string();
-                    state.update(cx, |s, cx| s.set_value("", window, cx));
-                    this.run_terminal(cmd, cx);
-                }
-            },
-        ));
-        let (plugin_tx, plugin_rx) = channel();
-        let (gray_cmd_tx, gray_cmd_rx) = channel::<Vec<(String, String)>>();
-        std::thread::spawn(move || {
-            let _ = gray_cmd_tx.send(graycmds::list());
+                400
+            }
+        };
+    }
+    Some(total * 1000 + text.len().min(999))
+}
+
+impl Gray {
+    pub fn new(folder: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let saved: Value = std::fs::read(crate::data_dir().join("window.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        let light = matches!(
+            window.appearance(),
+            WindowAppearance::Light | WindowAppearance::VibrantLight
+        );
+        theme::apply(saved["dark"].as_bool().unwrap_or(!light), Some(window), cx);
+        let launched = std::env::current_dir()
+            .ok()
+            .filter(|d| *d != home() && d.parent().is_some());
+        let cwd = folder
+            .filter(|f| f.is_dir())
+            .or(launched)
+            .or_else(|| saved["folder"].as_str().map(PathBuf::from))
+            .filter(|f| f.is_dir())
+            .unwrap_or_else(home);
+        let composer = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(1, 12)
+                .submit_on_enter(true)
+                .placeholder("Ask gray")
         });
-        let (cli_tx, cli_rx) = channel();
-        let (model_cat_tx, model_cat_rx) = channel();
-        let mut app = Self {
-            focus: cx.focus_handle(),
-            store,
-            active_project: None,
-            active_thread: None,
+        let search = cx.new(|cx| InputState::new(window, cx));
+        let reply = cx.new(|cx| InputState::new(window, cx));
+        let subs = vec![
+            cx.subscribe_in(
+                &composer,
+                window,
+                |this, _, ev: &InputEvent, window, cx| match ev {
+                    InputEvent::PressEnter { shift: false, .. } => this.submit(window, cx),
+                    InputEvent::Change => this.typed(window, cx),
+                    _ => {}
+                },
+            ),
+            cx.subscribe_in(
+                &search,
+                window,
+                |this, _, ev: &InputEvent, window, cx| match ev {
+                    InputEvent::PressEnter { .. } => {
+                        this.accept(window, cx);
+                    }
+                    InputEvent::Change => this.filter(cx),
+                    _ => {}
+                },
+            ),
+            cx.subscribe_in(&reply, window, |this, _, ev: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = ev {
+                    this.answer(None, window, cx);
+                }
+            }),
+            cx.observe_window_activation(window, |this, window, cx| {
+                if window.is_window_active() {
+                    this.refresh_sessions(cx);
+                    this.refresh_changes(cx);
+                    this.reread(cx);
+                }
+            }),
+        ];
+        let list = ListState::new(0, ListAlignment::Top, px(600.));
+        list.set_follow_mode(FollowMode::Tail);
+        let mut this = Self {
+            convs: Vec::new(),
+            current: 0,
+            keys: 0,
+            sessions: Vec::new(),
+            listing: false,
+            list_again: false,
+            catalog: Value::Null,
+            commands: Vec::new(),
+            unconfigured: false,
             composer,
-            palette_input,
-            terminal_input,
-            settings_search,
-            palette_open: false,
-            palette_mode: PaletteMode::Commands,
-            palette_query: String::new(),
-            palette_sel: 0,
-            palette_scroll: ScrollHandle::new(),
-            palette_reveal: std::cell::Cell::new(false),
-            composer_pop: None,
-            pop_sel: 0,
-            pop_scroll: ScrollHandle::new(),
-            pop_reveal: std::cell::Cell::new(false),
-            model_open: false,
-            model_input,
-            model_query: String::new(),
-            model_sel: 0,
-            model_rail: None,
-            model_scroll: ScrollHandle::new(),
-            model_reveal: std::cell::Cell::new(false),
-            model_closed_at: None,
-            model_catalog: CatalogState::default(),
-            model_catalog_tx: model_cat_tx,
-            model_catalog_rx: model_cat_rx,
-            cli_providers: Vec::new(),
-            cli_providers_tx: cli_tx,
-            cli_providers_rx: cli_rx,
-            model_efforts: HashMap::new(),
-            done_unseen: HashSet::new(),
-            sidebar_open: true,
-            projects_collapsed: false,
-            terminal_open: false,
-            settings_open: false,
-            theme_overrides: ThemeOverrides::default(),
-            show_archived: false,
-            panel: None,
-            turns: HashMap::new(),
-            terminal_lines: Vec::new(),
-            terminal_rx: Vec::new(),
-            terminal_cwd: None,
-            terminal_scroll: ScrollHandle::new(),
-            scroll: ScrollHandle::new(),
-            follow: true,
-            last_offset: px(0.),
-            last_max: px(0.),
-            follow_thread: None,
-            group_open: HashMap::new(),
-            rise_base: std::cell::RefCell::new(None),
-            expanded: HashSet::new(),
-            tree: Vec::new(),
-            tabs: Vec::new(),
-            viewer: None,
-            gray_sessions: Vec::new(),
-            gray_cmds: Vec::new(),
-            engines: HashMap::new(),
-            attachments: Vec::new(),
-            skills: Vec::new(),
-            settings_section: "preferences".into(),
-            settings_query: String::new(),
-            pane_sizes: Vec::new(),
-            gray_cmd_rx,
-            pending_cmds: Vec::new(),
-            active_tab: None,
-            diff: None,
-            diff_base: None,
-            diff_files: Vec::new(),
-            branch: None,
-            branches: Vec::new(),
-            toast: None,
-            toast_seq: 0,
-            toast_queue: Vec::new(),
-            dock_slide_at: None,
-            items_scroll: ScrollHandle::new(),
-            scroll_target: None,
-            state_file: std::env::var_os("GRAY_GUI_STATE").map(PathBuf::from),
-            last_snapshot: String::new(),
-            home_intro_at: None,
+            search,
+            reply,
+            ask_focus: cx.focus_handle(),
+            picker: None,
+            dismissed: String::new(),
+            sidebar: saved["sidebar"].as_bool().unwrap_or(true),
+            expanded: BTreeSet::new(),
+            changes_open: false,
+            changes: None,
+            stats: (0, 0),
+            files: None,
+            rows: Vec::new(),
+            list,
             _subs: subs,
-            ticks: 0,
-            hub: Vec::new(),
-            hub_error: None,
-            installed: Vec::new(),
-            plugin_busy: None,
-            plugin_tx,
-            plugin_rx,
-            thread_tabs: Vec::new(),
-            panes: vec![panes::PaneView::new(hollow)],
-            focused_pane: 0,
-            last_layout: String::new(),
-            zoomed: false,
-            pane_tree: panes::PaneNode::Leaf(0),
-            pane_drag: None,
-            split_bounds: Default::default(),
-            split_menu: None,
-            pane_bounds: Default::default(),
-            tab_drop: None,
-            confirm: None,
-            closed: Vec::new(),
-            file_tabs_scroll: ScrollHandle::new(),
-            file_tabs_reveal: false,
-            composer_chips_scroll: ScrollHandle::new(),
-            nav_back: Vec::new(),
-            nav_fwd: Vec::new(),
-            navigating: false,
-            grep_q: String::new(),
-            grep_items: Vec::new(),
-            grep_rx: None,
         };
-        app.refresh_model_catalog();
-        if let Some(path) = initial {
-            app.add_project(&path);
-        }
-        if app.active_project.is_none() {
-            app.active_project = app.store.state.projects.first().map(|p| p.id.clone());
-        }
-        app.restore_layout(window, cx);
-        let mode = if app.store.state.setting("theme", "dark") == "light" {
-            ThemeMode::Light
-        } else {
-            ThemeMode::Dark
-        };
-        Theme::change(mode, Some(window), cx);
-        app.reload_theme(false, cx);
-        app.refresh_workspace(cx);
-        app.home_intro_at = (started_at.elapsed() >= Duration::from_millis(150)).then(Instant::now);
-        if std::env::var_os("GRAY_GUI_BOOT_TRACE").is_some() {
-            eprintln!("boot {:?}", started_at.elapsed());
-        }
-        app.composer.update(cx, |s, cx| s.focus(window, cx));
-        cx.spawn_in(window, async move |this, cx| {
+        this.show_new(cwd, window, cx);
+        this.refresh_sessions(cx);
+        this.load_catalog(cx);
+        cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(33))
-                    .await;
-                if this
-                    .update_in(cx, |app, window, cx| app.poll(window, cx))
-                    .is_err()
-                {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let ticked = this.update(cx, |this, cx| {
+                    if this.conv().running {
+                        cx.notify();
+                    }
+                });
+                if ticked.is_err() {
                     break;
                 }
             }
         })
         .detach();
-        app
+        this
     }
-}
 
-impl Render for GrayApp {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.pending_cmds.is_empty() {
-            let lines = std::mem::take(&mut self.pending_cmds);
-            for line in lines {
-                self.composer
-                    .update(cx, |s, cx| s.set_value(line, window, cx));
-                self.send(window, cx);
+    pub fn conv(&self) -> &Conv {
+        self.convs
+            .iter()
+            .find(|c| c.key == self.current)
+            .unwrap_or(&self.convs[0])
+    }
+
+    fn conv_mut(&mut self) -> &mut Conv {
+        let at = self
+            .convs
+            .iter()
+            .position(|c| c.key == self.current)
+            .unwrap_or(0);
+        &mut self.convs[at]
+    }
+
+    fn by_key(&mut self, key: usize) -> Option<&mut Conv> {
+        self.convs.iter_mut().find(|c| c.key == key)
+    }
+
+    pub fn of_session(&self, id: &str) -> Option<&Conv> {
+        self.convs.iter().find(|c| c.session.as_deref() == Some(id))
+    }
+
+    pub fn title(&self) -> String {
+        let conv = self.conv();
+        let listed = self
+            .sessions
+            .iter()
+            .find(|s| conv.session.as_deref() == Some(&s.id))
+            .map(|s| s.title.clone());
+        listed
+            .or_else(|| {
+                conv.turns
+                    .iter()
+                    .flat_map(|t| &t.items)
+                    .find_map(|i| match &i.kind {
+                        Kind::User { text, .. } => Some(text.lines().next()?.to_string()),
+                        _ => None,
+                    })
+            })
+            .unwrap_or_default()
+    }
+
+    fn save_window(&self, cx: &App) {
+        let dir = crate::data_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        let row = json!({
+            "dark": cx.theme().mode.is_dark(),
+            "sidebar": self.sidebar,
+            "folder": self.conv().cwd,
+        });
+        let _ = std::fs::write(dir.join("window.json"), row.to_string());
+    }
+
+    fn sync(&mut self, cx: &mut Context<Self>) {
+        let conv = self.conv();
+        let rows = model::rows(&conv.turns, conv.queued.len());
+        if rows != self.rows {
+            let head = rows
+                .iter()
+                .zip(&self.rows)
+                .take_while(|(a, b)| a == b)
+                .count();
+            let tail = rows[head..]
+                .iter()
+                .rev()
+                .zip(self.rows[head..].iter().rev())
+                .take_while(|(a, b)| a == b)
+                .count();
+            self.list
+                .splice(head..self.rows.len() - tail, rows.len() - tail - head);
+            self.rows = rows;
+        }
+        self.snapshot(cx);
+        cx.notify();
+    }
+
+    fn show(&mut self, key: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let draft = self.composer.read(cx).value().to_string();
+        if let Some(old) = self.by_key(self.current) {
+            old.draft = draft;
+        }
+        self.keys += 1;
+        let used = self.keys;
+        self.current = key;
+        let conv = self.conv_mut();
+        conv.unread = false;
+        conv.used = used;
+        let draft = conv.draft.clone();
+        let left = self.current;
+        self.convs.retain(|c| {
+            c.key == left || c.engine.is_some() || (!c.draft.is_empty() && c.session.is_some())
+        });
+        self.picker = None;
+        self.changes = None;
+        self.stats = (0, 0);
+        self.composer.update(cx, |c, cx| {
+            c.set_value(draft, window, cx);
+            c.focus(window, cx);
+        });
+        self.rows = model::rows(&self.conv().turns, self.conv().queued.len());
+        self.list.reset(self.rows.len());
+        self.list.set_follow_mode(FollowMode::Tail);
+        self.list.scroll_to_end();
+        window.set_window_title(&match self.title() {
+            t if t.is_empty() => "Gray".into(),
+            t => t,
+        });
+        self.prepare_reply(window, cx);
+        self.refresh_changes(cx);
+        self.save_window(cx);
+        self.sync(cx);
+    }
+
+    fn show_new(&mut self, cwd: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.keys += 1;
+        let key = self.keys;
+        let (model, provider, effort) = self
+            .convs
+            .iter()
+            .max_by_key(|c| c.used)
+            .map(|c| (c.model.clone(), c.provider.clone(), c.effort.clone()))
+            .unwrap_or_default();
+        self.convs.push(Conv {
+            key,
+            cwd,
+            model,
+            provider,
+            effort,
+            ..Conv::default()
+        });
+        self.show(key, window, cx);
+        self.reread(cx);
+    }
+
+    fn show_session(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(conv) = self.of_session(id) {
+            let key = conv.key;
+            self.show(key, window, cx);
+            self.reread(cx);
+            return;
+        }
+        let Some(cwd) = self
+            .sessions
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| s.cwd.clone())
+        else {
+            return;
+        };
+        self.keys += 1;
+        let key = self.keys;
+        self.convs.push(Conv {
+            key,
+            cwd,
+            session: Some(id.to_string()),
+            loading: true,
+            ..Conv::default()
+        });
+        self.show(key, window, cx);
+        self.reread(cx);
+    }
+
+    fn reread(&mut self, cx: &mut Context<Self>) {
+        let conv = self.conv();
+        if conv.engine.is_some() {
+            return;
+        }
+        let (key, dir, session) = (conv.key, reading_dir(&conv.cwd), conv.session.clone());
+        let request = match &session {
+            Some(id) => json!({"type": "history", "session": id}),
+            None => json!({"type": "status"}),
+        };
+        let task = cx
+            .background_executor()
+            .spawn(async move { query(&dir, &[request]) });
+        cx.spawn(async move |this, cx| {
+            let answer = task.await;
+            let _ = this.update(cx, |this, cx| {
+                let current = this.current == key;
+                let Some(conv) = this.by_key(key).filter(|c| c.engine.is_none()) else {
+                    return;
+                };
+                let first = std::mem::take(&mut conv.loading);
+                let mut unconfigured = None;
+                match answer {
+                    Ok((hello, answers)) => {
+                        conv.greet(&hello);
+                        unconfigured = hello["unconfigured"].as_bool();
+                        conv.trouble = None;
+                        if session.is_some() {
+                            match answers[0]["items"].as_array() {
+                                Some(items) => {
+                                    let mut turns = model::from_history(items);
+                                    for (new, old) in turns.iter_mut().zip(&conv.turns) {
+                                        new.open = old.open;
+                                        for (a, b) in new.items.iter_mut().zip(&old.items) {
+                                            a.open = b.open;
+                                        }
+                                    }
+                                    conv.turns = turns;
+                                }
+                                None => conv.trouble = Some(text_of(&answers[0], "error")),
+                            }
+                        }
+                    }
+                    Err(e) => conv.trouble = Some(e),
+                }
+                if let Some(value) = unconfigured {
+                    this.unconfigured = value;
+                }
+                if current {
+                    this.sync(cx);
+                    if first {
+                        this.list.reset(this.rows.len());
+                        this.list.scroll_to_end();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn refresh_sessions(&mut self, cx: &mut Context<Self>) {
+        if self.listing {
+            self.list_again = true;
+            return;
+        }
+        self.listing = true;
+        let task = cx.background_executor().spawn(async move {
+            query(
+                &home(),
+                &[json!({"type": "list_sessions", "all": true, "limit": 200})],
+            )
+        });
+        cx.spawn(async move |this, cx| {
+            let answer = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.listing = false;
+                if let Ok((_, answers)) = answer {
+                    this.sessions = answers[0]["sessions"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|s| Session {
+                            id: text_of(s, "id"),
+                            cwd: text_of(s, "cwd").into(),
+                            title: ["title", "first_user_text", "last_user_text"]
+                                .iter()
+                                .filter_map(|k| {
+                                    s[*k].as_str()?.lines().find(|l| !l.trim().is_empty())
+                                })
+                                .map(|l| l.trim().to_string())
+                                .next()
+                                .unwrap_or_else(|| "Untitled".into()),
+                        })
+                        .collect();
+                }
+                if std::mem::take(&mut this.list_again) {
+                    this.refresh_sessions(cx);
+                }
+                this.snapshot(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn load_catalog(&mut self, cx: &mut Context<Self>) {
+        let dir = reading_dir(&self.conv().cwd);
+        let task = cx.background_executor().spawn(async move {
+            query(
+                &dir,
+                &[
+                    json!({"type": "list_models"}),
+                    json!({"type": "list_commands"}),
+                ],
+            )
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok((_, mut answers)) = task.await {
+                let _ = this.update(cx, |this, cx| {
+                    const HIDDEN: [&str; 6] =
+                        ["new", "sessions", "update", "reload", "agentsmd", "help"];
+                    this.commands = answers[1]["commands"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter(|c| c["source"] == "plugin" || c["surface"] == "text")
+                        .map(|c| (text_of(c, "name"), text_of(c, "description")))
+                        .filter(|(name, _)| !HIDDEN.contains(&name.as_str()))
+                        .collect();
+                    this.catalog = answers[0]["catalog"].take();
+                    if let Some(kind) = this.picker.as_ref().map(|p| p.kind) {
+                        let all = this.choices(kind);
+                        if let Some(picker) = &mut this.picker {
+                            picker.all = all;
+                        }
+                        this.filter(cx);
+                    }
+                    this.snapshot(cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn refresh_changes(&mut self, cx: &mut Context<Self>) {
+        let (key, cwd) = (self.current, self.conv().cwd.clone());
+        let task = cx
+            .background_executor()
+            .spawn(async move { DiffFile::parse(&git::diff(&cwd)).unwrap_or_default() });
+        cx.spawn(async move |this, cx| {
+            let files = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.current != key {
+                    return;
+                }
+                this.stats = files
+                    .iter()
+                    .fold((0, 0), |(a, d), f| (a + f.additions(), d + f.deletions()));
+                match (&this.changes, files.is_empty()) {
+                    (_, true) => this.changes = None,
+                    (Some(state), _) => state.update(cx, |s, cx| s.set_files(files, cx)),
+                    (None, _) => this.changes = Some(cx.new(|cx| DiffState::new(files, cx))),
+                }
+                this.snapshot(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn ensure_engine(&mut self, key: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let mut idle: Vec<(usize, usize)> = self
+            .convs
+            .iter()
+            .filter(|c| c.engine.is_some() && !c.running && c.key != key && c.key != self.current)
+            .map(|c| (c.used, c.key))
+            .collect();
+        idle.sort();
+        let excess = (idle.len() + 1).saturating_sub(LIVE_ENGINES);
+        for (_, old) in idle.into_iter().take(excess) {
+            if let Some(conv) = self.by_key(old) {
+                conv.release();
             }
         }
-        self.write_snapshot(cx);
-        let t = cx.theme().clone();
-        let mut center = v_flex()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .child(self.render_panes(window, cx));
-        let side_terminal = self.terminal_open
-            && self.store.state.setting("terminal_placement", "bottom") == "right";
-        if self.terminal_open && !side_terminal {
-            center = center.child(self.render_terminal(false, cx));
-        }
-        let mut center_outer = h_flex().flex_1().min_w_0().h_full().child(center);
-        if side_terminal {
-            center_outer = center_outer.child(self.render_terminal(true, cx));
-        }
-        let pro = self.store.state.setting("layout", "focus") == "pro";
-        let mut main = h_resizable("main-split")
-            .with_handle_appearance(workbench_handle())
-            .on_resize(cx.listener(|this, state: &Entity<ResizableState>, _w, cx| {
-                let sizes: Vec<f32> = state
-                    .read(cx)
-                    .sizes()
-                    .iter()
-                    .map(|p| f32::from(*p))
-                    .collect();
-                if sizes != this.pane_sizes {
-                    this.pane_sizes = sizes;
-                }
-            }));
-        if pro {
-            main = main.child(
-                resizable_panel()
-                    .visible(self.sidebar_open)
-                    .size(px(52.))
-                    .size_range(px(52.)..px(52.))
-                    .child(self.render_rail(cx)),
-            );
-        } else {
-            main = main.child(
-                resizable_panel()
-                    .visible(self.sidebar_open)
-                    .size(px(232.))
-                    .size_range(px(160.)..px(460.))
-                    .child(self.render_sidebar(cx)),
-            );
-        }
-        main = main.child(resizable_panel().child(center_outer));
-        if let Some(p) = self.panel {
-            main = main.child(
-                resizable_panel()
-                    .size(px(400.))
-                    .size_range(px(260.)..px(760.))
-                    .child(self.render_panel(p, cx)),
-            );
-        }
-        let main = v_flex()
-            .size_full()
-            .min_w_0()
-            .min_h_0()
-            .child(div().flex_1().min_h_0().min_w_0().child(main))
-            .child(self.render_status_bar(cx));
-        let bg = self.store.state.setting("background", "none");
-        div()
-            .id("gray-root")
-            .key_context("GrayApp")
-            .track_focus(&self.focus)
-            .size_full()
-            .relative()
-            .bg(t.background)
-            .text_color(t.foreground)
-            .font_family(t.font_family.clone())
-            .on_action(
-                cx.listener(|this, _: &ToggleSidebar, w, cx| this.run(Cmd::ToggleSidebar, w, cx)),
-            )
-            .on_action(
-                cx.listener(|this, _: &ToggleTerminal, w, cx| this.run(Cmd::ToggleTerminal, w, cx)),
-            )
-            .on_action(cx.listener(|this, _: &ToggleDiff, w, cx| this.run(Cmd::ToggleDiff, w, cx)))
-            .on_action(
-                cx.listener(|this, _: &ToggleFiles, w, cx| this.run(Cmd::ToggleFiles, w, cx)),
-            )
-            .on_action(cx.listener(|this, _: &NewThread, w, cx| this.run(Cmd::NewThread, w, cx)))
-            .on_action(cx.listener(|this, _: &OpenSettings, w, cx| this.run(Cmd::Settings, w, cx)))
-            .on_action(
-                cx.listener(|this, _: &ToggleTheme, w, cx| this.run(Cmd::ToggleTheme, w, cx)),
-            )
-            .on_action(cx.listener(|this, _: &StopTurn, w, cx| this.run(Cmd::Stop, w, cx)))
-            .on_action(cx.listener(|this, _: &SaveFile, _, cx| this.save_file(cx)))
-            .on_action(cx.listener(|this, _: &FocusComposer, w, cx| this.close_overlays(w, cx)))
-            .on_action(cx.listener(|this, _: &Dismiss, w, cx| {
-                this.toast = None;
-                w.clear_notifications(cx);
-                this.close_overlays(w, cx)
-            }))
-            .on_action(cx.listener(|this, _: &TogglePalette, w, cx| {
-                if this.palette_open {
-                    this.close_overlays(w, cx);
-                } else {
-                    this.open_palette(PaletteMode::Commands, "", w, cx);
-                }
-            }))
-            .on_action(
-                cx.listener(|this, _: &SearchThreads, w, cx| this.run(Cmd::SearchThreads, w, cx)),
-            )
-            .on_action(cx.listener(|this, _: &SplitPane, w, cx| this.run(Cmd::SplitPane, w, cx)))
-            .on_action(cx.listener(|this, _: &CloseTab, w, cx| this.close_active(w, cx)))
-            .on_action(
-                cx.listener(|this, _: &ReopenClosed, w, cx| this.run(Cmd::ReopenClosed, w, cx)),
-            )
-            .on_action(cx.listener(|this, _: &GoBack, w, cx| this.go_history(true, w, cx)))
-            .on_action(cx.listener(|this, _: &GoForward, w, cx| this.go_history(false, w, cx)))
-            .on_action(cx.listener(|this, _: &GoToLine, w, cx| {
-                this.open_palette(PaletteMode::GoToLine, "", w, cx)
-            }))
-            .on_action(cx.listener(|this, _: &ProjectSearch, w, cx| {
-                this.open_palette(PaletteMode::Grep, "", w, cx)
-            }))
-            .on_action(cx.listener(|this, _: &MoveLineUp, w, cx| {
-                this.line_edit(editing::LineOp::MoveUp, w, cx)
-            }))
-            .on_action(cx.listener(|this, _: &MoveLineDown, w, cx| {
-                this.line_edit(editing::LineOp::MoveDown, w, cx)
-            }))
-            .on_action(cx.listener(|this, _: &DuplicateLine, w, cx| {
-                this.line_edit(editing::LineOp::Duplicate, w, cx)
-            }))
-            .on_action(cx.listener(|this, _: &DeleteLine, w, cx| {
-                this.line_edit(editing::LineOp::Delete, w, cx)
-            }))
-            .on_action(cx.listener(|this, _: &ToggleComment, w, cx| {
-                this.line_edit(editing::LineOp::Comment, w, cx)
-            }))
-            .on_mouse_down(
-                MouseButton::Navigate(NavigationDirection::Back),
-                cx.listener(|this, _, w, cx| this.go_history(true, w, cx)),
-            )
-            .on_mouse_down(
-                MouseButton::Navigate(NavigationDirection::Forward),
-                cx.listener(|this, _, w, cx| this.go_history(false, w, cx)),
-            )
-            .on_action(cx.listener(|this, _: &NextTab, w, cx| this.cycle_tab(1, w, cx)))
-            .on_action(cx.listener(|this, _: &PrevTab, w, cx| this.cycle_tab(-1, w, cx)))
-            .on_action(cx.listener(|this, _: &ActivatePaneLeft, w, cx| {
-                this.run(Cmd::FocusPaneDir(panes::SplitDir::Left), w, cx)
-            }))
-            .on_action(cx.listener(|this, _: &ActivatePaneRight, w, cx| {
-                this.run(Cmd::FocusPaneDir(panes::SplitDir::Right), w, cx)
-            }))
-            .on_action(cx.listener(|this, _: &ActivatePaneUp, w, cx| {
-                this.run(Cmd::FocusPaneDir(panes::SplitDir::Up), w, cx)
-            }))
-            .on_action(cx.listener(|this, _: &ActivatePaneDown, w, cx| {
-                this.run(Cmd::FocusPaneDir(panes::SplitDir::Down), w, cx)
-            }))
-            .on_action(cx.listener(|this, _: &SwapPaneLeft, w, cx| {
-                this.run(Cmd::SwapPaneDir(panes::SplitDir::Left), w, cx)
-            }))
-            .on_action(cx.listener(|this, _: &SwapPaneRight, w, cx| {
-                this.run(Cmd::SwapPaneDir(panes::SplitDir::Right), w, cx)
-            }))
-            .on_action(cx.listener(|this, _: &SwapPaneUp, w, cx| {
-                this.run(Cmd::SwapPaneDir(panes::SplitDir::Up), w, cx)
-            }))
-            .on_action(cx.listener(|this, _: &SwapPaneDown, w, cx| {
-                this.run(Cmd::SwapPaneDir(panes::SplitDir::Down), w, cx)
-            }))
-            .on_action(cx.listener(|this, _: &ToggleZoom, w, cx| this.run(Cmd::ToggleZoom, w, cx)))
-            .on_action(cx.listener(|this, _: &FilePicker, w, cx| {
-                this.open_palette(PaletteMode::Files, "", w, cx)
-            }))
-            .on_action(cx.listener(|this, _: &ModelPicker, w, cx| this.open_model_picker(w, cx)))
-            .on_action(cx.listener(|this, _: &TogglePluginsPanel, w, cx| {
-                this.run(Cmd::TogglePlugins, w, cx)
-            }))
-            .on_action(
-                cx.listener(|this, _: &ToggleViewer, w, cx| this.run(Cmd::ToggleViewer, w, cx)),
-            )
-            .on_action(cx.listener(|this, _: &EffortPicker, w, cx| {
-                this.open_palette(PaletteMode::Commands, "Effort:", w, cx)
-            }))
-            .on_action(cx.listener(|this, _: &ModePicker, w, cx| {
-                this.open_palette(PaletteMode::Commands, "Mode:", w, cx)
-            }))
-            .on_action(cx.listener(|this, _: &BranchPicker, w, cx| {
-                this.open_palette(PaletteMode::Commands, "Branch:", w, cx)
-            }))
-            .child(main)
-            .when(bg != "none", |s| s.child(background_layer(&bg)))
-            .when(self.palette_open, |s| s.child(self.render_palette(cx)))
-            .when(self.settings_open, |s| s.child(self.render_settings(cx)))
-            .when_some(self.confirm.as_ref(), |s, c| {
-                s.child(self.render_confirm(c, cx))
-            })
-            .when_some(
-                self.toast
-                    .as_ref()
-                    .filter(|t| !t.in_stack)
-                    .map(|t| (t.msg.clone(), t.error)),
-                |s, (msg, err)| s.child(self.render_toast(msg, err, cx)),
-            )
-    }
-}
-
-fn expand_mentions(text: &str, root: &Path) -> String {
-    let mut out = text.to_string();
-    let mut seen = HashSet::new();
-    for word in text.split_whitespace() {
-        let Some(rel) = word.strip_prefix('@') else {
-            continue;
+        self.keys += 1;
+        let generation = self.keys;
+        let Some(conv) = self.by_key(key) else {
+            return false;
         };
-        let rel = rel.trim_end_matches([',', '.', ';', ':', ')']);
-        if rel.is_empty() || rel.contains("..") || !seen.insert(rel.to_string()) {
-            continue;
+        if conv.engine.is_some() {
+            return true;
         }
-        let full = root.join(rel);
-        let inside = full
-            .canonicalize()
-            .ok()
-            .zip(root.canonicalize().ok())
-            .map(|(f, r)| f.starts_with(&r))
-            .unwrap_or(false);
-        if inside && let Ok(content) = std::fs::read_to_string(&full) {
-            let lang = workspace::language_for(rel);
-            out.push_str(&format!(
-                "\n\n<file path=\"{rel}\">\n```{lang}\n{content}\n```\n</file>"
-            ));
+        let (engine, rx) = match Engine::spawn(&conv.cwd, conv.session.as_deref()) {
+            Ok(started) => started,
+            Err(e) => {
+                conv.trouble = Some(e);
+                return false;
+            }
+        };
+        conv.engine = Some(engine);
+        conv.ready = false;
+        conv.generation = generation;
+        conv.trouble = None;
+        cx.spawn_in(window, async move |this, cx| {
+            while let Ok(first) = rx.recv().await {
+                let mut batch = vec![first];
+                while let Ok(more) = rx.try_recv() {
+                    batch.push(more);
+                }
+                let alive = this.update_in(cx, |this, window, cx| {
+                    for msg in batch {
+                        this.receive(key, generation, msg, window, cx);
+                    }
+                    if this.current == key {
+                        this.sync(cx);
+                    } else {
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(16))
+                    .await;
+            }
+        })
+        .detach();
+        true
+    }
+
+    fn send(
+        &mut self,
+        key: usize,
+        kind: &'static str,
+        row: Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.ensure_engine(key, window, cx) {
+            return false;
+        }
+        if let Some(conv) = self.by_key(key) {
+            if conv.ready {
+                conv.post(kind, row);
+            } else {
+                conv.outbox.push((kind, row));
+            }
+        }
+        true
+    }
+
+    fn receive(
+        &mut self,
+        key: usize,
+        generation: usize,
+        msg: EngineMsg,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self.current == key;
+        let Some(conv) = self.by_key(key).filter(|c| c.generation == generation) else {
+            return;
+        };
+        let row = match msg {
+            EngineMsg::Died(reason) => {
+                let reason = match reason.is_empty() {
+                    true => "gray stopped unexpectedly".into(),
+                    false => reason,
+                };
+                return self.lost(key, reason, window, cx);
+            }
+            EngineMsg::Row(row) => row,
+        };
+        let kind = row["type"].as_str().unwrap_or_default().to_string();
+        let id = row["session_id"].as_str();
+        if kind == "hello" {
+            if conv.session.is_some() && conv.session.as_deref() != id {
+                let reason = conv
+                    .trouble
+                    .take()
+                    .unwrap_or_else(|| "This session could not be opened".into());
+                return self.lost(key, reason, window, cx);
+            }
+            conv.greet(&row);
+            conv.ready = true;
+            conv.trouble = None;
+            for (kind, row) in std::mem::take(&mut conv.outbox) {
+                conv.post(kind, row);
+            }
+            self.unconfigured = row["unconfigured"].as_bool().unwrap_or(false);
+            return;
+        }
+        if !conv.ready {
+            if kind == "say" {
+                conv.trouble = Some(text_of(&row, "text"));
+            }
+            return;
+        }
+        let mut relist = false;
+        if let Some(id) = id
+            && conv.session.as_deref() != Some(id)
+        {
+            conv.session = Some(id.to_string());
+            relist = true;
+        }
+        match kind.as_str() {
+            "turn_start" => {
+                conv.begin(text_of(&row, "prompt"));
+                relist = true;
+            }
+            "text" => conv.turn().say(row["delta"].as_str().unwrap_or_default()),
+            "thinking" => conv.turn().think(row["delta"].as_str().unwrap_or_default()),
+            "tool_start" | "tool_call" => conv.turn().tool(&row),
+            "tool_result" => {
+                conv.turn().tool(&row);
+                if current && self.changes_open {
+                    self.refresh_changes(cx);
+                }
+            }
+            "steered" => {
+                let text = text_of(&row, "text");
+                let files = conv.unqueue(&text);
+                conv.turn().push(Kind::User { text, files });
+            }
+            "compacted" => conv.turn().push(Kind::Compacted),
+            "say" | "error" => {
+                let level = match row["level"].as_str() {
+                    Some("info") => Level::Info,
+                    Some("warn") => Level::Warn,
+                    _ => Level::Error,
+                };
+                let text = text_of(&row, if kind == "say" { "text" } else { "message" });
+                conv.notice(level, text, row["kind"] == "provider_retry", window, cx);
+            }
+            "ask" => {
+                conv.ask = Some(Ask {
+                    id: row["ask_id"].clone(),
+                    questions: row["questions"].as_array().cloned().unwrap_or_default(),
+                    at: 0,
+                    picked: BTreeSet::new(),
+                    cursor: 0,
+                    answers: Map::new(),
+                });
+                if let Some(ask) = &mut conv.ask {
+                    ask.preselect();
+                }
+                conv.unread = !current;
+                if current {
+                    self.prepare_reply(window, cx);
+                }
+            }
+            "turn_end" => {
+                let ok = row["ok"].as_bool().unwrap_or(false);
+                let interrupted = row["interrupted"].as_bool().unwrap_or(false);
+                let turn = conv.turn();
+                let took = model::now().saturating_sub(turn.started);
+                if row["error"] == "no_provider" {
+                    turn.push(Kind::Notice {
+                        level: Level::Error,
+                        text: "No provider is connected.".into(),
+                    });
+                }
+                turn.finish(ok, interrupted, Some(took));
+                conv.running = false;
+                conv.ask = None;
+                conv.unread = !current;
+                conv.post("status", json!({"type": "status"}));
+                relist = true;
+                if current {
+                    self.refresh_changes(cx);
+                    self.composer.update(cx, |c, cx| c.focus(window, cx));
+                }
+            }
+            "result" => {
+                let asked = row["id"].as_u64().and_then(|id| conv.pending.remove(&id));
+                let ok = row["ok"].as_bool().unwrap_or(false);
+                if !ok && asked != Some("prompt") {
+                    window.push_notification(
+                        Notification::new()
+                            .message(text_of(&row, "error"))
+                            .with_type(NotificationType::Error),
+                        cx,
+                    );
+                }
+                match asked {
+                    Some("command") => {
+                        if std::mem::take(&mut conv.rewriting) {
+                            conv.post("history", json!({"type": "history"}));
+                        }
+                        conv.post("status", json!({"type": "status"}));
+                        self.refresh_changes(cx);
+                    }
+                    Some("set_model") => conv.post("status", json!({"type": "status"})),
+                    Some("history") if ok && !conv.running => {
+                        if let Some(items) = row["items"].as_array() {
+                            conv.turns = model::from_history(items);
+                        }
+                    }
+                    Some("status") if ok => {
+                        let status = &row["status"];
+                        conv.greet(status);
+                        if status["queued_inputs"] == 0 && !conv.running {
+                            conv.queued.clear();
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        if relist {
+            self.refresh_sessions(cx);
         }
     }
-    out
+
+    fn lost(&mut self, key: usize, reason: String, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.current == key;
+        let Some(conv) = self.by_key(key) else { return };
+        conv.release();
+        conv.running = false;
+        conv.ask = None;
+        let mut unsent: Vec<Prompt> = Vec::new();
+        if conv.turns.last().is_some_and(|t| t.running && !t.confirmed) {
+            let turn = conv.turns.pop().unwrap_or_default();
+            for item in turn.items {
+                if let Kind::User { text, files } = item.kind {
+                    unsent.push(Prompt { text, files });
+                }
+            }
+        } else if let Some(turn) = conv.turns.last_mut().filter(|t| t.running) {
+            let took = model::now().saturating_sub(turn.started);
+            turn.finish(false, false, Some(took));
+        }
+        unsent.append(&mut conv.queued);
+        conv.trouble = Some(reason);
+        let mut texts = Vec::new();
+        for prompt in unsent {
+            texts.push(prompt.text);
+            conv.files.extend(prompt.files);
+        }
+        if texts.is_empty() {
+            return;
+        }
+        if current {
+            let typed = self.composer.read(cx).value().to_string();
+            texts.push(typed);
+            texts.retain(|t| !t.is_empty());
+            self.composer
+                .update(cx, |c, cx| c.set_value(texts.join("\n\n"), window, cx));
+        } else {
+            texts.push(conv.draft.clone());
+            texts.retain(|t| !t.is_empty());
+            conv.draft = texts.join("\n\n");
+        }
+    }
+
+    fn typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (value, cursor) = {
+            let composer = self.composer.read(cx);
+            (composer.value().to_string(), composer.cursor())
+        };
+        if !value.is_empty() && self.conv().session.is_none() && !self.conv().loading {
+            self.ensure_engine(self.current, window, cx);
+        }
+        let before = value.get(..cursor).unwrap_or(&value);
+        let token = before
+            .rsplit(char::is_whitespace)
+            .next()
+            .unwrap_or_default();
+        let kind = if value.starts_with('/') && !value.contains(char::is_whitespace) {
+            Some((Kinds::Slash, value[1..].to_string()))
+        } else {
+            token
+                .strip_prefix('@')
+                .map(|path| (Kinds::Files, path.to_string()))
+        };
+        let Some((kind, query)) = kind.filter(|_| self.dismissed != token) else {
+            if self.picker.as_ref().is_some_and(|p| p.kind.inline()) {
+                self.picker = None;
+            }
+            if token.is_empty() {
+                self.dismissed.clear();
+            }
+            self.sync(cx);
+            return;
+        };
+        if kind == Kinds::Files {
+            self.load_files(cx);
+        }
+        if self.picker.as_ref().is_none_or(|p| p.kind != kind) {
+            self.picker = Some(Picker {
+                kind,
+                all: self.choices(kind),
+                shown: Vec::new(),
+                at: 0,
+                scroll: ScrollHandle::new(),
+            });
+        }
+        self.narrow(&query, cx);
+    }
+
+    fn load_files(&mut self, cx: &mut Context<Self>) {
+        let cwd = self.conv().cwd.clone();
+        if self.picker.as_ref().is_some_and(|p| p.kind == Kinds::Files) {
+            return;
+        }
+        let dir = cwd.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { git::files(&dir) });
+        cx.spawn(async move |this, cx| {
+            let files = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.files = Some((cwd, files));
+                if this.picker.as_ref().is_some_and(|p| p.kind == Kinds::Files) {
+                    let all = this.choices(Kinds::Files);
+                    if let Some(picker) = &mut this.picker {
+                        picker.all = all;
+                    }
+                    this.filter(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn filter(&mut self, cx: &mut Context<Self>) {
+        let query = match self.picker.as_ref().map(|p| p.kind) {
+            Some(Kinds::Slash) => {
+                let value = self.composer.read(cx).value();
+                value.strip_prefix('/').unwrap_or_default().to_string()
+            }
+            Some(Kinds::Files) => {
+                let composer = self.composer.read(cx);
+                let value = composer.value();
+                let before = value.get(..composer.cursor()).unwrap_or_default();
+                before.rsplit('@').next().unwrap_or_default().to_string()
+            }
+            Some(_) => self.search.read(cx).value().to_string(),
+            None => return,
+        };
+        self.narrow(&query, cx);
+    }
+
+    fn narrow(&mut self, query: &str, cx: &mut Context<Self>) {
+        if let Some(picker) = &mut self.picker {
+            picker.at = 0;
+            picker.scroll.set_offset(point(px(0.), px(0.)));
+            if query.trim().is_empty() {
+                picker.shown = picker.all.iter().take(200).cloned().collect();
+            } else {
+                let mut found: Vec<(usize, &Choice)> = picker
+                    .all
+                    .iter()
+                    .filter_map(|c| {
+                        score(query, &c.title)
+                            .or_else(|| {
+                                score(query, &format!("{} {}", c.title, c.detail))
+                                    .filter(|s| *s < 400_000)
+                                    .map(|s| s + 200_000)
+                            })
+                            .map(|s| (s, c))
+                    })
+                    .collect();
+                found.sort_by_key(|(s, _)| *s);
+                picker.shown = found
+                    .into_iter()
+                    .take(200)
+                    .map(|(_, c)| c.clone())
+                    .collect();
+            }
+        }
+        self.sync(cx);
+    }
+
+    fn choices(&self, kind: Kinds) -> Vec<Choice> {
+        let choice = |icon, title: &str, detail: &str, act| Choice {
+            icon,
+            title: title.into(),
+            detail: detail.into(),
+            act,
+        };
+        let commands = self.commands.iter().map(|(name, about)| {
+            choice(
+                GIcon::SquareTerminal,
+                &format!("/{name}"),
+                about,
+                Act::Slash(name.clone()),
+            )
+        });
+        match kind {
+            Kinds::Slash => commands
+                .chain([
+                    choice(GIcon::Bot, "/models", "", Act::Pick(Kinds::Models)),
+                    choice(GIcon::Plus, "/new", "", Act::New),
+                    choice(GIcon::Inbox, "/resume", "", Act::Pick(Kinds::Everything)),
+                ])
+                .collect(),
+            Kinds::Files => match &self.files {
+                Some((cwd, files)) if *cwd == self.conv().cwd => files
+                    .iter()
+                    .map(|f| choice(GIcon::File, f, "", Act::Mention(f.clone())))
+                    .collect(),
+                _ => Vec::new(),
+            },
+            Kinds::Folders => {
+                let mut seen = BTreeSet::new();
+                let mut out = vec![choice(GIcon::FolderOpen, "Browse", "", Act::Browse)];
+                for session in &self.sessions {
+                    if session.cwd.is_dir() && seen.insert(&session.cwd) {
+                        out.push(choice(
+                            GIcon::Folder,
+                            &folder_name(&session.cwd),
+                            &session.cwd.display().to_string(),
+                            Act::Folder(session.cwd.clone()),
+                        ));
+                    }
+                }
+                out
+            }
+            Kinds::Models => self
+                .providers()
+                .flat_map(|p| {
+                    let provider = text_of(p, "id");
+                    let name = text_of(p, "name");
+                    p["models"].as_array().into_iter().flatten().map(move |m| {
+                        let id = text_of(m, "id");
+                        let title = m["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(&id);
+                        choice(
+                            GIcon::Bot,
+                            title,
+                            &name,
+                            Act::Model(provider.clone(), id.clone()),
+                        )
+                    })
+                })
+                .collect(),
+            Kinds::Efforts => self
+                .efforts()
+                .iter()
+                .map(|e| choice(GIcon::Star, e, "", Act::Effort(e.clone())))
+                .collect(),
+            Kinds::Everything => {
+                let mut out = vec![
+                    choice(GIcon::Plus, "New session", "Ctrl N", Act::New),
+                    choice(
+                        GIcon::Folder,
+                        "Open folder",
+                        "Ctrl O",
+                        Act::Pick(Kinds::Folders),
+                    ),
+                    choice(
+                        GIcon::Bot,
+                        "Change model",
+                        "Ctrl Shift M",
+                        Act::Pick(Kinds::Models),
+                    ),
+                ];
+                if !self.efforts().is_empty() {
+                    out.push(choice(
+                        GIcon::Star,
+                        "Change effort",
+                        "",
+                        Act::Pick(Kinds::Efforts),
+                    ));
+                }
+                out.extend([
+                    choice(GIcon::Columns, "Toggle changes", "Ctrl D", Act::Changes),
+                    choice(GIcon::PanelLeft, "Toggle sidebar", "Ctrl B", Act::Sidebar),
+                    choice(GIcon::Moon, "Switch light and dark", "", Act::Theme),
+                ]);
+                out.extend(commands);
+                out.extend(self.sessions.iter().map(|s| {
+                    choice(
+                        GIcon::Inbox,
+                        &s.title,
+                        &folder_name(&s.cwd),
+                        Act::Open(s.id.clone()),
+                    )
+                }));
+                out
+            }
+        }
+    }
+
+    fn providers(&self) -> impl Iterator<Item = &Value> {
+        self.catalog["providers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|p| p["connected"] == true || p["detected"] == true || p["kind"] == "free")
+    }
+
+    pub fn efforts(&self) -> Vec<String> {
+        let conv = self.conv();
+        let matching = |p: &&Value| conv.provider.is_empty() || p["id"] == conv.provider.as_str();
+        self.providers()
+            .filter(matching)
+            .chain(self.providers())
+            .flat_map(|p| p["models"].as_array().into_iter().flatten())
+            .find(|m| m["id"] == conv.model.as_str())
+            .and_then(|m| m["efforts"].as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.as_str().map(str::to_string))
+            .collect()
+    }
+
+    pub fn model_name(&self) -> String {
+        let conv = self.conv();
+        self.providers()
+            .flat_map(|p| p["models"].as_array().into_iter().flatten())
+            .find(|m| m["id"] == conv.model.as_str())
+            .and_then(|m| m["name"].as_str())
+            .filter(|n| !n.is_empty())
+            .unwrap_or(conv.model.rsplit('/').next().unwrap_or_default())
+            .to_string()
+    }
+
+    pub fn move_pick(&mut self, by: isize, cx: &mut Context<Self>) -> bool {
+        let Some(picker) = self.picker.as_mut().filter(|p| !p.shown.is_empty()) else {
+            return false;
+        };
+        let n = picker.shown.len() as isize;
+        picker.at = (picker.at as isize + by).rem_euclid(n) as usize;
+        picker.scroll.scroll_to_item(picker.at);
+        self.sync(cx);
+        true
+    }
+
+    fn accept(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let act = self
+            .picker
+            .as_ref()
+            .and_then(|p| p.shown.get(p.at))
+            .map(|c| c.act.clone());
+        match act {
+            Some(act) => {
+                self.act(act, window, cx);
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn complete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let slash = self
+            .picker
+            .as_ref()
+            .and_then(|p| match &p.shown.get(p.at)?.act {
+                Act::Slash(name) if p.kind == Kinds::Slash => Some(name.clone()),
+                _ => None,
+            });
+        match slash {
+            Some(name) => {
+                self.picker = None;
+                self.fill(&format!("/{name} "), window, cx);
+            }
+            None => {
+                self.accept(window, cx);
+            }
+        }
+    }
+
+    pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(picker) = self.picker.take() {
+            if picker.kind.inline() {
+                let composer = self.composer.read(cx);
+                let value = composer.value();
+                let before = value.get(..composer.cursor()).unwrap_or_default();
+                self.dismissed = before
+                    .rsplit(char::is_whitespace)
+                    .next()
+                    .unwrap_or_default()
+                    .into();
+            }
+            self.composer.update(cx, |c, cx| c.focus(window, cx));
+            self.sync(cx);
+        } else if self.conv().running {
+            self.act(Act::Stop, window, cx);
+        } else if self.changes_open {
+            self.act(Act::Changes, window, cx);
+        }
+    }
+
+    pub fn open_picker(&mut self, kind: Kinds, window: &mut Window, cx: &mut Context<Self>) {
+        if self.picker.as_ref().is_some_and(|p| p.kind == kind) {
+            return self.dismiss(window, cx);
+        }
+        let all = self.choices(kind);
+        self.picker = Some(Picker {
+            kind,
+            shown: all.clone(),
+            all,
+            at: 0,
+            scroll: ScrollHandle::new(),
+        });
+        if kind == Kinds::Models || kind == Kinds::Everything {
+            self.load_catalog(cx);
+        }
+        self.search.update(cx, |s, cx| {
+            let hint = match kind {
+                Kinds::Models => "Model",
+                Kinds::Efforts => "Effort",
+                Kinds::Folders => "Folder",
+                _ => "Search",
+            };
+            s.set_placeholder(hint, window, cx);
+            s.set_value("", window, cx);
+            s.focus(window, cx);
+        });
+        self.sync(cx);
+    }
+
+    pub fn act(&mut self, act: Act, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(picker) = self.picker.take() {
+            if picker.kind == Kinds::Slash {
+                self.fill("", window, cx);
+            }
+            self.composer.update(cx, |c, cx| c.focus(window, cx));
+        }
+        let key = self.current;
+        match act {
+            Act::New => {
+                let cwd = self.conv().cwd.clone();
+                self.act(Act::NewIn(cwd), window, cx);
+            }
+            Act::NewIn(cwd) => {
+                let blank = self
+                    .convs
+                    .iter()
+                    .find(|c| c.session.is_none() && c.turns.is_empty() && c.cwd == cwd)
+                    .map(|c| c.key);
+                match blank {
+                    Some(key) => self.show(key, window, cx),
+                    None => self.show_new(cwd, window, cx),
+                }
+            }
+            Act::Open(id) => self.show_session(&id, window, cx),
+            Act::Folder(cwd) => {
+                let blank = self.conv().session.is_none() && self.conv().turns.is_empty();
+                if !blank {
+                    return self.act(Act::NewIn(cwd), window, cx);
+                }
+                let conv = self.conv_mut();
+                conv.release();
+                conv.cwd = cwd;
+                conv.trouble = None;
+                self.refresh_changes(cx);
+                self.save_window(cx);
+                self.reread(cx);
+            }
+            Act::Browse => self.browse(true, window, cx),
+            Act::Attach => self.browse(false, window, cx),
+            Act::Model(provider, model) => {
+                let row = json!({"type": "set_model", "provider": provider, "model": model});
+                self.send(key, "set_model", row, window, cx);
+            }
+            Act::Effort(effort) => {
+                let row = json!({"type": "set_model", "effort": effort});
+                self.send(key, "set_model", row, window, cx);
+            }
+            Act::Pick(kind) => return self.open_picker(kind, window, cx),
+            Act::Changes => {
+                self.changes_open = !self.changes_open;
+                if self.changes_open {
+                    self.refresh_changes(cx);
+                }
+            }
+            Act::Sidebar => {
+                self.sidebar = !self.sidebar;
+                self.save_window(cx);
+            }
+            Act::Theme => {
+                theme::apply(!cx.theme().mode.is_dark(), Some(window), cx);
+                self.save_window(cx);
+            }
+            Act::Stop => {
+                let conv = self.conv_mut();
+                if conv.ready {
+                    conv.post("interrupt", json!({"type": "interrupt"}));
+                } else if conv.engine.is_some() {
+                    self.lost(key, String::new(), window, cx);
+                    self.conv_mut().trouble = None;
+                }
+            }
+            Act::Slash(name) => {
+                self.run_command(&name, window, cx);
+            }
+            Act::Mention(path) => self.mention(&path, window, cx),
+        }
+        self.sync(cx);
+    }
+
+    fn fill(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.picker.as_ref().is_some_and(|p| p.kind.inline()) {
+            self.picker = None;
+        }
+        self.composer.update(cx, |c, cx| {
+            c.set_value(text.to_string(), window, cx);
+            let line = text.matches('\n').count() as u32;
+            let last = text.rsplit('\n').next().unwrap_or_default();
+            let column = last.encode_utf16().count() as u32;
+            c.set_cursor_position(Position::new(line, column), window, cx);
+            c.focus(window, cx);
+        });
+    }
+
+    fn mention(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let (value, cursor) = {
+            let composer = self.composer.read(cx);
+            (composer.value().to_string(), composer.cursor())
+        };
+        let before = value.get(..cursor).unwrap_or(&value);
+        let after = value.get(cursor..).unwrap_or_default();
+        let start = before.rfind(char::is_whitespace).map_or(0, |i| {
+            i + before[i..].chars().next().map_or(1, char::len_utf8)
+        });
+        let (kept, token) = before.split_at(start);
+        let joint = if token.starts_with('@') { "" } else { token };
+        let gap = if joint.is_empty() { "" } else { " " };
+        let head = format!("{kept}{joint}{gap}@{path} ");
+        self.fill(&format!("{head}{}", after.trim_start()), window, cx);
+    }
+
+    fn browse(&mut self, folder: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: !folder,
+            directories: folder,
+            multiple: !folder,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let picked = picked.await;
+            let _ = this.update_in(cx, |this, window, cx| match picked {
+                Ok(Ok(Some(paths))) if folder => {
+                    if let Some(path) = paths.into_iter().next() {
+                        this.act(Act::Folder(path), window, cx);
+                    }
+                }
+                Ok(Ok(Some(paths))) => this.attach(&paths, window, cx),
+                Ok(Err(e)) => {
+                    window.push_notification(
+                        Notification::new()
+                            .message(e.to_string())
+                            .with_type(NotificationType::Error),
+                        cx,
+                    );
+                }
+                _ => {}
+            });
+        })
+        .detach();
+    }
+
+    pub fn attach(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
+        for path in paths {
+            let image = path
+                .extension()
+                .is_some_and(|e| IMAGES.contains(&e.to_string_lossy().to_lowercase().as_str()));
+            if image {
+                let files = &mut self.conv_mut().files;
+                if !files.contains(path) {
+                    files.push(path.clone());
+                }
+            } else {
+                let cwd = self.conv().cwd.clone();
+                let shown = path
+                    .strip_prefix(&cwd)
+                    .unwrap_or(path)
+                    .display()
+                    .to_string();
+                self.mention(&shown, window, cx);
+            }
+        }
+        self.sync(cx);
+    }
+
+    pub fn detach(&mut self, at: usize, cx: &mut Context<Self>) {
+        self.conv_mut().files.remove(at);
+        self.sync(cx);
+    }
+
+    pub fn paste(
+        &mut self,
+        item: &ClipboardItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let mut taken = false;
+        for entry in item.entries() {
+            match entry {
+                ClipboardEntry::Image(image) => {
+                    let dir = crate::data_dir().join("pasted");
+                    let ext = match image.format {
+                        ImageFormat::Jpeg => "jpg",
+                        ImageFormat::Webp => "webp",
+                        ImageFormat::Gif => "gif",
+                        ImageFormat::Png => "png",
+                        _ => continue,
+                    };
+                    let path = dir.join(format!("{}.{ext}", model::now()));
+                    if std::fs::create_dir_all(&dir)
+                        .and_then(|_| std::fs::write(&path, &image.bytes))
+                        .is_ok()
+                    {
+                        self.attach(&[path], window, cx);
+                        taken = true;
+                    }
+                }
+                ClipboardEntry::ExternalPaths(paths) => {
+                    self.attach(paths.paths(), window, cx);
+                    taken = true;
+                }
+                ClipboardEntry::String(_) => {}
+            }
+        }
+        taken
+    }
+
+    pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.picker.as_ref().is_some_and(|p| p.kind.inline()) && self.accept(window, cx) {
+            return;
+        }
+        let text = self.composer.read(cx).value().trim().to_string();
+        if text.is_empty() && self.conv().files.is_empty() || self.conv().loading {
+            return;
+        }
+        if let Some(line) = text.strip_prefix('/') {
+            let own = match line {
+                "models" | "model" => Some(Act::Pick(Kinds::Models)),
+                "new" | "clear" => Some(Act::New),
+                "resume" | "sessions" => Some(Act::Pick(Kinds::Everything)),
+                _ => None,
+            };
+            if let Some(act) = own {
+                self.fill("", window, cx);
+                return self.act(act, window, cx);
+            }
+            let name = line.split_whitespace().next().unwrap_or_default();
+            if self.commands.iter().any(|(known, _)| known == name) {
+                self.fill("", window, cx);
+                self.run_command(line, window, cx);
+                self.sync(cx);
+                return;
+            }
+        }
+        let key = self.current;
+        if !self.ensure_engine(key, window, cx) {
+            self.sync(cx);
+            return;
+        }
+        let conv = self.conv_mut();
+        let files = std::mem::take(&mut conv.files);
+        let row = json!({"type": "prompt", "text": text, "attachments": files});
+        if conv.running {
+            conv.queued.push(Prompt { text, files });
+        } else {
+            let mut turn = Turn::new(model::now());
+            turn.running = true;
+            turn.push(Kind::User { text, files });
+            conv.turns.push(turn);
+            conv.running = true;
+        }
+        self.send(key, "prompt", row, window, cx);
+        self.fill("", window, cx);
+        self.sync(cx);
+        self.list.set_follow_mode(FollowMode::Tail);
+        self.list.scroll_to_end();
+    }
+
+    fn run_command(&mut self, line: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let key = self.current;
+        let name = line.split_whitespace().next().unwrap_or_default();
+        let rewrites = REWRITES.contains(&name);
+        let conv = self.conv_mut();
+        if conv.running {
+            window.push_notification(
+                Notification::new().message("Stop the current turn first."),
+                cx,
+            );
+            return;
+        }
+        conv.rewriting = rewrites;
+        if !rewrites {
+            let mut turn = Turn::new(model::now());
+            turn.confirmed = true;
+            turn.push(Kind::User {
+                text: format!("/{line}"),
+                files: Vec::new(),
+            });
+            conv.turns.push(turn);
+        }
+        let row = json!({"type": "command", "line": format!("/{line}")});
+        self.send(key, "command", row, window, cx);
+    }
+
+    fn prepare_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(question) = self.conv().ask.as_ref().and_then(|a| a.questions.get(a.at)) else {
+            return;
+        };
+        let masked = question["masked"] == true;
+        let open = question["options"].as_array().is_none_or(|o| o.is_empty());
+        self.reply.update(cx, |r, cx| {
+            r.set_masked(masked, window, cx);
+            r.set_value("", window, cx);
+            if open {
+                r.focus(window, cx);
+            }
+        });
+        if !open {
+            self.ask_focus.focus(window, cx);
+        }
+    }
+
+    pub fn ask_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.ask_focus.is_focused(window) {
+            return;
+        }
+        let Some(ask) = &mut self.conv_mut().ask else {
+            return;
+        };
+        let question = &ask.questions[ask.at];
+        let multi = question["multi"] == true;
+        let options = question["options"].as_array().cloned().unwrap_or_default();
+        if options.is_empty() {
+            return;
+        }
+        let label = |i: usize| options.get(i).map(|o| text_of(o, "label"));
+        match key {
+            "up" => ask.cursor = (ask.cursor + options.len() - 1) % options.len(),
+            "down" => ask.cursor = (ask.cursor + 1) % options.len(),
+            "enter" if multi => return self.answer(None, window, cx),
+            "enter" | "space" => {
+                if let Some(label) = label(ask.cursor) {
+                    return self.toggle_answer(&label, window, cx);
+                }
+            }
+            _ => {
+                let picked = key.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
+                if let Some(label) = picked.and_then(label) {
+                    return self.toggle_answer(&label, window, cx);
+                }
+            }
+        }
+        self.sync(cx);
+    }
+
+    pub fn toggle_answer(&mut self, label: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ask) = &mut self.conv_mut().ask else {
+            return;
+        };
+        if ask.questions[ask.at]["multi"] == true {
+            if !ask.picked.remove(label) {
+                ask.picked.insert(label.to_string());
+            }
+            self.sync(cx);
+        } else {
+            self.answer(Some(label.to_string()), window, cx);
+        }
+    }
+
+    pub fn answer(&mut self, label: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.reply.read(cx).value().trim().to_string();
+        let key = self.current;
+        let Some(ask) = &mut self.conv_mut().ask else {
+            return;
+        };
+        let mut labels: Vec<String> = match label {
+            Some(label) => vec![label],
+            None => std::mem::take(&mut ask.picked).into_iter().collect(),
+        };
+        if !typed.is_empty() {
+            labels.push(typed);
+        }
+        if labels.is_empty() {
+            return;
+        }
+        let id = text_of(&ask.questions[ask.at], "id");
+        ask.answers.insert(id, json!(labels));
+        ask.at += 1;
+        if ask.at < ask.questions.len() {
+            ask.preselect();
+            self.prepare_reply(window, cx);
+        } else {
+            let row = json!({"type": "approve", "ask_id": ask.id, "answers": ask.answers});
+            self.conv_mut().ask = None;
+            self.send(key, "approve", row, window, cx);
+            self.composer.update(cx, |c, cx| c.focus(window, cx));
+        }
+        self.sync(cx);
+    }
+
+    pub fn toggle(&mut self, row: Row, cx: &mut Context<Self>) {
+        let conv = self.conv_mut();
+        match row {
+            Row::Head(t) => conv.turns[t].open = !conv.turns[t].open,
+            Row::Item(t, i) => {
+                let item = &mut conv.turns[t].items[i];
+                item.open = !item.open;
+            }
+            _ => {}
+        }
+        self.list.pause_following_tail();
+        self.sync(cx);
+    }
+
+    pub fn step_session(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let order: Vec<String> = self
+            .folders()
+            .into_iter()
+            .flat_map(|(_, ids)| ids)
+            .map(|i| self.sessions[i].id.clone())
+            .collect();
+        let at = self
+            .conv()
+            .session
+            .as_ref()
+            .and_then(|id| order.iter().position(|o| o == id));
+        let next = match at {
+            Some(at) => at as isize + by,
+            None => 0,
+        };
+        if let Some(id) = usize::try_from(next).ok().and_then(|i| order.get(i)) {
+            self.act(Act::Open(id.clone()), window, cx);
+        }
+    }
+
+    pub fn folders(&self) -> Vec<(PathBuf, Vec<usize>)> {
+        let mut groups: Vec<(PathBuf, Vec<usize>)> = Vec::new();
+        for (i, session) in self.sessions.iter().enumerate() {
+            match groups.iter_mut().find(|(cwd, _)| *cwd == session.cwd) {
+                Some((_, ids)) => ids.push(i),
+                None => groups.push((session.cwd.clone(), vec![i])),
+            }
+        }
+        groups
+    }
+
+    fn snapshot(&self, cx: &App) {
+        let Some(path) = std::env::var_os("GRAY_GUI_STATE") else {
+            return;
+        };
+        let conv = self.conv();
+        let item = |t: usize, i: usize| {
+            let item = &conv.turns[t].items[i];
+            match &item.kind {
+                Kind::User { text, files } => json!({"user": text, "files": files}),
+                Kind::Thinking(text) => json!({"thinking": text, "open": item.open}),
+                Kind::Text(text) => json!({"text": text}),
+                Kind::Tool(t) => json!({
+                    "tool": t.title(), "subject": t.subject(), "output": t.output,
+                    "failed": t.failed, "done": t.done, "open": item.open,
+                }),
+                Kind::Notice { text, level } => {
+                    json!({"notice": text, "level": format!("{level:?}")})
+                }
+                Kind::Compacted => json!("compacted"),
+            }
+        };
+        let rows: Vec<Value> = self
+            .rows
+            .iter()
+            .map(|row| match *row {
+                Row::Head(t) => json!({"head": conv.turns[t].headline()}),
+                Row::Item(t, i) => item(t, i),
+                Row::Foot(_) => json!("foot"),
+                Row::Queued(q) => json!({"queued": conv.queued[q].text}),
+            })
+            .collect();
+        let state = json!({
+            "session": conv.session,
+            "folder": conv.cwd,
+            "title": self.title(),
+            "running": conv.running,
+            "loading": conv.loading,
+            "live": self.convs.iter().filter(|c| c.engine.is_some()).count(),
+            "model": conv.model,
+            "effort": conv.effort,
+            "efforts": self.efforts(),
+            "context": conv.context,
+            "trouble": conv.trouble,
+            "unconfigured": self.unconfigured,
+            "rows": rows,
+            "following": self.list.is_following_tail(),
+            "ask": conv.ask.as_ref().map(|a| &a.questions[a.at]),
+            "draft": self.composer.read(cx).value().to_string(),
+            "files": conv.files,
+            "sessions": self.sessions.iter().map(|s| &s.title).collect::<Vec<_>>(),
+            "models": self.providers().map(|p| p["models"].as_array().map_or(0, Vec::len)).sum::<usize>(),
+            "commands": self.commands.iter().map(|c| &c.0).collect::<Vec<_>>(),
+            "picker": self.picker.as_ref().map(|p| json!({
+                "kind": format!("{:?}", p.kind),
+                "at": p.at,
+                "items": p.shown.iter().take(40).map(|c| &c.title).collect::<Vec<_>>(),
+            })),
+            "changes": {"open": self.changes_open, "added": self.stats.0, "removed": self.stats.1},
+        });
+        let path = PathBuf::from(path);
+        let part = path.with_extension("part");
+        if std::fs::write(&part, state.to_string()).is_ok() {
+            let _ = std::fs::rename(part, path);
+        }
+    }
 }
 
-mod commands;
-use commands::*;
-mod style;
-pub use style::*;
-mod timeline;
-use timeline::relative;
-use timeline::*;
+impl Ask {
+    fn preselect(&mut self) {
+        self.picked.clear();
+        self.cursor = 0;
+        let question = &self.questions[self.at];
+        if question["default_all"] == true {
+            for option in question["options"].as_array().into_iter().flatten() {
+                self.picked.insert(text_of(option, "label"));
+            }
+        }
+    }
+}
 
-mod render_views;
+impl Conv {
+    fn greet(&mut self, row: &Value) {
+        self.model = text_of(row, "model");
+        self.effort = text_of(row, "effort");
+        self.provider = text_of(row, "provider_id");
+        if let (Some(used), Some(window)) =
+            (row["context_used"].as_f64(), row["context_window"].as_f64())
+            && window > 0.
+        {
+            self.context = Some((used / window) as f32);
+        }
+    }
 
-mod render_chrome;
-mod render_composer;
-mod render_palette;
-mod render_panels;
-mod render_timeline;
+    fn release(&mut self) {
+        self.engine = None;
+        self.ready = false;
+        self.generation = 0;
+        self.outbox.clear();
+        self.pending.clear();
+    }
 
-mod editing;
-mod engine;
-mod files;
-mod panes;
-mod pickers;
-mod projects;
-mod turns;
+    fn post(&mut self, kind: &'static str, row: Value) {
+        if let Some(engine) = &mut self.engine {
+            let id = engine.request(row);
+            self.pending.insert(id, kind);
+        }
+    }
+
+    fn turn(&mut self) -> &mut Turn {
+        if self.turns.is_empty() {
+            self.turns.push(Turn::new(model::now()));
+        }
+        let last = self.turns.len() - 1;
+        &mut self.turns[last]
+    }
+
+    fn unqueue(&mut self, text: &str) -> Vec<PathBuf> {
+        let mut files = Vec::new();
+        self.queued.retain_mut(|q| {
+            let used = text.contains(&q.text);
+            if used {
+                files.append(&mut q.files);
+            }
+            !used
+        });
+        files
+    }
+
+    fn begin(&mut self, text: String) {
+        self.running = true;
+        if let Some(turn) = self.turns.last_mut().filter(|t| t.running && !t.confirmed) {
+            turn.confirmed = true;
+            return;
+        }
+        let files = self.unqueue(&text);
+        let mut turn = Turn::new(model::now());
+        turn.running = true;
+        turn.confirmed = true;
+        turn.push(Kind::User { text, files });
+        self.turns.push(turn);
+    }
+
+    fn notice(
+        &mut self,
+        level: Level,
+        text: String,
+        retry: bool,
+        window: &mut Window,
+        cx: &mut Context<Gray>,
+    ) {
+        if text.trim().is_empty() {
+            return;
+        }
+        let quiet = self.pending.values().any(|k| *k == "set_model");
+        if quiet && level == Level::Info {
+            return;
+        }
+        if (self.rewriting || quiet) && !self.running {
+            window.push_notification(Notification::new().message(text), cx);
+            return;
+        }
+        let turn = self.turn();
+        if retry
+            && let Some(Kind::Notice { text: old, .. }) = turn.items.last_mut().map(|i| &mut i.kind)
+        {
+            *old = text;
+            return;
+        }
+        turn.push(Kind::Notice { level, text });
+    }
+}

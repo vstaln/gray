@@ -1,17 +1,11 @@
-#![recursion_limit = "512"]
 mod app;
 mod assets;
 mod engine;
 mod git;
-mod graycmds;
 mod icons;
-mod motion;
-mod plugins;
-mod provider;
-mod sessions;
-mod skills;
-mod store;
-mod workspace;
+mod model;
+mod theme;
+mod view;
 
 use gpui_kit::*;
 use std::path::PathBuf;
@@ -28,20 +22,7 @@ pub fn data_dir() -> PathBuf {
         })
 }
 
-fn migrate_legacy_home() {
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
-        return;
-    };
-    let old = home.join(".gray").join("tui");
-    let new = home.join(".gray").join("gui");
-    if !new.exists() && old.is_dir() {
-        let _ = std::fs::rename(&old, &new);
-    }
-}
-
 fn main() {
-    migrate_legacy_home();
-    let started = std::time::Instant::now();
     env_logger::init();
     match std::env::args().nth(1).as_deref() {
         Some("--version" | "-V") => {
@@ -49,9 +30,7 @@ fn main() {
             return;
         }
         Some("--help" | "-h") => {
-            println!(
-                "usage: gray-gui [FOLDER]\n\nOpens FOLDER (default: the current directory) as a project."
-            );
+            println!("usage: gray-gui [FOLDER]\n\nOpens FOLDER (default: the current directory).");
             return;
         }
         Some(flag) if flag.starts_with('-') => {
@@ -60,14 +39,10 @@ fn main() {
         }
         _ => {}
     }
-    let initial = std::env::args().nth(1).map(PathBuf::from).or_else(|| {
-        if std::env::var_os("GRAY_GUI_NO_CWD").is_some() {
-            None
-        } else {
-            std::env::current_dir().ok()
-        }
-    });
-    let store = store::Store::open(&data_dir()).expect("open gray data directory");
+    let folder = std::env::args()
+        .nth(1)
+        .map(PathBuf::from)
+        .and_then(|p| p.canonicalize().ok());
     gpui_kit::application()
         .with_assets(assets::GrayAssets)
         .run(move |cx| {
@@ -93,25 +68,26 @@ fn main() {
                     std::borrow::Cow::Borrowed(
                         include_bytes!("../fonts/CommitMono-700.ttf") as &[u8]
                     ),
-                    std::borrow::Cow::Borrowed(
-                        include_bytes!("../fonts/AncizarSerif-Var.ttf") as &[u8]
-                    ),
                 ])
                 .expect("load gray fonts");
-            app::apply_brand(cx);
-            let bounds = Bounds::new(point(px(0.), px(0.)), size(px(1440.), px(900.)));
-            let opts = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::centered(size(px(1240.), px(820.)), cx)),
+                window_min_size: Some(size(px(420.), px(420.))),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Gray GUI".into()),
+                    title: Some("Gray".into()),
                     ..Default::default()
                 }),
-                window_background: WindowBackgroundAppearance::Opaque,
                 app_id: Some("gray-gui".into()),
                 ..Default::default()
             };
-            gpui_kit::open_window(opts, cx, move |window, cx| {
-                cx.new(|cx| app::GrayApp::new(store, initial, started, window, cx))
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+            gpui_kit::open_window(options, cx, move |window, cx| {
+                cx.new(|cx| app::Gray::new(folder, window, cx))
             })
             .expect("open window");
             cx.activate(true);
