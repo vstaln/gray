@@ -12,12 +12,13 @@ use tokio::task::JoinHandle;
 #[cfg(unix)]
 use crate::shell::contract::EXIT_STDIO_GRACE_MS;
 use crate::shell::contract::{
-    DEFAULT_TIMEOUT_SECS, DETACHED_DRAIN_TIMEOUT, MAX_TIMEOUT_SECS, PUMP_DRAIN_TIMEOUT,
-    PumpSummary, SLEEP_SLACK_SECS, TERM_KILL_GRACE, VIEW_BUDGET_LINES, View, inline_budget_bytes,
+    BARE_TIMEOUT_SECS, DEFAULT_TIMEOUT_SECS, DETACHED_DRAIN_TIMEOUT, MAX_TIMEOUT_SECS,
+    PUMP_DRAIN_TIMEOUT, PumpSummary, SLEEP_SLACK_SECS, TERM_KILL_GRACE, VIEW_BUDGET_LINES, View,
+    inline_budget_bytes,
 };
 use crate::shell::exit::exit_report;
 use crate::shell::fence::fence;
-use crate::shell::kill::term_then_kill;
+use crate::shell::kill::{stop_foreground, term_then_kill};
 use crate::shell::pump::{MemView, Pump, now_grindmill};
 use crate::shell::spawn::{PluginEnv, spawn};
 use crate::shell::view::{
@@ -201,11 +202,12 @@ impl Tool for BashTool {
         };
 
         let detach = jobs_enabled();
-        let secs = if detach {
-            Some(explicit.unwrap_or_else(|| block_bound(&command)))
+        let default = if detach {
+            DEFAULT_TIMEOUT_SECS
         } else {
-            explicit
+            BARE_TIMEOUT_SECS
         };
+        let secs = Some(explicit.unwrap_or_else(|| block_bound(&command, default)));
 
         let log_path = log_path(ctx);
         let start = Instant::now();
@@ -265,12 +267,14 @@ fn tool_def(jobs: bool) -> ToolDef {
     if !jobs {
         return ToolDef::new(
             "bash",
-            format!("Run a shell command; no default timeout. {VIEW}"),
+            format!(
+                "Run a shell command. It is stopped at `timeout`; processes it started with `&` keep running. {VIEW}"
+            ),
             json!({
                 "type": "object",
                 "properties": {
                     "command": {"type": "string"},
-                    "timeout": {"type": "integer", "description": "Seconds; omitted = no limit (max 3600)"}
+                    "timeout": {"type": "integer", "description": format!("Seconds (default {BARE_TIMEOUT_SECS}, max {MAX_TIMEOUT_SECS})")}
                 }
             }),
         );
@@ -293,8 +297,7 @@ fn tool_def(jobs: bool) -> ToolDef {
     )
 }
 
-fn block_bound(command: &str) -> u64 {
-    let default = DEFAULT_TIMEOUT_SECS;
+fn block_bound(command: &str, default: u64) -> u64 {
     match leading_sleep(command) {
         Some(n) => default
             .max(n.saturating_add(SLEEP_SLACK_SECS))
@@ -754,20 +757,32 @@ async fn settle_command(
     #[cfg(not(unix))]
     let pipe_open = false;
     #[cfg(not(unix))]
-    let detached_group = false;
+    let mut detached_group = false;
 
     let timed_out = matches!(cause, Cause::Timeout);
     let first_line: Option<String> = match cause {
         Cause::Exit => None,
 
         Cause::Timeout | Cause::Cancel => {
-            match tokio::try_join!(term_then_kill(target, TERM_KILL_GRACE), async {
+            let stop = async {
+                if timed_out {
+                    stop_foreground(target, TERM_KILL_GRACE).await
+                } else {
+                    term_then_kill(target, TERM_KILL_GRACE)
+                        .await
+                        .map(|()| false)
+                }
+            };
+            match tokio::try_join!(stop, async {
                 child
                     .wait()
                     .await
                     .map_err(|e| format!("failed to wait for command: {e}"))
             }) {
-                Ok(((), st)) => exited = Some(st),
+                Ok((survivors, st)) => {
+                    exited = Some(st);
+                    detached_group = survivors;
+                }
                 Err(e) => {
                     let _ = child.start_kill();
                     abort_pump(pump).await;
@@ -776,7 +791,7 @@ async fn settle_command(
             }
             Some(if timed_out {
                 format!(
-                    "timed out after {}s (process group killed) \u{b7} rerun without `timeout` to let it finish, or with a larger one (max {MAX_TIMEOUT_SECS}s)",
+                    "timed out after {}s and was stopped \u{b7} rerun with a larger `timeout` (max {MAX_TIMEOUT_SECS}s) if it needs longer",
                     secs.unwrap_or_default()
                 )
             } else {
@@ -806,7 +821,7 @@ async fn settle_command(
     #[cfg(unix)]
     if detached_group {
         let note = format!(
-            "process group {0} still running after the command exited; it is not tracked \u{b7} stop: `kill -- -{0}`",
+            "background processes still running (group {0}, not tracked) \u{b7} stop: `kill -- -{0}`",
             spawned.pgid
         );
         first = Some(match first {
@@ -815,10 +830,14 @@ async fn settle_command(
         });
     }
     if drain_truncated {
-        let note = format!(
-            "output truncated: pump drain timed out after {}s",
-            drain_timeout.as_secs()
-        );
+        let note = if detached_group {
+            "their later output is not captured; redirect it to a file to keep it".to_string()
+        } else {
+            format!(
+                "output truncated: pump drain timed out after {}s",
+                drain_timeout.as_secs()
+            )
+        };
         first = Some(match first {
             Some(f) => format!("{f} ({note})"),
             None => note,

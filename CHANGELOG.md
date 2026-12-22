@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### Changed
+- **`gray --bare` stops a command after 300 seconds unless it asks for longer.** There was no limit before, so one stuck command could hang a whole run. Bare mode also shows 12 KiB of long output instead of 32 KiB, and its prompt asks the model to check every stated requirement before stopping.
+- **Shortened output keeps more of the beginning.** One third now comes from the start and two thirds from the end, instead of one tenth and nine tenths, so first errors stay visible.
 - **Images are saved as files next to the session, not as text inside it.** Each picture, video or audio clip goes into `~/.gray/sessions/<id>.media/` once, and the log points at it. Logs with images inside still open, and pruning a session deletes its media. Versions up to 0.2.63 cannot show images from logs written by this version.
 - **`gray sessions list` stops reading once it has enough sessions.** It used to read every saved session before applying `--limit`. It now also leaves out sessions started by subagents, `-p` runs and other tools, as the resume picker does.
 - **`gray --bare` says `bare` on the home screen,** where the plugin count normally is.
@@ -11,6 +13,8 @@
 - **MCP servers work like commands.** `kit photocraft` lists that server's tools and `kit photocraft doc_new --width 100` runs one. Lists and help use these names instead of `mcp__photocraft__doc_new`, which still works. A wrong tool name now shows what the server has.
 
 ### Fixed
+- **Servers started with `&` keep working after the command returns.** gray closed their output pipe after 2 seconds, so a server that logs to the terminal answered once and then failed. They now also keep working after gray exits.
+- **A timeout in `gray --bare` stops only the stuck command.** On Linux, servers the command started keep running, and the result says so.
 - Links in long chats stay clickable in Ghostty. gray used one link slot per letter and per image cell, so Ghostty ran out and dropped the rest.
 - Links also work on text printed while a menu window was open, on wrapped lines that contain bullets or curly quotes, and on paths with a line number such as `main.rs:12`.
 - Recap cards use the new width after the window is resized.
