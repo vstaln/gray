@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 ### Changed
-- **`gray --bare` stops a command after 300 seconds unless it asks for longer.** There was no limit before, so one stuck command could hang a whole run. Bare mode also shows 12 KiB of long output instead of 32 KiB, and its prompt asks the model to check every stated requirement before stopping.
+- **`gray --bare` stops a command after 300 seconds unless it asks for longer.** There was no limit before, so one stuck command could hang a whole run. Bare mode also shows 12 KiB of long output instead of 32 KiB, and its prompt asks the model to check every stated requirement before stopping, edit files in a way that fails when the old text is missing, and run independent commands together.
 - **Shortened output keeps more of the beginning.** One third now comes from the start and two thirds from the end, instead of one tenth and nine tenths, so first errors stay visible.
 - **Images are saved as files next to the session, not as text inside it.** Each picture, video or audio clip goes into `~/.gray/sessions/<id>.media/` once, and the log points at it. Logs with images inside still open, and pruning a session deletes its media. Versions up to 0.2.63 cannot show images from logs written by this version.
 - **`gray sessions list` stops reading once it has enough sessions.** It used to read every saved session before applying `--limit`. It now also leaves out sessions started by subagents, `-p` runs and other tools, as the resume picker does.
