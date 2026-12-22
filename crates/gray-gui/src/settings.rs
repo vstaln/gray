@@ -42,11 +42,7 @@ impl Gray {
         ink: &Ink,
         cx: &mut Context<Self>,
     ) -> Div {
-        let mut out = h_flex()
-            .p(px(3.))
-            .gap(px(2.))
-            .rounded(px(10.))
-            .bg(ink.active);
+        let mut out = h_flex().p(px(3.)).gap(px(2.)).rounded(px(10.)).bg(ink.pick);
         for (name, on, act) in options {
             out = out.child(
                 h_flex()
@@ -56,9 +52,9 @@ impl Gray {
                     .rounded(px(8.))
                     .text_size(ink.size(12.))
                     .cursor_pointer()
-                    .text_color(if on { ink.primary } else { ink.third })
-                    .when(on, |s| s.bg(ink.base).shadow_xs())
-                    .when(!on, |s| s.hover(|s| s.text_color(ink.primary)))
+                    .text_color(if on { ink.text } else { ink.mute })
+                    .when(on, |s| s.bg(ink.page).shadow_xs())
+                    .when(!on, |s| s.hover(|s| s.text_color(ink.text)))
                     .child(name)
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)),
@@ -89,7 +85,7 @@ impl Gray {
                 div()
                     .w(px(28.))
                     .text_center()
-                    .text_color(ink.second)
+                    .text_color(ink.text)
                     .child(format!("{size}")),
             )
             .child(step("+", 1.))
@@ -109,7 +105,7 @@ impl Gray {
             .gap(px(6.))
             .rounded(px(8.))
             .cursor_pointer()
-            .text_color(ink.second)
+            .text_color(ink.text)
             .hover(|s| s.bg(ink.hover))
             .font_family(name.clone())
             .child(name)
@@ -136,28 +132,28 @@ impl Gray {
                     .overflow_hidden()
                     .border_2()
                     .border_color(if on { ink.accent } else { hex(shade.line) })
-                    .bg(hex(shade.background))
+                    .bg(hex(shade.page))
                     .child(
                         div()
                             .w(px(26.))
                             .h_full()
                             .flex_none()
                             .rounded_l(px(10.))
-                            .bg(hex(shade.surface)),
+                            .bg(hex(shade.frame)),
                     )
                     .child(
                         v_flex()
                             .flex_1()
                             .px(px(10.))
                             .gap(px(6.))
-                            .child(bar(shade.ink, 58.))
-                            .child(bar(shade.muted, 40.))
+                            .child(bar(shade.text, 58.))
+                            .child(bar(shade.mute, 40.))
                             .child(
                                 h_flex()
                                     .gap(px(4.))
-                                    .child(bar(shade.keyword, 14.))
-                                    .child(bar(shade.function, 22.))
-                                    .child(bar(shade.string, 16.)),
+                                    .child(bar(shade.key, 14.))
+                                    .child(bar(shade.func, 22.))
+                                    .child(bar(shade.str, 16.)),
                             )
                             .child(bar(shade.accent, 24.)),
                     ),
@@ -167,7 +163,7 @@ impl Gray {
                     .px(px(2.))
                     .truncate()
                     .text_size(ink.size(12.))
-                    .text_color(if on { ink.primary } else { ink.third })
+                    .text_color(if on { ink.text } else { ink.mute })
                     .child(skin.name.clone()),
             )
     }
@@ -213,13 +209,13 @@ impl Gray {
             colors = colors.child(
                 h_flex()
                     .gap(px(8.))
-                    .text_color(ink.second)
+                    .text_color(ink.text)
                     .child(
                         div()
                             .p(px(2.))
                             .rounded_full()
                             .border_1()
-                            .border_color(ink.caption)
+                            .border_color(ink.mute)
                             .child(
                                 ColorPicker::new(state)
                                     .small()
@@ -301,9 +297,9 @@ impl Gray {
                 .border_color(if live { ink.accent } else { ink.line })
                 .text_size(ink.size(12.))
                 .text_color(if keys.is_some() && !live {
-                    ink.second
+                    ink.text
                 } else {
-                    ink.caption
+                    ink.mute
                 })
                 .cursor_pointer()
                 .hover(|s| s.bg(ink.hover))
@@ -363,7 +359,7 @@ impl Gray {
                             .truncate()
                             .child(plugin.title.clone()),
                     )
-                    .when(busy, |s| s.child(Spinner::new().xsmall().color(ink.third)))
+                    .when(busy, |s| s.child(Spinner::new().xsmall().color(ink.mute)))
                     .child(
                         Switch::new(SharedString::from(format!("plugin-{name}")))
                             .checked(plugin.enabled)
@@ -402,7 +398,7 @@ impl Gray {
                 out = out.child(
                     row(option.label.clone(), control, ink)
                         .pl(px(20.))
-                        .text_color(ink.second),
+                        .text_color(ink.text),
                 );
             }
         }

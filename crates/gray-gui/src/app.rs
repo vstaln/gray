@@ -515,8 +515,8 @@ impl Gray {
         for (name, state) in &self.swatches {
             let shade = match *name {
                 "accent" => skin.shade.accent,
-                "background" => skin.shade.background,
-                _ => skin.shade.ink,
+                "background" => skin.shade.page,
+                _ => skin.shade.text,
             };
             let color = own.get(*name).and_then(theme::parse).unwrap_or(shade);
             state.update(cx, |state, cx| {

@@ -23,13 +23,13 @@ fn markdown(id: impl Into<ElementId>, text: &str, cx: &App) -> TextView {
     let ink = ink(cx);
     let heads = [19., 17., 15., 14.].map(|size| ink.size(size));
     let code = StyleRefinement::default()
-        .bg(ink.side)
+        .bg(ink.frame)
         .border_1()
         .border_color(ink.line)
         .rounded(px(8.))
         .p(px(12.))
-        .text_size(ink.code)
-        .line_height(ink.code * 1.6);
+        .text_size(ink.mono_size)
+        .line_height(ink.mono_size * 1.6);
     let style = TextViewStyle {
         is_dark: cx.theme().mode.is_dark(),
         highlight_theme: cx.theme().highlight_theme.clone(),
@@ -66,8 +66,8 @@ fn verbatim(id: impl Into<ElementId>, language: &str, text: &str, cx: &App) -> T
         .bg(transparent_black())
         .border_0()
         .p_0()
-        .text_size(ink.code)
-        .line_height(ink.code * 1.6);
+        .text_size(ink.mono_size)
+        .line_height(ink.mono_size * 1.6);
     let style = TextViewStyle {
         is_dark: cx.theme().mode.is_dark(),
         highlight_theme: cx.theme().highlight_theme.clone(),
@@ -172,9 +172,9 @@ impl Gray {
                         .pl(px(34.))
                         .rounded(px(8.))
                         .text_size(ink.size(12.))
-                        .text_color(ink.caption)
+                        .text_color(ink.mute)
                         .cursor_pointer()
-                        .hover(|s| s.text_color(ink.second))
+                        .hover(|s| s.text_color(ink.text))
                         .child(if open {
                             "Show fewer".to_string()
                         } else {
@@ -205,7 +205,7 @@ impl Gray {
                         svg()
                             .path("icons/gray-logo.svg")
                             .size(px(18.))
-                            .text_color(ink.primary),
+                            .text_color(ink.text),
                     )
                     .child(div().flex_1())
                     .child(self.icon_button(
@@ -271,7 +271,7 @@ impl Gray {
         }
         convs()
             .any(|c| c.running)
-            .then(|| Spinner::new().xsmall().color(ink.third).into_any_element())
+            .then(|| Spinner::new().xsmall().color(ink.mute).into_any_element())
     }
 
     fn folder_row(
@@ -300,9 +300,9 @@ impl Gray {
             .gap(px(8.))
             .rounded(px(8.))
             .text_size(ink.size(12.))
-            .text_color(ink.third)
+            .text_color(ink.mute)
             .cursor_pointer()
-            .hover(|s| s.text_color(ink.primary))
+            .hover(|s| s.text_color(ink.text))
             .on_click(
                 cx.listener(move |this, _, window, cx| {
                     this.act(Act::Fold(fold.clone()), window, cx)
@@ -353,7 +353,7 @@ impl Gray {
             pinned.then(|| {
                 Icon::new(GIcon::Pin)
                     .size(px(12.))
-                    .text_color(ink.caption)
+                    .text_color(ink.mute)
                     .into_any_element()
             })
         });
@@ -368,8 +368,8 @@ impl Gray {
             .rounded(px(8.))
             .text_size(ink.size(13.))
             .cursor_pointer()
-            .text_color(if active { ink.primary } else { ink.second })
-            .when(active, |s| s.bg(ink.active))
+            .text_color(ink.text)
+            .when(active, |s| s.bg(ink.pick))
             .when(!active, |s| s.hover(|s| s.bg(ink.hover)))
             .on_click(
                 cx.listener(move |this, _, window, cx| {
@@ -395,7 +395,7 @@ impl Gray {
                         div()
                             .pr(px(6.))
                             .text_size(ink.size(11.))
-                            .text_color(ink.caption)
+                            .text_color(ink.mute)
                             .group_hover("session", |s| s.invisible())
                             .child(age(session.at)),
                     )
@@ -438,9 +438,9 @@ impl Gray {
             .gap(px(8.))
             .rounded(px(8.))
             .text_size(ink.size(13.))
-            .text_color(if active { ink.primary } else { ink.second })
+            .text_color(ink.text)
             .cursor_pointer()
-            .when(active, |s| s.bg(ink.active))
+            .when(active, |s| s.bg(ink.pick))
             .when(!active, |s| s.hover(|s| s.bg(ink.hover)))
             .child(lead().child(Icon::new(icon).size(px(14.))))
             .child(label)
@@ -504,7 +504,7 @@ impl Gray {
                     .min_w_0()
                     .truncate()
                     .text_size(ink.size(13.))
-                    .text_color(ink.second)
+                    .text_color(ink.text)
                     .when(hidden, |s| s.pl(px(8.)))
                     .child(self.title()),
             )
@@ -518,11 +518,11 @@ impl Gray {
                         .rounded(px(8.))
                         .cursor_pointer()
                         .font_family(ink.mono.clone())
-                        .text_size(ink.code)
-                        .when(self.changes_open, |s| s.bg(ink.active))
+                        .text_size(ink.mono_size)
+                        .when(self.changes_open, |s| s.bg(ink.pick))
                         .hover(|s| s.bg(ink.hover))
-                        .child(div().text_color(ink.success).child(format!("+{added}")))
-                        .child(div().text_color(ink.danger).child(format!("−{removed}")))
+                        .child(div().text_color(ink.add).child(format!("+{added}")))
+                        .child(div().text_color(ink.del).child(format!("−{removed}")))
                         .on_click(
                             cx.listener(|this, _, window, cx| this.act(Act::Changes, window, cx)),
                         ),
@@ -562,7 +562,7 @@ impl Gray {
                         Button::new(("copy", t))
                             .ghost()
                             .xsmall()
-                            .icon(Icon::new(GIcon::Copy).text_color(ink.third))
+                            .icon(Icon::new(GIcon::Copy).text_color(ink.mute))
                             .tooltip("Copy")
                             .on_click(move |_, _, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(answer.clone()))
@@ -601,14 +601,14 @@ impl Gray {
             .id(("head", t))
             .h(ink.size(24.))
             .gap(px(6.))
-            .text_color(ink.third)
+            .text_color(ink.mute)
             .child(turn.headline())
             .when(turn.running, |s| {
-                s.child(Spinner::new().xsmall().color(ink.third))
+                s.child(Spinner::new().xsmall().color(ink.mute))
             })
             .when(steps, |s| {
                 s.cursor_pointer()
-                    .hover(|s| s.text_color(ink.second))
+                    .hover(|s| s.text_color(ink.text))
                     .child(
                         Icon::new(if turn.open {
                             GIcon::ChevronDown
@@ -638,7 +638,7 @@ impl Gray {
             Kind::Compacted => h_flex()
                 .gap(px(12.))
                 .text_size(ink.size(12.))
-                .text_color(ink.caption)
+                .text_color(ink.mute)
                 .child(div().h(px(1.)).flex_1().bg(ink.line))
                 .child("Context compacted")
                 .child(div().h(px(1.)).flex_1().bg(ink.line))
@@ -647,9 +647,9 @@ impl Gray {
                 .text_size(ink.size(13.))
                 .line_height(ink.size(20.))
                 .text_color(match level {
-                    Level::Error => ink.danger,
+                    Level::Error => ink.del,
                     Level::Warn => ink.accent,
-                    Level::Info => ink.second,
+                    Level::Info => ink.text,
                 })
                 .child(if *level == Level::Info && text.contains('\n') {
                     verbatim(id("notice"), "", text, cx).into_any_element()
@@ -660,7 +660,7 @@ impl Gray {
             Kind::Thinking(text) => {
                 let live = conv.turns[t].running && i + 1 == conv.turns[t].items.len();
                 let glyph = if live {
-                    Spinner::new().xsmall().color(ink.third).into_any_element()
+                    Spinner::new().xsmall().color(ink.mute).into_any_element()
                 } else {
                     Icon::new(GIcon::Star).size(px(14.)).into_any_element()
                 };
@@ -668,7 +668,7 @@ impl Gray {
                 let detail = div()
                     .pl(px(22.))
                     .pt(px(4.))
-                    .text_color(ink.third)
+                    .text_color(ink.mute)
                     .text_size(ink.size(13.))
                     .line_height(ink.size(21.))
                     .child(markdown(id("think"), text, cx))
@@ -687,11 +687,11 @@ impl Gray {
             }
             Kind::Tool(tool) => {
                 let glyph = if !tool.done {
-                    Spinner::new().xsmall().color(ink.third).into_any_element()
+                    Spinner::new().xsmall().color(ink.mute).into_any_element()
                 } else if tool.failed {
                     Icon::new(GIcon::CircleX)
                         .size(px(14.))
-                        .text_color(ink.danger)
+                        .text_color(ink.del)
                         .into_any_element()
                 } else {
                     Icon::new(tool_icon(tool)).size(px(14.)).into_any_element()
@@ -729,8 +729,8 @@ impl Gray {
                     .rounded(px(12.))
                     .border_1()
                     .border_color(ink.line)
-                    .bg(ink.side)
-                    .text_color(ink.second)
+                    .bg(ink.frame)
+                    .text_color(ink.text)
                     .when(shell, |s| {
                         s.child(verbatim(id("command"), "bash", &subject, cx))
                     })
@@ -793,8 +793,8 @@ impl Gray {
                     .gap(px(6.))
                     .cursor_pointer()
                     .text_size(ink.size(13.))
-                    .text_color(if open { ink.second } else { ink.third })
-                    .hover(|s| s.text_color(ink.second))
+                    .text_color(if open { ink.text } else { ink.mute })
+                    .hover(|s| s.text_color(ink.text))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle(Row::Item(t, i), cx)))
                     .child(
                         div()
@@ -811,13 +811,13 @@ impl Gray {
                     )
                     .child(div().flex_none().child(title))
                     .when(!summary.is_empty(), |s| {
-                        s.child(dot(ink.caption)).child(
+                        s.child(dot(ink.mute)).child(
                             div()
                                 .min_w_0()
                                 .flex_1()
                                 .truncate()
                                 .font_family(ink.mono.clone())
-                                .text_size(ink.code)
+                                .text_size(ink.mono_size)
                                 .child(summary),
                         )
                     }),
@@ -848,13 +848,13 @@ impl Gray {
                     .rounded(px(8.))
                     .text_size(ink.size(13.))
                     .cursor_pointer()
-                    .when(i == picker.at, |s| s.bg(ink.active))
+                    .when(i == picker.at, |s| s.bg(ink.pick))
                     .when(i != picker.at, |s| s.hover(|s| s.bg(ink.hover)))
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)),
                     )
                     .when(!fonts, |s| {
-                        s.child(Icon::new(choice.icon).size(px(14.)).text_color(ink.third))
+                        s.child(Icon::new(choice.icon).size(px(14.)).text_color(ink.mute))
                     })
                     .child(div().min_w_0().truncate().child(choice.title.clone()))
                     .child(div().flex_1())
@@ -864,7 +864,7 @@ impl Gray {
                             .max_w(relative(0.45))
                             .truncate()
                             .text_size(ink.size(12.))
-                            .text_color(ink.caption)
+                            .text_color(ink.mute)
                             .child(choice.detail.clone()),
                     ),
             );
@@ -890,9 +890,9 @@ impl Gray {
             .gap(px(4.))
             .rounded(px(8.))
             .text_size(ink.size(12.))
-            .text_color(ink.third)
+            .text_color(ink.mute)
             .cursor_pointer()
-            .hover(|s| s.bg(ink.hover).text_color(ink.second))
+            .hover(|s| s.bg(ink.hover).text_color(ink.text))
             .child(div().truncate().child(label))
             .child(Icon::new(GIcon::ChevronDown).size(px(10.)).flex_none())
             .on_click(cx.listener(move |this, _, window, cx| this.open_picker(kind, window, cx)))
@@ -951,7 +951,7 @@ impl Gray {
                     div()
                         .px(px(6.))
                         .text_size(ink.size(12.))
-                        .text_color(if used > 0.85 { ink.accent } else { ink.caption })
+                        .text_color(if used > 0.85 { ink.accent } else { ink.mute })
                         .child(format!("{:.0}% full", used * 100.)),
                 )
             })
@@ -988,7 +988,7 @@ impl Gray {
                     .rounded(px(20.))
                     .border_1()
                     .border_color(ink.line)
-                    .bg(ink.raised)
+                    .bg(ink.page)
                     .shadow(vec![
                         BoxShadow::new(px(0.), px(6.), black().opacity(0.07)).blur_radius(px(20.)),
                     ])
@@ -1017,7 +1017,7 @@ impl Gray {
                         .rounded(px(14.))
                         .border_1()
                         .border_color(ink.line)
-                        .bg(ink.raised)
+                        .bg(ink.page)
                         .shadow_lg()
                         .children(self.choices_list(cx)),
                 )
@@ -1045,7 +1045,7 @@ impl Gray {
             .rounded(px(16.))
             .border_1()
             .border_color(ink.line)
-            .bg(ink.raised)
+            .bg(ink.page)
             .child(
                 div()
                     .line_height(ink.size(22.))
@@ -1058,9 +1058,9 @@ impl Gray {
                     .max_h(px(200.))
                     .overflow_y_scroll()
                     .rounded(px(8.))
-                    .bg(ink.side)
+                    .bg(ink.frame)
                     .p(px(10.))
-                    .text_color(ink.second)
+                    .text_color(ink.text)
                     .child(verbatim(
                         SharedString::from(format!("ask-{}", ask.id)),
                         "",
@@ -1085,7 +1085,7 @@ impl Gray {
                     .rounded(px(8.))
                     .cursor_pointer()
                     .text_size(ink.size(13.))
-                    .when(i == ask.cursor, |s| s.bg(ink.active))
+                    .when(i == ask.cursor, |s| s.bg(ink.pick))
                     .hover(|s| s.bg(ink.hover))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.toggle_answer(&choice, window, cx)
@@ -1097,12 +1097,12 @@ impl Gray {
                                 .flex_none()
                                 .rounded(px(4.))
                                 .border_1()
-                                .border_color(ink.caption)
+                                .border_color(ink.mute)
                                 .when(on, |s| s.child(Icon::new(GIcon::Check).size(px(12.)))),
                         )
                     })
                     .child(div().flex_none().child(label))
-                    .child(div().min_w_0().text_color(ink.third).child(about)),
+                    .child(div().min_w_0().text_color(ink.mute).child(about)),
             );
         }
         Some(
@@ -1141,7 +1141,7 @@ impl Gray {
                     div()
                         .px(px(4.))
                         .text_size(ink.size(13.))
-                        .text_color(ink.danger)
+                        .text_color(ink.del)
                         .child(trouble),
                 )
             })
@@ -1162,9 +1162,9 @@ impl Gray {
                         .max_h(px(160.))
                         .overflow_y_scroll()
                         .font_family(ink.mono.clone())
-                        .text_size(ink.code)
-                        .line_height(ink.code * 1.6)
-                        .text_color(ink.third)
+                        .text_size(ink.mono_size)
+                        .line_height(ink.mono_size * 1.6)
+                        .text_color(ink.mute)
                         .children(
                             text.lines()
                                 .map(|l| div().whitespace_nowrap().child(l.replace(' ', "\u{a0}"))),
@@ -1183,7 +1183,7 @@ impl Gray {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(Spinner::new().small().color(ink.third))
+                .child(Spinner::new().small().color(ink.mute))
                 .into_any_element();
         }
         if self.rows.is_empty() {
@@ -1199,7 +1199,7 @@ impl Gray {
                     svg()
                         .path("icons/gray-logo.svg")
                         .size(px(36.))
-                        .text_color(ink.primary),
+                        .text_color(ink.text),
                 )
                 .child(self.dock(cx))
                 .into_any_element();
@@ -1269,7 +1269,7 @@ impl Gray {
                     .pr(px(10.))
                     .justify_between()
                     .text_size(ink.size(13.))
-                    .text_color(ink.second)
+                    .text_color(ink.text)
                     .child("Changes")
                     .child(self.icon_button(
                         "close-changes",
@@ -1291,7 +1291,7 @@ impl Gray {
                     .items_center()
                     .justify_center()
                     .text_size(ink.size(13.))
-                    .text_color(ink.caption)
+                    .text_color(ink.mute)
                     .child("No changes")
                     .into_any_element(),
             })
@@ -1322,7 +1322,7 @@ impl Gray {
                         .rounded(px(16.))
                         .border_1()
                         .border_color(ink.line)
-                        .bg(ink.raised)
+                        .bg(ink.page)
                         .shadow_lg()
                         .occlude()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1365,7 +1365,7 @@ fn bubble(text: &str, files: &[std::path::PathBuf], ink: &Ink) -> Div {
                     .px(px(14.))
                     .py(px(8.))
                     .rounded(px(16.))
-                    .bg(ink.active)
+                    .bg(ink.pick)
                     .line_height(ink.size(22.))
                     .child(text.to_string()),
             )
@@ -1404,8 +1404,8 @@ impl Render for Gray {
             .relative()
             .size_full()
             .flex()
-            .bg(if docked { ink.side } else { ink.base })
-            .text_color(ink.primary)
+            .bg(if docked { ink.frame } else { ink.page })
+            .text_color(ink.text)
             .text_size(ink.size(14.))
             .font_family(cx.theme().font_family.clone())
             .on_action(cx.listener(|this, run: &app::Run, window, cx| this.run(&run.0, window, cx)))
@@ -1451,7 +1451,7 @@ impl Render for Gray {
                                 s.rounded(px(14.))
                                     .border_1()
                                     .border_color(ink.line)
-                                    .bg(ink.base)
+                                    .bg(ink.page)
                                     .overflow_hidden()
                             })
                             .child(stage),
