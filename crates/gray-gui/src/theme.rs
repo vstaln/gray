@@ -3,39 +3,44 @@ use std::sync::Arc;
 use gpui_kit::component::highlighter::HighlightTheme;
 use gpui_kit::component::{ActiveTheme, Theme, ThemeMode};
 use gpui_kit::*;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
+use crate::prefs::{CODE_SIZE, Prefs, TEXT_SIZE, gray_home};
+
+#[derive(Clone, Copy)]
 pub struct Shade {
     pub background: u32,
     pub surface: u32,
     raised: u32,
     pub line: u32,
-    ink: u32,
-    muted: u32,
+    pub ink: u32,
+    pub muted: u32,
     pub accent: u32,
     accent_ink: u32,
     signal: u32,
     success: u32,
-    keyword: u32,
-    string: u32,
-    function: u32,
+    pub keyword: u32,
+    pub string: u32,
+    pub function: u32,
     kind: u32,
     number: u32,
 }
 
-pub struct Palette {
-    pub name: &'static str,
+struct Palette {
+    name: &'static str,
     dark: Shade,
     light: Shade,
 }
 
-impl Palette {
-    pub fn shade(&self, dark: bool) -> &Shade {
-        if dark { &self.dark } else { &self.light }
-    }
+#[derive(Clone)]
+pub struct Skin {
+    pub id: String,
+    pub name: String,
+    pub dark: bool,
+    pub shade: Shade,
 }
 
-pub const PALETTES: [Palette; 4] = [
+const PALETTES: [Palette; 4] = [
     Palette {
         name: "Gray",
         dark: Shade {
@@ -205,39 +210,189 @@ impl Mode {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Look {
-    pub mode: Mode,
-    pub palette: usize,
+pub fn is_dark(mode: Mode, window: &Window) -> bool {
+    match mode {
+        Mode::Dark => true,
+        Mode::Light => false,
+        Mode::System => matches!(
+            window.appearance(),
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        ),
+    }
 }
 
-impl Look {
-    pub fn load(saved: &Value) -> Self {
-        let mode = Mode::ALL.into_iter().find(|m| saved["mode"] == m.name());
-        Self {
-            mode: mode.unwrap_or(match saved["dark"].as_bool() {
-                Some(true) => Mode::Dark,
-                Some(false) => Mode::Light,
-                None => Mode::System,
-            }),
-            palette: PALETTES
-                .iter()
-                .position(|p| saved["palette"] == p.name)
-                .unwrap_or(0),
+pub fn find<'a>(skins: &'a [Skin], id: &str, dark: bool) -> Option<&'a Skin> {
+    skins
+        .iter()
+        .rev()
+        .find(|s| s.dark == dark && s.id.eq_ignore_ascii_case(id))
+}
+
+pub fn skins() -> Vec<Skin> {
+    let mut out = Vec::new();
+    for palette in &PALETTES {
+        for (dark, shade) in [(true, palette.dark), (false, palette.light)] {
+            out.push(Skin {
+                id: palette.name.into(),
+                name: palette.name.into(),
+                dark,
+                shade,
+            });
         }
     }
+    let files = std::fs::read_dir(gray_home().join("themes"));
+    let mut own: Vec<Skin> = files
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .filter_map(|p| {
+            let theme: Value = serde_json::from_slice(&std::fs::read(&p).ok()?).ok()?;
+            let id = p.file_stem()?.to_string_lossy().to_string();
+            let (dark, shade) = translate(&theme)?;
+            Some(Skin {
+                name: titled(&id),
+                id,
+                dark,
+                shade,
+            })
+        })
+        .collect();
+    own.sort_by(|a, b| a.id.cmp(&b.id));
+    out.extend(own);
+    out
+}
 
-    pub fn apply(self, window: &mut Window, cx: &mut App) {
-        let dark = match self.mode {
-            Mode::Dark => true,
-            Mode::Light => false,
-            Mode::System => matches!(
-                window.appearance(),
-                WindowAppearance::Dark | WindowAppearance::VibrantDark
-            ),
-        };
-        paint(PALETTES[self.palette].shade(dark), dark, window, cx);
+fn titled(id: &str) -> String {
+    id.split(['-', '_', ' '])
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut chars = w.chars();
+            let first = chars.next().into_iter().flat_map(char::to_uppercase);
+            first.chain(chars).collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn role(name: &Value, vars: &Map<String, Value>, depth: u8) -> Option<u32> {
+    if let Some(index) = name.as_u64() {
+        return indexed(u8::try_from(index).ok()?);
     }
+    let name = name.as_str()?.trim();
+    if let Some(next) = vars.get(name).filter(|_| depth < 8) {
+        return role(next, vars, depth + 1);
+    }
+    let digits = name.strip_prefix('#')?;
+    let value = u32::from_str_radix(digits, 16).ok()?;
+    match digits.len() {
+        6 => Some(value),
+        3 => Some(
+            [8, 4, 0]
+                .into_iter()
+                .fold(0, |out, shift| (out << 8) | ((value >> shift & 15) * 0x11)),
+        ),
+        _ => None,
+    }
+}
+
+fn indexed(index: u8) -> Option<u32> {
+    let index = u32::from(index);
+    match index {
+        0..16 => None,
+        16..232 => {
+            let level = |n: u32| if n == 0 { 0 } else { n * 40 + 55 };
+            let n = index - 16;
+            Some(level(n / 36) << 16 | level(n / 6 % 6) << 8 | level(n % 6))
+        }
+        _ => Some(((index - 232) * 10 + 8) * 0x010101),
+    }
+}
+
+fn mix(a: u32, b: u32, much: f32) -> u32 {
+    [16, 8, 0].into_iter().fold(0, |out, shift| {
+        let (a, b) = ((a >> shift & 255) as f32, (b >> shift & 255) as f32);
+        out | ((a + (b - a) * much).round() as u32) << shift
+    })
+}
+
+fn luminance(color: u32) -> f32 {
+    [(16, 0.2126), (8, 0.7152), (0, 0.0722)]
+        .into_iter()
+        .map(|(shift, weight)| {
+            let c = (color >> shift & 255) as f32 / 255.;
+            weight
+                * if c <= 0.04045 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+        })
+        .sum()
+}
+
+fn contrast(a: u32, b: u32) -> f32 {
+    let (a, b) = (luminance(a) + 0.05, luminance(b) + 0.05);
+    a.max(b) / a.min(b)
+}
+
+fn legible(color: u32, on: u32, least: f32, dark: bool) -> u32 {
+    let end = if dark { 0xffffff } else { 0 };
+    (0..=20)
+        .map(|step| mix(color, end, step as f32 / 20.))
+        .find(|c| contrast(*c, on) >= least)
+        .unwrap_or(end)
+}
+
+fn translate(theme: &Value) -> Option<(bool, Shade)> {
+    let none = Map::new();
+    let vars = theme["vars"].as_object().unwrap_or(&none);
+    let colors = theme["colors"].as_object()?;
+    let get = |name: &str| role(colors.get(name)?, vars, 0);
+    let dark = match theme["_mode"].as_str() {
+        Some(mode) => mode != "light",
+        None => get("surface_bg").is_none_or(|bg| luminance(bg) < 0.2),
+    };
+    let own = if dark {
+        PALETTES[0].dark
+    } else {
+        PALETTES[0].light
+    };
+    let background = get("surface_bg").unwrap_or(own.background);
+    let ink = legible(get("text_body").unwrap_or(own.ink), background, 7., dark);
+    let raised = get("raised_bg")
+        .filter(|raised| contrast(ink, *raised) >= 7.)
+        .unwrap_or_else(|| mix(background, ink, 0.05));
+    let surface = if dark {
+        mix(background, 0, 0.28)
+    } else {
+        mix(background, ink, 0.045)
+    };
+    let hardest = if dark { background } else { surface };
+    let tint = |name: &str, own: u32| legible(get(name).unwrap_or(own), hardest, 4.5, dark);
+    let accent = tint("accent", own.accent);
+    let accent_ink = [0xffffff, 0x111111]
+        .into_iter()
+        .max_by(|a, b| contrast(*a, accent).total_cmp(&contrast(*b, accent)))?;
+    let shade = Shade {
+        background,
+        surface,
+        raised,
+        line: mix(background, ink, 0.12),
+        ink,
+        muted: tint("text_muted", own.muted),
+        accent,
+        accent_ink,
+        signal: tint("error", own.signal),
+        success: tint("success", own.success),
+        keyword: tint("hue_magenta", own.keyword),
+        string: tint("hue_green", own.string),
+        function: tint("hue_blue", own.function),
+        kind: tint("hue_yellow", own.kind),
+        number: tint("hue_orange", own.number),
+    };
+    Some((dark, shade))
 }
 
 pub fn hex(c: u32) -> Hsla {
@@ -291,43 +446,33 @@ fn syntax(shade: &Shade, dark: bool) -> Option<Arc<HighlightTheme>> {
     .map(Arc::new)
 }
 
-fn paint(shade: &Shade, dark: bool, window: &mut Window, cx: &mut App) {
+pub fn paint(skin: &Skin, prefs: &Prefs, window: &mut Window, cx: &mut App) {
+    let (shade, dark) = (&skin.shade, skin.dark);
     let mode = if dark {
         ThemeMode::Dark
     } else {
         ThemeMode::Light
     };
     Theme::change(mode, Some(window), cx);
-    let custom: Value = std::fs::read(crate::data_dir().join("theme.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
-    let custom = &custom[if dark { "dark" } else { "light" }];
-    let color = |name: &str, own: u32| {
-        custom[name]
-            .as_str()
-            .and_then(|s| u32::from_str_radix(s.trim_start_matches('#'), 16).ok())
-            .map_or(hex(own), hex)
-    };
-    let accent = color("accent", shade.accent);
-    let bg = color("background", shade.background);
-    let ink = color("ink", shade.ink);
-    let raised = color("raised", shade.raised);
-    let line = color("line", shade.line);
+    let accent = hex(shade.accent);
+    let bg = hex(shade.background);
+    let ink = hex(shade.ink);
+    let raised = hex(shade.raised);
+    let line = hex(shade.line);
     let t = Theme::global_mut(cx);
     if let Some(syntax) = syntax(shade, dark) {
         t.highlight_theme = syntax;
     }
-    t.font_family = "Plus Jakarta Sans".into();
-    t.mono_font_family = "CommitMono".into();
-    t.font_size = px(14.);
-    t.mono_font_size = px(12.);
+    t.font_family = prefs.text_font();
+    t.mono_font_family = prefs.code_font();
+    t.font_size = px(prefs.size("text_size", TEXT_SIZE));
+    t.mono_font_size = px(prefs.size("code_size", CODE_SIZE));
     t.radius = px(6.);
     t.radius_lg = px(12.);
     t.background = bg;
     t.foreground = ink;
     t.muted = bg.blend(ink.opacity(0.06));
-    t.muted_foreground = color("muted", shade.muted);
+    t.muted_foreground = hex(shade.muted);
     t.border = line;
     t.input = line;
     t.ring = accent;
@@ -338,19 +483,19 @@ fn paint(shade: &Shade, dark: bool, window: &mut Window, cx: &mut App) {
     t.primary = accent;
     t.primary_hover = accent.opacity(0.88);
     t.primary_active = accent.opacity(0.76);
-    t.primary_foreground = color("accent_ink", shade.accent_ink);
+    t.primary_foreground = hex(shade.accent_ink);
     t.accent = ink.opacity(0.08);
     t.accent_foreground = ink;
-    t.danger = color("signal", shade.signal);
+    t.danger = hex(shade.signal);
     t.warning = accent;
-    t.success = color("success", shade.success);
+    t.success = hex(shade.success);
     t.popover = raised;
     t.popover_foreground = ink;
     t.secondary = ink.opacity(0.06);
     t.secondary_hover = ink.opacity(0.10);
     t.secondary_active = ink.opacity(0.14);
     t.secondary_foreground = ink;
-    t.sidebar = color("surface", shade.surface);
+    t.sidebar = hex(shade.surface);
     t.sidebar_foreground = ink;
     t.sidebar_border = line;
     t.list_hover = ink.opacity(0.05);
@@ -368,6 +513,8 @@ fn paint(shade: &Shade, dark: bool, window: &mut Window, cx: &mut App) {
     t.table_row_border = line;
     t.scrollbar_thumb = ink.opacity(0.18);
     t.scrollbar_thumb_hover = ink.opacity(0.32);
+    t.switch = ink.opacity(0.28);
+    t.switch_thumb = bg;
     t.tokens = gpui_kit::component::ThemeTokens::from(&t.colors);
     cx.refresh_windows();
 }
@@ -387,6 +534,14 @@ pub struct Ink {
     pub side: Hsla,
     pub raised: Hsla,
     pub mono: SharedString,
+    pub code: Pixels,
+    text: Pixels,
+}
+
+impl Ink {
+    pub fn size(&self, at_default: f32) -> Pixels {
+        self.text * (at_default / TEXT_SIZE)
+    }
 }
 
 pub fn ink(cx: &App) -> Ink {
@@ -406,5 +561,7 @@ pub fn ink(cx: &App) -> Ink {
         side: t.sidebar,
         raised: t.popover,
         mono: t.mono_font_family.clone(),
+        code: t.mono_font_size,
+        text: t.font_size,
     }
 }

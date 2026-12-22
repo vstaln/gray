@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use gpui_kit::component::diff::{DiffFile, DiffState};
 use gpui_kit::component::input::{InputEvent, InputState, Position, TextareaState};
@@ -13,45 +13,40 @@ use crate::engine::{Engine, EngineMsg, query};
 use crate::git;
 use crate::icons::GIcon;
 use crate::model::{self, Kind, Level, Row, Turn, text_of};
-use crate::theme::{Look, PALETTES};
+use crate::plugins::{self, Plugin};
+use crate::prefs::{self, COMMANDS, Prefs, Shortcut};
+use crate::theme::{self, Skin};
 
-actions!(
-    gray,
-    [
-        Palette,
-        NewSession,
-        Sidebar,
-        Changes,
-        Models,
-        OpenFolder,
-        Dismiss,
-        Complete,
-        NextSession,
-        PreviousSession,
-        Quit
-    ]
-);
+actions!(gray, [Dismiss, Complete]);
 
-pub fn bind_keys(cx: &mut App) {
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = gray, no_json)]
+pub struct Run(pub SharedString);
+
+fn bind_keys(base: &[KeyBinding], prefs: &Prefs, cx: &mut App) {
+    cx.clear_key_bindings();
+    cx.bind_keys(base.to_vec());
     for context in [None, Some("Input")] {
+        cx.bind_keys(prefs.shortcuts().into_iter().filter_map(|s| {
+            let run = Run(s.id.into());
+            Some(KeyBinding::new(&s.keys?, run, context))
+        }));
         cx.bind_keys([
-            KeyBinding::new("secondary-k", Palette, context),
-            KeyBinding::new("secondary-n", NewSession, context),
-            KeyBinding::new("secondary-b", Sidebar, context),
-            KeyBinding::new("secondary-d", Changes, context),
-            KeyBinding::new("secondary-shift-m", Models, context),
-            KeyBinding::new("secondary-o", OpenFolder, context),
             KeyBinding::new("escape", Dismiss, context),
             KeyBinding::new("tab", Complete, context),
-            KeyBinding::new("alt-down", NextSession, context),
-            KeyBinding::new("alt-up", PreviousSession, context),
-            KeyBinding::new("secondary-q", Quit, context),
         ]);
     }
-    cx.on_action(|_: &Quit, cx| cx.quit());
 }
 
 const LIVE_ENGINES: usize = 4;
+const EDITING: [&str; 6] = [
+    "secondary-a",
+    "secondary-c",
+    "secondary-v",
+    "secondary-x",
+    "secondary-z",
+    "secondary-shift-z",
+];
 const REWRITES: [&str; 4] = ["undo", "redo", "retry", "compact"];
 const IMAGES: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 
@@ -89,6 +84,7 @@ pub struct Conv {
     outbox: Vec<(&'static str, Value)>,
     pending: HashMap<u64, &'static str>,
     rewriting: bool,
+    stale: bool,
     pub running: bool,
     pub unread: bool,
     pub loading: bool,
@@ -111,6 +107,16 @@ pub enum Kinds {
     Folders,
     Slash,
     Files,
+    TextFonts,
+    CodeFonts,
+    Bindable,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tab {
+    Appearance,
+    Shortcuts,
+    Plugins,
 }
 
 impl Kinds {
@@ -131,8 +137,14 @@ pub enum Act {
     Pick(Kinds),
     Changes,
     Sidebar,
-    Look(Look),
-    Appearance,
+    Settings,
+    Tab(Tab),
+    Set(&'static str, Option<Value>),
+    Record(String),
+    Unset(String),
+    Toggle(String, bool),
+    Choose(String, String, Value),
+    Run(&'static str),
     Stop,
     Slash(String),
     Mention(String),
@@ -172,8 +184,16 @@ pub struct Gray {
     pub picker: Option<Picker>,
     dismissed: String,
     pub sidebar: bool,
-    pub look: Look,
-    pub tuning: bool,
+    pub prefs: Prefs,
+    pub skins: Vec<Skin>,
+    pub plugins: Vec<Plugin>,
+    pub busy: BTreeSet<String>,
+    pub settings: Option<Tab>,
+    pub settings_focus: FocusHandle,
+    pub recording: Option<String>,
+    pub widget: Option<String>,
+    stamps: Vec<(PathBuf, Option<SystemTime>)>,
+    base_keys: Vec<KeyBinding>,
     pub expanded: BTreeSet<PathBuf>,
     pub changes_open: bool,
     pub changes: Option<Entity<DiffState>>,
@@ -182,6 +202,15 @@ pub struct Gray {
     pub rows: Vec<Row>,
     pub list: ListState,
     _subs: Vec<Subscription>,
+}
+
+fn complain(message: String, window: &mut Window, cx: &mut App) {
+    window.push_notification(
+        Notification::new()
+            .message(message)
+            .with_type(NotificationType::Error),
+        cx,
+    );
 }
 
 fn home() -> PathBuf {
@@ -234,8 +263,12 @@ impl Gray {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        let look = Look::load(&saved);
-        look.apply(window, cx);
+        let base_keys: Vec<KeyBinding> = cx.key_bindings().borrow().bindings().cloned().collect();
+        App::on_action(cx, |run: &Run, cx| {
+            if run.0 == "quit" {
+                cx.quit();
+            }
+        });
         let launched = std::env::current_dir()
             .ok()
             .filter(|d| *d != home() && d.parent().is_some());
@@ -287,9 +320,18 @@ impl Gray {
                 }
             }),
             cx.observe_window_appearance(window, |this, window, cx| {
-                this.look.apply(window, cx);
+                this.paint(window, cx);
                 this.snapshot(cx);
             }),
+            {
+                let me = cx.weak_entity();
+                cx.intercept_keystrokes(move |ev, window, cx| {
+                    let taken = me.update(cx, |this, cx| this.record(&ev.keystroke, window, cx));
+                    if taken.unwrap_or(false) {
+                        cx.stop_propagation();
+                    }
+                })
+            },
         ];
         let list = ListState::new(0, ListAlignment::Top, px(600.));
         list.set_follow_mode(FollowMode::Tail);
@@ -310,8 +352,16 @@ impl Gray {
             picker: None,
             dismissed: String::new(),
             sidebar: saved["sidebar"].as_bool().unwrap_or(true),
-            look,
-            tuning: false,
+            prefs: Prefs::default(),
+            skins: Vec::new(),
+            plugins: Vec::new(),
+            busy: BTreeSet::new(),
+            settings: None,
+            settings_focus: cx.focus_handle(),
+            recording: None,
+            widget: None,
+            stamps: Vec::new(),
+            base_keys,
             expanded: BTreeSet::new(),
             changes_open: false,
             changes: None,
@@ -322,12 +372,17 @@ impl Gray {
             _subs: subs,
         };
         this.show_new(cwd, window, cx);
+        this.reload(window, cx);
         this.refresh_sessions(cx);
         this.load_catalog(cx);
-        cx.spawn(async move |this, cx| {
+        this.watch_widget(cx);
+        cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
-                let ticked = this.update(cx, |this, cx| {
+                let ticked = this.update_in(cx, |this, window, cx| {
+                    if prefs::stamps() != this.stamps {
+                        this.reload(window, cx);
+                    }
                     if this.conv().running {
                         cx.notify();
                     }
@@ -389,12 +444,194 @@ impl Gray {
         let dir = crate::data_dir();
         let _ = std::fs::create_dir_all(&dir);
         let row = json!({
-            "mode": self.look.mode.name(),
-            "palette": PALETTES[self.look.palette].name,
             "sidebar": self.sidebar,
             "folder": self.conv().cwd,
         });
         let _ = std::fs::write(dir.join("window.json"), row.to_string());
+    }
+
+    fn paint(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let dark = theme::is_dark(self.prefs.mode(), window);
+        let skin = theme::find(&self.skins, &self.prefs.theme(dark), dark)
+            .or_else(|| theme::find(&self.skins, "Gray", dark));
+        if let Some(skin) = skin {
+            theme::paint(skin, &self.prefs, window, cx);
+        }
+    }
+
+    fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.stamps = prefs::stamps();
+        let steps = self.prefs.open_steps();
+        match Prefs::load() {
+            Ok(prefs) => self.prefs = prefs,
+            Err(e) => complain(e, window, cx),
+        }
+        self.skins = theme::skins();
+        self.plugins = plugins::list();
+        for dark in [true, false] {
+            let id = self.prefs.theme(dark);
+            if theme::find(&self.skins, &id, dark).is_none() {
+                let kind = if dark { "dark" } else { "light" };
+                complain(format!("There is no {kind} theme called {id}."), window, cx);
+            }
+        }
+        bind_keys(&self.base_keys, &self.prefs, cx);
+        self.paint(window, cx);
+        let open = self.prefs.open_steps();
+        if steps != open {
+            for turn in self.convs.iter_mut().flat_map(|c| &mut c.turns) {
+                turn.open = open;
+            }
+        }
+        self.list.remeasure();
+        self.sync(cx);
+    }
+
+    fn save(
+        &mut self,
+        at: &[&str],
+        value: Option<Value>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.prefs.clone().set(at, value) {
+            Ok(()) => self.reload(window, cx),
+            Err(e) => complain(e, window, cx),
+        }
+    }
+
+    fn watch_widget(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            while let Ok(cwd) = this.update(cx, |this, _| this.conv().cwd.clone()) {
+                let from = cwd.clone();
+                let task = cx
+                    .background_executor()
+                    .spawn(async move { plugins::widget(&from) });
+                let text = task.await;
+                let wait = if text.is_some() { 500 } else { 5000 };
+                let _ = this.update(cx, |this, cx| {
+                    if this.conv().cwd == cwd && this.widget != text {
+                        this.widget = text;
+                        this.sync(cx);
+                    }
+                });
+                cx.background_executor()
+                    .timer(Duration::from_millis(wait))
+                    .await;
+            }
+        })
+        .detach();
+    }
+
+    fn refocus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.is_some() {
+            self.settings_focus.focus(window, cx);
+        } else {
+            self.composer.update(cx, |c, cx| c.focus(window, cx));
+        }
+    }
+
+    pub fn run(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(name) = id.strip_prefix('/') {
+            self.settings = None;
+            return self.act(Act::Slash(name.into()), window, cx);
+        }
+        let act = match id {
+            "search" => Act::Pick(Kinds::Everything),
+            "new" => Act::New,
+            "folder" => Act::Pick(Kinds::Folders),
+            "model" => Act::Pick(Kinds::Models),
+            "effort" if !self.efforts().is_empty() => Act::Pick(Kinds::Efforts),
+            "changes" => Act::Changes,
+            "sidebar" => Act::Sidebar,
+            "settings" => Act::Settings,
+            "next" => return self.step_session(1, window, cx),
+            "previous" => return self.step_session(-1, window, cx),
+            "stop" if self.conv().running => Act::Stop,
+            "quit" => return cx.quit(),
+            _ => return,
+        };
+        self.act(act, window, cx);
+    }
+
+    fn record(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(id) = self.recording.clone() else {
+            return false;
+        };
+        let held = key.modifiers;
+        let bare = !held.control && !held.alt && !held.platform;
+        let function = key
+            .key
+            .strip_prefix('f')
+            .is_some_and(|n| n.parse::<u8>().is_ok());
+        let clears = matches!(key.key.as_str(), "backspace" | "delete");
+        if bare && key.key == "escape" {
+            self.recording = None;
+            self.sync(cx);
+        } else if bare && clears {
+            self.recording = None;
+            let value = (!id.starts_with('/')).then_some(Value::Null);
+            self.save(&["keys", &id], value, window, cx);
+        } else if !bare || function {
+            self.bind(&id, key, window, cx);
+        }
+        true
+    }
+
+    fn bind(&mut self, id: &str, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) {
+        let same = |keys: &str| {
+            prefs::strokes(keys)
+                .is_some_and(|s| s[0].key == key.key && s[0].modifiers == key.modifiers)
+        };
+        let shown = prefs::label(&key.unparse());
+        if EDITING.iter().any(|keys| same(keys)) {
+            return complain(format!("{shown} is used for editing text."), window, cx);
+        }
+        let shortcuts = self.prefs.shortcuts();
+        let taken = |s: &&Shortcut| s.id != id && s.keys.as_deref().is_some_and(same);
+        if let Some(other) = shortcuts.iter().find(taken) {
+            let title = &other.title;
+            return complain(format!("{shown} is already used by {title}."), window, cx);
+        }
+        self.recording = None;
+        let usual = COMMANDS.iter().any(|c| c.id == id && same(c.keys));
+        let value = (!usual).then(|| json!(key.unparse()));
+        self.save(&["keys", id], value, window, cx);
+    }
+
+    fn toggle_plugin(
+        &mut self,
+        name: String,
+        on: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.busy.insert(name.clone()) {
+            return;
+        }
+        let target = name.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { plugins::toggle(&target, on) });
+        cx.spawn_in(window, async move |this, cx| {
+            let done = task.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.busy.remove(&name);
+                match done {
+                    Ok(()) => this.renew(cx),
+                    Err(e) => complain(e, window, cx),
+                }
+                this.reload(window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn renew(&mut self, cx: &mut Context<Self>) {
+        for conv in &mut self.convs {
+            conv.stale = conv.engine.is_some();
+        }
+        self.load_catalog(cx);
     }
 
     fn sync(&mut self, cx: &mut Context<Self>) {
@@ -437,6 +674,8 @@ impl Gray {
             c.key == left || c.engine.is_some() || (!c.draft.is_empty() && c.session.is_some())
         });
         self.picker = None;
+        self.settings = None;
+        self.recording = None;
         self.changes = None;
         self.stats = (0, 0);
         self.composer.update(cx, |c, cx| {
@@ -523,6 +762,7 @@ impl Gray {
             let answer = task.await;
             let _ = this.update(cx, |this, cx| {
                 let current = this.current == key;
+                let steps = this.prefs.open_steps();
                 let Some(conv) = this.by_key(key).filter(|c| c.engine.is_none()) else {
                     return;
                 };
@@ -537,6 +777,9 @@ impl Gray {
                             match answers[0]["items"].as_array() {
                                 Some(items) => {
                                     let mut turns = model::from_history(items);
+                                    for turn in &mut turns {
+                                        turn.open = steps;
+                                    }
                                     for (new, old) in turns.iter_mut().zip(&conv.turns) {
                                         new.open = old.open;
                                         for (a, b) in new.items.iter_mut().zip(&old.items) {
@@ -638,7 +881,7 @@ impl Gray {
                         .collect();
                     this.catalog = answers[0]["catalog"].take();
                     if let Some(kind) = this.picker.as_ref().map(|p| p.kind) {
-                        let all = this.choices(kind);
+                        let all = this.choices(kind, cx);
                         if let Some(picker) = &mut this.picker {
                             picker.all = all;
                         }
@@ -696,6 +939,9 @@ impl Gray {
         let Some(conv) = self.by_key(key) else {
             return false;
         };
+        if conv.stale && !conv.running {
+            conv.release();
+        }
         if conv.engine.is_some() {
             return true;
         }
@@ -768,6 +1014,7 @@ impl Gray {
         cx: &mut Context<Self>,
     ) {
         let current = self.current == key;
+        let steps = self.prefs.open_steps();
         let Some(conv) = self.by_key(key).filter(|c| c.generation == generation) else {
             return;
         };
@@ -871,6 +1118,7 @@ impl Gray {
                     });
                 }
                 turn.finish(ok, interrupted, Some(took));
+                turn.open = steps;
                 conv.running = false;
                 conv.ask = None;
                 conv.unread = !current;
@@ -1000,7 +1248,7 @@ impl Gray {
         if self.picker.as_ref().is_none_or(|p| p.kind != kind) {
             self.picker = Some(Picker {
                 kind,
-                all: self.choices(kind),
+                all: self.choices(kind, cx),
                 shown: Vec::new(),
                 at: 0,
                 scroll: ScrollHandle::new(),
@@ -1023,7 +1271,7 @@ impl Gray {
             let _ = this.update(cx, |this, cx| {
                 this.files = Some((cwd, files));
                 if this.picker.as_ref().is_some_and(|p| p.kind == Kinds::Files) {
-                    let all = this.choices(Kinds::Files);
+                    let all = this.choices(Kinds::Files, cx);
                     if let Some(picker) = &mut this.picker {
                         picker.all = all;
                     }
@@ -1083,7 +1331,7 @@ impl Gray {
         self.sync(cx);
     }
 
-    fn choices(&self, kind: Kinds) -> Vec<Choice> {
+    fn choices(&self, kind: Kinds, cx: &App) -> Vec<Choice> {
         let choice = |icon, title: &str, detail: &str, act| Choice {
             icon,
             title: title.into(),
@@ -1150,35 +1398,51 @@ impl Gray {
                 .iter()
                 .map(|e| choice(GIcon::Star, e, "", Act::Effort(e.clone())))
                 .collect(),
+            Kinds::TextFonts | Kinds::CodeFonts => {
+                let code = kind == Kinds::CodeFonts;
+                let (key, own) = match code {
+                    true => ("code_font", prefs::CODE_FONT),
+                    false => ("text_font", prefs::TEXT_FONT),
+                };
+                let mono = |name: &str| {
+                    let name = name.to_lowercase();
+                    ["mono", "code", "courier", "consol"]
+                        .iter()
+                        .any(|w| name.contains(w))
+                };
+                let mut names = cx.text_system().all_font_names();
+                names.retain(|n| !n.starts_with('.') && n != own);
+                names.sort_by_key(|n| (code && !mono(n), n.to_lowercase()));
+                names.dedup();
+                std::iter::once((own.to_string(), None))
+                    .chain(names.into_iter().map(|n| (n.clone(), Some(json!(n)))))
+                    .map(|(name, value)| choice(GIcon::FileText, &name, "", Act::Set(key, value)))
+                    .collect()
+            }
+            Kinds::Bindable => self
+                .commands
+                .iter()
+                .map(|(name, about)| {
+                    let id = format!("/{name}");
+                    choice(GIcon::SquareTerminal, &id, about, Act::Record(id.clone()))
+                })
+                .collect(),
             Kinds::Everything => {
-                let mut out = vec![
-                    choice(GIcon::Plus, "New session", "Ctrl N", Act::New),
-                    choice(
-                        GIcon::Folder,
-                        "Open folder",
-                        "Ctrl O",
-                        Act::Pick(Kinds::Folders),
-                    ),
-                    choice(
-                        GIcon::Bot,
-                        "Change model",
-                        "Ctrl Shift M",
-                        Act::Pick(Kinds::Models),
-                    ),
-                ];
-                if !self.efforts().is_empty() {
-                    out.push(choice(
-                        GIcon::Star,
-                        "Change effort",
-                        "",
-                        Act::Pick(Kinds::Efforts),
-                    ));
-                }
-                out.extend([
-                    choice(GIcon::Columns, "Toggle changes", "Ctrl D", Act::Changes),
-                    choice(GIcon::PanelLeft, "Toggle sidebar", "Ctrl B", Act::Sidebar),
-                    choice(GIcon::Moon, "Appearance", "Light and dark", Act::Appearance),
-                ]);
+                let shortcuts = self.prefs.shortcuts();
+                let mut out: Vec<Choice> = COMMANDS
+                    .iter()
+                    .zip(&shortcuts)
+                    .filter(|(c, _)| match c.id {
+                        "search" | "next" | "previous" => false,
+                        "effort" => !self.efforts().is_empty(),
+                        "stop" => self.conv().running,
+                        _ => true,
+                    })
+                    .map(|(c, s)| {
+                        let keys = s.keys.as_deref().map(prefs::label).unwrap_or_default();
+                        choice(c.icon, c.title, &keys, Act::Run(c.id))
+                    })
+                    .collect();
                 out.extend(commands);
                 out.extend(self.sessions.iter().map(|s| {
                     choice(
@@ -1273,9 +1537,6 @@ impl Gray {
     }
 
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tuning {
-            return self.act(Act::Appearance, window, cx);
-        }
         if let Some(picker) = self.picker.take() {
             if picker.kind.inline() {
                 let composer = self.composer.read(cx);
@@ -1287,8 +1548,10 @@ impl Gray {
                     .unwrap_or_default()
                     .into();
             }
-            self.composer.update(cx, |c, cx| c.focus(window, cx));
+            self.refocus(window, cx);
             self.sync(cx);
+        } else if self.settings.is_some() {
+            self.act(Act::Settings, window, cx);
         } else if self.conv().running {
             self.act(Act::Stop, window, cx);
         } else if self.changes_open {
@@ -1300,7 +1563,7 @@ impl Gray {
         if self.picker.as_ref().is_some_and(|p| p.kind == kind) {
             return self.dismiss(window, cx);
         }
-        let all = self.choices(kind);
+        let all = self.choices(kind, cx);
         self.picker = Some(Picker {
             kind,
             shown: all.clone(),
@@ -1316,6 +1579,8 @@ impl Gray {
                 Kinds::Models => "Model",
                 Kinds::Efforts => "Effort",
                 Kinds::Folders => "Folder",
+                Kinds::TextFonts | Kinds::CodeFonts => "Font",
+                Kinds::Bindable => "Command",
                 _ => "Search",
             };
             s.set_placeholder(hint, window, cx);
@@ -1330,8 +1595,9 @@ impl Gray {
             if picker.kind == Kinds::Slash {
                 self.fill("", window, cx);
             }
-            self.composer.update(cx, |c, cx| c.focus(window, cx));
+            self.refocus(window, cx);
         }
+        self.recording = None;
         let key = self.current;
         match act {
             Act::New => {
@@ -1384,16 +1650,32 @@ impl Gray {
                 self.sidebar = !self.sidebar;
                 self.save_window();
             }
-            Act::Look(look) => {
-                self.look = look;
-                look.apply(window, cx);
-                self.save_window();
-                self.sync(cx);
+            Act::Settings => {
+                self.settings = match self.settings {
+                    Some(_) => None,
+                    None => Some(Tab::Appearance),
+                };
+                self.refocus(window, cx);
             }
-            Act::Appearance => {
-                self.tuning = !self.tuning;
-                self.sync(cx);
+            Act::Tab(tab) => {
+                self.settings = Some(tab);
+                self.refocus(window, cx);
             }
+            Act::Set(at, value) => self.save(&[at], value, window, cx),
+            Act::Record(id) => {
+                self.recording = Some(id);
+                self.refocus(window, cx);
+            }
+            Act::Unset(id) => self.save(&["keys", &id], None, window, cx),
+            Act::Toggle(name, on) => self.toggle_plugin(name, on, window, cx),
+            Act::Choose(plugin, option, value) => {
+                match plugins::choose(&plugin, &option, value) {
+                    Ok(()) => self.renew(cx),
+                    Err(e) => complain(e, window, cx),
+                }
+                self.reload(window, cx);
+            }
+            Act::Run(id) => return self.run(id, window, cx),
             Act::Stop => {
                 let conv = self.conv_mut();
                 if conv.ready {
@@ -1814,11 +2096,21 @@ impl Gray {
                 "items": p.shown.iter().take(40).map(|c| &c.title).collect::<Vec<_>>(),
             })),
             "look": {
-                "mode": self.look.mode.name(),
-                "palette": PALETTES[self.look.palette].name,
+                "mode": self.prefs.mode().name(),
+                "theme": self.prefs.theme(cx.theme().mode.is_dark()),
                 "dark": cx.theme().mode.is_dark(),
-                "open": self.tuning,
+                "background": cx.theme().background.to_string(),
+                "font": cx.theme().font_family,
+                "text": f32::from(cx.theme().font_size),
             },
+            "settings": self.settings.map(|t| format!("{t:?}")),
+            "prefs": self.prefs.0,
+            "recording": self.recording,
+            "skins": self.skins.iter().map(|s| &s.id).collect::<Vec<_>>(),
+            "plugins": self.plugins.iter().map(|p| json!([
+                p.name, p.enabled, p.options.iter().map(|o| &o.value).collect::<Vec<_>>(),
+            ])).collect::<Vec<_>>(),
+            "widget": self.widget,
             "changes": {"open": self.changes_open, "added": self.stats.0, "removed": self.stats.1},
         });
         let path = PathBuf::from(path);
@@ -1857,6 +2149,7 @@ impl Conv {
 
     fn release(&mut self) {
         self.engine = None;
+        self.stale = false;
         self.ready = false;
         self.generation = 0;
         self.outbox.clear();

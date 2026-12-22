@@ -13,32 +13,32 @@ use serde_json::Value;
 use crate::app::{self, Act, Gray, Kinds, folder_name};
 use crate::icons::GIcon;
 use crate::model::{Item, Kind, Level, Row, Tool, age, text_of};
-use crate::theme::{Ink, Look, Mode, PALETTES, hex, ink};
+use crate::theme::{Ink, ink};
 
-const COLUMN: f32 = 748.;
 const NARROW: f32 = 760.;
 
 fn markdown(id: impl Into<ElementId>, text: &str, cx: &App) -> TextView {
     let ink = ink(cx);
+    let heads = [19., 17., 15., 14.].map(|size| ink.size(size));
     let code = StyleRefinement::default()
         .bg(ink.side)
         .border_1()
         .border_color(ink.line)
         .rounded(px(8.))
         .p(px(12.))
-        .text_size(px(12.))
-        .line_height(px(19.));
+        .text_size(ink.code)
+        .line_height(ink.code * 1.6);
     let style = TextViewStyle {
         is_dark: cx.theme().mode.is_dark(),
         highlight_theme: cx.theme().highlight_theme.clone(),
         ..TextViewStyle::default()
     }
     .paragraph_gap(rems(0.75))
-    .heading_font_size(|level, _| match level {
-        1 => px(19.),
-        2 => px(17.),
-        3 => px(15.),
-        _ => px(14.),
+    .heading_font_size(move |level, _| match level {
+        1 => heads[0],
+        2 => heads[1],
+        3 => heads[2],
+        _ => heads[3],
     })
     .code_block(code)
     .table(
@@ -52,6 +52,7 @@ fn markdown(id: impl Into<ElementId>, text: &str, cx: &App) -> TextView {
 }
 
 fn verbatim(id: impl Into<ElementId>, language: &str, text: &str, cx: &App) -> TextView {
+    let ink = ink(cx);
     let longest = text
         .lines()
         .map(|l| l.trim_start())
@@ -63,8 +64,8 @@ fn verbatim(id: impl Into<ElementId>, language: &str, text: &str, cx: &App) -> T
         .bg(transparent_black())
         .border_0()
         .p_0()
-        .text_size(px(12.))
-        .line_height(px(19.));
+        .text_size(ink.code)
+        .line_height(ink.code * 1.6);
     let style = TextViewStyle {
         is_dark: cx.theme().mode.is_dark(),
         highlight_theme: cx.theme().highlight_theme.clone(),
@@ -139,12 +140,12 @@ impl Gray {
             body = body.child(
                 h_flex()
                     .group("folder")
-                    .h(px(28.))
+                    .h(ink.size(28.))
                     .mt(px(14.))
                     .pl(px(10.))
                     .pr(px(4.))
                     .gap(px(8.))
-                    .text_size(px(12.))
+                    .text_size(ink.size(12.))
                     .text_color(ink.third)
                     .child(Icon::new(GIcon::Folder).size(px(14.)))
                     .child(div().flex_1().min_w_0().truncate().child(folder_name(&cwd)))
@@ -175,13 +176,13 @@ impl Gray {
                 body = body.child(
                     h_flex()
                         .id(SharedString::from(format!("s-{}", session.id)))
-                        .h(px(30.))
+                        .h(ink.size(30.))
                         .flex_none()
                         .pl(px(32.))
                         .pr(px(10.))
                         .gap(px(8.))
                         .rounded(px(6.))
-                        .text_size(px(13.))
+                        .text_size(ink.size(13.))
                         .cursor_pointer()
                         .text_color(if active { ink.primary } else { ink.second })
                         .when(active, |s| s.bg(ink.active))
@@ -203,7 +204,7 @@ impl Gray {
                             s.child(
                                 div()
                                     .flex_none()
-                                    .text_size(px(11.))
+                                    .text_size(ink.size(11.))
                                     .text_color(ink.caption)
                                     .child(age(session.at)),
                             )
@@ -217,11 +218,11 @@ impl Gray {
                 body = body.child(
                     h_flex()
                         .id(SharedString::from(format!("more-{key}")))
-                        .h(px(26.))
+                        .h(ink.size(26.))
                         .flex_none()
                         .px(px(32.))
                         .rounded(px(6.))
-                        .text_size(px(12.))
+                        .text_size(ink.size(12.))
                         .text_color(ink.caption)
                         .cursor_pointer()
                         .hover(|s| s.text_color(ink.second))
@@ -280,10 +281,10 @@ impl Gray {
             )
             .child(body)
             .child(div().flex_none().p(px(6.)).child(self.nav(
-                "appearance",
-                GIcon::Moon,
-                "Appearance",
-                Act::Appearance,
+                "settings",
+                GIcon::Settings,
+                "Settings",
+                Act::Settings,
                 cx,
             )))
     }
@@ -299,11 +300,11 @@ impl Gray {
         let ink = ink(cx);
         h_flex()
             .id(id)
-            .h(px(32.))
+            .h(ink.size(32.))
             .px(px(10.))
             .gap(px(8.))
             .rounded(px(6.))
-            .text_size(px(13.))
+            .text_size(ink.size(13.))
             .text_color(ink.second)
             .cursor_pointer()
             .hover(|s| s.bg(ink.hover).text_color(ink.primary))
@@ -312,105 +313,7 @@ impl Gray {
             .on_click(cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)))
     }
 
-    fn appearance(&self, docked: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.tuning {
-            return None;
-        }
-        let ink = ink(cx);
-        let look = self.look;
-        let dark = cx.theme().mode.is_dark();
-        let mut modes = h_flex()
-            .p(px(3.))
-            .gap(px(2.))
-            .rounded(px(9.))
-            .bg(ink.active);
-        for mode in Mode::ALL {
-            let on = mode == look.mode;
-            modes = modes.child(
-                div()
-                    .id(mode.name())
-                    .flex_1()
-                    .h(px(26.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(6.))
-                    .text_size(px(12.))
-                    .cursor_pointer()
-                    .text_color(if on { ink.primary } else { ink.third })
-                    .when(on, |s| s.bg(ink.base).shadow_xs())
-                    .when(!on, |s| s.hover(|s| s.text_color(ink.primary)))
-                    .child(mode.name())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.act(Act::Look(Look { mode, ..look }), window, cx)
-                    })),
-            );
-        }
-        let mut palettes = v_flex().pt(px(6.));
-        for (palette, p) in PALETTES.iter().enumerate() {
-            let shade = p.shade(dark);
-            palettes = palettes.child(
-                h_flex()
-                    .id(p.name)
-                    .h(px(36.))
-                    .px(px(6.))
-                    .gap(px(10.))
-                    .rounded(px(6.))
-                    .text_size(px(13.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(ink.hover))
-                    .child(
-                        h_flex()
-                            .w(px(34.))
-                            .h(px(22.))
-                            .flex_none()
-                            .justify_center()
-                            .rounded(px(6.))
-                            .border_1()
-                            .border_color(hex(shade.line))
-                            .bg(hex(shade.background))
-                            .child(div().size(px(8.)).rounded_full().bg(hex(shade.accent))),
-                    )
-                    .child(div().flex_1().child(p.name))
-                    .when(palette == look.palette, |s| {
-                        s.child(Icon::new(GIcon::Check).size(px(14.)).text_color(ink.accent))
-                    })
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.act(Act::Look(Look { palette, ..look }), window, cx)
-                    })),
-            );
-        }
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .occlude()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, window, cx| this.dismiss(window, cx)),
-                )
-                .child(
-                    v_flex()
-                        .absolute()
-                        .left(px(8.))
-                        .bottom(px(if docked { 46. } else { 8. }))
-                        .w(px(252.))
-                        .p(px(6.))
-                        .rounded(px(12.))
-                        .border_1()
-                        .border_color(ink.line)
-                        .bg(ink.raised)
-                        .shadow_lg()
-                        .occlude()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(modes)
-                        .child(palettes),
-                )
-                .into_any_element(),
-        )
-    }
-
-    fn icon_button(
+    pub fn icon_button(
         &self,
         id: &'static str,
         icon: GIcon,
@@ -466,7 +369,7 @@ impl Gray {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(13.))
+                    .text_size(ink.size(13.))
                     .text_color(ink.second)
                     .when(hidden, |s| s.pl(px(8.)))
                     .child(self.title()),
@@ -475,13 +378,13 @@ impl Gray {
                 s.child(
                     h_flex()
                         .id("changes")
-                        .h(px(28.))
+                        .h(ink.size(28.))
                         .px(px(10.))
                         .gap(px(8.))
                         .rounded(px(6.))
                         .cursor_pointer()
                         .font_family(ink.mono.clone())
-                        .text_size(px(12.))
+                        .text_size(ink.code)
                         .when(self.changes_open, |s| s.bg(ink.active))
                         .hover(|s| s.bg(ink.hover))
                         .child(div().text_color(ink.success).child(format!("+{added}")))
@@ -544,7 +447,13 @@ impl Gray {
             .px(px(24.))
             .pt(px(if ix == 0 { 12. } else { gap }))
             .when(ix + 1 == self.rows.len(), |s| s.pb(px(28.)))
-            .child(div().w_full().max_w(px(COLUMN)).min_w_0().child(body))
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(self.prefs.width().1))
+                    .min_w_0()
+                    .child(body),
+            )
             .into_any_element()
     }
 
@@ -556,7 +465,7 @@ impl Gray {
             .any(|i| matches!(i.kind, Kind::Thinking(_) | Kind::Tool(_)));
         h_flex()
             .id(("head", t))
-            .h(px(24.))
+            .h(ink.size(24.))
             .gap(px(6.))
             .text_color(ink.third)
             .child(turn.headline())
@@ -589,20 +498,20 @@ impl Gray {
         match &item.kind {
             Kind::User { text, files } => bubble(text, files, ink).into_any_element(),
             Kind::Text(text) => div()
-                .line_height(px(24.))
+                .line_height(ink.size(24.))
                 .child(markdown(id("text"), text, cx))
                 .into_any_element(),
             Kind::Compacted => h_flex()
                 .gap(px(12.))
-                .text_size(px(12.))
+                .text_size(ink.size(12.))
                 .text_color(ink.caption)
                 .child(div().h(px(1.)).flex_1().bg(ink.line))
                 .child("Context compacted")
                 .child(div().h(px(1.)).flex_1().bg(ink.line))
                 .into_any_element(),
             Kind::Notice { level, text } => div()
-                .text_size(px(13.))
-                .line_height(px(20.))
+                .text_size(ink.size(13.))
+                .line_height(ink.size(20.))
                 .text_color(match level {
                     Level::Error => ink.danger,
                     Level::Warn => ink.accent,
@@ -626,8 +535,8 @@ impl Gray {
                     .pl(px(22.))
                     .pt(px(4.))
                     .text_color(ink.third)
-                    .text_size(px(13.))
-                    .line_height(px(21.))
+                    .text_size(ink.size(13.))
+                    .line_height(ink.size(21.))
                     .child(markdown(id("think"), text, cx))
                     .into_any_element();
                 self.step(
@@ -745,11 +654,11 @@ impl Gray {
                 h_flex()
                     .id(SharedString::from(format!("step-{t}-{i}")))
                     .group("step")
-                    .h(px(24.))
+                    .h(ink.size(24.))
                     .min_w_0()
                     .gap(px(6.))
                     .cursor_pointer()
-                    .text_size(px(13.))
+                    .text_size(ink.size(13.))
                     .text_color(if open { ink.second } else { ink.third })
                     .hover(|s| s.text_color(ink.second))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle(Row::Item(t, i), cx)))
@@ -774,7 +683,7 @@ impl Gray {
                                 .flex_1()
                                 .truncate()
                                 .font_family(ink.mono.clone())
-                                .text_size(px(12.))
+                                .text_size(ink.code)
                                 .child(summary),
                         )
                     }),
@@ -786,6 +695,7 @@ impl Gray {
     fn choices_list(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ink = ink(cx);
         let picker = self.picker.as_ref()?;
+        let fonts = matches!(picker.kind, Kinds::TextFonts | Kinds::CodeFonts);
         let mut body = v_flex()
             .id("choices")
             .max_h(px(320.))
@@ -797,19 +707,21 @@ impl Gray {
             body = body.child(
                 h_flex()
                     .id(("choice", i))
-                    .h(px(32.))
+                    .h(ink.size(32.))
                     .flex_none()
                     .px(px(10.))
                     .gap(px(10.))
                     .rounded(px(6.))
-                    .text_size(px(13.))
+                    .text_size(ink.size(13.))
                     .cursor_pointer()
                     .when(i == picker.at, |s| s.bg(ink.active))
                     .when(i != picker.at, |s| s.hover(|s| s.bg(ink.hover)))
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)),
                     )
-                    .child(Icon::new(choice.icon).size(px(14.)).text_color(ink.third))
+                    .when(!fonts, |s| {
+                        s.child(Icon::new(choice.icon).size(px(14.)).text_color(ink.third))
+                    })
                     .child(div().min_w_0().truncate().child(choice.title.clone()))
                     .child(div().flex_1())
                     .child(
@@ -817,7 +729,7 @@ impl Gray {
                             .flex_none()
                             .max_w(relative(0.45))
                             .truncate()
-                            .text_size(px(12.))
+                            .text_size(ink.size(12.))
                             .text_color(ink.caption)
                             .child(choice.detail.clone()),
                     ),
@@ -836,14 +748,14 @@ impl Gray {
     ) -> impl IntoElement + use<> {
         div()
             .id(id)
-            .h(px(28.))
+            .h(ink.size(28.))
             .max_w(px(220.))
             .px(px(8.))
             .flex()
             .items_center()
             .gap(px(4.))
             .rounded(px(6.))
-            .text_size(px(12.))
+            .text_size(ink.size(12.))
             .text_color(ink.third)
             .cursor_pointer()
             .hover(|s| s.bg(ink.hover).text_color(ink.second))
@@ -904,7 +816,7 @@ impl Gray {
                 s.child(
                     div()
                         .px(px(6.))
-                        .text_size(px(12.))
+                        .text_size(ink.size(12.))
                         .text_color(if used > 0.85 { ink.accent } else { ink.caption })
                         .child(format!("{:.0}% full", used * 100.)),
                 )
@@ -1002,7 +914,7 @@ impl Gray {
             .bg(ink.raised)
             .child(
                 div()
-                    .line_height(px(22.))
+                    .line_height(ink.size(22.))
                     .child(text_of(question, "question")),
             );
         if !detail.is_empty() {
@@ -1032,13 +944,13 @@ impl Gray {
             list = list.child(
                 h_flex()
                     .id(("option", i))
-                    .min_h(px(34.))
+                    .min_h(ink.size(34.))
                     .px(px(10.))
                     .py(px(6.))
                     .gap(px(10.))
                     .rounded(px(8.))
                     .cursor_pointer()
-                    .text_size(px(13.))
+                    .text_size(ink.size(13.))
                     .when(i == ask.cursor, |s| s.bg(ink.active))
                     .hover(|s| s.bg(ink.hover))
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -1088,13 +1000,13 @@ impl Gray {
         let setup = self.unconfigured && conv.trouble.is_none();
         v_flex()
             .w_full()
-            .max_w(px(COLUMN))
+            .max_w(px(self.prefs.width().1))
             .gap(px(8.))
             .when_some(conv.trouble.clone(), |s, trouble| {
                 s.child(
                     div()
                         .px(px(4.))
-                        .text_size(px(13.))
+                        .text_size(ink.size(13.))
                         .text_color(ink.danger)
                         .child(trouble),
                 )
@@ -1103,9 +1015,26 @@ impl Gray {
                 s.child(
                     div()
                         .px(px(4.))
-                        .text_size(px(13.))
+                        .text_size(ink.size(13.))
                         .text_color(ink.accent)
                         .child("Run gray in a terminal to connect a model."),
+                )
+            })
+            .when_some(self.widget.clone(), |s, text| {
+                s.child(
+                    div()
+                        .id("widget")
+                        .px(px(4.))
+                        .max_h(px(160.))
+                        .overflow_y_scroll()
+                        .font_family(ink.mono.clone())
+                        .text_size(ink.code)
+                        .line_height(ink.code * 1.6)
+                        .text_color(ink.third)
+                        .children(
+                            text.lines()
+                                .map(|l| div().whitespace_nowrap().child(l.replace(' ', "\u{a0}"))),
+                        ),
                 )
             })
             .child(self.question(cx).unwrap_or_else(|| self.composer(cx)))
@@ -1205,7 +1134,7 @@ impl Gray {
                     .pl(px(16.))
                     .pr(px(10.))
                     .justify_between()
-                    .text_size(px(13.))
+                    .text_size(ink.size(13.))
                     .text_color(ink.second)
                     .child("Changes")
                     .child(self.icon_button(
@@ -1227,7 +1156,7 @@ impl Gray {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(13.))
+                    .text_size(ink.size(13.))
                     .text_color(ink.caption)
                     .child("No changes")
                     .into_any_element(),
@@ -1303,7 +1232,7 @@ fn bubble(text: &str, files: &[std::path::PathBuf], ink: &Ink) -> Div {
                     .py(px(8.))
                     .rounded(px(14.))
                     .bg(ink.active)
-                    .line_height(px(22.))
+                    .line_height(ink.size(22.))
                     .child(text.to_string()),
             )
         })
@@ -1320,6 +1249,7 @@ impl Render for Gray {
             .child(self.topbar(wide, cx))
             .child(self.conversation(cx));
         let stage = match (self.changes_open, wide) {
+            _ if self.settings.is_some() => self.settings(wide, cx),
             (false, _) => main.into_any_element(),
             (true, false) => self.pane(cx).into_any_element(),
             (true, true) => h_resizable("stage")
@@ -1342,36 +1272,9 @@ impl Render for Gray {
             .flex()
             .bg(if docked { ink.side } else { ink.base })
             .text_color(ink.primary)
-            .text_size(px(14.))
+            .text_size(ink.size(14.))
             .font_family(cx.theme().font_family.clone())
-            .on_action(cx.listener(|this, _: &app::Palette, window, cx| {
-                this.open_picker(Kinds::Everything, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &app::Models, window, cx| {
-                this.open_picker(Kinds::Models, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &app::OpenFolder, window, cx| {
-                this.open_picker(Kinds::Folders, window, cx)
-            }))
-            .on_action(
-                cx.listener(|this, _: &app::NewSession, window, cx| this.act(Act::New, window, cx)),
-            )
-            .on_action(
-                cx.listener(|this, _: &app::Sidebar, window, cx| {
-                    this.act(Act::Sidebar, window, cx)
-                }),
-            )
-            .on_action(
-                cx.listener(|this, _: &app::Changes, window, cx| {
-                    this.act(Act::Changes, window, cx)
-                }),
-            )
-            .on_action(cx.listener(|this, _: &app::NextSession, window, cx| {
-                this.step_session(1, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &app::PreviousSession, window, cx| {
-                this.step_session(-1, window, cx)
-            }))
+            .on_action(cx.listener(|this, run: &app::Run, window, cx| this.run(&run.0, window, cx)))
             .on_action(cx.listener(|this, _: &app::Dismiss, window, cx| this.dismiss(window, cx)))
             .on_action(cx.listener(|this, _: &app::Complete, window, cx| {
                 if this.picker.is_some() {
@@ -1413,7 +1316,6 @@ impl Render for Gray {
                             .child(stage),
                     ),
             )
-            .children(self.appearance(docked, cx))
             .children(self.overlay(cx))
     }
 }

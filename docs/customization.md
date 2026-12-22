@@ -37,6 +37,38 @@ cancelling. Every editor and mid-turn key goes through one table
 (`crates/gray/src/keymap.rs`); `/hotkeys` (from the `quality-of-life`
 plugin) lists the live bindings, and `/reload` re-reads the file.
 
+## The GUI
+
+`~/.gray/gui/settings.json` holds only what differs from the defaults. The
+Settings page writes it, and edits made by hand apply within a second.
+
+```json
+{
+  "mode": "dark",
+  "dark_theme": "kanso",
+  "light_theme": "Catppuccin",
+  "text_font": "Inter",
+  "text_size": 15,
+  "code_font": "JetBrains Mono",
+  "code_size": 13,
+  "width": "wide",
+  "open_steps": true,
+  "keys": { "new": "ctrl-shift-n", "/compact": "ctrl-shift-k", "quit": null }
+}
+```
+
+A theme is one of the GUI's own (Gray, Catppuccin, Everforest, Rosé Pine) or
+the name of a file in `~/.gray/themes`, so a theme written for the terminal
+works in the window as well. Colors too faint to read are strengthened.
+Without `mode` the window follows the system. `width` is `narrow`, `medium`,
+`wide` or `full`. `keys` maps a command (`search`, `new`, `folder`, `model`,
+`effort`, `changes`, `sidebar`, `settings`, `next`, `previous`, `stop`,
+`quit`) or any slash command to a shortcut, and `null` removes one.
+
+The Plugins page turns plugins on and off and shows the `settings` each one
+declares in its manifest. The plugin named in `~/.gray/plugins/widgets.json`
+draws above the composer, as it does in the terminal.
+
 ## `/reload`
 
 Re-reads the theme, keybindings and prompt templates

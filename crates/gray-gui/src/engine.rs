@@ -19,9 +19,12 @@ pub struct Engine {
     next_req: u64,
 }
 
+pub fn binary() -> String {
+    std::env::var("GRAY_GUI_GRAY_BIN").unwrap_or_else(|_| "gray".into())
+}
+
 fn command(cwd: &Path, args: &[&str]) -> Command {
-    let bin = std::env::var("GRAY_GUI_GRAY_BIN").unwrap_or_else(|_| "gray".into());
-    let mut cmd = Command::new(bin);
+    let mut cmd = Command::new(binary());
     cmd.arg("--stdio")
         .args(args)
         .current_dir(cwd)

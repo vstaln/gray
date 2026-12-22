@@ -1,0 +1,158 @@
+use std::io::Read;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::{Map, Value};
+
+use crate::engine;
+use crate::model::text_of;
+use crate::prefs::{gray_home, read_object, write_object};
+
+pub struct Choices {
+    pub key: String,
+    pub label: String,
+    pub choices: Vec<Value>,
+    pub value: Value,
+}
+
+pub struct Plugin {
+    pub name: String,
+    pub title: String,
+    pub enabled: bool,
+    pub options: Vec<Choices>,
+}
+
+fn object(path: &Path) -> Value {
+    read_object(path).map_or(Value::Null, Value::Object)
+}
+
+fn values(plugin: &str) -> std::path::PathBuf {
+    gray_home()
+        .join("plugin-settings")
+        .join(format!("{plugin}.json"))
+}
+
+fn option(declared: &Value, saved: &Map<String, Value>) -> Option<Choices> {
+    let choices = match declared["type"].as_str()? {
+        "bool" => vec![Value::Bool(false), Value::Bool(true)],
+        "choice" => declared["choices"].as_array()?.clone(),
+        _ => return None,
+    };
+    let key = declared["key"].as_str()?.to_string();
+    let known = |v: &&Value| choices.contains(v);
+    let value = saved
+        .get(&key)
+        .filter(known)
+        .or(Some(&declared["default"]).filter(known))
+        .or(choices.first())?
+        .clone();
+    Some(Choices {
+        label: declared["label"].as_str()?.to_string(),
+        key,
+        value,
+        choices,
+    })
+}
+
+pub fn list() -> Vec<Plugin> {
+    let dir = gray_home().join("plugins");
+    let lock = object(&dir.join("lock.json"));
+    let mut out: Vec<Plugin> = lock["plugins"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, entry)| {
+            let manifest = object(&dir.join(format!("{name}-manifest.json")));
+            let saved = read_object(&values(name)).unwrap_or_default();
+            Plugin {
+                name: name.clone(),
+                title: manifest["display_name"].as_str().unwrap_or(name).into(),
+                enabled: entry["enabled"] != false,
+                options: manifest["settings"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|d| option(d, &saved))
+                    .collect(),
+            }
+        })
+        .collect();
+    out.sort_by_key(|p| (p.options.is_empty(), p.title.to_lowercase()));
+    out
+}
+
+pub fn choose(plugin: &str, key: &str, value: Value) -> Result<(), String> {
+    let path = values(plugin);
+    let mut saved = read_object(&path)?;
+    saved.insert(key.to_string(), value);
+    write_object(&path, &saved)
+}
+
+pub fn toggle(name: &str, on: bool) -> Result<(), String> {
+    let out = Command::new(engine::binary())
+        .args(["plugin", if on { "enable" } else { "disable" }, name])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("gray did not start: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let said = String::from_utf8_lossy(&out.stderr);
+    let last = said.lines().rev().find(|l| !l.trim().is_empty());
+    Err(last.map_or_else(
+        || format!("{name} could not be changed"),
+        |l| l.trim().to_string(),
+    ))
+}
+
+pub fn widget(cwd: &Path) -> Option<String> {
+    let dir = gray_home().join("plugins");
+    let name = text_of(&object(&dir.join("widgets.json")), "name");
+    let lock = object(&dir.join("lock.json"));
+    let here = object(&cwd.join(".gray").join("plugins.json"));
+    let entry = lock["plugins"].get(&name)?;
+    if entry["enabled"] == false || here["plugins"][&name]["enabled"] == false {
+        return None;
+    }
+    let argv = entry["cli_argv"]
+        .as_array()
+        .or(entry["argv"].as_array())?
+        .iter()
+        .map(|a| a.as_str())
+        .collect::<Option<Vec<_>>>()?;
+    let (program, args) = argv.split_first()?;
+    let mut child = Command::new(program)
+        .args(args)
+        .arg("widget")
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = stdout.read_to_end(&mut bytes);
+        bytes
+    });
+    let until = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    if !status.success() {
+        return None;
+    }
+    let said: Value = serde_json::from_slice(&reader.join().ok()?).ok()?;
+    let text = said["text"].as_str()?.trim_end();
+    (said["version"] == 1 && !text.trim().is_empty()).then(|| text.to_string())
+}

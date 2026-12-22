@@ -4,6 +4,9 @@ mod engine;
 mod git;
 mod icons;
 mod model;
+mod plugins;
+mod prefs;
+mod settings;
 mod theme;
 mod view;
 
@@ -47,7 +50,6 @@ fn main() {
         .with_assets(assets::GrayAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
-            app::bind_keys(cx);
             cx.text_system()
                 .add_fonts(vec![
                     std::borrow::Cow::Borrowed(include_bytes!(
