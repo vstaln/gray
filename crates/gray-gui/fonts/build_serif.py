@@ -91,7 +91,7 @@ def rename(font, style, weight):
     names = font["name"]
     notice, licence, link = (names.getDebugName(i) for i in (0, 13, 14))
     names.names = []
-    plain = style in ("Regular", "Bold")
+    plain = style in ("Regular", "Bold", "Italic")
     values = {
         0: f"{notice} Redrawn as {FAMILY} by the gray project.",
         1: FAMILY if plain else f"{FAMILY} {style}",
@@ -110,13 +110,14 @@ def rename(font, style, weight):
             names.setName(value, number, 3, 1, 0x409)
     font["OS/2"].usWeightClass = weight
     font["OS/2"].achVendID = "GRAY"
-    font["OS/2"].fsSelection = font["OS/2"].fsSelection & ~0x61 | {"Regular": 0x40, "Bold": 0x20}.get(style, 0)
-    font["head"].macStyle = 1 if style == "Bold" else 0
+    font["OS/2"].fsSelection = font["OS/2"].fsSelection & ~0x61 | {"Regular": 0x40, "Bold": 0x20, "Italic": 0x01}.get(style, 0)
+    font["head"].macStyle = {"Bold": 1, "Italic": 2}.get(style, 0)
     font["head"].fontRevision = 1.0
 
 
 source, target = Path(sys.argv[1]), Path(sys.argv[2])
-for style, weight in WEIGHTS.items():
+weights = {"Italic": 400} if TTFont(source)["post"].italicAngle else WEIGHTS
+for style, weight in weights.items():
     font = instantiateVariableFont(TTFont(source), {"wght": weight, "opsz": OPTICAL_SIZE})
     options = Options()
     options.layout_features = FEATURES
