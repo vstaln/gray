@@ -42,14 +42,13 @@ impl Gray {
         ink: &Ink,
         cx: &mut Context<Self>,
     ) -> Div {
-        let mut out = h_flex().p(px(3.)).gap(px(2.)).rounded(px(10.)).bg(ink.pick);
+        let mut out = h_flex().p(px(3.)).gap(px(2.)).bg(ink.pick);
         for (name, on, act) in options {
             out = out.child(
                 h_flex()
                     .id(SharedString::from(format!("{id}-{name}")))
                     .h(ink.size(26.))
                     .px(px(12.))
-                    .rounded(px(8.))
                     .text_size(ink.size(12.))
                     .cursor_pointer()
                     .text_color(if on { ink.text } else { ink.mute })
@@ -103,7 +102,6 @@ impl Gray {
             .h(ink.size(28.))
             .px(px(8.))
             .gap(px(6.))
-            .rounded(px(8.))
             .cursor_pointer()
             .text_color(ink.text)
             .hover(|s| s.bg(ink.hover))
@@ -116,8 +114,7 @@ impl Gray {
 
     fn tile(&self, skin: &Skin, on: bool, ink: &Ink, cx: &mut Context<Self>) -> impl IntoElement {
         let shade = &skin.shade;
-        let bar =
-            |color: u32, width: f32| div().h(px(4.)).w(px(width)).rounded_full().bg(hex(color));
+        let bar = |color: u32, width: f32| div().h(px(4.)).w(px(width)).bg(hex(color));
         let act = skin.wear();
         v_flex()
             .id(SharedString::from(format!("theme-{}", skin.id)))
@@ -128,19 +125,11 @@ impl Gray {
             .child(
                 h_flex()
                     .h(px(72.))
-                    .rounded(px(12.))
                     .overflow_hidden()
                     .border_2()
                     .border_color(if on { ink.accent } else { hex(shade.line) })
                     .bg(hex(shade.page))
-                    .child(
-                        div()
-                            .w(px(26.))
-                            .h_full()
-                            .flex_none()
-                            .rounded_l(px(10.))
-                            .bg(hex(shade.frame)),
-                    )
+                    .child(div().w(px(26.)).h_full().flex_none().bg(hex(shade.frame)))
                     .child(
                         v_flex()
                             .flex_1()
@@ -211,17 +200,12 @@ impl Gray {
                     .gap(px(8.))
                     .text_color(ink.text)
                     .child(
-                        div()
-                            .p(px(2.))
-                            .rounded_full()
-                            .border_1()
-                            .border_color(ink.mute)
-                            .child(
-                                ColorPicker::new(state)
-                                    .small()
-                                    .anchor(Anchor::TopRight)
-                                    .accessibility_label(title.clone()),
-                            ),
+                        div().p(px(2.)).border_1().border_color(ink.mute).child(
+                            ColorPicker::new(state)
+                                .small()
+                                .anchor(Anchor::TopRight)
+                                .accessibility_label(title.clone()),
+                        ),
                     )
                     .child(title),
             );
@@ -292,7 +276,6 @@ impl Gray {
                 .min_w(px(96.))
                 .px(px(10.))
                 .justify_center()
-                .rounded(px(8.))
                 .border_1()
                 .border_color(if live { ink.accent } else { ink.line })
                 .text_size(ink.size(12.))

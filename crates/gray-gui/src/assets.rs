@@ -16,6 +16,10 @@ impl AssetSource for GrayAssets {
             "icons/g/chevron-right.svg" => {
                 Some(include_bytes!("../assets/icons/g/chevron-right.svg"))
             }
+            "icons/g/chevron-left.svg" => {
+                Some(include_bytes!("../assets/icons/g/chevron-left.svg"))
+            }
+            "icons/g/plug.svg" => Some(include_bytes!("../assets/icons/g/plug.svg")),
             "icons/g/circle-x.svg" => Some(include_bytes!("../assets/icons/g/circle-x.svg")),
             "icons/g/close.svg" => Some(include_bytes!("../assets/icons/g/close.svg")),
             "icons/g/columns.svg" => Some(include_bytes!("../assets/icons/g/columns.svg")),

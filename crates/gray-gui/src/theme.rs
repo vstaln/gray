@@ -605,8 +605,8 @@ pub fn paint(skin: &Skin, prefs: &Prefs, window: &mut Window, cx: &mut App) {
     t.mono_font_family = prefs.code_font();
     t.font_size = px(prefs.size("text_size", TEXT_SIZE));
     t.mono_font_size = px(prefs.size("code_size", CODE_SIZE));
-    t.radius = px(10.);
-    t.radius_lg = px(18.);
+    t.radius = px(0.);
+    t.radius_lg = px(0.);
     t.background = page;
     t.foreground = text;
     t.muted = hex(shade.code);

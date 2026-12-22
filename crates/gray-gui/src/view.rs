@@ -24,7 +24,6 @@ fn markdown(id: impl Into<ElementId>, text: &str, cx: &App) -> TextView {
         .bg(ink.frame)
         .border_1()
         .border_color(ink.line)
-        .rounded(px(8.))
         .p(px(12.))
         .text_size(ink.mono_size)
         .line_height(ink.mono_size * 1.6);
@@ -41,11 +40,7 @@ fn markdown(id: impl Into<ElementId>, text: &str, cx: &App) -> TextView {
         _ => heads[3],
     })
     .code_block(code)
-    .table(
-        StyleRefinement::default()
-            .bg(cx.theme().background)
-            .rounded(px(8.)),
-    );
+    .table(StyleRefinement::default().bg(cx.theme().background));
     TextView::markdown(id, text.to_string())
         .style(style)
         .selectable(true)
@@ -113,12 +108,7 @@ fn tool_icon(tool: &Tool) -> GIcon {
 }
 
 fn dot(color: Hsla) -> Div {
-    div()
-        .size(px(2.))
-        .mx(px(2.))
-        .flex_none()
-        .rounded_full()
-        .bg(color)
+    div().size(px(2.)).mx(px(2.)).flex_none().bg(color)
 }
 
 #[derive(Clone)]
@@ -136,6 +126,8 @@ impl Gray {
     fn sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         self.arrange();
         let ink = ink(cx);
+        let blank =
+            self.settings.is_none() && self.conv().session.is_none() && self.rows.is_empty();
         v_flex()
             .relative()
             .w(px(self.sidebar_width))
@@ -147,53 +139,57 @@ impl Gray {
                     .flex_none()
                     .pl(px(18.))
                     .pr(px(12.))
-                    .justify_between()
+                    .gap(px(2.))
                     .child(
                         svg()
                             .path("icons/gray-logo.svg")
                             .size(px(22.))
                             .text_color(ink.text),
                     )
+                    .child(div().flex_1())
                     .child(self.icon_button(
                         "hide",
                         GIcon::PanelLeft,
                         "Hide sidebar",
                         Act::Sidebar,
                         cx,
-                    )),
+                    ))
+                    .child(
+                        self.icon_button("back", GIcon::ChevronLeft, "Back", Act::Go(-1), cx)
+                            .disabled(self.onward(-1).is_none()),
+                    )
+                    .child(
+                        self.icon_button("forward", GIcon::ChevronRight, "Forward", Act::Go(1), cx)
+                            .disabled(self.onward(1).is_none()),
+                    ),
             )
             .child(
-                h_flex()
+                v_flex()
                     .flex_none()
-                    .pl(px(8.))
-                    .pr(px(12.))
+                    .px(px(8.))
                     .pb(px(8.))
-                    .gap(px(2.))
-                    .child(
-                        h_flex()
-                            .id("search")
-                            .flex_1()
-                            .h(ink.size(32.))
-                            .px(px(10.))
-                            .gap(px(8.))
-                            .rounded(px(8.))
-                            .text_color(ink.mute)
-                            .cursor_pointer()
-                            .hover(|s| s.bg(ink.hover).text_color(ink.text))
-                            .child(Icon::new(GIcon::Search).size(px(15.)))
-                            .child("Search")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.act(Act::Pick(Kinds::Everything), window, cx)
-                            })),
-                    )
-                    .child(self.icon_button(
-                        "folder-new",
+                    .child(self.nav("New", GIcon::Plus, blank, Act::New, cx))
+                    .child(self.nav(
+                        "Search",
+                        GIcon::Search,
+                        false,
+                        Act::Pick(Kinds::Everything),
+                        cx,
+                    ))
+                    .child(self.nav(
+                        "Projects",
                         GIcon::Folder,
-                        "Open folder",
+                        false,
                         Act::Pick(Kinds::Folders),
                         cx,
                     ))
-                    .child(self.icon_button("new", GIcon::Compose, "New session", Act::New, cx)),
+                    .child(self.nav(
+                        "Plugins",
+                        GIcon::Plug,
+                        self.settings == Some(app::Tab::Plugins),
+                        Act::Tab(app::Tab::Plugins),
+                        cx,
+                    )),
             )
             .child(
                 div()
@@ -222,15 +218,19 @@ impl Gray {
                     ),
             )
             .child(
-                h_flex()
+                div()
                     .flex_none()
-                    .h(px(48.))
-                    .px(px(12.))
-                    .child(self.icon_button(
-                        "settings",
-                        GIcon::Settings,
+                    .p(px(8.))
+                    .border_t_1()
+                    .border_color(ink.line)
+                    .child(self.nav(
                         "Settings",
-                        Act::Settings,
+                        GIcon::Settings,
+                        self.settings.is_some_and(|tab| tab != app::Tab::Plugins),
+                        match self.settings {
+                            Some(app::Tab::Plugins) => Act::Tab(app::Tab::Appearance),
+                            _ => Act::Settings,
+                        },
                         cx,
                     )),
             )
@@ -275,10 +275,32 @@ impl Gray {
             h_flex()
                 .gap(px(5.))
                 .text_color(color)
-                .child(div().size(px(6.)).rounded_full().bg(color))
+                .child(div().size(px(6.)).bg(color))
                 .child(label)
                 .into_any_element(),
         )
+    }
+
+    fn nav(
+        &self,
+        name: &'static str,
+        icon: GIcon,
+        on: bool,
+        act: Act,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let ink = ink(cx);
+        h_flex()
+            .id(name)
+            .h(ink.size(34.))
+            .px(px(10.))
+            .gap(px(10.))
+            .cursor_pointer()
+            .when(on, |s| s.bg(ink.pick))
+            .when(!on, |s| s.hover(|s| s.bg(ink.hover)))
+            .child(Icon::new(icon).size(px(17.)))
+            .child(name)
+            .on_click(cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)))
     }
 
     fn side_row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -317,7 +339,6 @@ impl Gray {
                 .px(px(10.))
                 .py(px(8.))
                 .gap(px(4.))
-                .rounded(px(8.))
                 .cursor_pointer()
                 .when(active, |s| s.bg(ink.pick))
                 .when(!active, |s| s.hover(|s| s.bg(ink.hover)))
@@ -413,7 +434,6 @@ impl Gray {
             .ghost()
             .size(px(28.))
             .p_0()
-            .rounded(px(8.))
             .child(Icon::new(icon).size(px(17.)))
             .tooltip(about)
             .on_click(cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)))
@@ -485,7 +505,6 @@ impl Gray {
                         .h(ink.size(28.))
                         .px(px(10.))
                         .gap(px(8.))
-                        .rounded(px(8.))
                         .cursor_pointer()
                         .font_family(ink.mono.clone())
                         .text_size(ink.mono_size)
@@ -696,7 +715,6 @@ impl Gray {
                     .px(px(16.))
                     .max_h(px(320.))
                     .overflow_y_scroll()
-                    .rounded(px(12.))
                     .border_1()
                     .border_color(ink.line)
                     .bg(ink.frame)
@@ -815,7 +833,6 @@ impl Gray {
                     .flex_none()
                     .px(px(10.))
                     .gap(px(10.))
-                    .rounded(px(8.))
                     .text_size(ink.size(13.))
                     .cursor_pointer()
                     .when(i == picker.at, |s| s.bg(ink.pick))
@@ -858,7 +875,6 @@ impl Gray {
             .flex()
             .items_center()
             .gap(px(4.))
-            .rounded(px(8.))
             .text_size(ink.size(13.))
             .text_color(if matches!(kind, Kinds::Models) {
                 ink.text
@@ -885,12 +901,7 @@ impl Gray {
                     .id(("file", i))
                     .group("file")
                     .relative()
-                    .child(
-                        img(path.clone())
-                            .size(px(56.))
-                            .rounded(px(8.))
-                            .object_fit(ObjectFit::Cover),
-                    )
+                    .child(img(path.clone()).size(px(56.)).object_fit(ObjectFit::Cover))
                     .child(
                         div()
                             .absolute()
@@ -944,7 +955,6 @@ impl Gray {
                 };
                 Button::new(if stop { "stop" } else { "send" })
                     .size(px(32.))
-                    .rounded(px(999.))
                     .border_0()
                     .bg(if idle { ink.pick } else { ink.text })
                     .icon(Icon::new(icon).size(px(16.)).text_color(if idle {
@@ -972,7 +982,6 @@ impl Gray {
             .child(
                 v_flex()
                     .w_full()
-                    .rounded(px(16.))
                     .border_1()
                     .border_color(ink.line)
                     .bg(ink.code)
@@ -998,7 +1007,6 @@ impl Gray {
                         .right_0()
                         .mb(px(8.))
                         .occlude()
-                        .rounded(px(14.))
                         .border_1()
                         .border_color(ink.line)
                         .bg(ink.page)
@@ -1026,7 +1034,6 @@ impl Gray {
             .w_full()
             .p(px(14.))
             .gap(px(10.))
-            .rounded(px(16.))
             .border_1()
             .border_color(ink.line)
             .bg(ink.page)
@@ -1041,7 +1048,6 @@ impl Gray {
                     .id("ask-detail")
                     .max_h(px(200.))
                     .overflow_y_scroll()
-                    .rounded(px(8.))
                     .bg(ink.frame)
                     .p(px(10.))
                     .text_color(ink.text)
@@ -1066,7 +1072,6 @@ impl Gray {
                     .px(px(10.))
                     .py(px(6.))
                     .gap(px(10.))
-                    .rounded(px(8.))
                     .cursor_pointer()
                     .text_size(ink.size(13.))
                     .when(i == ask.cursor, |s| s.bg(ink.pick))
@@ -1079,7 +1084,6 @@ impl Gray {
                             div()
                                 .size(px(16.))
                                 .flex_none()
-                                .rounded(px(4.))
                                 .border_1()
                                 .border_color(ink.mute)
                                 .when(on, |s| s.child(Icon::new(GIcon::Check).size(px(12.)))),
@@ -1216,7 +1220,6 @@ impl Gray {
                                 .child(
                                     Button::new("latest")
                                         .small()
-                                        .rounded(px(999.))
                                         .icon(GIcon::ArrowDown)
                                         .tooltip("Latest")
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -1303,7 +1306,6 @@ impl Gray {
                     v_flex()
                         .w_full()
                         .max_w(px(560.))
-                        .rounded(px(16.))
                         .border_1()
                         .border_color(ink.line)
                         .bg(ink.page)
@@ -1330,12 +1332,7 @@ impl Gray {
 fn bubble(text: &str, files: &[std::path::PathBuf], ink: &Ink) -> Div {
     let mut pictures = h_flex().flex_wrap().justify_end().gap(px(8.));
     for path in files {
-        pictures = pictures.child(
-            img(path.clone())
-                .max_w(px(220.))
-                .max_h(px(160.))
-                .rounded(px(12.)),
-        );
+        pictures = pictures.child(img(path.clone()).max_w(px(220.)).max_h(px(160.)));
     }
     v_flex()
         .w_full()
@@ -1348,7 +1345,6 @@ fn bubble(text: &str, files: &[std::path::PathBuf], ink: &Ink) -> Div {
                     .max_w(relative(0.78))
                     .px(px(14.))
                     .py(px(8.))
-                    .rounded(px(16.))
                     .bg(ink.frame)
                     .line_height(ink.size(22.))
                     .child(text.to_string()),
@@ -1426,16 +1422,10 @@ impl Render for Gray {
                 div()
                     .flex_1()
                     .min_w_0()
+                    .h_full()
                     .when(docked, |s| {
-                        s.my(px(8.))
-                            .mr(px(8.))
-                            .rounded(px(12.))
-                            .border_1()
-                            .border_color(ink.line)
-                            .bg(ink.page)
-                            .overflow_hidden()
+                        s.border_l_1().border_color(ink.line).bg(ink.page)
                     })
-                    .when(!docked, |s| s.h_full())
                     .child(stage),
             )
             .children(self.overlay(cx))

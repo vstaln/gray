@@ -153,6 +153,7 @@ pub enum Act {
     New,
     NewIn(PathBuf),
     Open(String),
+    Go(isize),
     Folder(PathBuf),
     Browse,
     Model(String, String),
@@ -229,6 +230,8 @@ pub struct Gray {
     files: Option<(PathBuf, Vec<String>)>,
     pub rows: Vec<Row>,
     pub list: ListState,
+    trail: Vec<String>,
+    place: usize,
     pub side: Vec<Side>,
     pub side_list: ListState,
     _subs: Vec<Subscription>,
@@ -401,6 +404,8 @@ impl Gray {
             sidebar_width: saved["width"]
                 .as_f64()
                 .map_or(SIDEBAR, |w| sidebar_width(w as f32)),
+            trail: Vec::new(),
+            place: 0,
             side: Vec::new(),
             side_list: ListState::new(0, ListAlignment::Top, px(300.)),
             pinned: strings(&saved["pinned"]),
@@ -1733,7 +1738,29 @@ impl Gray {
                     None => self.show_new(cwd, window, cx),
                 }
             }
-            Act::Open(id) => self.show_session(&id, window, cx),
+            Act::Open(id) => {
+                self.trail.truncate(self.place + 1);
+                for next in self.conv().session.clone().into_iter().chain([id.clone()]) {
+                    if self.trail.last() != Some(&next) {
+                        self.trail.push(next);
+                    }
+                }
+                self.place = self.trail.len() - 1;
+                self.show_session(&id, window, cx)
+            }
+            Act::Go(by) => {
+                if let Some(to) = self.onward(by) {
+                    if let Some(here) = self.conv().session.clone()
+                        && self.trail.get(self.place) != Some(&here)
+                    {
+                        self.trail.truncate(self.place + 1);
+                        self.trail.push(here);
+                    }
+                    self.place = to;
+                    let id = self.trail[to].clone();
+                    self.show_session(&id, window, cx)
+                }
+            }
             Act::Folder(cwd) => {
                 let blank = self.conv().session.is_none() && self.conv().turns.is_empty();
                 if !blank {
@@ -2132,6 +2159,16 @@ impl Gray {
         }
         self.list.pause_following_tail();
         self.sync(cx);
+    }
+
+    pub fn onward(&self, by: isize) -> Option<usize> {
+        let here = self.conv().session.as_ref();
+        let to = if by < 0 && self.trail.get(self.place) != here {
+            self.place
+        } else {
+            self.place.checked_add_signed(by)?
+        };
+        (to < self.trail.len()).then_some(to)
     }
 
     pub fn step_session(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
