@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::diff::Diff;
 use gpui_kit::component::input::{Input, MoveDown, MoveUp, Textarea};
@@ -10,7 +12,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::Value;
 
-use crate::app::{self, Act, Gray, Kinds, folder_name};
+use crate::app::{self, Act, Gray, Kinds, SIDEBAR, folder_name, sidebar_width};
 use crate::icons::GIcon;
 use crate::model::{Item, Kind, Level, Row, Tool, age, text_of};
 use crate::theme::{Ink, ink};
@@ -121,106 +123,53 @@ fn dot(color: Hsla) -> Div {
         .bg(color)
 }
 
+#[derive(Clone)]
+struct SidebarEdge;
+
+fn lead() -> Div {
+    h_flex().size(px(16.)).flex_none().justify_center()
+}
+
 impl Gray {
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let ink = ink(cx);
-        let current = self.conv().session.clone();
         let mut body = v_flex()
             .id("sessions")
             .flex_1()
             .min_h_0()
             .px(px(6.))
+            .pt(px(12.))
             .pb(px(12.))
+            .gap(px(1.))
             .overflow_y_scroll();
-        for (cwd, ids) in self.folders() {
+        let pinned = self.pinned();
+        let any_pinned = !pinned.is_empty();
+        for i in pinned {
+            body = body.child(self.session_row(i, true, cx));
+        }
+        for (at, (cwd, ids)) in self.folders().into_iter().enumerate() {
             let open = self.expanded.contains(&cwd);
-            let shown = if open { ids.len() } else { 5 };
-            let place = cwd.clone();
-            let key = cwd.display().to_string();
-            body = body.child(
-                h_flex()
-                    .group("folder")
-                    .h(ink.size(28.))
-                    .mt(px(14.))
-                    .pl(px(10.))
-                    .pr(px(4.))
-                    .gap(px(8.))
-                    .text_size(ink.size(12.))
-                    .text_color(ink.third)
-                    .child(Icon::new(GIcon::Folder).size(px(14.)))
-                    .child(div().flex_1().min_w_0().truncate().child(folder_name(&cwd)))
-                    .child(
-                        div()
-                            .invisible()
-                            .group_hover("folder", |s| s.visible())
-                            .child(
-                                Button::new(SharedString::from(format!("new-{key}")))
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(GIcon::Plus)
-                                    .tooltip("New session here")
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.act(Act::NewIn(place.clone()), window, cx)
-                                    })),
-                            ),
-                    ),
-            );
+            let folded = self.folded.contains(&cwd);
             let total = ids.len();
+            let shown = match (folded, open) {
+                (true, _) => 0,
+                (_, true) => total,
+                _ => 5,
+            };
+            body = body.child(
+                self.folder_row(&cwd, &ids, folded, cx)
+                    .when(at > 0 || any_pinned, |s| s.mt(px(12.))),
+            );
             for i in ids.into_iter().take(shown) {
-                let session = &self.sessions[i];
-                let id = session.id.clone();
-                let active = current.as_deref() == Some(&session.id);
-                let conv = self.of_session(&session.id);
-                let running = conv.is_some_and(|c| c.running && c.ask.is_none());
-                let waiting = conv.is_some_and(|c| c.unread || c.ask.is_some());
-                body = body.child(
-                    h_flex()
-                        .id(SharedString::from(format!("s-{}", session.id)))
-                        .h(ink.size(30.))
-                        .flex_none()
-                        .pl(px(32.))
-                        .pr(px(10.))
-                        .gap(px(8.))
-                        .rounded(px(8.))
-                        .text_size(ink.size(13.))
-                        .cursor_pointer()
-                        .text_color(if active { ink.primary } else { ink.second })
-                        .when(active, |s| s.bg(ink.active))
-                        .when(!active, |s| s.hover(|s| s.bg(ink.hover)))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.act(Act::Open(id.clone()), window, cx)
-                        }))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .child(session.title.clone()),
-                        )
-                        .when(running, |s| {
-                            s.child(Spinner::new().xsmall().color(ink.third))
-                        })
-                        .when(!running && !waiting, |s| {
-                            s.child(
-                                div()
-                                    .flex_none()
-                                    .text_size(ink.size(11.))
-                                    .text_color(ink.caption)
-                                    .child(age(session.at)),
-                            )
-                        })
-                        .when(waiting && !running, |s| {
-                            s.child(div().size(px(6.)).flex_none().rounded_full().bg(ink.accent))
-                        }),
-                );
+                body = body.child(self.session_row(i, false, cx));
             }
-            if total > 5 {
+            if total > 5 && !folded {
                 body = body.child(
                     h_flex()
-                        .id(SharedString::from(format!("more-{key}")))
-                        .h(ink.size(26.))
+                        .id(SharedString::from(format!("more-{}", cwd.display())))
+                        .h(ink.size(28.))
                         .flex_none()
-                        .px(px(32.))
+                        .pl(px(34.))
                         .rounded(px(8.))
                         .text_size(ink.size(12.))
                         .text_color(ink.caption)
@@ -241,14 +190,15 @@ impl Gray {
             }
         }
         v_flex()
-            .w(px(268.))
+            .relative()
+            .w(px(self.sidebar_width))
             .h_full()
             .flex_none()
             .child(
                 h_flex()
                     .h(px(52.))
                     .flex_none()
-                    .pl(px(18.))
+                    .pl(px(16.))
                     .pr(px(10.))
                     .gap(px(2.))
                     .child(
@@ -259,6 +209,13 @@ impl Gray {
                     )
                     .child(div().flex_1())
                     .child(self.icon_button(
+                        "search",
+                        GIcon::Search,
+                        "Search",
+                        Act::Pick(Kinds::Everything),
+                        cx,
+                    ))
+                    .child(self.icon_button(
                         "hide",
                         GIcon::PanelLeft,
                         "Hide sidebar",
@@ -266,27 +223,202 @@ impl Gray {
                         cx,
                     )),
             )
-            .child(
-                v_flex()
-                    .flex_none()
-                    .px(px(6.))
-                    .child(self.nav("new", GIcon::Plus, "New session", Act::New, cx))
-                    .child(self.nav(
-                        "search",
-                        GIcon::Search,
-                        "Search",
-                        Act::Pick(Kinds::Everything),
-                        cx,
-                    )),
-            )
+            .child(div().flex_none().px(px(6.)).child(self.nav(
+                "new",
+                GIcon::Plus,
+                "New session",
+                self.settings.is_none() && self.conv().session.is_none(),
+                Act::New,
+                cx,
+            )))
             .child(body)
             .child(div().flex_none().p(px(6.)).child(self.nav(
                 "settings",
                 GIcon::Settings,
                 "Settings",
+                self.settings.is_some(),
                 Act::Settings,
                 cx,
             )))
+            .child(
+                div()
+                    .id("sidebar-edge")
+                    .absolute()
+                    .top_0()
+                    .right(px(-3.))
+                    .w(px(6.))
+                    .h_full()
+                    .cursor_col_resize()
+                    .on_drag(SidebarEdge, |_, _, _, cx| cx.new(|_| gpui_kit::Empty))
+                    .on_click(cx.listener(|this, click: &ClickEvent, _, cx| {
+                        if click.click_count() == 2 {
+                            this.sidebar_width = SIDEBAR;
+                            this.save_window();
+                            cx.notify();
+                        }
+                    })),
+            )
+    }
+
+    fn mark(&self, ids: &[usize], ink: &Ink) -> Option<AnyElement> {
+        let convs = || {
+            ids.iter()
+                .filter_map(|i| self.of_session(&self.sessions[*i].id))
+        };
+        if convs().any(|c| c.unread || c.ask.is_some()) {
+            let mark = div().size(px(6.)).rounded_full().bg(ink.accent);
+            return Some(mark.into_any_element());
+        }
+        convs()
+            .any(|c| c.running)
+            .then(|| Spinner::new().xsmall().color(ink.third).into_any_element())
+    }
+
+    fn folder_row(
+        &self,
+        cwd: &Path,
+        ids: &[usize],
+        folded: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let ink = ink(cx);
+        let key = cwd.display().to_string();
+        let (fold, place) = (cwd.to_path_buf(), cwd.to_path_buf());
+        let mark = folded.then(|| self.mark(ids, &ink)).flatten();
+        let chevron = if folded {
+            GIcon::ChevronRight
+        } else {
+            GIcon::ChevronDown
+        };
+        h_flex()
+            .id(SharedString::from(format!("f-{key}")))
+            .group("folder")
+            .h(ink.size(28.))
+            .flex_none()
+            .pl(px(10.))
+            .pr(px(4.))
+            .gap(px(8.))
+            .rounded(px(8.))
+            .text_size(ink.size(12.))
+            .text_color(ink.third)
+            .cursor_pointer()
+            .hover(|s| s.text_color(ink.primary))
+            .on_click(
+                cx.listener(move |this, _, window, cx| {
+                    this.act(Act::Fold(fold.clone()), window, cx)
+                }),
+            )
+            .child(
+                lead()
+                    .relative()
+                    .child(div().group_hover("folder", |s| s.invisible()).child(
+                        mark.unwrap_or_else(|| {
+                            Icon::new(GIcon::Folder).size(px(14.)).into_any_element()
+                        }),
+                    ))
+                    .child(
+                        lead()
+                            .absolute()
+                            .inset_0()
+                            .invisible()
+                            .group_hover("folder", |s| s.visible())
+                            .child(Icon::new(chevron).size(px(14.))),
+                    ),
+            )
+            .child(div().flex_1().min_w_0().truncate().child(folder_name(cwd)))
+            .child(
+                div()
+                    .invisible()
+                    .group_hover("folder", |s| s.visible())
+                    .child(
+                        Button::new(SharedString::from(format!("new-{key}")))
+                            .ghost()
+                            .xsmall()
+                            .icon(GIcon::Plus)
+                            .tooltip("New session here")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.act(Act::NewIn(place.clone()), window, cx)
+                            })),
+                    ),
+            )
+    }
+
+    fn session_row(&self, i: usize, pinned: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let ink = ink(cx);
+        let session = &self.sessions[i];
+        let (open, pin) = (session.id.clone(), session.id.clone());
+        let active = self.settings.is_none() && self.conv().session.as_ref() == Some(&session.id);
+        let mark = self.mark(&[i], &ink).or_else(|| {
+            pinned.then(|| {
+                Icon::new(GIcon::Pin)
+                    .size(px(12.))
+                    .text_color(ink.caption)
+                    .into_any_element()
+            })
+        });
+        h_flex()
+            .id(SharedString::from(format!("s-{}", session.id)))
+            .group("session")
+            .h(ink.size(30.))
+            .flex_none()
+            .pl(px(10.))
+            .pr(px(4.))
+            .gap(px(8.))
+            .rounded(px(8.))
+            .text_size(ink.size(13.))
+            .cursor_pointer()
+            .text_color(if active { ink.primary } else { ink.second })
+            .when(active, |s| s.bg(ink.active))
+            .when(!active, |s| s.hover(|s| s.bg(ink.hover)))
+            .on_click(
+                cx.listener(move |this, _, window, cx| {
+                    this.act(Act::Open(open.clone()), window, cx)
+                }),
+            )
+            .child(lead().children(mark))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(session.title.clone()),
+            )
+            .child(
+                h_flex()
+                    .relative()
+                    .flex_none()
+                    .min_w(px(24.))
+                    .h_full()
+                    .justify_end()
+                    .child(
+                        div()
+                            .pr(px(6.))
+                            .text_size(ink.size(11.))
+                            .text_color(ink.caption)
+                            .group_hover("session", |s| s.invisible())
+                            .child(age(session.at)),
+                    )
+                    .child(
+                        h_flex()
+                            .absolute()
+                            .right_0()
+                            .h_full()
+                            .invisible()
+                            .group_hover("session", |s| s.visible())
+                            .child(
+                                Button::new(SharedString::from(format!("pin-{}", session.id)))
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(GIcon::Pin)
+                                    .tooltip(if pinned { "Unpin" } else { "Pin" })
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.act(Act::Pin(pin.clone()), window, cx)
+                                    })),
+                            ),
+                    ),
+            )
     }
 
     fn nav(
@@ -294,21 +426,23 @@ impl Gray {
         id: &'static str,
         icon: GIcon,
         label: &'static str,
+        active: bool,
         act: Act,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let ink = ink(cx);
         h_flex()
             .id(id)
-            .h(ink.size(32.))
+            .h(ink.size(30.))
             .px(px(10.))
             .gap(px(8.))
             .rounded(px(8.))
             .text_size(ink.size(13.))
-            .text_color(ink.second)
+            .text_color(if active { ink.primary } else { ink.second })
             .cursor_pointer()
-            .hover(|s| s.bg(ink.hover).text_color(ink.primary))
-            .child(Icon::new(icon).size(px(14.)))
+            .when(active, |s| s.bg(ink.active))
+            .when(!active, |s| s.hover(|s| s.bg(ink.hover)))
+            .child(lead().child(Icon::new(icon).size(px(14.))))
             .child(label)
             .on_click(cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)))
     }
@@ -1296,6 +1430,13 @@ impl Render for Gray {
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.attach(paths.paths(), window, cx)
             }))
+            .on_drag_move(
+                cx.listener(|this, drag: &DragMoveEvent<SidebarEdge>, _, cx| {
+                    this.sidebar_width = sidebar_width(drag.event.position.x.into());
+                    cx.notify();
+                }),
+            )
+            .on_drop(cx.listener(|this, _: &SidebarEdge, _, _| this.save_window()))
             .when(docked, |s| s.child(self.sidebar(cx)))
             .child(
                 div()

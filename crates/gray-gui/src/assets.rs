@@ -29,6 +29,7 @@ impl AssetSource for GrayAssets {
             "icons/g/folder.svg" => Some(include_bytes!("../assets/icons/g/folder.svg")),
             "icons/g/inbox.svg" => Some(include_bytes!("../assets/icons/g/inbox.svg")),
             "icons/g/panel-left.svg" => Some(include_bytes!("../assets/icons/g/panel-left.svg")),
+            "icons/g/pin.svg" => Some(include_bytes!("../assets/icons/g/pin.svg")),
             "icons/g/plus.svg" => Some(include_bytes!("../assets/icons/g/plus.svg")),
             "icons/g/search.svg" => Some(include_bytes!("../assets/icons/g/search.svg")),
             "icons/g/settings.svg" => Some(include_bytes!("../assets/icons/g/settings.svg")),

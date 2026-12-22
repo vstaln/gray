@@ -50,6 +50,21 @@ const EDITING: [&str; 6] = [
 const REWRITES: [&str; 4] = ["undo", "redo", "retry", "compact"];
 const IMAGES: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 
+pub const SIDEBAR: f32 = 268.;
+
+pub fn sidebar_width(width: f32) -> f32 {
+    width.clamp(200., 440.)
+}
+
+fn strings(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(String::from))
+        .collect()
+}
+
 pub struct Session {
     pub id: String,
     pub cwd: PathBuf,
@@ -137,6 +152,8 @@ pub enum Act {
     Pick(Kinds),
     Changes,
     Sidebar,
+    Pin(String),
+    Fold(PathBuf),
     Settings,
     Tab(Tab),
     Set(&'static str, Option<Value>),
@@ -184,6 +201,9 @@ pub struct Gray {
     pub picker: Option<Picker>,
     dismissed: String,
     pub sidebar: bool,
+    pub sidebar_width: f32,
+    pub pinned: Vec<String>,
+    pub folded: BTreeSet<PathBuf>,
     pub prefs: Prefs,
     pub skins: Vec<Skin>,
     pub plugins: Vec<Plugin>,
@@ -352,6 +372,14 @@ impl Gray {
             picker: None,
             dismissed: String::new(),
             sidebar: saved["sidebar"].as_bool().unwrap_or(true),
+            sidebar_width: saved["width"]
+                .as_f64()
+                .map_or(SIDEBAR, |w| sidebar_width(w as f32)),
+            pinned: strings(&saved["pinned"]),
+            folded: strings(&saved["folded"])
+                .into_iter()
+                .map(PathBuf::from)
+                .collect(),
             prefs: Prefs::default(),
             skins: Vec::new(),
             plugins: Vec::new(),
@@ -440,11 +468,14 @@ impl Gray {
             .unwrap_or_default()
     }
 
-    fn save_window(&self) {
+    pub fn save_window(&self) {
         let dir = crate::data_dir();
         let _ = std::fs::create_dir_all(&dir);
         let row = json!({
             "sidebar": self.sidebar,
+            "width": self.sidebar_width,
+            "pinned": self.pinned,
+            "folded": self.folded,
             "folder": self.conv().cwd,
         });
         let _ = std::fs::write(dir.join("window.json"), row.to_string());
@@ -1650,6 +1681,21 @@ impl Gray {
                 self.sidebar = !self.sidebar;
                 self.save_window();
             }
+            Act::Pin(id) => {
+                match self.pinned.iter().position(|p| *p == id) {
+                    Some(at) => {
+                        self.pinned.remove(at);
+                    }
+                    None => self.pinned.push(id),
+                }
+                self.save_window();
+            }
+            Act::Fold(cwd) => {
+                if !self.folded.remove(&cwd) {
+                    self.folded.insert(cwd);
+                }
+                self.save_window();
+            }
             Act::Settings => {
                 self.settings = match self.settings {
                     Some(_) => None,
@@ -2008,9 +2054,14 @@ impl Gray {
 
     pub fn step_session(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         let order: Vec<String> = self
-            .folders()
+            .pinned()
             .into_iter()
-            .flat_map(|(_, ids)| ids)
+            .chain(
+                self.folders()
+                    .into_iter()
+                    .filter(|(cwd, _)| !self.folded.contains(cwd))
+                    .flat_map(|(_, ids)| ids),
+            )
             .map(|i| self.sessions[i].id.clone())
             .collect();
         let at = self
@@ -2027,9 +2078,19 @@ impl Gray {
         }
     }
 
+    pub fn pinned(&self) -> Vec<usize> {
+        self.pinned
+            .iter()
+            .filter_map(|id| self.sessions.iter().position(|s| s.id == *id))
+            .collect()
+    }
+
     pub fn folders(&self) -> Vec<(PathBuf, Vec<usize>)> {
         let mut groups: Vec<(PathBuf, Vec<usize>)> = Vec::new();
         for (i, session) in self.sessions.iter().enumerate() {
+            if self.pinned.contains(&session.id) {
+                continue;
+            }
             match groups.iter_mut().find(|(cwd, _)| *cwd == session.cwd) {
                 Some((_, ids)) => ids.push(i),
                 None => groups.push((session.cwd.clone(), vec![i])),
@@ -2072,6 +2133,7 @@ impl Gray {
         let state = json!({
             "session": conv.session,
             "folder": conv.cwd,
+            "sidebar": {"width": self.sidebar_width, "pinned": self.pinned, "folded": self.folded},
             "title": self.title(),
             "running": conv.running,
             "loading": conv.loading,
