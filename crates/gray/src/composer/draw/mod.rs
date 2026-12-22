@@ -250,6 +250,9 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
 
     let chips = attachment_cells(&tui.attachments, &text);
     let bottom_notes: Option<String> = home.and_then(|h| h.quality_of_life).map(str::to_string);
+    let action_banner = tui.action.banner();
+    let action_inline = action_banner.is_some() && text.is_empty() && chips.is_empty();
+    let ghost = ghost.filter(|_| !action_inline);
     let ibox = build_input_box(
         &text,
         cursor,
@@ -688,7 +691,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
                     }
                 }
             }
-            if let Some(badge) = tui.input_badge.as_deref() {
+            if let Some(badge) = tui.input_badge.as_deref().filter(|_| !action_inline) {
                 let badge = format!(" {badge} ");
                 let badge = badge.as_str();
                 let bw = display_width(badge) as u16;
@@ -723,42 +726,19 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
             }
         }
 
-        if let Some(banner) = tui.action.banner() {
-            let th = crate::theme::theme();
-            let (text, style) = match banner {
-                crate::composer::action::ActionBanner::Error(e) => {
-                    (format!(" {e}"), Style::default().fg(th.error))
-                }
-                crate::composer::action::ActionBanner::Running { text, hint } => {
-                    let hint_w = hint.chars().count();
-                    let hint_y = box_y + ibox.cur_row as u16;
-                    if !asking && ibox.cur_col + hint_w + 4 < ibox.width && hint_y < area.bottom() {
-                        let hint_x = area.x + (ibox.x + ibox.width - hint_w - 2) as u16;
-                        frame.render_widget(
-                            Paragraph::new(Span::styled(hint, Style::default().fg(th.text_dim))),
-                            Rect::new(hint_x, hint_y, hint_w as u16, 1),
-                        );
-                    }
-                    (format!(" {text}"), Style::default().fg(th.accent))
-                }
+        if let Some(banner) = action_banner.as_ref().filter(|_| !asking) {
+            let row = if action_inline {
+                ibox.cur_row
+            } else {
+                ibox.lead_h + ibox.band_h - 1
             };
-            let text: String = text.chars().take(ibox.width).collect();
-            let y = box_y.saturating_sub(1);
+            let y = box_y + row as u16;
+            let x = area.x + ibox.x as u16 + 3;
+            let w = ibox.width.saturating_sub(5);
             if y < area.bottom() {
-                let row = Rect::new(area.x, y, area.width, 1);
-                frame.render_widget(ratatui::widgets::Clear, row);
                 frame.render_widget(
-                    Block::default().style(Style::default().bg(crate::theme::theme().surface_bg)),
-                    row,
-                );
-                frame.render_widget(
-                    chrome_row(Line::from(Span::styled(text, style))),
-                    Rect::new(
-                        area.x + (ibox.x as u16).min(area.width),
-                        y,
-                        (ibox.width as u16).min(area.width),
-                        1,
-                    ),
+                    Paragraph::new(widgets::action_line(banner, w)),
+                    Rect::new(x, y, (w as u16).min(area.right().saturating_sub(x)), 1),
                 );
             }
         }
@@ -1160,7 +1140,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
                 (box_y + ibox.cur_row as u16).min(area.y + area.height.saturating_sub(1)),
             )
         };
-        if !asking {
+        if !asking && !(action_inline && tui.search.is_none()) {
             frame.set_cursor_position(Position::new(cur_x, cur_y));
         }
         if let Some(alpha) = reveal {

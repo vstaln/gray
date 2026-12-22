@@ -36,6 +36,56 @@ pub(crate) fn shimmer_spans(text: &str, elapsed: Duration) -> Vec<Span<'static>>
         .collect()
 }
 
+pub(crate) fn action_line(
+    banner: &crate::composer::action::ActionBanner,
+    w: usize,
+) -> Line<'static> {
+    use crate::composer::action::ActionBanner;
+    const BARS: std::ops::RangeInclusive<char> = '\u{2581}'..='\u{2588}';
+    let th = crate::theme::theme();
+    let (text, hint, elapsed) = match banner {
+        ActionBanner::Error(e) => {
+            return Line::from(Span::styled(
+                e.chars().take(w).collect::<String>(),
+                Style::default().fg(th.error),
+            ));
+        }
+        ActionBanner::Running {
+            text,
+            hint,
+            elapsed,
+        } => (text, hint, *elapsed),
+    };
+    let label = text.trim_end_matches(|c| BARS.contains(&c));
+    let bars: Vec<char> = text[label.len()..].chars().collect();
+    let label: String = label.chars().take(w).collect();
+    let label_w = display_width(&label);
+    let hint_w = display_width(hint);
+    let hint_fits = label_w + bars.len().min(8) + hint_w + 2 <= w;
+    let room = w.saturating_sub(label_w + if hint_fits { hint_w + 2 } else { 0 });
+    let bars = &bars[bars.len().saturating_sub(room)..];
+
+    let mut spans = if bars.is_empty() {
+        shimmer_spans(&label, elapsed)
+    } else {
+        vec![Span::styled(label, Style::default().fg(th.text_soft))]
+    };
+    for (i, bar) in bars.iter().enumerate() {
+        let age = (i + 1) as f32 / bars.len() as f32;
+        let color = if *bar == *BARS.start() {
+            th.text_faint
+        } else {
+            crate::tui::blend_color(th.text_faint, th.accent, 0.25 + 0.75 * age)
+        };
+        spans.push(Span::styled(bar.to_string(), Style::default().fg(color)));
+    }
+    if hint_fits {
+        spans.push(Span::raw(" ".repeat(w - label_w - bars.len() - hint_w)));
+        spans.push(Span::styled(hint.clone(), Style::default().fg(th.text_dim)));
+    }
+    Line::from(spans)
+}
+
 pub(crate) struct InputBox {
     pub(crate) lines: Vec<Line<'static>>,
 

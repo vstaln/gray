@@ -131,7 +131,11 @@ fn for_event(ev: &KeyEvent) -> Option<PluginAction> {
 }
 
 pub(crate) enum ActionBanner {
-    Running { text: String, hint: String },
+    Running {
+        text: String,
+        hint: String,
+        elapsed: Duration,
+    },
     Error(String),
 }
 
@@ -330,7 +334,12 @@ impl ActionState {
     pub(crate) fn banner(&self) -> Option<ActionBanner> {
         match self {
             ActionState::Idle => None,
-            ActionState::Running { busy, status, .. } => {
+            ActionState::Running {
+                busy,
+                status,
+                started,
+                ..
+            } => {
                 let s = status.lock().expect("status lock");
                 let line = if s.is_empty() {
                     busy.as_str()
@@ -344,8 +353,12 @@ impl ActionState {
                     .collect::<Vec<_>>()
                     .join(" \u{b7} ");
                 Some(ActionBanner::Running {
-                    text: text.trim_end().to_string(),
+                    text: text
+                        .trim_start_matches(['\u{25cf}', '\u{25d6}', ' '])
+                        .trim_end()
+                        .to_string(),
                     hint,
+                    elapsed: started.elapsed(),
                 })
             }
             ActionState::Error(e) => Some(ActionBanner::Error(e.clone())),
