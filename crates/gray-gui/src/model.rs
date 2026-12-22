@@ -61,6 +61,17 @@ pub fn now() -> u64 {
         .unwrap_or_default()
 }
 
+pub fn age(at: u64) -> String {
+    match now().saturating_sub(at) / 60_000 {
+        0 => "now".into(),
+        m if m < 60 => format!("{m}m"),
+        m if m < 1440 => format!("{}h", m / 60),
+        m if m < 10_080 => format!("{}d", m / 1440),
+        m if m < 525_600 => format!("{}w", m / 10_080),
+        m => format!("{}y", m / 525_600),
+    }
+}
+
 pub fn text_of(v: &Value, key: &str) -> String {
     v[key].as_str().unwrap_or_default().to_string()
 }

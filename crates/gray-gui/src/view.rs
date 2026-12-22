@@ -12,8 +12,8 @@ use serde_json::Value;
 
 use crate::app::{self, Act, Gray, Kinds, folder_name};
 use crate::icons::GIcon;
-use crate::model::{Item, Kind, Level, Row, Tool, text_of};
-use crate::theme::{Ink, ink};
+use crate::model::{Item, Kind, Level, Row, Tool, age, text_of};
+use crate::theme::{Ink, Look, Mode, PALETTES, hex, ink};
 
 const COLUMN: f32 = 748.;
 const NARROW: f32 = 760.;
@@ -40,13 +40,18 @@ fn markdown(id: impl Into<ElementId>, text: &str, cx: &App) -> TextView {
         3 => px(15.),
         _ => px(14.),
     })
-    .code_block(code);
+    .code_block(code)
+    .table(
+        StyleRefinement::default()
+            .bg(cx.theme().background)
+            .rounded(px(8.)),
+    );
     TextView::markdown(id, text.to_string())
         .style(style)
         .selectable(true)
 }
 
-fn verbatim(id: impl Into<ElementId>, text: &str, cx: &App) -> TextView {
+fn verbatim(id: impl Into<ElementId>, language: &str, text: &str, cx: &App) -> TextView {
     let longest = text
         .lines()
         .map(|l| l.trim_start())
@@ -56,6 +61,7 @@ fn verbatim(id: impl Into<ElementId>, text: &str, cx: &App) -> TextView {
     let fence = "`".repeat(longest.max(2) + 1);
     let plain = StyleRefinement::default()
         .bg(transparent_black())
+        .border_0()
         .p_0()
         .text_size(px(12.))
         .line_height(px(19.));
@@ -66,9 +72,13 @@ fn verbatim(id: impl Into<ElementId>, text: &str, cx: &App) -> TextView {
     }
     .paragraph_gap(rems(0.))
     .code_block(plain);
-    TextView::markdown(id, format!("{fence}\n{}\n{fence}", text.trim_end()))
-        .style(style)
-        .selectable(true)
+    TextView::markdown(
+        id,
+        format!("{fence}{language}\n{}\n{fence}", text.trim_end()),
+    )
+    .style(style)
+    .code_block_actions(|_, _, _| Empty)
+    .selectable(true)
 }
 
 fn first_line(text: &str) -> String {
@@ -130,13 +140,14 @@ impl Gray {
                 h_flex()
                     .group("folder")
                     .h(px(28.))
-                    .mt(px(12.))
-                    .pl(px(12.))
+                    .mt(px(14.))
+                    .pl(px(10.))
                     .pr(px(4.))
-                    .justify_between()
+                    .gap(px(8.))
                     .text_size(px(12.))
                     .text_color(ink.third)
-                    .child(div().truncate().child(folder_name(&cwd)))
+                    .child(Icon::new(GIcon::Folder).size(px(14.)))
+                    .child(div().flex_1().min_w_0().truncate().child(folder_name(&cwd)))
                     .child(
                         div()
                             .invisible()
@@ -166,7 +177,8 @@ impl Gray {
                         .id(SharedString::from(format!("s-{}", session.id)))
                         .h(px(30.))
                         .flex_none()
-                        .px(px(12.))
+                        .pl(px(32.))
+                        .pr(px(10.))
                         .gap(px(8.))
                         .rounded(px(6.))
                         .text_size(px(13.))
@@ -187,6 +199,15 @@ impl Gray {
                         .when(running, |s| {
                             s.child(Spinner::new().xsmall().color(ink.third))
                         })
+                        .when(!running && !waiting, |s| {
+                            s.child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(11.))
+                                    .text_color(ink.caption)
+                                    .child(age(session.at)),
+                            )
+                        })
                         .when(waiting && !running, |s| {
                             s.child(div().size(px(6.)).flex_none().rounded_full().bg(ink.accent))
                         }),
@@ -198,7 +219,7 @@ impl Gray {
                         .id(SharedString::from(format!("more-{key}")))
                         .h(px(26.))
                         .flex_none()
-                        .px(px(12.))
+                        .px(px(32.))
                         .rounded(px(6.))
                         .text_size(px(12.))
                         .text_color(ink.caption)
@@ -219,15 +240,12 @@ impl Gray {
             }
         }
         v_flex()
-            .w(px(248.))
+            .w(px(268.))
             .h_full()
             .flex_none()
-            .bg(ink.side)
-            .border_r_1()
-            .border_color(ink.line)
             .child(
                 h_flex()
-                    .h(px(48.))
+                    .h(px(52.))
                     .flex_none()
                     .pl(px(18.))
                     .pr(px(10.))
@@ -240,15 +258,156 @@ impl Gray {
                     )
                     .child(div().flex_1())
                     .child(self.icon_button(
+                        "hide",
+                        GIcon::PanelLeft,
+                        "Hide sidebar",
+                        Act::Sidebar,
+                        cx,
+                    )),
+            )
+            .child(
+                v_flex()
+                    .flex_none()
+                    .px(px(6.))
+                    .child(self.nav("new", GIcon::Plus, "New session", Act::New, cx))
+                    .child(self.nav(
                         "search",
                         GIcon::Search,
                         "Search",
                         Act::Pick(Kinds::Everything),
                         cx,
-                    ))
-                    .child(self.icon_button("new", GIcon::Plus, "New session", Act::New, cx)),
+                    )),
             )
             .child(body)
+            .child(div().flex_none().p(px(6.)).child(self.nav(
+                "appearance",
+                GIcon::Moon,
+                "Appearance",
+                Act::Appearance,
+                cx,
+            )))
+    }
+
+    fn nav(
+        &self,
+        id: &'static str,
+        icon: GIcon,
+        label: &'static str,
+        act: Act,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let ink = ink(cx);
+        h_flex()
+            .id(id)
+            .h(px(32.))
+            .px(px(10.))
+            .gap(px(8.))
+            .rounded(px(6.))
+            .text_size(px(13.))
+            .text_color(ink.second)
+            .cursor_pointer()
+            .hover(|s| s.bg(ink.hover).text_color(ink.primary))
+            .child(Icon::new(icon).size(px(14.)))
+            .child(label)
+            .on_click(cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)))
+    }
+
+    fn appearance(&self, docked: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.tuning {
+            return None;
+        }
+        let ink = ink(cx);
+        let look = self.look;
+        let dark = cx.theme().mode.is_dark();
+        let mut modes = h_flex()
+            .p(px(3.))
+            .gap(px(2.))
+            .rounded(px(9.))
+            .bg(ink.active);
+        for mode in Mode::ALL {
+            let on = mode == look.mode;
+            modes = modes.child(
+                div()
+                    .id(mode.name())
+                    .flex_1()
+                    .h(px(26.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.))
+                    .text_size(px(12.))
+                    .cursor_pointer()
+                    .text_color(if on { ink.primary } else { ink.third })
+                    .when(on, |s| s.bg(ink.base).shadow_xs())
+                    .when(!on, |s| s.hover(|s| s.text_color(ink.primary)))
+                    .child(mode.name())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.act(Act::Look(Look { mode, ..look }), window, cx)
+                    })),
+            );
+        }
+        let mut palettes = v_flex().pt(px(6.));
+        for (palette, p) in PALETTES.iter().enumerate() {
+            let shade = p.shade(dark);
+            palettes = palettes.child(
+                h_flex()
+                    .id(p.name)
+                    .h(px(36.))
+                    .px(px(6.))
+                    .gap(px(10.))
+                    .rounded(px(6.))
+                    .text_size(px(13.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(ink.hover))
+                    .child(
+                        h_flex()
+                            .w(px(34.))
+                            .h(px(22.))
+                            .flex_none()
+                            .justify_center()
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(hex(shade.line))
+                            .bg(hex(shade.background))
+                            .child(div().size(px(8.)).rounded_full().bg(hex(shade.accent))),
+                    )
+                    .child(div().flex_1().child(p.name))
+                    .when(palette == look.palette, |s| {
+                        s.child(Icon::new(GIcon::Check).size(px(14.)).text_color(ink.accent))
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.act(Act::Look(Look { palette, ..look }), window, cx)
+                    })),
+            );
+        }
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .occlude()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| this.dismiss(window, cx)),
+                )
+                .child(
+                    v_flex()
+                        .absolute()
+                        .left(px(8.))
+                        .bottom(px(if docked { 46. } else { 8. }))
+                        .w(px(252.))
+                        .p(px(6.))
+                        .rounded(px(12.))
+                        .border_1()
+                        .border_color(ink.line)
+                        .bg(ink.raised)
+                        .shadow_lg()
+                        .occlude()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(modes)
+                        .child(palettes),
+                )
+                .into_any_element(),
+        )
     }
 
     fn icon_button(
@@ -450,7 +609,7 @@ impl Gray {
                     Level::Info => ink.second,
                 })
                 .child(if *level == Level::Info && text.contains('\n') {
-                    verbatim(id("notice"), text, cx).into_any_element()
+                    verbatim(id("notice"), "", text, cx).into_any_element()
                 } else {
                     div().child(text.clone()).into_any_element()
                 })
@@ -495,6 +654,7 @@ impl Gray {
                     Icon::new(tool_icon(tool)).size(px(14.)).into_any_element()
                 };
                 let subject = tool.subject();
+                let shell = tool.title() == "Run" && !subject.is_empty();
                 let mut text = match &tool.args {
                     Value::Object(map) if map.len() > 1 => map
                         .iter()
@@ -507,8 +667,11 @@ impl Gray {
                         .join("\n"),
                     _ => subject.clone(),
                 };
+                if shell {
+                    text.clear();
+                }
                 if !tool.output.trim().is_empty() {
-                    text = format!("{text}\n\n{}", tool.output.trim_end());
+                    text = format!("{text}\n\n{}", tool.output.trim_matches('\n'));
                 }
                 if let Some(code) = tool.exit.filter(|c| *c != 0) {
                     text = format!("{text}\n\nexit {code}");
@@ -525,7 +688,15 @@ impl Gray {
                     .border_color(ink.line)
                     .bg(ink.side)
                     .text_color(ink.second)
-                    .child(verbatim(id("output"), &text, cx))
+                    .when(shell, |s| {
+                        s.child(verbatim(id("command"), "bash", &subject, cx))
+                    })
+                    .when(shell && !text.trim().is_empty(), |s| {
+                        s.child(div().h(px(10.)))
+                    })
+                    .when(!text.trim().is_empty(), |s| {
+                        s.child(verbatim(id("output"), "", text.trim_matches('\n'), cx))
+                    })
                     .into_any_element();
                 self.step(
                     t,
@@ -670,12 +841,14 @@ impl Gray {
             .px(px(8.))
             .flex()
             .items_center()
+            .gap(px(4.))
             .rounded(px(6.))
             .text_size(px(12.))
             .text_color(ink.third)
             .cursor_pointer()
             .hover(|s| s.bg(ink.hover).text_color(ink.second))
             .child(div().truncate().child(label))
+            .child(Icon::new(GIcon::ChevronDown).size(px(10.)).flex_none())
             .on_click(cx.listener(move |this, _, window, cx| this.open_picker(kind, window, cx)))
     }
 
@@ -766,10 +939,13 @@ impl Gray {
             .child(
                 v_flex()
                     .w_full()
-                    .rounded(px(14.))
+                    .rounded(px(16.))
                     .border_1()
                     .border_color(ink.line)
                     .bg(ink.raised)
+                    .shadow(vec![
+                        BoxShadow::new(px(0.), px(6.), black().opacity(0.07)).blur_radius(px(20.)),
+                    ])
                     .when(!conv.files.is_empty(), |s| s.child(files))
                     .child(
                         div().px(px(6.)).pt(px(8.)).pb(px(4.)).child(
@@ -841,6 +1017,7 @@ impl Gray {
                     .text_color(ink.second)
                     .child(verbatim(
                         SharedString::from(format!("ask-{}", ask.id)),
+                        "",
                         &detail,
                         cx,
                     )),
@@ -1136,10 +1313,10 @@ impl Render for Gray {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ink = ink(cx);
         let wide = window.viewport_size().width >= px(NARROW);
+        let docked = self.sidebar && wide;
         let main = v_flex()
             .size_full()
             .min_w_0()
-            .bg(ink.base)
             .child(self.topbar(wide, cx))
             .child(self.conversation(cx));
         let stage = match (self.changes_open, wide) {
@@ -1163,7 +1340,7 @@ impl Render for Gray {
             .relative()
             .size_full()
             .flex()
-            .bg(ink.base)
+            .bg(if docked { ink.side } else { ink.base })
             .text_color(ink.primary)
             .text_size(px(14.))
             .font_family(cx.theme().font_family.clone())
@@ -1216,8 +1393,27 @@ impl Render for Gray {
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.attach(paths.paths(), window, cx)
             }))
-            .when(self.sidebar && wide, |s| s.child(self.sidebar(cx)))
-            .child(div().flex_1().min_w_0().h_full().child(stage))
+            .when(docked, |s| s.child(self.sidebar(cx)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .when(docked, |s| s.py(px(8.)).pr(px(8.)))
+                    .child(
+                        div()
+                            .size_full()
+                            .when(docked, |s| {
+                                s.rounded(px(12.))
+                                    .border_1()
+                                    .border_color(ink.line)
+                                    .bg(ink.base)
+                                    .overflow_hidden()
+                            })
+                            .child(stage),
+                    ),
+            )
+            .children(self.appearance(docked, cx))
             .children(self.overlay(cx))
     }
 }

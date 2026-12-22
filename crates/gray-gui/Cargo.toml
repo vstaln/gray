@@ -11,7 +11,24 @@ name = "gray-gui"
 path = "src/main.rs"
 
 [dependencies]
-gpui-kit = { version = "=0.7.3", features = ["tree-sitter"] }
+gpui-kit = { version = "=0.7.3", features = [
+    "tree-sitter-bash",
+    "tree-sitter-c",
+    "tree-sitter-cpp",
+    "tree-sitter-css",
+    "tree-sitter-diff",
+    "tree-sitter-go",
+    "tree-sitter-html",
+    "tree-sitter-java",
+    "tree-sitter-javascript",
+    "tree-sitter-python",
+    "tree-sitter-ruby",
+    "tree-sitter-rust",
+    "tree-sitter-toml",
+    "tree-sitter-tsx",
+    "tree-sitter-typescript",
+    "tree-sitter-yaml",
+] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 async-channel = "2"

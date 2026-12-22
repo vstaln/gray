@@ -10,9 +10,10 @@ use gpui_kit::*;
 use serde_json::{Map, Value, json};
 
 use crate::engine::{Engine, EngineMsg, query};
+use crate::git;
 use crate::icons::GIcon;
 use crate::model::{self, Kind, Level, Row, Turn, text_of};
-use crate::{git, theme};
+use crate::theme::{Look, PALETTES};
 
 actions!(
     gray,
@@ -58,6 +59,7 @@ pub struct Session {
     pub id: String,
     pub cwd: PathBuf,
     pub title: String,
+    pub at: u64,
 }
 
 pub struct Prompt {
@@ -129,7 +131,8 @@ pub enum Act {
     Pick(Kinds),
     Changes,
     Sidebar,
-    Theme,
+    Look(Look),
+    Appearance,
     Stop,
     Slash(String),
     Mention(String),
@@ -169,6 +172,8 @@ pub struct Gray {
     pub picker: Option<Picker>,
     dismissed: String,
     pub sidebar: bool,
+    pub look: Look,
+    pub tuning: bool,
     pub expanded: BTreeSet<PathBuf>,
     pub changes_open: bool,
     pub changes: Option<Entity<DiffState>>,
@@ -229,11 +234,8 @@ impl Gray {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        let light = matches!(
-            window.appearance(),
-            WindowAppearance::Light | WindowAppearance::VibrantLight
-        );
-        theme::apply(saved["dark"].as_bool().unwrap_or(!light), Some(window), cx);
+        let look = Look::load(&saved);
+        look.apply(window, cx);
         let launched = std::env::current_dir()
             .ok()
             .filter(|d| *d != home() && d.parent().is_some());
@@ -284,6 +286,10 @@ impl Gray {
                     this.reread(cx);
                 }
             }),
+            cx.observe_window_appearance(window, |this, window, cx| {
+                this.look.apply(window, cx);
+                this.snapshot(cx);
+            }),
         ];
         let list = ListState::new(0, ListAlignment::Top, px(600.));
         list.set_follow_mode(FollowMode::Tail);
@@ -304,6 +310,8 @@ impl Gray {
             picker: None,
             dismissed: String::new(),
             sidebar: saved["sidebar"].as_bool().unwrap_or(true),
+            look,
+            tuning: false,
             expanded: BTreeSet::new(),
             changes_open: false,
             changes: None,
@@ -377,11 +385,12 @@ impl Gray {
             .unwrap_or_default()
     }
 
-    fn save_window(&self, cx: &App) {
+    fn save_window(&self) {
         let dir = crate::data_dir();
         let _ = std::fs::create_dir_all(&dir);
         let row = json!({
-            "dark": cx.theme().mode.is_dark(),
+            "mode": self.look.mode.name(),
+            "palette": PALETTES[self.look.palette].name,
             "sidebar": self.sidebar,
             "folder": self.conv().cwd,
         });
@@ -444,7 +453,7 @@ impl Gray {
         });
         self.prepare_reply(window, cx);
         self.refresh_changes(cx);
-        self.save_window(cx);
+        self.save_window();
         self.sync(cx);
     }
 
@@ -589,6 +598,7 @@ impl Gray {
                                 .map(|l| l.trim().to_string())
                                 .next()
                                 .unwrap_or_else(|| "Untitled".into()),
+                            at: s["last_message_at"].as_u64().unwrap_or_default(),
                         })
                         .collect();
                 }
@@ -1167,7 +1177,7 @@ impl Gray {
                 out.extend([
                     choice(GIcon::Columns, "Toggle changes", "Ctrl D", Act::Changes),
                     choice(GIcon::PanelLeft, "Toggle sidebar", "Ctrl B", Act::Sidebar),
-                    choice(GIcon::Moon, "Switch light and dark", "", Act::Theme),
+                    choice(GIcon::Moon, "Appearance", "Light and dark", Act::Appearance),
                 ]);
                 out.extend(commands);
                 out.extend(self.sessions.iter().map(|s| {
@@ -1263,6 +1273,9 @@ impl Gray {
     }
 
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tuning {
+            return self.act(Act::Appearance, window, cx);
+        }
         if let Some(picker) = self.picker.take() {
             if picker.kind.inline() {
                 let composer = self.composer.read(cx);
@@ -1347,7 +1360,7 @@ impl Gray {
                 conv.cwd = cwd;
                 conv.trouble = None;
                 self.refresh_changes(cx);
-                self.save_window(cx);
+                self.save_window();
                 self.reread(cx);
             }
             Act::Browse => self.browse(true, window, cx),
@@ -1369,11 +1382,17 @@ impl Gray {
             }
             Act::Sidebar => {
                 self.sidebar = !self.sidebar;
-                self.save_window(cx);
+                self.save_window();
             }
-            Act::Theme => {
-                theme::apply(!cx.theme().mode.is_dark(), Some(window), cx);
-                self.save_window(cx);
+            Act::Look(look) => {
+                self.look = look;
+                look.apply(window, cx);
+                self.save_window();
+                self.sync(cx);
+            }
+            Act::Appearance => {
+                self.tuning = !self.tuning;
+                self.sync(cx);
             }
             Act::Stop => {
                 let conv = self.conv_mut();
@@ -1794,6 +1813,12 @@ impl Gray {
                 "at": p.at,
                 "items": p.shown.iter().take(40).map(|c| &c.title).collect::<Vec<_>>(),
             })),
+            "look": {
+                "mode": self.look.mode.name(),
+                "palette": PALETTES[self.look.palette].name,
+                "dark": cx.theme().mode.is_dark(),
+                "open": self.tuning,
+            },
             "changes": {"open": self.changes_open, "added": self.stats.0, "removed": self.stats.1},
         });
         let path = PathBuf::from(path);

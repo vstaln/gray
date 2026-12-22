@@ -1,43 +1,323 @@
+use std::sync::Arc;
+
+use gpui_kit::component::highlighter::HighlightTheme;
 use gpui_kit::component::{ActiveTheme, Theme, ThemeMode};
 use gpui_kit::*;
-use serde_json::Value;
+use serde_json::{Value, json};
 
-fn hex(c: u32) -> Hsla {
+pub struct Shade {
+    pub background: u32,
+    pub surface: u32,
+    raised: u32,
+    pub line: u32,
+    ink: u32,
+    muted: u32,
+    pub accent: u32,
+    accent_ink: u32,
+    signal: u32,
+    success: u32,
+    keyword: u32,
+    string: u32,
+    function: u32,
+    kind: u32,
+    number: u32,
+}
+
+pub struct Palette {
+    pub name: &'static str,
+    dark: Shade,
+    light: Shade,
+}
+
+impl Palette {
+    pub fn shade(&self, dark: bool) -> &Shade {
+        if dark { &self.dark } else { &self.light }
+    }
+}
+
+pub const PALETTES: [Palette; 4] = [
+    Palette {
+        name: "Gray",
+        dark: Shade {
+            background: 0x1a1a19,
+            surface: 0x121211,
+            raised: 0x242423,
+            line: 0x2f2f2d,
+            ink: 0xecebe8,
+            muted: 0x9a9892,
+            accent: 0xd4a373,
+            accent_ink: 0x17130f,
+            signal: 0xe07b66,
+            success: 0x8fb573,
+            keyword: 0xc8a0d8,
+            string: 0xa3bf7f,
+            function: 0x8ab4d8,
+            kind: 0xe0b070,
+            number: 0xd99a7a,
+        },
+        light: Shade {
+            background: 0xffffff,
+            surface: 0xf4f3f0,
+            raised: 0xffffff,
+            line: 0xe5e3de,
+            ink: 0x24221f,
+            muted: 0x62605a,
+            accent: 0x97622f,
+            accent_ink: 0xffffff,
+            signal: 0xb34f3e,
+            success: 0x4a7532,
+            keyword: 0x8a4fa3,
+            string: 0x4a7532,
+            function: 0x2f6aa8,
+            kind: 0x8f5d14,
+            number: 0xae522f,
+        },
+    },
+    Palette {
+        name: "Catppuccin",
+        dark: Shade {
+            background: 0x1e1e2e,
+            surface: 0x181825,
+            raised: 0x272739,
+            line: 0x313244,
+            ink: 0xcdd6f4,
+            muted: 0xa6adc8,
+            accent: 0xcba6f7,
+            accent_ink: 0x11111b,
+            signal: 0xf38ba8,
+            success: 0xa6e3a1,
+            keyword: 0xcba6f7,
+            string: 0xa6e3a1,
+            function: 0x89b4fa,
+            kind: 0xf9e2af,
+            number: 0xfab387,
+        },
+        light: Shade {
+            background: 0xeff1f5,
+            surface: 0xe6e9ef,
+            raised: 0xf8f9fb,
+            line: 0xd3d7e0,
+            ink: 0x4c4f69,
+            muted: 0x57596c,
+            accent: 0x8538ea,
+            accent_ink: 0xffffff,
+            signal: 0xce0f38,
+            success: 0x2c761d,
+            keyword: 0x8538ea,
+            string: 0x2c761d,
+            function: 0x1c5ee1,
+            kind: 0x985800,
+            number: 0xb34200,
+        },
+    },
+    Palette {
+        name: "Everforest",
+        dark: Shade {
+            background: 0x2d353b,
+            surface: 0x232a2e,
+            raised: 0x343f44,
+            line: 0x3d484d,
+            ink: 0xd3c6aa,
+            muted: 0x9da9a0,
+            accent: 0xa7c080,
+            accent_ink: 0x232a2e,
+            signal: 0xe67e80,
+            success: 0xa7c080,
+            keyword: 0xe67e80,
+            string: 0xdbbc7f,
+            function: 0xa7c080,
+            kind: 0x7fbbb3,
+            number: 0xd699b6,
+        },
+        light: Shade {
+            background: 0xfdf6e3,
+            surface: 0xf4f0d9,
+            raised: 0xfffbef,
+            line: 0xe6e2cc,
+            ink: 0x4f5b62,
+            muted: 0x576157,
+            accent: 0x627300,
+            accent_ink: 0xffffff,
+            signal: 0xc33936,
+            success: 0x627300,
+            keyword: 0xc33936,
+            string: 0x8b6400,
+            function: 0x627300,
+            kind: 0x2a7199,
+            number: 0xac438c,
+        },
+    },
+    Palette {
+        name: "Rosé Pine",
+        dark: Shade {
+            background: 0x191724,
+            surface: 0x12101a,
+            raised: 0x232135,
+            line: 0x2f2b45,
+            ink: 0xe0def4,
+            muted: 0x9994b3,
+            accent: 0xebbcba,
+            accent_ink: 0x191724,
+            signal: 0xeb6f92,
+            success: 0x9ccfd8,
+            keyword: 0x5fa3c0,
+            string: 0xf6c177,
+            function: 0xebbcba,
+            kind: 0x9ccfd8,
+            number: 0xc4a7e7,
+        },
+        light: Shade {
+            background: 0xfaf4ed,
+            surface: 0xf2e9e1,
+            raised: 0xfffaf3,
+            line: 0xe4dad2,
+            ink: 0x575279,
+            muted: 0x5c5971,
+            accent: 0xa14c66,
+            accent_ink: 0xffffff,
+            signal: 0xa74a64,
+            success: 0x286983,
+            keyword: 0x286983,
+            string: 0x945b0c,
+            function: 0xa1504c,
+            kind: 0x3c707b,
+            number: 0x745f8e,
+        },
+    },
+];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    System,
+    Light,
+    Dark,
+}
+
+impl Mode {
+    pub const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::System => "System",
+            Self::Light => "Light",
+            Self::Dark => "Dark",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Look {
+    pub mode: Mode,
+    pub palette: usize,
+}
+
+impl Look {
+    pub fn load(saved: &Value) -> Self {
+        let mode = Mode::ALL.into_iter().find(|m| saved["mode"] == m.name());
+        Self {
+            mode: mode.unwrap_or(match saved["dark"].as_bool() {
+                Some(true) => Mode::Dark,
+                Some(false) => Mode::Light,
+                None => Mode::System,
+            }),
+            palette: PALETTES
+                .iter()
+                .position(|p| saved["palette"] == p.name)
+                .unwrap_or(0),
+        }
+    }
+
+    pub fn apply(self, window: &mut Window, cx: &mut App) {
+        let dark = match self.mode {
+            Mode::Dark => true,
+            Mode::Light => false,
+            Mode::System => matches!(
+                window.appearance(),
+                WindowAppearance::Dark | WindowAppearance::VibrantDark
+            ),
+        };
+        paint(PALETTES[self.palette].shade(dark), dark, window, cx);
+    }
+}
+
+pub fn hex(c: u32) -> Hsla {
     rgb(c).into()
 }
 
-pub fn apply(dark: bool, window: Option<&mut Window>, cx: &mut App) {
-    Theme::change(
-        if dark {
-            ThemeMode::Dark
-        } else {
-            ThemeMode::Light
-        },
-        window,
-        cx,
-    );
+fn syntax(shade: &Shade, dark: bool) -> Option<Arc<HighlightTheme>> {
+    let mut colors = serde_json::Map::new();
+    for (color, names) in [
+        (
+            shade.keyword,
+            &["keyword", "preproc", "tag", "variable.special"][..],
+        ),
+        (
+            shade.string,
+            &["string", "text.literal", "link_uri", "text.code.span"],
+        ),
+        (shade.function, &["function", "title", "link_text"]),
+        (
+            shade.kind,
+            &["type", "constructor", "enum", "variant", "attribute"],
+        ),
+        (
+            shade.number,
+            &[
+                "number",
+                "boolean",
+                "constant",
+                "string.escape",
+                "string.special",
+            ],
+        ),
+        (
+            shade.muted,
+            &["comment", "comment.doc", "punctuation", "operator", "label"],
+        ),
+    ] {
+        for name in names {
+            colors.insert(
+                name.to_string(),
+                json!({"color": format!("#{color:06x}ff")}),
+            );
+        }
+    }
+    serde_json::from_value(json!({
+        "name": "Gray",
+        "appearance": if dark { "dark" } else { "light" },
+        "style": {"syntax": colors},
+    }))
+    .ok()
+    .map(Arc::new)
+}
+
+fn paint(shade: &Shade, dark: bool, window: &mut Window, cx: &mut App) {
+    let mode = if dark {
+        ThemeMode::Dark
+    } else {
+        ThemeMode::Light
+    };
+    Theme::change(mode, Some(window), cx);
     let custom: Value = std::fs::read(crate::data_dir().join("theme.json"))
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default();
     let custom = &custom[if dark { "dark" } else { "light" }];
-    let color = |name: &str, on_dark: u32, on_light: u32| {
+    let color = |name: &str, own: u32| {
         custom[name]
             .as_str()
             .and_then(|s| u32::from_str_radix(s.trim_start_matches('#'), 16).ok())
-            .map(hex)
-            .unwrap_or(hex(if dark { on_dark } else { on_light }))
+            .map_or(hex(own), hex)
     };
-    let accent = color("accent", 0xd4a373, 0xa9713a);
-    let accent_ink = color("accent_ink", 0x000000, 0xffffff);
-    let bg = color("background", 0x000000, 0xf7f6f4);
-    let ink = color("ink", 0xeceae7, 0x2b2a28);
-    let side = color("surface", 0x0b0b0d, 0xefeeeb);
-    let raised = color("raised", 0x141417, 0xfdfcfb);
-    let line = color("line", 0x232329, 0xdddbd7);
-    let muted = color("muted", 0x8b8a86, 0x696763);
-    let signal = color("signal", 0xd0705c, 0xb7513f);
+    let accent = color("accent", shade.accent);
+    let bg = color("background", shade.background);
+    let ink = color("ink", shade.ink);
+    let raised = color("raised", shade.raised);
+    let line = color("line", shade.line);
     let t = Theme::global_mut(cx);
+    if let Some(syntax) = syntax(shade, dark) {
+        t.highlight_theme = syntax;
+    }
     t.font_family = "Plus Jakarta Sans".into();
     t.mono_font_family = "CommitMono".into();
     t.font_size = px(14.);
@@ -47,7 +327,7 @@ pub fn apply(dark: bool, window: Option<&mut Window>, cx: &mut App) {
     t.background = bg;
     t.foreground = ink;
     t.muted = bg.blend(ink.opacity(0.06));
-    t.muted_foreground = muted;
+    t.muted_foreground = color("muted", shade.muted);
     t.border = line;
     t.input = line;
     t.ring = accent;
@@ -58,25 +338,36 @@ pub fn apply(dark: bool, window: Option<&mut Window>, cx: &mut App) {
     t.primary = accent;
     t.primary_hover = accent.opacity(0.88);
     t.primary_active = accent.opacity(0.76);
-    t.primary_foreground = accent_ink;
+    t.primary_foreground = color("accent_ink", shade.accent_ink);
     t.accent = ink.opacity(0.08);
     t.accent_foreground = ink;
-    t.danger = signal;
+    t.danger = color("signal", shade.signal);
     t.warning = accent;
-    t.success = hex(if dark { 0x8fb573 } else { 0x4f7a35 });
+    t.success = color("success", shade.success);
     t.popover = raised;
     t.popover_foreground = ink;
     t.secondary = ink.opacity(0.06);
     t.secondary_hover = ink.opacity(0.10);
     t.secondary_active = ink.opacity(0.14);
     t.secondary_foreground = ink;
-    t.sidebar = side;
+    t.sidebar = color("surface", shade.surface);
     t.sidebar_foreground = ink;
     t.sidebar_border = line;
-    t.list_hover = ink.opacity(0.06);
-    t.list_active = ink.opacity(0.10);
+    t.list_hover = ink.opacity(0.05);
+    t.list_active = ink.opacity(0.09);
     t.list_active_border = gpui_kit::transparent_black();
     t.selection = accent.opacity(0.30);
+    t.button_primary = accent;
+    t.button_primary_hover = accent.opacity(0.88);
+    t.button_primary_active = accent.opacity(0.76);
+    t.button_primary_foreground = t.primary_foreground;
+    t.table = bg;
+    t.table_even = bg;
+    t.table_head = t.sidebar;
+    t.table_head_foreground = t.muted_foreground;
+    t.table_row_border = line;
+    t.scrollbar_thumb = ink.opacity(0.18);
+    t.scrollbar_thumb_hover = ink.opacity(0.32);
     t.tokens = gpui_kit::component::ThemeTokens::from(&t.colors);
     cx.refresh_windows();
 }
@@ -102,9 +393,9 @@ pub fn ink(cx: &App) -> Ink {
     let t = cx.theme();
     Ink {
         primary: t.foreground,
-        second: t.foreground.opacity(0.78),
+        second: t.foreground.opacity(0.82),
         third: t.muted_foreground,
-        caption: t.muted_foreground.opacity(0.65),
+        caption: t.muted_foreground.opacity(0.85),
         hover: t.list_hover,
         active: t.list_active,
         line: t.border,
