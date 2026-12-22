@@ -591,7 +591,7 @@ pub async fn update_now() -> anyhow::Result<()> {
                 ) =>
         {
             println!(
-                "gray {} is current ({CHANNEL}, latest {latest})",
+                "Gray {} is current ({CHANNEL}, latest {latest})",
                 env!("CARGO_PKG_VERSION")
             );
             update_plugins_after_gray().await;
@@ -603,12 +603,12 @@ pub async fn update_now() -> anyhow::Result<()> {
         Err(_) => log::debug!("version check timed out; installing anyway"),
     }
     println!(
-        "{} updating gray ({CHANNEL})...",
+        "{} updating Gray ({CHANNEL})...",
         crate::tui::glyph("→", ">")
     );
     install()?;
     println!(
-        "{} updated. restart gray to use the new version.",
+        "{} updated. restart Gray to use the new version.",
         crate::tui::glyph("✓", "v")
     );
     update_plugins_after_gray().await;
@@ -623,7 +623,7 @@ pub(crate) fn install_unlocked() -> anyhow::Result<()> {
 pub(crate) fn install() -> anyhow::Result<()> {
     anyhow::ensure!(
         !cfg!(debug_assertions),
-        "this is a debug build — self-update would overwrite the installed gray with the release build; use scripts/install-local.sh instead"
+        "this is a debug build — self-update would overwrite the installed Gray with the release build; use scripts/install-local.sh instead"
     );
     run_installer_locked()
 }
@@ -700,7 +700,7 @@ pub async fn startup_check() {
             let ok = install_unlocked().is_ok();
             if ok {
                 crate::profile::queue_profile_warning(format!(
-                    "gray {latest} installed in the background — restart to apply"
+                    "Gray {latest} installed in the background — restart to apply"
                 ));
 
                 if let Some(w) = post_update_shadow_warning() {
@@ -716,13 +716,13 @@ pub async fn startup_check() {
         ("", "", "")
     };
     println!(
-        "{bold}gray {latest} available{off} {dim}(you have {current}){off} — update now? {dim}[y/N]{off}"
+        "{bold}Gray {latest} available{off} {dim}(you have {current}){off} — update now? {dim}[y/N]{off}"
     );
     if confirm() {
         match run_installer_locked() {
             Ok(()) => {
                 println!(
-                    "{} updated. restart gray to use {latest}.",
+                    "{} updated. restart Gray to use {latest}.",
                     crate::tui::glyph("✓", "v")
                 );
                 warn_on_shadow();

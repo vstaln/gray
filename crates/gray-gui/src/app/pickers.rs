@@ -375,7 +375,7 @@ impl GrayApp {
             for n in engine::GRAY_BUILTINS {
                 all.push(SlashRow {
                     name: (*n).into(),
-                    hint: "gray command".into(),
+                    hint: "Gray command".into(),
                     group: "Gray".into(),
                     arg: true,
                 });
@@ -385,7 +385,7 @@ impl GrayApp {
                 all.push(SlashRow {
                     name: c.name.clone(),
                     hint: if c.description.is_empty() {
-                        "gray command".into()
+                        "Gray command".into()
                     } else {
                         c.description.clone()
                     },

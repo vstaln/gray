@@ -130,7 +130,7 @@ impl GrayApp {
                 true
             }
             Err(e) => {
-                self.toast(format!("Couldn't start gray: {e}"), true);
+                self.toast(format!("Couldn't start Gray: {e}"), true);
                 false
             }
         }
@@ -420,9 +420,9 @@ impl GrayApp {
         self.engines.remove(tid);
         if self.turns.contains_key(tid) {
             let detail = if tail.is_empty() {
-                "turn ended: gray engine exited".to_string()
+                "turn ended: Gray engine exited".to_string()
             } else {
-                format!("turn ended: gray engine exited: {tail}")
+                format!("turn ended: Gray engine exited: {tail}")
             };
             self.finish_turn(tid, Err(detail), false, window, cx);
         } else if !tail.is_empty() {
@@ -603,7 +603,7 @@ impl GrayApp {
                     tid,
                     "queued",
                     "Queued",
-                    "sent while a turn was running — gray steers it in or runs it next",
+                    "sent while a turn was running — Gray steers it in or runs it next",
                 );
             }
             return;

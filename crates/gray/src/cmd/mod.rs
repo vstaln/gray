@@ -51,7 +51,7 @@ impl CmdError {
     fn local(name: &str) -> Self {
         Self(
             "local_only",
-            format!("'/{name}' needs the interactive TUI — run it in a gray session"),
+            format!("'/{name}' needs the interactive TUI — run it in a Gray session"),
         )
     }
     fn args(msg: impl Into<String>) -> Self {
@@ -645,10 +645,10 @@ async fn update_result(rest: &str) -> Result<CommandResult, CmdError> {
                 env!("GRAY_BUILD_ID"),
             ) {
                 Ok(CommandResult::text(format!(
-                    "gray {latest} available (you have {current}) — /update install to take it"
+                    "Gray {latest} available (you have {current}) — /update install to take it"
                 )))
             } else {
-                Ok(CommandResult::text(format!("gray {current} is current")))
+                Ok(CommandResult::text(format!("Gray {current} is current")))
             }
         }
         "install" | "now" | "run" => {
@@ -667,7 +667,7 @@ async fn update_result(rest: &str) -> Result<CommandResult, CmdError> {
             let text = String::from_utf8_lossy(&out.stdout).trim_end().to_string();
             if out.status.success() {
                 Ok(CommandResult::text(if text.is_empty() {
-                    "updated — restart gray (and this bridge) to run it".to_string()
+                    "updated — restart Gray (and this bridge) to run it".to_string()
                 } else {
                     text
                 }))

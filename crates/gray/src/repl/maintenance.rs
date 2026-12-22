@@ -29,7 +29,7 @@ pub(crate) async fn handle_update(tui: &TuiOpt, arg: Option<String>) {
     let current = env!("CARGO_PKG_VERSION");
     super::say(
         shared,
-        &format!("checking for a new gray ({})...", crate::update::CHANNEL),
+        &format!("checking for a new Gray ({})...", crate::update::CHANNEL),
     );
 
     let check = tokio::time::timeout(CHECK_TIMEOUT, crate::update::latest_version()).await;
@@ -54,13 +54,13 @@ pub(crate) async fn handle_update(tui: &TuiOpt, arg: Option<String>) {
         current,
         env!("GRAY_BUILD_ID"),
     ) {
-        super::say(shared, &format!("gray {current} is current"));
+        super::say(shared, &format!("Gray {current} is current"));
         return;
     }
 
     super::say(
         shared,
-        &format!("gray {latest} available (you have {current}). Install it? [y/N]"),
+        &format!("Gray {latest} available (you have {current}). Install it? [y/N]"),
     );
     if !confirm_yn().await {
         super::say(shared, "not updated");
@@ -105,7 +105,7 @@ pub(crate) async fn restart_with(tui: &TuiOpt, resume: bool) {
         Err(e) => {
             super::say(
                 shared,
-                &format!("cannot find the running binary ({e}) — restart gray yourself"),
+                &format!("cannot find the running binary ({e}) — restart Gray yourself"),
             );
             return;
         }
@@ -121,9 +121,9 @@ pub(crate) async fn restart_with(tui: &TuiOpt, resume: bool) {
     let _ = crossterm::terminal::disable_raw_mode();
     super::restore_viewport(shared);
     let line = if resumed {
-        "\r\nrestarting gray (new build, same conversation)…\r\n"
+        "\r\nrestarting Gray (new build, same conversation)…\r\n"
     } else {
-        "\r\nrestarting gray (new build)…\r\n"
+        "\r\nrestarting Gray (new build)…\r\n"
     };
     print!("{line}");
     use std::io::Write as _;

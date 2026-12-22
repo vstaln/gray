@@ -8,7 +8,7 @@ impl Tui {
     pub(crate) fn set_background(&mut self, path: Option<&std::path::Path>) -> anyhow::Result<()> {
         anyhow::ensure!(
             !matches!(self.background, BackgroundSlot::Closed),
-            "the gray session has closed"
+            "the Gray session has closed"
         );
         anyhow::ensure!(
             !self.modal_open,

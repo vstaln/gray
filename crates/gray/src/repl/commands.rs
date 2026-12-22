@@ -82,7 +82,7 @@ pub(crate) const REGISTRY: &[CmdDef] = &[
     },
     CmdDef {
         name: "update",
-        desc: "install a new gray build",
+        desc: "install a new Gray build",
         aliases: &["upgrade"],
         scope: CmdScope::Global,
         surface: CmdSurface::Text,

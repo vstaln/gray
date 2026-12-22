@@ -463,7 +463,7 @@ pub(crate) fn extra_surface_plugins(
 #[command(
     name = "gray",
     version,
-    about = "gray — a minimal, modular agent harness in Rust.",
+    about = "Gray — a minimal, modular agent harness in Rust.",
     after_help = "Run with no arguments for the interactive REPL. Use -p for one-shot print mode.",
     group(ArgGroup::new("one_shot_input").args(["print", "input_json"]))
 )]
@@ -749,7 +749,7 @@ pub enum Commands {
         revoke: bool,
     },
 
-    #[command(visible_alias = "upgrade", about = "Install a newer gray build")]
+    #[command(visible_alias = "upgrade", about = "Install a newer Gray build")]
     Update {
         #[arg(
             long,

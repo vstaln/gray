@@ -911,7 +911,7 @@ pub async fn run_repl_mode(
                             && exe_notified != w.disk_id()
                         {
                             exe_notified = w.disk_id();
-                            let notice = "gray was updated — /restart to load it".to_string();
+                            let notice = "Gray was updated — /restart to load it".to_string();
                             if t.is_home() {
                                 t.set_home_update(Some(notice));
                             } else {

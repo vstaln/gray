@@ -323,7 +323,7 @@ fn sidecar_stderr(prog: &str) -> std::process::Stdio {
         .open(&path)
     {
         Ok(mut f) => {
-            let _ = writeln!(f, "--- spawn {prog} (gray pid {})", std::process::id());
+            let _ = writeln!(f, "--- spawn {prog} (Gray pid {})", std::process::id());
             std::process::Stdio::from(f)
         }
         Err(_) => std::process::Stdio::inherit(),
@@ -716,7 +716,7 @@ impl Transport {
                 log::warn!(target: "gray_plugin", "sidecar {name} respawn failed ({failures}/{RESPAWN_MAX_FAILURES}): {e}");
                 if failures == 1 || failures == RESPAWN_MAX_FAILURES {
                     let error = if failures == RESPAWN_MAX_FAILURES {
-                        format!("{e}; giving up after {failures} attempts until gray restarts")
+                        format!("{e}; giving up after {failures} attempts until Gray restarts")
                     } else {
                         format!("{e}")
                     };
