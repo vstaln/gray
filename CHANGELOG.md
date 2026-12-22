@@ -11,6 +11,7 @@
 - **One-shot runs start faster.** Plugins that must be running at launch start together instead of one after another, and gray reads only the price fields it uses from the model catalog. Time before the first request went from about 285 ms to 236 ms with plugins, and from 82 ms to 47 ms with `--bare`.
 - **Plugins can title shell commands.** A plugin can say that `cat shot.png` reads `Viewed shot.png` instead of `Ran cat shot.png`. gray on its own still says `Ran` for everything.
 - **MCP servers work like commands.** `kit photocraft` lists that server's tools and `kit photocraft doc_new --width 100` runs one. Lists and help use these names instead of `mcp__photocraft__doc_new`, which still works. A wrong tool name now shows what the server has.
+- **gray shows the model a file edit that fails when the old text is missing,** in normal mode and `--bare`. It also asks the model to trust the facts in the task over its own assumptions.
 
 ### Fixed
 - **Servers started with `&` keep working after the command returns.** gray closed their output pipe after 2 seconds, so a server that logs to the terminal answered once and then failed. They now also keep working after gray exits.

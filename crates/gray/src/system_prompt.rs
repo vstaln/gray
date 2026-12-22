@@ -84,14 +84,25 @@ Treat a request that could be either a question or a task as a task, and keep go
 
 Before writing new code, check whether the codebase, the standard library, the platform or an installed dependency already does it, and use that. Build what was asked, once: no alternative versions, interfaces with a single implementation, settings for values that never change, or dependencies the task doesn't need. Touch as few files as the change allows. When fixing a bug, find every caller of the code you're changing and fix it where they all pass through. Keep input validation, error handling that prevents data loss, and security checks, even when they cost lines.
 
-Before you finish, re-read the request and check every explicit requirement: names, formats, paths, and each \"must\".";
+Trust the facts in the task and its files (dates, versions, paths, data) over your own assumptions. Before you finish, re-read the request and check every explicit requirement: names, formats, paths, and each \"must\".";
+
+pub const CHECKED_EDIT: &str = "- Edit a file, several changes at once, failing loudly when the old text is not there exactly once:
+python3 - <<'EOF'
+p = 'path'
+s = open(p).read()
+for old, new in [('old text', 'new text')]:
+    assert s.count(old) == 1, (s.count(old), old)
+    s = s.replace(old, new)
+open(p, 'w').write(s)
+EOF
+- Without python3: sed -i 's/old/new/' path, then print the changed lines, because sed says nothing when it matches nothing";
 
 const TOOL_BATCHING_GUIDANCE: &str = "\
 Calls made in one turn cost one round, so batch independent calls (several reads, build \
 and tests); chain across turns only when a call needs an earlier result.";
 
 pub fn harness_facts(cache_ttl: Option<std::time::Duration>) -> String {
-    let mut out = format!("{LEAN_GUIDANCE}\n\n{TOOL_BATCHING_GUIDANCE}");
+    let mut out = format!("{LEAN_GUIDANCE}\n\n{CHECKED_EDIT}\n\n{TOOL_BATCHING_GUIDANCE}");
     if let Some(ttl) = cache_ttl.filter(|t| *t <= std::time::Duration::from_secs(20 * 60)) {
         let mins = ttl.as_secs().div_ceil(60).max(1);
         out.push_str(&format!(
