@@ -317,6 +317,16 @@ pub(crate) fn spawn_key_watcher_with_typing(
                         watch_cancel.cancel();
                         return;
                     }
+                    if matches!(ev.code, KeyCode::Char('b') | KeyCode::Char('B'))
+                        && ev.modifiers.contains(KeyModifiers::CONTROL)
+                        && turn_locals
+                            .as_ref()
+                            .and_then(|l| l.executor.as_ref())
+                            .is_some_and(|e| e.background_foreground_commands())
+                    {
+                        log::info!(target: "gray_repl", "running commands sent to the background");
+                        continue;
+                    }
                     let bindings = crate::keymap::resolve_event(&ev);
                     let interrupts = bindings.contains(&crate::keymap::Binding::Action(
                         crate::keymap::Action::Interrupt,

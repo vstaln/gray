@@ -249,6 +249,10 @@ pub(crate) async fn run_prompt_turn(
         removed: false,
         connect: None,
     }));
+    crate::host::set_background_source(Some((
+        agent.executor_handle(),
+        super::jobs::session_ctx(cwd, ctx.session_id.as_deref()),
+    )));
     let turn_locals = tui_stream
         .as_ref()
         .map(|shared| key_watcher::TurnLocalCommands {

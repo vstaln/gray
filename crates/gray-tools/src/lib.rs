@@ -276,6 +276,14 @@ impl ToolExecutor for Registry {
         self.bash().is_some_and(|bash| bash.cancel_job(ctx, id))
     }
 
+    fn has_foreground_command(&self) -> bool {
+        self.bash().is_some_and(|bash| bash.has_foreground())
+    }
+
+    fn background_foreground_commands(&self) -> bool {
+        self.bash().is_some_and(|bash| bash.background_foreground())
+    }
+
     fn execute(
         &self,
         ctx: &ToolContext,

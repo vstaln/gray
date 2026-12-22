@@ -5,6 +5,7 @@
 ## [0.3.0] - 2026-12-22
 
 ### Changed
+- **Ctrl+B moves running commands to the background.** The turn carries on at once, and you hear when the command ends. `/jobs` now shows the command itself, opens its live output with enter and stops it with `u`.
 - **`gray --bare` stops a command after 300 seconds unless it asks for longer.** There was no limit before, so one stuck command could hang a whole run. Bare mode also shows 12 KiB of long output instead of 32 KiB.
 - **Shortened output keeps more of the beginning.** One third now comes from the start and two thirds from the end, instead of one tenth and nine tenths, so first errors stay visible.
 - **Images are saved as files next to the session, not as text inside it.** Each picture, video or audio clip goes into `~/.gray/sessions/<id>.media/` once, and the log points at it. Logs with images inside still open, and pruning a session deletes its media. Versions up to 0.2.63 cannot show images from logs written by this version.
@@ -18,6 +19,8 @@
 - **The whole default system prompt is "You are gray."** This applies in normal mode and `--bare`. The working-style rules, editing example, model name, working directory and list of plugin commands that gray used to add are gone. Project `AGENTS.md` files and plugins still add their own context in normal mode, and a system prompt you edited yourself is kept.
 
 ### Fixed
+- **Tables are redrawn when the window changes width.** Their borders used to be cut and wrapped.
+- **Chats with many images no longer get stuck on "an image in the conversation could not be processed".** Images wider or taller than 2000 pixels are now shrunk before they are sent.
 - **Multi-line pastes no longer auto-send every line.** Terminals that deliver pasted text as rapid keystrokes instead of a bracketed paste (such as Windows terminals) used to submit the first line and queue the rest as separate follow-up messages. Rapid bursts with newlines are now coalesced into a single paste.
 - **Voice stays inside the input box.** The recording and transcribing row was painted across the whole window and covered the line above the box. The timer and waveform now take the placeholder's place, or the box's bottom row when you have typed something.
 - **Commands that run at the same time each show their own duration.** Every card used to show the time of the slowest one.

@@ -681,7 +681,7 @@ pub(crate) async fn dispatch_command(
                                 let r = {
                                     let refresh = refresh.as_deref_mut();
                                     with_modal_sync(tui_shared, move || {
-                                        super::pager::run_pager(pages, refresh, &bg)
+                                        super::pager::run_pager(pages, refresh, &bg, false)
                                     })
                                 };
                                 if r.is_err() {

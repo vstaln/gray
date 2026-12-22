@@ -1130,7 +1130,7 @@ fn humanize_bash_notices(text: &str) -> String {
     out.join("\n")
 }
 
-const MODEL_HINTS: &[&str] = &["Read more: "];
+const MODEL_HINTS: &[&str] = &["Read more: ", "The user moved this to the background."];
 
 fn running_line(fields: &str) -> String {
     let mut parts = fields.split(" \u{00b7} ");

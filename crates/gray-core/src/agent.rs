@@ -323,6 +323,14 @@ pub trait ToolExecutor: Send + Sync {
         false
     }
 
+    fn has_foreground_command(&self) -> bool {
+        false
+    }
+
+    fn background_foreground_commands(&self) -> bool {
+        false
+    }
+
     fn execute(
         &self,
         ctx: &ToolContext,
@@ -334,6 +342,8 @@ pub trait ToolExecutor: Send + Sync {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackgroundJob {
     pub id: String,
+    pub command: String,
+    pub log: std::path::PathBuf,
     pub elapsed: Duration,
 
     pub stopping: bool,

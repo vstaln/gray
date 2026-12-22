@@ -534,7 +534,18 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
                 None => super::live_tps_suffix(pill_turn_output, pill_streamed, tui.turn_stream_ms),
             };
             let elapsed_str = format!("{:.1}s", elapsed.as_secs_f64());
-            let suffix = format!(" {elapsed_str}{pill_tok_suffix}{tps_suffix} (esc to interrupt)");
+            let can_background = tui
+                .live_tools
+                .iter()
+                .any(|t| t.running && t.started.is_some_and(|s| s.elapsed().as_secs() >= 3))
+                && crate::host::background_source()
+                    .is_some_and(|(exec, _)| exec.has_foreground_command());
+            let keys = if can_background {
+                "esc to interrupt \u{b7} ctrl+b to background"
+            } else {
+                "esc to interrupt"
+            };
+            let suffix = format!(" {elapsed_str}{pill_tok_suffix}{tps_suffix} ({keys})");
             spans.push(Span::styled(
                 suffix,
                 Style::default().fg(crate::theme::theme().tool_dim),

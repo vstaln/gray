@@ -12,6 +12,7 @@ pub(super) struct Jobs(pub(super) Mutex<BTreeMap<String, Job>>);
 
 pub(super) struct Job {
     session: Option<String>,
+    command: String,
     log: PathBuf,
     started: Instant,
     pub(super) cancel: CancellationToken,
@@ -19,6 +20,44 @@ pub(super) struct Job {
     notified: bool,
 
     stop: String,
+}
+
+#[derive(Default)]
+pub(super) struct Foreground {
+    running: std::sync::atomic::AtomicUsize,
+    detach: tokio::sync::Notify,
+}
+
+pub(super) struct ForegroundEntry<'a>(&'a Foreground);
+
+impl Foreground {
+    pub(super) fn enter(&self) -> ForegroundEntry<'_> {
+        self.running
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        ForegroundEntry(self)
+    }
+
+    pub(super) fn is_running(&self) -> bool {
+        self.running.load(std::sync::atomic::Ordering::Relaxed) > 0
+    }
+
+    pub(super) fn detach_all(&self) {
+        self.detach.notify_waiters();
+    }
+}
+
+impl ForegroundEntry<'_> {
+    pub(super) async fn detached(&self) {
+        self.0.detach.notified().await
+    }
+}
+
+impl Drop for ForegroundEntry<'_> {
+    fn drop(&mut self) {
+        self.0
+            .running
+            .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 impl Drop for Jobs {
@@ -58,6 +97,7 @@ impl Jobs {
             id.clone(),
             Job {
                 session: parent.session_id.clone(),
+                command: command.to_string(),
                 log,
                 started,
                 cancel,
@@ -112,6 +152,8 @@ impl Jobs {
                     j.started,
                     gray_core::agent::BackgroundJob {
                         id: id.clone(),
+                        command: j.command.clone(),
+                        log: j.log.clone(),
                         elapsed: j.started.elapsed(),
                         stopping: j.cancel.is_cancelled(),
                     },
