@@ -34,11 +34,15 @@ pub(crate) fn real_user_text(message: &Message) -> Option<String> {
         return None;
     }
     let text = user_summary_text(message);
-    let head = text.trim_start();
-    if head.is_empty() || SYNTHETIC_USER_PREFIXES.iter().any(|p| head.starts_with(p)) {
+    if text.trim().is_empty() || is_synthetic_user_text(&text) {
         return None;
     }
     Some(text)
+}
+
+pub(crate) fn is_synthetic_user_text(text: &str) -> bool {
+    let head = text.trim_start();
+    SYNTHETIC_USER_PREFIXES.iter().any(|p| head.starts_with(p))
 }
 
 pub(super) fn user_summary_text(message: &Message) -> String {

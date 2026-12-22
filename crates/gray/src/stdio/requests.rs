@@ -167,11 +167,11 @@ pub(crate) async fn set_model(
     let provider = v.get("provider").and_then(|p| p.as_str());
     let model = v.get("model").and_then(|m| m.as_str());
     let effort = v.get("effort").and_then(|e| e.as_str());
-    if provider.is_none() && model.is_none() {
+    if provider.is_none() && (model.is_none() && effort.is_none() || config.model.is_none()) {
         emit_result(
             id,
             false,
-            json!({"error": "set_model needs provider and/or model"}),
+            json!({"error": "set_model needs provider, model or effort"}),
         );
         return;
     }
@@ -234,8 +234,40 @@ pub(crate) async fn list_sessions(v: &Value, id: &Value) -> anyhow::Result<()> {
         return Ok(());
     };
     let store = JsonlSessionStore::new(root);
-    let summaries = crate::resume::recent_summaries(&store, all).await;
+    let summaries = match v.get("limit").and_then(Value::as_u64) {
+        Some(limit) => {
+            let cwd = if all {
+                None
+            } else {
+                Some(std::env::current_dir()?)
+            };
+            store
+                .latest_where(cwd, limit as usize, |s| {
+                    !crate::resume::is_empty_session(s) && !crate::resume::is_auxiliary_session(s)
+                })
+                .await
+        }
+        None => crate::resume::recent_summaries(&store, all).await,
+    };
     emit_result(id, true, json!({"sessions": summaries}));
+    Ok(())
+}
+
+pub(crate) async fn history(sess: &Session, v: &Value, id: &Value) -> anyhow::Result<()> {
+    let target = v
+        .get("session")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| sess.sid());
+    let Some(target) = target else {
+        anyhow::bail!("history needs session");
+    };
+    let root = default_root().ok_or_else(|| anyhow::anyhow!("session store unavailable"))?;
+    let entries = JsonlSessionStore::new(root)
+        .read_transcript(&crate::session_store::SessionId::new(&target))
+        .await?;
+    let items = super::history::items(&entries);
+    emit_result(id, true, json!({"session": target, "items": items}));
     Ok(())
 }
 

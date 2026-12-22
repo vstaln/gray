@@ -10,12 +10,13 @@ pub(crate) enum Request {
     SetModel,
     Status,
     ListSessions,
+    History,
     Resume,
     Shutdown,
 }
 
 impl Request {
-    const ALL: [Request; 12] = [
+    const ALL: [Request; 13] = [
         Request::Prompt,
         Request::Command,
         Request::Steer,
@@ -26,6 +27,7 @@ impl Request {
         Request::SetModel,
         Request::Status,
         Request::ListSessions,
+        Request::History,
         Request::Resume,
         Request::Shutdown,
     ];
@@ -69,14 +71,23 @@ impl Request {
             Request::SetModel => (
                 "set_model",
                 "`provider?`, `model?`, `effort?`",
-                "`/models` semantics, incl. variant suffixes and clamping",
+                "`/models` semantics, incl. variant suffixes and clamping; at least one field",
             ),
             Request::Status => (
                 "status",
                 "—",
                 "session/model/context/usage snapshot, `turn_in_flight`, `queued_inputs`",
             ),
-            Request::ListSessions => ("list_sessions", "`all?`", "saved sessions for this cwd"),
+            Request::ListSessions => (
+                "list_sessions",
+                "`all?`, `limit?`",
+                "saved sessions for this cwd, newest first",
+            ),
+            Request::History => (
+                "history",
+                "`session?`",
+                "a saved session as ordered `items` (`user`, `thinking`, `text`, `tool`, `notice`, `compacted`, `turn_end`), compacted turns included; reads the file without opening the session",
+            ),
             Request::Resume => (
                 "resume",
                 "`session`, `last?`, `all?`",
@@ -153,7 +164,7 @@ impl Event {
             Event::ToolCall => ("tool_call", "`id`, `name`, `args`"),
             Event::ToolResult => (
                 "tool_result",
-                "`id`, `name`, `output`, `is_error` (output ~8K, secrets redacted)",
+                "`id`, `name`, `args`, `output`, `exit?`, `is_error` (output ~8K, secrets redacted)",
             ),
             Event::Usage => ("usage", "`step: true`, `usage`"),
             Event::TurnUsage => ("turn_usage", "`usage`, `stop_reason`"),

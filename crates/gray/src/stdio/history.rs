@@ -1,0 +1,136 @@
+use std::collections::HashMap;
+
+use serde_json::{Value, json};
+
+use super::events::tool_result_view;
+use crate::composer::transcript::{
+    SyntheticNotice, is_media_stub_text, media_stub_saved_path, split_synthetic_prompt,
+};
+use crate::session_store::{SessionEntry, is_synthetic_user_text};
+use gray_core::{ContentBlock, Role};
+
+pub(crate) fn tool_call_view(name: &str, args: &Value) -> (String, Value) {
+    if gray_core::kit::is_kit_name(name)
+        && let Some((target, inner)) = gray_core::kit::run_request(args)
+    {
+        return (target, inner);
+    }
+    (name.to_string(), args.clone())
+}
+
+pub(crate) fn items(entries: &[SessionEntry]) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    let mut tools: HashMap<String, usize> = HashMap::new();
+    let mut boundary = 0;
+    for entry in entries {
+        if entry.compaction_boundary {
+            boundary = entry.timestamp;
+            out.push(json!({"kind": "compacted", "at": entry.timestamp}));
+            continue;
+        }
+        if entry.timestamp < boundary {
+            continue;
+        }
+        let at = entry.timestamp;
+        let msg = &entry.message;
+        for block in &msg.content {
+            match block {
+                ContentBlock::ToolUse { id, name, args, .. } if !tools.contains_key(id) => {
+                    let (name, args) = tool_call_view(name, args);
+                    tools.insert(id.clone(), out.len());
+                    out.push(
+                        json!({"kind": "tool", "id": id, "name": name, "args": args, "at": at}),
+                    );
+                }
+                ContentBlock::ToolResult {
+                    id,
+                    content,
+                    is_error,
+                    elapsed_ms,
+                } => {
+                    let Some(item) = tools.get(id).and_then(|i| out.get_mut(*i)) else {
+                        continue;
+                    };
+                    if item.get("output").is_some() {
+                        continue;
+                    }
+                    let name = item["name"].as_str().unwrap_or("tool").to_string();
+                    let (output, exit) = tool_result_view(&name, Some(&item["args"]), content);
+                    item["output"] = json!(output);
+                    item["exit"] = json!(exit);
+                    item["is_error"] = json!(is_error);
+                    item["elapsed_ms"] = json!(elapsed_ms);
+                }
+                ContentBlock::Thinking { text, .. }
+                    if msg.role == Role::Assistant && !text.trim().is_empty() =>
+                {
+                    out.push(json!({"kind": "thinking", "text": text, "at": at}));
+                }
+                ContentBlock::Text { text }
+                    if msg.role == Role::Assistant
+                        && !text.trim().is_empty()
+                        && text.trim() != "(empty)" =>
+                {
+                    out.push(json!({"kind": "text", "text": text, "at": at}));
+                }
+                _ => {}
+            }
+        }
+        if msg.role == Role::User {
+            push_user(msg, at, &mut out);
+        }
+        if let Some(ms) = entry.duration_ms {
+            out.push(
+                json!({"kind": "turn_end", "duration_ms": ms, "usage": entry.usage, "at": at}),
+            );
+        }
+    }
+    out
+}
+
+fn push_user(msg: &gray_core::Message, at: u64, out: &mut Vec<Value>) {
+    let from_tool = msg
+        .content
+        .iter()
+        .any(|b| matches!(b, ContentBlock::ToolResult { .. }));
+    let mut text = String::new();
+    let mut attachments: Vec<String> = Vec::new();
+    for block in &msg.content {
+        match block {
+            ContentBlock::Text { text: t } if is_media_stub_text(t) => {
+                if !from_tool && let Some(path) = media_stub_saved_path(t) {
+                    attachments.push(path.display().to_string());
+                }
+            }
+            ContentBlock::Text { text: t } => {
+                if !text.is_empty() {
+                    text.push('\n');
+                }
+                text.push_str(t);
+            }
+            ContentBlock::Image { media_type, data }
+            | ContentBlock::Media {
+                media_type, data, ..
+            } if !from_tool => {
+                if let Some(path) = gray_core::paths::materialize_media(media_type, data) {
+                    attachments.push(path.display().to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    let (visible, notices) = split_synthetic_prompt(&text);
+    let relayed = visible.starts_with(crate::session_send::SEND_FROM_PREFIX);
+    if (relayed || !msg.injected && !is_synthetic_user_text(&visible))
+        && !(visible.trim().is_empty() && attachments.is_empty())
+    {
+        out.push(
+            json!({"kind": "user", "text": visible.trim(), "attachments": attachments, "at": at}),
+        );
+    }
+    for notice in notices {
+        if let SyntheticNotice::Dim(line) = notice {
+            out.push(json!({"kind": "notice", "text": line, "at": at}));
+        }
+    }
+}

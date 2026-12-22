@@ -44,9 +44,10 @@ turn, `{"steered": true}` if the running turn consumed them.
 | `approve` | `ask_id`, `answers` | answer an `ask`; `answers` = `{question_id: [label, …]}`; fails if no such ask is open |
 | `list_commands` | — | builtin registry + plugin commands |
 | `list_models` | `live?` | the catalog schema of `gray --dump-models`, with this session's effort levels |
-| `set_model` | `provider?`, `model?`, `effort?` | `/models` semantics, incl. variant suffixes and clamping |
+| `set_model` | `provider?`, `model?`, `effort?` | `/models` semantics, incl. variant suffixes and clamping; at least one field |
 | `status` | — | session/model/context/usage snapshot, `turn_in_flight`, `queued_inputs` |
-| `list_sessions` | `all?` | saved sessions for this cwd |
+| `list_sessions` | `all?`, `limit?` | saved sessions for this cwd, newest first |
+| `history` | `session?` | a saved session as ordered `items` (`user`, `thinking`, `text`, `tool`, `notice`, `compacted`, `turn_end`), compacted turns included; reads the file without opening the session |
 | `resume` | `session`, `last?`, `all?` | `/resume` through the real handler |
 | `shutdown` | — | graceful exit: hooks then shell tasks; `quit` is an alias |
 
@@ -63,7 +64,7 @@ Turn-local events carry `turn_id` + `req`; ambient ones carry `req: null`.
 | `tool_start` | `id`, `name` |
 | `tool_progress` | `id`, `name`, `args_so_far` |
 | `tool_call` | `id`, `name`, `args` |
-| `tool_result` | `id`, `name`, `output`, `is_error` (output ~8K, secrets redacted) |
+| `tool_result` | `id`, `name`, `args`, `output`, `exit?`, `is_error` (output ~8K, secrets redacted) |
 | `usage` | `step: true`, `usage` |
 | `turn_usage` | `usage`, `stop_reason` |
 | `steered` | `text` |

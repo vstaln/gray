@@ -95,6 +95,18 @@ fn disclose(text: &str, cap: usize) -> String {
     }
 }
 
+pub(crate) fn tool_result_view(
+    name: &str,
+    args: Option<&Value>,
+    output: &str,
+) -> (String, Option<String>) {
+    let plain = crate::tool_fmt::plain_tool_output(name, args, output);
+    (
+        disclose(&strip_ansi(&plain), OUTPUT_CAP),
+        crate::tool_fmt::failed_exit_label(name, output),
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn on_agent_event(
     ev: &AgentEvent,
@@ -148,6 +160,7 @@ pub(crate) fn on_agent_event(
             } else {
                 entry.name.clone()
             };
+            let (name, args) = super::history::tool_call_view(&name, args);
             emit(
                 Event::ToolCall,
                 json!({
@@ -173,13 +186,22 @@ pub(crate) fn on_agent_event(
                     (name, p.args)
                 })
                 .unwrap_or_else(|| ("tool".to_string(), None));
+            let (name, args) = match &args {
+                Some(args) => {
+                    let (name, args) = super::history::tool_call_view(&name, args);
+                    (name, Some(args))
+                }
+                None => (name, None),
+            };
+            let (output, exit) = tool_result_view(&name, args.as_ref(), output);
             emit(
                 Event::ToolResult,
                 json!({
                     "id": id,
                     "name": name,
                     "args": args,
-                    "output": disclose(output, OUTPUT_CAP),
+                    "output": output,
+                    "exit": exit,
                     "is_error": is_error,
                 }),
             );

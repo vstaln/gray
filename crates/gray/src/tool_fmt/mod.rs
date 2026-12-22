@@ -1391,6 +1391,21 @@ fn drop_success_header(output: &str) -> String {
     }
 }
 
+pub(crate) fn plain_tool_output(
+    tool_name: &str,
+    args: Option<&serde_json::Value>,
+    output: &str,
+) -> String {
+    if tool_name == "bash" {
+        let output = drop_view_echo(args, output.trim());
+        strip_bash_summary(&strip_shell_fence(&humanize_bash_notices(
+            &drop_success_header(output),
+        )))
+    } else {
+        strip_shell_fence(output.trim())
+    }
+}
+
 fn strip_bash_summary(text: &str) -> String {
     let mut lines: Vec<&str> = text.lines().collect();
     if lines.first().is_some_and(|l| bash_exit_label(l).is_some()) {
@@ -1412,17 +1427,22 @@ fn bash_exit_label(line: &str) -> Option<&str> {
         .then_some(label)
 }
 
-pub fn append_bash_exit(headers: &mut [Line<'static>], name: &str, output: &str) {
-    let Some(line) = headers.first_mut().filter(|_| name == "bash") else {
-        return;
-    };
-    let Some(exit) = output
+pub(crate) fn failed_exit_label(name: &str, output: &str) -> Option<String> {
+    output
         .trim_start()
         .lines()
         .next()
+        .filter(|_| name == "bash")
         .and_then(bash_exit_label)
         .filter(|label| !label.starts_with("exit 0"))
-    else {
+        .map(str::to_string)
+}
+
+pub fn append_bash_exit(headers: &mut [Line<'static>], name: &str, output: &str) {
+    let Some(line) = headers.first_mut() else {
+        return;
+    };
+    let Some(exit) = failed_exit_label(name, output) else {
         return;
     };
     line.spans.push(Span::styled(
@@ -1515,14 +1535,7 @@ pub fn format_tool_result_lines_with_context(
         return Vec::new();
     }
 
-    let trimmed = if tool_name == "bash" {
-        let output = drop_view_echo(args, output.trim());
-        strip_bash_summary(&strip_shell_fence(&humanize_bash_notices(
-            &drop_success_header(output),
-        )))
-    } else {
-        strip_shell_fence(output.trim())
-    };
+    let trimmed = plain_tool_output(tool_name, args, output);
     let mut rows = if trimmed.is_empty() {
         Vec::new()
     } else if let Some(text) = web::web_body_text(tool_name, &trimmed) {

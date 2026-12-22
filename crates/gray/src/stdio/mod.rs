@@ -1,4 +1,5 @@
 pub(crate) mod events;
+mod history;
 pub mod protocol;
 mod requests;
 
@@ -730,6 +731,7 @@ pub async fn run_stdio_mode(
                         Ok(())
                     }
                     Some(Request::ListSessions) => requests::list_sessions(&v, &id).await,
+                    Some(Request::History) => requests::history(&sess, &v, &id).await,
                     Some(Request::Resume) => {
                         requests::resume(&mut sess, config, &cwd, &tui, &v, &id).await;
                         Ok(())
