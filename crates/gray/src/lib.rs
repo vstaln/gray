@@ -111,18 +111,16 @@ Trust the facts in the task and its files (dates, versions, paths, data) over yo
 
 Until you are done, each reply should say briefly what you are doing and include at least one tool call.";
 
-const BARE_SHELL_EXAMPLES: &str = "Useful commands:
-- Create a file: cat <<'EOF' > path ... EOF
-{EDIT}
+const BARE_SHELL_EXAMPLES: &str = "- Create a file: cat <<'EOF' > path ... EOF
 - View lines with numbers: nl -ba path | sed -n '10,20p'
-- Start a server: nohup CMD > /tmp/NAME.log 2>&1 & (run tests and builds in the foreground, with a larger timeout if they need it)
+- Start a server, in its own tool call so a later timeout cannot stop it: nohup CMD > /tmp/NAME.log 2>&1 & (run tests and builds in the foreground, with a larger timeout if they need it)
 
 When commands do not depend on each other, send them as separate tool calls in one reply; they run at the same time.";
 
 pub fn bare_sys_prompt() -> String {
     format!(
-        "{BARE_CORE}\n\n{}",
-        BARE_SHELL_EXAMPLES.replace("{EDIT}", system_prompt::CHECKED_EDIT)
+        "{BARE_CORE}\n\nUseful commands:\n{}\n{BARE_SHELL_EXAMPLES}",
+        system_prompt::CHECKED_EDIT
     )
 }
 

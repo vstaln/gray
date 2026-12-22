@@ -18,7 +18,7 @@ use crate::shell::contract::{
 };
 use crate::shell::exit::exit_report;
 use crate::shell::fence::fence;
-use crate::shell::kill::{stop_foreground, term_then_kill};
+use crate::shell::kill::term_then_kill;
 use crate::shell::pump::{MemView, Pump, now_grindmill};
 use crate::shell::spawn::{PluginEnv, spawn};
 use crate::shell::view::{
@@ -268,7 +268,7 @@ fn tool_def(jobs: bool) -> ToolDef {
         return ToolDef::new(
             "bash",
             format!(
-                "Run a shell command. It is stopped at `timeout`; processes it started with `&` keep running. {VIEW}"
+                "Run a shell command. At `timeout` it is stopped with everything it started. {VIEW}"
             ),
             json!({
                 "type": "object",
@@ -757,32 +757,20 @@ async fn settle_command(
     #[cfg(not(unix))]
     let pipe_open = false;
     #[cfg(not(unix))]
-    let mut detached_group = false;
+    let detached_group = false;
 
     let timed_out = matches!(cause, Cause::Timeout);
     let first_line: Option<String> = match cause {
         Cause::Exit => None,
 
         Cause::Timeout | Cause::Cancel => {
-            let stop = async {
-                if timed_out {
-                    stop_foreground(target, TERM_KILL_GRACE).await
-                } else {
-                    term_then_kill(target, TERM_KILL_GRACE)
-                        .await
-                        .map(|()| false)
-                }
-            };
-            match tokio::try_join!(stop, async {
+            match tokio::try_join!(term_then_kill(target, TERM_KILL_GRACE), async {
                 child
                     .wait()
                     .await
                     .map_err(|e| format!("failed to wait for command: {e}"))
             }) {
-                Ok((survivors, st)) => {
-                    exited = Some(st);
-                    detached_group = survivors;
-                }
+                Ok(((), st)) => exited = Some(st),
                 Err(e) => {
                     let _ = child.start_kill();
                     abort_pump(pump).await;
@@ -791,7 +779,7 @@ async fn settle_command(
             }
             Some(if timed_out {
                 format!(
-                    "timed out after {}s and was stopped \u{b7} rerun with a larger `timeout` (max {MAX_TIMEOUT_SECS}s) if it needs longer",
+                    "timed out after {}s; it and everything it started were stopped \u{b7} rerun with a larger `timeout` (max {MAX_TIMEOUT_SECS}s) if it needs longer",
                     secs.unwrap_or_default()
                 )
             } else {

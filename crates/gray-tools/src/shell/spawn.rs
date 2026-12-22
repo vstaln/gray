@@ -357,7 +357,6 @@ fn spawn_child(cmd: &mut Command) -> io::Result<Spawned> {
                 if check_setsid(libc::setsid()).is_err() {
                     return Err(io::Error::last_os_error());
                 }
-                libc::signal(libc::SIGINT, libc::SIG_DFL);
                 Ok(())
             });
         }

@@ -15,7 +15,6 @@
 
 ### Fixed
 - **Servers started with `&` keep working after the command returns.** gray closed their output pipe after 2 seconds, so a server that logs to the terminal answered once and then failed. They now also keep working after gray exits.
-- **A timeout in `gray --bare` stops only the stuck command.** On Linux, servers the command started keep running, and the result says so.
 - Links in long chats stay clickable in Ghostty. gray used one link slot per letter and per image cell, so Ghostty ran out and dropped the rest.
 - Links also work on text printed while a menu window was open, on wrapped lines that contain bullets or curly quotes, and on paths with a line number such as `main.rs:12`.
 - Recap cards use the new width after the window is resized.
