@@ -173,6 +173,7 @@ pub struct Tui {
 
     markdown_renderer: gray_markdown::StreamingMarkdownRenderer,
     committed_markdown_lines: usize,
+    committed_markdown_bytes: usize,
     reveal_buf: String,
     reveal_pacing: bool,
     feeding_markdown: bool,
@@ -266,6 +267,7 @@ pub enum TranscriptEntry {
     StyledLines {
         lines: Vec<Line<'static>>,
         hyperlinks: Vec<HyperlinkTarget>,
+        table_source: Option<String>,
     },
 
     ThinkingRun(String),
@@ -429,6 +431,7 @@ impl Tui {
                 true,
             ),
             committed_markdown_lines: 0,
+            committed_markdown_bytes: 0,
             reveal_buf: String::new(),
             reveal_pacing: false,
             feeding_markdown: false,
