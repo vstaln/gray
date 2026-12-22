@@ -97,7 +97,12 @@ pub(super) fn load_media(dir: &Path, blocks: &mut [ContentBlock]) {
         let Some(name) = data.strip_prefix(REF_PREFIX) else {
             continue;
         };
-        match std::fs::read(dir.join(name)) {
+        let bytes = if name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit()) {
+            std::fs::read(dir.join(name))
+        } else {
+            Err(std::io::Error::other("not a stored media name"))
+        };
+        match bytes {
             Ok(bytes) => *data = STANDARD.encode(bytes),
             Err(e) => {
                 log::warn!(
