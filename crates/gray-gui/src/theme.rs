@@ -467,8 +467,8 @@ pub fn paint(skin: &Skin, prefs: &Prefs, window: &mut Window, cx: &mut App) {
     t.mono_font_family = prefs.code_font();
     t.font_size = px(prefs.size("text_size", TEXT_SIZE));
     t.mono_font_size = px(prefs.size("code_size", CODE_SIZE));
-    t.radius = px(6.);
-    t.radius_lg = px(12.);
+    t.radius = px(8.);
+    t.radius_lg = px(14.);
     t.background = bg;
     t.foreground = ink;
     t.muted = bg.blend(ink.opacity(0.06));

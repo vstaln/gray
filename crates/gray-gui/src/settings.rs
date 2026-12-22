@@ -44,7 +44,7 @@ impl Gray {
         let mut out = h_flex()
             .p(px(3.))
             .gap(px(2.))
-            .rounded(px(9.))
+            .rounded(px(10.))
             .bg(ink.active);
         for (name, on, act) in options {
             out = out.child(
@@ -52,7 +52,7 @@ impl Gray {
                     .id(SharedString::from(format!("{id}-{name}")))
                     .h(ink.size(26.))
                     .px(px(12.))
-                    .rounded(px(6.))
+                    .rounded(px(8.))
                     .text_size(ink.size(12.))
                     .cursor_pointer()
                     .text_color(if on { ink.primary } else { ink.third })
@@ -106,7 +106,7 @@ impl Gray {
             .h(ink.size(28.))
             .px(px(8.))
             .gap(px(6.))
-            .rounded(px(6.))
+            .rounded(px(8.))
             .cursor_pointer()
             .text_color(ink.second)
             .hover(|s| s.bg(ink.hover))
@@ -134,7 +134,7 @@ impl Gray {
             .child(
                 h_flex()
                     .h(px(72.))
-                    .rounded(px(10.))
+                    .rounded(px(12.))
                     .overflow_hidden()
                     .border_2()
                     .border_color(if on { ink.accent } else { hex(shade.line) })
@@ -256,7 +256,7 @@ impl Gray {
                 .min_w(px(96.))
                 .px(px(10.))
                 .justify_center()
-                .rounded(px(6.))
+                .rounded(px(8.))
                 .border_1()
                 .border_color(if live { ink.accent } else { ink.line })
                 .text_size(ink.size(12.))
