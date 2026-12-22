@@ -118,6 +118,9 @@ pub struct Manifest {
 
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub composite_rows: Vec<CompositeRowDecl>,
+
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub command_labels: Vec<CommandLabel>,
     #[serde(skip)]
     pub provider_errors: Vec<ProviderValidationError>,
 }
@@ -182,7 +185,6 @@ pub fn parse_tool_entry(v: &Value) -> Option<ToolDef> {
         .and_then(Value::as_bool)
         .unwrap_or(false);
     def.hide_body = obj.get("body").and_then(Value::as_bool) == Some(false);
-    def.direct_tool = obj.get("direct_tool").and_then(Value::as_bool) == Some(true);
     if let Some(label) = obj.get("label").and_then(|l| l.as_str()) {
         let label = label.trim();
         if !label.is_empty() {
@@ -214,26 +216,12 @@ pub fn completion_args(v: &Value) -> Vec<String> {
 }
 
 pub(crate) fn parse_tools(tools: &Value) -> Vec<(ToolDef, &Value)> {
-    let mut parsed: Vec<(ToolDef, &Value)> = tools
+    tools
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|raw| Some((parse_tool_entry(raw)?, raw)))
-        .collect();
-    let mut extra = Vec::new();
-    for (def, _) in parsed.iter_mut().filter(|(def, _)| def.direct_tool).skip(1) {
-        def.direct_tool = false;
-        extra.push(def.name.as_str());
-    }
-    if !extra.is_empty() {
-        static WARNED: std::sync::Mutex<std::collections::BTreeSet<String>> =
-            std::sync::Mutex::new(std::collections::BTreeSet::new());
-        let extra = extra.join(", ");
-        if WARNED.lock().is_ok_and(|mut w| w.insert(extra.clone())) {
-            log::warn!("a plugin can have one direct tool; available through kit instead: {extra}");
-        }
-    }
-    parsed
+        .collect()
 }
 
 pub fn manifest_tools(v: &Value) -> Vec<ToolDef> {
@@ -359,9 +347,64 @@ impl Manifest {
                 v.get("composite_rows").cloned().unwrap_or_default(),
             )
             .unwrap_or_default(),
+            command_labels: serde_json::from_value(
+                v.get("command_labels").cloned().unwrap_or_default(),
+            )
+            .unwrap_or_default(),
             provider_errors,
         }
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CommandLabel {
+    pub label: String,
+    pub commands: Vec<String>,
+}
+
+static COMMAND_LABELS: std::sync::RwLock<Vec<CommandLabel>> = std::sync::RwLock::new(Vec::new());
+
+pub(crate) fn set_command_labels(manifests: &[Manifest]) {
+    *COMMAND_LABELS.write().unwrap_or_else(|e| e.into_inner()) = manifests
+        .iter()
+        .flat_map(|m| m.command_labels.clone())
+        .collect();
+}
+
+pub fn command_label(command: &str) -> Option<(String, String)> {
+    let rules = COMMAND_LABELS.read().unwrap_or_else(|e| e.into_inner());
+    rules.iter().find_map(|rule| {
+        let pattern = rule.commands.iter().find(|p| glob(p, command))?;
+        let fixed = pattern
+            .split_whitespace()
+            .take_while(|w| !w.contains('*'))
+            .count();
+        let shown = (0..fixed).fold(command.trim(), |rest, _| {
+            rest.split_once(char::is_whitespace)
+                .map_or("", |(_, tail)| tail.trim_start())
+        });
+        Some((rule.label.clone(), shown.to_string()))
+    })
+}
+
+fn glob(pattern: &str, text: &str) -> bool {
+    let (pattern, text) = (pattern.to_ascii_lowercase(), text.to_ascii_lowercase());
+    let mut parts = pattern.split('*');
+    let first = parts.next().unwrap_or("");
+    let Some(mut rest) = text.strip_prefix(first) else {
+        return false;
+    };
+    let mut parts: Vec<&str> = parts.collect();
+    let Some(last) = parts.pop() else {
+        return rest.is_empty();
+    };
+    for part in parts {
+        let Some(at) = rest.find(part) else {
+            return false;
+        };
+        rest = &rest[at + part.len()..];
+    }
+    rest.ends_with(last)
 }
 
 pub use gray_core::agent::{CommandOutcome, InputSubmit, KeyPress, KeyReply, ToolBefore};

@@ -66,16 +66,11 @@ impl Tui {
     }
 
     pub(crate) fn flush_modal_pending(&mut self) {
-        if self.modal_pending.is_empty() {
+        let pending = std::mem::take(&mut self.modal_pending);
+        if pending.is_empty() {
             return;
         }
-        let pending = std::mem::take(&mut self.modal_pending);
-        for item in pending {
-            match item {
-                PendingInsert::Rows(lines, bg) => self.insert_paragraph(&lines, bg),
-                PendingInsert::Styled(rows) => self.insert_styled_rows(rows),
-            }
-        }
+        self.insert_rows(pending);
         let _ = self.draw();
     }
 
@@ -87,16 +82,7 @@ impl Tui {
         let Some(rows) = self.insert_batch.take() else {
             return;
         };
-        if rows.is_empty() {
-            return;
-        }
-        self.atomic(|t| {
-            let _ = draw::settle_band(t);
-            let total_h = rows.len() as u16;
-            let _ = t.terminal.insert_before(total_h, |buf| {
-                transcript::paint_insert_rows(buf, &rows);
-            });
-        });
+        self.insert_rows(rows);
     }
 
     pub(crate) fn draw(&mut self) -> anyhow::Result<()> {

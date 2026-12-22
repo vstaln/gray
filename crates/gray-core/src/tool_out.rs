@@ -10,6 +10,8 @@ pub const MAX_LINES: usize = 2000;
 
 pub const DEFAULT_INLINE_BYTES: usize = 32 * 1024;
 
+pub const BARE_INLINE_BYTES: usize = 12 * 1024;
+
 pub const MIN_INLINE_BYTES: usize = 1024;
 
 static INLINE_BYTES: AtomicUsize = AtomicUsize::new(DEFAULT_INLINE_BYTES);

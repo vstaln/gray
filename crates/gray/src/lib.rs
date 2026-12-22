@@ -104,17 +104,24 @@ Work through the task step by step, iterating on problems as they appear:
 3. Change the source to fix it.
 4. Run the script again to confirm the fix.
 5. Try the edge cases.
-6. When it works, stop and reply with a short summary and no tool call.
+6. Read the task again and check every requirement it states: names, files, formats and outputs.
+7. When it all holds, stop and reply with a short summary and no tool call.
+
+Trust the facts in the task and its files (dates, versions, paths, data) over your own assumptions.
 
 Until you are done, each reply should say briefly what you are doing and include at least one tool call.";
 
-const BARE_SHELL_EXAMPLES: &str = "Useful commands:
-- Create a file: cat <<'EOF' > path ... EOF
-- Replace text: sed -i 's/old/new/' path (first match per line; add g for all; prefix 10,20 for a line range)
-- View lines with numbers: nl -ba path | sed -n '10,20p'";
+const BARE_SHELL_EXAMPLES: &str = "- Create a file: cat <<'EOF' > path ... EOF
+- View lines with numbers: nl -ba path | sed -n '10,20p'
+- Start a server, in its own tool call so a later timeout cannot stop it: nohup CMD > /tmp/NAME.log 2>&1 & (run tests and builds in the foreground, with a larger timeout if they need it)
+
+When commands do not depend on each other, send them as separate tool calls in one reply; they run at the same time.";
 
 pub fn bare_sys_prompt() -> String {
-    format!("{BARE_CORE}\n\n{BARE_SHELL_EXAMPLES}")
+    format!(
+        "{BARE_CORE}\n\nUseful commands:\n{}\n{BARE_SHELL_EXAMPLES}",
+        system_prompt::CHECKED_EDIT
+    )
 }
 
 pub fn sys_prompt_path() -> anyhow::Result<PathBuf> {
@@ -368,11 +375,11 @@ async fn build_agent_inner(
         .ok()
         .map(|p| crate::setup::catalog::load_saved_config_at(&p))
         .unwrap_or_default();
-    gray_core::tool_out::set_inline_bytes(
-        saved
-            .tool_inline_bytes
-            .unwrap_or(gray_core::tool_out::DEFAULT_INLINE_BYTES),
-    );
+    gray_core::tool_out::set_inline_bytes(saved.tool_inline_bytes.unwrap_or(if config.bare {
+        gray_core::tool_out::BARE_INLINE_BYTES
+    } else {
+        gray_core::tool_out::DEFAULT_INLINE_BYTES
+    }));
     crate::cache::set_cold_confirm_usd(if config.uses_plugin_credentials() {
         0.0
     } else {

@@ -361,11 +361,9 @@ pub(crate) fn file_links(lines: &[Line<'static>], first_id: u32) -> Vec<Hyperlin
         let content = line_text(line);
         for range in path_tokens(&content) {
             let token = &content[range.clone()];
-            let path = gray_core::paths::expand_tilde(token)
-                .unwrap_or_else(|| std::path::PathBuf::from(token));
-            if std::fs::metadata(&path).is_err() {
+            let Some(path) = existing_path(token) else {
                 continue;
-            }
+            };
             let column_range = margin_columns(&content, range);
             out.push(HyperlinkTarget {
                 line_index,
@@ -377,6 +375,29 @@ pub(crate) fn file_links(lines: &[Line<'static>], first_id: u32) -> Vec<Hyperlin
         }
     }
     out
+}
+
+static LINE_SUFFIX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?::\d+(?:[:-]\d+)?|#L\d+(?:-L?\d+)?)$").expect("line suffix pattern")
+});
+
+pub(crate) fn existing_path(token: &str) -> Option<std::path::PathBuf> {
+    let bare = LINE_SUFFIX.replace(token, "");
+    [token, bare.as_ref()].into_iter().find_map(|t| {
+        let path = match gray_core::paths::expand_tilde(t) {
+            Some(path) => path,
+            None => std::env::current_dir().ok()?.join(t),
+        };
+        path.exists().then_some(path)
+    })
+}
+
+pub(crate) fn openable(url: &str) -> String {
+    let local = url.strip_prefix("file://").unwrap_or(url);
+    if local.is_empty() || local.contains("://") {
+        return url.to_string();
+    }
+    existing_path(local).map_or_else(|| url.to_string(), |path| file_url(&path))
 }
 
 pub(crate) fn file_url(path: &std::path::Path) -> String {

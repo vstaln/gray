@@ -4,13 +4,15 @@ use tokio::process::Child;
 
 pub const DEFAULT_TIMEOUT_SECS: u64 = 120;
 
+pub const BARE_TIMEOUT_SECS: u64 = 300;
+
 pub const MAX_TIMEOUT_SECS: u64 = 3600;
 
 pub const SLEEP_SLACK_SECS: u64 = 30;
 pub const VIEW_BUDGET_LINES: usize = 2000;
-pub const VIEW_HEAD_FRACTION: f32 = 0.1;
+pub const VIEW_HEAD_FRACTION: f32 = 1.0 / 3.0;
 pub fn mem_head_bytes() -> usize {
-    gray_core::tool_out::inline_bytes() / 8
+    gray_core::tool_out::inline_bytes() / 3
 }
 
 pub fn mem_tail_bytes() -> usize {

@@ -12,8 +12,9 @@ use tokio::task::JoinHandle;
 #[cfg(unix)]
 use crate::shell::contract::EXIT_STDIO_GRACE_MS;
 use crate::shell::contract::{
-    DEFAULT_TIMEOUT_SECS, DETACHED_DRAIN_TIMEOUT, MAX_TIMEOUT_SECS, PUMP_DRAIN_TIMEOUT,
-    PumpSummary, SLEEP_SLACK_SECS, TERM_KILL_GRACE, VIEW_BUDGET_LINES, View, inline_budget_bytes,
+    BARE_TIMEOUT_SECS, DEFAULT_TIMEOUT_SECS, DETACHED_DRAIN_TIMEOUT, MAX_TIMEOUT_SECS,
+    PUMP_DRAIN_TIMEOUT, PumpSummary, SLEEP_SLACK_SECS, TERM_KILL_GRACE, VIEW_BUDGET_LINES, View,
+    inline_budget_bytes,
 };
 use crate::shell::exit::exit_report;
 use crate::shell::fence::fence;
@@ -112,27 +113,35 @@ impl BashTool {
         &self,
         ctx: &ToolContext,
         tail: &str,
+        always: bool,
         earlier: ToolOutput,
     ) -> ToolOutput {
-        let succeeded = !earlier.is_error
+        let running = earlier.content.starts_with("still running ");
+        let succeeded = !running
+            && (always || !earlier.is_error)
             && earlier
                 .content
                 .lines()
                 .take_while(|l| !l.starts_with("<untrusted-output>"))
-                .all(|l| !l.starts_with("exit ") || l.starts_with("exit 0 ("));
+                .all(|l| always || !l.starts_with("exit ") || l.starts_with("exit 0 ("));
         if !succeeded {
+            let why = if running {
+                "earlier command is still running"
+            } else {
+                "earlier command did not succeed"
+            };
             let mut out = earlier;
-            out.content.push_str(&format!(
-                "\n[not run: `{}` (earlier command did not succeed)]",
-                tail.trim()
-            ));
+            out.content
+                .push_str(&format!("\n[not run: `{}` ({why})]", tail.trim()));
             return out;
         }
         let cwd = self.session_cwd(ctx);
         match image_paths(tail).and_then(|paths| claim_images(&paths, &cwd)) {
             Some(mut shown) => {
-                shown.content.push_str("\n\n");
-                shown.content.push_str(&earlier.content);
+                if earlier.content.trim() != "no output" {
+                    shown.content.push_str("\n\n");
+                    shown.content.push_str(&earlier.content);
+                }
                 shown
             }
             None => {
@@ -185,16 +194,20 @@ impl Tool for BashTool {
             return out;
         }
         let (command, image_tail) = match split_image_tail(&command) {
-            Some((prefix, tail)) => (prefix.to_string(), Some(tail.to_string())),
+            Some(split) => (
+                split.prefix.to_string(),
+                Some((split.tail.to_string(), split.always)),
+            ),
             None => (command, None),
         };
 
         let detach = jobs_enabled();
-        let secs = if detach {
-            Some(explicit.unwrap_or_else(|| block_bound(&command)))
+        let default = if detach {
+            DEFAULT_TIMEOUT_SECS
         } else {
-            explicit
+            BARE_TIMEOUT_SECS
         };
+        let secs = Some(explicit.unwrap_or_else(|| block_bound(&command, default)));
 
         let log_path = log_path(ctx);
         let start = Instant::now();
@@ -241,8 +254,8 @@ impl Tool for BashTool {
 
         self.adopt_reported_cwd(ctx, &cwd_report);
 
-        if let Some(tail) = image_tail {
-            return self.claim_trailing_image(ctx, &tail, out);
+        if let Some((tail, always)) = image_tail {
+            return self.claim_trailing_image(ctx, &tail, always, out);
         }
         out
     }
@@ -254,12 +267,14 @@ fn tool_def(jobs: bool) -> ToolDef {
     if !jobs {
         return ToolDef::new(
             "bash",
-            format!("Run a shell command; no default timeout. {VIEW}"),
+            format!(
+                "Run a shell command. At `timeout` it is stopped with everything it started. {VIEW}"
+            ),
             json!({
                 "type": "object",
                 "properties": {
                     "command": {"type": "string"},
-                    "timeout": {"type": "integer", "description": "Seconds; omitted = no limit (max 3600)"}
+                    "timeout": {"type": "integer", "description": format!("Seconds (default {BARE_TIMEOUT_SECS}, max {MAX_TIMEOUT_SECS})")}
                 }
             }),
         );
@@ -282,8 +297,7 @@ fn tool_def(jobs: bool) -> ToolDef {
     )
 }
 
-fn block_bound(command: &str) -> u64 {
-    let default = DEFAULT_TIMEOUT_SECS;
+fn block_bound(command: &str, default: u64) -> u64 {
     match leading_sleep(command) {
         Some(n) => default
             .max(n.saturating_add(SLEEP_SLACK_SECS))
@@ -387,7 +401,7 @@ fn session_key(ctx: &ToolContext) -> String {
 const MAX_IMAGE_CLAIM_PATHS: usize = 8;
 const MAX_IMAGE_CLAIM_BYTES: usize = 20 * 1024 * 1024;
 
-pub(crate) fn search_words(command: &str) -> Option<Vec<String>> {
+pub fn search_words(command: &str) -> Option<Vec<String>> {
     let mut words = Vec::new();
     let mut word = String::new();
     let mut in_word = false;
@@ -470,7 +484,17 @@ fn image_paths(command: &str) -> Option<Vec<String>> {
     Some(paths.to_vec())
 }
 
-fn split_image_tail(command: &str) -> Option<(&str, &str)> {
+pub struct ImageTail<'a> {
+    pub prefix: &'a str,
+    pub tail: &'a str,
+    pub always: bool,
+}
+
+pub fn viewed_paths(command: &str) -> Option<Vec<String>> {
+    image_paths(command).or_else(|| image_paths(split_image_tail(command)?.tail))
+}
+
+pub fn split_image_tail(command: &str) -> Option<ImageTail<'_>> {
     if command.contains(['\n', '\r', '#', '`', '$', '(', ')']) {
         return None;
     }
@@ -490,15 +514,21 @@ fn split_image_tail(command: &str) -> Option<(&str, &str)> {
             (None, '\'' | '"') => quote = Some(c),
             (None, '&') if chars.peek().is_some_and(|&(_, n)| n == '&') => {
                 chars.next();
-                cut = Some(i);
+                cut = Some((i, 2));
             }
+            (None, ';') => cut = Some((i, 1)),
             _ => {}
         }
     }
-    let start = cut?;
-    let (prefix, tail) = (&command[..start], &command[start + 2..]);
-    (quote.is_none() && !prefix.trim().is_empty() && image_paths(tail).is_some())
-        .then_some((prefix, tail))
+    let (start, len) = cut?;
+    let (prefix, tail) = (&command[..start], &command[start + len..]);
+    (quote.is_none() && !prefix.trim().is_empty() && image_paths(tail).is_some()).then_some(
+        ImageTail {
+            prefix,
+            tail,
+            always: len == 1,
+        },
+    )
 }
 
 fn image_command(command: &str, cwd: &Path) -> Option<ToolOutput> {
@@ -749,7 +779,7 @@ async fn settle_command(
             }
             Some(if timed_out {
                 format!(
-                    "timed out after {}s (process group killed) \u{b7} rerun without `timeout` to let it finish, or with a larger one (max {MAX_TIMEOUT_SECS}s)",
+                    "timed out after {}s; it and everything it started were stopped \u{b7} rerun with a larger `timeout` (max {MAX_TIMEOUT_SECS}s) if it needs longer",
                     secs.unwrap_or_default()
                 )
             } else {
@@ -779,7 +809,7 @@ async fn settle_command(
     #[cfg(unix)]
     if detached_group {
         let note = format!(
-            "process group {0} still running after the command exited; it is not tracked \u{b7} stop: `kill -- -{0}`",
+            "background processes still running (group {0}, not tracked) \u{b7} stop: `kill -- -{0}`",
             spawned.pgid
         );
         first = Some(match first {
@@ -788,10 +818,14 @@ async fn settle_command(
         });
     }
     if drain_truncated {
-        let note = format!(
-            "output truncated: pump drain timed out after {}s",
-            drain_timeout.as_secs()
-        );
+        let note = if detached_group {
+            "their later output is not captured; redirect it to a file to keep it".to_string()
+        } else {
+            format!(
+                "output truncated: pump drain timed out after {}s",
+                drain_timeout.as_secs()
+            )
+        };
         first = Some(match first {
             Some(f) => format!("{f} ({note})"),
             None => note,

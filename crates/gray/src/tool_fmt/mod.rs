@@ -611,6 +611,24 @@ pub fn format_tool_call_lines(
     cwd: Option<&Path>,
     preview_path: Option<&str>,
 ) -> Vec<Line<'static>> {
+    if name == "bash"
+        && let Some(card) = kit_card::parse(args)
+    {
+        let mut lines = format_tool_card_lines(
+            &card.def.name,
+            &card.args,
+            cwd,
+            card.def.label.as_deref(),
+            card.def.preview.as_deref(),
+        );
+        if let Some(head) = lines.first_mut().filter(|_| card.more > 0) {
+            head.spans.push(Span::styled(
+                format!(" \u{00b7} +{} more", card.more),
+                Style::default().fg(crate::theme::theme().tool_dim),
+            ));
+        }
+        return lines;
+    }
     let bullet = Span::styled(
         format!("{} ", crate::tui::glyph("\u{2b22}", "#")),
         Style::default()
@@ -839,7 +857,13 @@ fn bash_header(
             let core = gray_tools::shell::label::core_command(full);
             let background = args.get("background").and_then(|v| v.as_bool()) == Some(true);
             let cli = cli_card_command(core.command);
-            let shown = cli.unwrap_or(core.command);
+            let labeled = (cli.is_none() && !background)
+                .then(|| labeled_command(full, core.command))
+                .flatten();
+            let shown = match &labeled {
+                Some(l) => &l.shown,
+                None => cli.unwrap_or(core.command),
+            };
             let cut = truncate_cmd(shown);
 
             let cmd = if cut.len() < shown.len() || full.lines().nth(1).is_some() {
@@ -855,8 +879,19 @@ fn bash_header(
                     spans.push(Span::styled(format!(" {rest}"), cmd_style));
                 }
             } else {
-                spans.push(verb(if background { "Started " } else { "Ran " }));
+                let action = match (&labeled, background) {
+                    (Some(l), _) => format!("{} ", l.label),
+                    (None, true) => "Started ".to_string(),
+                    (None, false) => "Ran ".to_string(),
+                };
+                spans.push(Span::styled(action, action_style));
                 spans.push(Span::styled(cmd, cmd_style));
+            }
+            if let Some(before) = labeled.as_ref().and_then(|l| l.after.as_deref()) {
+                spans.push(Span::styled(
+                    format!(" \u{00b7} after {}", truncate_cmd(before)),
+                    dim_style,
+                ));
             }
             if let Some(dir) = core.cwd.filter(|d| !d.trim().is_empty()) {
                 spans.push(Span::styled(format!(" \u{00b7} {dir}"), dim_style));
@@ -867,6 +902,34 @@ fn bash_header(
             Line::from(spans)
         }
     }
+}
+
+struct LabeledCommand {
+    label: String,
+    shown: String,
+    after: Option<String>,
+}
+
+fn labeled_command(full: &str, command: &str) -> Option<LabeledCommand> {
+    use gray_tools::shell::tools::bash::{search_words, split_image_tail};
+    if full.lines().nth(1).is_some() {
+        return None;
+    }
+    let (command, after) = match split_image_tail(command) {
+        Some(split) if split.always => (split.tail.trim(), Some(split.prefix.trim().to_string())),
+        Some(_) => return None,
+        None => (command, None),
+    };
+    let command = command
+        .trim_end_matches(" 2>&1")
+        .trim_end_matches(" 2>/dev/null");
+    search_words(command)?;
+    let (label, shown) = gray_plugin::command_label(command)?;
+    Some(LabeledCommand {
+        label,
+        shown,
+        after,
+    })
 }
 
 fn cli_card_command(command: &str) -> Option<&str> {
@@ -910,6 +973,14 @@ fn cli_card_command(command: &str) -> Option<&str> {
             return Some(&args[next.len() - action.len()..]);
         }
     }
+    if sub.contains('-')
+        && !TOOL_DEFS
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(&sub.replace('-', "_"))
+    {
+        return Some(rest);
+    }
     let (_, action) = tool_name_parts(sub);
     Some(&rest[sub.len() - action.len()..])
 }
@@ -928,7 +999,10 @@ pub(crate) fn verbless_card(name: &str, args: &serde_json::Value) -> bool {
         .unwrap_or("")
         .trim();
     let core = gray_tools::shell::label::core_command(full);
-    cli_card_command(core.command).is_some()
+    kit_card::parse(args).is_some()
+        || cli_card_command(core.command).is_some()
+        || labeled_command(full, core.command)
+            .is_some_and(|l| live_bash_verb(&format!("{} ", l.label)).is_none())
 }
 
 pub fn is_background_bash(name: &str, args: Option<&serde_json::Value>) -> bool {
@@ -1319,13 +1393,14 @@ fn render_numbered_lines(
     lines
 }
 
-static TOOL_DEFS: std::sync::RwLock<std::collections::BTreeMap<String, bool>> =
-    std::sync::RwLock::new(std::collections::BTreeMap::new());
+static TOOL_DEFS: std::sync::RwLock<
+    std::collections::BTreeMap<String, gray_core::message::ToolDef>,
+> = std::sync::RwLock::new(std::collections::BTreeMap::new());
 
 pub fn note_tool_defs(defs: &[gray_core::message::ToolDef]) {
     let mut known = TOOL_DEFS.write().unwrap_or_else(|e| e.into_inner());
     for def in defs {
-        *known.entry(def.name.clone()).or_default() |= def.hide_body;
+        known.insert(def.name.clone(), def.clone());
     }
 }
 
@@ -1335,8 +1410,7 @@ pub fn tool_may_render_body(tool_name: &str) -> bool {
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .get(tool_name)
-            .copied()
-            .unwrap_or(false)
+            .is_some_and(|def| def.hide_body)
 }
 
 fn strip_shell_fence(trimmed: &str) -> String {
@@ -1517,10 +1591,23 @@ pub fn format_tool_result_lines_with_context(
     } else {
         strip_shell_fence(output.trim())
     };
+    let card = args
+        .filter(|_| tool_name == "bash")
+        .and_then(kit_card::parse);
+    let failed = output.lines().next().and_then(bash_exit_label).is_some();
+    let target = match &card {
+        Some(card) if !failed && (card.more == 0 || card.same) => card.def.name.as_str(),
+        _ => tool_name,
+    };
+    if card.as_ref().is_some_and(|c| c.more == 0) && !tool_may_render_body(target) {
+        return Vec::new();
+    }
     let mut rows = if trimmed.is_empty() {
         Vec::new()
-    } else if let Some(text) = web::web_body_text(tool_name, &trimmed) {
-        render_numbered_lines(&text.lines().collect::<Vec<_>>(), &mut None)
+    } else if let Some(lines) = subagent::subagent_body(target, &trimmed) {
+        lines
+    } else if let Some(lines) = web::web_body(target, &trimmed) {
+        lines
     } else {
         let (pretty, token) = prettify_output(&trimmed);
         let syntect = gray_markdown::get_syntect();
@@ -1530,6 +1617,7 @@ pub fn format_tool_result_lines_with_context(
 
     if tool_name == "bash"
         && let Some(cmd) = args.and_then(|a| a.get("command")).and_then(|v| v.as_str())
+        && card.as_ref().is_none_or(|c| c.more > 0)
         && let Some(shown) = command_body(cmd)
     {
         let mut code = match shown {
@@ -1543,6 +1631,7 @@ pub fn format_tool_result_lines_with_context(
             CommandBody::Script(script) => {
                 let syntect = gray_markdown::get_syntect();
                 let mut highlighter = syntect.highlight_lines_for_token("bash");
+                let script = kit_card::hide_program(&script);
                 render_numbered_lines(&script.lines().collect::<Vec<_>>(), &mut highlighter)
             }
         };
@@ -1557,9 +1646,10 @@ fn drop_view_echo<'a>(args: Option<&serde_json::Value>, output: &'a str) -> &'a 
         .and_then(|a| a.get("command"))
         .and_then(|v| v.as_str())
         .is_some_and(|c| {
-            gray_tools::shell::label::core_command(c)
-                .command
-                .starts_with("cat ")
+            gray_tools::shell::tools::bash::viewed_paths(
+                gray_tools::shell::label::core_command(c).command,
+            )
+            .is_some()
         });
     let (first, rest) = output.split_once('\n').unwrap_or((output, ""));
     if viewed
@@ -1573,6 +1663,7 @@ fn drop_view_echo<'a>(args: Option<&serde_json::Value>, output: &'a str) -> &'a 
     }
 }
 
+mod kit_card;
 mod plain;
 mod subagent;
 mod web;

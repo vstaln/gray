@@ -16,7 +16,6 @@ struct Row {
     stale: Option<String>,
     commands: Vec<String>,
     tools: Vec<String>,
-    direct_tool: Option<String>,
     hooks: Vec<String>,
     capabilities: Vec<String>,
 
@@ -80,15 +79,6 @@ fn manifest_lists(home: &Path, name: &str) -> (Vec<String>, Vec<String>, Vec<Str
     )
 }
 
-fn direct_tool(home: &Path, name: &str) -> Option<String> {
-    let path = home.join("plugins").join(format!("{name}-manifest.json"));
-    let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
-    gray_plugin::manifest_tools(&manifest)
-        .into_iter()
-        .find(|t| t.direct_tool)
-        .map(|t| t.name)
-}
-
 fn last_recorded_error(name: &str) -> Option<String> {
     gray_pkg::errors::list()
         .into_iter()
@@ -136,7 +126,6 @@ fn load_rows() -> Vec<Row> {
             Row {
                 error,
                 kind,
-                direct_tool: direct_tool(&home, &p.name),
                 source: exe,
                 name: p.name,
                 version: p.entry.version.clone(),
@@ -286,12 +275,6 @@ fn detail_lines(row: &Row) -> Vec<(String, String)> {
         ("hooks".to_string(), row.hooks.join(", ")),
         ("capabilities".to_string(), join(&row.capabilities)),
     ];
-    if let Some(tool) = &row.direct_tool {
-        lines.push((
-            "direct tool".to_string(),
-            format!("{tool} (declared; sent to the model as its own tool)"),
-        ));
-    }
     if let Some(stale) = &row.stale {
         lines.push(("update".to_string(), stale.clone()));
     }

@@ -794,8 +794,6 @@ pub struct Agent {
 
     pub(crate) toolbox: bool,
 
-    pub(crate) toolbox_frozen: Option<Vec<ToolDef>>,
-
     pub(crate) toolbox_announced: std::collections::BTreeSet<String>,
 
     pub(crate) kit_bridge: Option<crate::kit_bridge::KitBridge>,
@@ -871,7 +869,6 @@ impl Agent {
             prefix_rewrite_ok: true,
             pending_tools: None,
             toolbox: true,
-            toolbox_frozen: None,
             toolbox_announced: Default::default(),
             kit_bridge: None,
             last_request_at: None,
@@ -1043,17 +1040,11 @@ impl Agent {
     }
 
     pub fn request_tools(&self) -> Vec<ToolDef> {
-        if !self.toolbox {
-            return self.tools.clone();
-        }
-        self.toolbox_frozen
-            .clone()
-            .unwrap_or_else(|| crate::kit::request_tools(&self.tools))
+        crate::kit::request_tools(&self.tools)
     }
 
     pub fn set_kit(&mut self, on: bool) {
         self.toolbox = on;
-        self.toolbox_frozen = None;
         self.toolbox_announced.clear();
     }
 
@@ -1081,20 +1072,6 @@ impl Agent {
     pub(crate) fn toolbox_prepare(&mut self) {
         if !self.toolbox {
             return;
-        }
-        crate::kit::warn_over_cap(&self.tools);
-        let direct = crate::kit::request_tools(&self.tools);
-        match &self.toolbox_frozen {
-            None => self.toolbox_frozen = Some(direct),
-            Some(frozen)
-                if direct
-                    .iter()
-                    .any(|t| !frozen.iter().any(|f| f.name == t.name)) =>
-            {
-                self.toolbox_frozen = Some(direct);
-                self.prefix_guard.expect_change("tool list changed");
-            }
-            Some(_) => {}
         }
         if let Some(text) = crate::kit::announcement(&self.tools, &self.toolbox_announced) {
             self.toolbox_announced = crate::kit::hidden_names(&self.tools);

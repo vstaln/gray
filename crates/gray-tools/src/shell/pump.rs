@@ -194,15 +194,40 @@ async fn pump_main(
     mem.into_summary(log_failed)
 }
 
+fn keep_draining<R: TryInto<std::process::Stdio>>(pipe: R) {
+    #[cfg(unix)]
+    if let Ok(stdin) = pipe.try_into()
+        && let Err(e) = tokio::process::Command::new("cat")
+            .stdin(stdin)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .current_dir("/")
+            .process_group(0)
+            .spawn()
+    {
+        log::warn!("shell pump: cannot keep draining a background process: {e}");
+    }
+    #[cfg(not(unix))]
+    drop(pipe);
+}
+
 async fn read_pipe<R>(pipe: R, tx: mpsc::Sender<Vec<u8>>, last_output: Arc<AtomicU64>)
 where
-    R: AsyncRead + Unpin + Send + 'static,
+    R: AsyncRead + Unpin + Send + TryInto<std::process::Stdio> + 'static,
 {
     let mut pipe = pipe;
     let mut buf = [0u8; READ_BUF_BYTES];
     let mut carry: Vec<u8> = Vec::new();
     loop {
-        match pipe.read(&mut buf).await {
+        let read = tokio::select! {
+            biased;
+            _ = tx.closed() => {
+                keep_draining(pipe);
+                return;
+            }
+            read = pipe.read(&mut buf) => read,
+        };
+        match read {
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(_) | Ok(0) => break,
             Ok(n) => {
@@ -214,7 +239,8 @@ where
                     None => continue,
                 };
                 if tx.send(out).await.is_err() {
-                    break;
+                    keep_draining(pipe);
+                    return;
                 }
             }
         }

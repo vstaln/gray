@@ -8,6 +8,7 @@ const USAGE: &str = "Usage:
   kit search <query>        search tools by keyword
   kit <tool> --help         show a tool's flags
   kit <tool> --flag value   run a tool (nested input: a JSON object on stdin via <<'EOF')
+  kit <server>              list an MCP server's tools
   kit <server> <tool> ...   run an MCP server tool";
 
 fn send_request(req: &Value) -> anyhow::Result<Value> {
