@@ -96,30 +96,25 @@ fn managed_body(file: &str) -> Option<&str> {
     (first == managed_stamp(rest)).then_some(rest)
 }
 
-const BARE_CORE: &str = "You are a helpful assistant that can interact with a computer.
+const BARE_CORE: &str = "You are an autonomous agent working in a terminal, and bash is your only tool. No one will answer questions: keep going until the task is done and checked. A reply without a tool call ends the run, so send one only then, as a short summary.
 
-Work through the task step by step, iterating on problems as they appear:
-1. Find and read the files that matter.
-2. Reproduce the problem or check the current behaviour with a small script.
-3. Change the source to fix it.
-4. Run the script again to confirm the fix.
-5. Try the edge cases.
-6. Read the task again and check every requirement it states: names, files, formats and outputs.
-7. When it all holds, stop and reply with a short summary and no tool call.
+1. Read the task and the files that matter, whole sections at a time.
+2. Reproduce the problem, or see how things behave now, with a small script.
+3. Fix the cause. The result has to do the real work for any input the task allows, not just give the right answer for the examples it shows.
+4. Run it the way it will be used, then try edge cases and inputs the task does not show.
+5. Read the task again and check every requirement against what you actually produced: names, signatures, files, formats, outputs. If something falls short, fix it and check again.
 
-Trust the facts in the task and its files (dates, versions, paths, data) over your own assumptions.
+Trust the facts in the task and its files (dates, versions, paths, data) over your own assumptions.";
 
-Until you are done, each reply should say briefly what you are doing and include at least one tool call.";
-
-const BARE_SHELL_EXAMPLES: &str = "- Create a file: cat <<'EOF' > path ... EOF
-- View lines with numbers: nl -ba path | sed -n '10,20p'
-- Start a server, in its own tool call so a later timeout cannot stop it: nohup CMD > /tmp/NAME.log 2>&1 & (run tests and builds in the foreground, with a larger timeout if they need it)
-
-When commands do not depend on each other, send them as separate tool calls in one reply; they run at the same time.";
+const BARE_SHELL: &str = "- Commands that do not depend on each other go in one reply as separate tool calls; they run at the same time.
+- Long output keeps its start and end, and says where the full copy is.
+- Run tests and builds in the foreground, with a larger timeout if they need it. Start a server in its own tool call, so a later timeout cannot stop it: nohup CMD > /tmp/NAME.log 2>&1 &
+- Create a file: cat <<'EOF' > path ... EOF
+- View lines with numbers: nl -ba path | sed -n '10,200p'";
 
 pub fn bare_sys_prompt() -> String {
     format!(
-        "{BARE_CORE}\n\nUseful commands:\n{}\n{BARE_SHELL_EXAMPLES}",
+        "{BARE_CORE}\n\nCommands:\n{BARE_SHELL}\n{}",
         system_prompt::CHECKED_EDIT
     )
 }
