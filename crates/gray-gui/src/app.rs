@@ -13,9 +13,11 @@ use serde_json::{Map, Value, json};
 use crate::engine::{Engine, EngineMsg, query};
 use crate::git;
 use crate::icons::GIcon;
-use crate::model::{self, Kind, Level, Row, Turn, text_of};
+use crate::index::Signal;
+use crate::model::{self, Class, Kind, Level, Row, Turn, text_of};
 use crate::plugins::{self, Plugin};
 use crate::prefs::{self, COMMANDS, Prefs, Shortcut};
+use crate::ruler::{At, Spots};
 use crate::theme::{self, Skin};
 
 actions!(gray, [Dismiss, Complete]);
@@ -52,10 +54,10 @@ const REWRITES: [&str; 4] = ["undo", "redo", "retry", "compact"];
 const IMAGES: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 
 pub const COLORS: [&str; 3] = ["accent", "background", "text"];
-pub const SIDEBAR: f32 = 268.;
+pub const SIDEBAR: f32 = 280.;
 
 pub fn sidebar_width(width: f32) -> f32 {
-    width.clamp(200., 440.)
+    width.clamp(232., 420.)
 }
 
 fn strings(value: &Value) -> Vec<String> {
@@ -112,6 +114,7 @@ pub struct Conv {
     pub ask: Option<Ask>,
     pub files: Vec<PathBuf>,
     draft: String,
+    pub status: String,
     pub trouble: Option<String>,
     used: usize,
 }
@@ -125,6 +128,7 @@ pub enum Kinds {
     Slash,
     Files,
     TextFonts,
+    PromptFonts,
     CodeFonts,
     Themes,
     Bindable,
@@ -154,6 +158,8 @@ pub enum Act {
     Effort(String),
     Pick(Kinds),
     Changes,
+    File(String),
+    Steps,
     Sidebar,
     Pin(String),
     Fold(PathBuf),
@@ -227,6 +233,13 @@ pub struct Gray {
     files: Option<(PathBuf, Vec<String>)>,
     pub rows: Vec<Row>,
     pub list: ListState,
+    pub spots: Spots,
+    pub hover: Option<At>,
+    pub card: Option<At>,
+    pub peek: bool,
+    pub narrow: bool,
+    pub low: bool,
+    pub stage_left: f32,
     _subs: Vec<Subscription>,
 }
 
@@ -306,9 +319,8 @@ impl Gray {
             .unwrap_or_else(home);
         let composer = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .auto_grow(1, 12)
+                .auto_grow(1, 8)
                 .submit_on_enter(true)
-                .placeholder("Ask gray")
         });
         let search = cx.new(|cx| InputState::new(window, cx));
         let reply = cx.new(|cx| InputState::new(window, cx));
@@ -421,6 +433,13 @@ impl Gray {
             files: None,
             rows: Vec::new(),
             list,
+            spots: Spots::default(),
+            hover: None,
+            card: None,
+            peek: false,
+            narrow: false,
+            low: false,
+            stage_left: 8.,
             _subs: subs,
         };
         this.show_new(cwd, window, cx);
@@ -435,7 +454,12 @@ impl Gray {
                     if prefs::stamps() != this.stamps {
                         this.reload(window, cx);
                     }
-                    if this.conv().running {
+                    let mut live = false;
+                    for conv in this.convs.iter_mut().filter(|c| c.running) {
+                        conv.status = conv.doing();
+                        live = true;
+                    }
+                    if live {
                         cx.notify();
                     }
                 });
@@ -624,7 +648,7 @@ impl Gray {
     }
 
     fn refocus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.settings.is_some() {
+        if self.settings.is_some() || self.changes_open {
             self.settings_focus.focus(window, cx);
         } else {
             self.composer.update(cx, |c, cx| c.focus(window, cx));
@@ -644,6 +668,7 @@ impl Gray {
             "effort" if !self.efforts().is_empty() => Act::Pick(Kinds::Efforts),
             "theme" => Act::Pick(Kinds::Themes),
             "changes" => Act::Changes,
+            "steps" => Act::Steps,
             "sidebar" => Act::Sidebar,
             "settings" => Act::Settings,
             "next" => return self.step_session(1, window, cx),
@@ -777,6 +802,11 @@ impl Gray {
         self.picker = None;
         self.settings = None;
         self.recording = None;
+        self.changes_open = false;
+        self.peek = false;
+        self.hover = None;
+        self.card = None;
+        self.spots.borrow_mut().clear();
         self.changes = None;
         self.stats = (0, 0);
         self.composer.update(cx, |c, cx| {
@@ -1267,6 +1297,11 @@ impl Gray {
             }
             _ => {}
         }
+        if matches!(kind.as_str(), "turn_start" | "ask" | "turn_end")
+            && let Some(conv) = self.by_key(key)
+        {
+            conv.status = conv.doing();
+        }
         if relist {
             self.refresh_sessions(cx);
         }
@@ -1499,11 +1534,12 @@ impl Gray {
                 .iter()
                 .map(|e| choice(GIcon::Star, e, "", Act::Effort(e.clone())))
                 .collect(),
-            Kinds::TextFonts | Kinds::CodeFonts => {
+            Kinds::TextFonts | Kinds::PromptFonts | Kinds::CodeFonts => {
                 let code = kind == Kinds::CodeFonts;
-                let (key, own) = match code {
-                    true => ("code_font", prefs::CODE_FONT),
-                    false => ("text_font", prefs::TEXT_FONT),
+                let (key, own) = match kind {
+                    Kinds::CodeFonts => ("code_font", prefs::CODE_FONT),
+                    Kinds::PromptFonts => ("prompt_font", prefs::SERIF_FONT),
+                    _ => ("text_font", prefs::TEXT_FONT),
                 };
                 let mono = |name: &str| {
                     let name = name.to_lowercase();
@@ -1666,12 +1702,14 @@ impl Gray {
         {
             open.update(cx, |state, cx| state.set_open(false, cx));
             self.refocus(window, cx);
+        } else if self.card.take().is_some() || std::mem::take(&mut self.peek) {
+            cx.notify();
         } else if self.settings.is_some() {
             self.act(Act::Settings, window, cx);
-        } else if self.conv().running {
-            self.act(Act::Stop, window, cx);
         } else if self.changes_open {
             self.act(Act::Changes, window, cx);
+        } else if self.conv().running {
+            self.act(Act::Stop, window, cx);
         }
     }
 
@@ -1695,7 +1733,7 @@ impl Gray {
                 Kinds::Models => "Model",
                 Kinds::Efforts => "Effort",
                 Kinds::Folders => "Folder",
-                Kinds::TextFonts | Kinds::CodeFonts => "Font",
+                Kinds::TextFonts | Kinds::PromptFonts | Kinds::CodeFonts => "Font",
                 Kinds::Themes => "Theme",
                 Kinds::Bindable => "Command",
                 _ => "Search",
@@ -1762,10 +1800,28 @@ impl Gray {
                 if self.changes_open {
                     self.refresh_changes(cx);
                 }
+                self.refocus(window, cx);
+            }
+            Act::File(path) => {
+                self.changes_open = true;
+                self.settings = None;
+                if let Some(state) = &self.changes {
+                    state.update(cx, |state, cx| state.scroll_to_file(&path, cx));
+                }
+                self.refocus(window, cx);
+            }
+            Act::Steps => {
+                if let Some(t) = self.conv().turns.iter().rposition(Turn::has_work) {
+                    self.toggle(Row::Head(t), cx);
+                }
             }
             Act::Sidebar => {
-                self.sidebar = !self.sidebar;
-                self.save_window();
+                if window.viewport_size().width < px(1100.) {
+                    self.peek = !self.peek;
+                } else {
+                    self.sidebar = !self.sidebar;
+                    self.save_window();
+                }
             }
             Act::Pin(id) => {
                 match self.pinned.iter().position(|p| *p == id) {
@@ -1957,6 +2013,15 @@ impl Gray {
             return;
         }
         let text = self.composer.read(cx).value().trim().to_string();
+        if let Some((t, i)) = self.card.take()
+            && text.is_empty()
+        {
+            let turn = &mut self.conv_mut().turns[t];
+            turn.open = true;
+            turn.items[i].open = true;
+            self.list.pause_following_tail();
+            return self.sync(cx);
+        }
         if text.is_empty() && self.conv().files.is_empty() || self.conv().loading {
             return;
         }
@@ -2126,6 +2191,7 @@ impl Gray {
     }
 
     pub fn toggle(&mut self, row: Row, cx: &mut Context<Self>) {
+        self.card = None;
         let conv = self.conv_mut();
         match row {
             Row::Head(t) => conv.turns[t].open = !conv.turns[t].open,
@@ -2137,6 +2203,67 @@ impl Gray {
         }
         self.list.pause_following_tail();
         self.sync(cx);
+    }
+
+    pub fn open_tick(&mut self, (t, i): At, cx: &mut Context<Self>) {
+        let Some(item) = self.conv().turns.get(t).and_then(|turn| turn.items.get(i)) else {
+            return;
+        };
+        if !item.is_work() {
+            return self.toggle(Row::Head(t), cx);
+        }
+        if self.rows.contains(&Row::Item(t, i)) {
+            return self.toggle(Row::Item(t, i), cx);
+        }
+        self.card = (self.card != Some((t, i))).then_some((t, i));
+        cx.notify();
+    }
+
+    pub fn move_card(&mut self, by: isize, cx: &mut Context<Self>) -> bool {
+        let idle = self.composer.read(cx).value().is_empty() && self.conv().ask.is_none();
+        if self.settings.is_some() || self.changes_open || self.card.is_none() && (by > 0 || !idle)
+        {
+            return false;
+        }
+        let steps: Vec<At> = self
+            .conv()
+            .turns
+            .iter()
+            .enumerate()
+            .flat_map(|(t, turn)| {
+                let items = turn.items.iter().enumerate();
+                items
+                    .filter(|(_, item)| item.is_work())
+                    .map(move |(i, _)| (t, i))
+            })
+            .collect();
+        let next = match self.card {
+            Some(card) => steps
+                .iter()
+                .position(|s| *s == card)
+                .and_then(|at| at.checked_add_signed(by)),
+            None => steps.len().checked_sub(1),
+        };
+        self.card = match next {
+            Some(at) if at < steps.len() => Some(steps[at]),
+            Some(_) => None,
+            None => self.card,
+        };
+        if let Some((t, i)) = self.card {
+            let host = self.conv().turns[t].host();
+            let row = self.rows.iter().position(|r| match *r {
+                Row::Item(a, b) => a == t && (b == i || Some(b) == host),
+                Row::Head(a) => a == t,
+                _ => false,
+            });
+            if let Some(row) = row
+                && !self.spots.borrow().contains_key(&(t, i))
+            {
+                self.list.scroll_to_reveal_item(row);
+            }
+        }
+        cx.notify();
+        !steps.is_empty()
     }
 
     pub fn step_session(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
@@ -2286,6 +2413,68 @@ impl Ask {
 }
 
 impl Conv {
+    pub fn signal(&self) -> Signal {
+        match () {
+            _ if self.ask.is_some() => Signal::Asking,
+            _ if self.running => Signal::Running,
+            _ if !self.unread => Signal::Quiet,
+            _ if self.turns.last().is_some_and(|t| t.failed) => Signal::Failed,
+            _ => Signal::News,
+        }
+    }
+
+    pub fn told(&self) -> String {
+        let answer = self.turns.last().map(Turn::answer).unwrap_or_default();
+        if self.running || self.ask.is_some() || answer.is_empty() {
+            return self.status.clone();
+        }
+        let first = answer.split("\n\n").next().unwrap_or_default();
+        first.replace(['*', '`', '#'], "").trim().to_string()
+    }
+
+    fn doing(&self) -> String {
+        if let Some(ask) = &self.ask {
+            return text_of(&ask.questions[ask.at], "question");
+        }
+        let Some(turn) = self.turns.last() else {
+            return String::new();
+        };
+        if self.running {
+            return match turn.items.last().map(|i| &i.kind) {
+                Some(Kind::Tool(tool)) => format!("{} {}", tool.verb(), tool.label()),
+                Some(Kind::Text(_)) => "Writing the answer".into(),
+                _ => "Thinking".into(),
+            };
+        }
+        if turn.failed {
+            let reason = turn.items.iter().rev().find_map(|i| match &i.kind {
+                Kind::Notice { text, .. } => Some(text.clone()),
+                _ => None,
+            });
+            return reason.unwrap_or_else(|| "Stopped by an error".into());
+        }
+        let files: BTreeSet<String> = turn
+            .items
+            .iter()
+            .filter_map(|i| match &i.kind {
+                Kind::Tool(tool) if tool.class() == Class::Edit && !tool.failed => {
+                    Some(tool.subject())
+                }
+                _ => None,
+            })
+            .collect();
+        match files.len() {
+            0 => {
+                let answer = turn.answer().replace(['*', '`', '#'], "");
+                let answer = answer.lines().next().unwrap_or_default().trim();
+                let end = answer.find(". ").map_or(answer.len(), |at| at + 1);
+                answer[..end].to_string()
+            }
+            1 => "1 file changed".into(),
+            n => format!("{n} files changed"),
+        }
+    }
+
     fn greet(&mut self, row: &Value) {
         self.model = text_of(row, "model");
         self.effort = text_of(row, "effort");

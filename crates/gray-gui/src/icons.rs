@@ -8,11 +8,8 @@ pub enum GIcon {
     Check,
     ChevronDown,
     Columns,
-    ChevronRight,
-    CircleX,
     Close,
     Copy,
-    ExternalLink,
     File,
     FileText,
     Folder,
@@ -26,6 +23,8 @@ pub enum GIcon {
     Square,
     SquareTerminal,
     Star,
+    Steps,
+    Clip,
     Theme,
 }
 
@@ -38,11 +37,8 @@ impl IconNamed for GIcon {
             Self::Check => "check",
             Self::ChevronDown => "chevron-down",
             Self::Columns => "columns",
-            Self::ChevronRight => "chevron-right",
-            Self::CircleX => "circle-x",
             Self::Close => "close",
             Self::Copy => "copy",
-            Self::ExternalLink => "external-link",
             Self::File => "file",
             Self::FileText => "file-text",
             Self::Folder => "folder",
@@ -56,6 +52,8 @@ impl IconNamed for GIcon {
             Self::Square => "square",
             Self::SquareTerminal => "square-terminal",
             Self::Star => "star",
+            Self::Steps => "steps",
+            Self::Clip => "clip",
             Self::Theme => "theme",
         };
         format!("icons/g/{name}.svg").into()

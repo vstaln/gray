@@ -67,7 +67,7 @@ impl Gray {
     fn stepper(&self, key: &'static str, default: f32, ink: &Ink, cx: &mut Context<Self>) -> Div {
         let size = self.prefs.size(key, default);
         let step = |sign: &'static str, by: f32| {
-            let to = size + by;
+            let to = (size + by).round();
             let value = (to != default).then(|| json!(to));
             Button::new(SharedString::from(format!("{key}{sign}")))
                 .ghost()
@@ -243,6 +243,11 @@ impl Gray {
                 ink,
             ))
             .child(row(
+                "Your words",
+                self.font(Kinds::PromptFonts, self.prefs.prompt_font(), ink, cx),
+                ink,
+            ))
+            .child(row(
                 "Code",
                 h_flex()
                     .gap(px(8.))
@@ -405,13 +410,18 @@ impl Gray {
         out
     }
 
-    pub fn settings(&self, wide: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub fn settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let ink = ink(cx);
         let tab = self.settings.unwrap_or(Tab::Appearance);
-        let tabs = TABS
-            .into_iter()
-            .map(|(name, t)| (name.to_string(), t == tab, Act::Tab(t)))
-            .collect();
+        let tabs = TABS.map(|(name, t)| {
+            div()
+                .id(name)
+                .cursor_pointer()
+                .text_color(if t == tab { ink.text } else { ink.mute })
+                .hover(|s| s.text_color(ink.text))
+                .child(name)
+                .on_click(cx.listener(move |this, _, window, cx| this.act(Act::Tab(t), window, cx)))
+        });
         let body = match tab {
             Tab::Appearance => self.appearance(&ink, cx),
             Tab::Shortcuts => self.shortcuts(&ink, cx),
@@ -420,28 +430,28 @@ impl Gray {
         v_flex()
             .track_focus(&self.settings_focus)
             .size_full()
+            .text_size(ink.size(14.))
             .child(
                 h_flex()
-                    .h(px(56.))
+                    .h(px(72.))
                     .flex_none()
-                    .px(px(12.))
-                    .child(div().flex_1().when(wide && !self.sidebar, |s| {
-                        s.child(self.icon_button(
-                            "sidebar",
-                            GIcon::PanelLeft,
-                            "Show sidebar",
-                            Act::Sidebar,
-                            cx,
-                        ))
-                    }))
-                    .child(self.segments("tab".into(), tabs, &ink, cx))
-                    .child(h_flex().flex_1().justify_end().child(self.icon_button(
+                    .pl(px(self.inset()))
+                    .pr(px(16.))
+                    .child(
+                        h_flex()
+                            .gap(px(28.))
+                            .font_family(self.prefs.prompt_font())
+                            .text_size(ink.size(22.))
+                            .children(tabs),
+                    )
+                    .child(div().flex_1())
+                    .child(self.icon_button(
                         "close-settings",
                         GIcon::Close,
                         "Close",
                         Act::Settings,
                         cx,
-                    ))),
+                    )),
             )
             .child(
                 div()
@@ -449,10 +459,8 @@ impl Gray {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .flex()
-                    .justify_center()
-                    .items_start()
-                    .px(px(24.))
+                    .pl(px(self.inset()))
+                    .pr(px(24.))
                     .pb(px(32.))
                     .child(body.w_full().max_w(px(686.))),
             )

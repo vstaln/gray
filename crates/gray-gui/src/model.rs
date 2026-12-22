@@ -3,6 +3,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
+const LIVE_STEPS: usize = 6;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Level {
     Info,
@@ -32,6 +34,18 @@ pub enum Kind {
 pub struct Item {
     pub kind: Kind,
     pub open: bool,
+    pub at: u64,
+    pub took: Option<u64>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Class {
+    Read,
+    Search,
+    Fetch,
+    Command,
+    Edit,
+    Other,
 }
 
 #[derive(Default)]
@@ -72,6 +86,14 @@ pub fn age(at: u64) -> String {
     }
 }
 
+pub fn took(ms: u64) -> String {
+    match ms / 1000 {
+        s if s < 60 => format!("{} s", s.max(1)),
+        s if s < 3600 => format!("{} min {} s", s / 60, s % 60),
+        s => format!("{} h {} min", s / 3600, s % 3600 / 60),
+    }
+}
+
 pub fn text_of(v: &Value, key: &str) -> String {
     v[key].as_str().unwrap_or_default().to_string()
 }
@@ -103,6 +125,62 @@ impl Tool {
         }
     }
 
+    pub fn class(&self) -> Class {
+        let name = self.name.to_lowercase();
+        let has = |words: &[&str]| words.iter().any(|w| name.contains(w));
+        if has(&["bash", "shell", "exec", "command"]) {
+            Class::Command
+        } else if has(&["edit", "write", "patch", "replace"]) {
+            Class::Edit
+        } else if has(&["search", "grep", "glob", "find"]) {
+            Class::Search
+        } else if has(&["fetch", "web", "browser", "url"]) {
+            Class::Fetch
+        } else if has(&["read", "view", "list", "ls"]) {
+            Class::Read
+        } else {
+            Class::Other
+        }
+    }
+
+    pub fn verb(&self) -> String {
+        let (doing, did) = match self.class() {
+            Class::Command => ("Running", "Ran"),
+            Class::Edit => ("Editing", "Edited"),
+            Class::Search => ("Searching", "Searched"),
+            Class::Fetch => ("Fetching", "Fetched"),
+            Class::Read => ("Reading", "Read"),
+            Class::Other => return self.title(),
+        };
+        if self.done { did } else { doing }.into()
+    }
+
+    pub fn label(&self) -> String {
+        let subject = self.subject();
+        let line = subject.lines().find(|l| !l.trim().is_empty());
+        let line = line.unwrap_or_default().trim();
+        match self.class() {
+            Class::Command => line
+                .split_whitespace()
+                .take(2)
+                .collect::<Vec<_>>()
+                .join(" ")
+                .trim_end_matches([';', '|', '&'])
+                .trim_end()
+                .to_string(),
+            Class::Read | Class::Edit => file_name(line),
+            Class::Other if line.is_empty() => self.title(),
+            _ => line.to_string(),
+        }
+    }
+
+    pub fn lines(&self) -> (usize, usize) {
+        match self.class() {
+            Class::Edit => changed(&self.args),
+            _ => (0, 0),
+        }
+    }
+
     pub fn subject(&self) -> String {
         const KEYS: [&str; 9] = [
             "command",
@@ -128,6 +206,73 @@ impl Tool {
     }
 }
 
+pub fn file_name(path: &str) -> String {
+    path.trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or(path)
+        .to_string()
+}
+
+fn replaced(old: &str, new: &str) -> (usize, usize) {
+    let (mut old, mut new): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
+    let same = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    old.drain(..same);
+    new.drain(..same);
+    let tail = old.iter().rev().zip(new.iter().rev());
+    let same = tail.take_while(|(a, b)| a == b).count();
+    (new.len() - same, old.len() - same)
+}
+
+fn changed(args: &Value) -> (usize, usize) {
+    let add = |a: (usize, usize), b: (usize, usize)| (a.0 + b.0, a.1 + b.1);
+    match args {
+        Value::Array(list) => list.iter().map(changed).fold((0, 0), add),
+        Value::Object(map) => {
+            let text = |keys: &[&str]| {
+                keys.iter()
+                    .find_map(|k| map.get(*k).and_then(Value::as_str))
+            };
+            let old = text(&[
+                "old_string",
+                "old_text",
+                "old_str",
+                "oldText",
+                "old",
+                "search",
+            ]);
+            let new = text(&[
+                "new_string",
+                "new_text",
+                "new_str",
+                "newText",
+                "new",
+                "replace",
+            ]);
+            if old.is_some() || new.is_some() {
+                return replaced(old.unwrap_or_default(), new.unwrap_or_default());
+            }
+            if let Some(body) = text(&["content", "contents"]) {
+                return (body.lines().count(), 0);
+            }
+            if let Some(patch) = text(&["patch", "diff", "input", "patch_text"]) {
+                let count = |mark: char, head: &str| {
+                    patch
+                        .lines()
+                        .filter(|l| l.starts_with(mark) && !l.starts_with(head))
+                        .count()
+                };
+                return (count('+', "+++"), count('-', "---"));
+            }
+            map.values()
+                .filter(|v| v.is_array())
+                .map(changed)
+                .fold((0, 0), add)
+        }
+        _ => (0, 0),
+    }
+}
+
 fn args_of(v: &Value) -> Value {
     match v {
         Value::String(s) => serde_json::from_str(s).unwrap_or_else(|_| v.clone()),
@@ -137,10 +282,15 @@ fn args_of(v: &Value) -> Value {
 
 impl Item {
     fn new(kind: Kind) -> Self {
-        Self { kind, open: false }
+        Self {
+            kind,
+            open: false,
+            at: now(),
+            took: None,
+        }
     }
 
-    fn is_work(&self) -> bool {
+    pub fn is_work(&self) -> bool {
         matches!(self.kind, Kind::Thinking(_) | Kind::Tool(_))
     }
 }
@@ -154,7 +304,20 @@ impl Turn {
     }
 
     pub fn push(&mut self, kind: Kind) {
+        self.settle();
         self.items.push(Item::new(kind));
+    }
+
+    fn settle(&mut self) {
+        if !self.running {
+            return;
+        }
+        if let Some(item) = self.items.last_mut()
+            && matches!(item.kind, Kind::Thinking(_))
+            && item.took.is_none()
+        {
+            item.took = Some(now().saturating_sub(item.at));
+        }
     }
 
     pub fn say(&mut self, delta: &str) {
@@ -176,19 +339,18 @@ impl Turn {
     pub fn tool(&mut self, row: &Value) {
         let incoming = Tool::read(row);
         let done = row["type"] == "tool_result" || row["kind"] == "tool";
-        let known = self.items.iter_mut().rev().find_map(|i| match &mut i.kind {
-            Kind::Tool(t) if t.id == incoming.id && !t.done => Some(t),
-            _ => None,
-        });
-        let tool = match known {
-            Some(tool) => tool,
-            None => {
-                self.push(Kind::Tool(incoming));
-                match self.items.last_mut().map(|i| &mut i.kind) {
-                    Some(Kind::Tool(tool)) => tool,
-                    _ => return,
-                }
-            }
+        let known = self
+            .items
+            .iter()
+            .rposition(|i| matches!(&i.kind, Kind::Tool(t) if t.id == incoming.id && !t.done));
+        let at = known.unwrap_or(self.items.len());
+        if known.is_none() {
+            self.push(Kind::Tool(incoming));
+        }
+        let running = self.running;
+        let item = &mut self.items[at];
+        let Kind::Tool(tool) = &mut item.kind else {
+            return;
         };
         if !row["args"].is_null() {
             tool.args = args_of(&row["args"]);
@@ -199,17 +361,26 @@ impl Turn {
             tool.failed =
                 row["is_error"].as_bool().unwrap_or(false) || tool.exit.is_some_and(|c| c != 0);
             tool.done = true;
+            item.took = row["elapsed_ms"]
+                .as_u64()
+                .or_else(|| running.then(|| now().saturating_sub(item.at)));
+            item.open = running && tool.class() == Class::Command && !tool.output.trim().is_empty();
         }
     }
 
     pub fn finish(&mut self, ok: bool, interrupted: bool, duration: Option<u64>) {
+        self.settle();
         self.running = false;
         self.interrupted = interrupted;
         self.failed = !ok && !interrupted;
         self.duration = duration;
         for item in &mut self.items {
-            if let Kind::Tool(tool) = &mut item.kind {
+            item.open = false;
+            if let Kind::Tool(tool) = &mut item.kind
+                && !tool.done
+            {
                 tool.done = true;
+                item.took = Some(now().saturating_sub(item.at));
             }
         }
     }
@@ -234,11 +405,6 @@ impl Turn {
     }
 
     pub fn headline(&self) -> String {
-        let took = |ms: u64| match ms / 1000 {
-            s if s < 60 => format!("{}s", s.max(1)),
-            s if s < 3600 => format!("{}m {}s", s / 60, s % 60),
-            s => format!("{}h {}m", s / 3600, s % 3600 / 60),
-        };
         if self.running {
             return format!("Working for {}", took(now().saturating_sub(self.started)));
         }
@@ -256,44 +422,49 @@ impl Turn {
         }
     }
 
+    fn hidden(&self, i: usize) -> bool {
+        let item = &self.items[i];
+        if self.open || matches!(item.kind, Kind::User { .. }) {
+            return false;
+        }
+        if self.running {
+            let after = self.items[i..].iter().filter(|i| i.is_work()).count();
+            return after > LIVE_STEPS;
+        }
+        i < self.work_end()
+    }
+
+    pub fn folded(&self) -> Vec<usize> {
+        (0..self.items.len())
+            .filter(|i| self.items[*i].is_work() && self.hidden(*i))
+            .collect()
+    }
+
+    pub fn host(&self) -> Option<usize> {
+        if self.running {
+            return None;
+        }
+        (self.work_end()..self.items.len()).find(|i| matches!(self.items[*i].kind, Kind::Text(_)))
+    }
+
+    pub fn has_work(&self) -> bool {
+        self.items.iter().any(Item::is_work)
+    }
+
     fn rows(&self, t: usize, out: &mut Vec<Row>) {
-        let has_tool = self.items.iter().any(|i| matches!(i.kind, Kind::Tool(_)));
-        let grouped = self.running || self.interrupted || self.failed || has_tool;
-        let end = if self.running {
-            self.items.len()
-        } else {
-            self.work_end()
-        };
-        let steps = self.items[..end]
-            .iter()
-            .filter(|i| !matches!(i.kind, Kind::User { .. }))
-            .count();
-        let shown = match (self.open || !grouped, self.running) {
-            (true, _) => steps,
-            (false, true) => 6,
-            (false, false) => 0,
-        };
-        let mut left = steps;
-        let mut head = !grouped;
+        let mut head = self.host().is_some() || self.folded().is_empty();
         for (i, item) in self.items.iter().enumerate() {
-            let user = matches!(item.kind, Kind::User { .. });
-            if !head && (!user || i > 0) {
+            let hidden = self.hidden(i);
+            if hidden && !head && item.is_work() {
                 out.push(Row::Head(t));
                 head = true;
             }
-            let hidden = i < end && !user && {
-                left -= 1;
-                left >= shown
-            };
             let loud = matches!(&item.kind, Kind::Notice { level, .. } if *level != Level::Info);
             if !hidden || loud {
                 out.push(Row::Item(t, i));
             }
         }
-        if !head {
-            out.push(Row::Head(t));
-        }
-        if !self.running && !self.answer().is_empty() {
+        if !self.running && (self.interrupted || !self.answer().is_empty()) {
             out.push(Row::Foot(t));
         }
     }
@@ -348,7 +519,12 @@ pub fn from_history(items: &[Value]) -> Vec<Turn> {
                 turn.push(Kind::Thinking(text_of(item, "text").trim().to_string()));
             }
             "text" => turn.push(Kind::Text(text_of(item, "text").trim().to_string())),
-            "tool" => turn.tool(item),
+            "tool" => {
+                turn.tool(item);
+                if let Some(last) = turn.items.last_mut() {
+                    last.open = false;
+                }
+            }
             "notice" => turn.push(Kind::Notice {
                 level: Level::Info,
                 text: text_of(item, "text"),
