@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 use crate::icons::GIcon;
 use crate::theme::Mode;
 
-pub const TEXT_FONT: &str = "Plus Jakarta Sans";
+pub const TEXT_FONT: &str = "Gray Sans";
 pub const CODE_FONT: &str = "CommitMono";
 pub const TEXT_SIZE: f32 = 14.;
 pub const CODE_SIZE: f32 = 12.;
