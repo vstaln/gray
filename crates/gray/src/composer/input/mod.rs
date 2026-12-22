@@ -118,6 +118,141 @@ pub(crate) fn handle_paste(tui: &mut Tui, pasted: String) -> bool {
     true
 }
 
+#[derive(Default)]
+pub(crate) struct PasteBurst {
+    pending: std::collections::VecDeque<crossterm::event::Event>,
+    last_burst: Option<std::time::Instant>,
+}
+
+impl PasteBurst {
+    pub(crate) fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    pub(crate) fn next(&mut self) -> std::io::Result<crossterm::event::Event> {
+        if let Some(ev) = self.pending.pop_front() {
+            return Ok(ev);
+        }
+        let ev = crossterm::event::read()?;
+        match ev {
+            crossterm::event::Event::Key(first)
+                if first.kind != crossterm::event::KeyEventKind::Release
+                    && paste_char(&first).is_some() =>
+            {
+                self.coalesce(first)
+            }
+            other => Ok(other),
+        }
+    }
+
+    fn coalesce(
+        &mut self,
+        first: crossterm::event::KeyEvent,
+    ) -> std::io::Result<crossterm::event::Event> {
+        use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, poll, read};
+        let first_ch = paste_char(&first).unwrap_or(' ');
+        let recent = self
+            .last_burst
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(50));
+        let first_wait = if first_ch == '\n' {
+            Duration::from_millis(5)
+        } else {
+            Duration::ZERO
+        };
+        if !matches!(poll(first_wait), Ok(true)) {
+            if first_ch == '\n' && recent {
+                self.last_burst = Some(std::time::Instant::now());
+                return Ok(Event::Key(KeyEvent::new(
+                    KeyCode::Enter,
+                    KeyModifiers::SHIFT,
+                )));
+            }
+            return Ok(Event::Key(first));
+        }
+
+        let mut buf = String::new();
+        buf.push(first_ch);
+        let mut raw = Vec::new();
+        let mut definite = false;
+        let mut saw_nl = first_ch == '\n';
+        let mut interior_nl = false;
+        let mut trailing = None;
+
+        while matches!(poll(Duration::from_millis(10)), Ok(true)) {
+            match read()? {
+                Event::Key(k) if k.kind == KeyEventKind::Release => continue,
+                Event::Key(k) => {
+                    if let Some(ch) = paste_char(&k) {
+                        if saw_nl && ch != '\n' {
+                            interior_nl = true;
+                        }
+                        if ch == '\n' {
+                            saw_nl = true;
+                        }
+                        buf.push(ch);
+                        raw.push(Event::Key(k));
+                    } else {
+                        trailing = Some(Event::Key(k));
+                        break;
+                    }
+                }
+                Event::Paste(data) => {
+                    if saw_nl && !data.is_empty() {
+                        interior_nl = true;
+                    }
+                    if data.contains('\n') || data.contains('\r') {
+                        saw_nl = true;
+                    }
+                    buf.push_str(&data);
+                    definite = true;
+                }
+                other => {
+                    trailing = Some(other);
+                    break;
+                }
+            }
+            if buf.len() >= 65_536 || raw.len() >= 4096 {
+                break;
+            }
+        }
+
+        if let Some(ev) = trailing {
+            self.pending.push_back(ev);
+        }
+        let is_paste = definite || interior_nl || buf.len() >= 20 || (recent && saw_nl);
+        if is_paste {
+            self.last_burst = Some(std::time::Instant::now());
+            if !buf.trim().is_empty() {
+                return Ok(Event::Paste(buf));
+            }
+            return Ok(Event::Key(KeyEvent::new(
+                KeyCode::Enter,
+                KeyModifiers::SHIFT,
+            )));
+        }
+        for ev in raw.into_iter().rev() {
+            self.pending.push_front(ev);
+        }
+        Ok(Event::Key(first))
+    }
+}
+
+fn paste_char(ev: &crossterm::event::KeyEvent) -> Option<char> {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    if ev
+        .modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
+    {
+        return None;
+    }
+    match ev.code {
+        KeyCode::Char(c) => Some(c),
+        KeyCode::Tab => Some('\t'),
+        KeyCode::Enter => Some('\n'),
+        _ => None,
+    }
+}
+
 pub(crate) fn esc_is_sequence_head() -> bool {
     use crossterm::event::{Event, KeyEventKind};
     let is_tail = |ev: std::io::Result<Event>| !matches!(ev, Ok(Event::Key(k)) if k.kind == KeyEventKind::Release);
@@ -382,7 +517,7 @@ pub(crate) fn strip_escape_sequences(raw: &str) -> String {
 pub(crate) fn read_line(
     shared: &super::SharedTui,
 ) -> anyhow::Result<Option<(String, Vec<PathBuf>)>> {
-    use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, poll, read};
+    use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, poll};
 
     {
         let mut _tui = shared.lock().unwrap_or_else(|e| e.into_inner());
@@ -401,6 +536,7 @@ pub(crate) fn read_line(
     let mut quit_arm: QuitArm = None;
     let mut mouse = MouseReport::default();
     let mut wheel_off = false;
+    let mut paste_burst = PasteBurst::default();
     loop {
         if stdin_gone_confirmed() {
             return Ok(None);
@@ -448,7 +584,7 @@ pub(crate) fn read_line(
             })
         };
 
-        if !poll(timeout)? {
+        if !paste_burst.has_pending() && !poll(timeout)? {
             let tick = {
                 let mut guard = shared.lock().expect("tui lock");
                 let tick = guard.action_tick();
@@ -473,7 +609,7 @@ pub(crate) fn read_line(
 
         let mut guard = shared.lock().expect("tui lock");
         let tui: &mut super::Tui = &mut guard;
-        let ev = read()?;
+        let ev = paste_burst.next()?;
         if matches!(&ev, Event::Mouse(m) if is_wheel(m)) {
             wheel_off = true;
             mouse.set(false);

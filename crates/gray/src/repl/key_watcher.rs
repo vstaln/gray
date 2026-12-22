@@ -240,11 +240,12 @@ pub(crate) fn spawn_key_watcher_with_typing(
     turn_locals: Option<TurnLocalCommands>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::task::spawn_blocking(move || {
-        use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, poll, read};
+        use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, poll};
 
         let _keyboard_enhancement =
             crate::composer::input::LockedEnhancement::push(watcher_tui.clone());
         crate::composer::input::watch_dead_stdin();
+        let mut paste_burst = crate::composer::input::PasteBurst::default();
         loop {
             if watcher_stopped.load(std::sync::atomic::Ordering::Relaxed) {
                 return;
@@ -257,19 +258,21 @@ pub(crate) fn spawn_key_watcher_with_typing(
                 std::thread::sleep(std::time::Duration::from_millis(20));
                 continue;
             }
-            match poll(std::time::Duration::from_millis(50)) {
-                Ok(true) => {}
-                _ => {
-                    if let Some(shared) = watcher_tui.as_ref() {
-                        let mut t = lock_tui(shared);
-                        if t.action_tick().running {
-                            let _ = t.draw();
+            if !paste_burst.has_pending() {
+                match poll(std::time::Duration::from_millis(50)) {
+                    Ok(true) => {}
+                    _ => {
+                        if let Some(shared) = watcher_tui.as_ref() {
+                            let mut t = lock_tui(shared);
+                            if t.action_tick().running {
+                                let _ = t.draw();
+                            }
                         }
+                        continue;
                     }
-                    continue;
                 }
             }
-            let Ok(event) = read() else {
+            let Ok(event) = paste_burst.next() else {
                 continue;
             };
 
