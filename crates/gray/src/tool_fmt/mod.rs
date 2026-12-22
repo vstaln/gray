@@ -611,6 +611,24 @@ pub fn format_tool_call_lines(
     cwd: Option<&Path>,
     preview_path: Option<&str>,
 ) -> Vec<Line<'static>> {
+    if name == "bash"
+        && let Some(card) = kit_card::parse(args)
+    {
+        let mut lines = format_tool_card_lines(
+            &card.def.name,
+            &card.args,
+            cwd,
+            card.def.label.as_deref(),
+            card.def.preview.as_deref(),
+        );
+        if let Some(head) = lines.first_mut().filter(|_| card.more > 0) {
+            head.spans.push(Span::styled(
+                format!(" \u{00b7} +{} more", card.more),
+                Style::default().fg(crate::theme::theme().tool_dim),
+            ));
+        }
+        return lines;
+    }
     let bullet = Span::styled(
         format!("{} ", crate::tui::glyph("\u{2b22}", "#")),
         Style::default()
@@ -981,7 +999,8 @@ pub(crate) fn verbless_card(name: &str, args: &serde_json::Value) -> bool {
         .unwrap_or("")
         .trim();
     let core = gray_tools::shell::label::core_command(full);
-    cli_card_command(core.command).is_some()
+    kit_card::parse(args).is_some()
+        || cli_card_command(core.command).is_some()
         || labeled_command(full, core.command)
             .is_some_and(|l| live_bash_verb(&format!("{} ", l.label)).is_none())
 }
@@ -1374,13 +1393,14 @@ fn render_numbered_lines(
     lines
 }
 
-static TOOL_DEFS: std::sync::RwLock<std::collections::BTreeMap<String, bool>> =
-    std::sync::RwLock::new(std::collections::BTreeMap::new());
+static TOOL_DEFS: std::sync::RwLock<
+    std::collections::BTreeMap<String, gray_core::message::ToolDef>,
+> = std::sync::RwLock::new(std::collections::BTreeMap::new());
 
 pub fn note_tool_defs(defs: &[gray_core::message::ToolDef]) {
     let mut known = TOOL_DEFS.write().unwrap_or_else(|e| e.into_inner());
     for def in defs {
-        *known.entry(def.name.clone()).or_default() |= def.hide_body;
+        known.insert(def.name.clone(), def.clone());
     }
 }
 
@@ -1390,8 +1410,7 @@ pub fn tool_may_render_body(tool_name: &str) -> bool {
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .get(tool_name)
-            .copied()
-            .unwrap_or(false)
+            .is_some_and(|def| def.hide_body)
 }
 
 fn strip_shell_fence(trimmed: &str) -> String {
@@ -1572,10 +1591,23 @@ pub fn format_tool_result_lines_with_context(
     } else {
         strip_shell_fence(output.trim())
     };
+    let card = args
+        .filter(|_| tool_name == "bash")
+        .and_then(kit_card::parse);
+    let failed = output.lines().next().and_then(bash_exit_label).is_some();
+    let target = match &card {
+        Some(card) if !failed && (card.more == 0 || card.same) => card.def.name.as_str(),
+        _ => tool_name,
+    };
+    if card.as_ref().is_some_and(|c| c.more == 0) && !tool_may_render_body(target) {
+        return Vec::new();
+    }
     let mut rows = if trimmed.is_empty() {
         Vec::new()
-    } else if let Some(text) = web::web_body_text(tool_name, &trimmed) {
-        render_numbered_lines(&text.lines().collect::<Vec<_>>(), &mut None)
+    } else if let Some(lines) = subagent::subagent_body(target, &trimmed) {
+        lines
+    } else if let Some(lines) = web::web_body(target, &trimmed) {
+        lines
     } else {
         let (pretty, token) = prettify_output(&trimmed);
         let syntect = gray_markdown::get_syntect();
@@ -1585,6 +1617,7 @@ pub fn format_tool_result_lines_with_context(
 
     if tool_name == "bash"
         && let Some(cmd) = args.and_then(|a| a.get("command")).and_then(|v| v.as_str())
+        && card.as_ref().is_none_or(|c| c.more > 0)
         && let Some(shown) = command_body(cmd)
     {
         let mut code = match shown {
@@ -1598,6 +1631,7 @@ pub fn format_tool_result_lines_with_context(
             CommandBody::Script(script) => {
                 let syntect = gray_markdown::get_syntect();
                 let mut highlighter = syntect.highlight_lines_for_token("bash");
+                let script = kit_card::hide_program(&script);
                 render_numbered_lines(&script.lines().collect::<Vec<_>>(), &mut highlighter)
             }
         };
@@ -1629,6 +1663,7 @@ fn drop_view_echo<'a>(args: Option<&serde_json::Value>, output: &'a str) -> &'a 
     }
 }
 
+mod kit_card;
 mod plain;
 mod subagent;
 mod web;
