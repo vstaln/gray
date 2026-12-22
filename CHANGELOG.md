@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-22
+
 ### Changed
 - **`gray --bare` stops a command after 300 seconds unless it asks for longer.** There was no limit before, so one stuck command could hang a whole run. Bare mode also shows 12 KiB of long output instead of 32 KiB, and its prompt asks the model to check every stated requirement before stopping, edit files in a way that fails when the old text is missing, and run independent commands together.
 - **Shortened output keeps more of the beginning.** One third now comes from the start and two thirds from the end, instead of one tenth and nine tenths, so first errors stay visible.
