@@ -18,6 +18,7 @@
 - **gray shows the model a file edit that fails when the old text is missing,** in normal mode and `--bare`. It also asks the model to trust the facts in the task over its own assumptions.
 
 ### Fixed
+- **Commands that run at the same time each show their own duration.** Every card used to show the time of the slowest one.
 - **Servers started with `&` keep working after the command returns.** gray closed their output pipe after 2 seconds, so a server that logs to the terminal answered once and then failed. They now also keep working after gray exits.
 - Links in long chats stay clickable in Ghostty. gray used one link slot per letter and per image cell, so Ghostty ran out and dropped the rest.
 - Links also work on text printed while a menu window was open, on wrapped lines that contain bullets or curly quotes, and on paths with a line number such as `main.rs:12`.

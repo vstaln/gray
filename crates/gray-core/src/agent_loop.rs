@@ -1555,11 +1555,7 @@ impl Agent {
                                 for hook in &self.hooks {
                                     hook.post_tool(name, &output).await;
                                 }
-                                emit!(AgentEvent::tool_result(
-                                    id.clone(),
-                                    output.content.clone(),
-                                    output.is_error,
-                                ));
+                                emit!(AgentEvent::tool_output(id.clone(), &output));
                                 self.messages.push(Message {
                                     role: Role::User,
                                     injected: false,
@@ -1654,11 +1650,7 @@ impl Agent {
                         for hook in &self.hooks {
                             hook.post_tool(name, &report).await;
                         }
-                        emit!(AgentEvent::tool_result(
-                            id.clone(),
-                            report.content.clone(),
-                            report.is_error,
-                        ));
+                        emit!(AgentEvent::tool_output(id.clone(), &report));
                         self.messages.push(Message {
                             role: Role::User,
                             injected: false,
@@ -1681,11 +1673,7 @@ impl Agent {
                     hook.post_tool(name, &output).await;
                 }
 
-                emit!(AgentEvent::tool_result(
-                    id.clone(),
-                    output.content.clone(),
-                    output.is_error,
-                ));
+                emit!(AgentEvent::tool_output(id.clone(), &output));
                 self.messages.push(Message {
                     role: Role::User,
                     injected: false,

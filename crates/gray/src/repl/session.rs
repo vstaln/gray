@@ -743,7 +743,7 @@ pub(crate) fn dispatch_agent_event(
                 id,
                 output,
                 is_error,
-                ..
+                elapsed_ms,
             } => {
                 let (name, args, started) = pending_tools
                     .remove(id)
@@ -794,10 +794,12 @@ pub(crate) fn dispatch_agent_event(
                         if *is_error {
                             header.truncate(1);
                         }
-                        if let Some(started) = started
+                        if let Some(elapsed) = elapsed_ms
+                            .map(std::time::Duration::from_millis)
+                            .or_else(|| started.map(|s| s.elapsed()))
                             && !crate::tool_fmt::is_background_bash(&name, args.as_ref())
                         {
-                            crate::tool_fmt::append_tool_duration(&mut header, started.elapsed());
+                            crate::tool_fmt::append_tool_duration(&mut header, elapsed);
                         }
                         crate::tool_fmt::append_bash_exit(&mut header, &name, output);
                         t.push_tool_box_lines(header, lines, links);
