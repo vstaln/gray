@@ -1682,20 +1682,6 @@ async fn lazy_adopt(home: &Path, name: &str, lock: &mut LockFile) {
     }
 }
 
-pub(crate) fn forwardable_names() -> std::collections::BTreeSet<String> {
-    let mut names = std::collections::BTreeSet::new();
-    let Ok(home) = home() else {
-        return names;
-    };
-    if let Ok(lock) = load_lock(&home) {
-        names.extend(lock.plugins.into_keys());
-    }
-    if let Some((_, lock)) = user_home_lock(&home) {
-        names.extend(lock.plugins.into_keys());
-    }
-    names
-}
-
 fn alias_cli_target(
     home: &Path,
     lock: &LockFile,

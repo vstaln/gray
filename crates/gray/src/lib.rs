@@ -67,16 +67,14 @@ stamp on line 1 is how it knows). Edit anything, even whitespace, and it
 becomes yours forever. `/agentsmd` Ctrl-R restores the default and its stamp.
 
 This file IS the stored system prompt. Comments like this one stay in the
-file but are stripped before the prompt reaches the model. After it, gray
-appends a small runtime block: identity, harness facts, and your working
-directory / repo / branch. Per turn it may also inject ephemeral context —
-<project_context> from every AGENTS.md / CLAUDE.md at or above cwd, and notes
-from plugins installed with --global.
+file but are stripped before the prompt reaches the model. Per turn gray may
+also inject ephemeral context: <project_context> from every AGENTS.md /
+CLAUDE.md at or above cwd, and notes from plugins installed with --global.
 
 Edit with `/agentsmd` (Ctrl-S save & apply, Ctrl-R reset to default,
 Ctrl-X cancel).
 -->
-You are Gray, running on the user's machine.
+You are gray.
 "#;
 
 const MANAGED_STAMP_PREFIX: &str = "<!-- gray:managed sha256:";
@@ -95,8 +93,6 @@ fn managed_body(file: &str) -> Option<&str> {
     let (first, rest) = file.split_once('\n')?;
     (first == managed_stamp(rest)).then_some(rest)
 }
-
-const BARE_SYS_PROMPT: &str = "You are gray.";
 
 pub fn sys_prompt_path() -> anyhow::Result<PathBuf> {
     Ok(crate::setup::gray_home()?.join("AGENTS.md"))
@@ -309,7 +305,7 @@ async fn build_agent_inner(
     let api_key = config.api_key.as_deref().unwrap_or("");
 
     let body = if config.bare {
-        BARE_SYS_PROMPT.to_string()
+        DEFAULT_SYS_PROMPT.to_string()
     } else {
         load_or_create_system_prompt_at(&sys_prompt_path()?)?
     };
@@ -369,22 +365,6 @@ async fn build_agent_inner(
         saved.cache_warming.unwrap_or(true),
     );
 
-    let identity = if config.bare {
-        String::new()
-    } else {
-        let provider = dynamic
-            .as_ref()
-            .map(|p| p.installed().provider.name.clone())
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| config.provider_id.clone());
-        system_prompt::identity_block(
-            crate::setup::selected_model_label(config)
-                .as_deref()
-                .unwrap_or(""),
-            model,
-            &provider,
-        )
-    };
     let attribution = (!config.bare && crate::settings::commit_attribution())
         .then(|| system_prompt::commit_attribution(model));
     let prebooted_plugins = if !config.bare && spawn_plugins {
@@ -400,7 +380,6 @@ async fn build_agent_inner(
         || config.context_window.is_some()
         || config.context_reserve.is_some()
         || config.compact_at.is_some();
-    let config_bare = config.bare;
     let agent = gray_plugin::builder::build_agent(gray_plugin::builder::BuilderOptions {
         model: wire_model.clone(),
         api_key: api_key.to_string(),
@@ -415,40 +394,13 @@ async fn build_agent_inner(
         cwd: cwd.to_path_buf(),
 
         system_prompt: {
-            let session_cwd = cwd.to_path_buf();
             Box::new(
-                move |_registry: &gray_tools::Registry, manifests: &[gray_plugin::Manifest]| {
+                move |_registry: &gray_tools::Registry, _manifests: &[gray_plugin::Manifest]| {
                     let mut prompt = system_prompt::build_system_prompt(Some(body));
-                    if !identity.is_empty() {
-                        if !prompt.is_empty() {
-                            prompt.push_str("\n\n");
-                        }
-                        prompt.push_str(&identity);
-                    }
-
-                    if !config_bare {
+                    if let Some(attribution) = &attribution {
                         prompt.push_str("\n\n");
-                        prompt.push_str(&system_prompt::harness_facts(Some(
-                            std::time::Duration::from_secs(cache_ttl_secs),
-                        )));
-                        prompt.push_str("\n\n");
-                        prompt.push_str(&system_prompt::session_card(&session_cwd));
-
-                        let plugins = system_prompt::plugins_block(
-                            manifests,
-                            &crate::plugin_cli::forwardable_names(),
-                        );
-                        if !plugins.is_empty() {
-                            prompt.push_str("\n\n");
-                            prompt.push_str(&plugins);
-                        }
-
-                        if let Some(attribution) = &attribution {
-                            prompt.push_str("\n\n");
-                            prompt.push_str(attribution);
-                        }
+                        prompt.push_str(attribution);
                     }
-
                     prompt
                 },
             )
