@@ -156,38 +156,14 @@ impl Tui {
             }
         }
         let lines_only: Vec<Line<'static>> = all_wrapped.iter().map(|(l, _)| l.clone()).collect();
-        if self.modal_open {
-            self.modal_pending
-                .push(crate::composer::PendingInsert::Styled(all_wrapped));
-            return lines_only;
-        }
-        self.insert_styled_rows(all_wrapped);
-        lines_only
-    }
-
-    pub(crate) fn insert_styled_rows(
-        &mut self,
-        all_wrapped: Vec<(Line<'static>, Vec<HyperlinkTarget>)>,
-    ) {
-        if all_wrapped.is_empty() {
-            return;
-        }
         let bg = crate::theme::theme().window();
-        let rows: Vec<crate::composer::BatchedInsert> = all_wrapped
-            .into_iter()
-            .map(|(line, hls)| (line, hls, bg))
-            .collect();
-        if let Some(batch) = &mut self.insert_batch {
-            batch.extend(rows);
-            return;
-        }
-        let total_h = rows.len() as u16;
-        let _ = self.atomic(|t| {
-            let _ = crate::composer::draw::settle_band(t);
-            t.terminal.insert_before(total_h, |buf| {
-                paint_insert_rows(buf, &rows);
-            })
-        });
+        self.insert_rows(
+            all_wrapped
+                .into_iter()
+                .map(|(line, hls)| (line, hls, bg))
+                .collect(),
+        );
+        lines_only
     }
 
     pub fn push_styled_lines_with_hyperlinks(
@@ -296,7 +272,6 @@ impl Tui {
 
     pub fn push_card(&mut self, title: &str, summary: &str) {
         let theme = crate::theme::theme();
-        let avail = prose_width(self.width().max(10)).saturating_sub(2).max(1);
         let mut lines = vec![Line::from(vec![
             Span::styled(
                 "\u{203b} ",
@@ -316,11 +291,10 @@ impl Tui {
             .map(|p| p.split_whitespace().collect::<Vec<_>>().join(" "))
             .filter(|p| !p.is_empty());
         for para in paragraphs {
-            let dim = Line::from(Span::styled(para, Style::default().fg(theme.text_muted)));
-            for mut row in wrap_styled_line(dim, avail) {
-                row.spans.insert(0, Span::raw("  "));
-                lines.push(row);
-            }
+            lines.push(Line::from(vec![
+                Span::raw("  "),
+                Span::styled(para, Style::default().fg(theme.text_muted)),
+            ]));
         }
         let lines = lines
             .into_iter()
@@ -863,8 +837,6 @@ fn extract_tool_hyperlinks(lines: &[Line<'static>]) -> Vec<HyperlinkTarget> {
     use unicode_width::UnicodeWidthStr;
     let mut out = Vec::new();
     let mut next_id = 1u32;
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-    let cwd = std::env::current_dir().ok();
     for (line_index, line) in lines.iter().enumerate() {
         let content: String = line
             .spans
@@ -899,16 +871,8 @@ fn extract_tool_hyperlinks(lines: &[Line<'static>]) -> Vec<HyperlinkTarget> {
                 || tok.starts_with("file://")
             {
                 Some(tok.to_string())
-            } else if tok.starts_with('/') && tok.len() > 1 {
-                Some(format!("file://{tok}"))
-            } else if let Some(rest) = tok.strip_prefix("~/") {
-                home.as_ref()
-                    .map(|h| format!("file://{}", h.join(rest).display()))
-            } else if (tok.contains('/') || tok.contains('.'))
-                && cwd.as_ref().is_some_and(|c| c.join(tok).exists())
-            {
-                cwd.as_ref()
-                    .map(|c| format!("file://{}", c.join(tok).display()))
+            } else if tok.len() > 1 && (tok.contains('/') || tok.contains('.')) {
+                super::linkify::existing_path(tok).map(|path| super::linkify::file_url(&path))
             } else {
                 None
             };

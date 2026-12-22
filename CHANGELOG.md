@@ -11,6 +11,9 @@
 - **MCP servers work like commands.** `kit photocraft` lists that server's tools and `kit photocraft doc_new --width 100` runs one. Lists and help use these names instead of `mcp__photocraft__doc_new`, which still works. A wrong tool name now shows what the server has.
 
 ### Fixed
+- Links in long chats stay clickable in Ghostty. gray used one link slot per letter and per image cell, so Ghostty ran out and dropped the rest.
+- Links also work on text printed while a menu window was open, on wrapped lines that contain bullets or curly quotes, and on paths with a line number such as `main.rs:12`.
+- Recap cards use the new width after the window is resized.
 - **`sleep 9; cat shot.png` shows the picture** instead of printing the file's raw bytes. Only `&&` before the `cat` worked until now. gray also no longer shows an old picture while the command before it is still running.
 - **You can sign in to Claude, Codex, Devin and Antigravity without leaving gray.** Picking one while signed out used to stop at a dead-end message. Press enter to sign in there, and setup continues by itself. A signed-out turn now says what to run instead of talking about API keys.
 - **The claude, cursor, grok, muse and opencode plugins no longer start with every session.** Their manifest name differs from their install name, so gray ignored the cached manifest and started all five each time. They now start when you use them.

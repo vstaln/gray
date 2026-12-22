@@ -403,7 +403,7 @@ fn ascii_cell(cell: &Cell) -> Cell {
 
 fn glyph_width(symbol: &str) -> usize {
     let glyph = symbol
-        .strip_prefix("\x1b]8;;")
+        .strip_prefix("\x1b]8;")
         .and_then(|rest| rest.split_once('\x07'))
         .map(|(_, rest)| rest.split('\x1b').next().unwrap_or(rest))
         .unwrap_or(symbol);

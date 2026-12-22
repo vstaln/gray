@@ -43,6 +43,9 @@ pub(crate) fn paint_insert_rows(
             continue;
         }
         for h in hls {
+            let mut covered = 0usize;
+            let mut inside = false;
+            let url = linkify::openable(&h.url);
             for col in h.column_range.clone() {
                 let padded_col = col + GUTTER;
                 if padded_col >= area.width as usize {
@@ -54,11 +57,17 @@ pub(crate) fn paint_insert_rows(
                     continue;
                 }
                 let cell = &mut buf[(x, y)];
-                if cell.symbol().trim().is_empty() {
+                let sym = cell.symbol().to_string();
+                if covered > 0 || sym.is_empty() {
+                    covered = covered.saturating_sub(1);
                     continue;
                 }
-                let sym = cell.symbol().to_string();
-                let new_sym = format!("\x1b]8;;{}\x07{}\x1b]8;;\x07", h.url, sym);
+                inside |= !sym.trim().is_empty();
+                if !inside {
+                    continue;
+                }
+                covered = crate::text_width::display_width(&sym).saturating_sub(1);
+                let new_sym = format!("\x1b]8;id={};{}\x07{}\x1b]8;;\x07", h.id, url, sym);
                 cell.set_symbol(&new_sym);
             }
         }
@@ -329,34 +338,18 @@ impl Tui {
                 t.write_gap();
             }
             if !shaped.lines.is_empty() {
-                if shaped.hyperlinks.is_empty() {
-                    t.insert_paragraph(&shaped.lines, bg);
-                } else {
-                    let mut by_line: HashMap<usize, Vec<HyperlinkTarget>> = HashMap::new();
-                    for h in &shaped.hyperlinks {
-                        by_line.entry(h.line_index).or_default().push(h.clone());
-                    }
-                    let batch_rows: Vec<crate::composer::BatchedInsert> = shaped
+                let mut by_line: HashMap<usize, Vec<HyperlinkTarget>> = HashMap::new();
+                for h in std::mem::take(&mut shaped.hyperlinks) {
+                    by_line.entry(h.line_index).or_default().push(h);
+                }
+                t.insert_rows(
+                    shaped
                         .lines
                         .iter()
                         .enumerate()
                         .map(|(i, l)| (l.clone(), by_line.remove(&i).unwrap_or_default(), bg))
-                        .collect();
-                    if let Some(batch) = &mut t.insert_batch {
-                        batch.extend(batch_rows);
-                    } else if t.modal_open {
-                        t.modal_pending.push(crate::composer::PendingInsert::Rows(
-                            shaped.lines.clone(),
-                            bg,
-                        ));
-                    } else {
-                        let height = batch_rows.len() as u16;
-                        let _ = crate::composer::draw::settle_band(t);
-                        let _ = t.terminal.insert_before(height, |buf| {
-                            paint_insert_rows(buf, &batch_rows);
-                        });
-                    }
-                }
+                        .collect(),
+                );
                 t.record_rows(shaped.lines);
             }
         });

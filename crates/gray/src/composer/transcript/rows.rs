@@ -79,7 +79,7 @@ pub(crate) fn wrap_styled_line_with_ranges(
     line: Line<'static>,
     max_w: usize,
 ) -> Vec<(Line<'static>, Range<usize>)> {
-    if line.spans.iter().any(|s| s.content.contains("\x1b]8;;")) {
+    if line.spans.iter().any(|s| s.content.contains("\x1b]8;")) {
         return vec![(line, 0..usize::MAX)];
     }
     if line.width() <= max_w {
@@ -233,7 +233,13 @@ pub(crate) fn wrap_styled_line_with_ranges(
     for (row_idx, r) in out_ranges.into_iter().enumerate() {
         let mut spans: Vec<Span<'static>> = Vec::new();
         let mut slice_range = r.clone();
-        let mut out_range = r.clone();
+        let column = |byte: usize| crate::tui::visible_width(&flat[..byte]);
+        let prefix_w = if row_idx == 0 {
+            column(r.start)
+        } else {
+            column(content_start)
+        };
+        let out_range = column(r.start) - prefix_w..column(r.end);
         if let (Some(c_str), Some(g_style)) = (&cont_gutter_str, gutter_style) {
             if row_idx == 0 {
                 let g_sliced = slice_line_spans(&line, &span_bounds, &(0..content_start));
@@ -249,13 +255,11 @@ pub(crate) fn wrap_styled_line_with_ranges(
         } else if lead_end > 0 {
             if row_idx == 0 {
                 slice_range = 0..r.end;
-                out_range = 0..r.end;
             } else {
                 spans.push(Span::styled(
                     " ".repeat(lead_w),
                     lead_style.patch(line.style),
                 ));
-                out_range = r.start.saturating_sub(lead_w)..r.end;
             }
         }
         let sliced = slice_line_spans(&line, &span_bounds, &slice_range);

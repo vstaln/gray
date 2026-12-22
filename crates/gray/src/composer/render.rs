@@ -80,22 +80,30 @@ impl Tui {
     }
 
     pub(crate) fn insert_paragraph(&mut self, lines: &[Line<'static>], bg: ratatui::style::Color) {
+        self.insert_rows(
+            lines
+                .iter()
+                .map(|line| (line.clone(), Vec::new(), bg))
+                .collect(),
+        );
+    }
+
+    pub(crate) fn insert_rows(&mut self, rows: Vec<BatchedInsert>) {
         if self.modal_open {
-            self.modal_pending
-                .push(PendingInsert::Rows(lines.to_vec(), bg));
+            self.modal_pending.extend(rows);
             return;
         }
         if let Some(batch) = &mut self.insert_batch {
-            batch.extend(lines.iter().cloned().map(|line| (line, Vec::new(), bg)));
+            batch.extend(rows);
             return;
         }
-        let height = lines.len() as u16;
+        if rows.is_empty() {
+            return;
+        }
         self.atomic(|t| {
             let _ = draw::settle_band(t);
-            let _ = t.terminal.insert_before(height, |buf| {
-                let p = Paragraph::new(lines.to_vec())
-                    .block(Block::default().style(Style::default().bg(bg)));
-                p.render(buf.area, buf);
+            let _ = t.terminal.insert_before(rows.len() as u16, |buf| {
+                transcript::paint_insert_rows(buf, &rows);
             });
         });
     }
