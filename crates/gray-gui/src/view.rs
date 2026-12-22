@@ -145,21 +145,22 @@ impl Gray {
                 h_flex()
                     .h(px(52.))
                     .flex_none()
-                    .px(px(12.))
-                    .gap(px(8.))
+                    .pl(px(18.))
+                    .pr(px(12.))
+                    .justify_between()
+                    .child(
+                        svg()
+                            .path("icons/gray-logo.svg")
+                            .size(px(22.))
+                            .text_color(ink.text),
+                    )
                     .child(self.icon_button(
                         "hide",
                         GIcon::PanelLeft,
                         "Hide sidebar",
                         Act::Sidebar,
                         cx,
-                    ))
-                    .child(
-                        div()
-                            .text_size(ink.size(15.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Gray"),
-                    ),
+                    )),
             )
             .child(
                 h_flex()
@@ -225,8 +226,6 @@ impl Gray {
                     .flex_none()
                     .h(px(48.))
                     .px(px(12.))
-                    .border_t_1()
-                    .border_color(ink.line)
                     .child(self.icon_button(
                         "settings",
                         GIcon::Settings,
