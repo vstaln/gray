@@ -8,7 +8,6 @@ use crate::message::ToolDef;
 pub const NAME: &str = "kit";
 pub const LEGACY_NAME: &str = "toolbox";
 const BUILTIN: &str = "bash";
-pub const MAX_DIRECT: usize = 3;
 
 pub const LINE_BYTES: usize = 100;
 pub const MAX_MENU_BYTES: usize = 32 * 1024;
@@ -19,45 +18,17 @@ pub fn is_kit_name(name: &str) -> bool {
     name == NAME || name == LEGACY_NAME
 }
 
-fn declared_direct(all: &[ToolDef]) -> impl Iterator<Item = &ToolDef> {
-    all.iter()
-        .filter(|t| t.direct_tool && t.name != BUILTIN && !is_kit_name(&t.name))
-}
-
-fn direct(all: &[ToolDef]) -> impl Iterator<Item = &ToolDef> {
+pub fn request_tools(all: &[ToolDef]) -> Vec<ToolDef> {
     all.iter()
         .find(|t| t.name == BUILTIN)
+        .cloned()
         .into_iter()
-        .chain(declared_direct(all).take(MAX_DIRECT))
-}
-
-pub fn is_direct(all: &[ToolDef], name: &str) -> bool {
-    direct(all).any(|t| t.name == name)
-}
-
-pub fn request_tools(all: &[ToolDef]) -> Vec<ToolDef> {
-    direct(all).cloned().collect()
-}
-
-pub(crate) fn warn_over_cap(all: &[ToolDef]) {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    let extra: Vec<&str> = declared_direct(all)
-        .skip(MAX_DIRECT)
-        .map(|t| t.name.as_str())
-        .collect();
-    if !extra.is_empty() {
-        ONCE.call_once(|| {
-            log::warn!(
-                "at most {MAX_DIRECT} plugin tools can be direct; available through kit instead: {}",
-                extra.join(", ")
-            );
-        });
-    }
+        .collect()
 }
 
 pub fn hidden(all: &[ToolDef]) -> impl Iterator<Item = &ToolDef> {
     all.iter()
-        .filter(|t| !is_direct(all, &t.name) && !is_kit_name(&t.name))
+        .filter(|t| t.name != BUILTIN && !is_kit_name(&t.name))
 }
 
 fn short_line(name: &str, description: &str) -> String {
