@@ -1348,10 +1348,16 @@ fn strip_shell_fence(trimmed: &str) -> String {
     {
         lines.remove(idx);
     }
-    if let Some(idx) = lines.iter().rposition(|l| {
-        let t = l.trim();
-        t == "</untrusted-output>" || t == "<\\/untrusted-output>"
-    }) && lines.len().saturating_sub(idx) <= 5
+    let near_end = lines.len().saturating_sub(5);
+    if let Some(idx) = lines
+        .iter()
+        .rposition(|l| l.trim() == "</untrusted-output>")
+        .or_else(|| {
+            lines
+                .iter()
+                .rposition(|l| l.trim() == "<\\/untrusted-output>")
+                .filter(|idx| *idx >= near_end)
+        })
     {
         lines.remove(idx);
     }
