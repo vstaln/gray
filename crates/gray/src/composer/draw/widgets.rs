@@ -302,7 +302,14 @@ pub(crate) fn build_input_box(
                     m < markers.len() && byte_i > markers[m].0.start && byte_i < markers[m].0.end;
                 vis_of_char.push(cells.len());
                 if !in_marker {
-                    cells.push((ch, draft_style));
+                    if ch == '\t' {
+                        let count = 4usize.saturating_sub(cells.len() % 4).max(1);
+                        for _ in 0..count {
+                            cells.push((' ', draft_style));
+                        }
+                    } else {
+                        cells.push((ch, draft_style));
+                    }
                 }
             }
             vis_of_char.push(cells.len());
