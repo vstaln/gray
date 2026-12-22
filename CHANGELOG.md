@@ -9,6 +9,7 @@
 - **One-shot runs start faster.** Plugins that must be running at launch start together instead of one after another, and gray reads only the price fields it uses from the model catalog. Time before the first request went from about 285 ms to 236 ms with plugins, and from 82 ms to 47 ms with `--bare`.
 
 ### Fixed
+- **You can sign in to Claude, Codex, Devin and Antigravity without leaving gray.** Picking one while signed out used to stop at a dead-end message. Press enter to sign in there, and setup continues by itself. A signed-out turn now says what to run instead of talking about API keys.
 - **The claude, cursor, grok, muse and opencode plugins no longer start with every session.** Their manifest name differs from their install name, so gray ignored the cached manifest and started all five each time. They now start when you use them.
 - **Plan mode and goal reminders reach the model.** Plugins send them through `agent/before_start`, which lean mode skipped, and lean mode was on by default.
 - **Old session lock files no longer slow every message.** gray never deleted `<id>.open`, so a busy home collected thousands of them and every check for running sessions opened each one. They now go away when a session closes, and the resume picker clears leftovers. Plugins are also asked for their prompt notes together.

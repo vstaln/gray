@@ -228,6 +228,12 @@ pub enum CredentialError {
     Invalid(String),
 }
 
+pub fn login_prompt(text: &str) -> Option<&str> {
+    let (_, prompt) = text.rsplit_once("provider login required: ")?;
+    let prompt = prompt.trim();
+    prompt.contains(char::is_whitespace).then_some(prompt)
+}
+
 impl CredentialError {
     pub fn cooling(what: &str, secs: u64) -> Self {
         Self::Cooling {

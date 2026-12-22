@@ -168,6 +168,10 @@ impl PtyPane {
         self.exited.is_some()
     }
 
+    pub(crate) fn succeeded(&self) -> bool {
+        self.exited.as_deref() == Some("done")
+    }
+
     fn send(&mut self, bytes: &[u8]) {
         if let Ok(mut w) = self.writer.lock() {
             let _ = w.write_all(bytes);

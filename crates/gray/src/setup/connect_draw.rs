@@ -696,6 +696,7 @@ pub(crate) fn render_authorizing_plugin(
     verification_uri: Option<&str>,
     status_msg: Option<&str>,
     elapsed: std::time::Duration,
+    can_sign_in: bool,
     colors: &ConnectColors,
 ) {
     let failed = status_msg.and_then(|m| m.strip_prefix(LOGIN_FAILED));
@@ -759,19 +760,12 @@ pub(crate) fn render_authorizing_plugin(
         )]));
         lines.push(Line::from(""));
     }
-    lines.push(Line::from(vec![
-        Span::styled(
-            "esc",
-            Style::default()
-                .fg(crate::theme::theme().text_bright)
-                .add_modifier(Modifier::BOLD)
-                .bg(colors.box_bg),
-        ),
-        Span::styled(
-            " cancel",
-            Style::default().fg(colors.text_dim).bg(colors.box_bg),
-        ),
-    ]));
+    let keys: &[(&str, &str)] = if can_sign_in {
+        &[("enter ", "sign in    "), ("esc ", "cancel")]
+    } else {
+        &[("esc ", "cancel")]
+    };
+    lines.push(Line::from(footer_key_spans(keys, colors)));
 
     let body = Rect::new(
         inner.x,
@@ -786,3 +780,55 @@ pub(crate) fn render_authorizing_plugin(
 }
 
 pub(crate) const LOGIN_FAILED: &str = "\u{0}failed:";
+
+pub(crate) fn signing_in_area(area: Rect) -> Rect {
+    let outer = signing_in_frame(area);
+    Rect::new(
+        outer.x + 1,
+        outer.y + 1,
+        outer.width.saturating_sub(2),
+        outer.height.saturating_sub(3),
+    )
+}
+
+fn signing_in_frame(area: Rect) -> Rect {
+    let w = area.width.saturating_sub(4).clamp(1, 100);
+    let h = area.height.saturating_sub(2).clamp(1, 24);
+    Rect::new(
+        area.x + (area.width - w) / 2,
+        area.y + (area.height - h) / 3,
+        w,
+        h,
+    )
+}
+
+pub(crate) fn render_signing_in(
+    frame: &mut Frame,
+    area: Rect,
+    pane: &mut super::login_pty::PtyPane,
+    colors: &ConnectColors,
+) {
+    pane.tick(signing_in_area(area));
+    let outer = signing_in_frame(area);
+    let body = Rect::new(
+        outer.x,
+        outer.y,
+        outer.width,
+        outer.height.saturating_sub(1),
+    );
+    pane.draw(frame, body);
+    let keys: &[(&str, &str)] = if pane.exited() {
+        &[("enter ", "return")]
+    } else if pane.link().is_some() {
+        &[("ctrl+o ", "open link    "), ("esc ", "cancel")]
+    } else {
+        &[("esc ", "cancel")]
+    };
+    let footer = Rect::new(outer.x, body.y + body.height, outer.width, 1);
+    frame.render_widget(Clear, footer);
+    frame.render_widget(
+        Paragraph::new(Line::from(footer_key_spans(keys, colors)))
+            .style(Style::default().bg(colors.box_bg)),
+        footer,
+    );
+}

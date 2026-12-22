@@ -326,6 +326,11 @@ pub fn format_core_error(e: &CoreError, base_url: &str) -> String {
     if let Some(message) = format_model_limit(&short) {
         return message;
     }
+    if let CoreError::Auth(_) = class
+        && let Some(prompt) = gray_core::credential::login_prompt(&short)
+    {
+        return format!("✗ {prompt}");
+    }
     match class {
         CoreError::Connection(_) => format!(
             "✗ Connection failed\n  Unable to reach {base_url}: {short}\n  Check your connection or run /models to configure the provider."

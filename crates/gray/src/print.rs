@@ -449,6 +449,20 @@ impl PrintFailure {
                 detail: Self::detail_of(error),
             };
         };
+        let detail = Self::detail_of(error);
+        if core.code() == "auth_failed"
+            && let Some(prompt) = detail
+                .as_deref()
+                .and_then(gray_core::credential::login_prompt)
+        {
+            return Self {
+                code: core.code(),
+                retryable: false,
+                exit: EXIT_TURN_FAILED,
+                hint: None,
+                detail: Some(prompt.to_string()),
+            };
+        }
         let retryable = core.retryable();
         Self {
             code: core.code(),
@@ -459,7 +473,7 @@ impl PrintFailure {
                 EXIT_TURN_FAILED
             },
             hint: Self::hint_for(core.code()),
-            detail: Self::detail_of(error),
+            detail,
         }
     }
 
@@ -475,6 +489,7 @@ impl PrintFailure {
 
     pub fn message(&self) -> &'static str {
         match self.code {
+            "auth_failed" if self.hint.is_none() => "The provider needs you to sign in.",
             "auth_failed" => "The provider rejected the credentials.",
             "rate_limited" => "The provider is rate limiting this account.",
             "bad_request" => "The provider rejected the request as malformed.",
