@@ -1513,7 +1513,7 @@ impl Gray {
                 };
                 let mut names = cx.text_system().all_font_names();
                 names.retain(|n| !n.starts_with('.') && n != own);
-                names.sort_by_key(|n| (code && !mono(n), n.to_lowercase()));
+                names.sort_by_key(|n| (code && !mono(n), n != prefs::SERIF_FONT, n.to_lowercase()));
                 names.dedup();
                 std::iter::once((own.to_string(), None))
                     .chain(names.into_iter().map(|n| (n.clone(), Some(json!(n)))))

@@ -64,7 +64,8 @@ a file in `~/.gray/themes`, so a theme written for the terminal works in the
 window as well, and replaces a built-in theme of the same name. `dark_colors`
 and `light_colors` change the `accent`, `background` and `text` of any theme,
 and each theme keeps its own changes. Colors too faint to read are
-strengthened. The default `text_font` is Gray Sans, which ships with the window.
+strengthened. The default `text_font` is Gray Sans; Gray Serif ships with the
+window as well.
 Without `mode` the window follows the system. `width` is `narrow`, `medium`,
 `wide` or `full`. `keys` maps a command (`search`, `new`, `folder`, `model`,
 `effort`, `theme`, `changes`, `sidebar`, `settings`, `next`, `previous`, `stop`,

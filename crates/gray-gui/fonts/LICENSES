@@ -1,4 +1,6 @@
 Bundled fonts (converted to TTF for embedding):
 - Gray Sans — SIL Open Font License 1.1 (GraySans-OFL.txt); redrawn from Inter 4.1
   by build.py: python build.py InterVariable.woff2 . (needs fonttools and brotli)
+- Gray Serif — SIL Open Font License 1.1 (GraySerif-OFL.txt); redrawn from Source
+  Serif 4.004 by build_serif.py: python build_serif.py "SourceSerif4[opsz,wght].ttf" .
 - Commit Mono — SIL Open Font License 1.1 (commitmono.com)

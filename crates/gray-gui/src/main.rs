@@ -65,6 +65,18 @@ fn main() {
                         include_bytes!("../fonts/GraySans-Bold.ttf") as &[u8]
                     ),
                     std::borrow::Cow::Borrowed(
+                        include_bytes!("../fonts/GraySerif-Regular.ttf") as &[u8]
+                    ),
+                    std::borrow::Cow::Borrowed(
+                        include_bytes!("../fonts/GraySerif-Medium.ttf") as &[u8]
+                    ),
+                    std::borrow::Cow::Borrowed(
+                        include_bytes!("../fonts/GraySerif-SemiBold.ttf") as &[u8]
+                    ),
+                    std::borrow::Cow::Borrowed(
+                        include_bytes!("../fonts/GraySerif-Bold.ttf") as &[u8]
+                    ),
+                    std::borrow::Cow::Borrowed(
                         include_bytes!("../fonts/CommitMono-400.ttf") as &[u8]
                     ),
                     std::borrow::Cow::Borrowed(

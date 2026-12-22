@@ -11,6 +11,7 @@ use crate::icons::GIcon;
 use crate::theme::Mode;
 
 pub const TEXT_FONT: &str = "Gray Sans";
+pub const SERIF_FONT: &str = "Gray Serif";
 pub const CODE_FONT: &str = "CommitMono";
 pub const TEXT_SIZE: f32 = 14.;
 pub const CODE_SIZE: f32 = 12.;
