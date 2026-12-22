@@ -774,7 +774,7 @@ fn replay_tool_result(
         Some(cwd),
     );
     let mut links = Vec::new();
-    if !is_error {
+    if !is_error && !content.contains("\n[not run: `") {
         let images = crate::composer::transcript::rows::viewed_image_lines(
             &name,
             args.as_ref(),

@@ -7,8 +7,11 @@
 - **`gray sessions list` stops reading once it has enough sessions.** It used to read every saved session before applying `--limit`. It now also leaves out sessions started by subagents, `-p` runs and other tools, as the resume picker does.
 - **`gray --bare` says `bare` on the home screen,** where the plugin count normally is.
 - **One-shot runs start faster.** Plugins that must be running at launch start together instead of one after another, and gray reads only the price fields it uses from the model catalog. Time before the first request went from about 285 ms to 236 ms with plugins, and from 82 ms to 47 ms with `--bare`.
+- **Plugins can title shell commands.** A plugin can say that `cat shot.png` reads `Viewed shot.png` instead of `Ran cat shot.png`. gray on its own still says `Ran` for everything.
+- **MCP servers work like commands.** `kit photocraft` lists that server's tools and `kit photocraft doc_new --width 100` runs one. Lists and help use these names instead of `mcp__photocraft__doc_new`, which still works. A wrong tool name now shows what the server has.
 
 ### Fixed
+- **`sleep 9; cat shot.png` shows the picture** instead of printing the file's raw bytes. Only `&&` before the `cat` worked until now. gray also no longer shows an old picture while the command before it is still running.
 - **You can sign in to Claude, Codex, Devin and Antigravity without leaving gray.** Picking one while signed out used to stop at a dead-end message. Press enter to sign in there, and setup continues by itself. A signed-out turn now says what to run instead of talking about API keys.
 - **The claude, cursor, grok, muse and opencode plugins no longer start with every session.** Their manifest name differs from their install name, so gray ignored the cached manifest and started all five each time. They now start when you use them.
 - **Plan mode and goal reminders reach the model.** Plugins send them through `agent/before_start`, which lean mode skipped, and lean mode was on by default.

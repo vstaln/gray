@@ -213,6 +213,24 @@ For the args `{"name": "e2e-theme", "model": "claude-haiku-5-5",
 `Started agent e2e-theme · Haiku 5.5 · max`, with `verify the theme fixes` on
 the line under it.
 
+## Command titles: `command_labels`
+
+Gray titles every shell command `Ran <command>`. A plugin can give simple
+commands a different word:
+
+```json
+"command_labels": [
+  {"label": "Viewed", "commands": ["cat *.png", "cat *.jpg"]},
+  {"label": "Read", "commands": ["cat *", "head *"]}
+]
+```
+
+`*` matches any text and case is ignored. The first match wins, and the title
+shows the command from the first `*` on, so `cat shot.png` reads
+`Viewed shot.png`. Commands with pipes, redirects, several steps or `$` stay
+`Ran`. This changes only the title: the model sees no difference. Without such a
+plugin, or with `--bare`, everything reads `Ran`.
+
 ## Composer actions
 
 A manifest can bind keys in the input box to a plugin command:

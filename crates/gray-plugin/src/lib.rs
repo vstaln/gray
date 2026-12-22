@@ -118,6 +118,9 @@ pub struct Manifest {
 
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub composite_rows: Vec<CompositeRowDecl>,
+
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub command_labels: Vec<CommandLabel>,
     #[serde(skip)]
     pub provider_errors: Vec<ProviderValidationError>,
 }
@@ -359,9 +362,64 @@ impl Manifest {
                 v.get("composite_rows").cloned().unwrap_or_default(),
             )
             .unwrap_or_default(),
+            command_labels: serde_json::from_value(
+                v.get("command_labels").cloned().unwrap_or_default(),
+            )
+            .unwrap_or_default(),
             provider_errors,
         }
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CommandLabel {
+    pub label: String,
+    pub commands: Vec<String>,
+}
+
+static COMMAND_LABELS: std::sync::RwLock<Vec<CommandLabel>> = std::sync::RwLock::new(Vec::new());
+
+pub(crate) fn set_command_labels(manifests: &[Manifest]) {
+    *COMMAND_LABELS.write().unwrap_or_else(|e| e.into_inner()) = manifests
+        .iter()
+        .flat_map(|m| m.command_labels.clone())
+        .collect();
+}
+
+pub fn command_label(command: &str) -> Option<(String, String)> {
+    let rules = COMMAND_LABELS.read().unwrap_or_else(|e| e.into_inner());
+    rules.iter().find_map(|rule| {
+        let pattern = rule.commands.iter().find(|p| glob(p, command))?;
+        let fixed = pattern
+            .split_whitespace()
+            .take_while(|w| !w.contains('*'))
+            .count();
+        let shown = (0..fixed).fold(command.trim(), |rest, _| {
+            rest.split_once(char::is_whitespace)
+                .map_or("", |(_, tail)| tail.trim_start())
+        });
+        Some((rule.label.clone(), shown.to_string()))
+    })
+}
+
+fn glob(pattern: &str, text: &str) -> bool {
+    let (pattern, text) = (pattern.to_ascii_lowercase(), text.to_ascii_lowercase());
+    let mut parts = pattern.split('*');
+    let first = parts.next().unwrap_or("");
+    let Some(mut rest) = text.strip_prefix(first) else {
+        return false;
+    };
+    let mut parts: Vec<&str> = parts.collect();
+    let Some(last) = parts.pop() else {
+        return rest.is_empty();
+    };
+    for part in parts {
+        let Some(at) = rest.find(part) else {
+            return false;
+        };
+        rest = &rest[at + part.len()..];
+    }
+    rest.ends_with(last)
 }
 
 pub use gray_core::agent::{CommandOutcome, InputSubmit, KeyPress, KeyReply, ToolBefore};

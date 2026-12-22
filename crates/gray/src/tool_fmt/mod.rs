@@ -839,7 +839,13 @@ fn bash_header(
             let core = gray_tools::shell::label::core_command(full);
             let background = args.get("background").and_then(|v| v.as_bool()) == Some(true);
             let cli = cli_card_command(core.command);
-            let shown = cli.unwrap_or(core.command);
+            let labeled = (cli.is_none() && !background)
+                .then(|| labeled_command(full, core.command))
+                .flatten();
+            let shown = match &labeled {
+                Some(l) => &l.shown,
+                None => cli.unwrap_or(core.command),
+            };
             let cut = truncate_cmd(shown);
 
             let cmd = if cut.len() < shown.len() || full.lines().nth(1).is_some() {
@@ -855,8 +861,19 @@ fn bash_header(
                     spans.push(Span::styled(format!(" {rest}"), cmd_style));
                 }
             } else {
-                spans.push(verb(if background { "Started " } else { "Ran " }));
+                let action = match (&labeled, background) {
+                    (Some(l), _) => format!("{} ", l.label),
+                    (None, true) => "Started ".to_string(),
+                    (None, false) => "Ran ".to_string(),
+                };
+                spans.push(Span::styled(action, action_style));
                 spans.push(Span::styled(cmd, cmd_style));
+            }
+            if let Some(before) = labeled.as_ref().and_then(|l| l.after.as_deref()) {
+                spans.push(Span::styled(
+                    format!(" \u{00b7} after {}", truncate_cmd(before)),
+                    dim_style,
+                ));
             }
             if let Some(dir) = core.cwd.filter(|d| !d.trim().is_empty()) {
                 spans.push(Span::styled(format!(" \u{00b7} {dir}"), dim_style));
@@ -867,6 +884,34 @@ fn bash_header(
             Line::from(spans)
         }
     }
+}
+
+struct LabeledCommand {
+    label: String,
+    shown: String,
+    after: Option<String>,
+}
+
+fn labeled_command(full: &str, command: &str) -> Option<LabeledCommand> {
+    use gray_tools::shell::tools::bash::{search_words, split_image_tail};
+    if full.lines().nth(1).is_some() {
+        return None;
+    }
+    let (command, after) = match split_image_tail(command) {
+        Some(split) if split.always => (split.tail.trim(), Some(split.prefix.trim().to_string())),
+        Some(_) => return None,
+        None => (command, None),
+    };
+    let command = command
+        .trim_end_matches(" 2>&1")
+        .trim_end_matches(" 2>/dev/null");
+    search_words(command)?;
+    let (label, shown) = gray_plugin::command_label(command)?;
+    Some(LabeledCommand {
+        label,
+        shown,
+        after,
+    })
 }
 
 fn cli_card_command(command: &str) -> Option<&str> {
@@ -910,6 +955,14 @@ fn cli_card_command(command: &str) -> Option<&str> {
             return Some(&args[next.len() - action.len()..]);
         }
     }
+    if sub.contains('-')
+        && !TOOL_DEFS
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(&sub.replace('-', "_"))
+    {
+        return Some(rest);
+    }
     let (_, action) = tool_name_parts(sub);
     Some(&rest[sub.len() - action.len()..])
 }
@@ -929,6 +982,8 @@ pub(crate) fn verbless_card(name: &str, args: &serde_json::Value) -> bool {
         .trim();
     let core = gray_tools::shell::label::core_command(full);
     cli_card_command(core.command).is_some()
+        || labeled_command(full, core.command)
+            .is_some_and(|l| live_bash_verb(&format!("{} ", l.label)).is_none())
 }
 
 pub fn is_background_bash(name: &str, args: Option<&serde_json::Value>) -> bool {
@@ -1557,9 +1612,10 @@ fn drop_view_echo<'a>(args: Option<&serde_json::Value>, output: &'a str) -> &'a 
         .and_then(|a| a.get("command"))
         .and_then(|v| v.as_str())
         .is_some_and(|c| {
-            gray_tools::shell::label::core_command(c)
-                .command
-                .starts_with("cat ")
+            gray_tools::shell::tools::bash::viewed_paths(
+                gray_tools::shell::label::core_command(c).command,
+            )
+            .is_some()
         });
     let (first, rest) = output.split_once('\n').unwrap_or((output, ""));
     if viewed

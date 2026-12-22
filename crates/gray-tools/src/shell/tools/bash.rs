@@ -112,27 +112,35 @@ impl BashTool {
         &self,
         ctx: &ToolContext,
         tail: &str,
+        always: bool,
         earlier: ToolOutput,
     ) -> ToolOutput {
-        let succeeded = !earlier.is_error
+        let running = earlier.content.starts_with("still running ");
+        let succeeded = !running
+            && (always || !earlier.is_error)
             && earlier
                 .content
                 .lines()
                 .take_while(|l| !l.starts_with("<untrusted-output>"))
-                .all(|l| !l.starts_with("exit ") || l.starts_with("exit 0 ("));
+                .all(|l| always || !l.starts_with("exit ") || l.starts_with("exit 0 ("));
         if !succeeded {
+            let why = if running {
+                "earlier command is still running"
+            } else {
+                "earlier command did not succeed"
+            };
             let mut out = earlier;
-            out.content.push_str(&format!(
-                "\n[not run: `{}` (earlier command did not succeed)]",
-                tail.trim()
-            ));
+            out.content
+                .push_str(&format!("\n[not run: `{}` ({why})]", tail.trim()));
             return out;
         }
         let cwd = self.session_cwd(ctx);
         match image_paths(tail).and_then(|paths| claim_images(&paths, &cwd)) {
             Some(mut shown) => {
-                shown.content.push_str("\n\n");
-                shown.content.push_str(&earlier.content);
+                if earlier.content.trim() != "no output" {
+                    shown.content.push_str("\n\n");
+                    shown.content.push_str(&earlier.content);
+                }
                 shown
             }
             None => {
@@ -185,7 +193,10 @@ impl Tool for BashTool {
             return out;
         }
         let (command, image_tail) = match split_image_tail(&command) {
-            Some((prefix, tail)) => (prefix.to_string(), Some(tail.to_string())),
+            Some(split) => (
+                split.prefix.to_string(),
+                Some((split.tail.to_string(), split.always)),
+            ),
             None => (command, None),
         };
 
@@ -241,8 +252,8 @@ impl Tool for BashTool {
 
         self.adopt_reported_cwd(ctx, &cwd_report);
 
-        if let Some(tail) = image_tail {
-            return self.claim_trailing_image(ctx, &tail, out);
+        if let Some((tail, always)) = image_tail {
+            return self.claim_trailing_image(ctx, &tail, always, out);
         }
         out
     }
@@ -387,7 +398,7 @@ fn session_key(ctx: &ToolContext) -> String {
 const MAX_IMAGE_CLAIM_PATHS: usize = 8;
 const MAX_IMAGE_CLAIM_BYTES: usize = 20 * 1024 * 1024;
 
-pub(crate) fn search_words(command: &str) -> Option<Vec<String>> {
+pub fn search_words(command: &str) -> Option<Vec<String>> {
     let mut words = Vec::new();
     let mut word = String::new();
     let mut in_word = false;
@@ -470,7 +481,17 @@ fn image_paths(command: &str) -> Option<Vec<String>> {
     Some(paths.to_vec())
 }
 
-fn split_image_tail(command: &str) -> Option<(&str, &str)> {
+pub struct ImageTail<'a> {
+    pub prefix: &'a str,
+    pub tail: &'a str,
+    pub always: bool,
+}
+
+pub fn viewed_paths(command: &str) -> Option<Vec<String>> {
+    image_paths(command).or_else(|| image_paths(split_image_tail(command)?.tail))
+}
+
+pub fn split_image_tail(command: &str) -> Option<ImageTail<'_>> {
     if command.contains(['\n', '\r', '#', '`', '$', '(', ')']) {
         return None;
     }
@@ -490,15 +511,21 @@ fn split_image_tail(command: &str) -> Option<(&str, &str)> {
             (None, '\'' | '"') => quote = Some(c),
             (None, '&') if chars.peek().is_some_and(|&(_, n)| n == '&') => {
                 chars.next();
-                cut = Some(i);
+                cut = Some((i, 2));
             }
+            (None, ';') => cut = Some((i, 1)),
             _ => {}
         }
     }
-    let start = cut?;
-    let (prefix, tail) = (&command[..start], &command[start + 2..]);
-    (quote.is_none() && !prefix.trim().is_empty() && image_paths(tail).is_some())
-        .then_some((prefix, tail))
+    let (start, len) = cut?;
+    let (prefix, tail) = (&command[..start], &command[start + len..]);
+    (quote.is_none() && !prefix.trim().is_empty() && image_paths(tail).is_some()).then_some(
+        ImageTail {
+            prefix,
+            tail,
+            always: len == 1,
+        },
+    )
 }
 
 fn image_command(command: &str, cwd: &Path) -> Option<ToolOutput> {

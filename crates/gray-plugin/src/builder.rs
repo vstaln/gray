@@ -24,6 +24,7 @@ pub fn dynamic_plugins(plugins: &[Arc<dyn Plugin>]) -> Vec<Arc<dyn Plugin>> {
 
 pub fn from_plugins(plugins: &[Arc<dyn Plugin>]) -> (Registry, Vec<Manifest>) {
     let manifests: Vec<Manifest> = plugins.iter().map(|p| p.manifest()).collect();
+    crate::set_command_labels(&manifests);
     let owners = merge_manifests(manifests.clone());
 
     let mut tools: Vec<Arc<dyn Tool>> = vec![Arc::new(

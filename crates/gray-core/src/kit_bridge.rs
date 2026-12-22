@@ -221,6 +221,13 @@ where
     let _ = writer.flush().await;
 }
 
+fn unresolved_reply(tools: &[ToolDef], argv: &[String]) -> Value {
+    match kit::unresolved(tools, argv) {
+        Ok(text) => json!({"ok": true, "text": text}),
+        Err(error) => json!({"ok": false, "error": error}),
+    }
+}
+
 async fn dispatch(req: Value, state: &BridgeState) -> Value {
     if let Some(expected) = state.token.as_deref() {
         let got = req.get("token").and_then(Value::as_str).unwrap_or("");
@@ -257,11 +264,10 @@ async fn dispatch(req: Value, state: &BridgeState) -> Value {
                         .unwrap_or_default()
                 });
             let Some((name, _)) = kit::resolve_target(&tools, &argv) else {
-                let label = argv.join(" ");
-                return json!({"ok": false, "error": kit::unknown_tool_message(&label)});
+                return unresolved_reply(&tools, &argv);
             };
             match tools.iter().find(|t| t.name == name) {
-                Some(def) => json!({"ok": true, "text": kit::format_help(def)}),
+                Some(def) => json!({"ok": true, "text": kit::format_help(&tools, def)}),
                 None => json!({"ok": false, "error": kit::unknown_tool_message(&name)}),
             }
         }
@@ -277,7 +283,7 @@ async fn dispatch(req: Value, state: &BridgeState) -> Value {
                 .unwrap_or_default();
             let (name, args) = if !argv.is_empty() {
                 let Some((resolved, consumed)) = kit::resolve_target(&tools, &argv) else {
-                    return json!({"ok": false, "error": kit::unknown_tool_message(&argv[0])});
+                    return unresolved_reply(&tools, &argv);
                 };
                 let Some(def) = tools.iter().find(|t| t.name == resolved) else {
                     return json!({"ok": false, "error": kit::unknown_tool_message(&resolved)});

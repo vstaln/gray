@@ -492,16 +492,9 @@ pub(crate) fn viewed_image_lines(
         args.get("command")
             .and_then(|v| v.as_str())
             .and_then(|c| {
-                gray_tools::shell::label::core_command(c)
-                    .command
-                    .strip_prefix("cat ")
-                    .filter(|rest| !rest.contains(['|', '>', ';', '&', '$', '`']))
-            })
-            .map(|rest| {
-                rest.split_whitespace()
-                    .filter(|w| !w.starts_with('-'))
-                    .map(|w| w.trim_matches(['\'', '"']).to_string())
-                    .collect()
+                gray_tools::shell::tools::bash::viewed_paths(
+                    gray_tools::shell::label::core_command(c).command,
+                )
             })
             .unwrap_or_default()
     } else {
