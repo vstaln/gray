@@ -2778,6 +2778,7 @@ name = "gray-gui"
 version = "0.1.0"
 dependencies = [
  "async-channel",
+ "chrono",
  "env_logger",
  "gpui-kit",
  "serde",

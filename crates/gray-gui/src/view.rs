@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::diff::Diff;
 use gpui_kit::component::input::{Input, MoveDown, MoveUp, Textarea};
@@ -12,7 +10,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::Value;
 
-use crate::app::{self, Act, Gray, Kinds, SIDEBAR, folder_name, sidebar_width};
+use crate::app::{self, Act, Gray, Kinds, SIDEBAR, Side, folder_name, sidebar_width};
 use crate::icons::GIcon;
 use crate::model::{Item, Kind, Level, Row, Tool, age, text_of};
 use crate::theme::{Ink, ink};
@@ -126,53 +124,23 @@ fn dot(color: Hsla) -> Div {
 #[derive(Clone)]
 struct SidebarEdge;
 
-fn badge(cwd: &Path, ink: &Ink) -> Div {
-    let name = folder_name(cwd);
-    let words: Vec<&str> = name
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .collect();
-    let letters: String = match words[..] {
-        [one] => one.chars().take(2).collect(),
-        _ => words
-            .iter()
-            .take(2)
-            .filter_map(|w| w.chars().next())
-            .collect(),
-    };
-    let hue = name
-        .bytes()
-        .fold(0x811c9dc5u32, |h, b| {
-            (h ^ u32::from(b)).wrapping_mul(0x01000193)
-        })
-        .wrapping_mul(0x9e3779b9)
-        >> 16;
-    let light = if ink.page.l < 0.5 { 0.68 } else { 0.38 };
-    let color = hsla(hue as f32 / 65536., 0.55, light, 1.);
-    h_flex()
-        .size(ink.size(16.))
-        .flex_none()
-        .justify_center()
-        .rounded(px(4.))
-        .bg(color.opacity(0.18))
-        .text_color(color)
-        .text_size(ink.size(8.))
-        .font_weight(FontWeight::BOLD)
-        .child(letters.to_uppercase())
+fn fade(color: Hsla) -> Background {
+    linear_gradient(
+        90.,
+        linear_color_stop(color.opacity(0.), 0.),
+        linear_color_stop(color, 1.),
+    )
 }
 
 impl Gray {
-    fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        self.arrange();
         let ink = ink(cx);
-        let count = self.listed().len();
         v_flex()
             .relative()
             .w(px(self.sidebar_width))
             .h_full()
             .flex_none()
-            .bg(ink.code)
-            .border_r_1()
-            .border_color(ink.line)
             .child(
                 h_flex()
                     .h(px(52.))
@@ -227,25 +195,38 @@ impl Gray {
                     .child(self.icon_button("new", GIcon::Compose, "New session", Act::New, cx)),
             )
             .child(
-                uniform_list(
-                    "sessions",
-                    count,
-                    cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                        let listed = this.listed();
-                        range
-                            .filter_map(|at| listed.get(at).copied())
-                            .map(|i| this.session_row(i, cx))
-                            .collect::<Vec<_>>()
-                    }),
-                )
-                .flex_1()
-                .min_h_0(),
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        list(
+                            self.side_list.clone(),
+                            cx.processor(|this, ix: usize, _, cx| this.side_row(ix, cx)),
+                        )
+                        .size_full(),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .right_0()
+                            .h(px(36.))
+                            .bg(linear_gradient(
+                                0.,
+                                linear_color_stop(ink.side, 0.),
+                                linear_color_stop(ink.side.opacity(0.), 1.),
+                            )),
+                    ),
             )
             .child(
                 h_flex()
                     .flex_none()
                     .h(px(48.))
                     .px(px(12.))
+                    .border_t_1()
+                    .border_color(ink.line)
                     .child(self.icon_button(
                         "settings",
                         GIcon::Settings,
@@ -301,6 +282,25 @@ impl Gray {
         )
     }
 
+    fn side_row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        match self.side.get(ix) {
+            Some(Side::Session(i)) => self.session_row(*i, cx).into_any_element(),
+            Some(Side::Label(label)) => {
+                let ink = ink(cx);
+                div()
+                    .w_full()
+                    .pl(px(18.))
+                    .pt(px(if ix == 0 { 6. } else { 18. }))
+                    .pb(px(6.))
+                    .text_size(ink.size(12.))
+                    .text_color(ink.mute)
+                    .child(*label)
+                    .into_any_element()
+            }
+            None => div().into_any_element(),
+        }
+    }
+
     fn session_row(&self, i: usize, cx: &mut Context<Self>) -> Div {
         let ink = ink(cx);
         let session = &self.sessions[i];
@@ -331,7 +331,6 @@ impl Gray {
                         .gap(px(7.))
                         .text_size(ink.size(12.))
                         .text_color(ink.mute)
-                        .child(badge(&session.cwd, &ink))
                         .child(
                             div()
                                 .flex_1()
@@ -351,9 +350,6 @@ impl Gray {
                                     h_flex()
                                         .gap(px(5.))
                                         .group_hover("session", |s| s.invisible())
-                                        .when(pinned, |s| {
-                                            s.child(Icon::new(GIcon::Pin).size(px(11.)))
-                                        })
                                         .child(status),
                                 )
                                 .child(
@@ -384,9 +380,24 @@ impl Gray {
                     div()
                         .h(ink.size(20.))
                         .line_height(ink.size(20.))
-                        .truncate()
+                        .relative()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
                         .text_size(ink.size(14.))
-                        .child(session.title.clone()),
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(session.title.clone())
+                        .child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .right_0()
+                                .h_full()
+                                .w(px(32.))
+                                .bg(fade(if active { ink.pick } else { ink.side }))
+                                .when(!active, |s| {
+                                    s.group_hover("session", |s| s.bg(fade(ink.hover)))
+                                }),
+                        ),
                 );
         div().w_full().px(px(8.)).pb(px(2.)).child(card)
     }
@@ -452,21 +463,20 @@ impl Gray {
                     .when(hidden, |s| s.pl(px(8.)))
                     .when(!self.rows.is_empty(), |s| {
                         let cwd = &self.conv().cwd;
-                        s.child(badge(cwd, &ink))
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_color(ink.mute)
-                                    .child(folder_name(cwd)),
-                            )
-                            .child(div().flex_none().text_color(ink.mute).child("/"))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(self.title()),
-                            )
+                        s.child(
+                            div()
+                                .flex_none()
+                                .text_color(ink.mute)
+                                .child(folder_name(cwd)),
+                        )
+                        .child(div().flex_none().text_color(ink.mute).child("/"))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(self.title()),
+                        )
                     }),
             )
             .when(self.changes.is_some(), |s| {
@@ -1126,7 +1136,7 @@ impl Gray {
                         .px(px(4.))
                         .text_size(ink.size(13.))
                         .text_color(ink.accent)
-                        .child("Run gray in a terminal to connect a model."),
+                        .child("Run Gray in a terminal to connect a model."),
                 )
             })
             .when_some(self.widget.clone(), |s, text| {
@@ -1379,7 +1389,7 @@ impl Render for Gray {
             .relative()
             .size_full()
             .flex()
-            .bg(ink.page)
+            .bg(if docked { ink.side } else { ink.page })
             .text_color(ink.text)
             .text_size(ink.size(14.))
             .font_family(cx.theme().font_family.clone())
@@ -1413,7 +1423,22 @@ impl Render for Gray {
             )
             .on_drop(cx.listener(|this, _: &SidebarEdge, _, _| this.save_window()))
             .when(docked, |s| s.child(self.sidebar(cx)))
-            .child(div().flex_1().min_w_0().h_full().child(stage))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .when(docked, |s| {
+                        s.my(px(8.))
+                            .mr(px(8.))
+                            .rounded(px(12.))
+                            .border_1()
+                            .border_color(ink.line)
+                            .bg(ink.page)
+                            .overflow_hidden()
+                    })
+                    .when(!docked, |s| s.h_full())
+                    .child(stage),
+            )
             .children(self.overlay(cx))
     }
 }

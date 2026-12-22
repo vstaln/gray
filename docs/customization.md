@@ -31,7 +31,7 @@ shadows a plugin command of the same name.
 ids (`tui.editor.cursorWordLeft`, `tui.input.submit`, `app.interrupt`,
 `app.exit`, …), so a pi `keybindings.json` mostly works as is: a value
 (string or list) replaces that action's defaults, `[]` unbinds, pi ids
-gray doesn't implement are skipped quietly. Gray adds slash-command
+Gray doesn't implement are skipped quietly. Gray adds slash-command
 bindings: `"/compact": "ctrl+shift+k"`. Ctrl+C always keeps clearing /
 cancelling. Every editor and mid-turn key goes through one table
 (`crates/gray/src/keymap.rs`); `/hotkeys` (from the `quality-of-life`
@@ -64,7 +64,7 @@ a file in `~/.gray/themes`, so a theme written for the terminal works in the
 window as well, and replaces a built-in theme of the same name. `dark_colors`
 and `light_colors` change the `accent`, `background` and `text` of any theme,
 and each theme keeps its own changes. Colors too faint to read are
-strengthened. The default `text_font` is Gray Sans; Gray Serif ships with the
+strengthened. The default `text_font` is Inter; Gray Serif ships with the
 window as well.
 Without `mode` the window follows the system. `width` is `narrow`, `medium`,
 `wide` or `full`. `keys` maps a command (`search`, `new`, `folder`, `model`,

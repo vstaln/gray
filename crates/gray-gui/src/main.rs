@@ -53,16 +53,16 @@ fn main() {
             cx.text_system()
                 .add_fonts(vec![
                     std::borrow::Cow::Borrowed(
-                        include_bytes!("../fonts/GraySans-Regular.ttf") as &[u8]
+                        include_bytes!("../fonts/Inter-Regular.ttf") as &[u8]
                     ),
                     std::borrow::Cow::Borrowed(
-                        include_bytes!("../fonts/GraySans-Medium.ttf") as &[u8]
+                        include_bytes!("../fonts/Inter-Medium.ttf") as &[u8]
                     ),
                     std::borrow::Cow::Borrowed(
-                        include_bytes!("../fonts/GraySans-SemiBold.ttf") as &[u8]
+                        include_bytes!("../fonts/Inter-SemiBold.ttf") as &[u8]
                     ),
                     std::borrow::Cow::Borrowed(
-                        include_bytes!("../fonts/GraySans-Bold.ttf") as &[u8]
+                        include_bytes!("../fonts/Inter-Bold.ttf") as &[u8]
                     ),
                     std::borrow::Cow::Borrowed(
                         include_bytes!("../fonts/GraySerif-Regular.ttf") as &[u8]

@@ -1,7 +1,4 @@
-Copyright 2019 The Commissioner Project Authors (https://github.com/kosbarts/Commissioner).
-Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter).
-
-Gray Sans is a modified version of the fonts named above. It is not made or endorsed by their authors.
+Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

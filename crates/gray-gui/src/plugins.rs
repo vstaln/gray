@@ -94,7 +94,7 @@ pub fn toggle(name: &str, on: bool) -> Result<(), String> {
         .args(["plugin", if on { "enable" } else { "disable" }, name])
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| format!("gray did not start: {e}"))?;
+        .map_err(|e| format!("Gray did not start: {e}"))?;
     if out.status.success() {
         return Ok(());
     }

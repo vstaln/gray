@@ -13,7 +13,7 @@ use serde_json::{Map, Value, json};
 use crate::engine::{Engine, EngineMsg, query};
 use crate::git;
 use crate::icons::GIcon;
-use crate::model::{self, Kind, Level, Row, Turn, text_of};
+use crate::model::{self, Kind, Level, Row, Turn, day, text_of};
 use crate::plugins::{self, Plugin};
 use crate::prefs::{self, COMMANDS, Prefs, Shortcut};
 use crate::theme::{self, Skin};
@@ -65,6 +65,11 @@ fn strings(value: &Value) -> Vec<String> {
         .flatten()
         .filter_map(|v| v.as_str().map(String::from))
         .collect()
+}
+
+pub enum Side {
+    Label(&'static str),
+    Session(usize),
 }
 
 pub struct Session {
@@ -224,6 +229,8 @@ pub struct Gray {
     files: Option<(PathBuf, Vec<String>)>,
     pub rows: Vec<Row>,
     pub list: ListState,
+    pub side: Vec<Side>,
+    pub side_list: ListState,
     _subs: Vec<Subscription>,
 }
 
@@ -305,7 +312,7 @@ impl Gray {
             TextareaState::new(window, cx)
                 .auto_grow(2, 12)
                 .submit_on_enter(true)
-                .placeholder("Ask gray")
+                .placeholder("Ask Gray")
         });
         let search = cx.new(|cx| InputState::new(window, cx));
         let reply = cx.new(|cx| InputState::new(window, cx));
@@ -394,6 +401,8 @@ impl Gray {
             sidebar_width: saved["width"]
                 .as_f64()
                 .map_or(SIDEBAR, |w| sidebar_width(w as f32)),
+            side: Vec::new(),
+            side_list: ListState::new(0, ListAlignment::Top, px(300.)),
             pinned: strings(&saved["pinned"]),
             prefs: Prefs::default(),
             skins: Vec::new(),
@@ -936,6 +945,7 @@ impl Gray {
                             at: s["last_message_at"].as_u64().unwrap_or_default(),
                         })
                         .collect();
+                    this.sessions.sort_by_key(|s| std::cmp::Reverse(s.at));
                 }
                 if std::mem::take(&mut this.list_again) {
                     this.refresh_sessions(cx);
@@ -1113,7 +1123,7 @@ impl Gray {
         let row = match msg {
             EngineMsg::Died(reason) => {
                 let reason = match reason.is_empty() {
-                    true => "gray stopped unexpectedly".into(),
+                    true => "Gray stopped unexpectedly".into(),
                     false => reason,
                 };
                 return self.lost(key, reason, window, cx);
@@ -2157,6 +2167,44 @@ impl Gray {
             (0..self.sessions.len()).filter(|i| !self.pinned.contains(&self.sessions[*i].id)),
         );
         out
+    }
+
+    pub fn arrange(&mut self) {
+        let listed = self.listed();
+        let pinned = self.pinned().len();
+        let mut side = Vec::with_capacity(listed.len() + 5);
+        let mut last = None;
+        for (at, i) in listed.into_iter().enumerate() {
+            let label = if at < pinned {
+                "Pinned"
+            } else {
+                day(self.sessions[i].at)
+            };
+            if last != Some(label) {
+                side.push(Side::Label(label));
+                last = Some(label);
+            }
+            side.push(Side::Session(i));
+        }
+        let alike =
+            |(a, b): &(&Side, &Side)| matches!(a, Side::Label(_)) == matches!(b, Side::Label(_));
+        let head = self.side.iter().zip(&side).take_while(alike).count();
+        let room = self.side.len().min(side.len()) - head;
+        let tail = self
+            .side
+            .iter()
+            .rev()
+            .zip(side.iter().rev())
+            .take(room)
+            .take_while(alike)
+            .count();
+        let (old, new) = (self.side.len() - tail, side.len() - tail);
+        if self.side.is_empty() {
+            self.side_list.reset(side.len());
+        } else if old > head || new > head {
+            self.side_list.splice(head..old, new - head);
+        }
+        self.side = side;
     }
 
     fn snapshot(&self, cx: &App) {

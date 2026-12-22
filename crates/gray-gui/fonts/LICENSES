@@ -1,12 +1,10 @@
 Bundled fonts, all under the SIL Open Font License 1.1:
-- Gray Sans (GraySans-OFL.txt), modified from Commissioner, with rare characters
-  from Inter. Built by build_sans.py.
+- Inter (Inter-OFL.txt)
 - Gray Serif (GraySerif-OFL.txt), modified from Piazzolla, with rare characters
   from Source Serif 4 and Inter. Built by build_serif.py.
 - Gray Serif Italic, modified from Source Serif 4 Italic by build_italic.py:
   python build_italic.py "SourceSerif4-Italic[opsz,wght].ttf" .
 - Commit Mono (commitmono.com)
 
-build_sans.py and build_serif.py read the variable fonts from Google Fonts in
-base/Commissioner, base/Piazzolla, base/Inter and base/SourceSerif4, and write to
-out/. They need fonttools, skia-pathops and uharfbuzz.
+build_serif.py reads the variable fonts from Google Fonts in base/Piazzolla,
+base/Inter and base/SourceSerif4, and writes to out/. It needs fonttools, skia-pathops and uharfbuzz.

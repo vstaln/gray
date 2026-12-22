@@ -38,8 +38,8 @@ fn started(cwd: &Path, e: std::io::Error) -> String {
         return format!("{} no longer exists", cwd.display());
     }
     match e.kind() {
-        std::io::ErrorKind::NotFound => "gray is not installed or not on your PATH".into(),
-        _ => format!("gray did not start: {e}"),
+        std::io::ErrorKind::NotFound => "Gray is not installed or not on your PATH".into(),
+        _ => format!("Gray did not start: {e}"),
     }
 }
 
@@ -49,7 +49,7 @@ fn parse(line: &str) -> Option<Result<Value, String>> {
         return Some(Ok(row));
     }
     Some(Err(
-        "This gray speaks a different protocol. Update both.".into()
+        "This Gray speaks a different protocol. Update both.".into()
     ))
 }
 
@@ -85,7 +85,7 @@ pub fn query(cwd: &Path, requests: &[Value]) -> Result<(Value, Vec<Value>), Stri
     match failure {
         Some(e) => Err(e),
         None if hello.is_null() || answers.len() < requests.len() => {
-            Err("gray stopped before it answered".into())
+            Err("Gray stopped before it answered".into())
         }
         None => Ok((hello, answers)),
     }

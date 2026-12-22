@@ -83,7 +83,7 @@ const SEEDS: [(&str, [u32; 10], [u32; 10]); 12] = [
     (
         "Gray",
         [
-            0x0a0a0a, 0xebece8, 0x8ea4ff, 0xf08a7a, 0x6fbf8b, 0xc3a6f0, 0x9ccba4, 0x93bbf0,
+            0x121213, 0xebece8, 0x8ea4ff, 0xf08a7a, 0x6fbf8b, 0xc3a6f0, 0x9ccba4, 0x93bbf0,
             0xe3b25c, 0xe8ae86,
         ],
         [
@@ -671,6 +671,7 @@ pub struct Ink {
     pub del: Hsla,
     pub warn: Hsla,
     pub page: Hsla,
+    pub side: Hsla,
     pub mono: SharedString,
     pub mono_size: Pixels,
     body: Pixels,
@@ -698,6 +699,11 @@ pub fn ink(cx: &App) -> Ink {
         del: hex(shade.del),
         warn: hex(shade.warn),
         page: hex(shade.page),
+        side: hex(if hex(shade.page).l < 0.5 {
+            mix(shade.page, 0, 0.4)
+        } else {
+            mix(shade.page, shade.text, 0.05)
+        }),
         mono: t.mono_font_family.clone(),
         mono_size: t.mono_font_size,
         body: t.font_size,

@@ -72,6 +72,19 @@ pub fn age(at: u64) -> String {
     }
 }
 
+pub fn day(at: u64) -> &'static str {
+    let date = |ms: u64| {
+        chrono::DateTime::from_timestamp_millis(ms as i64)
+            .map(|t| t.with_timezone(&chrono::Local).date_naive())
+    };
+    match date(now()).zip(date(at)).map(|(a, b)| (a - b).num_days()) {
+        Some(..=0) => "Today",
+        Some(1) => "Yesterday",
+        Some(2..=6) => "Last 7 days",
+        _ => "Older",
+    }
+}
+
 pub fn text_of(v: &Value, key: &str) -> String {
     v[key].as_str().unwrap_or_default().to_string()
 }
