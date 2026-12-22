@@ -134,6 +134,10 @@ impl Session {
     }
 }
 
+pub(crate) fn set_session(id: &str) {
+    *lock(&CURRENT_SESSION) = Some(id.to_string());
+}
+
 fn sync_session(sess: &Session) {
     *lock(&CURRENT_SESSION) = sess.sid();
 }

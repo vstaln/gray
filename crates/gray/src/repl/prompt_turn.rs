@@ -514,7 +514,7 @@ pub(crate) async fn run_prompt_turn(
                     t.ensure_gap();
                     t.push_dim(INTERRUPTED_NOTICE.to_string());
                 }
-            } else {
+            } else if !crate::stdio::is_active() {
                 say(None, "(interrupted — press Enter to continue)");
             }
         }
@@ -581,7 +581,11 @@ pub(crate) async fn run_prompt_turn(
                     }
                 }
             } else {
-                say_err(None, &format!("{msg}\n(press Enter to continue)"));
+                let hint = match crate::stdio::is_active() {
+                    true => "",
+                    false => "\n(press Enter to continue)",
+                };
+                say_err(None, &format!("{msg}{hint}"));
                 if reloaded {
                     say_err(None, RELOADED);
                 }

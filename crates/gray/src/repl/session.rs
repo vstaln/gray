@@ -528,6 +528,7 @@ pub(crate) async fn ensure_session_state(
     }
     if let Some(sid) = session_state.as_ref().map(|s| s.session_id.as_str()) {
         export_session_env(sid);
+        crate::stdio::set_session(sid);
     }
     remember_exit_session(session_state.as_ref().map(|s| s.session_id.as_str()));
 }
