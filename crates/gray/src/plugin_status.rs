@@ -48,7 +48,7 @@ pub(crate) fn kickoff(shared: crate::composer::SharedTui, handler: gray_plugin::
     tokio::spawn(async move {
         let booted = boot.await;
         if let Ok(mut t) = shared.lock() {
-            t.set_plugin_stats(stats_line());
+            t.set_plugin_stats(stats_line(false));
             if !t.modal_open {
                 let _ = t.draw();
             }
@@ -118,7 +118,10 @@ fn recent_updated() -> Option<u64> {
     Some(p.get("updated")?.as_u64().unwrap_or(0) + p.get("rebuilt")?.as_u64().unwrap_or(0))
 }
 
-pub(crate) fn stats_line() -> Option<String> {
+pub(crate) fn stats_line(bare: bool) -> Option<String> {
+    if bare {
+        return Some("bare".to_string());
+    }
     let results = results()?;
     let plugins = results.len();
     if plugins == 0 {

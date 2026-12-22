@@ -143,9 +143,9 @@ pub(crate) fn warm_rates_from_disk_cache() {
             return;
         };
         if let Ok(s) = std::fs::read(dir.join("openrouter.json"))
-            && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&s)
+            && let Ok(v) = serde_json::from_slice::<OpenRouter>(&s)
         {
-            parse_openrouter_models_json(&v);
+            apply_openrouter(v);
         }
     });
 }

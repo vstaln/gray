@@ -7,6 +7,35 @@ pub(super) static OPEN_LOCKS: std::sync::LazyLock<
 #[derive(Debug)]
 pub(super) struct OpenLockInner {
     pub(super) _file: std::fs::File,
+    pub(super) path: PathBuf,
+}
+
+impl Drop for OpenLockInner {
+    fn drop(&mut self) {
+        remove_locked_open_file(&self._file, &self.path);
+    }
+}
+
+pub(super) fn is_current_open_file(file: &std::fs::File, path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (file.metadata(), std::fs::metadata(path)) {
+            (Ok(held), Ok(named)) => held.dev() == named.dev() && held.ino() == named.ino(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (file, path);
+        true
+    }
+}
+
+fn remove_locked_open_file(file: &std::fs::File, path: &Path) {
+    if cfg!(unix) && is_current_open_file(file, path) {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 #[derive(Debug)]
@@ -95,7 +124,10 @@ pub(super) fn open_lock_held_at(open_path: &Path) -> bool {
         return false;
     };
     match file.try_lock() {
-        Ok(()) => false,
+        Ok(()) => {
+            remove_locked_open_file(&file, open_path);
+            false
+        }
         Err(std::fs::TryLockError::WouldBlock) => true,
         Err(std::fs::TryLockError::Error(_)) => false,
     }

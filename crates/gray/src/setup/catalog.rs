@@ -97,9 +97,6 @@ pub struct SavedConfig {
     pub auto_update: Option<bool>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub lean: Option<bool>,
-
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub background_compaction: Option<bool>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -242,7 +239,6 @@ fn partial_saved_config(obj: &serde_json::Map<String, serde_json::Value>) -> Sav
         exec_prefix: opt_field(obj, "exec_prefix"),
         memory_auto: opt_field(obj, "memory_auto"),
         auto_update: opt_field(obj, "auto_update"),
-        lean: opt_field(obj, "lean"),
         background_compaction: opt_field(obj, "background_compaction"),
         cold_confirm_usd: opt_field(obj, "cold_confirm_usd"),
         tool_inline_bytes: opt_field(obj, "tool_inline_bytes"),

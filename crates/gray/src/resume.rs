@@ -82,7 +82,7 @@ pub fn is_empty_session(s: &SessionSummary) -> bool {
     !(has(&s.first_user_text) || has(&s.last_user_text))
 }
 
-fn is_auxiliary_session(s: &SessionSummary) -> bool {
+pub fn is_auxiliary_session(s: &SessionSummary) -> bool {
     s.origin.is_some() || system_tag(s).is_some()
 }
 
@@ -285,10 +285,11 @@ pub async fn latest_session(
     skip: Option<SessionId>,
 ) -> Option<SessionSummary> {
     store
-        .latest_where(cwd.map(Path::to_path_buf), move |s| {
+        .latest_where(cwd.map(Path::to_path_buf), 1, move |s| {
             !is_empty_session(s) && !is_auxiliary_session(s) && skip.as_ref() != Some(&s.id)
         })
         .await
+        .pop()
 }
 
 pub async fn recent_summaries(store: &JsonlSessionStore, all: bool) -> Vec<SessionSummary> {

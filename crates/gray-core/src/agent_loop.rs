@@ -616,11 +616,15 @@ impl Agent {
         if let Some(hook) = self.checkpoint.clone() {
             hook(&self.messages, self.history_revision()).await;
         }
-        for hook in &self.hooks {
-            if self.lean_prompt && !hook.is_global() {
-                continue;
-            }
-            if let Some(text) = hook.prompt_context().await
+        let notes = futures::future::join_all(
+            self.hooks
+                .iter()
+                .filter(|hook| hook.is_global())
+                .map(|hook| hook.prompt_context()),
+        )
+        .await;
+        for note in notes {
+            if let Some(text) = note
                 && !text.trim().is_empty()
             {
                 let body = text.trim_end();
@@ -662,11 +666,9 @@ impl Agent {
             }
         }
 
-        if !self.lean_prompt {
-            for hook in &self.hooks {
-                if let Some(text) = hook.agent_before_start().await {
-                    self.messages.push(Message::user_injected(text));
-                }
+        for hook in &self.hooks {
+            if let Some(text) = hook.agent_before_start().await {
+                self.messages.push(Message::user_injected(text));
             }
         }
 

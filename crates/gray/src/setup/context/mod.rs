@@ -13,10 +13,9 @@ pub use providers::{
     clamp_thinking_level, context_source, curated_recommended, fetch_live_provider_models,
     fetch_openrouter_catalog, fetch_provider_metadata, fetch_recommended_models, format_cost,
     friendly_model_name, get_cached_model_context, get_cached_model_price_cliff, get_model_rate,
-    load_models_cache_to_memory, model_meta, model_supports_reasoning,
-    parse_openrouter_models_json, provider_meta, save_models_cache_to_disk,
-    set_active_model_provider, supported_efforts, supported_thinking_levels, turn_cost,
-    uncached_cost, verify_api_key,
+    load_models_cache_to_memory, model_meta, model_supports_reasoning, provider_meta,
+    save_models_cache_to_disk, set_active_model_provider, supported_efforts,
+    supported_thinking_levels, turn_cost, uncached_cost, verify_api_key,
 };
 
 static USER_CONTEXT_WINDOW: std::sync::OnceLock<std::sync::RwLock<Option<usize>>> =

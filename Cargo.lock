@@ -901,6 +901,7 @@ version = "0.2.63"
 dependencies = [
  "anyhow",
  "async-trait",
+ "futures",
  "gray-core",
  "gray-provider",
  "gray-tools",

@@ -115,7 +115,7 @@ impl JsonlSessionStore {
             entry_id: next_id,
             parent_id,
             timestamp: now_millis(),
-            message: msg,
+            message: store_media(&self.media_dir(id), msg)?,
             usage,
             duration_ms,
         };
@@ -179,7 +179,7 @@ impl JsonlSessionStore {
                 entry_id: next_id,
                 parent_id,
                 timestamp,
-                message: msg,
+                message: store_media(&self.media_dir(id), msg)?,
                 usage,
                 duration_ms,
             };
@@ -360,6 +360,7 @@ impl JsonlSessionStore {
             entry.entry_id = next;
             entry.parent_id = next.checked_sub(1);
             next += 1;
+            entry.message = store_media(&self.media_dir(id), &entry.message)?.into_owned();
             serde_json::to_writer(&mut replacement, &entry)?;
             writeln!(replacement)?;
         }
@@ -598,6 +599,10 @@ impl JsonlSessionStore {
             .rposition(|e| e.compaction_boundary)
             .map_or(0, |i| i + 1);
         active.drain(..superseded);
+        let media_dir = self.media_dir(id);
+        for entry in &mut active {
+            load_media(&media_dir, &mut entry.message.content);
+        }
         Ok(SessionSnapshot {
             meta,
             active,
@@ -658,20 +663,22 @@ impl JsonlSessionStore {
     pub async fn latest_where(
         &self,
         cwd: Option<PathBuf>,
+        limit: usize,
         keep: impl Fn(&SessionSummary) -> bool + Send + 'static,
-    ) -> Option<SessionSummary> {
+    ) -> Vec<SessionSummary> {
         let root = self.root_dir.clone();
         tokio::task::spawn_blocking(move || {
-            let (files, _) = list_session_files(&root, None, false).ok()?;
+            let Ok((files, _)) = list_session_files(&root, None, false) else {
+                return Vec::new();
+            };
             let cwd = cwd.map(|c| c.canonicalize().unwrap_or(c));
-            let mut best: Option<SessionSummary> = None;
+            let mut best: Vec<SessionSummary> = Vec::new();
             for (modified, path) in files {
                 let modified_ms = modified
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |d| d.as_millis() as u64);
-                if best
-                    .as_ref()
-                    .is_some_and(|b| modified_ms < b.last_message_at)
+                if best.len() >= limit
+                    && best.last().is_none_or(|b| modified_ms < b.last_message_at)
                 {
                     break;
                 }
@@ -680,19 +687,16 @@ impl JsonlSessionStore {
                 else {
                     continue;
                 };
-                if keep(&s)
-                    && best
-                        .as_ref()
-                        .is_none_or(|b| s.last_message_at > b.last_message_at)
-                {
-                    best = Some(s);
+                if keep(&s) {
+                    let at = best.partition_point(|b| b.last_message_at >= s.last_message_at);
+                    best.insert(at, s);
+                    best.truncate(limit);
                 }
             }
             best
         })
         .await
-        .ok()
-        .flatten()
+        .unwrap_or_default()
     }
 
     pub async fn summaries_of(&self, ids: Vec<SessionId>) -> Vec<SessionSummary> {
@@ -753,7 +757,10 @@ impl JsonlSessionStore {
             let sidecar = self.root_dir.join(format!("{}.{ext}", id.as_str()));
             let _ = tokio::fs::remove_file(&sidecar).await;
         }
-        Ok(())
+        match tokio::fs::remove_dir_all(self.media_dir(id)).await {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(SessionError::Io(e)),
+            _ => Ok(()),
+        }
     }
 
     pub async fn prune_before(&self, cutoff_ms: u64) -> Result<Vec<SessionId>> {

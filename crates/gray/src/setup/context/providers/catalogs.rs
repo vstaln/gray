@@ -2,11 +2,18 @@ use super::*;
 
 #[derive(serde::Deserialize)]
 pub struct OpenRouter {
-    pub(super) data: Vec<serde_json::Value>,
+    pub(super) data: Vec<OpenRouterModel>,
 }
 
-pub fn parse_openrouter_models_json(val: &serde_json::Value) -> usize {
-    serde::Deserialize::deserialize(val).map_or(0, apply_openrouter)
+#[derive(Default, serde::Deserialize)]
+#[serde(default)]
+pub(super) struct OpenRouterModel {
+    id: serde_json::Value,
+    supported_parameters: serde_json::Value,
+    pricing: serde_json::Value,
+    architecture: serde_json::Value,
+    created: serde_json::Value,
+    context_length: serde_json::Value,
 }
 
 pub(super) fn apply_openrouter(list: OpenRouter) -> usize {
@@ -19,15 +26,15 @@ pub(super) fn apply_openrouter(list: OpenRouter) -> usize {
     }
     let mut n = 0;
     for m in &list.data {
-        let Some(id) = m.get("id").and_then(|v| v.as_str()) else {
+        let Some(id) = m.id.as_str() else {
             continue;
         };
         let suffix = id.rsplit_once('/').map_or(id, |(_, s)| s);
         let mut keys = vec![id.to_string(), suffix.to_string(), suffix.replace('.', "-")];
         keys.dedup();
-        let params = m.get("supported_parameters").and_then(|v| v.as_array());
+        let params = m.supported_parameters.as_array();
         let has = |p: &str| params.map(|a| a.iter().any(|x| x.as_str() == Some(p)));
-        let price = |k: &str| num(m.get("pricing").and_then(|p| p.get(k)));
+        let price = |k: &str| num(m.pricing.get(k));
         let rate = match (price("prompt"), price("completion")) {
             (Some(input), Some(output)) if input > 0.0 || output > 0.0 => {
                 let (read, write) = (price("input_cache_read"), price("input_cache_write"));
@@ -44,20 +51,18 @@ pub(super) fn apply_openrouter(list: OpenRouter) -> usize {
         let meta = ModelMeta {
             tool_call: has("tools"),
             text_only: m
-                .pointer("/architecture/output_modalities")
+                .architecture
+                .get("output_modalities")
                 .and_then(|v| v.as_array())
                 .map(|o| o.len() == 1 && o[0].as_str() == Some("text")),
             release_date: m
-                .get("created")
-                .and_then(|v| v.as_i64())
+                .created
+                .as_i64()
                 .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
                 .map(|d| d.format("%Y-%m-%d").to_string()),
             family: None,
         };
-        let context = m
-            .get("context_length")
-            .and_then(json_usize)
-            .filter(|&v| v >= 1024);
+        let context = json_usize(&m.context_length).filter(|&v| v >= 1024);
         for key in &keys {
             if let Some(len) = context {
                 cache_model_context_with_source(key, len, "openrouter", false);

@@ -415,20 +415,17 @@ pub async fn active_plugins(
     }
 
     let mut outcomes: Vec<SpawnOutcome> = Vec::new();
-    for (name, entry) in user_lock.plugins.iter() {
-        if !crate::lock::effective_enabled(&user_lock, &project_lock, name) {
-            continue;
-        }
-
-        if entry.runtime_role.as_deref() == Some("provider_only") {
-            continue;
-        }
-        if let Some(p) =
-            spawn_lock_plugin(name, entry, pdir.as_deref(), &handler, &mut outcomes).await
-        {
-            p.set_global(entry.global);
-            plugins.push(p);
-        }
+    let wanted: Vec<_> = user_lock
+        .plugins
+        .iter()
+        .filter(|(name, entry)| {
+            crate::lock::effective_enabled(&user_lock, &project_lock, name)
+                && entry.runtime_role.as_deref() != Some("provider_only")
+        })
+        .collect();
+    for (p, global) in spawn_lock_plugins(wanted, pdir.as_deref(), &handler, &mut outcomes).await {
+        p.set_global(global);
+        plugins.push(p);
     }
 
     let global_home = gray_core::paths::gray_user_home();
@@ -459,20 +456,19 @@ pub async fn active_plugins(
         let gpdir = gh.join("plugins");
         let booted: std::collections::HashSet<String> =
             plugins.iter().map(|p| p.manifest().name.clone()).collect();
-        for (name, entry) in global_lock.plugins.iter() {
-            if !entry.global
-                || !crate::lock::effective_enabled(&global_lock, &project_lock, name)
-                || entry.runtime_role.as_deref() == Some("provider_only")
-                || booted.contains(name)
-            {
-                continue;
-            }
-            if let Some(p) =
-                spawn_lock_plugin(name, entry, Some(&gpdir), &handler, &mut outcomes).await
-            {
-                p.set_global(true);
-                plugins.push(p);
-            }
+        let wanted: Vec<_> = global_lock
+            .plugins
+            .iter()
+            .filter(|(name, entry)| {
+                entry.global
+                    && crate::lock::effective_enabled(&global_lock, &project_lock, name)
+                    && entry.runtime_role.as_deref() != Some("provider_only")
+                    && !booted.contains(*name)
+            })
+            .collect();
+        for (p, _) in spawn_lock_plugins(wanted, Some(&gpdir), &handler, &mut outcomes).await {
+            p.set_global(true);
+            plugins.push(p);
         }
     }
     if let Ok(mut s) = SPAWN_OUTCOMES.lock() {
@@ -524,6 +520,26 @@ pub fn set_autostart(allowed: bool) {
     AUTOSTART.store(allowed, std::sync::atomic::Ordering::Relaxed);
 }
 
+async fn spawn_lock_plugins(
+    wanted: Vec<(&String, &crate::lock::LockEntry)>,
+    pdir: Option<&Path>,
+    handler: &Option<HostHandler>,
+    outcomes: &mut Vec<SpawnOutcome>,
+) -> Vec<(Arc<dyn Plugin>, bool)> {
+    let started = futures::future::join_all(wanted.into_iter().map(|(name, entry)| async move {
+        let mut outcomes = Vec::new();
+        let plugin = spawn_lock_plugin(name, entry, pdir, handler, &mut outcomes).await;
+        (plugin.map(|p| (p, entry.global)), outcomes)
+    }))
+    .await;
+    let mut plugins = Vec::new();
+    for (plugin, mut reported) in started {
+        outcomes.append(&mut reported);
+        plugins.extend(plugin);
+    }
+    plugins
+}
+
 async fn spawn_lock_plugin(
     name: &str,
     entry: &crate::lock::LockEntry,
@@ -571,7 +587,7 @@ async fn spawn_lock_plugin(
     let lazy_manifest = lazy_cache
         .as_deref()
         .filter(|_| cache_stale != Some(true))
-        .and_then(|cache| crate::lazy::cached_manifest(cache, name))
+        .and_then(crate::lazy::cached_manifest)
         .filter(|m| !(m.autostart && AUTOSTART.load(std::sync::atomic::Ordering::Relaxed)));
     if let Some(m) = lazy_manifest {
         let p = SidecarPlugin::lazy(argv.clone(), m);
@@ -594,7 +610,6 @@ async fn spawn_lock_plugin(
 
             p.set_capabilities(p.manifest().capabilities.to_vec());
             if cache_stale == Some(true)
-                && p.manifest().name == name
                 && p.manifest().protocol.as_deref() != Some(crate::DYNAMIC_PROTOCOL)
                 && let Some(cache) = lazy_cache.as_deref()
                 && let Err(e) = crate::lazy::persist_manifest(cache, p.raw_manifest())

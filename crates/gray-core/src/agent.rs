@@ -781,8 +781,6 @@ pub struct Agent {
 
     pub(crate) prefix_rewrite_ok: bool,
 
-    pub(crate) lean_prompt: bool,
-
     pub(crate) background_compaction: bool,
     pub(crate) compaction_provider: Option<Arc<dyn Provider>>,
 
@@ -877,7 +875,6 @@ impl Agent {
             toolbox_announced: Default::default(),
             kit_bridge: None,
             last_request_at: None,
-            lean_prompt: false,
             background_compaction: false,
             compaction_provider: None,
             held_summary: None,
@@ -942,10 +939,6 @@ impl Agent {
 
     pub fn set_prefix_rewrite_ok(&mut self, ok: bool) {
         self.prefix_rewrite_ok = ok;
-    }
-
-    pub fn set_lean_prompt(&mut self, lean: bool) {
-        self.lean_prompt = lean;
     }
 
     pub fn set_steer(&mut self, hook: SteerHook) {

@@ -238,9 +238,7 @@ pub(crate) fn canonicalize_effort_variant(
         {
             config.thinking_effort = Some(e.clone());
         }
-        if std::env::var_os("GRAY_FAST").is_none() {
-            config.fast_mode = Some(v.fast);
-        }
+        config.fast_mode = Some(v.fast);
         config.model_parts = v.parts.clone();
         if let Ok(path) = saved_config_path() {
             let _cfg_lock = lock_saved_config_at(&path)
@@ -270,7 +268,7 @@ pub(crate) fn canonicalize_effort_variant(
     {
         config.thinking_effort = Some(t.clone());
     }
-    if fast && std::env::var_os("GRAY_FAST").is_none() {
+    if fast {
         config.fast_mode = Some(true);
     }
     if let Ok(path) = saved_config_path() {
