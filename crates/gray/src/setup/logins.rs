@@ -1176,6 +1176,44 @@ fn gauge_lines(gs: &[Gauge], w: usize) -> Vec<Line<'static>> {
         .collect()
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SignIn {
+    pub(crate) plugin: String,
+    pub(crate) argv: Vec<String>,
+    pub(crate) label: String,
+}
+
+pub(crate) fn sign_in_for(plugin: &str, reason: &str) -> Option<SignIn> {
+    let reason = reason.to_ascii_lowercase();
+    if ![
+        "not signed in",
+        "not logged in",
+        "signed out",
+        "logged out",
+        "no login",
+    ]
+    .iter()
+    .any(|sign| reason.contains(sign))
+    {
+        return None;
+    }
+    let argv = cli_argvs().remove(plugin)?;
+    let doc = run_json(&argv, &["account", "list", "--json"], LIST_TIMEOUT).ok()?;
+    let taken: Vec<&str> = doc["accounts"]
+        .as_array()?
+        .iter()
+        .filter_map(|a| a["label"].as_str())
+        .collect();
+    let label = std::iter::once("main".to_string())
+        .chain((2..).map(|n| format!("main-{n}")))
+        .find(|label| !taken.contains(&label.as_str()))?;
+    Some(SignIn {
+        plugin: plugin.to_string(),
+        argv,
+        label,
+    })
+}
+
 pub(crate) fn account_argv() -> Option<Vec<String>> {
     cli_argvs().remove("account")
 }

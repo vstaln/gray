@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, anyhow};
-use gray_core::credential::{CredentialEnvelope, CredentialSource};
+use gray_core::credential::{CredentialEnvelope, CredentialError, CredentialSource};
 use gray_plugin::ProviderModelsRequest;
 use tokio_util::sync::CancellationToken;
 
@@ -24,6 +24,7 @@ pub(crate) enum PluginLoginProgress {
     ModelsUnavailable(String),
     Cancelled,
     Failed(String),
+    SignInNeeded(super::logins::SignIn),
 }
 
 pub(crate) async fn run_plugin_login(
@@ -172,6 +173,24 @@ async fn run_external_login(
     let _ = progress.send(PluginLoginProgress::Pending);
     match source.acquire().await {
         Ok(_) => {}
+        Err(error @ CredentialError::ReauthRequired(_)) => {
+            let plugin = installed.plugin.clone();
+            let text = error.to_string();
+            let reason = gray_core::credential::login_prompt(&text)
+                .map(str::to_string)
+                .unwrap_or(text);
+            let message = reason.clone();
+            let sign_in =
+                tokio::task::spawn_blocking(move || super::logins::sign_in_for(&plugin, &reason))
+                    .await
+                    .ok()
+                    .flatten();
+            let _ = progress.send(match sign_in {
+                Some(sign_in) => PluginLoginProgress::SignInNeeded(sign_in),
+                None => PluginLoginProgress::Failed(message),
+            });
+            return Ok(());
+        }
         Err(error) => {
             let _ = progress.send(PluginLoginProgress::Failed(format!("{error}")));
             return Ok(());

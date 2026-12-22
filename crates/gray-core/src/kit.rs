@@ -8,7 +8,6 @@ use crate::message::ToolDef;
 pub const NAME: &str = "kit";
 pub const LEGACY_NAME: &str = "toolbox";
 const BUILTIN: &str = "bash";
-pub const MAX_DIRECT: usize = 3;
 
 pub const LINE_BYTES: usize = 100;
 pub const MAX_MENU_BYTES: usize = 32 * 1024;
@@ -19,45 +18,17 @@ pub fn is_kit_name(name: &str) -> bool {
     name == NAME || name == LEGACY_NAME
 }
 
-fn declared_direct(all: &[ToolDef]) -> impl Iterator<Item = &ToolDef> {
-    all.iter()
-        .filter(|t| t.direct_tool && t.name != BUILTIN && !is_kit_name(&t.name))
-}
-
-fn direct(all: &[ToolDef]) -> impl Iterator<Item = &ToolDef> {
+pub fn request_tools(all: &[ToolDef]) -> Vec<ToolDef> {
     all.iter()
         .find(|t| t.name == BUILTIN)
+        .cloned()
         .into_iter()
-        .chain(declared_direct(all).take(MAX_DIRECT))
-}
-
-pub fn is_direct(all: &[ToolDef], name: &str) -> bool {
-    direct(all).any(|t| t.name == name)
-}
-
-pub fn request_tools(all: &[ToolDef]) -> Vec<ToolDef> {
-    direct(all).cloned().collect()
-}
-
-pub(crate) fn warn_over_cap(all: &[ToolDef]) {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    let extra: Vec<&str> = declared_direct(all)
-        .skip(MAX_DIRECT)
-        .map(|t| t.name.as_str())
-        .collect();
-    if !extra.is_empty() {
-        ONCE.call_once(|| {
-            log::warn!(
-                "at most {MAX_DIRECT} plugin tools can be direct; available through kit instead: {}",
-                extra.join(", ")
-            );
-        });
-    }
+        .collect()
 }
 
 pub fn hidden(all: &[ToolDef]) -> impl Iterator<Item = &ToolDef> {
     all.iter()
-        .filter(|t| !is_direct(all, &t.name) && !is_kit_name(&t.name))
+        .filter(|t| t.name != BUILTIN && !is_kit_name(&t.name))
 }
 
 fn short_line(name: &str, description: &str) -> String {
@@ -96,10 +67,26 @@ fn short_line(name: &str, description: &str) -> String {
     }
 }
 
-fn lines<'a>(defs: impl Iterator<Item = &'a ToolDef>) -> String {
+fn call_name(all: &[ToolDef], t: &ToolDef) -> String {
+    let short = t
+        .name
+        .strip_prefix("mcp__")
+        .and_then(|rest| rest.split_once("__"))
+        .filter(|(server, tool)| {
+            !matches!(*server, "list" | "search" | "help" | "open")
+                && resolve_target_with(&[server, tool], |n| all.iter().any(|t| t.name == n))
+                    .is_some_and(|(name, _)| name == t.name)
+        });
+    match short {
+        Some((server, tool)) => format!("{server} {tool}"),
+        None => t.name.clone(),
+    }
+}
+
+fn lines<'a>(all: &[ToolDef], defs: impl Iterator<Item = &'a ToolDef>) -> String {
     let mut out = String::new();
     for t in defs {
-        let line = short_line(&t.name, &t.description);
+        let line = short_line(&call_name(all, t), &t.description);
         if out.len() + line.len() + 1 > MAX_MENU_BYTES {
             out.push_str("- … more: run `kit search <query>`\n");
             break;
@@ -115,7 +102,7 @@ pub fn list_text(all: &[ToolDef]) -> String {
     if items.is_empty() {
         return "No kit tools available.".to_string();
     }
-    lines(items.into_iter())
+    lines(all, items.into_iter())
 }
 
 pub fn search_text(all: &[ToolDef], query: &str, limit: usize) -> String {
@@ -143,7 +130,7 @@ pub fn search_text(all: &[ToolDef], query: &str, limit: usize) -> String {
     if scored.is_empty() {
         return format!("No tools match '{query}'.");
     }
-    lines(scored.into_iter().take(limit).map(|(_, t)| t))
+    lines(all, scored.into_iter().take(limit).map(|(_, t)| t))
 }
 
 fn effective_schema(spec: &Value) -> &Value {
@@ -216,7 +203,8 @@ fn first_paragraph(text: &str) -> String {
         .join(" ")
 }
 
-pub fn format_help(t: &ToolDef) -> String {
+pub fn format_help(all: &[ToolDef], t: &ToolDef) -> String {
+    let name = call_name(all, t);
     let required: Vec<&str> = t
         .parameters
         .get("required")
@@ -229,7 +217,7 @@ pub fn format_help(t: &ToolDef) -> String {
         .get("properties")
         .and_then(Value::as_object)
         .unwrap_or(&empty);
-    let mut usage = format!("kit {}", t.name);
+    let mut usage = format!("kit {name}");
     for k in &required {
         if let Some(spec) = props.get(*k) {
             usage.push(' ');
@@ -239,7 +227,7 @@ pub fn format_help(t: &ToolDef) -> String {
     if props.keys().any(|k| !required.contains(&k.as_str())) {
         usage.push_str(" [options]");
     }
-    let mut out = format!("{}\n\n{}\n\nUsage: {usage}\n", t.name, t.description.trim());
+    let mut out = format!("{name}\n\n{}\n\nUsage: {usage}\n", t.description.trim());
     let mut nested = false;
     for (title, want_required) in [("Required", true), ("Options", false)] {
         let rows: Vec<(&String, &Value)> = props
@@ -296,8 +284,8 @@ pub fn format_help(t: &ToolDef) -> String {
     }
     if nested {
         out.push_str(&format!(
-            "\nNested input: pipe the whole input as one JSON object on stdin, flags still apply on top:\n  kit {} <<'EOF'\n  {{...}}\n  EOF\nInput schema: {}\n",
-            t.name, t.parameters
+            "\nNested input: pipe the whole input as one JSON object on stdin, flags still apply on top:\n  kit {name} <<'EOF'\n  {{...}}\n  EOF\nInput schema: {}\n",
+            t.parameters
         ));
     }
     out
@@ -551,10 +539,10 @@ pub fn parse_cli_args(
     Ok(Value::Object(obj))
 }
 
-fn menu<'a>(defs: impl Iterator<Item = &'a ToolDef>) -> String {
+fn menu<'a>(all: &[ToolDef], defs: impl Iterator<Item = &'a ToolDef>) -> String {
     let tools: Vec<_> = defs.collect();
     if tools.len() <= MAX_LIMIT {
-        return lines(tools.into_iter());
+        return lines(all, tools.into_iter());
     }
     let mut servers: Vec<(&str, usize)> = Vec::new();
     let mut plain = Vec::new();
@@ -578,7 +566,7 @@ fn menu<'a>(defs: impl Iterator<Item = &'a ToolDef>) -> String {
     let mut out = String::new();
     for (prefix, ts) in families {
         if ts.len() < 3 {
-            out.push_str(&lines(ts.into_iter()));
+            out.push_str(&lines(all, ts.into_iter()));
             continue;
         }
         let rest: Vec<&str> = ts.iter().map(|t| &t.name[prefix.len() + 1..]).collect();
@@ -586,7 +574,7 @@ fn menu<'a>(defs: impl Iterator<Item = &'a ToolDef>) -> String {
     }
     for (server, n) in servers {
         out.push_str(&format!(
-            "- mcp__{server}__*: {n} tool{}\n",
+            "- {server} <tool>: {n} tool{} from an MCP server\n",
             if n == 1 { "" } else { "s" }
         ));
     }
@@ -604,11 +592,11 @@ pub fn announcement(all: &[ToolDef], announced: &BTreeSet<String>) -> Option<Str
     }
     if announced.is_empty() {
         return Some(format!(
-            "<kit>\n`kit search <words>` finds tools by description. Use `kit <name> --help` for flags, `kit <name> --flag value` to run. When one of these covers the job, use it instead of a raw shell utility; images it returns are attached to the bash result.\n{}</kit>",
-            menu(hidden(all))
+            "<kit>\n`kit search <words>` finds tools by description. Use `kit <name> --help` for flags, `kit <name> --flag value` to run, and `kit <server>` to list an MCP server's tools. When one of these covers the job, use it instead of a raw shell utility; images it returns are attached to the bash result.\n{}</kit>",
+            menu(all, hidden(all))
         ));
     }
-    let added = menu(hidden(all).filter(|t| !announced.contains(&t.name)));
+    let added = menu(all, hidden(all).filter(|t| !announced.contains(&t.name)));
     let removed: Vec<&str> = announced
         .iter()
         .filter(|n| !now.contains(*n))
@@ -654,6 +642,28 @@ pub fn run_target(all: &[ToolDef], args: &Value) -> Option<(String, Value)> {
     Some((target, inner))
 }
 
+pub fn unresolved(all: &[ToolDef], argv: &[String]) -> Result<String, String> {
+    let first = argv.first().map(String::as_str).unwrap_or("");
+    let server = first.replace('-', "_");
+    let tools: Vec<&ToolDef> = hidden(all)
+        .filter(|t| mcp_server(&t.name).is_some_and(|s| s.eq_ignore_ascii_case(&server)))
+        .collect();
+    if tools.is_empty() {
+        return Err(unknown_tool_message(first));
+    }
+    let asked = argv.get(1).filter(|a| !a.starts_with('-') && *a != "list");
+    let listing = format!(
+        "{}Run `kit {first} <tool> --flag value`; add `--help` for a tool's flags.",
+        lines(all, tools.into_iter())
+    );
+    match asked {
+        Some(tool) => Err(format!(
+            "kit: {first} has no tool '{tool}'. It has:\n{listing}"
+        )),
+        None => Ok(listing),
+    }
+}
+
 pub fn unknown_tool_message(target: &str) -> String {
     format!("kit: unknown tool '{target}' — run `kit search <query>` to find it.")
 }
@@ -667,7 +677,7 @@ pub fn answer(all: &[ToolDef], args: &Value) -> ToolOutput {
         .trim();
     match action {
         "open" => match all.iter().find(|t| t.name == target) {
-            Some(t) => ToolOutput::ok(format_help(t)),
+            Some(t) => ToolOutput::ok(format_help(all, t)),
             None => ToolOutput::error(unknown_tool_message(target)),
         },
         "search" => {

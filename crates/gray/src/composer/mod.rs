@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use ratatui::backend::CrosstermBackend;
 use ratatui::style::{Style, Stylize};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Paragraph, Widget};
+use ratatui::widgets::{Paragraph, Widget};
 
 use gray_markdown::HyperlinkTarget;
 
@@ -123,7 +123,7 @@ pub struct Tui {
 
     pub(crate) modal_open: bool,
 
-    pub(crate) modal_pending: Vec<PendingInsert>,
+    pub(crate) modal_pending: Vec<BatchedInsert>,
 
     pub(crate) insert_batch: Option<Vec<BatchedInsert>>,
 
@@ -246,12 +246,6 @@ pub(crate) struct LiveToolTail {
 
 const LIVE_TAIL_LINES: usize = 5;
 const LIVE_TAIL_CARRY_MAX: usize = 4 * 1024;
-
-#[derive(Clone, Debug)]
-pub(crate) enum PendingInsert {
-    Rows(Vec<Line<'static>>, ratatui::style::Color),
-    Styled(Vec<(Line<'static>, Vec<HyperlinkTarget>)>),
-}
 
 pub(crate) type BatchedInsert = (Line<'static>, Vec<HyperlinkTarget>, ratatui::style::Color);
 

@@ -767,6 +767,7 @@ pub(crate) fn dispatch_agent_event(
                     );
                     let mut links = Vec::new();
                     if !*is_error
+                        && !output.contains("\n[not run: `")
                         && let Some(images) = crate::composer::transcript::rows::viewed_image_lines(
                             &name,
                             args.as_ref(),

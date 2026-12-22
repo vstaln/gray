@@ -259,6 +259,11 @@ fn connect_modal(
             started: std::time::Instant,
             cancel: tokio_util::sync::CancellationToken,
             progress: tokio::sync::mpsc::UnboundedReceiver<PluginLoginProgress>,
+            sign_in: Option<super::logins::SignIn>,
+        },
+        SigningIn {
+            item: ConnectItem,
+            pane: super::login_pty::PtyPane,
         },
     }
 
@@ -326,6 +331,7 @@ fn connect_modal(
                         started: std::time::Instant::now(),
                         cancel,
                         progress,
+                        sign_in: None,
                     };
                 } else if matches!(item.auth, ConnectAuth::ApiKey) {
                     let existing_key = load_auth_keys().get(&item.id).cloned();
@@ -467,6 +473,7 @@ fn connect_modal(
                         verification_uri,
                         status_msg,
                         started,
+                        sign_in,
                         ..
                     } => super::connect_draw::render_authorizing_plugin(
                         frame,
@@ -475,13 +482,19 @@ fn connect_modal(
                         verification_uri.as_deref(),
                         status_msg.as_deref(),
                         started.elapsed(),
+                        sign_in.is_some(),
                         &colors,
                     ),
+                    ModalState::SigningIn { pane, .. } => {
+                        super::connect_draw::render_signing_in(frame, area, pane, &colors)
+                    }
                 }
             })?;
 
-            if !matches!(state, ModalState::AuthorizingPlugin { .. })
-                && !poll(Duration::from_millis(100))?
+            if !matches!(
+                state,
+                ModalState::AuthorizingPlugin { .. } | ModalState::SigningIn { .. }
+            ) && !poll(Duration::from_millis(100))?
             {
                 continue;
             }
@@ -597,6 +610,7 @@ fn connect_modal(
                                             started: std::time::Instant::now(),
                                             cancel,
                                             progress,
+                                            sign_in: None,
                                         };
                                     } else {
                                         let stored =
@@ -929,6 +943,7 @@ fn connect_modal(
                     status_msg,
                     cancel,
                     progress,
+                    sign_in,
                     ..
                 } => {
                     let mut next_state: Option<ModalState> = None;
@@ -966,6 +981,13 @@ fn connect_modal(
                                 *status_msg =
                                     Some(format!("{}{message}", super::connect_draw::LOGIN_FAILED))
                             }
+                            PluginLoginProgress::SignInNeeded(login) => {
+                                *status_msg = Some(format!(
+                                    "{}You're not signed in yet.",
+                                    super::connect_draw::LOGIN_FAILED
+                                ));
+                                *sign_in = Some(login);
+                            }
                         }
                     }
                     if let Some(next_state) = next_state.take() {
@@ -976,6 +998,35 @@ fn connect_modal(
                         continue;
                     }
                     match read()? {
+                        Event::Key(KeyEvent {
+                            code: KeyCode::Enter,
+                            kind: KeyEventKind::Press,
+                            ..
+                        }) if sign_in.is_some() => {
+                            let Some(login) = sign_in.take() else {
+                                continue;
+                            };
+                            match super::login_pty::PtyPane::spawn(
+                                &login.plugin,
+                                format!("Sign in — {}", item.name),
+                                &login.argv,
+                                &["account", "add", &login.label],
+                                super::connect_draw::signing_in_area(terminal.get_frame().area()),
+                            ) {
+                                Ok(pane) => {
+                                    state = ModalState::SigningIn {
+                                        item: item.clone(),
+                                        pane,
+                                    }
+                                }
+                                Err(error) => {
+                                    *status_msg = Some(format!(
+                                        "{}{error}",
+                                        super::connect_draw::LOGIN_FAILED
+                                    ))
+                                }
+                            }
+                        }
                         Event::Key(KeyEvent {
                             code: KeyCode::Esc,
                             kind: KeyEventKind::Press,
@@ -993,6 +1044,32 @@ fn connect_modal(
                             return Ok(ConnectOutcome::Dismissed);
                         }
                         _ => {}
+                    }
+                }
+                ModalState::SigningIn { item, pane } => {
+                    let mut check_again = pane.succeeded();
+                    if !check_again {
+                        if !poll(Duration::from_millis(30))? {
+                            continue;
+                        }
+                        match read()? {
+                            Event::Paste(text) => pane.paste(&text),
+                            Event::Key(key) if key.kind != KeyEventKind::Release => {
+                                let exited = pane.exited();
+                                if let super::login_pty::PtyKey::Close = pane.key(key) {
+                                    if !exited {
+                                        state = ModalState::Selecting;
+                                        continue;
+                                    }
+                                    check_again = true;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    if check_again {
+                        preselect = Some(item.id.clone());
+                        state = ModalState::Selecting;
                     }
                 }
                 ModalState::ConfirmingRemove { item } => match read()? {

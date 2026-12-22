@@ -160,18 +160,11 @@ sidecar keeps each item under the native media cap (8 MiB).
 
 For a complete 1.3 sidecar, see [gray-mcp](https://github.com/vstaln/gray-mcp).
 
-## Direct tools: `direct_tool`
+## Everything is a command
 
-Gray sends the model one built-in JSON tool, `bash`. Plugin tools are reached
-through `kit <name> --flag value` inside it. A tool entry may set
-`"direct_tool": true` to be sent to the model as a JSON tool of its own. Use it only
-for a tool that cannot work through a shell command, such as one that waits for
-the user, because every direct tool costs prompt space on every request.
-
-A plugin can have one direct tool, and Gray sends at most three in total, in
-the order the plugins load. Any further ones stay available through `kit`, and
-Gray logs a warning. `/plugins` shows a plugin's direct tool in its details.
-`--bare` sends only `bash`. Gray 0.2.51 ignores the field. The `direct` field read by Gray 0.2.50 and earlier is ignored, so plugins can keep it for those versions.
+`bash` is the only tool Gray sends to the model. A plugin's tools are commands the
+model runs inside it as `kit <name> --flag value`. The `direct_tool` and `direct`
+fields are ignored.
 
 A tool whose arguments have a `questions` array and whose output is JSON with
 an `answers` object, as returned by `host/ask`, is drawn as an answer card.
@@ -212,6 +205,24 @@ For the args `{"name": "e2e-theme", "model": "claude-haiku-5-5",
 "effort": "max", "prompt": "verify the theme fixes\nmore"}` the header reads
 `Started agent e2e-theme · Haiku 5.5 · max`, with `verify the theme fixes` on
 the line under it.
+
+## Command titles: `command_labels`
+
+Gray titles every shell command `Ran <command>`. A plugin can give simple
+commands a different word:
+
+```json
+"command_labels": [
+  {"label": "Viewed", "commands": ["cat *.png", "cat *.jpg"]},
+  {"label": "Read", "commands": ["cat *", "head *"]}
+]
+```
+
+`*` matches any text and case is ignored. The first match wins, and the title
+shows the command from the first `*` on, so `cat shot.png` reads
+`Viewed shot.png`. Commands with pipes, redirects, several steps or `$` stay
+`Ran`. This changes only the title: the model sees no difference. Without such a
+plugin, or with `--bare`, everything reads `Ran`.
 
 ## Composer actions
 
