@@ -689,6 +689,7 @@ pub(crate) fn render_entering_key(
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn render_authorizing_plugin(
     frame: &mut Frame,
     area: Rect,
