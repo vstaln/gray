@@ -1,24 +1,48 @@
+mod dye;
 mod plate;
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::Cursor;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui_kit::*;
+use image::imageops::FilterType;
+use image::metadata::Orientation;
+use image::{DynamicImage, Frame, ImageDecoder, ImageFormat, ImageReader, RgbaImage};
+
+use crate::wallpaper::{Bytes, Source};
+pub use plate::tints;
 
 const SETTLE: Duration = Duration::from_millis(120);
+const LARGEST: u32 = 2880;
+const BLOCK: usize = 12;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Want {
-    name: &'static str,
+    source: Source,
     wide: u32,
     high: u32,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Light {
+    pub bar: [u32; 2],
+    pub middle: [u32; 2],
+    pub all: [u32; 2],
+}
+
+struct Shown {
+    want: Want,
+    image: Arc<RenderImage>,
+    light: Light,
 }
 
 #[derive(Default)]
 struct Shelf {
     want: Option<Want>,
-    shown: Option<(Want, Arc<RenderImage>)>,
+    shown: Option<Shown>,
     work: Option<Task<()>>,
 }
 
@@ -27,21 +51,29 @@ struct Shelves(HashMap<usize, Shelf>);
 
 impl Global for Shelves {}
 
-pub fn picture(slot: usize, name: &'static str) -> impl IntoElement {
+type Opened = Option<(Bytes, Arc<DynamicImage>)>;
+static OPENED: Mutex<Opened> = Mutex::new(None);
+
+pub fn slot(name: &str) -> usize {
+    let mut hasher = DefaultHasher::new();
+    name.hash(&mut hasher);
+    hasher.finish() as usize | 1 << 20
+}
+
+pub fn picture(slot: usize, source: Source) -> impl IntoElement {
     canvas(
         |_, _, _| {},
-        move |bounds, _, window, cx| paint(slot, name, bounds, window, cx),
+        move |bounds, _, window, cx| paint(slot, source, bounds, window, cx),
     )
     .size_full()
 }
 
-fn paint(
-    slot: usize,
-    name: &'static str,
-    bounds: Bounds<Pixels>,
-    window: &mut Window,
-    cx: &mut App,
-) {
+pub fn light(slot: usize, cx: &App) -> Option<Light> {
+    let shelf = cx.try_global::<Shelves>()?.0.get(&slot)?;
+    shelf.shown.as_ref().map(|shown| shown.light)
+}
+
+fn paint(slot: usize, source: Source, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     let scale = window.scale_factor();
     let snap = |v: Pixels| (f32::from(v) * scale).round();
     let (left, top) = (snap(bounds.left()), snap(bounds.top()));
@@ -50,19 +82,20 @@ fn paint(
         return;
     }
     let want = Want {
-        name,
+        source,
         wide: wide as u32,
         high: high as u32,
     };
-    ask(slot, want, window, cx);
+    ask(slot, &want, window, cx);
     let shelves = cx.global::<Shelves>();
     let own = shelves.0.get(&slot).and_then(|shelf| shelf.shown.as_ref());
-    let Some((had, image)) = own.or_else(|| {
+    let Some(shown) = own.or_else(|| {
         let mut shown = shelves.0.values().filter_map(|shelf| shelf.shown.as_ref());
-        shown.find(|(had, _)| had.name == name)
+        shown.find(|shown| shown.want.source == want.source)
     }) else {
         return;
     };
+    let had = &shown.want;
     let place = |left: f32, top: f32, wide: f32, high: f32| {
         Bounds::new(
             point(px(left / scale), px(top / scale)),
@@ -77,42 +110,174 @@ fn paint(
         let (w, h) = (had.wide as f32 * grow, had.high as f32 * grow);
         place(left - (w - wide) / 2., top - (h - high) / 2., w, h)
     };
-    let image = image.clone();
+    let image = shown.image.clone();
     let _ = window.paint_image(area, whole, Corners::default(), image, 0, false);
 }
 
-fn ask(slot: usize, want: Want, window: &mut Window, cx: &mut App) {
+fn ask(slot: usize, want: &Want, window: &mut Window, cx: &mut App) {
     let shelf = cx.default_global::<Shelves>().0.entry(slot).or_default();
-    if shelf.want == Some(want) {
+    if shelf.want.as_ref() == Some(want) {
         return;
     }
-    shelf.want = Some(want);
+    shelf.want = Some(want.clone());
     shelf.work = None;
-    let had = shelf.shown.as_ref().map(|(had, _)| *had);
+    let had = shelf.shown.as_ref().map(|shown| &shown.want);
     if had == Some(want) {
         return;
     }
-    let resized = had.is_some_and(|had| had.name == want.name);
+    let resized = had.is_some_and(|had| had.source == want.source);
+    let want = want.clone();
     let work = window.spawn(cx, async move |cx| {
         if resized {
             cx.background_executor().timer(SETTLE).await;
         }
-        let drawn = cx
-            .background_spawn(async move { plate::draw(want.name, want.wide, want.high) })
-            .await;
-        let Some(frame) = drawn else {
-            return;
-        };
-        let image = Arc::new(RenderImage::new(vec![frame]));
+        let asked = want.clone();
+        let drawn = cx.background_spawn(async move { draw(&asked) }).await;
         let _ = cx.update(|window, cx| {
             let shelf = cx.default_global::<Shelves>().0.entry(slot).or_default();
-            let old = shelf.shown.replace((want, image));
-            if let Some((_, old)) = old {
-                cx.drop_image(old, Some(window));
+            let new = drawn.map(|(frame, light)| Shown {
+                want,
+                image: Arc::new(RenderImage::new(vec![frame])),
+                light,
+            });
+            if let Some(old) = std::mem::replace(&mut shelf.shown, new) {
+                cx.drop_image(old.image, Some(window));
             }
             window.refresh();
         });
     });
     let shelf = cx.default_global::<Shelves>().0.entry(slot).or_default();
     shelf.work = Some(work);
+}
+
+fn draw(want: &Want) -> Option<(Frame, Light)> {
+    let (wide, high) = (want.wide, want.high);
+    let drawn = match &want.source {
+        Source::BuiltIn(name, colors) => {
+            RgbaImage::from_raw(wide, high, plate::draw(name, *colors, wide, high)?)?
+        }
+        Source::Picture {
+            bytes,
+            dithered,
+            at,
+        } => {
+            let image = open(bytes)?;
+            if *dithered {
+                let (_, across, down) = plate::grid(wide, high);
+                let raw = fill(&image, across, down, *at).into_rgb8().into_raw();
+                let apart: Vec<u8> = (0..3)
+                    .flat_map(|i| raw[i..].iter().step_by(3).copied())
+                    .collect();
+                RgbaImage::from_raw(wide, high, plate::dither(&apart, wide, high)?)?
+            } else {
+                let mut out = fill(&image, wide, high, *at).into_rgba8();
+                for pixel in out.pixels_mut() {
+                    pixel.0.swap(0, 2);
+                }
+                out
+            }
+        }
+        Source::Drawing(_) => return None,
+    };
+    let light = measure(&drawn);
+    Some((Frame::new(drawn), light))
+}
+
+fn decode(bytes: &[u8]) -> Option<DynamicImage> {
+    let reader = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut decoder = reader.into_decoder().ok()?;
+    let turned = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let mut image = DynamicImage::from_decoder(decoder).ok()?;
+    image.apply_orientation(turned);
+    Some(if image.width().max(image.height()) > LARGEST {
+        image.resize(LARGEST, LARGEST, FilterType::Triangle)
+    } else {
+        image
+    })
+}
+
+pub fn open(bytes: &Bytes) -> Option<Arc<DynamicImage>> {
+    let held = OPENED.lock().ok().and_then(|held| held.clone());
+    if let Some((_, image)) = held.filter(|(from, _)| from == bytes) {
+        return Some(image);
+    }
+    let image = Arc::new(decode(&bytes.read()?)?);
+    if let Ok(mut held) = OPENED.lock() {
+        *held = Some((bytes.clone(), image.clone()));
+    }
+    Some(image)
+}
+
+pub fn shrunk(bytes: &[u8]) -> Option<Vec<u8>> {
+    let image = DynamicImage::from(decode(bytes)?.into_rgb8());
+    let mut out = Cursor::new(Vec::new());
+    image.write_to(&mut out, ImageFormat::Jpeg).ok()?;
+    Some(out.into_inner())
+}
+
+pub fn sketch(source: &Source, wide: u32, high: u32) -> Option<Vec<u32>> {
+    let color = |p: [u8; 3]| p.iter().fold(0, |all, c| all << 8 | u32::from(*c));
+    Some(match source {
+        Source::BuiltIn(name, colors) => {
+            let raw = plate::draw(name, *colors, wide, high)?;
+            raw.chunks(4).map(|p| color([p[2], p[1], p[0]])).collect()
+        }
+        Source::Picture { bytes, .. } => {
+            let small = open(bytes)?.thumbnail(wide, high).into_rgb8();
+            small.pixels().map(|p| color(p.0)).collect()
+        }
+        Source::Drawing(_) => return None,
+    })
+}
+
+fn fill(image: &DynamicImage, wide: u32, high: u32, at: (f32, f32)) -> DynamicImage {
+    let (w, h) = (image.width() as f32, image.height() as f32);
+    let grow = (wide as f32 / w).max(high as f32 / h);
+    let across = (wide as f32 / grow).round().clamp(1., w);
+    let down = (high as f32 / grow).round().clamp(1., h);
+    let part = image.crop_imm(
+        ((w - across) * at.0) as u32,
+        ((h - down) * at.1) as u32,
+        across as u32,
+        down as u32,
+    );
+    part.resize_exact(wide, high, FilterType::Triangle)
+}
+
+fn measure(drawn: &RgbaImage) -> Light {
+    let (wide, high) = (drawn.width() as usize, drawn.height() as usize);
+    let raw = drawn.as_raw();
+    let mut blocks: Vec<(f32, u8)> = Vec::new();
+    for top in (0..high).step_by(BLOCK) {
+        for left in (0..wide).step_by(BLOCK) {
+            let (mut sum, mut count) = (0., 0.);
+            for y in (top..(top + BLOCK).min(high)).step_by(2) {
+                for x in (left..(left + BLOCK).min(wide)).step_by(2) {
+                    let p = &raw[(y * wide + x) * 4..];
+                    sum += 0.0722 * f32::from(p[0])
+                        + 0.7152 * f32::from(p[1])
+                        + 0.2126 * f32::from(p[2]);
+                    count += 1.;
+                }
+            }
+            blocks.push((top as f32 / high as f32, (sum / count) as u8));
+        }
+    }
+    let ends = |from: f32, to: f32| {
+        let inside = blocks.iter().filter(|b| (from..=to).contains(&b.0));
+        let mut all: Vec<u8> = inside.map(|b| b.1).collect();
+        all.sort_unstable();
+        let pick = |i: usize| all.get(i).map_or(0, |v| u32::from(*v) * 0x010101);
+        [
+            pick(all.len() * 2 / 100),
+            pick((all.len() * 98 / 100).min(all.len().saturating_sub(1))),
+        ]
+    };
+    Light {
+        bar: ends(0., 0.06),
+        middle: ends(0.4, 0.65),
+        all: ends(0., 1.),
+    }
 }

@@ -28,11 +28,9 @@ use crate::files::Shown;
 use crate::find;
 use crate::flash;
 use crate::follow::Relay;
-use crate::hexart;
 use crate::icons::GIcon;
 use crate::model::{Item, Kind, Level, Row, Tool, ago, text_of, took};
 use crate::plugins;
-use crate::prefs::Art;
 use crate::studio::WIDE;
 use crate::subagents::Subagent;
 use crate::terminal::TermEdge;
@@ -877,7 +875,7 @@ impl Gray {
         let blank = ink.side.opacity(if over_art { 0. } else { 1. });
         let square = |button: Button| button.h_full().w(ink.row(40.)).bg(blank);
         let field = (self.prefs.dithered() && !over_art).then(|| {
-            let (body, spark) = match self.prefs.tints() {
+            let (body, spark) = match self.tints(cx) {
                 Some((body, spark)) => (hex(body), hex(spark)),
                 None => (cx.theme().primary, ink.text),
             };
@@ -1831,7 +1829,7 @@ impl Gray {
         let steps = count.saturating_sub(1).max(1) as f32;
         let full = if count > 1 { at as f32 / steps } else { 1. };
         let solid = !self.prefs.dithered();
-        let ends = match self.prefs.tints() {
+        let ends = match self.tints(cx) {
             Some((body, spark)) if cx.theme().mode.is_dark() => {
                 (hex(body).blend(ink.text.opacity(0.25)), hex(spark))
             }
@@ -2364,39 +2362,6 @@ impl Gray {
             .into_any_element()
     }
 
-    pub fn backdrop(&self, slot: usize, full: bool, cx: &App) -> Option<Div> {
-        let ink = ink(cx);
-        let art = self.prefs.art()?;
-        let dark = cx.theme().mode.is_dark();
-        let picture = |opacity| match art {
-            Art::BuiltIn(name) => div()
-                .size_full()
-                .opacity(opacity)
-                .child(hexart::picture(slot, name))
-                .into_any_element(),
-            Art::File(path) => img(path)
-                .size_full()
-                .object_fit(ObjectFit::Cover)
-                .opacity(opacity)
-                .into_any_element(),
-        };
-        if !full {
-            let dim = picture(if dark { 0.13 } else { 0.1 });
-            return Some(div().absolute().inset_0().child(dim));
-        }
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .child(picture(if dark { 0.75 } else { 0.35 }))
-                .child(div().absolute().inset_0().bg(linear_gradient(
-                    180.,
-                    linear_color_stop(ink.page.opacity(0.), 0.1),
-                    linear_color_stop(ink.page, 0.85),
-                ))),
-        )
-    }
-
     fn whereabouts(&self, side: usize, cx: &mut Context<Self>) -> Div {
         let ink = ink(cx);
         let conv = self.conv_at(side);
@@ -2669,6 +2634,9 @@ impl Gray {
         if picker.kind.inline() || picker.kind == Kinds::Split {
             return None;
         }
+        if picker.kind == Kinds::Themes {
+            return self.gallery(cx);
+        }
         if matches!(picker.kind, Kinds::Efforts | Kinds::Models) {
             return Some(
                 div()
@@ -2896,6 +2864,7 @@ impl Render for Gray {
             self.painted = shape;
             cx.on_next_frame(window, |_, _, cx| cx.notify());
         }
+        self.settle_theme(window, cx);
         let bare = self.uncovered();
         let art = (bare || self.prefs.art_in_chats())
             .then(|| self.backdrop(0, bare, cx))

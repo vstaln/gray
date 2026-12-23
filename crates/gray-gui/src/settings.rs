@@ -10,6 +10,7 @@ use crate::theme::px;
 use serde_json::{Value, json};
 
 use crate::app::{Act, Gray, Kinds, Tab};
+use crate::gallery::miniature;
 use crate::icons::GIcon;
 use crate::model::Fold;
 use crate::plugins;
@@ -26,7 +27,7 @@ const TABS: [(&str, Tab); 5] = [
     ("Plugins", Tab::Plugins),
 ];
 
-const TILES: usize = 5;
+const TILES: usize = 4;
 
 pub fn row(title: impl Into<SharedString>, control: impl IntoElement, ink: &Ink) -> Div {
     h_flex()
@@ -114,7 +115,7 @@ impl Gray {
         out
     }
 
-    fn options(
+    pub fn options(
         &self,
         at: Vec<&'static str>,
         now: &str,
@@ -148,7 +149,7 @@ impl Gray {
             }))
     }
 
-    fn stepper(
+    pub fn stepper(
         &self,
         key: &'static str,
         size: f32,
@@ -209,41 +210,15 @@ impl Gray {
     }
 
     fn tile(&self, skin: &Skin, on: bool, ink: &Ink, cx: &mut Context<Self>) -> impl IntoElement {
-        let shade = &skin.shade;
-        let bar = |color: u32, width: f32| div().h(px(4.)).w(px(width)).bg(hex(color));
         let act = skin.wear();
+        let edge = if on { ink.text } else { hex(skin.shade.line) };
         v_flex()
             .id(SharedString::from(format!("theme-{}", skin.id)))
-            .w(px(124.))
+            .w(px(156.))
             .gap(px(6.))
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)))
-            .child(
-                h_flex()
-                    .h(px(72.))
-                    .overflow_hidden()
-                    .border_2()
-                    .rounded(ink.round)
-                    .border_color(if on { ink.text } else { hex(shade.page) })
-                    .bg(hex(shade.page))
-                    .child(div().w(px(26.)).h_full().flex_none().bg(hex(shade.side)))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .px(px(10.))
-                            .gap(px(6.))
-                            .child(bar(shade.text, 58.))
-                            .child(bar(shade.mute, 40.))
-                            .child(
-                                h_flex()
-                                    .gap(px(4.))
-                                    .child(bar(shade.key, 14.))
-                                    .child(bar(shade.func, 22.))
-                                    .child(bar(shade.str, 16.)),
-                            )
-                            .child(bar(shade.accent, 24.)),
-                    ),
-            )
+            .child(miniature(skin, self.wall_of(skin), 104., edge))
             .child(
                 div()
                     .px(px(2.))
@@ -311,6 +286,10 @@ impl Gray {
                     .child(title),
             );
         }
+        let walls = (!self.prefs.plain())
+            .then(|| self.wall_rows(ink, cx))
+            .flatten()
+            .map(|rows| div().child(section("Wallpaper", ink)).child(rows));
         let themes: Vec<Div> = self
             .theme_rows(all.len(), cx)
             .into_iter()
@@ -319,6 +298,7 @@ impl Gray {
         v_flex()
             .child(section("Look", ink))
             .child(self.look(ink, cx))
+            .children(walls)
             .child(section("Colors", ink))
             .child(row(
                 "Mode",
@@ -444,40 +424,20 @@ impl Gray {
             ))
             .when(!plain, |s| {
                 s.child(row(
-                    "Background",
+                    "Behind chats",
                     self.options(
-                        vec!["art"],
-                        &self.prefs.art_name(),
-                        &[
-                            ("Athena", "athena"),
-                            ("Saturn", "saturn"),
-                            ("Glitch", "glitch"),
-                            ("Horizon", "horizon"),
-                            ("Victory", "victory"),
-                            ("None", "none"),
-                        ],
+                        vec!["art_in_chats"],
+                        if self.prefs.art_in_chats() {
+                            "dimmed"
+                        } else {
+                            "off"
+                        },
+                        &[("Dimmed", "dimmed"), ("Off", "off")],
                         ink,
                         cx,
                     ),
                     ink,
                 ))
-                .when(self.prefs.art().is_some(), |s| {
-                    s.child(row(
-                        "Background in chats",
-                        self.options(
-                            vec!["art_in_chats"],
-                            if self.prefs.art_in_chats() {
-                                "dimmed"
-                            } else {
-                                "off"
-                            },
-                            &[("Dimmed", "dimmed"), ("Off", "off")],
-                            ink,
-                            cx,
-                        ),
-                        ink,
-                    ))
-                })
                 .child(row(
                     "Top bar",
                     self.options(

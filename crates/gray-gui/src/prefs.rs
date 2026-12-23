@@ -11,12 +11,14 @@ use crate::icons::GIcon;
 use crate::model::{Fold, Steps};
 use crate::theme::Mode;
 use crate::views::{self, Place};
+use crate::wallpaper::{STRENGTH, Wallpaper};
 
 pub const TEXT_FONT: &str = "Gray Sans";
 pub const SERIF_FONT: &str = "Gray Serif";
 pub const CODE_FONT: &str = "Gray Mono";
 pub const TEXT_SIZE: f32 = 14.;
 pub const CODE_SIZE: f32 = 12.;
+const THEMED: &str = "theme";
 pub const ZOOM: (f32, f32) = (60., 200.);
 pub const WIDTHS: [(&str, f32); 4] = [
     ("Narrow", 560.),
@@ -202,7 +204,7 @@ fn defaults() -> Map<String, Value> {
         "question": "bubble",
         "density": "normal",
         "corners": 0,
-        "art": "athena",
+        "art": THEMED,
         "art_in_chats": "dimmed",
         "bar": "dither",
         "style": "gray",
@@ -271,11 +273,6 @@ pub fn looks() -> Vec<String> {
         .collect();
     names.sort_by_key(|n| n.to_lowercase());
     names
-}
-
-pub enum Art {
-    BuiltIn(&'static str),
-    File(PathBuf),
 }
 
 #[derive(Clone, Default)]
@@ -418,39 +415,24 @@ impl Prefs {
         !self.plain() && self.word(&["bar"], &["dither", "plain"]) == "dither"
     }
 
-    pub fn tints(&self) -> Option<(u32, u32)> {
-        Some(match self.art_name().to_lowercase().as_str() {
-            "athena" => (0x5b2fd0, 0xff9142),
-            "saturn" => (0x2348e0, 0xffa51f),
-            "glitch" => (0x3a4a78, 0xdfe8ff),
-            "horizon" => (0x0f7a86, 0xff3b45),
-            "victory" => (0xb52bb0, 0x35e07a),
-            _ => return None,
-        })
-    }
-
-    pub fn art(&self) -> Option<Art> {
-        if self.plain() {
+    pub fn wallpaper(&self) -> Option<Wallpaper> {
+        let said = self.text("art", THEMED);
+        if said.eq_ignore_ascii_case(THEMED) {
             return None;
         }
-        let said = self.text("art", "");
-        let name = said.to_lowercase();
-        if let Some(name) = crate::assets::ART.into_iter().find(|n| *n == name) {
-            return Some(Art::BuiltIn(name));
-        }
-        let path = match said.strip_prefix("~/") {
-            Some(rest) => PathBuf::from(std::env::var_os("HOME")?).join(rest),
-            None => PathBuf::from(said),
-        };
-        path.is_file().then_some(Art::File(path))
+        let mut out = Wallpaper::new(&said);
+        out.dithered = self.word(&["art_drawn"], &["plain", "dithered"]) == "dithered";
+        out.position = self.text("art_position", "center").to_lowercase();
+        Some(out)
+    }
+
+    pub fn strength(&self) -> Option<f32> {
+        let said = self.at(&["art_strength"]).as_f64()?;
+        Some((said as f32).clamp(STRENGTH.0, STRENGTH.1))
     }
 
     pub fn art_in_chats(&self) -> bool {
         self.word(&["art_in_chats"], &["dimmed", "off"]) == "dimmed"
-    }
-
-    pub fn art_name(&self) -> String {
-        self.text("art", "")
     }
 
     pub fn headline(&self) -> bool {

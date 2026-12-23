@@ -461,6 +461,9 @@ pub struct Gray {
     pub subagents: Vec<Subagent>,
     pub job: Option<Job>,
     stamps: Vec<(PathBuf, Option<SystemTime>)>,
+    pub trying: Option<(String, bool)>,
+    torn: Vec<String>,
+    told: Vec<String>,
     base_keys: Vec<KeyBinding>,
     closed: Vec<String>,
     broken: Vec<String>,
@@ -819,6 +822,9 @@ impl Gray {
             subagents: Vec::new(),
             job: None,
             stamps: Vec::new(),
+            trying: None,
+            torn: Vec::new(),
+            told: Vec::new(),
             base_keys,
             closed: Vec::new(),
             broken: Vec::new(),
@@ -868,6 +874,8 @@ impl Gray {
                 let ticked = this.update_in(cx, |this, window, cx| {
                     if prefs::stamps() != this.stamps {
                         this.reload(window, cx);
+                    } else {
+                        this.tell_torn(window, cx);
                     }
                     let mut moved = false;
                     for conv in &mut this.convs {
@@ -1130,7 +1138,7 @@ impl Gray {
         let group = prefs::colors_key(dark);
         let value = (!colors.is_empty()).then_some(Value::Object(colors));
         self.prefs.put(&[group, &id], value.clone());
-        self.skins = theme::skins(&self.prefs);
+        self.skins = theme::skins(&self.prefs, &self.skins).0;
         self.paint(window, cx);
         self.coloring = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor()
@@ -1171,7 +1179,7 @@ impl Gray {
             );
         }
         self.broken = broken;
-        self.skins = theme::skins(&self.prefs);
+        (self.skins, self.torn) = theme::skins(&self.prefs, &self.skins);
         self.plugins = plugins::list();
         self.offers = plugins::offers();
         actions::reload(cx);
@@ -1199,6 +1207,15 @@ impl Gray {
         self.side_list.remeasure();
         self.sync(cx);
         cx.refresh_windows();
+    }
+
+    fn tell_torn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for said in &self.torn {
+            if !self.told.contains(said) {
+                complain(said.clone(), window, cx);
+            }
+        }
+        self.told.clone_from(&self.torn);
     }
 
     fn fill_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2761,6 +2778,9 @@ impl Gray {
                 }
             }
         }
+        if query.trim().is_empty() {
+            self.start_gallery();
+        }
         self.sync(cx);
     }
 
@@ -2881,33 +2901,7 @@ impl Gray {
             }
             Kinds::Undo => self.undo_choices(),
             Kinds::History => self.recall_choices(),
-            Kinds::Themes => {
-                let dark = cx.theme().mode.is_dark();
-                let skins = self.skins.iter().filter(|s| s.dark == dark);
-                let edit = if self.skin(dark).is_some_and(|s| s.own) {
-                    "Edit this theme"
-                } else {
-                    "Edit a copy of this theme"
-                };
-                [
-                    choice(GIcon::Plus, "New theme", "", Act::Theme(Do::New)),
-                    choice(GIcon::Compose, edit, "", Act::Theme(Do::Edit)),
-                    choice(GIcon::File, "Import a theme", "", Act::Theme(Do::Import)),
-                    choice(
-                        GIcon::Search,
-                        "Find themes online",
-                        "",
-                        Act::Theme(Do::Find),
-                    ),
-                ]
-                .into_iter()
-                .chain(skins.map(|s| {
-                    let mut c = choice(GIcon::Theme, &s.name, "", s.wear());
-                    c.group = "Themes";
-                    c
-                }))
-                .collect()
-            }
+            Kinds::Themes => self.theme_choices(cx),
             Kinds::Bindable => self
                 .commands
                 .iter()
@@ -2931,13 +2925,18 @@ impl Gray {
                     .collect()
             }
             Kinds::Looks => {
-                let own = [choice(GIcon::Theme, "No look", "", Act::Look(None))];
+                let worn = self.prefs.look().map(str::to_string);
+                let icon = |name: Option<&String>| match name == worn.as_ref() {
+                    true => GIcon::Check,
+                    false => GIcon::Theme,
+                };
+                let own = [choice(icon(None), "No look", "", Act::Look(None))];
                 let saved = prefs::looks();
                 own.into_iter()
                     .chain(
                         saved
                             .into_iter()
-                            .map(|n| choice(GIcon::Theme, &n, "", Act::Look(Some(n.clone())))),
+                            .map(|n| choice(icon(Some(&n)), &n, "", Act::Look(Some(n.clone())))),
                     )
                     .collect()
             }
@@ -3066,6 +3065,9 @@ impl Gray {
     }
 
     pub fn step_lane(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.step_gallery(by, 0, cx) {
+            return true;
+        }
         let lanes = self.lanes();
         let lane = match &self.picker {
             Some(p) if p.kind == Kinds::Models && !lanes.is_empty() => &p.lane,
@@ -3109,6 +3111,9 @@ impl Gray {
     }
 
     pub fn move_pick(&mut self, by: isize, cx: &mut Context<Self>) -> bool {
+        if self.step_gallery(0, by, cx) {
+            return true;
+        }
         let Some(picker) = self.picker.as_mut().filter(|p| !p.shown.is_empty()) else {
             return false;
         };
@@ -3299,7 +3304,7 @@ impl Gray {
             s.focus(window, cx);
         });
         match kind {
-            Kinds::Models => self.narrow("", cx),
+            Kinds::Models | Kinds::Themes => self.narrow("", cx),
             _ => self.sync(cx),
         }
     }
@@ -4539,6 +4544,7 @@ impl Gray {
             },
             "studio": self.studio.as_ref().map(|s| s.0.read(cx).state(cx)),
             "find": self.find.as_ref().map(Find::state),
+            "wall": self.wall_state(cx),
             "settings": self.settings.map(|t| format!("{t:?}")),
             "prefs": self.prefs.own,
             "cataloguing": self.cataloguing,
