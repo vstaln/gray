@@ -244,7 +244,7 @@ impl Trajectory {
                 "total_steps": count,
             },
         });
-        if let Err(e) = crate::util::atomic_write_json(&self.path, &whole)
+        if let Err(e) = crate::util::swap_json(&self.path, &whole)
             && !std::mem::replace(&mut self.broken, true)
         {
             eprintln!("warning: could not write the trajectory: {e:#}");
