@@ -203,7 +203,10 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
 
     let stream_tail: Vec<Line<'static>> = tui.stream_tail_rows(w);
     let needs_seam = needs_seam(&tui.transcript) && !tail_starts_blank(&stream_tail);
-    let dock_live = tui.status.is_some() || tui.hint_active().is_some();
+    let hint = tui.hint_active().map(str::to_string);
+    let dock_live = tui.status.is_some() || hint.is_some();
+    let status_hint_h =
+        u16::from(tui.status.is_some() && hint.is_some() && tui.hint_line.is_none());
     let tail_gap = tail_gap_h(dock_live, &stream_tail);
     let thinking_gap =
         tui.status.is_some() && stream_tail.is_empty() && tui.between_thinking_lines();
@@ -212,7 +215,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
     } else if tui.ask_modal.is_some() {
         u16::from(needs_seam)
     } else {
-        status_dock_h(dock_live, needs_seam, thinking_gap)
+        status_dock_h(dock_live, needs_seam, thinking_gap, status_hint_h)
     };
 
     let seam_h: u16 = u16::from(needs_seam);
@@ -418,7 +421,6 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
             })
         });
 
-    let hint = tui.hint_active().map(str::to_string);
     let reveal = tui.home_reveal_alpha();
     let mut strip_hits: Vec<(u16, u16, u16, String)> = Vec::new();
     let mut popup_hits: Vec<(u16, u16, u16, usize)> = Vec::new();
@@ -551,14 +553,19 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
                 suffix,
                 Style::default().fg(crate::theme::theme().tool_dim),
             ));
+            let y = status_y + seam_h + tail_h + u16::from(thinking_gap);
+            if let Some(hint) = hint.as_ref().filter(|_| status_hint_h > 0) {
+                frame.render_widget(
+                    Paragraph::new(Span::styled(
+                        format!(" {hint}"),
+                        Style::default().fg(crate::theme::theme().tool_dim),
+                    )),
+                    Rect::new(area.x, y, area.width, 1),
+                );
+            }
             frame.render_widget(
                 Paragraph::new(Line::from(spans)),
-                Rect::new(
-                    area.x,
-                    status_y + seam_h + tail_h + u16::from(thinking_gap),
-                    area.width,
-                    1,
-                ),
+                Rect::new(area.x, y + status_hint_h, area.width, 1),
             );
         } else if let Some(hint) = &hint {
             let mut line = tui.hint_line.clone().unwrap_or_else(|| {
