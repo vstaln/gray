@@ -7,6 +7,7 @@ use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMe
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::text::{TextView, TextViewStyle};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -183,6 +184,13 @@ fn faded(text: String, rest: Hsla, hover: Hsla, group: &'static str) -> Div {
                 .bg(fade(rest))
                 .group_hover(group, move |s| s.bg(fade(hover))),
         )
+}
+
+fn whole(title: String) -> impl Fn(&mut Window, &mut App) -> AnyView {
+    move |window, cx| {
+        let title = title.clone();
+        Tooltip::element(move |_, _| div().max_w(px(360.)).child(title.clone())).build(window, cx)
+    }
 }
 
 #[derive(Clone)]
@@ -563,6 +571,9 @@ impl Gray {
                 .cursor_pointer()
                 .bg(rest)
                 .when(!active, |s| s.hover(|s| s.bg(ink.hover)))
+                .when(naming.is_none(), |s| {
+                    s.tooltip(whole(session.title.clone()))
+                })
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.act(Act::Open(open.clone()), window, cx)
                 }))
@@ -697,7 +708,8 @@ impl Gray {
                         .bg(rest)
                         .text_color(if active { ink.text } else { ink.mute })
                         .hover(|s| s.bg(over).text_color(ink.text))
-                        .child(faded(title, rest, over, "tab"))
+                        .child(faded(title.clone(), rest, over, "tab"))
+                        .tooltip(whole(title))
                         .children(mark)
                         .child(
                             Button::new(("close-tab", key))
