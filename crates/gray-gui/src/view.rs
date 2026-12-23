@@ -332,7 +332,7 @@ impl Gray {
         };
         if conv.is_some_and(|c| c.ask.is_some()) {
             Some(word("Waiting", ink.warn))
-        } else if conv.is_some_and(|c| c.running) {
+        } else if conv.is_some_and(|c| c.running) || self.open_elsewhere(session) == Some(true) {
             Some(word("Working", ink.mute))
         } else if self.unread.contains(session) {
             let mark = div().size(px(7.)).flex_none().bg(ink.text);
@@ -830,7 +830,7 @@ impl Gray {
                         true => "Sending with the next step",
                         false => "Queued",
                     }))
-                    .when(!prompt.sent, |s| {
+                    .when(!prompt.sent && !prompt.passing(), |s| {
                         s.when(conv.running && prompt.steers(), |s| {
                             s.child(label("Send now", "Add this to the running turn").on_click(
                                 cx.listener(move |this, _, _, cx| this.send_now(side, q, cx)),

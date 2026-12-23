@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use gpui_kit::component::color_picker::{ColorPickerEvent, ColorPickerState};
 use gpui_kit::component::diff::DiffState;
@@ -14,8 +14,10 @@ use crate::changes::{self, Note, Review};
 use crate::content::Seek;
 use crate::engine::{Engine, EngineMsg, query};
 use crate::files::{Node, Shown};
+use crate::follow::{self, Relay};
 use crate::git;
 use crate::icons::{self, GIcon};
+use crate::live::{self, Sight};
 use crate::model::{self, Fold, Kind, Level, Row, Turn, clock, day, text_of};
 use crate::plugins::{self, Field, Plugin};
 use crate::prefs::{self, COMMANDS, Prefs, Shortcut};
@@ -109,6 +111,7 @@ pub struct Prompt {
     pub text: String,
     pub files: Vec<PathBuf>,
     pub sent: bool,
+    pub relay: Option<Relay>,
 }
 
 impl Prompt {
@@ -117,7 +120,12 @@ impl Prompt {
             text,
             files,
             sent: false,
+            relay: None,
         }
+    }
+
+    pub fn passing(&self) -> bool {
+        !matches!(self.relay, None | Some(Relay::Waiting(_)))
     }
 
     pub fn steers(&self) -> bool {
@@ -190,6 +198,10 @@ pub struct Conv {
     pub tree: Option<String>,
     pub trouble: Option<String>,
     used: usize,
+    pub sight: Option<Sight>,
+    reading: usize,
+    misread: bool,
+    rest: Option<Instant>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -727,6 +739,7 @@ impl Gray {
         this.load_catalog(cx);
         this.watch_widget(cx);
         this.watch_sessions(cx);
+        this.watch_shown(window, cx);
         cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
@@ -802,6 +815,11 @@ impl Gray {
     pub fn open_elsewhere(&self, id: &str) -> Option<bool> {
         let mine = self.of_session(id).is_some_and(|c| c.engine.is_some());
         self.live.get(id).copied().filter(|_| !mine)
+    }
+
+    pub fn working_elsewhere(&self, side: usize) -> bool {
+        let session = self.conv_at(side).session.as_ref();
+        session.is_some_and(|id| self.open_elsewhere(id) == Some(true))
     }
 
     pub fn of_session(&self, id: &str) -> Option<&Conv> {
@@ -1208,6 +1226,10 @@ impl Gray {
             "next" => return self.step_session(1, window, cx),
             "previous" => return self.step_session(-1, window, cx),
             "stop" if self.conv().running => Act::Stop,
+            "stop" if self.working_elsewhere(self.at) => {
+                self.refuse(self.conv().key, "Stop it", window, cx);
+                return;
+            }
             "steps" if !self.home && self.settings.is_none() => {
                 if let Some(row) = self.last_steps() {
                     self.toggle(self.at, row, cx);
@@ -1342,8 +1364,10 @@ impl Gray {
                     .zip(talk.rows[head..].iter().rev())
                     .take_while(|(a, b)| a == b)
                     .count();
-                talk.list
-                    .splice(head..talk.rows.len() - tail, rows.len() - tail - head);
+                let (list, end) = (&talk.list, talk.rows.len() - tail);
+                follow::keep_place(list, &talk.rows, &rows, || {
+                    list.splice(head..end, rows.len() - tail - head)
+                });
                 talk.rows = rows;
             }
             let key = talk.key;
@@ -1406,6 +1430,7 @@ impl Gray {
                 || tabs.contains(&c.key)
                 || c.engine.is_some()
                 || !c.bare()
+                || !c.queued.is_empty()
                 || c.drawer.is_some()
                 || c.session.is_some() && drafts.contains_key(&c.slot())
         });
@@ -1529,11 +1554,19 @@ impl Gray {
         self.reread(key, cx);
     }
 
-    fn reread(&mut self, key: usize, cx: &mut Context<Self>) {
-        let Some(conv) = self.known(key).filter(|c| c.engine.is_none()) else {
+    pub fn reread(&mut self, key: usize, cx: &mut Context<Self>) {
+        let reading = self.token();
+        let began = Instant::now();
+        let Some(conv) = self.by_key(key).filter(|c| c.engine.is_none()) else {
             return;
         };
+        conv.reading = reading;
         let (dir, session) = (reading_dir(&conv.cwd), conv.session.clone());
+        let sight = session.as_deref().map(live::sight);
+        conv.sight = sight.clone();
+        if let Some((id, sight)) = session.as_ref().zip(sight) {
+            self.see(id, sight.working);
+        }
         let request = match &session {
             Some(id) => json!({"type": "history", "session": id}),
             None => json!({"type": "status"}),
@@ -1545,33 +1578,51 @@ impl Gray {
             let answer = task.await;
             let _ = this.update(cx, |this, cx| {
                 let side = this.side_of(key);
-                let Some(conv) = this.by_key(key).filter(|c| c.engine.is_none()) else {
+                let working = session.as_ref().and_then(|id| this.open_elsewhere(id));
+                let Some(conv) = this.by_key(key).filter(|c| c.reading == reading) else {
                     return;
                 };
+                conv.reading = 0;
+                conv.rest = Some(follow::rest_after(began.elapsed()));
+                if conv.engine.is_some() {
+                    return;
+                }
                 let first = std::mem::take(&mut conv.loading);
                 let mut unconfigured = None;
                 match answer {
                     Ok((hello, answers)) => {
                         conv.greet(&hello);
                         unconfigured = hello["unconfigured"].as_bool();
-                        conv.trouble = None;
+                        if first || std::mem::take(&mut conv.misread) {
+                            conv.trouble = None;
+                        }
                         if session.is_some() {
                             match answers[0]["items"].as_array() {
                                 Some(items) => {
                                     let mut turns = model::from_history(items);
+                                    if working == Some(true) {
+                                        follow::resume(&mut turns, items);
+                                    }
                                     for (new, old) in turns.iter_mut().zip(&conv.turns) {
                                         new.open = old.open;
+                                        new.changed = old.changed;
                                         for (a, b) in new.items.iter_mut().zip(&old.items) {
                                             a.open = b.open;
                                         }
                                     }
                                     conv.turns = turns;
                                 }
-                                None => conv.trouble = Some(text_of(&answers[0], "error")),
+                                None => {
+                                    conv.trouble = Some(text_of(&answers[0], "error"));
+                                    conv.misread = true;
+                                }
                             }
                         }
                     }
-                    Err(e) => conv.trouble = Some(e),
+                    Err(e) => {
+                        conv.trouble = Some(e);
+                        conv.misread = true;
+                    }
                 }
                 if let Some(value) = unconfigured {
                     this.unconfigured = value;
@@ -1692,7 +1743,17 @@ impl Gray {
         .detach();
     }
 
-    fn ensure_engine(&mut self, key: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub fn token(&mut self) -> usize {
+        self.keys += 1;
+        self.keys
+    }
+
+    pub fn ensure_engine(
+        &mut self,
+        key: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let mut idle: Vec<(usize, usize)> = self
             .convs
             .iter()
@@ -2044,7 +2105,8 @@ impl Gray {
     }
 
     fn lost(&mut self, key: usize, reason: String, window: &mut Window, cx: &mut Context<Self>) {
-        if !reason.is_empty() && self.known(key).is_some_and(|c| c.running) {
+        let taken = reason.contains(follow::TAKEN);
+        if !taken && !reason.is_empty() && self.known(key).is_some_and(|c| c.running) {
             self.tell(key, "Failed".into(), window, cx);
         }
         let Some(conv) = self.by_key(key) else { return };
@@ -2064,11 +2126,21 @@ impl Gray {
             turn.finish(false, false, Some(took));
         }
         unsent.append(&mut conv.queued);
+        if taken {
+            conv.trouble = None;
+            if unsent.is_empty() {
+                self.refuse(key, "Do this", window, cx);
+            }
+            for prompt in unsent {
+                self.relay(key, prompt, window, cx);
+            }
+            return;
+        }
         conv.trouble = Some(reason);
         self.put_back(key, unsent, window, cx);
     }
 
-    fn put_back(
+    pub fn put_back(
         &mut self,
         key: usize,
         unsent: Vec<Prompt>,
@@ -2699,6 +2771,9 @@ impl Gray {
         if let Some(effort) = self.efforts().get(at)
             && *effort != self.conv().effort
         {
+            if self.refuse(self.conv().key, "Change the effort", window, cx) {
+                return;
+            }
             let row = json!({"type": "set_model", "effort": effort});
             self.send(self.conv().key, "set_model", row, window, cx);
         }
@@ -2937,6 +3012,8 @@ impl Gray {
             }
             Act::Browse => self.browse(true, window, cx),
             Act::Attach => self.browse(false, window, cx),
+            Act::Model(..) if self.refuse(key, "Change the model", window, cx) => {}
+            Act::Effort(_) if self.refuse(key, "Change the effort", window, cx) => {}
             Act::Model(provider, model) => {
                 let conv = self.conv();
                 let old = (conv.provider.clone(), conv.model.clone());
@@ -3267,6 +3344,10 @@ impl Gray {
             }
             let name = line.split_whitespace().next().unwrap_or_default();
             if self.commands.iter().any(|(known, _)| known == name) {
+                let key = self.talks[self.at].key;
+                if self.refuse(key, &format!("Run /{name}"), window, cx) {
+                    return;
+                }
                 self.fill("", window, cx);
                 self.run_command(line, window, cx);
                 self.sync(cx);
@@ -3274,7 +3355,8 @@ impl Gray {
             }
         }
         let key = self.talks[self.at].key;
-        if !self.ensure_engine(key, window, cx) {
+        let held = self.held_elsewhere(key);
+        if !held && !self.ensure_engine(key, window, cx) {
             self.sync(cx);
             return;
         }
@@ -3284,7 +3366,10 @@ impl Gray {
         let files = std::mem::take(&mut conv.files);
         let text = changes::told(text, &std::mem::take(&mut conv.notes));
         let prompt = Prompt::new(text, files);
-        if conv.running {
+        if held {
+            self.fill("", window, cx);
+            self.relay(key, prompt, window, cx);
+        } else if conv.running {
             conv.queued.push(prompt);
             self.fill("", window, cx);
         } else {
@@ -3300,7 +3385,7 @@ impl Gray {
         talk.list.scroll_to_end();
     }
 
-    fn ask_model(
+    pub fn ask_model(
         &mut self,
         key: usize,
         prompt: Prompt,
@@ -3396,17 +3481,28 @@ impl Gray {
     }
 
     fn unsent(&mut self, q: usize) -> Option<Prompt> {
-        let queued = &mut self.conv_mut().queued;
-        queued
-            .get(q)
-            .is_some_and(|p| !p.sent)
-            .then(|| queued.remove(q))
+        let conv = self.conv_mut();
+        let session = conv.session.clone().unwrap_or_default();
+        let queued = &mut conv.queued;
+        let mine = match queued.get(q)? {
+            p if p.sent => false,
+            Prompt { relay: None, .. } => true,
+            Prompt {
+                relay: Some(Relay::Waiting(id)),
+                ..
+            } => live::withdraw(&session, id),
+            _ => false,
+        };
+        mine.then(|| queued.remove(q))
     }
 
     fn run_command(&mut self, line: &str, window: &mut Window, cx: &mut Context<Self>) {
         let key = self.talks[self.at].key;
         self.home = false;
         let name = line.split_whitespace().next().unwrap_or_default();
+        if self.refuse(key, &format!("Run /{name}"), window, cx) {
+            return;
+        }
         let rewrites = REWRITES.contains(&name);
         let conv = self.conv_mut();
         if conv.running {
@@ -3896,6 +3992,14 @@ impl Conv {
 
     pub fn blank(&self) -> bool {
         self.fresh && self.turns.is_empty()
+    }
+
+    pub fn live(&self) -> bool {
+        self.engine.is_some()
+    }
+
+    pub fn rested(&self) -> bool {
+        self.reading == 0 && self.rest.is_none_or(|until| Instant::now() >= until)
     }
 
     fn slot(&self) -> String {
