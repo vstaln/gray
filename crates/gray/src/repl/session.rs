@@ -710,6 +710,7 @@ pub(crate) fn dispatch_agent_event(
                 });
             }
             AgentEvent::ToolCallEnd { id, args } => {
+                t.flush_markdown();
                 t.end_thinking();
                 let now = std::time::Instant::now();
                 let name = pending_tools
