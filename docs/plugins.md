@@ -74,6 +74,11 @@ v1 methods (unclaimed = no IPC):
 
 - `input/submit` — `{"text","session"}` → `{text}` rewrite,
   `{handled: true}` swallow (no turn, nothing recorded), else pass.
+- `input/mention` — `{"query","session"}` → `{"items": [{"label", "detail"?,
+  "insert"?}]}`. Asked when the word at the caret starts with `@`; `query` is
+  that word without the `@`. gray lists the items in the given order, and
+  accepting one replaces the word with `insert` (default `label`). A `label`
+  that is the path of an image, PDF, video or audio file is attached instead.
 - `agent/before_start` — `{"session"}` → `{text}` appended to history as a
   user message before the turn's first request.
 - `context/build` — `{"messages","session"}` → `{"messages":[...]}`

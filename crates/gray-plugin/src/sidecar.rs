@@ -13,8 +13,8 @@ use tokio::sync::{Mutex, oneshot};
 use tokio::time::{Duration, timeout};
 
 use gray_core::agent::{
-    CommandOutcome, InputSubmit, KeyPress, KeyReply, PanelSpec, PickerSpec, Tool, ToolContext,
-    ToolOutput,
+    CommandOutcome, InputSubmit, KeyPress, KeyReply, Mention, PanelSpec, PickerSpec, Tool,
+    ToolContext, ToolOutput,
 };
 use gray_core::credential::CredentialMaterial;
 use gray_core::message::{Message, ToolDef};
@@ -1529,6 +1529,30 @@ impl Plugin for SidecarPlugin {
             .await
             .ok()?;
         KeyReply::from_result(&v)
+    }
+    async fn input_mention(&self, query: &str) -> Vec<Mention> {
+        if !self.manifest.claims("input/mention") {
+            return Vec::new();
+        }
+        let Ok(live) = self.live().await else {
+            return Vec::new();
+        };
+        if !live.transport.ensure_alive(true).await {
+            return Vec::new();
+        }
+        let params =
+            json!({"query": query, "session": session_json(&self.pinned_sid(), &live.cwd)});
+        match live
+            .transport
+            .request("input/mention", Some(params), HOST_TTL)
+            .await
+        {
+            Ok(v) => Mention::list_from_result(&v),
+            Err(e) => {
+                log::warn!(target: "gray_plugin", "sidecar {} input/mention failed: {e}", self.manifest.name);
+                Vec::new()
+            }
+        }
     }
     async fn agent_before_start(&self) -> Option<String> {
         if !self.manifest.claims("agent/before_start") {

@@ -7,7 +7,7 @@ use super::Tui;
 mod attach;
 mod clipboard;
 pub(crate) mod keys;
-mod mention;
+pub(crate) mod mention;
 mod plugin_key;
 
 use keys::KeyOutcome;
@@ -396,7 +396,11 @@ pub(crate) fn sync_completion(tui: &mut Tui, cwd: &Path) {
         return;
     }
     tui.muted_text = None;
-    tui.matches = if let Some(range) = mention::token(&cur_text, tui.textarea.cursor()) {
+    let mention = mention::token(&cur_text, tui.textarea.cursor());
+    if mention.is_none() {
+        mention::close();
+    }
+    tui.matches = if let Some(range) = mention {
         mention::matches(&cur_text[range], cwd)
     } else if let Some(range) = inline_slash(&cur_text, tui.textarea.cursor()) {
         let token = &cur_text[range.start..tui.textarea.cursor()];
@@ -576,7 +580,9 @@ pub(crate) fn read_line(
             }
             mouse.set(!wheel_off && (!tui.strip_hits.is_empty() || !tui.popup_hits.is_empty()));
 
-            let base = if tui.action_running() {
+            let base = if mention::pending() {
+                Duration::from_millis(15)
+            } else if tui.action_running() {
                 Duration::from_millis(50)
             } else {
                 Duration::from_millis(250)

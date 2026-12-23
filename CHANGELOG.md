@@ -3,9 +3,12 @@
 ## [Unreleased]
 
 ### Added
-- **Type `@` to pick a file or folder.** The list filters as you type and skips whatever `.gitignore` skips. Enter or Tab puts the path in your message, and an image, PDF, video or audio file is attached instead.
+- **Plugins can fill an `@` list in the input box** with the `input/mention` hook. The essentials plugin uses it to pick files and folders.
 - **Neon's AI Gateway works with tools.** OpenAI models use its Responses endpoint, and the other models use chat completions.
 - **Plugins can start a new conversation** with `host/new_session`.
+
+### Fixed
+- **Vim mode works before the first message.** Plugins only saw key presses once a conversation had started.
 
 ## [0.3.0] - 2026-12-22
 

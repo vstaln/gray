@@ -264,7 +264,11 @@ pub(crate) fn spawn_key_watcher_with_typing(
                     _ => {
                         if let Some(shared) = watcher_tui.as_ref() {
                             let mut t = lock_tui(shared);
-                            if t.action_tick().running {
+                            let fresh = crate::composer::input::mention::take_fresh();
+                            if fresh {
+                                crate::composer::input::sync_completion(&mut t, &cwd_for_watcher);
+                            }
+                            if t.action_tick().running || fresh {
                                 let _ = t.draw();
                             }
                         }
