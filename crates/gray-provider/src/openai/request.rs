@@ -21,7 +21,8 @@ pub(crate) struct ModelCaps {
 impl ModelCaps {
     pub(crate) fn for_host(base_url: &Url) -> Self {
         Self {
-            prefer_responses: base_url.as_str().contains("commandcode.ai"),
+            prefer_responses: base_url.as_str().contains("commandcode.ai")
+                || is_neon_gateway(base_url),
             cap_field: if names_cap_max_completion_tokens(base_url) {
                 CapField::MaxCompletionTokens
             } else {
@@ -29,6 +30,12 @@ impl ModelCaps {
             },
         }
     }
+}
+
+fn is_neon_gateway(base_url: &Url) -> bool {
+    base_url
+        .host_str()
+        .is_some_and(|host| host.contains("-api.ai.") && host.ends_with(".neon.tech"))
 }
 
 pub(super) fn is_deepseek_model(model: &str) -> bool {
@@ -554,6 +561,10 @@ pub(super) fn chat_completions_url(base_url: &Url) -> Result<Url, ProviderError>
 
 pub(super) fn responses_url(base_url: &Url) -> Result<Url, ProviderError> {
     let mut url_str = base_url.as_str().trim_end_matches('/').to_string();
+    if is_neon_gateway(base_url) && url_str.ends_with("/v1") && !url_str.ends_with("/openai/v1") {
+        url_str.truncate(url_str.len() - "/v1".len());
+        url_str.push_str("/openai/v1");
+    }
     url_str.push_str("/responses");
     Url::parse(&url_str)
         .map_err(|e| ProviderError::BadRequest(format!("invalid base URL '{base_url}': {e}")))

@@ -331,7 +331,7 @@ fn chat_wire_models() -> std::sync::MutexGuard<'static, HashSet<(String, String)
 }
 
 fn names_chat_wire(err: &ProviderError) -> bool {
-    matches!(err.class(), ProviderError::BadRequest(msg) if msg.contains("/chat/completions"))
+    matches!(err.class(), ProviderError::BadRequest(msg) if msg.contains("/chat/completions") || msg.contains("not available on the openai_responses endpoint"))
 }
 
 impl OpenAiProvider {
