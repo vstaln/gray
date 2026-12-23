@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use crate::app::{Act, Gray, Kinds, Tab};
 use crate::icons::GIcon;
+use crate::model::Fold;
 use crate::prefs::{CODE_SIZE, DENSITIES, TEXT_SIZE, WIDTHS, label, looks, number};
 use crate::theme::{Ink, Mode, Skin, hex, ink, titled};
 use crate::view::spinner;
@@ -422,6 +423,13 @@ impl Gray {
         } else {
             "left"
         };
+        let steps = self.prefs.steps();
+        let shown = |mode| match mode {
+            Fold::Hidden => "hidden",
+            Fold::Folded => "folded",
+            Fold::Open => "open",
+        };
+        let modes = [("Hidden", "hidden"), ("Folded", "folded"), ("Open", "open")];
         let asked = if self.prefs.headline() {
             "headline"
         } else {
@@ -453,7 +461,7 @@ impl Gray {
                 self.options(
                     vec!["question"],
                     asked,
-                    &[("Headline", "headline"), ("Bubble", "bubble")],
+                    &[("Bubble", "bubble"), ("Headline", "headline")],
                     ink,
                     cx,
                 ),
@@ -479,13 +487,13 @@ impl Gray {
                 ink,
             ))
             .child(row(
-                "Keep steps open",
-                self.switch(
-                    "Keep steps open",
-                    vec!["open_steps"],
-                    self.prefs.open_steps(),
-                    cx,
-                ),
+                "Thinking",
+                self.options(vec!["thinking"], shown(steps.thinking), &modes, ink, cx),
+                ink,
+            ))
+            .child(row(
+                "Tools",
+                self.options(vec!["tools"], shown(steps.tools), &modes, ink, cx),
                 ink,
             ))
             .child(section("Sidebar", ink))

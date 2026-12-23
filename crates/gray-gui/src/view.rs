@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::diff::Diff;
 use gpui_kit::component::input::{Input, MoveDown, MoveUp, Textarea};
@@ -11,7 +13,7 @@ use gpui_kit::*;
 use serde_json::Value;
 
 use crate::app::{
-    self, Act, Gray, Kinds, NARROW, NO_MODEL, PANE, SIDEBAR, Side, TIGHT, folder_name,
+    self, Act, Gray, Kinds, NARROW, NO_MODEL, PANE, Prompt, SIDEBAR, Side, TIGHT, folder_name,
     sidebar_width,
 };
 use crate::files::Shown;
@@ -22,6 +24,10 @@ use crate::theme::{Ink, ink};
 use crate::views::{self, Place};
 
 pub fn markdown(id: impl Into<ElementId>, text: &str, cx: &App) -> Div {
+    prose(id, text, ink(cx).text, cx)
+}
+
+fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, cx: &App) -> Div {
     let ink = ink(cx);
     let heads = [19., 17., 15., 14.].map(|size| ink.size(size));
     let code = StyleRefinement::default()
@@ -74,6 +80,7 @@ pub fn markdown(id: impl Into<ElementId>, text: &str, cx: &App) -> Div {
                         ),
                 )
         })
+        .text_color(color)
         .selectable(true);
     div().group("prose").w_full().min_w_0().child(text)
 }
@@ -745,7 +752,7 @@ impl Gray {
             _ => false,
         };
         let gap = match row {
-            Row::Foot(_) => 14.,
+            Row::Foot(_) => 8.,
             _ if user(row) => 40.,
             _ if step(row) && previous.is_some_and(step) => 4.,
             _ if step(row) && matches!(previous, Some(Row::Head(_))) => 6.,
@@ -758,12 +765,22 @@ impl Gray {
             Row::Queued(q) => self.waiting(side, q, &ink, cx),
         };
         div()
+            .id(("row", ix))
             .w_full()
             .flex()
             .justify_center()
             .px(px(20.))
             .pt(ink.gap(if ix == 0 { 20. } else { gap }))
-            .when(ix + 1 == rows.len(), |s| s.pb(ink.gap(32.)))
+            .when(ix + 1 == rows.len(), |s| {
+                s.pb(ink.gap(32.) + self.talks[side].slack)
+            })
+            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                let here = Some((side, ix));
+                if *over || this.pointed == here {
+                    this.pointed = here.filter(|_| *over);
+                    cx.notify();
+                }
+            }))
             .child(
                 div()
                     .w_full()
@@ -819,16 +836,68 @@ impl Gray {
                         )
                     }),
             )
-            .child(self.asked(&prompt.text, &prompt.files, ink).opacity(0.6))
+            .child(
+                self.asked(&prompt.text, &prompt.files, None, ink)
+                    .opacity(0.6),
+            )
             .into_any_element()
     }
 
-    fn asked(&self, text: &str, files: &[std::path::PathBuf], ink: &Ink) -> Div {
-        if self.prefs.headline() {
-            headline(text, files, ink)
-        } else {
-            bubble(text, files, ink)
-        }
+    fn asked(&self, text: &str, files: &[PathBuf], tools: Option<Div>, ink: &Ink) -> Div {
+        let headline = self.prefs.headline();
+        let body = match headline {
+            true => headlined(text, ink),
+            false => bubble(text, ink),
+        };
+        v_flex()
+            .group("asked")
+            .w_full()
+            .gap(px(8.))
+            .when(!files.is_empty(), |s| {
+                s.child(pictures(files).when(!headline, |s| s.justify_end()))
+            })
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_end()
+                    .gap(px(8.))
+                    .when(!headline, |s| s.flex_row_reverse())
+                    .when(!text.is_empty(), |s| s.child(body))
+                    .children(tools),
+            )
+    }
+
+    fn reuses(
+        &self,
+        side: usize,
+        (t, i): (usize, usize),
+        prompt: Prompt,
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let button = |name: &'static str, icon| {
+            Button::new(SharedString::from(format!("{name}-{t}-{i}")))
+                .ghost()
+                .xsmall()
+                .icon(Icon::new(icon).size(px(14.)).text_color(ink.mute))
+                .tooltip(name)
+        };
+        let text = prompt.text.clone();
+        h_flex()
+            .flex_none()
+            .invisible()
+            .group_hover("asked", |s| s.visible())
+            .when(!text.is_empty(), |s| {
+                s.child(button("Copy", GIcon::Copy).on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
+                }))
+            })
+            .child(button("Edit", GIcon::Compose).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    let prompt = Prompt::new(prompt.text.clone(), prompt.files.clone());
+                    this.reuse(side, prompt, window, cx)
+                },
+            )))
     }
 
     fn fold(open: bool) -> Icon {
@@ -844,40 +913,77 @@ impl Gray {
         let conv = self.conv_at(side);
         let turn = &conv.turns[t];
         let waiting = turn.running && conv.ask.is_some();
-        h_flex()
+        let steps = self.prefs.steps();
+        let open = turn.opened(steps);
+        let (said, subject) = match turn.running {
+            _ if waiting => ("Waiting for your answer".into(), String::new()),
+            true => turn.current(),
+            false => (turn.headline(), String::new()),
+        };
+        let line = h_flex()
             .id(("head", t))
+            .group("head")
             .h(ink.size(24.))
+            .min_w_0()
             .gap(px(8.))
             .text_color(match turn.failed {
                 true => ink.del,
                 false if waiting => ink.warn,
                 false => ink.mute,
             })
-            .child(if waiting {
-                "Waiting for your answer".into()
-            } else {
-                turn.headline()
-            })
             .when(turn.running && !waiting, |s| s.child(spinner(ink.mute)))
-            .when(turn.has_steps(), |s| {
+            .child(div().flex_none().child(said))
+            .when(!subject.is_empty(), |s| {
+                s.child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .font_family(ink.mono.clone())
+                        .text_size(ink.mono_size)
+                        .child(subject),
+                )
+            })
+            .when(turn.foldable(steps), |s| {
                 s.cursor_pointer()
                     .hover(|s| s.text_color(ink.text))
-                    .child(Self::fold(turn.open))
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.toggle(side, Row::Head(t), cx)),
+                    .child(
+                        div()
+                            .flex_none()
+                            .when(!open, |s| {
+                                s.invisible().group_hover("head", |s| s.visible())
+                            })
+                            .child(Self::fold(open)),
                     )
-            })
-            .into_any_element()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.toggle(side, Row::Head(t), cx);
+                        this.refocus(window, cx)
+                    }))
+            });
+        h_flex().w_full().min_w_0().child(line).into_any_element()
     }
 
     fn foot(&self, side: usize, t: usize, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
         let turn = &self.conv_at(side).turns[t];
         let answer = turn.answer();
         let changed = turn.changed();
+        let rows = &self.talks[side].rows;
+        let pointed = self
+            .pointed
+            .filter(|p| p.0 == side)
+            .and_then(|p| rows.get(p.1))
+            .is_some_and(|row| match *row {
+                Row::Head(on) | Row::Foot(on) => on == t,
+                Row::Item(on, i) => {
+                    let kind = &self.conv_at(side).turns[on].items[i].kind;
+                    on == t && !matches!(kind, Kind::User { .. })
+                }
+                Row::Queued(_) => false,
+            });
+        let last = t + 1 == self.conv_at(side).turns.len();
         h_flex()
             .min_h(ink.size(24.))
             .flex_wrap()
-            .gap_x(px(28.))
+            .gap_x(px(12.))
             .text_color(ink.mute)
             .when(changed > 0, |s| {
                 let files = if changed == 1 { "file" } else { "files" };
@@ -900,14 +1006,19 @@ impl Gray {
             })
             .when(!answer.is_empty(), |s| {
                 s.child(
-                    Button::new(("copy", t))
-                        .ghost()
-                        .xsmall()
-                        .icon(Icon::new(GIcon::Copy).text_color(ink.mute))
-                        .tooltip("Copy")
-                        .on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(answer.clone()))
-                        }),
+                    div()
+                        .ml(px(-6.))
+                        .when(!last && !pointed, |s| s.invisible())
+                        .child(
+                            Button::new(("copy", t))
+                                .ghost()
+                                .xsmall()
+                                .icon(Icon::new(GIcon::Copy).size(px(14.)).text_color(ink.mute))
+                                .tooltip("Copy")
+                                .on_click(move |_, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(answer.clone()))
+                                }),
+                        ),
                 )
             })
             .into_any_element()
@@ -928,7 +1039,11 @@ impl Gray {
             SharedString::from(format!("{what}-{session}-{t}-{i}"))
         };
         match &item.kind {
-            Kind::User { text, files } => self.asked(text, files, ink).into_any_element(),
+            Kind::User { text, files } => {
+                let prompt = Prompt::new(text.clone(), files.clone());
+                let tools = self.reuses(side, (t, i), prompt, ink, cx);
+                self.asked(text, files, Some(tools), ink).into_any_element()
+            }
             Kind::Text(text) => div()
                 .text_size(ink.size(16.))
                 .line_height(ink.size(27.))
@@ -961,24 +1076,16 @@ impl Gray {
                     Icon::new(GIcon::Effort).size(px(14.)).into_any_element()
                 };
                 let title = if live { "Thinking" } else { "Thought" };
-                let detail = div()
-                    .pl(px(24.))
-                    .pt(px(4.))
-                    .text_color(ink.mute)
+                let thought = div()
                     .text_size(ink.size(14.))
                     .line_height(ink.size(22.))
-                    .child(markdown(id("think"), text, cx))
-                    .into_any_element();
+                    .child(prose(id("think"), text, ink.mute, cx));
+                if conv.turns[t].only_thought() {
+                    return thought.into_any_element();
+                }
+                let detail = thought.pl(px(24.)).pt(px(4.)).into_any_element();
                 let title = title.into();
-                self.step(
-                    (side, t, i),
-                    glyph,
-                    title,
-                    first_line(text),
-                    detail,
-                    ink,
-                    cx,
-                )
+                self.step((side, t, i), glyph, title, String::new(), detail, ink, cx)
             }
             Kind::Tool(tool) => {
                 let asking = !tool.done && conv.ask.is_some();
@@ -1074,7 +1181,7 @@ impl Gray {
         ink: &Ink,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let open = self.conv_at(side).turns[t].items[i].open;
+        let open = self.unfolded(side, t, i);
         let slot = || {
             div()
                 .absolute()
@@ -1094,9 +1201,10 @@ impl Gray {
                     .cursor_pointer()
                     .text_color(if open { ink.text } else { ink.mute })
                     .hover(|s| s.text_color(ink.text))
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.toggle(side, Row::Item(t, i), cx)),
-                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.toggle(side, Row::Item(t, i), cx);
+                        this.refocus(window, cx)
+                    }))
                     .child(
                         div()
                             .relative()
@@ -2066,7 +2174,7 @@ fn printed(text: &str, ink: &Ink) -> Div {
         )
 }
 
-fn pictures(files: &[std::path::PathBuf]) -> Div {
+fn pictures(files: &[PathBuf]) -> Div {
     let mut out = h_flex().flex_wrap().gap(px(8.));
     for path in files {
         out = out.child(img(path.clone()).max_w(px(220.)).max_h(px(160.)));
@@ -2074,43 +2182,28 @@ fn pictures(files: &[std::path::PathBuf]) -> Div {
     out
 }
 
-fn headline(text: &str, files: &[std::path::PathBuf], ink: &Ink) -> Div {
+fn headlined(text: &str, ink: &Ink) -> Div {
     let short = text.chars().count() <= 200 && text.lines().count() <= 3;
-    v_flex()
-        .w_full()
-        .gap(px(12.))
-        .when(!files.is_empty(), |s| s.child(pictures(files)))
-        .when(!text.is_empty(), |s| {
-            s.child(
-                div()
-                    .text_size(ink.size(if short { 22. } else { 16. }))
-                    .line_height(ink.size(if short { 30. } else { 26. }))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(text.to_string()),
-            )
-        })
+    div()
+        .flex_1()
+        .min_w_0()
+        .text_size(ink.size(if short { 22. } else { 16. }))
+        .line_height(ink.size(if short { 30. } else { 26. }))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(text.to_string())
 }
 
-fn bubble(text: &str, files: &[std::path::PathBuf], ink: &Ink) -> Div {
-    v_flex()
-        .w_full()
-        .items_end()
-        .gap(px(8.))
-        .when(!files.is_empty(), |s| {
-            s.child(pictures(files).justify_end())
-        })
-        .when(!text.is_empty(), |s| {
-            s.child(
-                div()
-                    .max_w(relative(0.78))
-                    .px(px(14.))
-                    .py(px(8.))
-                    .rounded(ink.round)
-                    .bg(ink.frame)
-                    .line_height(ink.size(22.))
-                    .child(text.to_string()),
-            )
-        })
+fn bubble(text: &str, ink: &Ink) -> Div {
+    div()
+        .min_w_0()
+        .max_w(relative(0.75))
+        .px(px(14.))
+        .py(px(8.))
+        .rounded(ink.round)
+        .bg(ink.frame)
+        .text_size(ink.size(16.))
+        .line_height(ink.size(24.))
+        .child(text.to_string())
 }
 
 impl Render for Gray {

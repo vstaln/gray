@@ -8,6 +8,7 @@ use gpui_kit::{Keystroke, SharedString};
 use serde_json::{Map, Value, json};
 
 use crate::icons::GIcon;
+use crate::model::{Fold, Steps};
 use crate::theme::Mode;
 use crate::views::{self, Place};
 
@@ -164,11 +165,12 @@ fn defaults() -> Map<String, Value> {
         "code_font": CODE_FONT,
         "code_size": CODE_SIZE,
         "width": "medium",
-        "open_steps": false,
+        "thinking": "folded",
+        "tools": "folded",
         "notify": true,
         "home": "inbox",
         "sidebar": {"side": "left", "items": ["new", "search"], "group": "date", "icons": true, "files": false},
-        "question": "headline",
+        "question": "bubble",
         "density": "normal",
         "corners": 0,
         "art": "athena",
@@ -249,7 +251,8 @@ pub struct Prefs {
 
 impl Prefs {
     pub fn load() -> Result<Self, String> {
-        let own = read_object(&path())?;
+        let mut own = read_object(&path())?;
+        modernise(&mut own);
         let mut problem = None;
         let mut base = Map::new();
         if let Some(name) = own.get("look").and_then(Value::as_str) {
@@ -258,7 +261,10 @@ impl Prefs {
                 _ => Err(format!("There is no look called {name}.")),
             };
             match found {
-                Ok(look) => base = look,
+                Ok(look) => {
+                    base = look;
+                    modernise(&mut base);
+                }
                 Err(e) => problem = Some(e),
             }
         }
@@ -385,7 +391,7 @@ impl Prefs {
     }
 
     pub fn headline(&self) -> bool {
-        self.word(&["question"], &["headline", "bubble"]) == "headline"
+        self.word(&["question"], &["bubble", "headline"]) == "headline"
     }
 
     pub fn density(&self) -> (&'static str, f32) {
@@ -471,8 +477,16 @@ impl Prefs {
         self.flag(&["notify"], true)
     }
 
-    pub fn open_steps(&self) -> bool {
-        self.flag(&["open_steps"], false)
+    pub fn steps(&self) -> Steps {
+        let mode = |key| match self.word(&[key], &["folded", "open", "hidden"]) {
+            "open" => Fold::Open,
+            "hidden" => Fold::Hidden,
+            _ => Fold::Folded,
+        };
+        Steps {
+            thinking: mode("thinking"),
+            tools: mode("tools"),
+        }
     }
 
     pub fn shortcuts(&self) -> Vec<Shortcut> {
@@ -519,6 +533,16 @@ pub fn theme_key(dark: bool) -> &'static str {
 
 pub fn colors_key(dark: bool) -> &'static str {
     if dark { "dark_colors" } else { "light_colors" }
+}
+
+fn modernise(map: &mut Map<String, Value>) {
+    let Some(open) = map.remove("open_steps").and_then(|v| v.as_bool()) else {
+        return;
+    };
+    for key in ["thinking", "tools"] {
+        map.entry(key)
+            .or_insert_with(|| json!(if open { "open" } else { "folded" }));
+    }
 }
 
 fn put(map: &mut Map<String, Value>, at: &[&str], value: Option<Value>) {

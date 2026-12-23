@@ -61,7 +61,7 @@ alone.
   "density": "normal",
   "corners": 0,
   "lines": false,
-  "open_steps": true,
+  "tools": "open",
   "sidebar": {
     "side": "left",
     "items": ["new", "search", "/compact"],
@@ -76,12 +76,13 @@ alone.
 | Key | Values | Default |
 | --- | --- | --- |
 | `home` | what Gray opens on: `inbox`, `new`, `last` | `inbox` |
-| `question` | your messages as a `headline` or a `bubble` | `headline` |
+| `question` | your messages as a `bubble` or a `headline` | `bubble` |
 | `density` | `compact`, `normal`, `roomy`; scales gaps and row heights | `normal` |
 | `corners` | corner radius in px, 0 to 24 | `0` |
 | `lines` | divider lines between areas | `false` |
 | `width` | conversation column: `narrow`, `medium`, `wide`, `full` | `medium` |
-| `open_steps` | keep the steps of a turn open | `false` |
+| `thinking` | `hidden`, `folded` or `open` | `folded` |
+| `tools` | `hidden`, `folded` or `open`; a failed tool shows even when hidden | `folded` |
 | `notify` | a desktop notification when a turn finishes, fails or asks while the window is not focused | `true` |
 | `sidebar.side` | `left`, `right` | `left` |
 | `sidebar.items` | ordered list of `inbox`, `new`, `search`, `projects`, `plugins` or any slash command; what is left out is hidden | `new`, `search` |
@@ -138,6 +139,9 @@ name and switches between looks, so a whole look can be shared as one file.
 `stop`, `quit`) or any slash command to a shortcut, and `null` removes one.
 Stop is Ctrl+., Change effort is Ctrl+Shift+E and Ctrl+Shift+S opens or closes
 the steps of the last turn.
+
+An older `open_steps: true` still works and means `open` for both `thinking` and
+`tools`. The next change made in Settings writes it in the new form.
 
 ### Messages while Gray works
 

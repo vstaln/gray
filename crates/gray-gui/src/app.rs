@@ -14,7 +14,7 @@ use crate::engine::{Engine, EngineMsg, query};
 use crate::files::{Node, Shown};
 use crate::git;
 use crate::icons::{self, GIcon};
-use crate::model::{self, Kind, Level, Row, Turn, clock, day, text_of};
+use crate::model::{self, Fold, Kind, Level, Row, Turn, clock, day, text_of};
 use crate::plugins::{self, Field, Plugin};
 use crate::prefs::{self, COMMANDS, Prefs, Shortcut};
 use crate::theme::{self, Skin};
@@ -91,7 +91,7 @@ pub struct Prompt {
 }
 
 impl Prompt {
-    fn new(text: String, files: Vec<PathBuf>) -> Self {
+    pub fn new(text: String, files: Vec<PathBuf>) -> Self {
         Self {
             text,
             files,
@@ -121,6 +121,7 @@ pub struct Talk {
     pub composer: Entity<TextareaState>,
     pub rows: Vec<Row>,
     pub list: ListState,
+    pub slack: Pixels,
 }
 
 #[derive(Default)]
@@ -274,6 +275,7 @@ impl Picker {
 
 pub struct Gray {
     pub convs: Vec<Conv>,
+    pub pointed: Option<(usize, usize)>,
     pub talks: [Talk; 2],
     pub at: usize,
     pub home: bool,
@@ -458,6 +460,7 @@ impl Gray {
             list.set_follow_mode(FollowMode::Tail);
             Talk {
                 key: 0,
+                slack: px(0.),
                 composer: cx.new(|cx| {
                     TextareaState::new(window, cx)
                         .auto_grow(1, 12)
@@ -580,6 +583,7 @@ impl Gray {
         let mut this = Self {
             convs: Vec::new(),
             talks,
+            pointed: None,
             at: 0,
             home: false,
             boxed: true,
@@ -910,7 +914,7 @@ impl Gray {
 
     fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.stamps = prefs::stamps();
-        let steps = self.prefs.open_steps();
+        let steps = self.prefs.steps();
         let problem = self.prefs.problem.clone();
         match Prefs::load() {
             Ok(prefs) => self.prefs = prefs,
@@ -945,10 +949,12 @@ impl Gray {
         }
         bind_keys(&self.base_keys, &self.prefs, cx);
         self.paint(window, cx);
-        let open = self.prefs.open_steps();
-        if steps != open {
+        if steps != self.prefs.steps() {
             for turn in self.convs.iter_mut().flat_map(|c| &mut c.turns) {
-                turn.open = open;
+                turn.open = None;
+                for item in &mut turn.items {
+                    item.open = None;
+                }
             }
         }
         for talk in &self.talks {
@@ -1125,6 +1131,10 @@ impl Gray {
             "steps" if !self.home && self.settings.is_none() => {
                 if let Some(row) = self.last_steps() {
                     self.toggle(self.at, row, cx);
+                    let talk = &self.talks[self.at];
+                    if let Some(ix) = talk.rows.iter().position(|r| *r == row) {
+                        talk.list.scroll_to_reveal_item(ix);
+                    }
                 }
                 return;
             }
@@ -1139,7 +1149,7 @@ impl Gray {
         let turns = &self.conv().turns;
         let last = turns.len().checked_sub(1)?;
         let row = Row::Head(last);
-        (turns[last].has_steps() && talk.rows.contains(&row)).then_some(row)
+        (turns[last].foldable(self.prefs.steps()) && talk.rows.contains(&row)).then_some(row)
     }
 
     fn record(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -1230,10 +1240,10 @@ impl Gray {
     }
 
     fn sync(&mut self, cx: &mut Context<Self>) {
-        let headline = self.prefs.headline();
+        let steps = self.prefs.steps();
         for side in 0..self.talks.len() {
             let rows = match self.known(self.talks[side].key) {
-                Some(conv) => model::rows(&conv.turns, conv.queued.len(), headline),
+                Some(conv) => model::rows(&conv.turns, conv.queued.len(), steps),
                 None => Vec::new(),
             };
             let talk = &mut self.talks[side];
@@ -1311,9 +1321,9 @@ impl Gray {
         self.picker = None;
         self.settings = None;
         self.recording = None;
-        let headline = self.prefs.headline();
+        let steps = self.prefs.steps();
         let conv = self.conv();
-        let rows = model::rows(&conv.turns, conv.queued.len(), headline);
+        let rows = model::rows(&conv.turns, conv.queued.len(), steps);
         let hint = if rows.is_empty() {
             "Ask Gray"
         } else {
@@ -1322,6 +1332,7 @@ impl Gray {
         let talk = &mut self.talks[side];
         talk.rows = rows;
         talk.list.reset(talk.rows.len());
+        talk.slack = px(0.);
         talk.list.set_follow_mode(FollowMode::Tail);
         talk.list.scroll_to_end();
         talk.composer.update(cx, |c, cx| {
@@ -1443,7 +1454,6 @@ impl Gray {
             let answer = task.await;
             let _ = this.update(cx, |this, cx| {
                 let side = this.side_of(key);
-                let steps = this.prefs.open_steps();
                 let Some(conv) = this.by_key(key).filter(|c| c.engine.is_none()) else {
                     return;
                 };
@@ -1458,9 +1468,6 @@ impl Gray {
                             match answers[0]["items"].as_array() {
                                 Some(items) => {
                                     let mut turns = model::from_history(items);
-                                    for turn in &mut turns {
-                                        turn.open = steps;
-                                    }
                                     for (new, old) in turns.iter_mut().zip(&conv.turns) {
                                         new.open = old.open;
                                         for (a, b) in new.items.iter_mut().zip(&old.items) {
@@ -1703,7 +1710,6 @@ impl Gray {
     ) {
         let side = self.side_of(key);
         let seen = self.seen(key);
-        let steps = self.prefs.open_steps();
         let Some(conv) = self.by_key(key).filter(|c| c.generation == generation) else {
             return;
         };
@@ -1845,7 +1851,6 @@ impl Gray {
                 }
                 turn.finish(ok, interrupted, Some(took));
                 let broke = turn.broke();
-                turn.open = steps;
                 conv.running = false;
                 conv.ask = None;
                 conv.post("status", json!({"type": "status"}));
@@ -3017,9 +3022,10 @@ impl Gray {
             self.ask_model(key, prompt, window, cx);
         }
         self.sync(cx);
-        let talk = &self.talks[side];
+        let talk = &mut self.talks[side];
         talk.composer
             .update(cx, |c, cx| c.set_placeholder("Message", window, cx));
+        talk.slack = px(0.);
         talk.list.set_follow_mode(FollowMode::Tail);
         talk.list.scroll_to_end();
     }
@@ -3269,52 +3275,73 @@ impl Gray {
         self.refocus(window, cx);
     }
 
+    pub fn unfolded(&self, side: usize, t: usize, i: usize) -> bool {
+        let item = &self.conv_at(side).turns[t].items[i];
+        let thought = matches!(item.kind, Kind::Thinking(_));
+        let usual = thought && self.prefs.steps().thinking == Fold::Open;
+        item.open.unwrap_or(usual)
+    }
+
     pub fn toggle(&mut self, side: usize, row: Row, cx: &mut Context<Self>) {
         self.at = side;
-        let conv = self.conv_mut();
-        let open = match row {
-            Row::Head(t) => &mut conv.turns[t].open,
-            Row::Item(t, i) => &mut conv.turns[t].items[i].open,
-            _ => return,
-        };
-        *open = !*open;
-        let opened = *open;
-        let before = self.talks[side].rows.len();
-        self.talks[side].list.pause_following_tail();
-        self.sync(cx);
-        if !opened {
-            return;
-        }
-        let talk = &self.talks[side];
-        let Some(first) = talk.rows.iter().position(|r| *r == row) else {
-            return;
-        };
-        let last = first + talk.rows.len().saturating_sub(before);
-        cx.spawn(async move |this, cx| {
-            for wait in [30, 90, 180] {
-                cx.background_executor()
-                    .timer(Duration::from_millis(wait))
-                    .await;
-                let _ = this.update(cx, |this, cx| this.reveal(side, first, last, cx));
+        let steps = self.prefs.steps();
+        match row {
+            Row::Head(t) => {
+                let turn = &mut self.conv_mut().turns[t];
+                let open = !turn.opened(steps);
+                turn.open = Some(open);
+                if open && turn.only_thought() {
+                    for item in &mut turn.items {
+                        item.open = Some(true);
+                    }
+                }
             }
+            Row::Item(t, i) => {
+                let open = !self.unfolded(side, t, i);
+                self.conv_mut().turns[t].items[i].open = Some(open);
+            }
+            _ => return,
+        }
+        let talk = &mut self.talks[side];
+        talk.list.pause_following_tail();
+        talk.slack = talk.list.viewport_bounds().size.height;
+        self.sync(cx);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(60))
+                .await;
+            let _ = this.update(cx, |this, cx| this.trim(side, cx));
         })
         .detach();
     }
 
-    fn reveal(&self, side: usize, first: usize, last: usize, cx: &mut Context<Self>) {
-        let list = &self.talks[side].list;
-        let view = list.viewport_bounds();
-        let Some(top) = list.bounds_for_item(first).map(|b| b.top()) else {
-            return;
+    fn trim(&mut self, side: usize, cx: &mut Context<Self>) {
+        let talk = &mut self.talks[side];
+        let top = talk.list.logical_scroll_top();
+        let still = top.item_ix == 0 && top.offset_in_item <= px(0.);
+        let end = talk.rows.len().saturating_sub(1);
+        let needed = match talk.list.bounds_for_item(end) {
+            Some(last) if !still => {
+                talk.slack - (last.bottom() - talk.list.viewport_bounds().bottom())
+            }
+            _ => px(0.),
         };
-        let bottom = list
-            .bounds_for_item(last)
-            .map_or(Pixels::MAX, |b| b.bottom());
-        let over = (bottom - view.bottom()).min(top - view.top());
-        if over > px(0.) {
-            list.scroll_by(over);
-            cx.notify();
-        }
+        talk.slack = needed.clamp(px(0.), talk.slack);
+        cx.notify();
+    }
+
+    pub fn reuse(
+        &mut self,
+        side: usize,
+        prompt: Prompt,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.at = side;
+        let key = self.talks[side].key;
+        self.put_back(key, vec![prompt], window, cx);
+        self.focus_composer(side, window, cx);
+        self.sync(cx);
     }
 
     pub fn onward(&self, by: isize) -> Option<usize> {
@@ -3445,11 +3472,13 @@ impl Gray {
             let item = &conv.turns[t].items[i];
             match &item.kind {
                 Kind::User { text, files } => json!({"user": text, "files": files}),
-                Kind::Thinking(text) => json!({"thinking": text, "open": item.open}),
+                Kind::Thinking(text) => {
+                    json!({"thinking": text, "open": conv.turns[t].only_thought() || self.unfolded(side, t, i)})
+                }
                 Kind::Text(text) => json!({"text": text}),
-                Kind::Tool(t) => json!({
-                    "tool": t.title(), "subject": t.subject(), "output": t.output,
-                    "exit": t.exit, "failed": t.failed, "done": t.done, "open": item.open,
+                Kind::Tool(tool) => json!({
+                    "tool": tool.title(), "subject": tool.subject(), "output": tool.output,
+                    "exit": tool.exit, "failed": tool.failed, "done": tool.done, "open": self.unfolded(side, t, i),
                 }),
                 Kind::Notice { text, level } => {
                     json!({"notice": text, "level": format!("{level:?}")})
