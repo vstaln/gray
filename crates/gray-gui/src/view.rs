@@ -1804,7 +1804,8 @@ impl Gray {
         }
         let efforts = self.efforts_of(self.conv_at(side));
         let (at, count) = (picker.at, efforts.len());
-        let full = (at as f32 + 0.5) / count.max(1) as f32;
+        let steps = count.saturating_sub(1).max(1) as f32;
+        let full = if count > 1 { at as f32 / steps } else { 1. };
         let solid = !self.prefs.dithered();
         let ends = match self.prefs.tints() {
             Some((body, spark)) if cx.theme().mode.is_dark() => {
@@ -1816,10 +1817,11 @@ impl Gray {
         let stops = (0..count).map(|i| {
             div()
                 .id(("stop", i))
-                .flex_1()
                 .h_full()
-                .flex()
-                .justify_center()
+                .w(relative(match i == 0 || i + 1 == count {
+                    true if count > 1 => 0.5 / steps,
+                    _ => 1. / steps,
+                }))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| this.turn_dial(i, cx)),
@@ -1829,8 +1831,15 @@ impl Gray {
                         this.turn_dial(i, cx)
                     }
                 }))
-                .when(i == at, |s| s.child(div().w(px(9.)).h_full().bg(ink.text)))
         });
+        let handle = div()
+            .absolute()
+            .top_0()
+            .h_full()
+            .w(px(9.))
+            .left(relative(full))
+            .ml(px(-9. * full))
+            .bg(ink.text);
         let panel = v_flex()
             .id("dial")
             .track_focus(&self.dial_focus)
@@ -1873,6 +1882,7 @@ impl Gray {
                     .h(px(30.))
                     .cursor_pointer()
                     .child(gauge(full, ends, ink.mute.opacity(0.35), solid))
+                    .child(handle)
                     .child(h_flex().relative().size_full().children(stops)),
             );
         Some(

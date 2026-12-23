@@ -1355,8 +1355,11 @@ impl Gray {
             "folder" => Act::Pick(Kinds::Folders),
             "model" => Act::Pick(Kinds::Models),
             "effort" if self.efforts().is_empty() => {
-                let said = Notification::new().message("This model has no effort setting.");
-                return window.push_notification(said, cx);
+                let said = match self.cataloguing {
+                    true => "Models are still loading.",
+                    false => "This model has no effort setting.",
+                };
+                return window.push_notification(Notification::new().message(said), cx);
             }
             "effort" => Act::Pick(Kinds::Efforts),
             "theme" => Act::Pick(Kinds::Themes),

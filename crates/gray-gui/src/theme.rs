@@ -670,7 +670,7 @@ fn syntax(shade: &Shade, dark: bool) -> Option<Arc<HighlightTheme>> {
     .map(Arc::new)
 }
 
-const BASE: f32 = 0.9;
+const BASE: f32 = 0.82;
 static SCALE: AtomicU32 = AtomicU32::new(BASE.to_bits());
 
 pub fn scale() -> f32 {
