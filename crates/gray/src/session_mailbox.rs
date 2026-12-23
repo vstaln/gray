@@ -90,13 +90,20 @@ pub fn drain_session_inbox(home: &std::path::Path, session: &str) -> Vec<Session
                     reminder: v.get("reminder").and_then(|r| r.as_bool()).unwrap_or(false),
                     elapsed_ms: v.get("elapsed_ms").and_then(|e| e.as_u64()).unwrap_or(0),
                 });
+                let card = field("card")?;
+                let spec: Option<gray_core::agent::CardSpec> = v
+                    .get("spec")
+                    .and_then(|c| serde_json::from_value(c.clone()).ok());
+                let shown = spec.as_ref().map(crate::repl::notice::spec_card_plain);
+                let prompt = crate::composer::transcript::wake_prompt(
+                    shown.as_deref().unwrap_or(&card),
+                    field("prompt")?,
+                );
                 Some(SessionDelivery {
-                    card: field("card")?,
-                    prompt: field("prompt")?,
+                    card,
+                    prompt,
                     cron,
-                    spec: v
-                        .get("spec")
-                        .and_then(|c| serde_json::from_value(c.clone()).ok()),
+                    spec,
                 })
             });
         match parsed {

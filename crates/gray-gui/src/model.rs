@@ -585,6 +585,7 @@ pub fn from_history(items: &[Value]) -> Vec<Turn> {
                 .is_some_and(|i| matches!(i.kind, Kind::Tool(_)) || i.asks());
         let opens = match kind {
             "user" | "report" => !steering,
+            "notice" => closed,
             "turn_end" => false,
             _ => turns.is_empty(),
         };

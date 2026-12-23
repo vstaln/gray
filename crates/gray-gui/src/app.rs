@@ -171,6 +171,7 @@ pub struct Talk {
     pub rows: Vec<Row>,
     pub list: ListState,
     pub slack: Pixels,
+    pub place: Option<ListOffset>,
     pub drawn: bool,
 }
 
@@ -349,6 +350,7 @@ pub struct Gray {
     pub boxed: bool,
     resume: Option<Option<String>>,
     drafts: Map<String, Value>,
+    places: HashMap<String, (Row, Pixels)>,
     pub unread: BTreeSet<String>,
     pub live: HashMap<String, bool>,
     keeping: Option<Task<()>>,
@@ -545,6 +547,7 @@ impl Gray {
             Talk {
                 key: 0,
                 slack: px(0.),
+                place: None,
                 drawn: false,
                 composer: cx.new(|cx| {
                     TextareaState::new(window, cx)
@@ -677,6 +680,7 @@ impl Gray {
             boxed: true,
             resume: None,
             drafts,
+            places: HashMap::new(),
             unread: unread.into_iter().collect(),
             live: HashMap::new(),
             keeping: None,
@@ -1475,6 +1479,81 @@ impl Gray {
         cx.notify();
     }
 
+    fn leave(&mut self, side: usize) {
+        let talk = &self.talks[side];
+        let Some(slot) = self.known(talk.key).map(Conv::slot) else {
+            return;
+        };
+        if talk.rows.is_empty() || talk.place.is_some() {
+            return;
+        }
+        let top = talk.list.logical_scroll_top();
+        let ended = talk.list.is_following_tail() || talk.list.is_scrolled_to_end() == Some(true);
+        match talk.rows.get(top.item_ix).filter(|_| !ended) {
+            Some(row) => self.places.insert(slot, (*row, top.offset_in_item)),
+            None => self.places.remove(&slot),
+        };
+    }
+
+    fn arrive(&mut self, side: usize, cx: &mut Context<Self>) {
+        let talk = &self.talks[side];
+        let key = talk.key;
+        let place = self
+            .known(key)
+            .and_then(|c| self.places.get(&c.slot()))
+            .and_then(|(row, offset)| {
+                Some(ListOffset {
+                    item_ix: talk.rows.iter().position(|r| r == row)?,
+                    offset_in_item: *offset,
+                })
+            });
+        let talk = &mut self.talks[side];
+        talk.place = place;
+        talk.list.reset(talk.rows.len());
+        talk.list.set_follow_mode(FollowMode::Tail);
+        let Some(place) = place else {
+            talk.list.scroll_to_end();
+            return;
+        };
+        talk.list.scroll_to(place);
+        cx.spawn(async move |this, cx| {
+            let mut steady = 0;
+            for _ in 0..24 {
+                cx.background_executor()
+                    .timer(Duration::from_millis(25))
+                    .await;
+                let held = this.update(cx, |this, cx| {
+                    let talk = &this.talks[side];
+                    if talk.key != key || talk.place.is_none() {
+                        return false;
+                    }
+                    let top = talk.list.logical_scroll_top();
+                    let tall = talk
+                        .list
+                        .bounds_for_item(place.item_ix)
+                        .is_some_and(|b| b.size.height > place.offset_in_item);
+                    if top.item_ix != place.item_ix || top.offset_in_item != place.offset_in_item {
+                        steady = 0;
+                        talk.list.scroll_to(place);
+                        cx.notify();
+                    } else if tall {
+                        steady += 1;
+                    }
+                    steady < 3
+                });
+                if !matches!(held, Ok(true)) {
+                    break;
+                }
+            }
+            let _ = this.update(cx, |this, _| {
+                if this.talks[side].key == key {
+                    this.talks[side].place = None;
+                }
+            });
+        })
+        .detach();
+    }
+
     fn show(&mut self, side: usize, key: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.keys += 1;
         let used = self.keys;
@@ -1485,6 +1564,7 @@ impl Gray {
             self.changes = None;
             self.stats = (0, 0);
         }
+        self.leave(side);
         let before = std::mem::replace(&mut self.talks[side].key, key);
         let apart = std::mem::take(&mut self.apart);
         if side == 0 && !self.tabs.contains(&key) {
@@ -1541,10 +1621,9 @@ impl Gray {
         };
         let talk = &mut self.talks[side];
         talk.rows = rows;
-        talk.list.reset(talk.rows.len());
         talk.slack = px(0.);
-        talk.list.set_follow_mode(FollowMode::Tail);
-        talk.list.scroll_to_end();
+        self.arrive(side, cx);
+        let talk = &mut self.talks[side];
         talk.composer.update(cx, |c, cx| {
             c.set_placeholder(hint, window, cx);
             let end = draft.len();
@@ -1736,9 +1815,7 @@ impl Gray {
                 }
                 this.sync(cx);
                 if let Some(side) = side.filter(|_| first) {
-                    let talk = &this.talks[side];
-                    talk.list.reset(talk.rows.len());
-                    talk.list.scroll_to_end();
+                    this.arrive(side, cx);
                 }
             });
         })
@@ -2028,7 +2105,10 @@ impl Gray {
             "steered" => {
                 let text = text_of(&row, "text");
                 let files = conv.unqueue(&text);
-                conv.turn().push(Kind::User { text, files });
+                match row["items"].as_array().filter(|_| files.is_empty()) {
+                    Some(items) => items.iter().for_each(|i| conv.turn().ask(i)),
+                    None => conv.turn().push(Kind::User { text, files }),
+                }
             }
             "compacted" => conv.turn().push(Kind::Compacted),
             "say" if row["kind"] == "in_turn" => return,
@@ -3494,7 +3574,7 @@ impl Gray {
                 return self.act(act, window, cx);
             }
             let name = line.split_whitespace().next().unwrap_or_default();
-            if self.commands.iter().any(|(known, _)| known == name) {
+            if !name.is_empty() && !name.contains('/') {
                 let key = self.talks[self.at].key;
                 if self.refuse(key, &format!("Run /{name}"), window, cx) {
                     return;
@@ -3532,6 +3612,7 @@ impl Gray {
         talk.composer
             .update(cx, |c, cx| c.set_placeholder("Message", window, cx));
         talk.slack = px(0.);
+        talk.place = None;
         talk.list.set_follow_mode(FollowMode::Tail);
         talk.list.scroll_to_end();
     }
@@ -3840,6 +3921,7 @@ impl Gray {
 
     fn settle(&mut self, side: usize, cx: &mut Context<Self>) {
         let talk = &mut self.talks[side];
+        talk.place = None;
         talk.list.pause_following_tail();
         talk.slack = talk.list.viewport_bounds().size.height;
         talk.drawn = false;
@@ -4251,10 +4333,21 @@ impl Conv {
             turn.confirmed = true;
             return;
         }
+        let items = row["items"].as_array();
+        let asked = items.and_then(|i| i.first()).map(|i| text_of(i, "text"));
+        let command = self.turns.last_mut().filter(|t| {
+            t.duration.is_none()
+                && matches!(t.items.first().map(|i| &i.kind), Some(Kind::User { text, .. })
+                    if text.starts_with('/') && Some(text) == asked.as_ref())
+        });
+        if let Some(turn) = command {
+            turn.running = true;
+            return;
+        }
         let mut turn = Turn::new(model::now());
         turn.running = true;
         turn.confirmed = true;
-        match row["items"].as_array() {
+        match items {
             Some(items) => items.iter().for_each(|i| turn.ask(i)),
             None => {
                 let text = text_of(row, "prompt");

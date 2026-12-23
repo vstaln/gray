@@ -129,7 +129,15 @@ fn push_user(msg: &gray_core::Message, at: u64, out: &mut Vec<Value>) {
     push_prompt(&text, attachments, msg.injected, at, out);
 }
 
-pub(crate) fn push_prompt(
+pub(crate) fn asked(text: &str, attachments: Vec<String>) -> Vec<Value> {
+    let mut items = Vec::new();
+    let at = gray_core::time::now_millis() as u64;
+    push_prompt(text, attachments, false, at, &mut items);
+    items.retain(|i| i["kind"] != "notice");
+    items
+}
+
+fn push_prompt(
     text: &str,
     mut attachments: Vec<String>,
     injected: bool,

@@ -234,7 +234,13 @@ pub(crate) fn on_agent_event(
             );
         }
         AgentEvent::Steered { text } => {
-            emit(Event::Steered, json!({"text": disclose(text, DETAIL_CAP)}));
+            emit(
+                Event::Steered,
+                json!({
+                    "text": disclose(text, DETAIL_CAP),
+                    "items": super::history::asked(text, Vec::new()),
+                }),
+            );
         }
         AgentEvent::Compacted {
             tokens_before,
