@@ -8,15 +8,16 @@ use gpui_kit::component::input::{InputEvent, InputState, Position, TextareaState
 use gpui_kit::component::notification::{Notification, NotificationType};
 use gpui_kit::component::{ActiveTheme, WindowExt};
 use gpui_kit::*;
-
-use crate::theme::px;
 use serde_json::{Map, Value, json};
 
 use crate::actions::{self, Job};
+use crate::aside::{Aside, Errand};
 use crate::changes::{self, Note, Review};
 use crate::content::Seek;
 use crate::engine::{Engine, EngineMsg, query};
 use crate::files::{Node, Shown};
+use crate::find::Find;
+use crate::flash;
 use crate::follow::{self, Relay};
 use crate::git;
 use crate::icons::{self, GIcon};
@@ -24,10 +25,12 @@ use crate::live::{self, Sight};
 use crate::model::{self, Fold, Kind, Level, Row, Turn, clock, day, text_of};
 use crate::plugins::{self, Field, Plugin};
 use crate::prefs::{self, COMMANDS, Prefs, Shortcut, ZOOM};
+use crate::recall::{self, Recall};
+use crate::studio::{Do, Question, Studio};
 use crate::subagents::Subagent;
 use crate::terminal::Drawer;
-use crate::studio::{Do, Question, Studio};
-use crate::theme::{self, Skin};
+use crate::theme::{self, Skin, px};
+use crate::undo::Undo;
 use crate::views::{self, Place};
 
 actions!(gray, [Dismiss, Complete]);
@@ -233,6 +236,7 @@ pub struct Conv {
     pub notes: Vec<Note>,
     pub tree: Option<String>,
     pub trouble: Option<String>,
+    pub aside: Option<Aside>,
     used: usize,
     pub sight: Option<Sight>,
     reading: usize,
@@ -257,6 +261,8 @@ pub enum Kinds {
     Looks,
     Split,
     Subagents,
+    Undo,
+    History,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -325,6 +331,9 @@ pub enum Act {
     Slash(String),
     Mention(String),
     Attach,
+    Undo(usize, usize),
+    Aside(Errand, String),
+    Recall(String, Vec<PathBuf>),
 }
 
 #[derive(Clone)]
@@ -393,7 +402,10 @@ pub struct Gray {
     pub home_focus: FocusHandle,
     pub dial_focus: FocusHandle,
     pub picker: Option<Picker>,
-    dismissed: String,
+    pub undo: Option<Undo>,
+    pub recall: Option<Recall>,
+    pub find: Option<Find>,
+    pub dismissed: String,
     pub sidebar: bool,
     pub sidebar_width: f32,
     pub drawer: bool,
@@ -741,6 +753,9 @@ impl Gray {
             home_focus: cx.focus_handle(),
             dial_focus: cx.focus_handle(),
             picker: None,
+            undo: None,
+            recall: None,
+            find: None,
             dismissed: String::new(),
             sidebar: saved["sidebar"].as_bool().unwrap_or(true),
             sidebar_width: saved["width"]
@@ -1355,6 +1370,24 @@ impl Gray {
             "terminal" if self.settings.is_none() => {
                 return self.toggle_terminal(window, cx);
             }
+            "history" if (!self.home || self.boxed) && self.settings.is_none() => {
+                Act::Pick(Kinds::History)
+            }
+            "find" if !self.home && self.settings.is_none() => {
+                return self.find_open(window, cx);
+            }
+            "copy-chat" | "export-chat" | "fork-chat" if !self.home && self.settings.is_none() => {
+                let job = match id {
+                    "copy-chat" => Errand::Copy,
+                    "export-chat" => Errand::Export,
+                    _ => Errand::Fork,
+                };
+                let Some(session) = self.conv().session.clone() else {
+                    return complain("There is nothing in this chat yet.".into(), window, cx);
+                };
+                Act::Aside(job, session)
+            }
+            "undo" if !self.home && self.settings.is_none() => Act::Pick(Kinds::Undo),
             "zoom-in" => return self.zoom(10., window, cx),
             "zoom-out" => return self.zoom(-10., window, cx),
             "zoom-reset" => Act::Set(vec!["zoom"], None),
@@ -1514,6 +1547,7 @@ impl Gray {
                 self.keep(cx);
             }
         }
+        self.find_again(cx);
         let empty = self.inbox().is_empty();
         let typed = !self.typed_in(0, cx).trim().is_empty();
         self.boxed = empty || self.boxed && typed;
@@ -1865,7 +1899,7 @@ impl Gray {
         .detach();
     }
 
-    fn refresh_sessions(&mut self, cx: &mut Context<Self>) {
+    pub fn refresh_sessions(&mut self, cx: &mut Context<Self>) {
         if self.listing {
             self.list_again = true;
             return;
@@ -2041,7 +2075,7 @@ impl Gray {
         true
     }
 
-    fn send(
+    pub fn send(
         &mut self,
         key: usize,
         kind: &'static str,
@@ -2110,6 +2144,12 @@ impl Gray {
             }
             return;
         }
+        if self.overheard(key, &row, window, cx) {
+            return;
+        }
+        let Some(conv) = self.by_key(key) else {
+            return;
+        };
         let mut relist = false;
         if let Some(id) = id
             && conv.session.as_deref() != Some(id)
@@ -2260,6 +2300,8 @@ impl Gray {
                     );
                 }
                 match asked {
+                    Some("undo-find") => return self.undo_found(key, &row, window, cx),
+                    Some("undo") => return self.undone(key, &row, window, cx),
                     Some("command") => {
                         if std::mem::take(&mut conv.rewriting) {
                             conv.post("history", json!({"type": "history"}));
@@ -2354,6 +2396,8 @@ impl Gray {
         conv.release();
         conv.running = false;
         conv.ask = None;
+        self.undo.take_if(|u| u.key == key);
+        let Some(conv) = self.by_key(key) else { return };
         let mut unsent: Vec<Prompt> = Vec::new();
         if conv.turns.last().is_some_and(|t| t.running && !t.confirmed) {
             let turn = conv.turns.pop().unwrap_or_default();
@@ -2379,6 +2423,14 @@ impl Gray {
         }
         conv.trouble = Some(reason);
         self.put_back(key, unsent, window, cx);
+    }
+
+    pub fn reread_after_undo(&mut self, key: usize) {
+        if let Some(conv) = self.by_key(key) {
+            conv.worked = true;
+            conv.post("history", json!({"type": "history"}));
+            conv.post("status", json!({"type": "status"}));
+        }
     }
 
     pub fn put_back(
@@ -2559,7 +2611,9 @@ impl Gray {
                             .map(|s| (s, c))
                     })
                     .collect();
-                if picker.kind == Kinds::Everything && found.iter().any(|(s, _)| *s < LOOSE) {
+                if matches!(picker.kind, Kinds::Everything | Kinds::History)
+                    && found.iter().any(|(s, _)| *s < LOOSE)
+                {
                     found.retain(|(s, _)| *s < LOOSE);
                 }
                 let mut groups: Vec<&str> = Vec::new();
@@ -2720,6 +2774,8 @@ impl Gray {
                     })
                     .collect()
             }
+            Kinds::Undo => self.undo_choices(),
+            Kinds::History => self.recall_choices(),
             Kinds::Themes => {
                 let dark = cx.theme().mode.is_dark();
                 let skins = self.skins.iter().filter(|s| s.dark == dark);
@@ -2992,6 +3048,12 @@ impl Gray {
     }
 
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.undo_dismiss(window, cx) {
+            return;
+        }
+        if self.picker.is_none() && self.renaming.is_none() && self.find_close(window, cx) {
+            return;
+        }
         if self.job.take().is_some() {
             self.sync(cx);
         } else if self.renaming.take().is_some() {
@@ -3122,6 +3184,8 @@ impl Gray {
                 Kinds::Looks => "Look",
                 Kinds::Split => "Session or panel",
                 Kinds::Subagents => "Subagent",
+                Kinds::Undo => "Undo to",
+                Kinds::History => "Earlier messages",
                 _ => "Search",
             };
             s.set_placeholder(hint, window, cx);
@@ -3146,6 +3210,7 @@ impl Gray {
             let said = "Save or cancel the theme you are editing first.";
             return complain(said.into(), window, cx);
         }
+        self.undo.take_if(|u| u.asking());
         if !matches!(
             act,
             Act::Sidebar
@@ -3341,13 +3406,13 @@ impl Gray {
                     return;
                 };
                 self.tabs.remove(at);
-                if let Some(conv) = self.by_key(key) {
-                    conv.drawer = None;
-                }
                 let session = self.convs.iter().find(|c| c.key == key);
                 if let Some(id) = session.and_then(|c| c.session.clone()) {
                     self.closed.retain(|c| *c != id);
                     self.closed.push(id);
+                }
+                if let Some(conv) = self.by_key(key) {
+                    conv.drawer = None;
                 }
                 if self.talks[0].key == key {
                     let next = self.tabs.get(at).or(self.tabs.last()).copied();
@@ -3398,10 +3463,13 @@ impl Gray {
                     self.refocus(window, cx);
                 }
             }
+            Act::Aside(job, id) => return self.aside(id, job, window, cx),
             Act::Archive(id) => {
-                if !self.archived.remove(&id) {
+                let back = self.archived.remove(&id);
+                if !back {
                     self.archived.insert(id);
                 }
+                flash::show(if back { "Restored" } else { "Archived" }, cx);
                 self.save_window();
             }
             Act::Archived => self.show_archived = !self.show_archived,
@@ -3438,6 +3506,7 @@ impl Gray {
                         self.look_name
                             .update(cx, |i, cx| i.set_value("", window, cx));
                         self.reload(window, cx);
+                        flash::show("Saved", cx);
                     }
                     Err(e) => complain(e, window, cx),
                 }
@@ -3492,6 +3561,8 @@ impl Gray {
                 self.run_command(&name, window, cx);
             }
             Act::Mention(path) => self.mention(&path, window, cx),
+            Act::Recall(text, files) => self.bring(text, files, window, cx),
+            Act::Undo(t, i) => self.undo_to(self.at, (t, i), window, cx),
         }
         self.sync(cx);
     }
@@ -3643,6 +3714,8 @@ impl Gray {
         if text.is_empty() && self.conv().bare() || self.conv().loading {
             return;
         }
+        self.recall = None;
+        recall::record(&text, &self.conv().files);
         if self.steer(self.conv().key, text.clone(), window, cx) {
             return self.sync(cx);
         }
@@ -4324,6 +4397,7 @@ impl Gray {
             "sessions": self.sessions.iter().map(|s| &s.title).collect::<Vec<_>>(),
             "models": self.providers().map(|p| p["models"].as_array().map_or(0, Vec::len)).sum::<usize>(),
             "commands": self.commands.iter().map(|c| &c.0).collect::<Vec<_>>(),
+            "undo": self.undo.as_ref().map(Undo::state),
             "picker": self.picker.as_ref().map(|p| json!({
                 "kind": format!("{:?}", p.kind),
                 "at": p.at,
@@ -4340,6 +4414,7 @@ impl Gray {
                 "text": f32::from(cx.theme().font_size),
             },
             "studio": self.studio.as_ref().map(|s| s.0.read(cx).state(cx)),
+            "find": self.find.as_ref().map(Find::state),
             "settings": self.settings.map(|t| format!("{t:?}")),
             "prefs": self.prefs.own,
             "cataloguing": self.cataloguing,
@@ -4425,14 +4500,36 @@ impl Conv {
         }
     }
 
-    fn release(&mut self) {
+    pub fn release(&mut self) {
         self.engine = None;
         self.halting = false;
         self.stale = false;
         self.ready = false;
         self.generation = 0;
+        self.aside = None;
         self.outbox.clear();
         self.pending.clear();
+    }
+
+    pub fn queue(&mut self, kind: &'static str, row: Value) {
+        if self.ready {
+            self.post(kind, row);
+        } else {
+            self.outbox.push((kind, row));
+        }
+    }
+
+    pub fn answers(&mut self, row: &Value) -> Option<&'static str> {
+        let id = row["id"].as_u64().filter(|_| row["type"] == "result")?;
+        let kind = self.pending.get(&id).copied();
+        if kind == Some("aside") {
+            self.pending.remove(&id);
+        }
+        kind
+    }
+
+    pub fn live(&self) -> bool {
+        self.engine.is_some()
     }
 
     fn post(&mut self, kind: &'static str, row: Value) -> Option<u64> {

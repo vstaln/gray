@@ -71,6 +71,7 @@ icons! {
     Square "square",
     SquareTerminal "square-terminal",
     Theme "theme",
+    Undo "undo",
     Working "working",
 }
 

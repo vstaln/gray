@@ -71,7 +71,7 @@ pub struct Steps {
 }
 
 impl Steps {
-    fn of(self, item: &Item) -> Option<Fold> {
+    pub fn of(self, item: &Item) -> Option<Fold> {
         match item.kind {
             Kind::Thinking(_) => Some(self.thinking),
             Kind::Tool(_) => Some(self.tools),
@@ -574,7 +574,7 @@ pub fn files_of(v: &Value) -> Vec<PathBuf> {
         .collect()
 }
 
-fn unmarked(text: String, files: usize) -> String {
+pub fn unmarked(text: String, files: usize) -> String {
     let mut out = text;
     for _ in 0..files {
         let Some(at) = out.find("[image: ") else {

@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::path::PathBuf;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -6,7 +7,7 @@ use gpui_kit::component::input::{Input, MoveDown, MoveLeft, MoveRight, MoveUp, T
 use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::text::{TextView, TextViewStyle};
+use gpui_kit::component::text::TextViewStyle;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
@@ -20,17 +21,20 @@ use crate::app::{
     self, Act, Gray, Kinds, NARROW, NO_MODEL, PANE, Prompt, RECENT, SIDEBAR, Side, TIGHT,
     effort_name, folder_name, sidebar_width,
 };
+use crate::aside;
 use crate::dither::{dither, gauge};
 use crate::files::Shown;
+use crate::find;
+use crate::flash;
 use crate::follow::Relay;
 use crate::hexart;
 use crate::icons::GIcon;
 use crate::model::{Item, Kind, Level, Row, Tool, ago, text_of, took};
 use crate::plugins;
 use crate::prefs::Art;
+use crate::studio::WIDE;
 use crate::subagents::Subagent;
 use crate::terminal::TermEdge;
-use crate::studio::WIDE;
 use crate::theme::{Ink, hex, ink};
 use crate::views::{self, Place};
 
@@ -64,11 +68,12 @@ fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, cx: &App) -> Div {
     .code_block(code)
     .table(StyleRefinement::default().bg(cx.theme().background));
     let (mute, small) = (ink.mute, ink.size(12.));
+    let id = id.into();
     let views = pieces(text, true)
         .into_iter()
         .enumerate()
         .map(|(n, piece)| {
-            TextView::markdown(("piece", n), piece.to_string())
+            find::text(&id, n, piece.to_string(), cx)
                 .style(style.clone())
                 .code_block_actions(move |block, _, _| {
                     let code = block.code();
@@ -88,9 +93,7 @@ fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, cx: &App) -> Div {
                                         .icon(Icon::new(GIcon::Copy).text_color(mute))
                                         .tooltip("Copy")
                                         .on_click(move |_, _, cx| {
-                                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                                code.to_string(),
-                                            ))
+                                            flash::copy(code.to_string(), cx)
                                         }),
                                 ),
                         )
@@ -98,11 +101,13 @@ fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, cx: &App) -> Div {
                 .text_color(color)
                 .selectable(true)
         });
-    v_flex()
-        .group("prose")
-        .w_full()
-        .min_w_0()
-        .child(v_flex().id(id).w_full().gap(rems(1.)).children(views))
+    v_flex().group("prose").w_full().min_w_0().child(
+        v_flex()
+            .id(id.clone())
+            .w_full()
+            .gap(rems(1.))
+            .children(views),
+    )
 }
 
 const PIECE: usize = 3500;
@@ -158,23 +163,25 @@ fn verbatim(id: impl Into<ElementId>, language: &str, text: &str, cx: &App) -> S
     }
     .paragraph_gap(rems(0.))
     .code_block(plain);
+    let id = id.into();
     let views = pieces(text.trim_end(), false)
         .into_iter()
         .enumerate()
         .map(|(n, piece)| {
             let piece = piece.strip_suffix('\n').unwrap_or(piece);
-            TextView::markdown(("piece", n), format!("{fence}{language}\n{piece}\n{fence}"))
+            let fenced = format!("{fence}{language}\n{piece}\n{fence}");
+            find::text(&id, n, fenced, cx)
                 .style(style.clone())
                 .code_block_actions(|_, _, _| Empty)
                 .selectable(true)
         });
-    v_flex().id(id).w_full().children(views)
+    v_flex().id(id.clone()).w_full().children(views)
 }
 
 const INPUT_ROWS: usize = 8;
 const OUTPUT_ROWS: usize = 16;
 const ROW_CHARS: usize = 110;
-const TITLED: usize = 80;
+pub const TITLED: usize = 80;
 
 fn rows_of(line: &str) -> usize {
     line.chars().count().div_ceil(ROW_CHARS).max(1)
@@ -579,6 +586,7 @@ impl Gray {
                     GIcon::Archive,
                     Act::Archive,
                 ))
+                .map(|menu| aside::items(menu, &me, &id))
         }
     }
 
@@ -787,48 +795,67 @@ impl Gray {
             let mark = conv.session.as_ref().and_then(|id| self.mark(id, &ink));
             let title = self.title_of(conv);
             let room = title.chars().count() as f32 * 8.5 + 68.;
-            tabs =
-                tabs.child(
-                    h_flex()
-                        .id(("tab", key))
-                        .group("tab")
-                        .h_full()
-                        .w(ink.size(room.clamp(96., 220.)))
-                        .flex_shrink_1()
-                        .min_w(px(64.))
-                        .pl(px(14.))
-                        .pr(px(6.))
-                        .gap(px(6.))
-                        .cursor_pointer()
-                        .bg(rest)
-                        .text_color(if active { ink.text } else { ink.mute })
-                        .hover(|s| s.bg(over).text_color(ink.text))
-                        .child(faded(title.clone(), rest, over, "tab"))
-                        .tooltip(whole(title))
-                        .children(mark)
-                        .child(
-                            Button::new(("close-tab", key))
-                                .ghost()
-                                .size(px(22.))
-                                .p_0()
-                                .invisible()
-                                .group_hover("tab", |s| s.visible())
-                                .child(Icon::new(GIcon::Close).size(px(13.)))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    this.act(Act::CloseTab(key), window, cx)
-                                })),
-                        )
+            let held = format!("tab-{key}");
+            let tab = h_flex()
+                .id(("tab", key))
+                .group("tab")
+                .h_full()
+                .w(ink.size(room.clamp(96., 220.)))
+                .flex_shrink_1()
+                .min_w(px(64.))
+                .pl(px(14.))
+                .pr(px(6.))
+                .gap(px(6.))
+                .cursor_pointer()
+                .bg(rest)
+                .text_color(if active { ink.text } else { ink.mute })
+                .hover(|s| s.bg(over).text_color(ink.text))
+                .child(faded(title.clone(), rest, over, "tab"))
+                .when(self.menu.as_ref() != Some(&held), |s| {
+                    s.tooltip(whole(title))
+                })
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, _, _, cx| {
+                        this.menu = Some(held.clone());
+                        cx.notify();
+                    }),
+                )
+                .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                    if !over && this.menu.take().is_some() {
+                        cx.notify();
+                    }
+                }))
+                .children(mark)
+                .child(
+                    Button::new(("close-tab", key))
+                        .ghost()
+                        .size(px(22.))
+                        .p_0()
+                        .invisible()
+                        .group_hover("tab", |s| s.visible())
+                        .child(Icon::new(GIcon::Close).size(px(13.)))
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.act(Act::Show(key), window, cx)
-                        }))
-                        .on_mouse_down(
-                            MouseButton::Middle,
-                            cx.listener(move |this, _, window, cx| {
-                                this.act(Act::CloseTab(key), window, cx)
-                            }),
-                        ),
+                            cx.stop_propagation();
+                            this.act(Act::CloseTab(key), window, cx)
+                        })),
+                )
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.act(Act::Show(key), window, cx)),
+                )
+                .on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(move |this, _, window, cx| {
+                        this.act(Act::CloseTab(key), window, cx)
+                    }),
                 );
+            let me = cx.weak_entity();
+            tabs = tabs.child(match conv.session.clone() {
+                Some(id) => tab
+                    .context_menu(move |menu, _, _| aside::items(menu, &me, &id))
+                    .into_any_element(),
+                None => tab.into_any_element(),
+            });
         }
         let blank = ink.side.opacity(if over_art { 0. } else { 1. });
         let square = |button: Button| button.h_full().w(ink.row(40.)).bg(blank);
@@ -1029,11 +1056,19 @@ impl Gray {
         )
     }
 
-    fn asked(&self, text: &str, files: &[PathBuf], tools: Option<Div>, ink: &Ink) -> Div {
+    fn asked(
+        &self,
+        text: &str,
+        files: &[PathBuf],
+        tools: Option<Div>,
+        lit: Vec<(Range<usize>, HighlightStyle)>,
+        ink: &Ink,
+    ) -> Div {
+        let words = StyledText::new(text.to_string()).with_highlights(lit);
         let headline = self.prefs.headline();
         let body = match headline {
-            true => headlined(text, ink),
-            false => bubble(text, ink),
+            true => headlined(text, words, ink),
+            false => bubble(words, ink),
         };
         v_flex()
             .group("asked")
@@ -1068,15 +1103,17 @@ impl Gray {
                 .child(Icon::new(icon).size(px(14.)).text_color(ink.mute))
                 .tooltip(name)
         };
+        let undoable = self.undoable(&prompt.text);
         let text = prompt.text.clone();
         h_flex()
             .flex_none()
             .invisible()
             .group_hover("asked", |s| s.visible())
             .when(!text.is_empty(), |s| {
-                s.child(button("Copy", GIcon::Copy).on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
-                }))
+                s.child(
+                    button("Copy", GIcon::Copy)
+                        .on_click(move |_, _, cx| flash::copy(text.clone(), cx)),
+                )
             })
             .child(button("Edit", GIcon::Compose).on_click(cx.listener(
                 move |this, _, window, cx| {
@@ -1084,6 +1121,11 @@ impl Gray {
                     this.reuse(side, prompt, window, cx)
                 },
             )))
+            .when(undoable, |s| {
+                s.child(button("Undo to here", GIcon::Undo).on_click(
+                    cx.listener(move |this, _, window, cx| this.undo_to(side, (t, i), window, cx)),
+                ))
+            })
     }
 
     fn fold(open: bool) -> Icon {
@@ -1200,9 +1242,7 @@ impl Gray {
                                 .xsmall()
                                 .child(Icon::new(GIcon::Copy).size(px(14.)).text_color(ink.mute))
                                 .tooltip("Copy")
-                                .on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(answer.clone()))
-                                }),
+                                .on_click(move |_, _, cx| flash::copy(answer.clone(), cx)),
                         ),
                 )
             })
@@ -1227,7 +1267,9 @@ impl Gray {
             Kind::User { text, files } => {
                 let prompt = Prompt::new(text.clone(), files.clone());
                 let tools = self.reuses(side, (t, i), prompt, ink, cx);
-                self.asked(text, files, Some(tools), ink).into_any_element()
+                let lit = self.find_lit(side, (t, i), text, ink);
+                self.asked(text, files, Some(tools), lit, ink)
+                    .into_any_element()
             }
             Kind::Text(text) => div()
                 .text_size(ink.size(16.))
@@ -1312,7 +1354,10 @@ impl Gray {
                 .child(if *level == Level::Info && text.contains('\n') {
                     verbatim(id("notice"), "", text, cx).into_any_element()
                 } else {
-                    div().child(text.clone()).into_any_element()
+                    let lit = self.find_lit(side, (t, i), text, ink);
+                    div()
+                        .child(StyledText::new(text.clone()).with_highlights(lit))
+                        .into_any_element()
                 })
                 .into_any_element(),
             Kind::Thinking(text) => {
@@ -1470,6 +1515,7 @@ impl Gray {
         } else {
             summary
         };
+        let lit = self.find_title(side, (t, i), &summary, ink);
         let slot = || {
             div()
                 .absolute()
@@ -1519,7 +1565,7 @@ impl Gray {
                                         s.font_family(ink.mono.clone()).text_size(ink.mono_size)
                                     }
                                 })
-                                .child(summary),
+                                .child(StyledText::new(summary).with_highlights(lit)),
                         )
                     }),
             )
@@ -1549,6 +1595,9 @@ impl Gray {
                     "Slash commands appear here once a session has started.".into()
                 }
                 _ if picker.seek.is_some() => return None,
+                Kinds::Undo | Kinds::History if self.search.read(cx).value().is_empty() => {
+                    "No messages yet".into()
+                }
                 _ => "Nothing matches".into(),
             };
             return Some(
@@ -2227,6 +2276,7 @@ impl Gray {
                         .size_full(),
                     )
                     .vertical_scrollbar(&list_state)
+                    .children(self.find_bar(side, cx))
                     .when(away, |s| {
                         s.child(
                             h_flex()
@@ -2705,7 +2755,7 @@ impl Gray {
     }
 }
 
-fn choice(me: &WeakEntity<Gray>, name: &'static str, act: Act) -> PopupMenuItem {
+pub fn choice(me: &WeakEntity<Gray>, name: &'static str, act: Act) -> PopupMenuItem {
     let me = me.clone();
     PopupMenuItem::new(name).on_click(move |_, window, cx| {
         let act = act.clone();
@@ -2737,7 +2787,7 @@ fn pictures(files: &[PathBuf]) -> Div {
     out
 }
 
-fn headlined(text: &str, ink: &Ink) -> Div {
+fn headlined(text: &str, words: StyledText, ink: &Ink) -> Div {
     let short = text.chars().count() <= 200 && text.lines().count() <= 3;
     div()
         .flex_1()
@@ -2745,10 +2795,10 @@ fn headlined(text: &str, ink: &Ink) -> Div {
         .text_size(ink.size(if short { 22. } else { 16. }))
         .line_height(ink.size(if short { 30. } else { 26. }))
         .font_weight(FontWeight::SEMIBOLD)
-        .child(text.to_string())
+        .child(words)
 }
 
-fn bubble(text: &str, ink: &Ink) -> Div {
+fn bubble(words: StyledText, ink: &Ink) -> Div {
     div()
         .min_w_0()
         .max_w(relative(0.75))
@@ -2758,7 +2808,7 @@ fn bubble(text: &str, ink: &Ink) -> Div {
         .bg(ink.frame)
         .text_size(ink.size(16.))
         .line_height(ink.size(24.))
-        .child(text.to_string())
+        .child(words)
 }
 
 impl Render for Gray {
@@ -2784,6 +2834,9 @@ impl Render for Gray {
             if self.picker.is_none() && self.settings.is_none() {
                 cx.on_next_frame(window, |this, window, cx| this.refocus(window, cx));
             }
+        }
+        if self.find.is_some() {
+            cx.on_next_frame(window, |this, _, cx| this.find_fill(cx));
         }
         let held = window.focused(cx);
         cx.on_next_frame(window, move |this, window, cx| {
@@ -2846,8 +2899,12 @@ impl Render for Gray {
                     window.focus_next(cx);
                 }
             }))
-            .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
-                if this.move_pick(-1, cx) {
+            .capture_action(cx.listener(Self::copying))
+            .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
+                if this.move_pick(-1, cx)
+                    || this.find_arrow(-1, window, cx)
+                    || this.step_recall(-1, window, cx)
+                {
                     cx.stop_propagation();
                 }
             }))
@@ -2861,8 +2918,11 @@ impl Render for Gray {
                     cx.stop_propagation();
                 }
             }))
-            .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
-                if this.move_pick(1, cx) {
+            .capture_action(cx.listener(|this, _: &MoveDown, window, cx| {
+                if this.move_pick(1, cx)
+                    || this.find_arrow(1, window, cx)
+                    || this.step_recall(1, window, cx)
+                {
                     cx.stop_propagation();
                 }
             }))
@@ -2928,5 +2988,7 @@ impl Render for Gray {
             .children(drawer)
             .children(studio)
             .children(self.overlay(cx))
+            .children(self.undo_view(cx))
+            .child(flash::view(cx))
     }
 }

@@ -48,7 +48,7 @@ const fn command(
 
 pub const DENSITIES: [(&str, f32); 3] = [("Compact", 0.75), ("Normal", 1.), ("Roomy", 1.3)];
 
-pub const COMMANDS: [Command; 26] = [
+pub const COMMANDS: [Command; 32] = [
     command("inbox", "Inbox", "secondary-i", GIcon::Inbox),
     command("search", "Search", "secondary-k", GIcon::Search),
     command("new", "New session", "secondary-n", GIcon::Plus),
@@ -88,6 +88,12 @@ pub const COMMANDS: [Command; 26] = [
         GIcon::SquareTerminal,
     ),
     command("subagents", "Subagents", "", GIcon::Bot),
+    command("find", "Find in chat", "secondary-f", GIcon::Search),
+    command("history", "Earlier messages", "secondary-r", GIcon::Clock),
+    command("undo", "Undo to a message", "", GIcon::Undo),
+    command("copy-chat", "Copy chat", "", GIcon::Copy),
+    command("export-chat", "Export chat", "", GIcon::FileText),
+    command("fork-chat", "Fork chat", "", GIcon::Branch),
     command("stop", "Stop", "secondary-.", GIcon::Square),
     command(
         "reopen",

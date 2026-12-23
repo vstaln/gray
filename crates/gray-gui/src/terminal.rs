@@ -369,7 +369,7 @@ impl Terminal {
         let scroll = match pressed.key.as_str() {
             "c" if own => {
                 if let Some(text) = self.selected() {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    crate::flash::copy(text, cx);
                 }
                 return cx.stop_propagation();
             }

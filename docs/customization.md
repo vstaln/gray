@@ -143,10 +143,10 @@ An SVG at `~/.gray/gui/icons/<name>.svg` replaces the built-in icon of that
 name. Only its shape is used; the color comes from the theme. A broken file
 falls back to the built-in icon. Names: `arrow-down`, `arrow-up`, `bot`,
 `chart`, `check`, `chevron-down`, `chevron-left`, `chevron-right`, `circle-x`,
-`clip`, `close`, `columns`, `compose`, `copy`, `effort`, `external-link`,
+`clip`, `clock`, `close`, `columns`, `compose`, `copy`, `effort`, `external-link`,
 `file`, `file-text`, `folder`, `folder-open`, `inbox`, `panel-left`, `pin`,
 `plug`, `plus`, `search`, `settings`, `square`, `square-terminal`, `theme`,
-`working`.
+`undo`, `working`.
 
 ### Looks
 
@@ -159,7 +159,7 @@ name and switches between looks, so a whole look can be shared as one file.
 
 `keys` maps a command (`inbox`, `search`, `new`, `folder`, `model`, `effort`,
 `theme`, `changes`, `terminal`, `split`, `sidebar`, `settings`, `next`, `previous`, `steps`,
-`stop`, `quit`) or any slash command to a shortcut, and `null` removes one.
+`find`, `history`, `undo`, `copy-chat`, `export-chat`, `fork-chat`, `stop`, `quit`) or any slash command to a shortcut, and `null` removes one.
 Stop is Ctrl+., Change effort is Ctrl+Shift+E and Ctrl+Shift+S opens or closes
 the steps of the last turn.
 A plugin's message box action is `plugin.<plugin>.<id>` and starts out on the
@@ -167,6 +167,40 @@ key it has in the terminal. The plugin supplies its button's name and icon.
 
 An older `open_steps: true` still works and means `open` for both `thinking` and
 `tools`. The next change made in Settings writes it in the new form.
+
+### Find in a chat
+
+Ctrl+F searches the open chat, also inside closed steps, and opens the step a
+match is in. Enter or Down goes to the next match, Shift+Enter or Up to the one
+before, and Escape closes the search. The shortcut is named `find`.
+
+### Earlier messages
+
+Up in an empty message box brings back your last message, and Up and Down then
+go through the ones before and after it. Once you change the text or move the
+cursor, the keys move the cursor again. Ctrl+R searches these messages and puts
+the chosen one above anything already in the box. The shortcut is named
+`history`. The list is the one Gray in a terminal uses,
+`~/.gray/history.jsonl`.
+
+### Undo to a message
+
+Undo to here, beside Copy and Edit on a message you sent, takes that message and
+everything after it out of the chat and puts its text back in the message box.
+If Gray changed files since then, the window lists them and asks which to
+restore. Files that were also changed outside Gray's turns are marked and start
+unticked. Messages only leaves every file as it is. `undo` lists the messages of
+the open chat and has no shortcut until you give it one. After a restart only
+the messages are undone.
+
+### Copy, export and fork a chat
+
+A right click on a chat in the sidebar or on its tab, or the search, offers
+these for a whole chat. Copy chat puts it on the clipboard as Markdown. Export
+writes it to `gray-<id>.md` in the chat's folder. Fork opens a copy in a new tab
+and leaves the chat as it is. They run `/export` and `/fork`, so they need the
+essentials plugin, and they wait for a chat that is still working. As shortcuts
+they are named `copy-chat`, `export-chat` and `fork-chat`.
 
 ### Messages while Gray works
 
