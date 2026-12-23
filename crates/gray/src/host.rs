@@ -367,14 +367,19 @@ pub(crate) fn background_source() -> Option<BackgroundSource> {
 }
 
 static REPL_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static RESTART: Mutex<Option<bool>> = Mutex::new(None);
+pub(crate) struct Restart {
+    pub(crate) resume: bool,
+    pub(crate) cwd: Option<std::path::PathBuf>,
+}
+
+static RESTART: Mutex<Option<Restart>> = Mutex::new(None);
 
 pub(crate) fn set_repl_active(on: bool) {
     REPL_ACTIVE.store(on, std::sync::atomic::Ordering::Relaxed);
     gray_core::agent::INTERACTIVE_SESSION.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
-pub(crate) fn take_restart_request() -> Option<bool> {
+pub(crate) fn take_restart_request() -> Option<Restart> {
     RESTART.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
@@ -386,7 +391,19 @@ fn request_restart(params: &serde_json::Value) -> serde_json::Value {
         .get("resume")
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
-    *RESTART.lock().unwrap_or_else(|e| e.into_inner()) = Some(resume);
+    let cwd = match str_param(params, "cwd") {
+        "" => None,
+        dir => {
+            let dir = std::path::PathBuf::from(dir);
+            if !dir.is_absolute() || !dir.is_dir() {
+                return serde_json::json!({
+                    "error": format!("host/restart: {} is not an absolute path to a directory", dir.display())
+                });
+            }
+            Some(dir)
+        }
+    };
+    *RESTART.lock().unwrap_or_else(|e| e.into_inner()) = Some(Restart { resume, cwd });
     request_wake();
     serde_json::json!({"ok": true})
 }

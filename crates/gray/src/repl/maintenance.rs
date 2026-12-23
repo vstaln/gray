@@ -81,10 +81,10 @@ pub(crate) async fn handle_update(tui: &TuiOpt, arg: Option<String>) {
 }
 
 pub(crate) async fn handle_restart(tui: &TuiOpt) {
-    restart_with(tui, true).await;
+    restart_with(tui, true, None).await;
 }
 
-pub(crate) async fn restart_with(tui: &TuiOpt, resume: bool) {
+pub(crate) async fn restart_with(tui: &TuiOpt, resume: bool, cwd: Option<&std::path::Path>) {
     let shared = tui.as_ref().map(|(s, _)| s);
 
     match restart_gateway().await {
@@ -132,11 +132,18 @@ pub(crate) async fn restart_with(tui: &TuiOpt, resume: bool) {
     #[cfg(unix)]
     let spawned: std::io::Result<()> = {
         use std::os::unix::process::CommandExt as _;
-        Err(std::process::Command::new(&exe).args(&args).exec())
+        let mut cmd = std::process::Command::new(&exe);
+        if let Some(cwd) = cwd {
+            cmd.current_dir(cwd).env("PWD", cwd);
+        }
+        Err(cmd.args(&args).exec())
     };
     #[cfg(not(unix))]
     let spawned: std::io::Result<()> = {
         let mut cmd = std::process::Command::new(&exe);
+        if let Some(cwd) = cwd {
+            cmd.current_dir(cwd);
+        }
         cmd.args(&args).env(
             crate::session_store::RESTART_PARENT_ENV,
             std::process::id().to_string(),
