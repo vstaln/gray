@@ -19,7 +19,7 @@ use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_s
 
 use crate::app::{Conv, Gray};
 use crate::icons::GIcon;
-use crate::theme::ink;
+use crate::theme::{ink, px};
 
 const PAD: f32 = 12.;
 const DARK: [u32; 16] = [

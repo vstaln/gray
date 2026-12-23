@@ -15,14 +15,14 @@ use crate::view::choice;
 const FAILED: &str = "Gray could not do this";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Job {
+pub enum Errand {
     Copy,
     Export,
     Fork,
 }
 
 pub struct Aside {
-    job: Job,
+    job: Errand,
     file: PathBuf,
     said: Vec<String>,
     fork: Option<String>,
@@ -31,15 +31,15 @@ pub struct Aside {
 }
 
 impl Aside {
-    fn new(job: Job, id: &str, returns: bool) -> (Self, Vec<Value>) {
+    fn new(job: Errand, id: &str, returns: bool) -> (Self, Vec<Value>) {
         let file = gray_home().join("gui").join(format!("copy-{id}.md"));
         let line = match job {
-            Job::Copy => format!("/export {}", file.display()),
-            Job::Export => "/export md".into(),
-            Job::Fork => "/fork".into(),
+            Errand::Copy => format!("/export {}", file.display()),
+            Errand::Export => "/export md".into(),
+            Errand::Fork => "/fork".into(),
         };
         let mut rows = vec![json!({"type": "command", "line": line})];
-        if job == Job::Fork {
+        if job == Errand::Fork {
             rows.push(json!({"type": "status"}));
             if returns {
                 rows.push(json!({"type": "resume", "session": id}));
@@ -74,7 +74,7 @@ impl Aside {
 
     fn outcome(self, id: &str) -> Result<Done, String> {
         let copied = match self.job {
-            Job::Copy => {
+            Errand::Copy => {
                 let text = std::fs::read_to_string(&self.file).ok();
                 let _ = std::fs::remove_file(&self.file);
                 text
@@ -85,14 +85,14 @@ impl Aside {
             return Err(error);
         }
         let done = match self.job {
-            Job::Copy => copied.map(Done::Copied),
-            Job::Export => self
+            Errand::Copy => copied.map(Done::Copied),
+            Errand::Export => self
                 .said
                 .iter()
                 .filter(|s| s.starts_with("exported "))
                 .find_map(|s| s.split_once(" to "))
                 .map(|(_, to)| Done::Exported(to.trim().to_string())),
-            Job::Fork => self.fork.filter(|fork| fork != id).map(Done::Forked),
+            Errand::Fork => self.fork.filter(|fork| fork != id).map(Done::Forked),
         };
         let said = self.said.into_iter().find(|s| !s.trim().is_empty());
         done.ok_or_else(|| said.unwrap_or_else(|| FAILED.into()))
@@ -105,7 +105,7 @@ enum Done {
     Forked(String),
 }
 
-async fn alone(cwd: PathBuf, id: String, job: Job) -> Result<Done, String> {
+async fn alone(cwd: PathBuf, id: String, job: Errand) -> Result<Done, String> {
     let (mut engine, rx) = Engine::spawn(&cwd, Some(&id))?;
     let (mut aside, rows) = Aside::new(job, &id, false);
     let mut opened = false;
@@ -140,13 +140,13 @@ async fn alone(cwd: PathBuf, id: String, job: Job) -> Result<Done, String> {
 
 pub fn items(menu: PopupMenu, me: &WeakEntity<Gray>, id: &str) -> PopupMenu {
     let item = |name, icon: GIcon, job| choice(me, name, Act::Aside(job, id.into())).icon(icon);
-    menu.item(item("Copy chat", GIcon::Copy, Job::Copy))
-        .item(item("Export", GIcon::FileText, Job::Export))
-        .item(item("Fork", GIcon::Branch, Job::Fork))
+    menu.item(item("Copy chat", GIcon::Copy, Errand::Copy))
+        .item(item("Export", GIcon::FileText, Errand::Export))
+        .item(item("Fork", GIcon::Branch, Errand::Fork))
 }
 
 impl Gray {
-    pub fn aside(&mut self, id: String, job: Job, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn aside(&mut self, id: String, job: Errand, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(conv) = self.of_session(&id) {
             if conv.running {
                 return complain("Wait until this chat has finished.".into(), window, cx);

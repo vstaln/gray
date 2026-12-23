@@ -6,7 +6,7 @@ use gpui_kit::*;
 
 use crate::app::Gray;
 use crate::icons::GIcon;
-use crate::theme::ink;
+use crate::theme::{ink, px};
 
 const SHOWN: Duration = Duration::from_millis(1500);
 const CHECKS: [u64; 3] = [40, 120, 300];

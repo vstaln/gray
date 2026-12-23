@@ -10,7 +10,7 @@ use crate::app::{Act, Choice, Gray, Prompt, complain};
 use crate::flash;
 use crate::icons::GIcon;
 use crate::model::{Kind, files_of, text_of, unmarked};
-use crate::theme::ink;
+use crate::theme::{ink, px};
 use crate::view::first_line;
 
 struct Touched {

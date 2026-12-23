@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use crate::app::Gray;
 use crate::icons::GIcon;
 use crate::model::{Fold, Item, Kind, Row, Steps, Tool};
-use crate::theme::{Ink, ink};
+use crate::theme::{Ink, ink, px};
 
 type Place = (usize, usize);
 

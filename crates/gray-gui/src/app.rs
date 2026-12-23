@@ -10,7 +10,8 @@ use gpui_kit::component::{ActiveTheme, WindowExt};
 use gpui_kit::*;
 use serde_json::{Map, Value, json};
 
-use crate::aside::{Aside, Job};
+use crate::actions::{self, Job};
+use crate::aside::{Aside, Errand};
 use crate::changes::{self, Note, Review};
 use crate::content::Seek;
 use crate::engine::{Engine, EngineMsg, query};
@@ -21,10 +22,10 @@ use crate::git;
 use crate::icons::{self, GIcon};
 use crate::model::{self, Fold, Kind, Level, Row, Turn, clock, day, text_of};
 use crate::plugins::{self, Field, Plugin};
-use crate::prefs::{self, COMMANDS, Prefs, Shortcut};
+use crate::prefs::{self, COMMANDS, Prefs, Shortcut, ZOOM};
 use crate::recall::{self, Recall};
 use crate::terminal::Drawer;
-use crate::theme::{self, Skin};
+use crate::theme::{self, Skin, px};
 use crate::undo::Undo;
 use crate::views::{self, Place};
 
@@ -46,6 +47,22 @@ fn bind_keys(base: &[KeyBinding], prefs: &Prefs, cx: &mut App) {
             KeyBinding::new("escape", Dismiss, context),
             KeyBinding::new("tab", Complete, context),
         ]);
+        cx.bind_keys((1..=9).map(|n| {
+            KeyBinding::new(
+                &format!("secondary-{n}"),
+                Run(format!("tab-{n}").into()),
+                context,
+            )
+        }));
+        if prefs
+            .shortcuts()
+            .iter()
+            .any(|s| s.id == "zoom-in" && s.keys.as_deref() == Some("secondary-="))
+        {
+            for keys in ["secondary-+", "secondary-shift-="] {
+                cx.bind_keys([KeyBinding::new(keys, Run("zoom-in".into()), context)]);
+            }
+        }
     }
     let inside = Some("Terminal");
     let typed = |keys: &str| {
@@ -272,7 +289,9 @@ pub enum Act {
     Record(String),
     Unset(String),
     Options(String),
-    Toggle(String, bool),
+    Change(&'static str, String),
+    Shelf(bool),
+    Confirm(Option<(&'static str, String)>),
     Choose(String, String, Value),
     Run(&'static str),
     Stop,
@@ -280,7 +299,7 @@ pub enum Act {
     Mention(String),
     Attach,
     Undo(usize, usize),
-    Aside(Job, String),
+    Aside(Errand, String),
     Recall(String, Vec<PathBuf>),
 }
 
@@ -372,11 +391,17 @@ pub struct Gray {
     pub busy: BTreeSet<String>,
     pub settings: Option<Tab>,
     pub optioned: BTreeSet<String>,
+    pub offers: Vec<plugins::Offer>,
+    pub shelf: bool,
+    pub confirm: Option<(&'static str, String)>,
+    pub finder: Entity<InputState>,
     pub settings_focus: FocusHandle,
     pub recording: Option<String>,
     pub widget: Option<String>,
+    pub job: Option<Job>,
     stamps: Vec<(PathBuf, Option<SystemTime>)>,
     base_keys: Vec<KeyBinding>,
+    closed: Vec<String>,
     broken: Vec<String>,
     pub changes: Option<Entity<DiffState>>,
     pub stats: (usize, usize),
@@ -528,12 +553,14 @@ impl Gray {
             }
         });
         let search = cx.new(|cx| InputState::new(window, cx));
+        let finder = cx.new(|cx| InputState::new(window, cx).placeholder("Search plugins"));
         let look_name = cx.new(|cx| InputState::new(window, cx).placeholder("Name this look"));
         let swatches: Vec<_> = COLORS
             .into_iter()
             .map(|name| (name, cx.new(|cx| ColorPickerState::new(window, cx))))
             .collect();
         let mut subs = vec![
+            cx.observe(&finder, |_, _, cx| cx.notify()),
             cx.on_app_quit(|this, _| {
                 this.keep_now();
                 let _ = std::fs::remove_dir_all(git::scratch());
@@ -700,11 +727,17 @@ impl Gray {
             busy: BTreeSet::new(),
             settings: None,
             optioned: BTreeSet::new(),
+            offers: Vec::new(),
+            shelf: false,
+            confirm: None,
+            finder,
             settings_focus: cx.focus_handle(),
             recording: None,
             widget: None,
+            job: None,
             stamps: Vec::new(),
             base_keys,
+            closed: Vec::new(),
             broken: Vec::new(),
             changes: None,
             stats: (0, 0),
@@ -825,7 +858,7 @@ impl Gray {
         self.convs.iter().find(|c| c.session.as_deref() == Some(id))
     }
 
-    fn side_of(&self, key: usize) -> Option<usize> {
+    pub fn side_of(&self, key: usize) -> Option<usize> {
         self.talks.iter().position(|t| t.key == key)
     }
 
@@ -843,7 +876,7 @@ impl Gray {
             .update(cx, |c, cx| c.focus(window, cx));
     }
 
-    fn remember(&mut self, side: usize, cx: &mut Context<Self>) {
+    pub fn remember(&mut self, side: usize, cx: &mut Context<Self>) {
         let text = self.typed_in(side, cx);
         let key = self.talks[side].key;
         let Some(slot) = self.known(key).map(Conv::slot) else {
@@ -1036,6 +1069,8 @@ impl Gray {
         self.broken = broken;
         self.skins = theme::skins(&self.prefs);
         self.plugins = plugins::list();
+        self.offers = plugins::offers();
+        actions::reload(cx);
         self.fill_fields(window, cx);
         for dark in [true, false] {
             let id = self.prefs.theme(dark);
@@ -1213,6 +1248,14 @@ impl Gray {
                 let by = if id == "next-tab" { 1 } else { count - 1 };
                 Act::Show(self.tabs[(at + by) % count])
             }
+            _ if id.starts_with("tab-") => {
+                let at = id[4..].parse::<usize>().unwrap_or(1) - 1;
+                let last = self.tabs.len().saturating_sub(1);
+                let Some(key) = self.tabs.get(if at == 8 { last } else { at }) else {
+                    return;
+                };
+                Act::Show(*key)
+            }
             "folder" => Act::Pick(Kinds::Folders),
             "model" => Act::Pick(Kinds::Models),
             "effort" if !self.efforts().is_empty() => Act::Pick(Kinds::Efforts),
@@ -1246,9 +1289,9 @@ impl Gray {
             }
             "copy-chat" | "export-chat" | "fork-chat" if !self.home && self.settings.is_none() => {
                 let job = match id {
-                    "copy-chat" => Job::Copy,
-                    "export-chat" => Job::Export,
-                    _ => Job::Fork,
+                    "copy-chat" => Errand::Copy,
+                    "export-chat" => Errand::Export,
+                    _ => Errand::Fork,
                 };
                 let Some(session) = self.conv().session.clone() else {
                     return complain("There is nothing in this chat yet.".into(), window, cx);
@@ -1256,10 +1299,27 @@ impl Gray {
                 Act::Aside(job, session)
             }
             "undo" if !self.home && self.settings.is_none() => Act::Pick(Kinds::Undo),
+            "zoom-in" => return self.zoom(10., window, cx),
+            "zoom-out" => return self.zoom(-10., window, cx),
+            "zoom-reset" => Act::Set(vec!["zoom"], None),
+            "full-screen" => return window.toggle_fullscreen(),
+            "reopen" => {
+                let known = |id: &String| self.sessions.iter().any(|s| s.id == *id);
+                let Some(at) = self.closed.iter().rposition(known) else {
+                    return;
+                };
+                Act::Tabbed(self.closed.remove(at))
+            }
             "quit" => return cx.quit(),
+            _ if id.starts_with("plugin.") => return self.start_job(id, self.at, window, cx),
             _ => return,
         };
         self.act(act, window, cx);
+    }
+
+    fn zoom(&mut self, by: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let to = (self.prefs.zoom() + by).clamp(ZOOM.0, ZOOM.1);
+        self.act(Act::Set(vec!["zoom"], Some(prefs::number(to))), window, cx)
     }
 
     fn last_steps(&self) -> Option<Row> {
@@ -1315,29 +1375,36 @@ impl Gray {
         self.save(&["keys", id], value, window, cx);
     }
 
-    fn toggle_plugin(
+    fn change_plugin(
         &mut self,
+        verb: &'static str,
         name: String,
-        on: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if !self.busy.insert(name.clone()) {
             return;
         }
+        self.confirm = None;
+        cx.notify();
         let target = name.clone();
         let task = cx
             .background_executor()
-            .spawn(async move { plugins::toggle(&target, on) });
+            .spawn(async move { plugins::change(verb, &target) });
         cx.spawn_in(window, async move |this, cx| {
             let done = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.busy.remove(&name);
+                let added = done.is_ok() && matches!(verb, "install" | "update");
                 match done {
                     Ok(()) => this.renew(window, cx),
                     Err(e) => complain(e, window, cx),
                 }
                 this.reload(window, cx);
+                let asks = |p: &plugins::Plugin| p.name == name && !p.asks.is_empty();
+                if added && this.plugins.iter().any(asks) {
+                    this.confirm = Some(("capabilities", name));
+                }
             });
         })
         .detach();
@@ -1916,7 +1983,12 @@ impl Gray {
                     self.unconfigured = true;
                     return;
                 }
-                conv.notice(level, text, row["kind"] == "provider_retry", window, cx);
+                let retry = row["kind"] == "provider_retry";
+                let text = match row["details"].as_str() {
+                    Some(why) if retry && !why.trim().is_empty() => retry_reason(why),
+                    _ => text,
+                };
+                conv.notice(level, text, retry, window, cx);
             }
             "ask" => {
                 let questions = row["questions"].as_array().cloned().unwrap_or_default();
@@ -2709,7 +2781,9 @@ impl Gray {
         if self.picker.is_none() && self.renaming.is_none() && self.find_close(window, cx) {
             return;
         }
-        if self.renaming.take().is_some() {
+        if self.job.take().is_some() {
+            self.sync(cx);
+        } else if self.renaming.take().is_some() {
             self.refocus(window, cx);
             cx.notify();
         } else if self.review.open() && self.picker.is_none() {
@@ -3040,6 +3114,11 @@ impl Gray {
                     return;
                 };
                 self.tabs.remove(at);
+                let session = self.convs.iter().find(|c| c.key == key);
+                if let Some(id) = session.and_then(|c| c.session.clone()) {
+                    self.closed.retain(|c| *c != id);
+                    self.closed.push(id);
+                }
                 if let Some(conv) = self.by_key(key) {
                     conv.drawer = None;
                 }
@@ -3154,7 +3233,15 @@ impl Gray {
                 }
                 cx.notify();
             }
-            Act::Toggle(name, on) => self.toggle_plugin(name, on, window, cx),
+            Act::Change(verb, name) => self.change_plugin(verb, name, window, cx),
+            Act::Shelf(on) => {
+                self.shelf = on;
+                cx.notify();
+            }
+            Act::Confirm(what) => {
+                self.confirm = what;
+                cx.notify();
+            }
             Act::Choose(plugin, option, value) => {
                 match plugins::choose(&plugin, &option, value) {
                     Ok(()) => self.renew(window, cx),
@@ -3314,6 +3401,9 @@ impl Gray {
     }
 
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.finish_job(true, cx) {
+            return;
+        }
         self.keep_note(cx);
         if self.picker.as_ref().is_some_and(|p| p.kind.inline()) && self.accept(window, cx) {
             return;
@@ -3728,6 +3818,10 @@ impl Gray {
         };
         if let Some(id) = usize::try_from(next).ok().and_then(|i| order.get(i)) {
             self.act(Act::Open(id.clone()), window, cx);
+            let row = |s: &Side| matches!(s, Side::Session(i) if self.sessions[*i].id == *id);
+            if let Some(ix) = self.side.iter().position(row) {
+                self.side_list.scroll_to_reveal_item(ix);
+            }
         }
     }
 
@@ -3933,6 +4027,7 @@ impl Gray {
                 p.name, p.enabled, p.options.iter().map(|o| &o.value).collect::<Vec<_>>(),
             ])).collect::<Vec<_>>(),
             "widget": self.widget,
+            "job": self.job.as_ref().map(|j| &j.text),
             "changes": {"open": self.pane == Some("changes"), "added": self.stats.0, "removed": self.stats.1},
         });
         let path = PathBuf::from(path);
@@ -4099,4 +4194,12 @@ impl Conv {
         }
         turn.push(Kind::Notice { level, text });
     }
+}
+
+fn retry_reason(details: &str) -> String {
+    let why = match details.strip_prefix("quota exhausted: ") {
+        Some(quota) => quota.rsplit_once(": ").map_or(quota, |(_, why)| why),
+        None => details,
+    };
+    why.trim().to_string()
 }
