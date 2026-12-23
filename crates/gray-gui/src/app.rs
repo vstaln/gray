@@ -20,6 +20,7 @@ use crate::icons::{self, GIcon};
 use crate::model::{self, Fold, Kind, Level, Row, Turn, clock, day, text_of};
 use crate::plugins::{self, Field, Plugin};
 use crate::prefs::{self, COMMANDS, Prefs, Shortcut};
+use crate::recall::{self, Recall};
 use crate::terminal::Drawer;
 use crate::theme::{self, Skin};
 use crate::undo::Undo;
@@ -211,6 +212,7 @@ pub enum Kinds {
     Looks,
     Split,
     Undo,
+    History,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -275,6 +277,7 @@ pub enum Act {
     Mention(String),
     Attach,
     Undo(usize, usize),
+    Recall(String, Vec<PathBuf>),
 }
 
 #[derive(Clone)]
@@ -343,7 +346,8 @@ pub struct Gray {
     pub dial_focus: FocusHandle,
     pub picker: Option<Picker>,
     pub undo: Option<Undo>,
-    dismissed: String,
+    pub recall: Option<Recall>,
+    pub dismissed: String,
     pub sidebar: bool,
     pub sidebar_width: f32,
     pub drawer: bool,
@@ -663,6 +667,7 @@ impl Gray {
             dial_focus: cx.focus_handle(),
             picker: None,
             undo: None,
+            recall: None,
             dismissed: String::new(),
             sidebar: saved["sidebar"].as_bool().unwrap_or(true),
             sidebar_width: saved["width"]
@@ -1226,6 +1231,9 @@ impl Gray {
             }
             "terminal" if self.settings.is_none() => {
                 return self.toggle_terminal(window, cx);
+            }
+            "history" if (!self.home || self.boxed) && self.settings.is_none() => {
+                Act::Pick(Kinds::History)
             }
             "undo" if !self.home && self.settings.is_none() => Act::Pick(Kinds::Undo),
             "quit" => return cx.quit(),
@@ -2256,7 +2264,9 @@ impl Gray {
                             .map(|s| (s, c))
                     })
                     .collect();
-                if picker.kind == Kinds::Everything && found.iter().any(|(s, _)| *s < LOOSE) {
+                if matches!(picker.kind, Kinds::Everything | Kinds::History)
+                    && found.iter().any(|(s, _)| *s < LOOSE)
+                {
                     found.retain(|(s, _)| *s < LOOSE);
                 }
                 let mut groups: Vec<&str> = Vec::new();
@@ -2417,6 +2427,7 @@ impl Gray {
                     .collect()
             }
             Kinds::Undo => self.undo_choices(),
+            Kinds::History => self.recall_choices(),
             Kinds::Themes => {
                 let dark = cx.theme().mode.is_dark();
                 let skins = self.skins.iter().filter(|s| s.dark == dark);
@@ -2785,6 +2796,7 @@ impl Gray {
                 Kinds::Looks => "Look",
                 Kinds::Split => "Session or panel",
                 Kinds::Undo => "Undo to",
+                Kinds::History => "Earlier messages",
                 _ => "Search",
             };
             s.set_placeholder(hint, window, cx);
@@ -3134,6 +3146,7 @@ impl Gray {
                 self.run_command(&name, window, cx);
             }
             Act::Mention(path) => self.mention(&path, window, cx),
+            Act::Recall(text, files) => self.bring(text, files, window, cx),
             Act::Undo(t, i) => self.undo_to(self.at, (t, i), window, cx),
         }
         self.sync(cx);
@@ -3283,6 +3296,8 @@ impl Gray {
         if text.is_empty() && self.conv().bare() || self.conv().loading {
             return;
         }
+        self.recall = None;
+        recall::record(&text, &self.conv().files);
         if let Some(line) = text.strip_prefix('/') {
             let own = match line {
                 "models" | "model" => Some(Act::Pick(Kinds::Models)),

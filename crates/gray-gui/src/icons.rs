@@ -45,6 +45,7 @@ icons! {
     ChevronRight "chevron-right",
     CircleX "circle-x",
     Clip "clip",
+    Clock "clock",
     Close "close",
     Columns "columns",
     Compose "compose",

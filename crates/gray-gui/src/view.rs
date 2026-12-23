@@ -1266,7 +1266,9 @@ impl Gray {
                     "Slash commands appear here once a session has started.".into()
                 }
                 _ if picker.seek.is_some() => return None,
-                Kinds::Undo if self.search.read(cx).value().is_empty() => "No messages yet".into(),
+                Kinds::Undo | Kinds::History if self.search.read(cx).value().is_empty() => {
+                    "No messages yet".into()
+                }
                 _ => "Nothing matches".into(),
             };
             return Some(
@@ -2512,8 +2514,8 @@ impl Render for Gray {
                 }
             }))
             .capture_action(cx.listener(Self::copying))
-            .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
-                if this.move_pick(-1, cx) {
+            .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
+                if this.move_pick(-1, cx) || this.step_recall(-1, window, cx) {
                     cx.stop_propagation();
                 }
             }))
@@ -2527,8 +2529,8 @@ impl Render for Gray {
                     cx.stop_propagation();
                 }
             }))
-            .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
-                if this.move_pick(1, cx) {
+            .capture_action(cx.listener(|this, _: &MoveDown, window, cx| {
+                if this.move_pick(1, cx) || this.step_recall(1, window, cx) {
                     cx.stop_propagation();
                 }
             }))

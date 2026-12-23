@@ -120,7 +120,7 @@ An SVG at `~/.gray/gui/icons/<name>.svg` replaces the built-in icon of that
 name. Only its shape is used; the color comes from the theme. A broken file
 falls back to the built-in icon. Names: `arrow-down`, `arrow-up`, `bot`,
 `chart`, `check`, `chevron-down`, `chevron-left`, `chevron-right`, `circle-x`,
-`clip`, `close`, `columns`, `compose`, `copy`, `effort`, `external-link`,
+`clip`, `clock`, `close`, `columns`, `compose`, `copy`, `effort`, `external-link`,
 `file`, `file-text`, `folder`, `folder-open`, `inbox`, `panel-left`, `pin`,
 `plug`, `plus`, `search`, `settings`, `square`, `square-terminal`, `theme`,
 `undo`, `working`.
@@ -136,12 +136,21 @@ name and switches between looks, so a whole look can be shared as one file.
 
 `keys` maps a command (`inbox`, `search`, `new`, `folder`, `model`, `effort`,
 `theme`, `changes`, `terminal`, `split`, `sidebar`, `settings`, `next`, `previous`, `steps`,
-`undo`, `stop`, `quit`) or any slash command to a shortcut, and `null` removes one.
+`history`, `undo`, `stop`, `quit`) or any slash command to a shortcut, and `null` removes one.
 Stop is Ctrl+., Change effort is Ctrl+Shift+E and Ctrl+Shift+S opens or closes
 the steps of the last turn.
 
 An older `open_steps: true` still works and means `open` for both `thinking` and
 `tools`. The next change made in Settings writes it in the new form.
+
+### Earlier messages
+
+Up in an empty message box brings back your last message, and Up and Down then
+go through the ones before and after it. Once you change the text or move the
+cursor, the keys move the cursor again. Ctrl+R searches these messages and puts
+the chosen one above anything already in the box. The shortcut is named
+`history`. The list is the one Gray in a terminal uses,
+`~/.gray/history.jsonl`.
 
 ### Undo to a message
 

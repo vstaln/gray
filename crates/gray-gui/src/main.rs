@@ -15,6 +15,7 @@ mod live;
 mod model;
 mod plugins;
 mod prefs;
+mod recall;
 mod settings;
 mod terminal;
 mod theme;
