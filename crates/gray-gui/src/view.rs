@@ -14,7 +14,7 @@ use crate::app::{
     self, Act, Gray, Kinds, NARROW, NO_MODEL, PANE, SIDEBAR, Side, TIGHT, folder_name,
     sidebar_width,
 };
-use crate::dither::dither;
+use crate::dither::{dither, gauge};
 use crate::files::Shown;
 use crate::icons::GIcon;
 use crate::model::{Item, Kind, Level, Row, Tool, ago, text_of};
@@ -1230,6 +1230,91 @@ impl Gray {
             .on_click(cx.listener(move |this, _, window, cx| this.open_picker(kind, window, cx)))
     }
 
+    fn dial(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let picker = self.picker.as_ref()?;
+        if picker.kind != Kinds::Efforts || self.at != side {
+            return None;
+        }
+        let efforts = self.efforts_of(self.conv_at(side));
+        let (at, count) = (picker.at, efforts.len());
+        let full = (at as f32 + 0.5) / count.max(1) as f32;
+        let solid = !self.prefs.dithered();
+        let lit = match self.prefs.tints() {
+            Some((body, _)) if !solid && cx.theme().mode.is_dark() => {
+                hex(body).blend(ink.text.opacity(0.25))
+            }
+            Some((body, _)) if !solid => hex(body),
+            _ => cx.theme().primary,
+        };
+        let stops = (0..count).map(|i| {
+            div()
+                .id(("stop", i))
+                .flex_1()
+                .h_full()
+                .flex()
+                .justify_center()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| this.turn_dial(i, cx)),
+                )
+                .on_mouse_move(cx.listener(move |this, moved: &MouseMoveEvent, _, cx| {
+                    if moved.pressed_button == Some(MouseButton::Left) {
+                        this.turn_dial(i, cx)
+                    }
+                }))
+                .when(i == at, |s| s.child(div().w(px(9.)).h_full().bg(ink.text)))
+        });
+        let panel = v_flex()
+            .id("dial")
+            .track_focus(&self.dial_focus)
+            .occlude()
+            .w(px(280.))
+            .p(px(14.))
+            .gap(px(12.))
+            .rounded(ink.round)
+            .bg(ink.pick)
+            .on_key_down(cx.listener(move |this, key: &KeyDownEvent, window, cx| {
+                match key.keystroke.key.as_str() {
+                    "left" | "down" => this.turn_dial(at.saturating_sub(1), cx),
+                    "right" | "up" => this.turn_dial(at + 1, cx),
+                    "home" => this.turn_dial(0, cx),
+                    "end" => this.turn_dial(count, cx),
+                    "enter" | "space" => return this.dismiss(window, cx),
+                    _ => return,
+                }
+                cx.stop_propagation();
+                this.set_dial(window, cx);
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.set_dial(window, cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.set_dial(window, cx)),
+            )
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                h_flex()
+                    .justify_between()
+                    .child(div().text_color(ink.mute).child("Effort"))
+                    .child(efforts.get(at).cloned().unwrap_or_default()),
+            )
+            .child(
+                div()
+                    .relative()
+                    .h(px(30.))
+                    .cursor_pointer()
+                    .child(gauge(full, lit, ink.mute.opacity(0.35), solid))
+                    .child(h_flex().relative().size_full().children(stops)),
+            );
+        Some(
+            deferred(div().absolute().bottom(ink.row(36.)).left_0().child(panel))
+                .with_priority(1)
+                .into_any_element(),
+        )
+    }
+
     fn composer(&self, side: usize, cx: &mut Context<Self>) -> AnyElement {
         let ink = ink(cx);
         let conv = self.conv_at(side);
@@ -1272,7 +1357,20 @@ impl Gray {
             })
             .when(
                 !conv.effort.is_empty() && !self.efforts_of(conv).is_empty(),
-                |s| s.child(self.chip("effort", conv.effort.clone(), Kinds::Efforts, &ink, cx)),
+                |s| {
+                    s.child(
+                        div()
+                            .relative()
+                            .child(self.chip(
+                                "effort",
+                                conv.effort.clone(),
+                                Kinds::Efforts,
+                                &ink,
+                                cx,
+                            ))
+                            .children(self.dial(side, &ink, cx)),
+                    )
+                },
             )
             .child(div().flex_1())
             .when_some(conv.context.filter(|c| *c >= 0.5), |s, used| {
@@ -1918,6 +2016,19 @@ impl Gray {
         let picker = self.picker.as_ref()?;
         if picker.kind.inline() || picker.kind == Kinds::Split {
             return None;
+        }
+        if picker.kind == Kinds::Efforts {
+            return Some(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| this.dismiss(window, cx)),
+                    )
+                    .into_any_element(),
+            );
         }
         Some(
             div()

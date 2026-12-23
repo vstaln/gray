@@ -276,6 +276,7 @@ pub struct Gray {
     pub fields: HashMap<(String, String), Entity<InputState>>,
     field_subs: Vec<Subscription>,
     pub home_focus: FocusHandle,
+    pub dial_focus: FocusHandle,
     pub picker: Option<Picker>,
     dismissed: String,
     pub sidebar: bool,
@@ -550,6 +551,7 @@ impl Gray {
             fields: HashMap::new(),
             field_subs: Vec::new(),
             home_focus: cx.focus_handle(),
+            dial_focus: cx.focus_handle(),
             picker: None,
             dismissed: String::new(),
             sidebar: saved["sidebar"].as_bool().unwrap_or(true),
@@ -2375,6 +2377,27 @@ impl Gray {
         }
     }
 
+    pub fn turn_dial(&mut self, at: usize, cx: &mut Context<Self>) {
+        let last = self.efforts().len().saturating_sub(1);
+        if let Some(picker) = self.picker.as_mut().filter(|p| p.kind == Kinds::Efforts) {
+            picker.at = at.min(last);
+            cx.notify();
+        }
+    }
+
+    pub fn set_dial(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let at = match &self.picker {
+            Some(picker) if picker.kind == Kinds::Efforts => picker.at,
+            _ => return,
+        };
+        if let Some(effort) = self.efforts().get(at)
+            && *effort != self.conv().effort
+        {
+            let row = json!({"type": "set_model", "effort": effort});
+            self.send(self.conv().key, "set_model", row, window, cx);
+        }
+    }
+
     pub fn open_picker(&mut self, kind: Kinds, window: &mut Window, cx: &mut Context<Self>) {
         if self.picker.as_ref().is_some_and(|p| p.kind == kind) {
             return self.dismiss(window, cx);
@@ -2384,6 +2407,20 @@ impl Gray {
             self.settings = None;
         }
         self.drawer = false;
+        if kind == Kinds::Efforts {
+            self.settings = None;
+            self.home = self.home && self.boxed;
+            let at = self.efforts().iter().position(|e| *e == self.conv().effort);
+            self.picker = Some(Picker {
+                kind,
+                all: Vec::new(),
+                shown: Vec::new(),
+                at: at.unwrap_or_default(),
+                scroll: ScrollHandle::new(),
+            });
+            self.dial_focus.focus(window, cx);
+            return self.sync(cx);
+        }
         let all = self.choices(kind, cx);
         self.picker = Some(Picker {
             kind,

@@ -24,6 +24,31 @@ fn swell(x: f32, y: f32, at: f32) -> f32 {
     (a * 0.45 + b * 0.25 + c * 0.3) * 0.5 + 0.5
 }
 
+pub fn gauge(full: f32, lit: Hsla, unlit: Hsla, solid: bool) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let columns = (f32::from(bounds.size.width) / CELL).ceil() as usize;
+            let rows = (f32::from(bounds.size.height) / CELL).ceil() as usize;
+            for (y, line) in (0..rows).map(|y| (y, &BAYER[y % 8])) {
+                for x in 0..columns {
+                    let along = (x as f32 + 0.5) / columns as f32;
+                    let least = (f32::from(line[x % 8]) + 0.5) / 64.;
+                    if !solid && 0.12 + along * 0.88 <= least {
+                        continue;
+                    }
+                    let origin = bounds.origin + point(px(x as f32 * CELL), px(y as f32 * CELL));
+                    let area = Bounds::new(origin, size(px(CELL), px(CELL)));
+                    let color = if along <= full { lit } else { unlit };
+                    window.paint_quad(fill(area.intersect(&bounds), color));
+                }
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
 pub fn dither(body: Hsla, spark: Hsla, moving: bool) -> impl IntoElement {
     let at = if moving {
         (START.elapsed().as_millis() / 120) as f32 * 0.12
