@@ -45,9 +45,88 @@ pub struct Shade {
     pub func: u32,
     pub kind: u32,
     pub num: u32,
+    pub side: u32,
 }
 
-struct Worn(Shade);
+#[derive(Clone, Copy)]
+struct Worn {
+    shade: Shade,
+    density: f32,
+    corners: f32,
+    lines: bool,
+}
+
+const DERIVED: [&str; 10] = [
+    "mute",
+    "frame",
+    "code",
+    "hover",
+    "pick",
+    "line",
+    "tick",
+    "accent_text",
+    "on_accent",
+    "side",
+];
+
+impl Seed {
+    fn tuned(mut self, own: &Map<String, Value>) -> Self {
+        for (name, slot) in [
+            ("page", &mut self.page),
+            ("text", &mut self.text),
+            ("accent", &mut self.accent),
+            ("del", &mut self.del),
+            ("add", &mut self.add),
+            ("warn", &mut self.warn),
+            ("key", &mut self.key),
+            ("str", &mut self.str),
+            ("func", &mut self.func),
+            ("kind", &mut self.kind),
+            ("num", &mut self.num),
+        ] {
+            if let Some(color) = own.get(name).and_then(parse) {
+                *slot = color;
+            }
+        }
+        if let Some(color) = own.get("background").and_then(parse) {
+            self.page = color;
+        }
+        self
+    }
+}
+
+impl Shade {
+    fn slot(&mut self, name: &str) -> Option<&mut u32> {
+        Some(match name {
+            "background" | "page" => &mut self.page,
+            "text" => &mut self.text,
+            "mute" => &mut self.mute,
+            "frame" => &mut self.frame,
+            "code" => &mut self.code,
+            "hover" => &mut self.hover,
+            "pick" => &mut self.pick,
+            "line" => &mut self.line,
+            "tick" => &mut self.tick,
+            "accent" => &mut self.accent,
+            "accent_text" => &mut self.accent_text,
+            "on_accent" => &mut self.on_accent,
+            "add" => &mut self.add,
+            "del" => &mut self.del,
+            "warn" => &mut self.warn,
+            "key" => &mut self.key,
+            "str" => &mut self.str,
+            "func" => &mut self.func,
+            "kind" => &mut self.kind,
+            "num" => &mut self.num,
+            "side" => &mut self.side,
+            _ => return None,
+        })
+    }
+
+    pub fn named(mut self, name: &str) -> u32 {
+        self.slot(name).copied().unwrap_or_default()
+    }
+}
 
 impl Global for Worn {}
 
@@ -72,10 +151,7 @@ impl Skin {
     }
 
     pub fn wear(&self) -> Act {
-        Act::Set(
-            theme_key(self.dark),
-            (self.id != "Gray").then(|| json!(self.id)),
-        )
+        Act::Set(vec![theme_key(self.dark)], Some(json!(self.id)))
     }
 }
 
@@ -291,13 +367,15 @@ pub fn skins(prefs: &Prefs) -> Vec<Skin> {
     out.extend(own);
     for skin in &mut out {
         let colors = prefs.colors(skin.dark, &skin.id);
-        let own = |name: &str, or: u32| colors.get(name).and_then(parse).unwrap_or(or);
-        skin.shade = derive(Seed {
-            page: own("background", skin.seed.page),
-            text: own("text", skin.seed.text),
-            accent: own("accent", skin.seed.accent),
-            ..skin.seed
-        });
+        let mut shade = derive(skin.seed.tuned(&colors));
+        for name in DERIVED {
+            if let Some(color) = colors.get(name).and_then(parse)
+                && let Some(slot) = shade.slot(name)
+            {
+                *slot = color;
+            }
+        }
+        skin.shade = shade;
     }
     out
 }
@@ -471,6 +549,11 @@ fn derive(seed: Seed) -> Shade {
         func: word(seed.func),
         kind: word(seed.kind),
         num: word(seed.num),
+        side: if hex(page).l < 0.5 {
+            mix(page, 0, 0.4)
+        } else {
+            mix(page, text, 0.05)
+        },
     }
 }
 
@@ -588,14 +671,24 @@ pub fn paint(skin: &Skin, prefs: &Prefs, window: &mut Window, cx: &mut App) {
         ThemeMode::Light
     };
     Theme::change(mode, Some(window), cx);
-    cx.set_global(Worn(*shade));
+    let lines = prefs.flag(&["lines"], false);
+    cx.set_global(Worn {
+        shade: *shade,
+        density: prefs.density().1,
+        corners: prefs.corners(),
+        lines,
+    });
     let accent = hex(shade.accent);
     let page = hex(shade.page);
     let text = hex(shade.text);
     let frame = hex(shade.frame);
     let hover = hex(shade.hover);
     let pick = hex(shade.pick);
-    let line = hex(shade.line);
+    let line = if lines {
+        hex(shade.line)
+    } else {
+        gpui_kit::transparent_black()
+    };
     let mute = hex(shade.mute);
     let t = Theme::global_mut(cx);
     if let Some(syntax) = syntax(shade, dark) {
@@ -605,8 +698,9 @@ pub fn paint(skin: &Skin, prefs: &Prefs, window: &mut Window, cx: &mut App) {
     t.mono_font_family = prefs.code_font();
     t.font_size = px(prefs.size("text_size", TEXT_SIZE));
     t.mono_font_size = px(prefs.size("code_size", CODE_SIZE));
-    t.radius = px(0.);
-    t.radius_lg = px(0.);
+    t.radius = px(prefs.corners());
+    t.radius_lg = px(prefs.corners());
+    t.shadow = false;
     t.background = page;
     t.foreground = text;
     t.muted = hex(shade.code);
@@ -628,7 +722,7 @@ pub fn paint(skin: &Skin, prefs: &Prefs, window: &mut Window, cx: &mut App) {
     t.danger = hex(shade.del);
     t.warning = hex(shade.warn);
     t.success = hex(shade.add);
-    t.popover = page;
+    t.popover = frame;
     t.popover_foreground = text;
     t.secondary = frame;
     t.secondary_hover = hover;
@@ -646,14 +740,14 @@ pub fn paint(skin: &Skin, prefs: &Prefs, window: &mut Window, cx: &mut App) {
     t.button_primary_active = accent;
     t.button_primary_foreground = t.primary_foreground;
     t.table = page;
-    t.table_even = page;
+    t.table_even = if lines { page } else { hex(shade.code) };
     t.table_head = page;
     t.table_head_foreground = mute;
     t.table_row_border = line;
     t.scrollbar_thumb = hex(shade.tick).opacity(0.6);
     t.scrollbar_thumb_hover = hex(shade.tick);
     t.switch = hex(shade.tick);
-    t.switch_thumb = page;
+    t.switch_thumb = if dark { t.foreground } else { page };
     t.tokens = gpui_kit::component::ThemeTokens::from(&t.colors);
     cx.refresh_windows();
 }
@@ -666,7 +760,6 @@ pub struct Ink {
     pub hover: Hsla,
     pub pick: Hsla,
     pub line: Hsla,
-    pub accent: Hsla,
     pub add: Hsla,
     pub del: Hsla,
     pub warn: Hsla,
@@ -674,18 +767,30 @@ pub struct Ink {
     pub side: Hsla,
     pub mono: SharedString,
     pub mono_size: Pixels,
+    pub round: Pixels,
+    pub edge: Pixels,
     body: Pixels,
+    density: f32,
 }
 
 impl Ink {
     pub fn size(&self, at_default: f32) -> Pixels {
         self.body * (at_default / TEXT_SIZE)
     }
+
+    pub fn row(&self, at_default: f32) -> Pixels {
+        self.size(at_default) * (0.5 + self.density * 0.5)
+    }
+
+    pub fn gap(&self, at_default: f32) -> Pixels {
+        px(at_default * self.density)
+    }
 }
 
 pub fn ink(cx: &App) -> Ink {
     let t = cx.theme();
-    let shade = cx.global::<Worn>().0;
+    let worn = *cx.global::<Worn>();
+    let shade = worn.shade;
     Ink {
         text: hex(shade.text),
         mute: hex(shade.mute),
@@ -694,18 +799,16 @@ pub fn ink(cx: &App) -> Ink {
         hover: hex(shade.hover),
         pick: hex(shade.pick),
         line: hex(shade.line),
-        accent: hex(shade.accent),
         add: hex(shade.add),
         del: hex(shade.del),
         warn: hex(shade.warn),
         page: hex(shade.page),
-        side: hex(if hex(shade.page).l < 0.5 {
-            mix(shade.page, 0, 0.4)
-        } else {
-            mix(shade.page, shade.text, 0.05)
-        }),
+        side: hex(shade.side),
         mono: t.mono_font_family.clone(),
         mono_size: t.mono_font_size,
+        round: px(worn.corners),
+        edge: px(if worn.lines { 1. } else { 0. }),
         body: t.font_size,
+        density: worn.density,
     }
 }

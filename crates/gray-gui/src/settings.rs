@@ -1,6 +1,6 @@
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::color_picker::ColorPicker;
-use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::input::Input;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
@@ -9,10 +9,13 @@ use serde_json::{Value, json};
 
 use crate::app::{Act, Gray, Kinds, Tab};
 use crate::icons::GIcon;
-use crate::prefs::{CODE_SIZE, TEXT_SIZE, WIDTHS, label};
+use crate::prefs::{CODE_SIZE, DENSITIES, TEXT_SIZE, WIDTHS, label, looks, number};
 use crate::theme::{Ink, Mode, Skin, hex, ink, titled};
+use crate::view::spinner;
+use crate::views::{self, Place};
 
-const TABS: [(&str, Tab); 3] = [
+const TABS: [(&str, Tab); 4] = [
+    ("Layout", Tab::Layout),
     ("Appearance", Tab::Appearance),
     ("Shortcuts", Tab::Shortcuts),
     ("Plugins", Tab::Plugins),
@@ -20,14 +23,23 @@ const TABS: [(&str, Tab); 3] = [
 
 fn row(title: impl Into<SharedString>, control: impl IntoElement, ink: &Ink) -> Div {
     h_flex()
-        .min_h(px(48.))
-        .py(px(6.))
+        .min_h(ink.row(44.))
+        .py(ink.gap(4.))
         .gap(px(16.))
         .justify_between()
-        .border_b_1()
+        .border_b(ink.edge)
         .border_color(ink.line)
         .child(div().min_w_0().child(title.into()))
         .child(div().flex_none().child(control))
+}
+
+fn section(title: &'static str, ink: &Ink) -> Div {
+    div()
+        .pt(ink.gap(28.))
+        .pb(ink.gap(6.))
+        .text_size(ink.size(16.))
+        .font_weight(FontWeight::MEDIUM)
+        .child(title)
 }
 
 fn shown(value: &Value) -> String {
@@ -42,17 +54,22 @@ impl Gray {
         ink: &Ink,
         cx: &mut Context<Self>,
     ) -> Div {
-        let mut out = h_flex().p(px(3.)).gap(px(2.)).bg(ink.pick);
+        let mut out = h_flex()
+            .p(px(3.))
+            .gap(px(2.))
+            .rounded(ink.round)
+            .bg(ink.code);
         for (name, on, act) in options {
             out = out.child(
                 h_flex()
                     .id(SharedString::from(format!("{id}-{name}")))
-                    .h(ink.size(26.))
+                    .h(ink.row(28.))
+                    .rounded(ink.round)
                     .px(px(12.))
-                    .text_size(ink.size(12.))
+                    .text_size(ink.size(13.))
                     .cursor_pointer()
                     .text_color(if on { ink.text } else { ink.mute })
-                    .when(on, |s| s.bg(ink.page).shadow_xs())
+                    .when(on, |s| s.bg(ink.pick))
                     .when(!on, |s| s.hover(|s| s.text_color(ink.text)))
                     .child(name)
                     .on_click(
@@ -63,18 +80,57 @@ impl Gray {
         out
     }
 
-    fn stepper(&self, key: &'static str, default: f32, ink: &Ink, cx: &mut Context<Self>) -> Div {
-        let size = self.prefs.size(key, default);
+    fn options(
+        &self,
+        at: Vec<&'static str>,
+        now: &str,
+        options: &[(&str, &str)],
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let id = at.join("-");
+        let options = options
+            .iter()
+            .map(|(name, value)| {
+                let act = Act::Set(at.clone(), Some(json!(value)));
+                (name.to_string(), value.eq_ignore_ascii_case(now), act)
+            })
+            .collect();
+        self.segments(id, options, ink, cx)
+    }
+
+    fn switch(
+        &self,
+        name: &'static str,
+        at: Vec<&'static str>,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) -> Switch {
+        Switch::new(name)
+            .checked(on)
+            .accessibility_label(name)
+            .on_change(cx.listener(move |this, on: &bool, window, cx| {
+                this.act(Act::Set(at.clone(), Some(json!(on))), window, cx)
+            }))
+    }
+
+    fn stepper(
+        &self,
+        key: &'static str,
+        size: f32,
+        (low, high): (f32, f32),
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let step = |sign: &'static str, by: f32| {
             let to = size + by;
-            let value = (to != default).then(|| json!(to));
             Button::new(SharedString::from(format!("{key}{sign}")))
                 .ghost()
                 .small()
                 .label(sign)
-                .disabled(!(10. ..=22.).contains(&to))
+                .disabled(!(low..=high).contains(&to))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.act(Act::Set(key, value.clone()), window, cx)
+                    this.act(Act::Set(vec![key], Some(number(to))), window, cx)
                 }))
         };
         h_flex()
@@ -102,6 +158,7 @@ impl Gray {
             .h(ink.size(28.))
             .px(px(8.))
             .gap(px(6.))
+            .rounded(ink.round)
             .cursor_pointer()
             .text_color(ink.text)
             .hover(|s| s.bg(ink.hover))
@@ -127,9 +184,10 @@ impl Gray {
                     .h(px(72.))
                     .overflow_hidden()
                     .border_2()
-                    .border_color(if on { ink.accent } else { hex(shade.line) })
+                    .rounded(ink.round)
+                    .border_color(if on { ink.text } else { hex(shade.page) })
                     .bg(hex(shade.page))
-                    .child(div().w(px(26.)).h_full().flex_none().bg(hex(shade.frame)))
+                    .child(div().w(px(26.)).h_full().flex_none().bg(hex(shade.side)))
                     .child(
                         v_flex()
                             .flex_1()
@@ -163,16 +221,8 @@ impl Gray {
         let modes = Mode::ALL
             .into_iter()
             .map(|m| {
-                let value = (m != Mode::System).then(|| json!(m.name().to_lowercase()));
-                (m.name().to_string(), m == mode, Act::Set("mode", value))
-            })
-            .collect();
-        let width = self.prefs.width().0;
-        let widths = WIDTHS
-            .into_iter()
-            .map(|(name, _)| {
-                let value = (name != "Medium").then(|| json!(name.to_lowercase()));
-                (name.to_string(), name == width, Act::Set("width", value))
+                let act = Act::Set(vec!["mode"], Some(json!(m.name().to_lowercase())));
+                (m.name().to_string(), m == mode, act)
             })
             .collect();
         let chosen = self.skin(dark).map(|s| s.id.clone());
@@ -181,7 +231,11 @@ impl Gray {
             let on = chosen.as_ref().is_some_and(|c| *c == skin.id);
             tiles = tiles.child(self.tile(skin, on, ink, cx));
         }
-        let mut colors = h_flex().gap(px(18.));
+        let mut colors = h_flex()
+            .flex_wrap()
+            .justify_end()
+            .gap_x(px(16.))
+            .gap_y(px(8.));
         if !self.colors(cx).is_empty() {
             colors = colors.child(
                 Button::new("uncolor")
@@ -200,7 +254,7 @@ impl Gray {
                     .gap(px(8.))
                     .text_color(ink.text)
                     .child(
-                        div().p(px(2.)).border_1().border_color(ink.mute).child(
+                        div().p(px(2.)).bg(ink.pick).child(
                             ColorPicker::new(state)
                                 .small()
                                 .anchor(Anchor::TopRight)
@@ -210,20 +264,30 @@ impl Gray {
                     .child(title),
             );
         }
-        let steps = self.prefs.open_steps();
         v_flex()
+            .child(section("Look", ink))
+            .child(self.look(ink, cx))
+            .child(section("Colors", ink))
             .child(row(
                 "Mode",
                 self.segments("mode".into(), modes, ink, cx),
                 ink,
             ))
-            .child(row("Colors", colors, ink))
+            .child(tiles)
+            .child(row("Your colors", colors, ink))
+            .child(section("Text", ink))
             .child(row(
                 "Text",
                 h_flex()
                     .gap(px(8.))
                     .child(self.font(Kinds::TextFonts, self.prefs.text_font(), ink, cx))
-                    .child(self.stepper("text_size", TEXT_SIZE, ink, cx)),
+                    .child(self.stepper(
+                        "text_size",
+                        self.prefs.size("text_size", TEXT_SIZE),
+                        (10., 22.),
+                        ink,
+                        cx,
+                    )),
                 ink,
             ))
             .child(row(
@@ -231,29 +295,272 @@ impl Gray {
                 h_flex()
                     .gap(px(8.))
                     .child(self.font(Kinds::CodeFonts, self.prefs.code_font(), ink, cx))
-                    .child(self.stepper("code_size", CODE_SIZE, ink, cx)),
+                    .child(self.stepper(
+                        "code_size",
+                        self.prefs.size("code_size", CODE_SIZE),
+                        (10., 22.),
+                        ink,
+                        cx,
+                    )),
+                ink,
+            ))
+            .child(section("Shapes", ink))
+            .child(row(
+                "Rounded corners",
+                self.stepper("corners", self.prefs.corners(), (0., 24.), ink, cx),
                 ink,
             ))
             .child(row(
-                "Conversation width",
-                self.segments("width".into(), widths, ink, cx),
+                "Divider lines",
+                self.switch(
+                    "Divider lines",
+                    vec!["lines"],
+                    self.prefs.flag(&["lines"], false),
+                    cx,
+                ),
                 ink,
             ))
+    }
+
+    fn look(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        let worn = self.prefs.look();
+        let name = worn.unwrap_or("None").to_string();
+        let picker = h_flex()
+            .id("looks")
+            .h(ink.row(28.))
+            .px(px(8.))
+            .gap(px(6.))
+            .rounded(ink.round)
+            .cursor_pointer()
+            .hover(|s| s.bg(ink.hover))
+            .child(name)
+            .child(Icon::new(GIcon::ChevronDown).size(px(12.)))
+            .on_click(
+                cx.listener(|this, _, window, cx| this.open_picker(Kinds::Looks, window, cx)),
+            );
+        let typed = !self.look_name.read(cx).value().trim().is_empty();
+        let save = h_flex()
+            .gap(px(8.))
+            .child(
+                div()
+                    .w(px(220.))
+                    .rounded(ink.round)
+                    .bg(ink.frame)
+                    .child(Input::new(&self.look_name).appearance(false)),
+            )
+            .child(
+                Button::new("save-look")
+                    .label("Save")
+                    .disabled(!typed)
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.act(Act::SaveLook, window, cx)),
+                    ),
+            );
+        let reset = match worn {
+            Some(name) => format!("Undo changes made on top of {name}"),
+            None => "Go back to Gray's own look".into(),
+        };
+        v_flex()
+            .when(worn.is_some() || !looks().is_empty(), |s| {
+                s.child(row("Saved look", picker, ink))
+            })
+            .child(row("Save the current look", save, ink))
+            .when(self.prefs.differs(), |s| {
+                s.child(row(
+                    reset,
+                    Button::new("clear").ghost().label("Reset").on_click(
+                        cx.listener(|this, _, window, cx| this.act(Act::Clear, window, cx)),
+                    ),
+                    ink,
+                ))
+            })
+    }
+
+    fn layout(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        let homes: Vec<(&str, &str)> = [
+            ("Inbox", "inbox"),
+            ("New session", "new"),
+            ("Last session", "last"),
+        ]
+        .into();
+        let widths = WIDTHS.map(|(name, _)| (name, name));
+        let sizes = DENSITIES.map(|(name, _)| (name, name));
+        let lower =
+            |at: &'static str, options: &[(&str, &str)], now: &str, cx: &mut Context<Self>| {
+                let options = options
+                    .iter()
+                    .map(|(name, value)| {
+                        let act = Act::Set(vec![at], Some(json!(value.to_lowercase())));
+                        (name.to_string(), *value == now, act)
+                    })
+                    .collect();
+                self.segments(at.into(), options, ink, cx)
+            };
+        let sides = [("Left", "left"), ("Right", "right")];
+        let side = if self.prefs.sidebar_left() {
+            "left"
+        } else {
+            "right"
+        };
+        let pane = if self.prefs.pane_right() {
+            "right"
+        } else {
+            "left"
+        };
+        let asked = if self.prefs.headline() {
+            "headline"
+        } else {
+            "bubble"
+        };
+        let width = lower("width", &widths, self.prefs.width().0, cx);
+        let density = lower("density", &sizes, self.prefs.density().0, cx);
+        v_flex()
+            .child(section("Window", ink))
+            .child(row(
+                "Gray opens on",
+                self.options(vec!["home"], self.prefs.home(), &homes, ink, cx),
+                ink,
+            ))
+            .child(row("Spacing", density, ink))
+            .child(row(
+                "Side pane",
+                self.options(vec!["pane", "side"], pane, &sides, ink, cx),
+                ink,
+            ))
+            .child(section("Conversation", ink))
+            .child(row(
+                "Your messages",
+                self.options(
+                    vec!["question"],
+                    asked,
+                    &[("Headline", "headline"), ("Bubble", "bubble")],
+                    ink,
+                    cx,
+                ),
+                ink,
+            ))
+            .child(row("Width", width, ink))
             .child(row(
                 "Keep steps open",
-                Switch::new("open-steps")
-                    .checked(steps)
-                    .accessibility_label("Keep steps open")
-                    .on_change(cx.listener(|this, on: &bool, window, cx| {
-                        this.act(Act::Set("open_steps", on.then(|| json!(true))), window, cx)
-                    })),
+                self.switch(
+                    "Keep steps open",
+                    vec!["open_steps"],
+                    self.prefs.open_steps(),
+                    cx,
+                ),
                 ink,
             ))
-            .child(tiles)
+            .child(section("Sidebar", ink))
+            .child(row(
+                "Side",
+                self.options(vec!["sidebar", "side"], side, &sides, ink, cx),
+                ink,
+            ))
+            .child(row(
+                "Group sessions by",
+                self.options(
+                    vec!["sidebar", "group"],
+                    self.prefs.group(),
+                    &[
+                        ("Date", "date"),
+                        ("Project", "project"),
+                        ("Nothing", "none"),
+                    ],
+                    ink,
+                    cx,
+                ),
+                ink,
+            ))
+            .child(row(
+                "Icons",
+                self.switch(
+                    "Icons",
+                    vec!["sidebar", "icons"],
+                    self.prefs.flag(&["sidebar", "icons"], true),
+                    cx,
+                ),
+                ink,
+            ))
+            .child(self.entries(ink, cx))
+    }
+
+    fn entries(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        let items = self.prefs.items();
+        let store = |items: Vec<String>| Act::Set(vec!["sidebar", "items"], Some(json!(items)));
+        let mut out = v_flex().pt(ink.gap(8.));
+        for (i, item) in items.iter().enumerate() {
+            let title = views::find(item, Place::Sidebar).map_or(item.as_str(), |v| v.title);
+            let moved = |to: usize| {
+                let mut items = items.clone();
+                if to < items.len() {
+                    items.swap(i, to);
+                }
+                store(items)
+            };
+            let mut less = items.clone();
+            less.remove(i);
+            let arrow = |way: &str, icon, about: &'static str, to: Option<usize>| {
+                let act = to.map(moved);
+                Button::new(SharedString::from(format!("{way}-{item}")))
+                    .ghost()
+                    .small()
+                    .icon(icon)
+                    .tooltip(about)
+                    .disabled(act.is_none())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Some(act) = &act {
+                            this.act(act.clone(), window, cx)
+                        }
+                    }))
+            };
+            let up = arrow("up", GIcon::ArrowUp, "Move up", i.checked_sub(1));
+            let down = arrow(
+                "down",
+                GIcon::ArrowDown,
+                "Move down",
+                Some(i + 1).filter(|n| *n < items.len()),
+            );
+            let control = h_flex()
+                .gap(px(6.))
+                .child(up)
+                .child(down)
+                .child(self.placed(item, title, true, store(less), cx));
+            out = out.child(row(title.to_string(), control, ink));
+        }
+        for view in views::at(Place::Sidebar) {
+            if items.iter().any(|i| i == view.id) {
+                continue;
+            }
+            let mut more = items.clone();
+            more.push(view.id.into());
+            let control = self.placed(view.id, view.title, false, store(more), cx);
+            out = out.child(row(view.title, control, ink).text_color(ink.mute));
+        }
+        out.child(
+            h_flex().py(ink.gap(8.)).ml(px(-8.)).child(
+                Button::new("place")
+                    .ghost()
+                    .small()
+                    .icon(GIcon::Plus)
+                    .label("Add a command to the sidebar")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_picker(Kinds::Placeable, window, cx)
+                    })),
+            ),
+        )
+    }
+
+    fn placed(&self, id: &str, title: &str, on: bool, act: Act, cx: &mut Context<Self>) -> Switch {
+        Switch::new(SharedString::from(format!("item-{id}")))
+            .checked(on)
+            .accessibility_label(title.to_string())
+            .on_change(
+                cx.listener(move |this, _: &bool, window, cx| this.act(act.clone(), window, cx)),
+            )
     }
 
     fn shortcuts(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
-        let mut out = v_flex();
+        let mut out = v_flex().pt(ink.gap(16.));
         let mut listed = self.prefs.shortcuts();
         if let Some(id) = &self.recording
             && listed.iter().all(|s| s.id != *id)
@@ -276,9 +583,9 @@ impl Gray {
                 .min_w(px(96.))
                 .px(px(10.))
                 .justify_center()
-                .border_1()
-                .border_color(if live { ink.accent } else { ink.line })
-                .text_size(ink.size(12.))
+                .rounded(ink.round)
+                .bg(if live { ink.pick } else { ink.frame })
+                .text_size(ink.size(13.))
                 .text_color(if keys.is_some() && !live {
                     ink.text
                 } else {
@@ -311,7 +618,7 @@ impl Gray {
             out = out.child(row(shortcut.title, control, ink));
         }
         out.child(
-            div().py(px(14.)).ml(px(-8.)).child(
+            h_flex().py(px(14.)).ml(px(-8.)).child(
                 Button::new("bind")
                     .ghost()
                     .small()
@@ -325,15 +632,39 @@ impl Gray {
     }
 
     fn plugins(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
-        let mut out = v_flex();
+        let install = || {
+            div()
+                .p(px(14.))
+                .rounded(ink.round)
+                .bg(ink.code)
+                .font_family(ink.mono.clone())
+                .text_size(ink.mono_size)
+                .child("gray plugin install <name>")
+        };
+        if self.plugins.is_empty() {
+            return v_flex()
+                .pt(ink.gap(40.))
+                .gap(ink.gap(12.))
+                .child(
+                    div()
+                        .text_size(ink.size(18.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child("No plugins installed"),
+                )
+                .child(div().text_color(ink.mute).child(
+                    "Plugins add tools, commands and widgets to Gray. Install one from a terminal:",
+                ))
+                .child(install());
+        }
+        let mut out = v_flex().pt(ink.gap(16.));
         for plugin in &self.plugins {
             let name = plugin.name.clone();
             let busy = self.busy.contains(&plugin.name);
             out = out.child(
                 h_flex()
-                    .min_h(px(48.))
+                    .min_h(ink.row(44.))
                     .gap(px(16.))
-                    .border_b_1()
+                    .border_b(ink.edge)
                     .border_color(ink.line)
                     .child(
                         div()
@@ -342,7 +673,7 @@ impl Gray {
                             .truncate()
                             .child(plugin.title.clone()),
                     )
-                    .when(busy, |s| s.child(Spinner::new().xsmall().color(ink.mute)))
+                    .when(busy, |s| s.child(spinner(ink.mute)))
                     .child(
                         Switch::new(SharedString::from(format!("plugin-{name}")))
                             .checked(plugin.enabled)
@@ -362,7 +693,19 @@ impl Gray {
                     let (plugin, key) = (plugin.name.clone(), option.key.clone());
                     move |value: Value| Act::Choose(plugin.clone(), key.clone(), value)
                 };
-                let control = if let Value::Bool(on) = option.value {
+                let field = (plugin.name.clone(), option.key.clone());
+                let control = if let Some(input) = self.fields.get(&field) {
+                    div()
+                        .w(px(260.))
+                        .rounded(ink.round)
+                        .bg(ink.frame)
+                        .child(
+                            Input::new(input)
+                                .appearance(false)
+                                .aria_label(option.label.clone()),
+                        )
+                        .into_any_element()
+                } else if let Value::Bool(on) = option.value {
                     Switch::new(SharedString::from(id))
                         .checked(on)
                         .accessibility_label(option.label.clone())
@@ -385,17 +728,25 @@ impl Gray {
                 );
             }
         }
-        out
+        out.child(
+            div()
+                .pt(ink.gap(28.))
+                .pb(ink.gap(8.))
+                .text_color(ink.mute)
+                .child("Install more from a terminal:"),
+        )
+        .child(install())
     }
 
-    pub fn settings(&self, wide: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub fn settings(&self, hidden: bool, cx: &mut Context<Self>) -> AnyElement {
         let ink = ink(cx);
-        let tab = self.settings.unwrap_or(Tab::Appearance);
+        let tab = self.settings.unwrap_or(Tab::Layout);
         let tabs = TABS
             .into_iter()
             .map(|(name, t)| (name.to_string(), t == tab, Act::Tab(t)))
             .collect();
         let body = match tab {
+            Tab::Layout => self.layout(&ink, cx),
             Tab::Appearance => self.appearance(&ink, cx),
             Tab::Shortcuts => self.shortcuts(&ink, cx),
             Tab::Plugins => self.plugins(&ink, cx),
@@ -404,27 +755,18 @@ impl Gray {
             .track_focus(&self.settings_focus)
             .size_full()
             .child(
-                h_flex()
-                    .h(px(56.))
-                    .flex_none()
-                    .px(px(12.))
-                    .child(div().flex_1().when(wide && !self.sidebar, |s| {
-                        s.child(self.icon_button(
-                            "sidebar",
-                            GIcon::PanelLeft,
-                            "Show sidebar",
-                            Act::Sidebar,
-                            cx,
-                        ))
-                    }))
-                    .child(self.segments("tab".into(), tabs, &ink, cx))
-                    .child(h_flex().flex_1().justify_end().child(self.icon_button(
-                        "close-settings",
-                        GIcon::Close,
-                        "Close",
-                        Act::Settings,
-                        cx,
-                    ))),
+                self.topbar(
+                    Some(h_flex().child(self.segments("tab".into(), tabs, &ink, cx))),
+                    hidden,
+                    cx,
+                )
+                .child(self.icon_button(
+                    "close-settings",
+                    GIcon::Close,
+                    "Close",
+                    Act::Settings,
+                    cx,
+                )),
             )
             .child(
                 div()
@@ -437,7 +779,7 @@ impl Gray {
                     .items_start()
                     .px(px(24.))
                     .pb(px(32.))
-                    .child(body.w_full().max_w(px(686.))),
+                    .child(body.w_full().max_w(px(680.))),
             )
             .into_any_element()
     }

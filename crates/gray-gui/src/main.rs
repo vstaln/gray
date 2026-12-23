@@ -1,7 +1,10 @@
+#![recursion_limit = "256"]
+
 mod app;
 mod assets;
 mod engine;
 mod git;
+mod home;
 mod icons;
 mod model;
 mod plugins;
@@ -9,6 +12,7 @@ mod prefs;
 mod settings;
 mod theme;
 mod view;
+mod views;
 
 use gpui_kit::*;
 use std::path::PathBuf;
@@ -52,6 +56,24 @@ fn main() {
             gpui_kit::init(cx);
             cx.text_system()
                 .add_fonts(vec![
+                    std::borrow::Cow::Borrowed(
+                        include_bytes!("../fonts/GraySans-Regular.ttf") as &[u8]
+                    ),
+                    std::borrow::Cow::Borrowed(
+                        include_bytes!("../fonts/GraySans-Medium.ttf") as &[u8]
+                    ),
+                    std::borrow::Cow::Borrowed(
+                        include_bytes!("../fonts/GraySans-SemiBold.ttf") as &[u8]
+                    ),
+                    std::borrow::Cow::Borrowed(
+                        include_bytes!("../fonts/GraySans-Bold.ttf") as &[u8]
+                    ),
+                    std::borrow::Cow::Borrowed(
+                        include_bytes!("../fonts/GrayMono-Regular.ttf") as &[u8]
+                    ),
+                    std::borrow::Cow::Borrowed(
+                        include_bytes!("../fonts/GrayMono-Bold.ttf") as &[u8]
+                    ),
                     std::borrow::Cow::Borrowed(
                         include_bytes!("../fonts/Inter-Regular.ttf") as &[u8]
                     ),

@@ -12,11 +12,12 @@ use serde_json::{Map, Value, json};
 
 use crate::engine::{Engine, EngineMsg, query};
 use crate::git;
-use crate::icons::GIcon;
-use crate::model::{self, Kind, Level, Row, Turn, day, text_of};
-use crate::plugins::{self, Plugin};
+use crate::icons::{self, GIcon};
+use crate::model::{self, Kind, Level, Row, Turn, clock, day, text_of};
+use crate::plugins::{self, Field, Plugin};
 use crate::prefs::{self, COMMANDS, Prefs, Shortcut};
 use crate::theme::{self, Skin};
+use crate::views::{self, Place};
 
 actions!(gray, [Dismiss, Complete]);
 
@@ -51,8 +52,11 @@ const EDITING: [&str; 6] = [
 const REWRITES: [&str; 4] = ["undo", "redo", "retry", "compact"];
 const IMAGES: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 
-pub const COLORS: [&str; 3] = ["accent", "background", "text"];
+pub const COLORS: [&str; 5] = ["accent", "background", "text", "side", "code"];
 pub const SIDEBAR: f32 = 268.;
+pub const PANE: f32 = 560.;
+pub const NARROW: f32 = 760.;
+pub const TIGHT: f32 = 1100.;
 
 pub fn sidebar_width(width: f32) -> f32 {
     width.clamp(200., 440.)
@@ -68,7 +72,7 @@ fn strings(value: &Value) -> Vec<String> {
 }
 
 pub enum Side {
-    Label(&'static str),
+    Label(String),
     Session(usize),
 }
 
@@ -91,11 +95,34 @@ pub struct Ask {
     pub picked: BTreeSet<String>,
     pub cursor: usize,
     answers: Map<String, Value>,
+    pub reply: Entity<InputState>,
+    pub focus: FocusHandle,
+    _sub: Subscription,
+}
+
+pub struct Talk {
+    pub key: usize,
+    pub composer: Entity<TextareaState>,
+    pub rows: Vec<Row>,
+    pub list: ListState,
+}
+
+#[derive(Default)]
+pub struct Inbox {
+    pub waiting: Vec<usize>,
+    pub finished: Vec<String>,
+    pub working: Vec<usize>,
+}
+
+impl Inbox {
+    pub fn is_empty(&self) -> bool {
+        self.waiting.is_empty() && self.finished.is_empty() && self.working.is_empty()
+    }
 }
 
 #[derive(Default)]
 pub struct Conv {
-    key: usize,
+    pub key: usize,
     pub session: Option<String>,
     pub cwd: PathBuf,
     pub turns: Vec<Turn>,
@@ -108,7 +135,9 @@ pub struct Conv {
     rewriting: bool,
     stale: bool,
     pub running: bool,
-    pub unread: bool,
+    worked: bool,
+    fresh: bool,
+    twin: bool,
     pub loading: bool,
     pub model: String,
     provider: String,
@@ -116,7 +145,6 @@ pub struct Conv {
     pub context: Option<f32>,
     pub ask: Option<Ask>,
     pub files: Vec<PathBuf>,
-    draft: String,
     pub trouble: Option<String>,
     used: usize,
 }
@@ -133,10 +161,14 @@ pub enum Kinds {
     CodeFonts,
     Themes,
     Bindable,
+    Placeable,
+    Looks,
+    Split,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
+    Layout,
     Appearance,
     Shortcuts,
     Plugins,
@@ -151,20 +183,27 @@ impl Kinds {
 #[derive(Clone)]
 pub enum Act {
     New,
-    NewIn(PathBuf),
     Open(String),
+    Home,
+    Show(usize),
+    Pane(&'static str),
+    Beside(String),
+    BesideNew,
+    Unpane,
     Go(isize),
     Folder(PathBuf),
     Browse,
     Model(String, String),
     Effort(String),
     Pick(Kinds),
-    Changes,
     Sidebar,
     Pin(String),
     Settings,
     Tab(Tab),
-    Set(&'static str, Option<Value>),
+    Set(Vec<&'static str>, Option<Value>),
+    Look(Option<String>),
+    SaveLook,
+    Clear,
     Uncolor,
     Record(String),
     Unset(String),
@@ -182,6 +221,7 @@ pub struct Choice {
     pub icon: GIcon,
     pub title: String,
     pub detail: String,
+    pub group: &'static str,
     pub act: Act,
 }
 
@@ -195,22 +235,37 @@ pub struct Picker {
 
 pub struct Gray {
     pub convs: Vec<Conv>,
-    current: usize,
+    pub talks: [Talk; 2],
+    pub at: usize,
+    pub home: bool,
+    pub boxed: bool,
+    resume: Option<Option<String>>,
+    drafts: Map<String, Value>,
+    pub unread: BTreeSet<String>,
+    keeping: Option<Task<()>>,
     keys: usize,
     pub sessions: Vec<Session>,
     listing: bool,
     list_again: bool,
     catalog: Value,
-    commands: Vec<(String, String)>,
+    pub cataloguing: bool,
+    pub commands: Vec<(String, String)>,
     pub unconfigured: bool,
-    pub composer: Entity<TextareaState>,
     pub search: Entity<InputState>,
-    pub reply: Entity<InputState>,
-    pub ask_focus: FocusHandle,
+    pub look_name: Entity<InputState>,
+    pub fields: HashMap<(String, String), Entity<InputState>>,
+    field_subs: Vec<Subscription>,
+    pub home_focus: FocusHandle,
     pub picker: Option<Picker>,
     dismissed: String,
     pub sidebar: bool,
     pub sidebar_width: f32,
+    pub drawer: bool,
+    pub pane: Option<&'static str>,
+    pub pane_width: f32,
+    pub painted: (f32, f32, bool),
+    pub veiled: (bool, bool),
+    pub root_focus: FocusHandle,
     pub pinned: Vec<String>,
     pub prefs: Prefs,
     pub skins: Vec<Skin>,
@@ -224,17 +279,22 @@ pub struct Gray {
     pub widget: Option<String>,
     stamps: Vec<(PathBuf, Option<SystemTime>)>,
     base_keys: Vec<KeyBinding>,
-    pub changes_open: bool,
+    broken: Vec<String>,
     pub changes: Option<Entity<DiffState>>,
     pub stats: (usize, usize),
     files: Option<(PathBuf, Vec<String>)>,
-    pub rows: Vec<Row>,
-    pub list: ListState,
     trail: Vec<String>,
     place: usize,
     pub side: Vec<Side>,
     pub side_list: ListState,
     _subs: Vec<Subscription>,
+}
+
+pub const NO_MODEL: &str =
+    "No model is connected. Run gray in a terminal and type /models to connect one.";
+
+fn unsent() -> PathBuf {
+    crate::data_dir().join("unsent.json")
 }
 
 fn complain(message: String, window: &mut Window, cx: &mut App) {
@@ -311,26 +371,39 @@ impl Gray {
             .or_else(|| saved["folder"].as_str().map(PathBuf::from))
             .filter(|f| f.is_dir())
             .unwrap_or_else(home);
-        let composer = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .auto_grow(2, 12)
-                .submit_on_enter(true)
-                .placeholder("Ask Gray")
+        let talks = [(); 2].map(|_| {
+            let list = ListState::new(0, ListAlignment::Top, px(600.));
+            list.set_follow_mode(FollowMode::Tail);
+            Talk {
+                key: 0,
+                composer: cx.new(|cx| {
+                    TextareaState::new(window, cx)
+                        .auto_grow(1, 12)
+                        .submit_on_enter(true)
+                        .placeholder("Ask Gray")
+                }),
+                rows: Vec::new(),
+                list,
+            }
         });
         let search = cx.new(|cx| InputState::new(window, cx));
-        let reply = cx.new(|cx| InputState::new(window, cx));
+        let look_name = cx.new(|cx| InputState::new(window, cx).placeholder("Name this look"));
         let swatches: Vec<_> = COLORS
             .into_iter()
             .map(|name| (name, cx.new(|cx| ColorPickerState::new(window, cx))))
             .collect();
         let mut subs = vec![
+            cx.on_app_quit(|this, _| {
+                this.keep_now();
+                async {}
+            }),
             cx.subscribe_in(
-                &composer,
+                &look_name,
                 window,
-                |this, _, ev: &InputEvent, window, cx| match ev {
-                    InputEvent::PressEnter { shift: false, .. } => this.submit(window, cx),
-                    InputEvent::Change => this.typed(window, cx),
-                    _ => {}
+                |this, _, ev: &InputEvent, window, cx| {
+                    if let InputEvent::PressEnter { .. } = ev {
+                        this.act(Act::SaveLook, window, cx);
+                    }
                 },
             ),
             cx.subscribe_in(
@@ -344,16 +417,13 @@ impl Gray {
                     _ => {}
                 },
             ),
-            cx.subscribe_in(&reply, window, |this, _, ev: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { .. } = ev {
-                    this.answer(None, window, cx);
-                }
-            }),
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
                     this.refresh_sessions(cx);
                     this.refresh_changes(cx);
-                    this.reread(cx);
+                    for key in [this.talks[0].key, this.talks[1].key] {
+                        this.reread(key, cx);
+                    }
                 }
             }),
             cx.observe_window_appearance(window, |this, window, cx| {
@@ -370,6 +440,27 @@ impl Gray {
                 })
             },
         ];
+        subs.extend(talks.iter().enumerate().map(|(side, talk)| {
+            cx.subscribe_in(
+                &talk.composer,
+                window,
+                move |this, _, ev: &InputEvent, window, cx| match ev {
+                    InputEvent::PressEnter { shift: false, .. } => {
+                        this.at = side;
+                        this.submit(window, cx)
+                    }
+                    InputEvent::Change => {
+                        this.at = side;
+                        this.typed(window, cx)
+                    }
+                    InputEvent::Focus if this.at != side => {
+                        this.at = side;
+                        cx.notify();
+                    }
+                    _ => {}
+                },
+            )
+        }));
         subs.extend(swatches.iter().map(|(name, state)| {
             let name = *name;
             cx.subscribe_in(state, window, move |this, _, event, window, cx| {
@@ -382,28 +473,63 @@ impl Gray {
                 this.recolor(colors, window, cx);
             })
         }));
-        let list = ListState::new(0, ListAlignment::Top, px(600.));
-        list.set_follow_mode(FollowMode::Tail);
+        let kept = prefs::read_object(&unsent()).unwrap_or_default();
+        let mut drafts = Map::new();
+        for (slot, text) in kept
+            .get("drafts")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+        {
+            let Some(text) = text.as_str().filter(|t| !t.is_empty()) else {
+                continue;
+            };
+            let slot = match slot.strip_prefix("new2:") {
+                Some(cwd) => format!("new:{cwd}"),
+                None => slot.clone(),
+            };
+            let joined = match drafts.get(&slot).and_then(Value::as_str) {
+                Some(other) => format!("{other}\n\n{text}"),
+                None => text.to_string(),
+            };
+            drafts.insert(slot, json!(joined));
+        }
+        let unread = strings(kept.get("unread").unwrap_or(&Value::Null));
         let mut this = Self {
             convs: Vec::new(),
-            current: 0,
+            talks,
+            at: 0,
+            home: false,
+            boxed: true,
+            resume: None,
+            drafts,
+            unread: unread.into_iter().collect(),
+            keeping: None,
             keys: 0,
             sessions: Vec::new(),
             listing: false,
             list_again: false,
             catalog: Value::Null,
+            cataloguing: false,
             commands: Vec::new(),
             unconfigured: false,
-            composer,
             search,
-            reply,
-            ask_focus: cx.focus_handle(),
+            look_name,
+            fields: HashMap::new(),
+            field_subs: Vec::new(),
+            home_focus: cx.focus_handle(),
             picker: None,
             dismissed: String::new(),
             sidebar: saved["sidebar"].as_bool().unwrap_or(true),
             sidebar_width: saved["width"]
                 .as_f64()
                 .map_or(SIDEBAR, |w| sidebar_width(w as f32)),
+            drawer: false,
+            pane: None,
+            pane_width: saved["pane"].as_f64().map_or(PANE, |w| w.max(300.) as f32),
+            painted: (0., 0., false),
+            veiled: (false, false),
+            root_focus: cx.focus_handle(),
             trail: Vec::new(),
             place: 0,
             side: Vec::new(),
@@ -421,16 +547,19 @@ impl Gray {
             widget: None,
             stamps: Vec::new(),
             base_keys,
-            changes_open: false,
+            broken: Vec::new(),
             changes: None,
             stats: (0, 0),
             files: None,
-            rows: Vec::new(),
-            list,
             _subs: subs,
         };
-        this.show_new(cwd, window, cx);
+        this.show_new(0, cwd, window, cx);
         this.reload(window, cx);
+        match this.prefs.home() {
+            "inbox" => this.act(Act::Home, window, cx),
+            "last" => this.resume = Some(saved["session"].as_str().map(String::from)),
+            _ => {}
+        }
         this.refresh_sessions(cx);
         this.load_catalog(cx);
         this.watch_widget(cx);
@@ -441,8 +570,11 @@ impl Gray {
                     if prefs::stamps() != this.stamps {
                         this.reload(window, cx);
                     }
-                    if this.conv().running {
+                    if this.convs.iter().any(|c| c.running) {
                         cx.notify();
+                    }
+                    if let Some(Some(id)) = this.resume.take_if(|_| !this.listing) {
+                        this.act(Act::Open(id), window, cx);
                     }
                 });
                 if ticked.is_err() {
@@ -455,19 +587,24 @@ impl Gray {
     }
 
     pub fn conv(&self) -> &Conv {
+        self.conv_at(self.at)
+    }
+
+    pub fn conv_at(&self, side: usize) -> &Conv {
         self.convs
             .iter()
-            .find(|c| c.key == self.current)
+            .find(|c| c.key == self.talks[side].key)
             .unwrap_or(&self.convs[0])
     }
 
     fn conv_mut(&mut self) -> &mut Conv {
-        let at = self
-            .convs
-            .iter()
-            .position(|c| c.key == self.current)
-            .unwrap_or(0);
+        let key = self.talks[self.at].key;
+        let at = self.convs.iter().position(|c| c.key == key).unwrap_or(0);
         &mut self.convs[at]
+    }
+
+    pub fn known(&self, key: usize) -> Option<&Conv> {
+        self.convs.iter().find(|c| c.key == key)
     }
 
     fn by_key(&mut self, key: usize) -> Option<&mut Conv> {
@@ -478,13 +615,96 @@ impl Gray {
         self.convs.iter().find(|c| c.session.as_deref() == Some(id))
     }
 
-    pub fn title(&self) -> String {
-        let conv = self.conv();
+    fn side_of(&self, key: usize) -> Option<usize> {
+        self.talks.iter().position(|t| t.key == key)
+    }
+
+    fn seen(&self, key: usize) -> bool {
+        !self.home && self.settings.is_none() && self.side_of(key).is_some()
+    }
+
+    pub fn typed_in(&self, side: usize, cx: &App) -> String {
+        self.talks[side].composer.read(cx).value().to_string()
+    }
+
+    fn focus_composer(&self, side: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.talks[side]
+            .composer
+            .update(cx, |c, cx| c.focus(window, cx));
+    }
+
+    fn remember(&mut self, side: usize, cx: &mut Context<Self>) {
+        let text = self.typed_in(side, cx);
+        let key = self.talks[side].key;
+        let Some(slot) = self.known(key).map(Conv::slot) else {
+            return;
+        };
+        self.redraft(slot, text, cx);
+    }
+
+    fn redraft(&mut self, slot: String, text: String, cx: &mut Context<Self>) {
+        if self.draft(&slot) == text {
+            return;
+        }
+        if text.is_empty() {
+            self.drafts.remove(&slot);
+        } else {
+            self.drafts.insert(slot, json!(text));
+        }
+        self.keep(cx);
+    }
+
+    fn draft(&self, slot: &str) -> &str {
+        self.drafts
+            .get(slot)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+    }
+
+    fn keep(&mut self, cx: &mut Context<Self>) {
+        self.keeping = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(300))
+                .await;
+            let _ = this.update(cx, |this, _| this.keep_now());
+        }));
+    }
+
+    fn keep_now(&self) {
+        let mut row = Map::new();
+        row.insert("drafts".into(), Value::Object(self.drafts.clone()));
+        row.insert("unread".into(), json!(self.unread));
+        let _ = prefs::write_object(&unsent(), &row);
+    }
+
+    pub fn inbox(&self) -> Inbox {
+        let mut out = Inbox::default();
+        let mut convs: Vec<&Conv> = self.convs.iter().collect();
+        convs.sort_by_key(|c| std::cmp::Reverse(c.turns.last().map_or(0, |t| t.started)));
+        for conv in convs {
+            if conv.ask.is_some() {
+                out.waiting.push(conv.key);
+            } else if conv.running {
+                out.working.push(conv.key);
+            }
+        }
+        out.finished = self
+            .sessions
+            .iter()
+            .filter(|s| self.unread.contains(&s.id))
+            .filter(|s| self.of_session(&s.id).is_none_or(|c| !c.running))
+            .map(|s| s.id.clone())
+            .collect();
+        out
+    }
+
+    pub fn title_of(&self, conv: &Conv) -> String {
         let listed = self
             .sessions
             .iter()
             .find(|s| conv.session.as_deref() == Some(&s.id))
-            .map(|s| s.title.clone());
+            .map(|s| s.title.clone())
+            .filter(|t| t != "Untitled");
         listed
             .or_else(|| {
                 conv.turns
@@ -495,7 +715,16 @@ impl Gray {
                         _ => None,
                     })
             })
-            .unwrap_or_default()
+            .unwrap_or_else(|| "New session".into())
+    }
+
+    pub fn when(&self, conv: &Conv) -> String {
+        let listed = self
+            .sessions
+            .iter()
+            .find(|s| conv.session.as_deref() == Some(&s.id));
+        let started = conv.turns.last().map_or(0, |t| t.started);
+        clock(listed.map_or(started, |s| s.at.max(started)))
     }
 
     pub fn save_window(&self) {
@@ -504,8 +733,10 @@ impl Gray {
         let row = json!({
             "sidebar": self.sidebar,
             "width": self.sidebar_width,
+            "pane": self.pane_width,
             "pinned": self.pinned,
-            "folder": self.conv().cwd,
+            "folder": self.conv_at(0).cwd,
+            "session": self.conv_at(0).session,
         });
         let _ = std::fs::write(dir.join("window.json"), row.to_string());
     }
@@ -516,14 +747,8 @@ impl Gray {
             return;
         };
         theme::paint(skin, &self.prefs, window, cx);
-        let own = self.prefs.colors(dark, &skin.id);
         for (name, state) in &self.swatches {
-            let shade = match *name {
-                "accent" => skin.shade.accent,
-                "background" => skin.shade.page,
-                _ => skin.shade.text,
-            };
-            let color = own.get(*name).and_then(theme::parse).unwrap_or(shade);
+            let color = skin.shade.named(name);
             state.update(cx, |state, cx| {
                 if state.value().map(theme::rgb_of) != Some(color) {
                     state.set_value(theme::hex(color), window, cx);
@@ -567,12 +792,31 @@ impl Gray {
     fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.stamps = prefs::stamps();
         let steps = self.prefs.open_steps();
+        let problem = self.prefs.problem.clone();
         match Prefs::load() {
             Ok(prefs) => self.prefs = prefs,
             Err(e) => complain(e, window, cx),
         }
+        if let Some(new) = self
+            .prefs
+            .problem
+            .clone()
+            .filter(|p| problem.as_ref() != Some(p))
+        {
+            complain(new, window, cx);
+        }
+        let broken = icons::reload(cx);
+        for name in broken.iter().filter(|b| !self.broken.contains(b)) {
+            complain(
+                format!("{name} is not a drawing Gray can use, so the built-in icon stays."),
+                window,
+                cx,
+            );
+        }
+        self.broken = broken;
         self.skins = theme::skins(&self.prefs);
         self.plugins = plugins::list();
+        self.fill_fields(window, cx);
         for dark in [true, false] {
             let id = self.prefs.theme(dark);
             if theme::find(&self.skins, &id, dark).is_none() {
@@ -588,8 +832,89 @@ impl Gray {
                 turn.open = open;
             }
         }
-        self.list.remeasure();
+        for talk in &self.talks {
+            talk.list.remeasure();
+        }
+        self.side_list.remeasure();
         self.sync(cx);
+        cx.refresh_windows();
+    }
+
+    fn fill_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut wanted = Vec::new();
+        for plugin in self.plugins.iter().filter(|p| p.enabled) {
+            for option in plugin.options.iter().filter(|o| o.field != Field::Pick) {
+                let text = match &option.value {
+                    Value::String(s) => s.clone(),
+                    Value::Null => String::new(),
+                    other => other.to_string(),
+                };
+                wanted.push((plugin.name.clone(), option.key.clone(), option.field, text));
+            }
+        }
+        for (plugin, key, field, text) in wanted {
+            let id = (plugin.clone(), key.clone());
+            if let Some(input) = self.fields.get(&id).cloned() {
+                input.update(cx, |input, cx| {
+                    if !input.focus_handle(cx).is_focused(window) && input.value() != text.as_str()
+                    {
+                        input.set_value(text, window, cx);
+                    }
+                });
+                continue;
+            }
+            let input = cx.new(|cx| {
+                let mut input = InputState::new(window, cx);
+                input.set_value(text, window, cx);
+                input
+            });
+            self.field_subs.push(cx.subscribe_in(
+                &input,
+                window,
+                move |this, input, ev: &InputEvent, window, cx| {
+                    if !matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                        return;
+                    }
+                    let text = input.read(cx).value().to_string();
+                    this.set_field(&plugin, &key, field, &text, window, cx);
+                },
+            ));
+            self.fields.insert(id, input);
+        }
+    }
+
+    fn set_field(
+        &mut self,
+        plugin: &str,
+        key: &str,
+        field: Field,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let value = match field {
+            Field::Number => match serde_json::from_str::<Value>(text.trim()) {
+                Ok(value) if value.is_number() => value,
+                _ => {
+                    if !text.trim().is_empty() {
+                        complain(format!("{text} is not a number."), window, cx);
+                    }
+                    return;
+                }
+            },
+            _ => json!(text),
+        };
+        let now = self
+            .plugins
+            .iter()
+            .filter(|p| p.name == plugin)
+            .flat_map(|p| &p.options)
+            .find(|o| o.key == key)
+            .map(|o| &o.value);
+        if now == Some(&value) || now == Some(&Value::Null) && text.is_empty() {
+            return;
+        }
+        self.act(Act::Choose(plugin.into(), key.into(), value), window, cx);
     }
 
     fn save(
@@ -607,7 +932,7 @@ impl Gray {
 
     fn watch_widget(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            while let Ok(cwd) = this.update(cx, |this, _| this.conv().cwd.clone()) {
+            while let Ok(cwd) = this.update(cx, |this, _| this.conv_at(0).cwd.clone()) {
                 let from = cwd.clone();
                 let task = cx
                     .background_executor()
@@ -615,7 +940,7 @@ impl Gray {
                 let text = task.await;
                 let wait = if text.is_some() { 500 } else { 5000 };
                 let _ = this.update(cx, |this, cx| {
-                    if this.conv().cwd == cwd && this.widget != text {
+                    if this.conv_at(0).cwd == cwd && this.widget != text {
                         this.widget = text;
                         this.sync(cx);
                     }
@@ -628,11 +953,24 @@ impl Gray {
         .detach();
     }
 
-    fn refocus(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn refocus(&self, window: &mut Window, cx: &mut Context<Self>) {
         if self.settings.is_some() {
-            self.settings_focus.focus(window, cx);
+            return self.settings_focus.focus(window, cx);
+        }
+        let key = if self.home && !self.boxed {
+            self.inbox().waiting.first().copied()
         } else {
-            self.composer.update(cx, |c, cx| c.focus(window, cx));
+            Some(self.talks[self.at].key)
+        };
+        let ask = key.and_then(|k| self.known(k)).and_then(|c| c.ask.as_ref());
+        match ask {
+            Some(ask) if ask.open() => {
+                let reply = ask.reply.clone();
+                reply.update(cx, |r, cx| r.focus(window, cx));
+            }
+            Some(ask) => ask.focus.clone().focus(window, cx),
+            None if self.home && !self.boxed => self.home_focus.focus(window, cx),
+            None => self.focus_composer(self.at, window, cx),
         }
     }
 
@@ -648,7 +986,9 @@ impl Gray {
             "model" => Act::Pick(Kinds::Models),
             "effort" if !self.efforts().is_empty() => Act::Pick(Kinds::Efforts),
             "theme" => Act::Pick(Kinds::Themes),
-            "changes" => Act::Changes,
+            "inbox" => Act::Home,
+            "split" => Act::Pick(Kinds::Split),
+            "changes" => Act::Pane("changes"),
             "sidebar" => Act::Sidebar,
             "settings" => Act::Settings,
             "next" => return self.step_session(1, window, cx),
@@ -724,7 +1064,7 @@ impl Gray {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.busy.remove(&name);
                 match done {
-                    Ok(()) => this.renew(cx),
+                    Ok(()) => this.renew(window, cx),
                     Err(e) => complain(e, window, cx),
                 }
                 this.reload(window, cx);
@@ -733,76 +1073,111 @@ impl Gray {
         .detach();
     }
 
-    fn renew(&mut self, cx: &mut Context<Self>) {
+    fn renew(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for conv in &mut self.convs {
             conv.stale = conv.engine.is_some();
+        }
+        if self.convs.iter().any(|c| c.stale && c.worked) {
+            window.push_notification(
+                Notification::new()
+                    .message("Sessions already in use change after you restart Gray."),
+                cx,
+            );
         }
         self.load_catalog(cx);
     }
 
     fn sync(&mut self, cx: &mut Context<Self>) {
-        let conv = self.conv();
-        let rows = model::rows(&conv.turns, conv.queued.len());
-        if rows != self.rows {
-            let head = rows
-                .iter()
-                .zip(&self.rows)
-                .take_while(|(a, b)| a == b)
-                .count();
-            let tail = rows[head..]
-                .iter()
-                .rev()
-                .zip(self.rows[head..].iter().rev())
-                .take_while(|(a, b)| a == b)
-                .count();
-            self.list
-                .splice(head..self.rows.len() - tail, rows.len() - tail - head);
-            self.rows = rows;
+        let headline = self.prefs.headline();
+        for side in 0..self.talks.len() {
+            let rows = match self.known(self.talks[side].key) {
+                Some(conv) => model::rows(&conv.turns, conv.queued.len(), headline),
+                None => Vec::new(),
+            };
+            let talk = &mut self.talks[side];
+            if rows != talk.rows {
+                let head = rows
+                    .iter()
+                    .zip(&talk.rows)
+                    .take_while(|(a, b)| a == b)
+                    .count();
+                let tail = rows[head..]
+                    .iter()
+                    .rev()
+                    .zip(talk.rows[head..].iter().rev())
+                    .take_while(|(a, b)| a == b)
+                    .count();
+                talk.list
+                    .splice(head..talk.rows.len() - tail, rows.len() - tail - head);
+                talk.rows = rows;
+            }
+            let key = talk.key;
+            if self.seen(key)
+                && let Some(id) = self.known(key).and_then(|c| c.session.clone())
+                && self.unread.remove(&id)
+            {
+                self.keep(cx);
+            }
         }
+        let empty = self.inbox().is_empty();
+        let typed = !self.typed_in(0, cx).trim().is_empty();
+        self.boxed = empty || self.boxed && typed;
         self.snapshot(cx);
         cx.notify();
     }
 
-    fn show(&mut self, key: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let draft = self.composer.read(cx).value().to_string();
-        if let Some(old) = self.by_key(self.current) {
-            old.draft = draft;
-        }
+    fn show(&mut self, side: usize, key: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.keys += 1;
         let used = self.keys;
-        self.current = key;
+        self.at = side;
+        if side == 0 {
+            self.home = false;
+            self.changes = None;
+            self.stats = (0, 0);
+        }
+        self.talks[side].key = key;
         let conv = self.conv_mut();
-        conv.unread = false;
         conv.used = used;
-        let draft = conv.draft.clone();
-        let left = self.current;
+        let slot = conv.slot();
+        let draft = self.draft(&slot).to_string();
+        let shown = [self.talks[0].key, self.talks[1].key];
+        let drafts = &self.drafts;
         self.convs.retain(|c| {
-            c.key == left || c.engine.is_some() || (!c.draft.is_empty() && c.session.is_some())
+            shown.contains(&c.key)
+                || c.engine.is_some()
+                || !c.files.is_empty()
+                || c.session.is_some() && drafts.contains_key(&c.slot())
         });
         self.picker = None;
         self.settings = None;
         self.recording = None;
-        self.changes = None;
-        self.stats = (0, 0);
-        self.composer.update(cx, |c, cx| {
+        let headline = self.prefs.headline();
+        let conv = self.conv();
+        let rows = model::rows(&conv.turns, conv.queued.len(), headline);
+        let hint = if rows.is_empty() {
+            "Ask Gray"
+        } else {
+            "Message"
+        };
+        let talk = &mut self.talks[side];
+        talk.rows = rows;
+        talk.list.reset(talk.rows.len());
+        talk.list.set_follow_mode(FollowMode::Tail);
+        talk.list.scroll_to_end();
+        talk.composer.update(cx, |c, cx| {
+            c.set_placeholder(hint, window, cx);
+            let end = draft.len();
             c.set_value(draft, window, cx);
-            c.focus(window, cx);
+            c.set_selected_range(end..end, cx);
         });
-        self.rows = model::rows(&self.conv().turns, self.conv().queued.len());
-        self.list.reset(self.rows.len());
-        self.list.set_follow_mode(FollowMode::Tail);
-        self.list.scroll_to_end();
-        window.set_window_title(&match self.title() {
-            t if t.is_empty() => "Gray".into(),
-            t => t,
-        });
-        self.prepare_reply(window, cx);
+        self.refocus(window, cx);
+        window.set_window_title(&self.title_of(self.conv_at(0)));
         self.refresh_changes(cx);
         self.save_window();
         self.sync(cx);
     }
 
-    fn show_new(&mut self, cwd: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_new(&mut self, side: usize, cwd: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.keys += 1;
         let key = self.keys;
         let (model, provider, effort) = self
@@ -811,23 +1186,64 @@ impl Gray {
             .max_by_key(|c| c.used)
             .map(|c| (c.model.clone(), c.provider.clone(), c.effort.clone()))
             .unwrap_or_default();
+        let twin = self.convs.iter().any(|c| c.blank() && c.cwd == cwd);
         self.convs.push(Conv {
             key,
             cwd,
             model,
             provider,
             effort,
+            twin,
+            fresh: true,
             ..Conv::default()
         });
-        self.show(key, window, cx);
-        self.reread(cx);
+        self.show(side, key, window, cx);
+        self.reread(key, cx);
     }
 
-    fn show_session(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(conv) = self.of_session(id) {
-            let key = conv.key;
-            self.show(key, window, cx);
-            self.reread(cx);
+    fn open_blank(
+        &mut self,
+        side: usize,
+        cwd: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let other = self.talks[1 - side].key;
+        let blank = self
+            .convs
+            .iter()
+            .find(|c| c.blank() && c.cwd == cwd && c.key != other)
+            .map(|c| c.key);
+        match blank {
+            Some(key) => self.show(side, key, window, cx),
+            None => self.show_new(side, cwd, window, cx),
+        }
+    }
+
+    fn go_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.conv_at(0).blank() {
+            let cwd = self.conv_at(0).cwd.clone();
+            self.open_blank(0, cwd, window, cx);
+        }
+        self.at = 0;
+        self.home = true;
+        self.settings = None;
+        self.boxed = self.inbox().is_empty();
+        self.refocus(window, cx);
+        window.set_window_title("Gray");
+    }
+
+    fn show_session(&mut self, side: usize, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(key) = self.of_session(id).map(|c| c.key) {
+            if self.talks[1 - side].key == key {
+                self.home = false;
+                self.settings = None;
+                self.at = 1 - side;
+                self.refocus(window, cx);
+                return;
+            }
+            self.show(side, key, window, cx);
+            self.reread(key, cx);
             return;
         }
         let Some(cwd) = self
@@ -847,16 +1263,15 @@ impl Gray {
             loading: true,
             ..Conv::default()
         });
-        self.show(key, window, cx);
-        self.reread(cx);
+        self.show(side, key, window, cx);
+        self.reread(key, cx);
     }
 
-    fn reread(&mut self, cx: &mut Context<Self>) {
-        let conv = self.conv();
-        if conv.engine.is_some() {
+    fn reread(&mut self, key: usize, cx: &mut Context<Self>) {
+        let Some(conv) = self.known(key).filter(|c| c.engine.is_none()) else {
             return;
-        }
-        let (key, dir, session) = (conv.key, reading_dir(&conv.cwd), conv.session.clone());
+        };
+        let (dir, session) = (reading_dir(&conv.cwd), conv.session.clone());
         let request = match &session {
             Some(id) => json!({"type": "history", "session": id}),
             None => json!({"type": "status"}),
@@ -867,7 +1282,7 @@ impl Gray {
         cx.spawn(async move |this, cx| {
             let answer = task.await;
             let _ = this.update(cx, |this, cx| {
-                let current = this.current == key;
+                let side = this.side_of(key);
                 let steps = this.prefs.open_steps();
                 let Some(conv) = this.by_key(key).filter(|c| c.engine.is_none()) else {
                     return;
@@ -903,12 +1318,11 @@ impl Gray {
                 if let Some(value) = unconfigured {
                     this.unconfigured = value;
                 }
-                if current {
-                    this.sync(cx);
-                    if first {
-                        this.list.reset(this.rows.len());
-                        this.list.scroll_to_end();
-                    }
+                this.sync(cx);
+                if let Some(side) = side.filter(|_| first) {
+                    let talk = &this.talks[side];
+                    talk.list.reset(talk.rows.len());
+                    talk.list.scroll_to_end();
                 }
             });
         })
@@ -951,12 +1365,16 @@ impl Gray {
                         })
                         .collect();
                     this.sessions.sort_by_key(|s| std::cmp::Reverse(s.at));
+                    if let Some(wanted) = &mut this.resume {
+                        let known = |id: &String| this.sessions.iter().any(|s| s.id == *id);
+                        let newest = this.sessions.first().map(|s| s.id.clone());
+                        *wanted = wanted.take().filter(known).or(newest);
+                    }
                 }
                 if std::mem::take(&mut this.list_again) {
                     this.refresh_sessions(cx);
                 }
-                this.snapshot(cx);
-                cx.notify();
+                this.sync(cx);
             });
         })
         .detach();
@@ -964,6 +1382,7 @@ impl Gray {
 
     fn load_catalog(&mut self, cx: &mut Context<Self>) {
         let dir = reading_dir(&self.conv().cwd);
+        self.cataloguing = true;
         let task = cx.background_executor().spawn(async move {
             query(
                 &dir,
@@ -974,8 +1393,10 @@ impl Gray {
             )
         });
         cx.spawn(async move |this, cx| {
-            if let Ok((_, mut answers)) = task.await {
-                let _ = this.update(cx, |this, cx| {
+            let answer = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.cataloguing = false;
+                if let Ok((_, mut answers)) = answer {
                     const HIDDEN: [&str; 6] =
                         ["new", "sessions", "update", "reload", "agentsmd", "help"];
                     this.commands = answers[1]["commands"]
@@ -994,22 +1415,23 @@ impl Gray {
                         }
                         this.filter(cx);
                     }
-                    this.snapshot(cx);
-                });
-            }
+                }
+                this.snapshot(cx);
+                cx.notify();
+            });
         })
         .detach();
     }
 
     pub fn refresh_changes(&mut self, cx: &mut Context<Self>) {
-        let (key, cwd) = (self.current, self.conv().cwd.clone());
+        let (key, cwd) = (self.talks[0].key, self.conv_at(0).cwd.clone());
         let task = cx
             .background_executor()
             .spawn(async move { DiffFile::parse(&git::diff(&cwd)).unwrap_or_default() });
         cx.spawn(async move |this, cx| {
             let files = task.await;
             let _ = this.update(cx, |this, cx| {
-                if this.current != key {
+                if this.talks[0].key != key {
                     return;
                 }
                 this.stats = files
@@ -1031,7 +1453,8 @@ impl Gray {
         let mut idle: Vec<(usize, usize)> = self
             .convs
             .iter()
-            .filter(|c| c.engine.is_some() && !c.running && c.key != key && c.key != self.current)
+            .filter(|c| c.engine.is_some() && !c.running && !c.worked && c.key != key)
+            .filter(|c| self.side_of(c.key).is_none())
             .map(|c| (c.used, c.key))
             .collect();
         idle.sort();
@@ -1046,7 +1469,7 @@ impl Gray {
         let Some(conv) = self.by_key(key) else {
             return false;
         };
-        if conv.stale && !conv.running {
+        if conv.stale && !conv.running && !conv.worked {
             conv.release();
         }
         if conv.engine.is_some() {
@@ -1073,11 +1496,7 @@ impl Gray {
                     for msg in batch {
                         this.receive(key, generation, msg, window, cx);
                     }
-                    if this.current == key {
-                        this.sync(cx);
-                    } else {
-                        cx.notify();
-                    }
+                    this.sync(cx);
                 });
                 if alive.is_err() {
                     break;
@@ -1120,7 +1539,8 @@ impl Gray {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let current = self.current == key;
+        let side = self.side_of(key);
+        let seen = self.seen(key);
         let steps = self.prefs.open_steps();
         let Some(conv) = self.by_key(key).filter(|c| c.generation == generation) else {
             return;
@@ -1164,9 +1584,20 @@ impl Gray {
         if let Some(id) = id
             && conv.session.as_deref() != Some(id)
         {
+            let old = conv.slot();
             conv.session = Some(id.to_string());
+            let new = conv.slot();
             relist = true;
+            if old != new
+                && let Some(text) = self.drafts.remove(&old)
+            {
+                self.drafts.insert(new, text);
+                self.keep(cx);
+            }
         }
+        let Some(conv) = self.by_key(key) else {
+            return;
+        };
         match kind.as_str() {
             "turn_start" => {
                 conv.begin(text_of(&row, "prompt"));
@@ -1177,7 +1608,7 @@ impl Gray {
             "tool_start" | "tool_call" => conv.turn().tool(&row),
             "tool_result" => {
                 conv.turn().tool(&row);
-                if current && self.changes_open {
+                if side == Some(0) && self.pane == Some("changes") {
                     self.refresh_changes(cx);
                 }
             }
@@ -1194,23 +1625,44 @@ impl Gray {
                     _ => Level::Error,
                 };
                 let text = text_of(&row, if kind == "say" { "text" } else { "message" });
+                if text.trim_start().starts_with("no provider configured") {
+                    self.unconfigured = true;
+                    return;
+                }
                 conv.notice(level, text, row["kind"] == "provider_retry", window, cx);
             }
             "ask" => {
-                conv.ask = Some(Ask {
+                let questions = row["questions"].as_array().cloned().unwrap_or_default();
+                if questions.is_empty() {
+                    return;
+                }
+                let reply = cx.new(|cx| InputState::new(window, cx));
+                let sub = cx.subscribe_in(
+                    &reply,
+                    window,
+                    move |this, _, ev: &InputEvent, window, cx| match ev {
+                        InputEvent::PressEnter { .. } => this.answer(key, None, window, cx),
+                        InputEvent::Change => cx.notify(),
+                        _ => {}
+                    },
+                );
+                let mut ask = Ask {
                     id: row["ask_id"].clone(),
-                    questions: row["questions"].as_array().cloned().unwrap_or_default(),
+                    questions,
                     at: 0,
                     picked: BTreeSet::new(),
                     cursor: 0,
                     answers: Map::new(),
-                });
-                if let Some(ask) = &mut conv.ask {
-                    ask.preselect();
-                }
-                conv.unread = !current;
-                if current {
-                    self.prepare_reply(window, cx);
+                    reply,
+                    focus: cx.focus_handle(),
+                    _sub: sub,
+                };
+                ask.preselect();
+                conv.ask = Some(ask);
+                self.prepare_reply(key, window, cx);
+                let calm = self.picker.is_none();
+                if seen && calm && side == Some(self.at) {
+                    self.refocus(window, cx);
                 }
             }
             "turn_end" => {
@@ -1221,19 +1673,25 @@ impl Gray {
                 if row["error"] == "no_provider" {
                     turn.push(Kind::Notice {
                         level: Level::Error,
-                        text: "No provider is connected.".into(),
+                        text: NO_MODEL.into(),
                     });
                 }
                 turn.finish(ok, interrupted, Some(took));
                 turn.open = steps;
                 conv.running = false;
                 conv.ask = None;
-                conv.unread = !current;
                 conv.post("status", json!({"type": "status"}));
                 relist = true;
-                if current {
+                let session = conv.session.clone();
+                self.count_changes(key, cx);
+                if side == Some(0) {
                     self.refresh_changes(cx);
-                    self.composer.update(cx, |c, cx| c.focus(window, cx));
+                }
+                if !seen {
+                    self.unread.extend(session);
+                    self.keep(cx);
+                } else if side == Some(self.at) && self.picker.is_none() {
+                    self.focus_composer(self.at, window, cx);
                 }
             }
             "result" => {
@@ -1258,7 +1716,13 @@ impl Gray {
                     Some("set_model") => conv.post("status", json!({"type": "status"})),
                     Some("history") if ok && !conv.running => {
                         if let Some(items) = row["items"].as_array() {
-                            conv.turns = model::from_history(items);
+                            let mut turns = model::from_history(items);
+                            if turns.len() == conv.turns.len() {
+                                for (new, old) in turns.iter_mut().zip(&conv.turns) {
+                                    new.changed = old.changed;
+                                }
+                            }
+                            conv.turns = turns;
                         }
                     }
                     Some("status") if ok => {
@@ -1278,8 +1742,56 @@ impl Gray {
         }
     }
 
+    fn count_changes(&self, key: usize, cx: &mut Context<Self>) {
+        let Some(conv) = self.known(key) else {
+            return;
+        };
+        let Some((at, before)) = conv
+            .turns
+            .last()
+            .and_then(|t| Some((t.started, t.before.clone()?)))
+        else {
+            return;
+        };
+        let cwd = conv.cwd.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { git::differing(&before, &git::marks(&cwd)) });
+        cx.spawn(async move |this, cx| {
+            let changed = task.await;
+            let _ = this.update(cx, |this, cx| {
+                let conv = this.by_key(key);
+                let turn = conv.and_then(|c| c.turns.iter_mut().find(|t| t.started == at));
+                if let Some(turn) = turn {
+                    turn.changed = Some(changed);
+                    this.sync(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn mark_changes(&self, key: usize, cx: &mut Context<Self>) {
+        let Some(cwd) = self.known(key).map(|c| c.cwd.clone()) else {
+            return;
+        };
+        let task = cx
+            .background_executor()
+            .spawn(async move { git::marks(&cwd) });
+        cx.spawn(async move |this, cx| {
+            let marks = task.await;
+            let _ = this.update(cx, |this, _| {
+                let turn = this.by_key(key).and_then(|c| c.turns.last_mut());
+                if let Some(turn) = turn.filter(|t| t.running) {
+                    turn.before = Some(marks);
+                }
+            });
+        })
+        .detach();
+    }
+
     fn lost(&mut self, key: usize, reason: String, window: &mut Window, cx: &mut Context<Self>) {
-        let current = self.current == key;
+        let side = self.side_of(key);
         let Some(conv) = self.by_key(key) else { return };
         conv.release();
         conv.running = false;
@@ -1303,29 +1815,32 @@ impl Gray {
             texts.push(prompt.text);
             conv.files.extend(prompt.files);
         }
+        let slot = conv.slot();
         if texts.is_empty() {
             return;
         }
-        if current {
-            let typed = self.composer.read(cx).value().to_string();
-            texts.push(typed);
-            texts.retain(|t| !t.is_empty());
-            self.composer
-                .update(cx, |c, cx| c.set_value(texts.join("\n\n"), window, cx));
-        } else {
-            texts.push(conv.draft.clone());
-            texts.retain(|t| !t.is_empty());
-            conv.draft = texts.join("\n\n");
+        texts.push(match side {
+            Some(side) => self.typed_in(side, cx),
+            None => self.draft(&slot).to_string(),
+        });
+        texts.retain(|t| !t.is_empty());
+        let text = texts.join("\n\n");
+        if let Some(side) = side {
+            self.talks[side]
+                .composer
+                .update(cx, |c, cx| c.set_value(text.clone(), window, cx));
         }
+        self.redraft(slot, text, cx);
     }
 
     fn typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.remember(self.at, cx);
         let (value, cursor) = {
-            let composer = self.composer.read(cx);
+            let composer = self.talks[self.at].composer.read(cx);
             (composer.value().to_string(), composer.cursor())
         };
         if !value.is_empty() && self.conv().session.is_none() && !self.conv().loading {
-            self.ensure_engine(self.current, window, cx);
+            self.ensure_engine(self.talks[self.at].key, window, cx);
         }
         let before = value.get(..cursor).unwrap_or(&value);
         let token = before
@@ -1392,11 +1907,11 @@ impl Gray {
     fn filter(&mut self, cx: &mut Context<Self>) {
         let query = match self.picker.as_ref().map(|p| p.kind) {
             Some(Kinds::Slash) => {
-                let value = self.composer.read(cx).value();
+                let value = self.talks[self.at].composer.read(cx).value();
                 value.strip_prefix('/').unwrap_or_default().to_string()
             }
             Some(Kinds::Files) => {
-                let composer = self.composer.read(cx);
+                let composer = self.talks[self.at].composer.read(cx);
                 let value = composer.value();
                 let before = value.get(..composer.cursor()).unwrap_or_default();
                 before.rsplit('@').next().unwrap_or_default().to_string()
@@ -1427,7 +1942,7 @@ impl Gray {
                             .map(|s| (s, c))
                     })
                     .collect();
-                found.sort_by_key(|(s, _)| *s);
+                found.sort_by_key(|(s, c)| (c.group, *s));
                 picker.shown = found
                     .into_iter()
                     .take(200)
@@ -1443,6 +1958,7 @@ impl Gray {
             icon,
             title: title.into(),
             detail: detail.into(),
+            group: "",
             act,
         };
         let commands = self.commands.iter().map(|(name, about)| {
@@ -1503,7 +2019,7 @@ impl Gray {
             Kinds::Efforts => self
                 .efforts()
                 .iter()
-                .map(|e| choice(GIcon::Star, e, "", Act::Effort(e.clone())))
+                .map(|e| choice(GIcon::Effort, e, "", Act::Effort(e.clone())))
                 .collect(),
             Kinds::TextFonts | Kinds::CodeFonts => {
                 let code = kind == Kinds::CodeFonts;
@@ -1523,7 +2039,9 @@ impl Gray {
                 names.dedup();
                 std::iter::once((own.to_string(), None))
                     .chain(names.into_iter().map(|n| (n.clone(), Some(json!(n)))))
-                    .map(|(name, value)| choice(GIcon::FileText, &name, "", Act::Set(key, value)))
+                    .map(|(name, value)| {
+                        choice(GIcon::FileText, &name, "", Act::Set(vec![key], value))
+                    })
                     .collect()
             }
             Kinds::Themes => {
@@ -1541,6 +2059,56 @@ impl Gray {
                     choice(GIcon::SquareTerminal, &id, about, Act::Record(id.clone()))
                 })
                 .collect(),
+            Kinds::Placeable => {
+                let items = self.prefs.items();
+                self.commands
+                    .iter()
+                    .map(|(name, about)| (format!("/{name}"), about))
+                    .filter(|(id, _)| !items.contains(id))
+                    .map(|(id, about)| {
+                        let mut items = items.clone();
+                        items.push(id.clone());
+                        let act = Act::Set(vec!["sidebar", "items"], Some(json!(items)));
+                        choice(GIcon::SquareTerminal, &id, about, act)
+                    })
+                    .collect()
+            }
+            Kinds::Looks => {
+                let own = [choice(GIcon::Theme, "No look", "", Act::Look(None))];
+                let saved = prefs::looks();
+                own.into_iter()
+                    .chain(
+                        saved
+                            .into_iter()
+                            .map(|n| choice(GIcon::Theme, &n, "", Act::Look(Some(n.clone())))),
+                    )
+                    .collect()
+            }
+            Kinds::Split => {
+                let mut out = vec![choice(GIcon::Plus, "New session", "", Act::BesideNew)];
+                let main = self.conv_at(0).session.as_ref();
+                let grouped = |group, mut c: Choice| {
+                    c.group = group;
+                    c
+                };
+                out.extend(
+                    views::at(Place::Pane)
+                        .filter(|v| v.id != "session")
+                        .filter(|v| v.id != "widget" || self.widget.is_some())
+                        .map(|v| {
+                            let plugin = plugins::widget_name().filter(|_| v.id == "widget");
+                            let detail = plugin.unwrap_or_default();
+                            grouped("Panels", choice(v.icon, v.title, &detail, v.open()))
+                        }),
+                );
+                let beside = self.sessions.iter().filter(|s| Some(&s.id) != main);
+                out.extend(beside.map(|s| {
+                    let act = Act::Beside(s.id.clone());
+                    let project = folder_name(&s.cwd);
+                    grouped("Sessions", choice(GIcon::FileText, &s.title, &project, act))
+                }));
+                out
+            }
             Kinds::Everything => {
                 let shortcuts = self.prefs.shortcuts();
                 let mut out: Vec<Choice> = COMMANDS
@@ -1557,6 +2125,7 @@ impl Gray {
                         choice(c.icon, c.title, &keys, Act::Run(c.id))
                     })
                     .collect();
+                out.push(choice(GIcon::Plug, "Plugins", "", Act::Tab(Tab::Plugins)));
                 out.extend(commands);
                 out.extend(self.sessions.iter().map(|s| {
                     choice(
@@ -1579,8 +2148,11 @@ impl Gray {
             .filter(|p| p["connected"] == true || p["detected"] == true || p["kind"] == "free")
     }
 
-    pub fn efforts(&self) -> Vec<String> {
-        let conv = self.conv();
+    fn efforts(&self) -> Vec<String> {
+        self.efforts_of(self.conv())
+    }
+
+    pub fn efforts_of(&self, conv: &Conv) -> Vec<String> {
         let matching = |p: &&Value| conv.provider.is_empty() || p["id"] == conv.provider.as_str();
         self.providers()
             .filter(matching)
@@ -1594,8 +2166,7 @@ impl Gray {
             .collect()
     }
 
-    pub fn model_name(&self) -> String {
-        let conv = self.conv();
+    pub fn model_name(&self, conv: &Conv) -> String {
         self.providers()
             .flat_map(|p| p["models"].as_array().into_iter().flatten())
             .find(|m| m["id"] == conv.model.as_str())
@@ -1653,7 +2224,7 @@ impl Gray {
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(picker) = self.picker.take() {
             if picker.kind.inline() {
-                let composer = self.composer.read(cx);
+                let composer = self.talks[self.at].composer.read(cx);
                 let value = composer.value();
                 let before = value.get(..composer.cursor()).unwrap_or_default();
                 self.dismissed = before
@@ -1674,10 +2245,13 @@ impl Gray {
             self.refocus(window, cx);
         } else if self.settings.is_some() {
             self.act(Act::Settings, window, cx);
-        } else if self.conv().running {
+        } else if self.conv().running && !self.home {
             self.act(Act::Stop, window, cx);
-        } else if self.changes_open {
-            self.act(Act::Changes, window, cx);
+        } else if self.drawer {
+            self.drawer = false;
+            cx.notify();
+        } else if self.pane.is_some() && !self.home {
+            self.act(Act::Unpane, window, cx);
         }
     }
 
@@ -1685,6 +2259,11 @@ impl Gray {
         if self.picker.as_ref().is_some_and(|p| p.kind == kind) {
             return self.dismiss(window, cx);
         }
+        if kind == Kinds::Split {
+            self.home = false;
+            self.settings = None;
+        }
+        self.drawer = false;
         let all = self.choices(kind, cx);
         self.picker = Some(Picker {
             kind,
@@ -1703,7 +2282,9 @@ impl Gray {
                 Kinds::Folders => "Folder",
                 Kinds::TextFonts | Kinds::CodeFonts => "Font",
                 Kinds::Themes => "Theme",
-                Kinds::Bindable => "Command",
+                Kinds::Bindable | Kinds::Placeable => "Command",
+                Kinds::Looks => "Look",
+                Kinds::Split => "Session or panel",
                 _ => "Search",
             };
             s.set_placeholder(hint, window, cx);
@@ -1721,36 +2302,69 @@ impl Gray {
             self.refocus(window, cx);
         }
         self.recording = None;
-        let key = self.current;
+        if !matches!(act, Act::Sidebar | Act::Pin(_) | Act::Pick(_)) {
+            self.drawer = false;
+        }
+        let key = self.talks[self.at].key;
         match act {
-            Act::New => {
-                let cwd = self.conv().cwd.clone();
-                self.act(Act::NewIn(cwd), window, cx);
+            Act::Home => self.go_home(window, cx),
+            Act::Show(key) => match self.known(key).map(|c| c.session.clone()) {
+                Some(Some(id)) => return self.act(Act::Open(id), window, cx),
+                Some(None) => self.show(0, key, window, cx),
+                None => {}
+            },
+            Act::Pane(id) => {
+                let open = !self.home && self.settings.is_none() && self.pane == Some(id);
+                self.home = false;
+                self.settings = None;
+                self.talks[1].key = 0;
+                self.at = 0;
+                self.pane = (!open).then_some(id);
+                self.refresh_changes(cx);
+                self.refocus(window, cx);
             }
-            Act::NewIn(cwd) => {
-                let blank = self
-                    .convs
-                    .iter()
-                    .find(|c| c.session.is_none() && c.turns.is_empty() && c.cwd == cwd)
-                    .map(|c| c.key);
-                match blank {
-                    Some(key) => self.show(key, window, cx),
-                    None => self.show_new(cwd, window, cx),
+            Act::Unpane => {
+                self.pane = None;
+                self.talks[1].key = 0;
+                self.at = 0;
+                self.refocus(window, cx);
+            }
+            Act::Beside(id) => {
+                if self.conv_at(0).session.as_ref() != Some(&id) {
+                    self.pane = Some("session");
+                    self.home = false;
+                    self.show_session(1, &id, window, cx);
                 }
+            }
+            Act::BesideNew => {
+                let cwd = self.conv_at(0).cwd.clone();
+                self.pane = Some("session");
+                self.home = false;
+                self.open_blank(1, cwd, window, cx);
+            }
+            Act::New => {
+                let cwd = self.conv_at(0).cwd.clone();
+                self.open_blank(0, cwd, window, cx);
             }
             Act::Open(id) => {
                 self.trail.truncate(self.place + 1);
-                for next in self.conv().session.clone().into_iter().chain([id.clone()]) {
+                for next in self
+                    .conv_at(0)
+                    .session
+                    .clone()
+                    .into_iter()
+                    .chain([id.clone()])
+                {
                     if self.trail.last() != Some(&next) {
                         self.trail.push(next);
                     }
                 }
                 self.place = self.trail.len() - 1;
-                self.show_session(&id, window, cx)
+                self.show_session(0, &id, window, cx)
             }
             Act::Go(by) => {
                 if let Some(to) = self.onward(by) {
-                    if let Some(here) = self.conv().session.clone()
+                    if let Some(here) = self.conv_at(0).session.clone()
                         && self.trail.get(self.place) != Some(&here)
                     {
                         self.trail.truncate(self.place + 1);
@@ -1758,21 +2372,26 @@ impl Gray {
                     }
                     self.place = to;
                     let id = self.trail[to].clone();
-                    self.show_session(&id, window, cx)
+                    self.show_session(0, &id, window, cx)
                 }
             }
             Act::Folder(cwd) => {
-                let blank = self.conv().session.is_none() && self.conv().turns.is_empty();
-                if !blank {
-                    return self.act(Act::NewIn(cwd), window, cx);
+                if !self.conv().blank() {
+                    self.open_blank(self.at, cwd, window, cx);
+                    return self.sync(cx);
                 }
+                let side = self.at;
                 let conv = self.conv_mut();
+                let old = conv.slot();
                 conv.release();
+                conv.session = None;
                 conv.cwd = cwd;
                 conv.trouble = None;
+                self.redraft(old, String::new(), cx);
+                self.remember(side, cx);
                 self.refresh_changes(cx);
                 self.save_window();
-                self.reread(cx);
+                self.reread(key, cx);
             }
             Act::Browse => self.browse(true, window, cx),
             Act::Attach => self.browse(false, window, cx),
@@ -1785,15 +2404,13 @@ impl Gray {
                 self.send(key, "set_model", row, window, cx);
             }
             Act::Pick(kind) => return self.open_picker(kind, window, cx),
-            Act::Changes => {
-                self.changes_open = !self.changes_open;
-                if self.changes_open {
-                    self.refresh_changes(cx);
-                }
-            }
             Act::Sidebar => {
-                self.sidebar = !self.sidebar;
-                self.save_window();
+                if window.viewport_size().width < px(NARROW) {
+                    self.drawer = !self.drawer;
+                } else {
+                    self.sidebar = !self.sidebar;
+                    self.save_window();
+                }
             }
             Act::Pin(id) => {
                 match self.pinned.iter().position(|p| *p == id) {
@@ -1807,7 +2424,7 @@ impl Gray {
             Act::Settings => {
                 self.settings = match self.settings {
                     Some(_) => None,
-                    None => Some(Tab::Appearance),
+                    None => Some(Tab::Layout),
                 };
                 self.refocus(window, cx);
             }
@@ -1815,7 +2432,25 @@ impl Gray {
                 self.settings = Some(tab);
                 self.refocus(window, cx);
             }
-            Act::Set(at, value) => self.save(&[at], value, window, cx),
+            Act::Set(at, value) => self.save(&at, value, window, cx),
+            Act::Look(name) => {
+                self.save(&["look"], name.map(|n| json!(n)), window, cx);
+            }
+            Act::SaveLook => {
+                let name = self.look_name.read(cx).value().trim().to_string();
+                match self.prefs.clone().save_look(&name) {
+                    Ok(()) => {
+                        self.look_name
+                            .update(cx, |i, cx| i.set_value("", window, cx));
+                        self.reload(window, cx);
+                    }
+                    Err(e) => complain(e, window, cx),
+                }
+            }
+            Act::Clear => match self.prefs.clone().clear() {
+                Ok(()) => self.reload(window, cx),
+                Err(e) => complain(e, window, cx),
+            },
             Act::Uncolor => self.recolor(Map::new(), window, cx),
             Act::Record(id) => {
                 self.recording = Some(id);
@@ -1825,7 +2460,7 @@ impl Gray {
             Act::Toggle(name, on) => self.toggle_plugin(name, on, window, cx),
             Act::Choose(plugin, option, value) => {
                 match plugins::choose(&plugin, &option, value) {
-                    Ok(()) => self.renew(cx),
+                    Ok(()) => self.renew(window, cx),
                     Err(e) => complain(e, window, cx),
                 }
                 self.reload(window, cx);
@@ -1852,19 +2487,21 @@ impl Gray {
         if self.picker.as_ref().is_some_and(|p| p.kind.inline()) {
             self.picker = None;
         }
-        self.composer.update(cx, |c, cx| {
+        self.talks[self.at].composer.update(cx, |c, cx| {
             c.set_value(text.to_string(), window, cx);
+            c.set_selected_range(text.len()..text.len(), cx);
             let line = text.matches('\n').count() as u32;
             let last = text.rsplit('\n').next().unwrap_or_default();
             let column = last.encode_utf16().count() as u32;
             c.set_cursor_position(Position::new(line, column), window, cx);
             c.focus(window, cx);
         });
+        self.remember(self.at, cx);
     }
 
     fn mention(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         let (value, cursor) = {
-            let composer = self.composer.read(cx);
+            let composer = self.talks[self.at].composer.read(cx);
             (composer.value().to_string(), composer.cursor())
         };
         let before = value.get(..cursor).unwrap_or(&value);
@@ -1932,7 +2569,8 @@ impl Gray {
         self.sync(cx);
     }
 
-    pub fn detach(&mut self, at: usize, cx: &mut Context<Self>) {
+    pub fn detach(&mut self, side: usize, at: usize, cx: &mut Context<Self>) {
+        self.at = side;
         self.conv_mut().files.remove(at);
         self.sync(cx);
     }
@@ -1978,7 +2616,12 @@ impl Gray {
         if self.picker.as_ref().is_some_and(|p| p.kind.inline()) && self.accept(window, cx) {
             return;
         }
-        let text = self.composer.read(cx).value().trim().to_string();
+        let text = self.talks[self.at]
+            .composer
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
         if text.is_empty() && self.conv().files.is_empty() || self.conv().loading {
             return;
         }
@@ -2001,11 +2644,13 @@ impl Gray {
                 return;
             }
         }
-        let key = self.current;
+        let key = self.talks[self.at].key;
         if !self.ensure_engine(key, window, cx) {
             self.sync(cx);
             return;
         }
+        self.home = false;
+        let side = self.at;
         let conv = self.conv_mut();
         let files = std::mem::take(&mut conv.files);
         let row = json!({"type": "prompt", "text": text, "attachments": files});
@@ -2017,16 +2662,22 @@ impl Gray {
             turn.push(Kind::User { text, files });
             conv.turns.push(turn);
             conv.running = true;
+            conv.worked = true;
+            self.mark_changes(key, cx);
         }
-        self.send(key, "prompt", row, window, cx);
         self.fill("", window, cx);
+        self.send(key, "prompt", row, window, cx);
         self.sync(cx);
-        self.list.set_follow_mode(FollowMode::Tail);
-        self.list.scroll_to_end();
+        let talk = &self.talks[side];
+        talk.composer
+            .update(cx, |c, cx| c.set_placeholder("Message", window, cx));
+        talk.list.set_follow_mode(FollowMode::Tail);
+        talk.list.scroll_to_end();
     }
 
     fn run_command(&mut self, line: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let key = self.current;
+        let key = self.talks[self.at].key;
+        self.home = false;
         let name = line.split_whitespace().next().unwrap_or_default();
         let rewrites = REWRITES.contains(&name);
         let conv = self.conv_mut();
@@ -2038,6 +2689,7 @@ impl Gray {
             return;
         }
         conv.rewriting = rewrites;
+        conv.worked = true;
         if !rewrites {
             let mut turn = Turn::new(model::now());
             turn.confirmed = true;
@@ -2051,77 +2703,93 @@ impl Gray {
         self.send(key, "command", row, window, cx);
     }
 
-    fn prepare_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(question) = self.conv().ask.as_ref().and_then(|a| a.questions.get(a.at)) else {
+    fn prepare_reply(&mut self, key: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ask) = self.known(key).and_then(|c| c.ask.as_ref()) else {
             return;
         };
-        let masked = question["masked"] == true;
-        let open = question["options"].as_array().is_none_or(|o| o.is_empty());
-        self.reply.update(cx, |r, cx| {
+        let masked = ask.question()["masked"] == true;
+        let hint = if ask.open() {
+            "Your answer"
+        } else {
+            "Something else"
+        };
+        ask.reply.clone().update(cx, |r, cx| {
             r.set_masked(masked, window, cx);
+            r.set_placeholder(hint, window, cx);
             r.set_value("", window, cx);
-            if open {
-                r.focus(window, cx);
-            }
         });
-        if !open {
-            self.ask_focus.focus(window, cx);
-        }
     }
 
-    pub fn ask_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.ask_focus.is_focused(window) {
-            return;
-        }
-        let Some(ask) = &mut self.conv_mut().ask else {
+    pub fn ask_key(
+        &mut self,
+        key: usize,
+        pressed: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ask) = self.by_key(key).and_then(|c| c.ask.as_mut()) else {
             return;
         };
-        let question = &ask.questions[ask.at];
+        if !ask.focus.is_focused(window) {
+            return;
+        }
+        let question = ask.question();
         let multi = question["multi"] == true;
         let options = question["options"].as_array().cloned().unwrap_or_default();
         if options.is_empty() {
             return;
         }
         let label = |i: usize| options.get(i).map(|o| text_of(o, "label"));
-        match key {
-            "up" => ask.cursor = (ask.cursor + options.len() - 1) % options.len(),
-            "down" => ask.cursor = (ask.cursor + 1) % options.len(),
-            "enter" if multi => return self.answer(None, window, cx),
+        match pressed {
+            "up" | "left" => ask.cursor = (ask.cursor + options.len() - 1) % options.len(),
+            "down" | "right" => ask.cursor = (ask.cursor + 1) % options.len(),
+            "enter" if multi => return self.answer(key, None, window, cx),
             "enter" | "space" => {
                 if let Some(label) = label(ask.cursor) {
-                    return self.toggle_answer(&label, window, cx);
+                    return self.toggle_answer(key, &label, window, cx);
                 }
             }
             _ => {
-                let picked = key.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
+                let picked = pressed.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
                 if let Some(label) = picked.and_then(label) {
-                    return self.toggle_answer(&label, window, cx);
+                    return self.toggle_answer(key, &label, window, cx);
                 }
             }
         }
         self.sync(cx);
     }
 
-    pub fn toggle_answer(&mut self, label: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(ask) = &mut self.conv_mut().ask else {
+    pub fn toggle_answer(
+        &mut self,
+        key: usize,
+        label: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ask) = self.by_key(key).and_then(|c| c.ask.as_mut()) else {
             return;
         };
-        if ask.questions[ask.at]["multi"] == true {
+        if ask.question()["multi"] == true {
             if !ask.picked.remove(label) {
                 ask.picked.insert(label.to_string());
             }
             self.sync(cx);
         } else {
-            self.answer(Some(label.to_string()), window, cx);
+            self.answer(key, Some(label.to_string()), window, cx);
         }
     }
 
-    pub fn answer(&mut self, label: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        let typed = self.reply.read(cx).value().trim().to_string();
-        let key = self.current;
-        let Some(ask) = &mut self.conv_mut().ask else {
+    pub fn answer(
+        &mut self,
+        key: usize,
+        label: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ask) = self.by_key(key).and_then(|c| c.ask.as_mut()) else {
             return;
         };
+        let typed = ask.reply.read(cx).value().trim().to_string();
         let mut labels: Vec<String> = match label {
             Some(label) => vec![label],
             None => std::mem::take(&mut ask.picked).into_iter().collect(),
@@ -2132,37 +2800,40 @@ impl Gray {
         if labels.is_empty() {
             return;
         }
-        let id = text_of(&ask.questions[ask.at], "id");
+        let id = text_of(ask.question(), "id");
         ask.answers.insert(id, json!(labels));
         ask.at += 1;
         if ask.at < ask.questions.len() {
             ask.preselect();
-            self.prepare_reply(window, cx);
+            self.prepare_reply(key, window, cx);
         } else {
             let row = json!({"type": "approve", "ask_id": ask.id, "answers": ask.answers});
-            self.conv_mut().ask = None;
+            if let Some(conv) = self.by_key(key) {
+                conv.ask = None;
+            }
             self.send(key, "approve", row, window, cx);
-            self.composer.update(cx, |c, cx| c.focus(window, cx));
         }
         self.sync(cx);
+        self.refocus(window, cx);
     }
 
-    pub fn toggle(&mut self, row: Row, cx: &mut Context<Self>) {
+    pub fn toggle(&mut self, side: usize, row: Row, cx: &mut Context<Self>) {
+        self.at = side;
         let conv = self.conv_mut();
         match row {
-            Row::Head(t) => conv.turns[t].open = !conv.turns[t].open,
+            Row::Head(t) | Row::Foot(t) => conv.turns[t].open = !conv.turns[t].open,
             Row::Item(t, i) => {
                 let item = &mut conv.turns[t].items[i];
                 item.open = !item.open;
             }
             _ => {}
         }
-        self.list.pause_following_tail();
+        self.talks[side].list.pause_following_tail();
         self.sync(cx);
     }
 
     pub fn onward(&self, by: isize) -> Option<usize> {
-        let here = self.conv().session.as_ref();
+        let here = self.conv_at(0).session.as_ref();
         let to = if by < 0 && self.trail.get(self.place) != here {
             self.place
         } else {
@@ -2178,7 +2849,7 @@ impl Gray {
             .map(|i| self.sessions[i].id.clone())
             .collect();
         let at = self
-            .conv()
+            .conv_at(0)
             .session
             .as_ref()
             .and_then(|id| order.iter().position(|o| o == id));
@@ -2199,26 +2870,40 @@ impl Gray {
     }
 
     pub fn listed(&self) -> Vec<usize> {
+        let mut rest: Vec<usize> = (0..self.sessions.len())
+            .filter(|i| !self.pinned.contains(&self.sessions[*i].id))
+            .collect();
+        if self.prefs.group() == "project" {
+            let first: HashMap<&Path, usize> = rest
+                .iter()
+                .rev()
+                .map(|i| (self.sessions[*i].cwd.as_path(), *i))
+                .collect();
+            rest.sort_by_key(|i| first.get(self.sessions[*i].cwd.as_path()).copied());
+        }
         let mut out = self.pinned();
-        out.extend(
-            (0..self.sessions.len()).filter(|i| !self.pinned.contains(&self.sessions[*i].id)),
-        );
+        out.append(&mut rest);
         out
     }
 
     pub fn arrange(&mut self) {
         let listed = self.listed();
         let pinned = self.pinned().len();
+        let group = self.prefs.group();
         let mut side = Vec::with_capacity(listed.len() + 5);
         let mut last = None;
         for (at, i) in listed.into_iter().enumerate() {
             let label = if at < pinned {
-                "Pinned"
+                "Pinned".into()
             } else {
-                day(self.sessions[i].at)
+                match group {
+                    "project" => folder_name(&self.sessions[i].cwd),
+                    "none" => "Sessions".into(),
+                    _ => day(self.sessions[i].at).to_string(),
+                }
             };
-            if last != Some(label) {
-                side.push(Side::Label(label));
+            if last.as_ref() != Some(&label) {
+                side.push(Side::Label(label.clone()));
                 last = Some(label);
             }
             side.push(Side::Session(i));
@@ -2244,11 +2929,10 @@ impl Gray {
         self.side = side;
     }
 
-    fn snapshot(&self, cx: &App) {
-        let Some(path) = std::env::var_os("GRAY_GUI_STATE") else {
-            return;
+    fn shown(&self, side: usize) -> Vec<Value> {
+        let Some(conv) = self.known(self.talks[side].key) else {
+            return Vec::new();
         };
-        let conv = self.conv();
         let item = |t: usize, i: usize| {
             let item = &conv.turns[t].items[i];
             match &item.kind {
@@ -2257,7 +2941,7 @@ impl Gray {
                 Kind::Text(text) => json!({"text": text}),
                 Kind::Tool(t) => json!({
                     "tool": t.title(), "subject": t.subject(), "output": t.output,
-                    "failed": t.failed, "done": t.done, "open": item.open,
+                    "exit": t.exit, "failed": t.failed, "done": t.done, "open": item.open,
                 }),
                 Kind::Notice { text, level } => {
                     json!({"notice": text, "level": format!("{level:?}")})
@@ -2265,21 +2949,52 @@ impl Gray {
                 Kind::Compacted => json!("compacted"),
             }
         };
-        let rows: Vec<Value> = self
-            .rows
-            .iter()
-            .map(|row| match *row {
-                Row::Head(t) => json!({"head": conv.turns[t].headline()}),
-                Row::Item(t, i) => item(t, i),
-                Row::Foot(_) => json!("foot"),
-                Row::Queued(q) => json!({"queued": conv.queued[q].text}),
-            })
-            .collect();
+        let rows = self.talks[side].rows.iter();
+        rows.map(|row| match *row {
+            Row::Head(t) => json!({"head": conv.turns[t].headline()}),
+            Row::Item(t, i) => item(t, i),
+            Row::Foot(t) if self.prefs.headline() => json!({"foot": conv.turns[t].headline()}),
+            Row::Foot(_) => json!({"foot": ""}),
+            Row::Queued(q) => json!({"queued": conv.queued[q].text}),
+        })
+        .collect()
+    }
+
+    fn snapshot(&self, cx: &App) {
+        let Some(path) = std::env::var_os("GRAY_GUI_STATE") else {
+            return;
+        };
+        let shown = [0, 1].map(|side| self.shown(side));
+        let conv = self.conv_at(0);
+        let inbox = self.inbox();
+        let named = |keys: &[usize]| -> Vec<String> {
+            let convs = keys.iter().filter_map(|k| self.known(*k));
+            convs.map(|c| self.title_of(c)).collect()
+        };
         let state = json!({
+            "home": self.home,
+            "boxed": self.boxed,
+            "at": self.at,
+            "inbox": {
+                "waiting": named(&inbox.waiting),
+                "finished": inbox.finished,
+                "working": named(&inbox.working),
+            },
+            "unread": self.unread,
+            "drafts": self.drafts,
+            "pane": {
+                "view": self.pane,
+                "width": self.pane_width,
+                "session": (self.talks[1].key != 0).then(|| &self.conv_at(1).session),
+                "rows": shown[1],
+                "draft": self.typed_in(1, cx),
+            },
+            "drawer": self.drawer,
+            "worked": self.convs.iter().filter(|c| c.engine.is_some() && c.worked).count(),
             "session": conv.session,
             "folder": conv.cwd,
             "sidebar": {"width": self.sidebar_width, "pinned": self.pinned},
-            "title": self.title(),
+            "title": self.title_of(conv),
             "running": conv.running,
             "loading": conv.loading,
             "live": self.convs.iter().filter(|c| c.engine.is_some()).count(),
@@ -2289,10 +3004,10 @@ impl Gray {
             "context": conv.context,
             "trouble": conv.trouble,
             "unconfigured": self.unconfigured,
-            "rows": rows,
-            "following": self.list.is_following_tail(),
-            "ask": conv.ask.as_ref().map(|a| &a.questions[a.at]),
-            "draft": self.composer.read(cx).value().to_string(),
+            "rows": shown[0],
+            "following": self.talks[0].list.is_following_tail(),
+            "ask": conv.ask.as_ref().map(|a| a.question()),
+            "draft": self.typed_in(0, cx),
             "files": conv.files,
             "sessions": self.sessions.iter().map(|s| &s.title).collect::<Vec<_>>(),
             "models": self.providers().map(|p| p["models"].as_array().map_or(0, Vec::len)).sum::<usize>(),
@@ -2313,14 +3028,15 @@ impl Gray {
                 "text": f32::from(cx.theme().font_size),
             },
             "settings": self.settings.map(|t| format!("{t:?}")),
-            "prefs": self.prefs.0,
+            "prefs": self.prefs.own,
+            "cataloguing": self.cataloguing,
             "recording": self.recording,
             "skins": self.skins.iter().map(|s| &s.id).collect::<Vec<_>>(),
             "plugins": self.plugins.iter().map(|p| json!([
                 p.name, p.enabled, p.options.iter().map(|o| &o.value).collect::<Vec<_>>(),
             ])).collect::<Vec<_>>(),
             "widget": self.widget,
-            "changes": {"open": self.changes_open, "added": self.stats.0, "removed": self.stats.1},
+            "changes": {"open": self.pane == Some("changes"), "added": self.stats.0, "removed": self.stats.1},
         });
         let path = PathBuf::from(path);
         let part = path.with_extension("part");
@@ -2331,6 +3047,16 @@ impl Gray {
 }
 
 impl Ask {
+    pub fn question(&self) -> &Value {
+        self.questions.get(self.at).unwrap_or(&Value::Null)
+    }
+
+    pub fn open(&self) -> bool {
+        self.question()["options"]
+            .as_array()
+            .is_none_or(|o| o.is_empty())
+    }
+
     fn preselect(&mut self) {
         self.picked.clear();
         self.cursor = 0;
@@ -2344,6 +3070,20 @@ impl Ask {
 }
 
 impl Conv {
+    pub fn blank(&self) -> bool {
+        self.fresh && self.turns.is_empty()
+    }
+
+    fn slot(&self) -> String {
+        match &self.session {
+            Some(id) if !self.blank() => id.clone(),
+            _ => {
+                let twin = if self.twin { "2" } else { "" };
+                format!("new{twin}:{}", self.cwd.display())
+            }
+        }
+    }
+
     fn greet(&mut self, row: &Value) {
         self.model = text_of(row, "model");
         self.effort = text_of(row, "effort");
@@ -2394,6 +3134,7 @@ impl Conv {
 
     fn begin(&mut self, text: String) {
         self.running = true;
+        self.worked = true;
         if let Some(turn) = self.turns.last_mut().filter(|t| t.running && !t.confirmed) {
             turn.confirmed = true;
             return;

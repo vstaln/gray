@@ -1,71 +1,111 @@
-use gpui_kit::{SharedString, assets::IconNamed};
+use std::collections::HashMap;
+use std::sync::RwLock;
+use std::time::UNIX_EPOCH;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GIcon {
-    ArrowDown,
-    ArrowUp,
-    Bot,
-    Check,
-    ChevronDown,
-    ChevronLeft,
-    Columns,
-    ChevronRight,
-    CircleX,
-    Clip,
-    Close,
-    Compose,
-    Copy,
-    ExternalLink,
-    File,
-    FileText,
-    Folder,
-    FolderOpen,
-    Inbox,
-    PanelLeft,
-    Pin,
-    Plug,
-    Plus,
-    Search,
-    Settings,
-    Square,
-    SquareTerminal,
-    Star,
-    Theme,
+use gpui_kit::{App, SharedString, assets::IconNamed};
+
+static OWN: RwLock<Option<HashMap<&'static str, u64>>> = RwLock::new(None);
+
+macro_rules! icons {
+    ($($id:ident $name:literal,)*) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum GIcon {
+            $($id,)*
+        }
+
+        impl GIcon {
+            pub fn name(self) -> &'static str {
+                match self {
+                    $(Self::$id => $name,)*
+                }
+            }
+        }
+
+        const NAMES: &[&str] = &[$($name,)*];
+
+        pub fn built_in(name: &str) -> Option<&'static [u8]> {
+            match name {
+                $($name => Some(include_bytes!(concat!("../assets/icons/g/", $name, ".svg"))),)*
+                _ => None,
+            }
+        }
+    };
+}
+
+icons! {
+    ArrowDown "arrow-down",
+    ArrowUp "arrow-up",
+    Bot "bot",
+    Chart "chart",
+    Check "check",
+    ChevronDown "chevron-down",
+    ChevronLeft "chevron-left",
+    ChevronRight "chevron-right",
+    CircleX "circle-x",
+    Clip "clip",
+    Close "close",
+    Columns "columns",
+    Compose "compose",
+    Copy "copy",
+    Effort "effort",
+    ExternalLink "external-link",
+    File "file",
+    FileText "file-text",
+    Folder "folder",
+    FolderOpen "folder-open",
+    Inbox "inbox",
+    PanelLeft "panel-left",
+    Pin "pin",
+    Plug "plug",
+    Plus "plus",
+    Search "search",
+    Settings "settings",
+    Square "square",
+    SquareTerminal "square-terminal",
+    Theme "theme",
+    Working "working",
+}
+
+pub fn own_path(name: &str) -> std::path::PathBuf {
+    crate::data_dir().join("icons").join(format!("{name}.svg"))
+}
+
+pub fn reload(cx: &App) -> Vec<String> {
+    let mut found = HashMap::new();
+    let mut broken = Vec::new();
+    for name in NAMES {
+        let path = own_path(name);
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let renderer = cx.svg_renderer();
+        let drawn = renderer
+            .parse_svg(&bytes)
+            .and_then(|svg| renderer.render_parsed(&svg, 1.));
+        if bytes.len() > 262_144 || drawn.is_err() {
+            broken.push(format!("{name}.svg"));
+            continue;
+        }
+        let stamp = std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos() as u64);
+        found.insert(*name, stamp);
+    }
+    if let Ok(mut own) = OWN.write() {
+        *own = Some(found);
+    }
+    broken
 }
 
 impl IconNamed for GIcon {
     fn path(self) -> SharedString {
-        let name = match self {
-            Self::ArrowDown => "arrow-down",
-            Self::ArrowUp => "arrow-up",
-            Self::Bot => "bot",
-            Self::Check => "check",
-            Self::ChevronDown => "chevron-down",
-            Self::ChevronLeft => "chevron-left",
-            Self::Columns => "columns",
-            Self::ChevronRight => "chevron-right",
-            Self::CircleX => "circle-x",
-            Self::Clip => "clip",
-            Self::Close => "close",
-            Self::Compose => "compose",
-            Self::Copy => "copy",
-            Self::ExternalLink => "external-link",
-            Self::File => "file",
-            Self::FileText => "file-text",
-            Self::Folder => "folder",
-            Self::FolderOpen => "folder-open",
-            Self::Inbox => "inbox",
-            Self::PanelLeft => "panel-left",
-            Self::Pin => "pin",
-            Self::Plug => "plug",
-            Self::Plus => "plus",
-            Self::Search => "search",
-            Self::Settings => "settings",
-            Self::Square => "square",
-            Self::SquareTerminal => "square-terminal",
-            Self::Star => "star",
-            Self::Theme => "theme",
-        };
-        format!("icons/g/{name}.svg").into()
+        let name = self.name();
+        let own = OWN.read().ok().and_then(|o| o.as_ref()?.get(name).copied());
+        match own {
+            Some(stamp) => format!("icons/own/{stamp}/{name}.svg").into(),
+            None => format!("icons/g/{name}.svg").into(),
+        }
     }
 }

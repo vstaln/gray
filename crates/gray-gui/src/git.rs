@@ -1,5 +1,9 @@
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 use std::process::Command;
+
+pub type Marks = HashMap<String, u64>;
 
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
     let out = Command::new("git")
@@ -63,4 +67,30 @@ pub fn files(dir: &Path) -> Vec<String> {
         }
     }
     found
+}
+
+pub fn marks(dir: &Path) -> Marks {
+    let mut out: Marks = HashMap::new();
+    let mut file = String::new();
+    let mut hasher = DefaultHasher::new();
+    for line in diff(dir).lines() {
+        if line.starts_with("diff --git ") {
+            if !file.is_empty() {
+                out.insert(std::mem::take(&mut file), hasher.finish());
+            }
+            hasher = DefaultHasher::new();
+            file = line.into();
+        }
+        line.hash(&mut hasher);
+    }
+    if !file.is_empty() {
+        out.insert(file, hasher.finish());
+    }
+    out
+}
+
+pub fn differing(before: &Marks, after: &Marks) -> usize {
+    let changed = after.iter().filter(|(f, h)| before.get(*f) != Some(h));
+    let undone = before.keys().filter(|f| !after.contains_key(*f));
+    changed.count() + undone.count()
 }

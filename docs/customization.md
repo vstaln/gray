@@ -40,45 +40,119 @@ plugin) lists the live bindings, and `/reload` re-reads the file.
 ## The GUI
 
 `~/.gray/gui/settings.json` holds only what differs from the defaults. The
-Settings page writes it, and edits made by hand apply within a second.
+Settings page (Ctrl+,) writes it, and edits made by hand apply within about a
+second. A bad value is ignored and the rest still applies; if the whole file
+cannot be read, the window keeps its last settings, says so and leaves the file
+alone.
 
 ```json
 {
+  "home": "inbox",
   "mode": "dark",
   "dark_theme": "kanso",
   "light_theme": "Catppuccin",
-  "light_colors": { "Catppuccin": { "accent": "#1e66f5", "background": "#ffffff" } },
-  "text_font": "Inter",
+  "light_colors": { "Catppuccin": { "accent": "#1e66f5", "side": "#ffffff" } },
+  "text_font": "Gray Serif",
   "text_size": 15,
   "code_font": "JetBrains Mono",
   "code_size": 13,
   "width": "wide",
+  "question": "headline",
+  "density": "normal",
+  "corners": 0,
+  "lines": false,
   "open_steps": true,
+  "sidebar": {
+    "side": "left",
+    "items": ["inbox", "new", "search", "/compact"],
+    "group": "project",
+    "icons": true
+  },
+  "pane": { "side": "right" },
   "keys": { "new": "ctrl-shift-n", "/compact": "ctrl-shift-k", "quit": null }
 }
 ```
 
+| Key | Values | Default |
+| --- | --- | --- |
+| `home` | what Gray opens on: `inbox`, `new`, `last` | `inbox` |
+| `question` | your messages as a `headline` or a `bubble` | `headline` |
+| `density` | `compact`, `normal`, `roomy`; scales gaps and row heights | `normal` |
+| `corners` | corner radius in px, 0 to 24 | `0` |
+| `lines` | divider lines between areas | `false` |
+| `width` | conversation column: `narrow`, `medium`, `wide`, `full` | `medium` |
+| `open_steps` | keep the steps of a turn open | `false` |
+| `sidebar.side` | `left`, `right` | `left` |
+| `sidebar.items` | ordered list of `inbox`, `new`, `search`, `projects`, `plugins` or any slash command; what is left out is hidden | the first five |
+| `sidebar.group` | `date`, `project`, `none` | `date` |
+| `sidebar.icons` | icons beside the sidebar items | `true` |
+| `pane.side` | `right`, `left` | `right` |
+
+Settings and Plugins can always be reached from the palette (Ctrl+K), even when
+the sidebar does not list them.
+
+### Colors
+
 A theme is one of the GUI's own (Gray, Catppuccin, Everforest, Rosé Pine, Nord,
 Gruvbox, Tokyo Night, Solarized, GitHub, One, Kanagawa, Dracula) or the name of
 a file in `~/.gray/themes`, so a theme written for the terminal works in the
-window as well, and replaces a built-in theme of the same name. `dark_colors`
-and `light_colors` change the `accent`, `background` and `text` of any theme,
-and each theme keeps its own changes. Colors too faint to read are
-strengthened. The default `text_font` is Inter; Gray Serif ships with the
-window as well.
-Without `mode` the window follows the system. `width` is `narrow`, `medium`,
-`wide` or `full`. `keys` maps a command (`search`, `new`, `folder`, `model`,
-`effort`, `theme`, `changes`, `sidebar`, `settings`, `next`, `previous`, `stop`,
+window as well, and replaces a built-in theme of the same name. Without `mode`
+the window follows the system. The defaults are Gray Sans for text and Gray
+Mono for code; Gray Serif, Inter and CommitMono ship with the window as well.
+
+`dark_colors` and `light_colors` change any color of a theme, and each theme
+keeps its own changes. Colors too faint to read are strengthened. Settings shows
+the main ones; these are all of them:
+
+- Surfaces: `background` (or `page`), `side` (sidebar), `frame` (raised areas),
+  `code` (code blocks and the message box), `hover`, `pick` (selected row)
+- Text and marks: `text`, `mute`, `line`, `tick`, `accent`, `accent_text`,
+  `on_accent`, `warn`
+- Changes: `add`, `del`
+- Code: `key`, `str`, `func`, `kind`, `num`
+
+### Icons
+
+An SVG at `~/.gray/gui/icons/<name>.svg` replaces the built-in icon of that
+name. Only its shape is used; the color comes from the theme. A broken file
+falls back to the built-in icon. Names: `arrow-down`, `arrow-up`, `bot`,
+`chart`, `check`, `chevron-down`, `chevron-left`, `chevron-right`, `circle-x`,
+`clip`, `close`, `columns`, `compose`, `copy`, `effort`, `external-link`,
+`file`, `file-text`, `folder`, `folder-open`, `inbox`, `panel-left`, `pin`,
+`plug`, `plus`, `search`, `settings`, `square`, `square-terminal`, `theme`,
+`working`.
+
+### Looks
+
+`~/.gray/gui/looks/<name>.json` is a settings file of the same shape.
+`"look": "<name>"` in `settings.json` puts it beneath your own settings, which
+win where both name a key. Settings, Appearance saves the current look under a
+name and switches between looks, so a whole look can be shared as one file.
+
+### Shortcuts
+
+`keys` maps a command (`inbox`, `search`, `new`, `folder`, `model`, `effort`,
+`theme`, `changes`, `split`, `sidebar`, `settings`, `next`, `previous`, `stop`,
 `quit`) or any slash command to a shortcut, and `null` removes one.
 
-The sidebar lists every session, newest first, with its project above the title.
-A session that is working, waiting for an answer or finished since you last
-looked says so in place of its age. Hover a session to pin it to the top. The
-edge can be dragged; a double click on it resets the width.
+### Inbox, sidebar and pane
+
+The inbox lists sessions that wait for an answer, have finished since you last
+looked, or are working. A question can be answered there. Waiting questions are
+known only for sessions this window runs. With nothing to list, it shows the
+message box and recent sessions.
+
+Hover a session in the sidebar to pin it to the top. The edges of the sidebar
+and the pane can be dragged, and their widths are remembered. The pane holds
+the changes, the plugin widget or a second session; Split (Ctrl+\) asks which.
+In a window narrower than 1100 px the pane covers the conversation.
+
+Unsent drafts and unread marks survive a restart; they are kept in
+`~/.gray/gui/unsent.json`.
 
 The Plugins page turns plugins on and off and shows the `settings` each one
 declares in its manifest. The plugin named in `~/.gray/plugins/widgets.json`
-draws above the composer, as it does in the terminal.
+draws above the composer, as it does in the terminal, or in the pane.
 
 ## `/reload`
 

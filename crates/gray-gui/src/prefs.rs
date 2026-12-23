@@ -5,20 +5,21 @@ use std::time::SystemTime;
 
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::{Keystroke, SharedString};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::icons::GIcon;
 use crate::theme::Mode;
+use crate::views::{self, Place};
 
-pub const TEXT_FONT: &str = "Inter";
+pub const TEXT_FONT: &str = "Gray Sans";
 pub const SERIF_FONT: &str = "Gray Serif";
-pub const CODE_FONT: &str = "CommitMono";
+pub const CODE_FONT: &str = "Gray Mono";
 pub const TEXT_SIZE: f32 = 14.;
 pub const CODE_SIZE: f32 = 12.;
 pub const WIDTHS: [(&str, f32); 4] = [
-    ("Narrow", 620.),
-    ("Medium", 748.),
-    ("Wide", 980.),
+    ("Narrow", 560.),
+    ("Medium", 680.),
+    ("Wide", 920.),
     ("Full", 100_000.),
 ];
 
@@ -43,14 +44,18 @@ const fn command(
     }
 }
 
-pub const COMMANDS: [Command; 13] = [
+pub const DENSITIES: [(&str, f32); 3] = [("Compact", 0.75), ("Normal", 1.), ("Roomy", 1.3)];
+
+pub const COMMANDS: [Command; 15] = [
+    command("inbox", "Inbox", "secondary-i", GIcon::Inbox),
     command("search", "Search", "secondary-k", GIcon::Search),
     command("new", "New session", "secondary-n", GIcon::Plus),
     command("folder", "Open folder", "secondary-o", GIcon::Folder),
     command("model", "Change model", "secondary-shift-m", GIcon::Bot),
-    command("effort", "Change effort", "", GIcon::Star),
+    command("effort", "Change effort", "", GIcon::Effort),
     command("theme", "Change theme", "", GIcon::Theme),
     command("changes", "Toggle changes", "secondary-d", GIcon::Columns),
+    command("split", "Split", "secondary-\\", GIcon::Columns),
     command("sidebar", "Toggle sidebar", "secondary-b", GIcon::PanelLeft),
     command("settings", "Settings", "secondary-,", GIcon::Settings),
     command("next", "Next session", "alt-down", GIcon::ArrowDown),
@@ -130,48 +135,261 @@ pub fn label(keys: &str) -> String {
         .join(" ")
 }
 
+fn defaults() -> Map<String, Value> {
+    let items: Vec<&str> = views::at(Place::Sidebar).map(|v| v.id).collect();
+    let all = json!({
+        "mode": "system",
+        "dark_theme": "Gray",
+        "light_theme": "Gray",
+        "text_font": TEXT_FONT,
+        "text_size": TEXT_SIZE,
+        "code_font": CODE_FONT,
+        "code_size": CODE_SIZE,
+        "width": "medium",
+        "open_steps": false,
+        "home": "inbox",
+        "sidebar": {"side": "left", "items": items, "group": "date", "icons": true},
+        "question": "headline",
+        "density": "normal",
+        "corners": 0,
+        "lines": false,
+        "pane": {"side": "right"},
+    });
+    all.as_object().cloned().unwrap_or_default()
+}
+
+fn overlay(base: &mut Map<String, Value>, top: &Map<String, Value>) {
+    for (key, value) in top {
+        match (base.get_mut(key), value) {
+            (Some(Value::Object(under)), Value::Object(over)) => overlay(under, over),
+            (Some(Value::Object(_)), other) if !other.is_null() => {}
+            _ => {
+                base.insert(key.clone(), value.clone());
+            }
+        }
+    }
+}
+
+fn lookup<'a>(map: &'a Map<String, Value>, at: &[&str]) -> Option<&'a Value> {
+    let (first, rest) = at.split_first()?;
+    let value = map.get(*first)?;
+    match rest {
+        [] => Some(value),
+        _ => lookup(value.as_object()?, rest),
+    }
+}
+
+fn same(a: &Value, b: &Value) -> bool {
+    match (a.as_f64(), b.as_f64()) {
+        (Some(a), Some(b)) => a == b,
+        _ => a == b,
+    }
+}
+
+pub fn number(value: f32) -> Value {
+    if value.fract() == 0. {
+        json!(value as i64)
+    } else {
+        json!(value)
+    }
+}
+
+fn look_path(name: &str) -> Option<PathBuf> {
+    let fine = |c: char| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.');
+    let ok = !name.is_empty()
+        && name.len() <= 64
+        && !name.starts_with('.')
+        && name.trim() == name
+        && name.chars().all(fine);
+    ok.then(|| crate::data_dir().join("looks").join(format!("{name}.json")))
+}
+
+pub fn looks() -> Vec<String> {
+    let files = fs::read_dir(crate::data_dir().join("looks"));
+    let mut names: Vec<String> = files
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .filter_map(|p| Some(p.file_stem()?.to_string_lossy().into_owned()))
+        .filter(|n| look_path(n).is_some())
+        .collect();
+    names.sort_by_key(|n| n.to_lowercase());
+    names
+}
+
 #[derive(Clone, Default)]
-pub struct Prefs(pub Map<String, Value>);
+pub struct Prefs {
+    pub own: Map<String, Value>,
+    base: Map<String, Value>,
+    pub all: Map<String, Value>,
+    pub problem: Option<String>,
+}
 
 impl Prefs {
     pub fn load() -> Result<Self, String> {
-        read_object(&path()).map(Self)
+        let own = read_object(&path())?;
+        let mut problem = None;
+        let mut base = Map::new();
+        if let Some(name) = own.get("look").and_then(Value::as_str) {
+            let found = match look_path(name) {
+                Some(path) if path.is_file() => read_object(&path),
+                _ => Err(format!("There is no look called {name}.")),
+            };
+            match found {
+                Ok(look) => base = look,
+                Err(e) => problem = Some(e),
+            }
+        }
+        base.remove("look");
+        let mut prefs = Self {
+            own,
+            base,
+            all: Map::new(),
+            problem,
+        };
+        prefs.combine();
+        Ok(prefs)
+    }
+
+    fn combine(&mut self) {
+        self.all = defaults();
+        overlay(&mut self.all, &self.base);
+        overlay(&mut self.all, &self.own);
     }
 
     pub fn set(&mut self, at: &[&str], value: Option<Value>) -> Result<(), String> {
         let mut saved = Self::load()?;
         saved.put(at, value);
-        write_object(&path(), &saved.0)?;
+        write_object(&path(), &saved.own)?;
         *self = saved;
         Ok(())
     }
 
     pub fn put(&mut self, at: &[&str], value: Option<Value>) {
-        let saved = &mut self.0;
-        match at {
-            [group, key] => {
-                let mut inner = saved
-                    .get(*group)
-                    .and_then(Value::as_object)
-                    .cloned()
-                    .unwrap_or_default();
-                put(&mut inner, key, value);
-                let inner = (!inner.is_empty()).then_some(Value::Object(inner));
-                put(saved, group, inner);
-            }
-            [key] => put(saved, key, value),
-            _ => {}
+        let usual = lookup(&self.base, at)
+            .cloned()
+            .or_else(|| lookup(&defaults(), at).cloned());
+        let value = value.filter(|v| !usual.is_some_and(|u| same(&u, v)));
+        put(&mut self.own, at, value);
+        self.combine();
+    }
+
+    pub fn save_look(&mut self, name: &str) -> Result<(), String> {
+        let path_of = look_path(name).ok_or("Use letters, numbers, spaces and dashes.")?;
+        let saved = Self::load()?;
+        if path_of.exists() && saved.look() != Some(name) {
+            return Err(format!("There is already a look called {name}."));
         }
+        let mut look = saved.base.clone();
+        overlay(&mut look, &saved.own);
+        look.remove("look");
+        look.remove("keys");
+        write_object(&path_of, &look)?;
+        let mut own = Map::new();
+        if let Some(keys) = saved.own.get("keys") {
+            own.insert("keys".into(), keys.clone());
+        }
+        own.insert("look".into(), json!(name));
+        write_object(&path(), &own)?;
+        *self = Self::load()?;
+        Ok(())
+    }
+
+    pub fn clear(&mut self) -> Result<(), String> {
+        let mut saved = Self::load()?;
+        saved.own.retain(|key, _| key == "look" || key == "keys");
+        write_object(&path(), &saved.own)?;
+        *self = Self::load()?;
+        Ok(())
+    }
+
+    pub fn look(&self) -> Option<&str> {
+        self.own.get("look").and_then(Value::as_str)
+    }
+
+    pub fn differs(&self) -> bool {
+        self.own.keys().any(|k| k != "look" && k != "keys")
+    }
+
+    fn at(&self, at: &[&str]) -> &Value {
+        lookup(&self.all, at).unwrap_or(&Value::Null)
+    }
+
+    pub fn word(&self, at: &[&str], known: &[&'static str]) -> &'static str {
+        let said = self.at(at).as_str().unwrap_or_default();
+        let fallback = known.first().copied().unwrap_or_default();
+        known
+            .iter()
+            .copied()
+            .find(|k| k.eq_ignore_ascii_case(said))
+            .unwrap_or(fallback)
+    }
+
+    pub fn flag(&self, at: &[&str], default: bool) -> bool {
+        self.at(at).as_bool().unwrap_or(default)
+    }
+
+    pub fn home(&self) -> &'static str {
+        self.word(&["home"], &["inbox", "new", "last"])
+    }
+
+    pub fn group(&self) -> &'static str {
+        self.word(&["sidebar", "group"], &["date", "project", "none"])
+    }
+
+    pub fn sidebar_left(&self) -> bool {
+        self.word(&["sidebar", "side"], &["left", "right"]) == "left"
+    }
+
+    pub fn pane_right(&self) -> bool {
+        self.word(&["pane", "side"], &["right", "left"]) == "right"
+    }
+
+    pub fn headline(&self) -> bool {
+        self.word(&["question"], &["headline", "bubble"]) == "headline"
+    }
+
+    pub fn density(&self) -> (&'static str, f32) {
+        let name = self.text("density", "");
+        DENSITIES
+            .into_iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(&name))
+            .unwrap_or(DENSITIES[1])
+    }
+
+    pub fn corners(&self) -> f32 {
+        let said = self.at(&["corners"]).as_f64().unwrap_or_default();
+        (said as f32).clamp(0., 24.)
+    }
+
+    pub fn items(&self) -> Vec<String> {
+        let standard = defaults();
+        let listed = self.at(&["sidebar", "items"]).as_array();
+        let usual = lookup(&standard, &["sidebar", "items"]).and_then(Value::as_array);
+        let mut out: Vec<String> = Vec::new();
+        for item in listed.or(usual).into_iter().flatten() {
+            let Some(item) = item.as_str().map(str::trim) else {
+                continue;
+            };
+            let known = views::find(item, Place::Sidebar).is_some()
+                || item.strip_prefix('/').is_some_and(|c| !c.is_empty());
+            if known && !out.iter().any(|o| o == item) {
+                out.push(item.into());
+            }
+        }
+        out
     }
 
     pub fn colors(&self, dark: bool, theme: &str) -> Map<String, Value> {
-        let group = self.0.get(colors_key(dark)).and_then(Value::as_object);
+        let group = self.all.get(colors_key(dark)).and_then(Value::as_object);
         let colors = group.and_then(|g| g.get(theme)).and_then(Value::as_object);
         colors.cloned().unwrap_or_default()
     }
 
     fn text(&self, key: &str, default: &str) -> String {
-        self.0
+        self.all
             .get(key)
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
@@ -192,7 +410,7 @@ impl Prefs {
     }
 
     pub fn size(&self, key: &str, default: f32) -> f32 {
-        let size = self.0.get(key).and_then(Value::as_f64);
+        let size = self.all.get(key).and_then(Value::as_f64);
         size.map_or(default, |s| (s as f32).clamp(10., 22.))
     }
 
@@ -213,13 +431,13 @@ impl Prefs {
     }
 
     pub fn open_steps(&self) -> bool {
-        self.0.get("open_steps") == Some(&Value::Bool(true))
+        self.flag(&["open_steps"], false)
     }
 
     pub fn shortcuts(&self) -> Vec<Shortcut> {
         let empty = Map::new();
         let own = self
-            .0
+            .all
             .get("keys")
             .and_then(Value::as_object)
             .unwrap_or(&empty);
@@ -262,18 +480,39 @@ pub fn colors_key(dark: bool) -> &'static str {
     if dark { "dark_colors" } else { "light_colors" }
 }
 
-fn put(map: &mut Map<String, Value>, key: &str, value: Option<Value>) {
-    match value {
-        Some(value) => map.insert(key.to_string(), value),
-        None => map.remove(key),
-    };
+fn put(map: &mut Map<String, Value>, at: &[&str], value: Option<Value>) {
+    match at {
+        [] => {}
+        [key] => {
+            match value {
+                Some(value) => map.insert(key.to_string(), value),
+                None => map.remove(*key),
+            };
+        }
+        [key, rest @ ..] => {
+            let inner = map.get(*key).and_then(Value::as_object);
+            let mut inner = inner.cloned().unwrap_or_default();
+            put(&mut inner, rest, value);
+            if inner.is_empty() {
+                map.remove(*key);
+            } else {
+                map.insert(key.to_string(), Value::Object(inner));
+            }
+        }
+    }
 }
 
 pub fn stamps() -> Vec<(PathBuf, Option<SystemTime>)> {
     let home = gray_home();
     let mut files = vec![path(), home.join("plugins").join("lock.json")];
-    for dir in ["themes", "plugin-settings"] {
-        let inside = fs::read_dir(home.join(dir)).into_iter().flatten().flatten();
+    let own = crate::data_dir();
+    for dir in [
+        home.join("themes"),
+        home.join("plugin-settings"),
+        own.join("looks"),
+        own.join("icons"),
+    ] {
+        let inside = fs::read_dir(dir).into_iter().flatten().flatten();
         files.extend(inside.map(|e| e.path()));
     }
     files.sort();

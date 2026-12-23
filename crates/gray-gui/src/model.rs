@@ -3,6 +3,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
+use crate::git::Marks;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Level {
     Info,
@@ -15,7 +17,7 @@ pub struct Tool {
     pub name: String,
     pub args: Value,
     pub output: String,
-    pub exit: Option<i64>,
+    pub exit: Option<String>,
     pub failed: bool,
     pub done: bool,
 }
@@ -44,6 +46,8 @@ pub struct Turn {
     pub interrupted: bool,
     pub failed: bool,
     pub open: bool,
+    pub before: Option<Marks>,
+    pub changed: Option<usize>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -72,6 +76,18 @@ pub fn age(at: u64) -> String {
     }
 }
 
+pub fn clock(at: u64) -> String {
+    let local = |ms: u64| {
+        chrono::DateTime::from_timestamp_millis(ms as i64).map(|t| t.with_timezone(&chrono::Local))
+    };
+    let Some((at, now)) = local(at).zip(local(now())) else {
+        return String::new();
+    };
+    let same = at.date_naive() == now.date_naive();
+    at.format(if same { "%H:%M" } else { "%-d %b, %H:%M" })
+        .to_string()
+}
+
 pub fn day(at: u64) -> &'static str {
     let date = |ms: u64| {
         chrono::DateTime::from_timestamp_millis(ms as i64)
@@ -96,7 +112,7 @@ impl Tool {
             name: text_of(v, "name"),
             args: args_of(&v["args"]),
             output: text_of(v, "output"),
-            exit: v["exit"].as_i64(),
+            exit: exit_of(&v["exit"]),
             failed: v["is_error"].as_bool().unwrap_or(false),
             done: false,
         }
@@ -139,6 +155,16 @@ impl Tool {
             _ => String::new(),
         }
     }
+}
+
+fn exit_of(v: &Value) -> Option<String> {
+    let label = match v {
+        Value::String(s) if s.starts_with("exit ") => s.clone(),
+        Value::String(s) if !s.is_empty() => format!("exit {s}"),
+        Value::Number(n) => format!("exit {n}"),
+        _ => return None,
+    };
+    (label != "exit 0").then_some(label)
 }
 
 fn args_of(v: &Value) -> Value {
@@ -208,9 +234,8 @@ impl Turn {
         }
         if done {
             tool.output = text_of(row, "output");
-            tool.exit = row["exit"].as_i64();
-            tool.failed =
-                row["is_error"].as_bool().unwrap_or(false) || tool.exit.is_some_and(|c| c != 0);
+            tool.exit = exit_of(&row["exit"]);
+            tool.failed = row["is_error"].as_bool().unwrap_or(false) || tool.exit.is_some();
             tool.done = true;
         }
     }
@@ -269,7 +294,72 @@ impl Turn {
         }
     }
 
-    fn rows(&self, t: usize, out: &mut Vec<Row>) {
+    pub fn last_step(&self) -> Option<&Tool> {
+        self.items.iter().rev().find_map(|i| match &i.kind {
+            Kind::Tool(tool) => Some(tool),
+            _ => None,
+        })
+    }
+
+    pub fn has_steps(&self) -> bool {
+        self.items.iter().any(Item::is_work)
+    }
+
+    pub fn changed(&self) -> usize {
+        let edited = || {
+            let mut paths: Vec<&str> = self
+                .items
+                .iter()
+                .filter_map(|i| match &i.kind {
+                    Kind::Tool(tool) if !tool.failed => Some(tool),
+                    _ => None,
+                })
+                .filter(|t| {
+                    let name = t.name.to_lowercase();
+                    ["edit", "write", "patch"].iter().any(|w| name.contains(w))
+                })
+                .filter_map(|t| {
+                    t.args["path"]
+                        .as_str()
+                        .or_else(|| t.args["file_path"].as_str())
+                })
+                .collect();
+            paths.sort();
+            paths.dedup();
+            paths.len()
+        };
+        self.changed.unwrap_or_else(edited)
+    }
+
+    pub fn answered(&self) -> bool {
+        !self.running && !self.answer().is_empty()
+    }
+
+    fn folded(&self, t: usize, end: usize, out: &mut Vec<Row>) {
+        let mut steps = Vec::new();
+        for (i, item) in self.items.iter().enumerate() {
+            let shown = match &item.kind {
+                Kind::User { .. } => true,
+                Kind::Notice { level, .. } => i >= end || *level != Level::Info,
+                Kind::Text(_) => i >= end || self.interrupted || self.failed,
+                _ => i >= end,
+            };
+            if shown {
+                out.push(Row::Item(t, i));
+            } else {
+                steps.push(Row::Item(t, i));
+            }
+        }
+        let stopped = self.interrupted || self.failed;
+        if stopped || self.has_steps() || self.answered() || self.changed() > 0 {
+            out.push(Row::Foot(t));
+        }
+        if self.open {
+            out.append(&mut steps);
+        }
+    }
+
+    fn rows(&self, t: usize, headline: bool, out: &mut Vec<Row>) {
         let has_tool = self.items.iter().any(|i| matches!(i.kind, Kind::Tool(_)));
         let grouped = self.running || self.interrupted || self.failed || has_tool;
         let end = if self.running {
@@ -277,6 +367,10 @@ impl Turn {
         } else {
             self.work_end()
         };
+        if headline && !self.running {
+            return self.folded(t, end, out);
+        }
+        let partial = self.interrupted || self.failed;
         let steps = self.items[..end]
             .iter()
             .filter(|i| !matches!(i.kind, Kind::User { .. }))
@@ -299,23 +393,24 @@ impl Turn {
                 left >= shown
             };
             let loud = matches!(&item.kind, Kind::Notice { level, .. } if *level != Level::Info);
-            if !hidden || loud {
+            let said = partial && matches!(item.kind, Kind::Text(_));
+            if !hidden || loud || said {
                 out.push(Row::Item(t, i));
             }
         }
         if !head {
             out.push(Row::Head(t));
         }
-        if !self.running && !self.answer().is_empty() {
+        if self.answered() || !self.running && self.changed() > 0 {
             out.push(Row::Foot(t));
         }
     }
 }
 
-pub fn rows(turns: &[Turn], queued: usize) -> Vec<Row> {
+pub fn rows(turns: &[Turn], queued: usize, headline: bool) -> Vec<Row> {
     let mut out = Vec::new();
     for (t, turn) in turns.iter().enumerate() {
-        turn.rows(t, &mut out);
+        turn.rows(t, headline, &mut out);
     }
     out.extend((0..queued).map(Row::Queued));
     out

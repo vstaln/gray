@@ -9,7 +9,15 @@ use crate::engine;
 use crate::model::text_of;
 use crate::prefs::{gray_home, read_object, write_object};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Field {
+    Pick,
+    Text,
+    Number,
+}
+
 pub struct Choices {
+    pub field: Field,
     pub key: String,
     pub label: String,
     pub choices: Vec<Value>,
@@ -34,21 +42,36 @@ fn values(plugin: &str) -> std::path::PathBuf {
 }
 
 fn option(declared: &Value, saved: &Map<String, Value>) -> Option<Choices> {
-    let choices = match declared["type"].as_str()? {
-        "bool" => vec![Value::Bool(false), Value::Bool(true)],
-        "choice" => declared["choices"].as_array()?.clone(),
+    let field = match declared["type"].as_str()? {
+        "bool" | "choice" => Field::Pick,
+        "string" | "text" => Field::Text,
+        "number" | "integer" => Field::Number,
         _ => return None,
     };
     let key = declared["key"].as_str()?.to_string();
-    let known = |v: &&Value| choices.contains(v);
+    let label = declared["label"].as_str().unwrap_or(&key).to_string();
+    let choices = match declared["type"].as_str()? {
+        "bool" => vec![Value::Bool(false), Value::Bool(true)],
+        "choice" => declared["choices"].as_array()?.clone(),
+        _ => Vec::new(),
+    };
+    let known = |v: &&Value| match field {
+        Field::Pick => choices.contains(v),
+        Field::Text => v.is_string(),
+        Field::Number => v.is_number(),
+    };
     let value = saved
         .get(&key)
         .filter(known)
         .or(Some(&declared["default"]).filter(known))
-        .or(choices.first())?
-        .clone();
+        .cloned();
+    let value = match field {
+        Field::Pick => value.or(choices.first().cloned())?,
+        _ => value.unwrap_or(Value::Null),
+    };
     Some(Choices {
-        label: declared["label"].as_str()?.to_string(),
+        field,
+        label,
         key,
         value,
         choices,
@@ -104,6 +127,17 @@ pub fn toggle(name: &str, on: bool) -> Result<(), String> {
         || format!("{name} could not be changed"),
         |l| l.trim().to_string(),
     ))
+}
+
+pub fn widget_name() -> Option<String> {
+    let dir = gray_home().join("plugins");
+    let name = text_of(&object(&dir.join("widgets.json")), "name");
+    if name.is_empty() {
+        return None;
+    }
+    let manifest = object(&dir.join(format!("{name}-manifest.json")));
+    let title = manifest["display_name"].as_str().map(String::from);
+    Some(title.unwrap_or(name))
 }
 
 pub fn widget(cwd: &Path) -> Option<String> {

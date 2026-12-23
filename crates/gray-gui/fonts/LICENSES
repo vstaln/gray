@@ -1,7 +1,11 @@
 Bundled fonts, all under the SIL Open Font License 1.1:
 - Inter (Inter-OFL.txt)
-- Gray Serif (GraySerif-OFL.txt), modified from Piazzolla, with rare characters
-  from Source Serif 4 and Inter. Built by build_serif.py.
+- Gray Sans, Gray Serif and Gray Mono. The letters in drawn/ are original.
+  build_latest.py makes the heavier weights from them and takes the accents and
+  the characters they lack from Inter (Inter-OFL.txt), the earlier Gray Serif
+  (GraySerif-OFL.txt) and Commit Mono. It needs fonttools and skia-pathops.
+- The earlier Gray Serif in drawn/fill, modified from Piazzolla, with rare
+  characters from Source Serif 4 and Inter. Built by build_serif.py.
 - Gray Serif Italic, modified from Source Serif 4 Italic by build_italic.py:
   python build_italic.py "SourceSerif4-Italic[opsz,wght].ttf" .
 - Commit Mono (commitmono.com)

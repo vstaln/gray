@@ -1,7 +1,6 @@
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::diff::Diff;
 use gpui_kit::component::input::{Input, MoveDown, MoveUp, Textarea};
-use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::text::{TextView, TextViewStyle};
@@ -10,29 +9,33 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::Value;
 
-use crate::app::{self, Act, Gray, Kinds, SIDEBAR, Side, folder_name, sidebar_width};
+use crate::app::{
+    self, Act, Gray, Kinds, NARROW, NO_MODEL, PANE, SIDEBAR, Side, TIGHT, folder_name,
+    sidebar_width,
+};
 use crate::icons::GIcon;
-use crate::model::{Item, Kind, Level, Row, Tool, age, text_of};
+use crate::model::{Item, Kind, Level, Row, Tool, text_of};
+use crate::plugins;
 use crate::theme::{Ink, ink};
+use crate::views::{self, Place};
 
-const NARROW: f32 = 760.;
-
-fn markdown(id: impl Into<ElementId>, text: &str, cx: &App) -> TextView {
+pub fn markdown(id: impl Into<ElementId>, text: &str, cx: &App) -> TextView {
     let ink = ink(cx);
     let heads = [19., 17., 15., 14.].map(|size| ink.size(size));
     let code = StyleRefinement::default()
-        .bg(ink.frame)
-        .border_1()
+        .bg(ink.code)
+        .border(ink.edge)
         .border_color(ink.line)
-        .p(px(12.))
-        .text_size(ink.mono_size)
-        .line_height(ink.mono_size * 1.6);
+        .rounded(ink.round)
+        .p(px(14.))
+        .text_size(ink.mono_size * 1.1)
+        .line_height(ink.mono_size * 1.8);
     let style = TextViewStyle {
         is_dark: cx.theme().mode.is_dark(),
         highlight_theme: cx.theme().highlight_theme.clone(),
         ..TextViewStyle::default()
     }
-    .paragraph_gap(rems(0.75))
+    .paragraph_gap(rems(1.))
     .heading_font_size(move |level, _| match level {
         1 => heads[0],
         2 => heads[1],
@@ -77,7 +80,7 @@ fn verbatim(id: impl Into<ElementId>, language: &str, text: &str, cx: &App) -> T
     .selectable(true)
 }
 
-fn first_line(text: &str) -> String {
+pub fn first_line(text: &str) -> String {
     text.lines()
         .map(|l| l.trim().trim_matches(['*', '#', '`']).trim())
         .find(|l| !l.is_empty())
@@ -107,35 +110,57 @@ fn tool_icon(tool: &Tool) -> GIcon {
     }
 }
 
-fn dot(color: Hsla) -> Div {
-    div().size(px(2.)).mx(px(2.)).flex_none().bg(color)
+pub fn spinner(color: Hsla) -> Spinner {
+    Spinner::new().xsmall().icon(GIcon::Working).color(color)
 }
 
 #[derive(Clone)]
 struct SidebarEdge;
 
-fn fade(color: Hsla) -> Background {
-    linear_gradient(
-        90.,
-        linear_color_stop(color.opacity(0.), 0.),
-        linear_color_stop(color, 1.),
-    )
-}
+#[derive(Clone)]
+struct PaneEdge;
 
 impl Gray {
     fn sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         self.arrange();
         let ink = ink(cx);
-        let blank =
-            self.settings.is_none() && self.conv().session.is_none() && self.rows.is_empty();
+        let left = self.prefs.sidebar_left();
+        let mut nav = v_flex()
+            .flex_none()
+            .px(px(8.))
+            .pb(ink.gap(8.))
+            .gap(ink.gap(1.));
+        for item in self.prefs.items() {
+            let row = match views::find(&item, Place::Sidebar) {
+                Some(view) => {
+                    let on = self.settings.is_none();
+                    let on = match view.id {
+                        "inbox" => on && self.home,
+                        "new" => on && !self.home && self.conv_at(0).blank(),
+                        "plugins" => self.settings == Some(app::Tab::Plugins),
+                        _ => false,
+                    };
+                    self.nav(view.title.into(), view.icon, on, view.open(), cx)
+                }
+                None => {
+                    let act = Act::Slash(item.trim_start_matches('/').into());
+                    self.nav(item, GIcon::SquareTerminal, false, act, cx)
+                }
+            };
+            nav = nav.child(row);
+        }
         v_flex()
             .relative()
             .w(px(self.sidebar_width))
             .h_full()
             .flex_none()
+            .bg(ink.side)
+            .when(left, |s| s.border_r(ink.edge))
+            .when(!left, |s| s.border_l(ink.edge))
+            .border_color(ink.line)
             .child(
                 h_flex()
-                    .h(px(52.))
+                    .h(ink.row(52.))
                     .flex_none()
                     .pl(px(18.))
                     .pr(px(12.))
@@ -147,13 +172,6 @@ impl Gray {
                             .text_color(ink.text),
                     )
                     .child(div().flex_1())
-                    .child(self.icon_button(
-                        "hide",
-                        GIcon::PanelLeft,
-                        "Hide sidebar",
-                        Act::Sidebar,
-                        cx,
-                    ))
                     .child(
                         self.icon_button("back", GIcon::ChevronLeft, "Back", Act::Go(-1), cx)
                             .disabled(self.onward(-1).is_none()),
@@ -161,74 +179,37 @@ impl Gray {
                     .child(
                         self.icon_button("forward", GIcon::ChevronRight, "Forward", Act::Go(1), cx)
                             .disabled(self.onward(1).is_none()),
-                    ),
-            )
-            .child(
-                v_flex()
-                    .flex_none()
-                    .px(px(8.))
-                    .pb(px(8.))
-                    .child(self.nav("New", GIcon::Plus, blank, Act::New, cx))
-                    .child(self.nav(
-                        "Search",
-                        GIcon::Search,
-                        false,
-                        Act::Pick(Kinds::Everything),
-                        cx,
-                    ))
-                    .child(self.nav(
-                        "Projects",
-                        GIcon::Folder,
-                        false,
-                        Act::Pick(Kinds::Folders),
-                        cx,
-                    ))
-                    .child(self.nav(
-                        "Plugins",
-                        GIcon::Plug,
-                        self.settings == Some(app::Tab::Plugins),
-                        Act::Tab(app::Tab::Plugins),
+                    )
+                    .child(self.icon_button(
+                        "hide",
+                        GIcon::PanelLeft,
+                        "Hide sidebar",
+                        Act::Sidebar,
                         cx,
                     )),
             )
+            .child(nav)
             .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        list(
-                            self.side_list.clone(),
-                            cx.processor(|this, ix: usize, _, cx| this.side_row(ix, cx)),
-                        )
-                        .size_full(),
+                div().flex_1().min_h_0().child(
+                    list(
+                        self.side_list.clone(),
+                        cx.processor(|this, ix: usize, _, cx| this.side_row(ix, cx)),
                     )
-                    .child(
-                        div()
-                            .absolute()
-                            .bottom_0()
-                            .left_0()
-                            .right_0()
-                            .h(px(36.))
-                            .bg(linear_gradient(
-                                0.,
-                                linear_color_stop(ink.side, 0.),
-                                linear_color_stop(ink.side.opacity(0.), 1.),
-                            )),
-                    ),
+                    .size_full(),
+                ),
             )
             .child(
                 div()
                     .flex_none()
                     .p(px(8.))
-                    .border_t_1()
+                    .border_t(ink.edge)
                     .border_color(ink.line)
                     .child(self.nav(
-                        "Settings",
+                        "Settings".into(),
                         GIcon::Settings,
                         self.settings.is_some_and(|tab| tab != app::Tab::Plugins),
                         match self.settings {
-                            Some(app::Tab::Plugins) => Act::Tab(app::Tab::Appearance),
+                            Some(app::Tab::Plugins) => Act::Tab(app::Tab::Layout),
                             _ => Act::Settings,
                         },
                         cx,
@@ -239,7 +220,8 @@ impl Gray {
                     .id("sidebar-edge")
                     .absolute()
                     .top_0()
-                    .right(px(-3.))
+                    .when(left, |s| s.right(px(-3.)))
+                    .when(!left, |s| s.left(px(-3.)))
                     .w(px(6.))
                     .h_full()
                     .cursor_col_resize()
@@ -254,52 +236,50 @@ impl Gray {
             )
     }
 
-    fn status(&self, session: &app::Session, ink: &Ink) -> Option<AnyElement> {
-        let conv = self.of_session(&session.id)?;
-        let (label, color) = if conv.ask.is_some() {
-            ("Needs you", ink.warn)
-        } else if conv.running {
-            return Some(
-                h_flex()
-                    .gap(px(5.))
-                    .child(Spinner::new().xsmall().color(ink.mute))
-                    .child("Working")
-                    .into_any_element(),
-            );
-        } else if conv.unread {
-            ("Done", ink.add)
-        } else {
-            return None;
-        };
-        Some(
-            h_flex()
-                .gap(px(5.))
+    pub fn state(&self, session: &str, ink: &Ink) -> Option<AnyElement> {
+        let conv = self.of_session(session);
+        let word = |word: &'static str, color| {
+            div()
+                .flex_none()
+                .text_size(ink.size(12.))
                 .text_color(color)
-                .child(div().size(px(6.)).bg(color))
-                .child(label)
-                .into_any_element(),
-        )
+                .child(word)
+                .into_any_element()
+        };
+        if conv.is_some_and(|c| c.ask.is_some()) {
+            Some(word("Waiting", ink.warn))
+        } else if conv.is_some_and(|c| c.running) {
+            Some(word("Working", ink.mute))
+        } else if self.unread.contains(session) {
+            let mark = div().size(px(7.)).flex_none().bg(ink.text);
+            Some(mark.into_any_element())
+        } else {
+            None
+        }
     }
 
     fn nav(
         &self,
-        name: &'static str,
+        name: String,
         icon: GIcon,
         on: bool,
         act: Act,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> Stateful<Div> {
         let ink = ink(cx);
         h_flex()
-            .id(name)
-            .h(ink.size(34.))
+            .id(SharedString::from(format!("nav-{name}")))
+            .h(ink.row(34.))
             .px(px(10.))
             .gap(px(10.))
+            .rounded(ink.round)
             .cursor_pointer()
             .when(on, |s| s.bg(ink.pick))
             .when(!on, |s| s.hover(|s| s.bg(ink.hover)))
-            .child(Icon::new(icon).size(px(17.)))
-            .child(name)
+            .when(self.prefs.flag(&["sidebar", "icons"], true), |s| {
+                s.child(Icon::new(icon).size(px(17.)))
+            })
+            .child(div().min_w_0().truncate().child(name))
             .on_click(cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)))
     }
 
@@ -310,12 +290,13 @@ impl Gray {
                 let ink = ink(cx);
                 div()
                     .w_full()
-                    .pl(px(18.))
-                    .pt(px(if ix == 0 { 6. } else { 18. }))
-                    .pb(px(6.))
+                    .px(px(18.))
+                    .pt(ink.gap(if ix == 0 { 10. } else { 18. }))
+                    .pb(ink.gap(6.))
+                    .truncate()
                     .text_size(ink.size(12.))
                     .text_color(ink.mute)
-                    .child(*label)
+                    .child(label.clone())
                     .into_any_element()
             }
             None => div().into_any_element(),
@@ -325,101 +306,75 @@ impl Gray {
     fn session_row(&self, i: usize, cx: &mut Context<Self>) -> Div {
         let ink = ink(cx);
         let session = &self.sessions[i];
-        let (open, pin) = (session.id.clone(), session.id.clone());
-        let pinned = self.pinned.contains(&session.id);
-        let active = self.settings.is_none() && self.conv().session.as_ref() == Some(&session.id);
-        let status = self
-            .status(session, &ink)
-            .unwrap_or_else(|| age(session.at).into_any_element());
+        let id = &session.id;
+        let (open, pin, beside) = (id.clone(), id.clone(), id.clone());
+        let pinned = self.pinned.contains(id);
+        let shown = |side: usize| self.conv_at(side).session.as_ref() == Some(id);
+        let front = self.settings.is_none() && !self.home;
+        let active = front && shown(0);
+        let second = front && self.pane == Some("session") && shown(1);
+        let small = |what: &str, icon, tip: &'static str| {
+            Button::new(SharedString::from(format!("{what}-{id}")))
+                .ghost()
+                .xsmall()
+                .icon(icon)
+                .tooltip(tip)
+        };
         let card =
-            v_flex()
-                .id(SharedString::from(format!("s-{}", session.id)))
+            h_flex()
+                .id(SharedString::from(format!("s-{id}")))
                 .group("session")
+                .relative()
                 .w_full()
+                .h(ink.row(34.))
                 .px(px(10.))
-                .py(px(8.))
-                .gap(px(4.))
+                .gap(px(8.))
+                .rounded(ink.round)
                 .cursor_pointer()
                 .when(active, |s| s.bg(ink.pick))
+                .when(second, |s| s.bg(ink.hover))
                 .when(!active, |s| s.hover(|s| s.bg(ink.hover)))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.act(Act::Open(open.clone()), window, cx)
                 }))
                 .child(
-                    h_flex()
-                        .h(ink.size(18.))
-                        .gap(px(7.))
-                        .text_size(ink.size(12.))
-                        .text_color(ink.mute)
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .child(folder_name(&session.cwd)),
-                        )
-                        .child(
-                            h_flex()
-                                .relative()
-                                .flex_none()
-                                .min_w(px(24.))
-                                .h_full()
-                                .justify_end()
-                                .gap(px(5.))
-                                .child(
-                                    h_flex()
-                                        .gap(px(5.))
-                                        .group_hover("session", |s| s.invisible())
-                                        .child(status),
-                                )
-                                .child(
-                                    h_flex()
-                                        .absolute()
-                                        .right(px(-4.))
-                                        .h_full()
-                                        .invisible()
-                                        .group_hover("session", |s| s.visible())
-                                        .child(
-                                            Button::new(SharedString::from(format!(
-                                                "pin-{}",
-                                                session.id
-                                            )))
-                                            .ghost()
-                                            .xsmall()
-                                            .icon(GIcon::Pin)
-                                            .tooltip(if pinned { "Unpin" } else { "Pin" })
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                cx.stop_propagation();
-                                                this.act(Act::Pin(pin.clone()), window, cx)
-                                            })),
-                                        ),
-                                ),
-                        ),
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(session.title.clone()),
+                )
+                .children(
+                    self.state(id, &ink)
+                        .map(|state| div().group_hover("session", |s| s.invisible()).child(state)),
                 )
                 .child(
-                    div()
-                        .h(ink.size(20.))
-                        .line_height(ink.size(20.))
-                        .relative()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_size(ink.size(14.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(session.title.clone())
-                        .child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .right_0()
-                                .h_full()
-                                .w(px(32.))
-                                .bg(fade(if active { ink.pick } else { ink.side }))
-                                .when(!active, |s| {
-                                    s.group_hover("session", |s| s.bg(fade(ink.hover)))
+                    h_flex()
+                        .absolute()
+                        .right(px(4.))
+                        .top_0()
+                        .h_full()
+                        .pl(px(6.))
+                        .invisible()
+                        .bg(if active { ink.pick } else { ink.hover })
+                        .group_hover("session", |s| s.visible())
+                        .when(!active, |s| {
+                            s.child(small("beside", GIcon::Columns, "Open beside").on_click(
+                                cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.act(Act::Beside(beside.clone()), window, cx)
                                 }),
+                            ))
+                        })
+                        .child(
+                            small("pin", GIcon::Pin, if pinned { "Unpin" } else { "Pin" })
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.act(Act::Pin(pin.clone()), window, cx)
+                                })),
                         ),
                 );
-        div().w_full().px(px(8.)).pb(px(2.)).child(card)
+        div().w_full().px(px(8.)).pb(ink.gap(1.)).child(card)
     }
 
     pub fn icon_button(
@@ -439,26 +394,22 @@ impl Gray {
             .on_click(cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)))
     }
 
-    fn topbar(&self, wide: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub fn topbar(&self, title: Option<Div>, hidden: bool, cx: &mut Context<Self>) -> Div {
         let ink = ink(cx);
-        let (added, removed) = self.stats;
-        let hidden = !wide || !self.sidebar;
         h_flex()
-            .h(px(52.))
+            .h(ink.row(52.))
             .flex_none()
             .pl(px(if hidden { 10. } else { 20. }))
             .pr(px(12.))
             .gap(px(4.))
             .when(hidden, |s| {
-                s.when(wide, |s| {
-                    s.child(self.icon_button(
-                        "sidebar",
-                        GIcon::PanelLeft,
-                        "Show sidebar",
-                        Act::Sidebar,
-                        cx,
-                    ))
-                })
+                s.child(self.icon_button(
+                    "sidebar",
+                    GIcon::PanelLeft,
+                    "Show sidebar",
+                    Act::Sidebar,
+                    cx,
+                ))
                 .child(self.icon_button(
                     "search-top",
                     GIcon::Search,
@@ -475,57 +426,77 @@ impl Gray {
                 ))
             })
             .child(
-                h_flex()
+                title
+                    .unwrap_or_else(div)
                     .flex_1()
                     .min_w_0()
-                    .gap(px(8.))
-                    .when(hidden, |s| s.pl(px(8.)))
-                    .when(!self.rows.is_empty(), |s| {
-                        let cwd = &self.conv().cwd;
-                        s.child(
-                            div()
-                                .flex_none()
-                                .text_color(ink.mute)
-                                .child(folder_name(cwd)),
-                        )
-                        .child(div().flex_none().text_color(ink.mute).child("/"))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(self.title()),
-                        )
-                    }),
+                    .when(hidden, |s| s.pl(px(8.))),
             )
-            .when(self.changes.is_some(), |s| {
+    }
+
+    fn name(&self, side: usize, ink: &Ink) -> Div {
+        let conv = self.conv_at(side);
+        h_flex()
+            .gap(px(8.))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(self.title_of(conv)),
+            )
+            .when(!conv.blank(), |s| {
                 s.child(
-                    h_flex()
-                        .id("changes")
-                        .h(ink.size(28.))
-                        .px(px(10.))
-                        .gap(px(8.))
-                        .cursor_pointer()
-                        .font_family(ink.mono.clone())
-                        .text_size(ink.mono_size)
-                        .when(self.changes_open, |s| s.bg(ink.pick))
-                        .hover(|s| s.bg(ink.hover))
-                        .child(div().text_color(ink.add).child(format!("+{added}")))
-                        .child(div().text_color(ink.del).child(format!("−{removed}")))
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.act(Act::Changes, window, cx)),
-                        ),
+                    div()
+                        .flex_none()
+                        .max_w(relative(0.4))
+                        .truncate()
+                        .text_color(ink.mute)
+                        .child(folder_name(&conv.cwd)),
                 )
             })
     }
 
-    fn row(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
-        let Some(&row) = self.rows.get(ix) else {
+    fn tool(
+        &self,
+        name: &'static str,
+        on: bool,
+        act: Act,
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        h_flex()
+            .id(name)
+            .flex_none()
+            .h(ink.row(28.))
+            .px(px(10.))
+            .gap(px(7.))
+            .rounded(ink.round)
+            .cursor_pointer()
+            .text_color(if on { ink.text } else { ink.mute })
+            .when(on, |s| s.bg(ink.pick))
+            .hover(|s| s.bg(ink.hover).text_color(ink.text))
+            .child(name)
+            .on_click(cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)))
+    }
+
+    fn main_bar(&self, hidden: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let ink = ink(cx);
+        let open = self.pane == Some("changes");
+        let split = self.pane.is_some() && !open;
+        self.topbar(Some(self.name(0, &ink).pr(px(12.))), hidden, cx)
+            .child(self.tool("Changes", open, Act::Pane("changes"), &ink, cx))
+            .child(self.tool("Split", split, Act::Pick(Kinds::Split), &ink, cx))
+    }
+
+    fn row(&mut self, side: usize, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        let rows = &self.talks[side].rows;
+        let Some(&row) = rows.get(ix) else {
             return div().into_any_element();
         };
         let ink = ink(cx);
-        let previous = ix.checked_sub(1).and_then(|i| self.rows.get(i)).copied();
-        let conv = self.conv();
+        let previous = ix.checked_sub(1).and_then(|i| rows.get(i)).copied();
+        let conv = self.conv_at(side);
         let step = |row: Row| match row {
             Row::Item(t, i) => conv.turns[t]
                 .items
@@ -533,43 +504,43 @@ impl Gray {
                 .is_some_and(|i| matches!(i.kind, Kind::Thinking(_) | Kind::Tool(_))),
             _ => false,
         };
+        let user = |row: Row| match row {
+            Row::Item(t, i) => matches!(conv.turns[t].items[i].kind, Kind::User { .. }),
+            _ => false,
+        };
         let gap = match row {
-            Row::Foot(_) => 6.,
-            Row::Item(t, i) if matches!(conv.turns[t].items[i].kind, Kind::User { .. }) => 28.,
+            Row::Foot(_) => 14.,
+            _ if user(row) => 40.,
             _ if step(row) && previous.is_some_and(step) => 4.,
-            _ if step(row) && matches!(previous, Some(Row::Head(_))) => 6.,
-            _ => 14.,
+            _ if step(row) && matches!(previous, Some(Row::Head(_) | Row::Foot(_))) => 6.,
+            _ => 16.,
         };
         let body = match row {
-            Row::Head(t) => self.head(t, &ink, cx),
-            Row::Item(t, i) => self.item(t, i, &ink, cx),
-            Row::Foot(t) => {
-                let answer = conv.turns[t].answer();
-                h_flex()
-                    .ml(px(-6.))
-                    .child(
-                        Button::new(("copy", t))
-                            .ghost()
-                            .xsmall()
-                            .icon(Icon::new(GIcon::Copy).text_color(ink.mute))
-                            .tooltip("Copy")
-                            .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(answer.clone()))
-                            }),
-                    )
-                    .into_any_element()
-            }
-            Row::Queued(q) => bubble(&conv.queued[q].text, &conv.queued[q].files, &ink)
-                .opacity(0.5)
+            Row::Head(t) => self.head(side, t, &ink, cx),
+            Row::Item(t, i) => self.item(side, t, i, &ink, cx),
+            Row::Foot(t) => self.foot(side, t, &ink, cx),
+            Row::Queued(q) => v_flex()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .text_size(ink.size(12.))
+                        .text_color(ink.mute)
+                        .when(!self.prefs.headline(), |s| s.text_right())
+                        .child("Queued"),
+                )
+                .child(
+                    self.asked(&conv.queued[q].text, &conv.queued[q].files, &ink)
+                        .opacity(0.6),
+                )
                 .into_any_element(),
         };
         div()
             .w_full()
             .flex()
             .justify_center()
-            .px(px(24.))
-            .pt(px(if ix == 0 { 12. } else { gap }))
-            .when(ix + 1 == self.rows.len(), |s| s.pb(px(28.)))
+            .px(px(20.))
+            .pt(ink.gap(if ix == 0 { 20. } else { gap }))
+            .when(ix + 1 == rows.len(), |s| s.pb(ink.gap(32.)))
             .child(
                 div()
                     .w_full()
@@ -580,64 +551,144 @@ impl Gray {
             .into_any_element()
     }
 
-    fn head(&self, t: usize, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
-        let turn = &self.conv().turns[t];
-        let steps = turn
-            .items
-            .iter()
-            .any(|i| matches!(i.kind, Kind::Thinking(_) | Kind::Tool(_)));
+    fn asked(&self, text: &str, files: &[std::path::PathBuf], ink: &Ink) -> Div {
+        if self.prefs.headline() {
+            headline(text, files, ink)
+        } else {
+            bubble(text, files, ink)
+        }
+    }
+
+    fn fold(open: bool) -> Icon {
+        Icon::new(if open {
+            GIcon::ChevronDown
+        } else {
+            GIcon::ChevronRight
+        })
+        .size(px(13.))
+    }
+
+    fn head(&self, side: usize, t: usize, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
+        let conv = self.conv_at(side);
+        let turn = &conv.turns[t];
+        let waiting = turn.running && conv.ask.is_some();
         h_flex()
             .id(("head", t))
             .h(ink.size(24.))
-            .gap(px(6.))
-            .text_color(ink.mute)
-            .child(turn.headline())
-            .when(turn.running, |s| {
-                s.child(Spinner::new().xsmall().color(ink.mute))
+            .gap(px(8.))
+            .text_color(if waiting { ink.warn } else { ink.mute })
+            .child(if waiting {
+                "Waiting for your answer".into()
+            } else {
+                turn.headline()
             })
-            .when(steps, |s| {
+            .when(turn.running && !waiting, |s| s.child(spinner(ink.mute)))
+            .when(turn.has_steps(), |s| {
                 s.cursor_pointer()
                     .hover(|s| s.text_color(ink.text))
-                    .child(
-                        Icon::new(if turn.open {
-                            GIcon::ChevronDown
-                        } else {
-                            GIcon::ChevronRight
-                        })
-                        .size(px(14.)),
+                    .child(Self::fold(turn.open))
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.toggle(side, Row::Head(t), cx)),
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle(Row::Head(t), cx)))
             })
             .into_any_element()
     }
 
-    fn item(&self, t: usize, i: usize, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
-        let conv = self.conv();
+    fn foot(&self, side: usize, t: usize, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
+        let turn = &self.conv_at(side).turns[t];
+        let answer = turn.answer();
+        let changed = turn.changed();
+        let folded = self.prefs.headline();
+        let steps = turn.has_steps();
+        let said = steps || turn.duration.is_some() || turn.interrupted || turn.failed;
+        h_flex()
+            .min_h(ink.size(24.))
+            .flex_wrap()
+            .gap_x(px(28.))
+            .text_color(ink.mute)
+            .when(folded && said, |s| {
+                s.child(
+                    h_flex()
+                        .id(("foot", t))
+                        .gap(px(6.))
+                        .when(turn.failed, |s| s.text_color(ink.del))
+                        .child(turn.headline())
+                        .when(steps, |s| {
+                            s.cursor_pointer()
+                                .hover(|s| s.text_color(ink.text))
+                                .child(Self::fold(turn.open))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.toggle(side, Row::Foot(t), cx)
+                                }))
+                        }),
+                )
+            })
+            .when(changed > 0, |s| {
+                let files = if changed == 1 { "file" } else { "files" };
+                s.child(
+                    h_flex()
+                        .id(("changed", t))
+                        .gap(px(6.))
+                        .child(format!("{changed} {files} changed"))
+                        .when(side == 0, |s| {
+                            s.cursor_pointer()
+                                .hover(|s| s.text_color(ink.text))
+                                .child(Self::fold(false))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    if this.pane != Some("changes") {
+                                        this.act(Act::Pane("changes"), window, cx)
+                                    }
+                                }))
+                        }),
+                )
+            })
+            .when(!answer.is_empty(), |s| {
+                s.child(
+                    Button::new(("copy", t))
+                        .ghost()
+                        .xsmall()
+                        .icon(Icon::new(GIcon::Copy).text_color(ink.mute))
+                        .tooltip("Copy")
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(answer.clone()))
+                        }),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn item(
+        &self,
+        side: usize,
+        t: usize,
+        i: usize,
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let conv = self.conv_at(side);
         let item: &Item = &conv.turns[t].items[i];
         let id = |what: &str| {
             let session = conv.session.as_deref().unwrap_or("new");
             SharedString::from(format!("{what}-{session}-{t}-{i}"))
         };
         match &item.kind {
-            Kind::User { text, files } => bubble(text, files, ink).into_any_element(),
+            Kind::User { text, files } => self.asked(text, files, ink).into_any_element(),
             Kind::Text(text) => div()
-                .line_height(ink.size(24.))
+                .text_size(ink.size(16.))
+                .line_height(ink.size(27.))
                 .child(markdown(id("text"), text, cx))
                 .into_any_element(),
-            Kind::Compacted => h_flex()
-                .gap(px(12.))
-                .text_size(ink.size(12.))
+            Kind::Compacted => div()
+                .text_size(ink.size(13.))
                 .text_color(ink.mute)
-                .child(div().h(px(1.)).flex_1().bg(ink.line))
                 .child("Context compacted")
-                .child(div().h(px(1.)).flex_1().bg(ink.line))
                 .into_any_element(),
             Kind::Notice { level, text } => div()
-                .text_size(ink.size(13.))
-                .line_height(ink.size(20.))
+                .text_size(ink.size(14.))
+                .line_height(ink.size(22.))
                 .text_color(match level {
                     Level::Error => ink.del,
-                    Level::Warn => ink.accent,
+                    Level::Warn => ink.warn,
                     Level::Info => ink.text,
                 })
                 .child(if *level == Level::Info && text.contains('\n') {
@@ -649,41 +700,41 @@ impl Gray {
             Kind::Thinking(text) => {
                 let live = conv.turns[t].running && i + 1 == conv.turns[t].items.len();
                 let glyph = if live {
-                    Spinner::new().xsmall().color(ink.mute).into_any_element()
+                    spinner(ink.mute).into_any_element()
                 } else {
-                    Icon::new(GIcon::Star).size(px(14.)).into_any_element()
+                    Icon::new(GIcon::Effort).size(px(14.)).into_any_element()
                 };
                 let title = if live { "Thinking" } else { "Thought" };
                 let detail = div()
-                    .pl(px(22.))
+                    .pl(px(24.))
                     .pt(px(4.))
                     .text_color(ink.mute)
-                    .text_size(ink.size(13.))
-                    .line_height(ink.size(21.))
+                    .text_size(ink.size(14.))
+                    .line_height(ink.size(22.))
                     .child(markdown(id("think"), text, cx))
                     .into_any_element();
+                let title = title.into();
                 self.step(
-                    t,
-                    i,
+                    (side, t, i),
                     glyph,
-                    title.into(),
+                    title,
                     first_line(text),
-                    item.open,
                     detail,
                     ink,
                     cx,
                 )
             }
             Kind::Tool(tool) => {
-                let glyph = if !tool.done {
-                    Spinner::new().xsmall().color(ink.mute).into_any_element()
-                } else if tool.failed {
+                let asking = !tool.done && conv.ask.is_some();
+                let glyph = if tool.failed {
                     Icon::new(GIcon::CircleX)
                         .size(px(14.))
                         .text_color(ink.del)
                         .into_any_element()
-                } else {
+                } else if tool.done || asking {
                     Icon::new(tool_icon(tool)).size(px(14.)).into_any_element()
+                } else {
+                    spinner(ink.mute).into_any_element()
                 };
                 let subject = tool.subject();
                 let shell = tool.title() == "Run" && !subject.is_empty();
@@ -705,19 +756,17 @@ impl Gray {
                 if !tool.output.trim().is_empty() {
                     text = format!("{text}\n\n{}", tool.output.trim_matches('\n'));
                 }
-                if let Some(code) = tool.exit.filter(|c| *c != 0) {
-                    text = format!("{text}\n\nexit {code}");
-                }
                 let detail = div()
                     .id(id("detail"))
                     .my(px(4.))
                     .py(px(12.))
-                    .px(px(16.))
+                    .px(px(14.))
                     .max_h(px(320.))
                     .overflow_y_scroll()
-                    .border_1()
+                    .border(ink.edge)
                     .border_color(ink.line)
-                    .bg(ink.frame)
+                    .rounded(ink.round)
+                    .bg(ink.code)
                     .text_color(ink.text)
                     .when(shell, |s| {
                         s.child(verbatim(id("command"), "bash", &subject, cx))
@@ -728,14 +777,28 @@ impl Gray {
                     .when(!text.trim().is_empty(), |s| {
                         s.child(verbatim(id("output"), "", text.trim_matches('\n'), cx))
                     })
+                    .when_some(tool.exit.clone(), |s, exit| {
+                        s.child(
+                            div()
+                                .pt(px(8.))
+                                .font_family(ink.mono.clone())
+                                .text_size(ink.mono_size)
+                                .text_color(ink.del)
+                                .child(exit),
+                        )
+                    })
                     .into_any_element();
+                let mut title = tool.title();
+                if let Some(exit) = &tool.exit {
+                    title = format!("{title}, {exit}");
+                } else if tool.failed {
+                    title = format!("{title}, failed");
+                }
                 self.step(
-                    t,
-                    i,
+                    (side, t, i),
                     glyph,
-                    tool.title(),
+                    title,
                     first_line(&subject),
-                    item.open,
                     detail,
                     ink,
                     cx,
@@ -747,22 +810,15 @@ impl Gray {
     #[allow(clippy::too_many_arguments)]
     fn step(
         &self,
-        t: usize,
-        i: usize,
+        (side, t, i): (usize, usize, usize),
         glyph: AnyElement,
         title: String,
         summary: String,
-        open: bool,
         detail: AnyElement,
         ink: &Ink,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let chevron = Icon::new(if open {
-            GIcon::ChevronDown
-        } else {
-            GIcon::ChevronRight
-        })
-        .size(px(14.));
+        let open = self.conv_at(side).turns[t].items[i].open;
         let slot = || {
             div()
                 .absolute()
@@ -776,14 +832,15 @@ impl Gray {
                 h_flex()
                     .id(SharedString::from(format!("step-{t}-{i}")))
                     .group("step")
-                    .h(ink.size(24.))
+                    .h(ink.row(26.))
                     .min_w_0()
-                    .gap(px(6.))
+                    .gap(px(8.))
                     .cursor_pointer()
-                    .text_size(ink.size(13.))
                     .text_color(if open { ink.text } else { ink.mute })
                     .hover(|s| s.text_color(ink.text))
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle(Row::Item(t, i), cx)))
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.toggle(side, Row::Item(t, i), cx)),
+                    )
                     .child(
                         div()
                             .relative()
@@ -794,12 +851,12 @@ impl Gray {
                                 slot()
                                     .invisible()
                                     .group_hover("step", |s| s.visible())
-                                    .child(chevron),
+                                    .child(Self::fold(open)),
                             ),
                     )
                     .child(div().flex_none().child(title))
                     .when(!summary.is_empty(), |s| {
-                        s.child(dot(ink.mute)).child(
+                        s.child(
                             div()
                                 .min_w_0()
                                 .flex_1()
@@ -817,42 +874,90 @@ impl Gray {
     fn choices_list(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ink = ink(cx);
         let picker = self.picker.as_ref()?;
+        let split = picker.kind == Kinds::Split;
         let fonts = matches!(picker.kind, Kinds::TextFonts | Kinds::CodeFonts);
+        if picker.shown.is_empty() {
+            let said = match picker.kind {
+                kind if kind.inline() => return None,
+                Kinds::Models if self.cataloguing => "Loading models".to_string(),
+                Kinds::Models if self.search.read(cx).value().trim().is_empty() => NO_MODEL.into(),
+                Kinds::Bindable | Kinds::Placeable if self.commands.is_empty() => {
+                    "Slash commands appear here once a session has started.".into()
+                }
+                _ => "Nothing matches".into(),
+            };
+            return Some(
+                div()
+                    .px(px(16.))
+                    .py(px(14.))
+                    .text_color(ink.mute)
+                    .child(said)
+                    .into_any_element(),
+            );
+        }
         let mut body = v_flex()
             .id("choices")
-            .max_h(px(320.))
+            .when(!split, |s| s.max_h(px(380.)))
+            .when(split, |s| s.flex_1().min_h_0())
             .overflow_y_scroll()
             .track_scroll(&picker.scroll)
-            .p(px(6.));
+            .p(px(8.));
+        let mut group = "";
         for (i, choice) in picker.shown.iter().enumerate() {
             let act = choice.act.clone();
+            let state = match &choice.act {
+                Act::Beside(id) | Act::Open(id) => self.state(id, &ink),
+                _ => None,
+            };
+            let heading = (choice.group != group).then_some(choice.group);
+            group = choice.group;
             body = body.child(
-                h_flex()
-                    .id(("choice", i))
-                    .h(ink.size(32.))
+                v_flex()
                     .flex_none()
-                    .px(px(10.))
-                    .gap(px(10.))
-                    .text_size(ink.size(13.))
-                    .cursor_pointer()
-                    .when(i == picker.at, |s| s.bg(ink.pick))
-                    .when(i != picker.at, |s| s.hover(|s| s.bg(ink.hover)))
-                    .on_click(
-                        cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)),
-                    )
-                    .when(!fonts, |s| {
-                        s.child(Icon::new(choice.icon).size(px(14.)).text_color(ink.mute))
+                    .when_some(heading, |s, heading| {
+                        s.child(
+                            div()
+                                .px(px(10.))
+                                .pt(ink.gap(14.))
+                                .pb(ink.gap(6.))
+                                .text_size(ink.size(12.))
+                                .text_color(ink.mute)
+                                .child(heading),
+                        )
                     })
-                    .child(div().min_w_0().truncate().child(choice.title.clone()))
-                    .child(div().flex_1())
                     .child(
-                        div()
-                            .flex_none()
-                            .max_w(relative(0.45))
-                            .truncate()
-                            .text_size(ink.size(12.))
-                            .text_color(ink.mute)
-                            .child(choice.detail.clone()),
+                        h_flex()
+                            .id(("choice", i))
+                            .h(ink.row(34.))
+                            .px(px(10.))
+                            .gap(px(10.))
+                            .rounded(ink.round)
+                            .cursor_pointer()
+                            .when(i == picker.at, |s| s.bg(ink.pick))
+                            .when(i != picker.at, |s| s.hover(|s| s.bg(ink.hover)))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.act(act.clone(), window, cx)
+                            }))
+                            .when(!fonts && !split, |s| {
+                                s.child(Icon::new(choice.icon).size(px(16.)).text_color(ink.mute))
+                            })
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(choice.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .max_w(relative(0.45))
+                                    .truncate()
+                                    .text_size(ink.size(12.))
+                                    .text_color(ink.mute)
+                                    .child(choice.detail.clone()),
+                            )
+                            .children(state),
                     ),
             );
         }
@@ -869,32 +974,27 @@ impl Gray {
     ) -> impl IntoElement + use<> {
         div()
             .id(id)
-            .h(ink.size(28.))
+            .h(ink.row(28.))
+            .min_w_0()
             .max_w(px(220.))
             .px(px(8.))
             .flex()
             .items_center()
-            .gap(px(4.))
-            .text_size(ink.size(13.))
-            .text_color(if matches!(kind, Kinds::Models) {
-                ink.text
-            } else {
-                ink.mute
-            })
+            .rounded(ink.round)
+            .text_color(ink.mute)
             .cursor_pointer()
             .hover(|s| s.bg(ink.hover).text_color(ink.text))
             .child(div().truncate().child(label))
             .on_click(cx.listener(move |this, _, window, cx| this.open_picker(kind, window, cx)))
     }
 
-    fn composer(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn composer(&self, side: usize, cx: &mut Context<Self>) -> AnyElement {
         let ink = ink(cx);
-        let conv = self.conv();
-        let blank = conv.session.is_none() && conv.turns.is_empty();
-        let empty = self.composer.read(cx).value().trim().is_empty() && conv.files.is_empty();
+        let conv = self.conv_at(side);
+        let empty = self.typed_in(side, cx).trim().is_empty() && conv.files.is_empty();
         let stop = conv.running && empty;
         let entity = cx.entity();
-        let mut files = h_flex().flex_wrap().gap(px(8.)).px(px(12.)).pt(px(12.));
+        let mut files = h_flex().flex_wrap().gap(px(8.)).px(px(14.)).pt(px(14.));
         for (i, path) in conv.files.iter().enumerate() {
             files = files.child(
                 div()
@@ -915,37 +1015,38 @@ impl Gray {
                                     .icon(GIcon::Close)
                                     .tooltip("Remove")
                                     .on_click(
-                                        cx.listener(move |this, _, _, cx| this.detach(i, cx)),
+                                        cx.listener(move |this, _, _, cx| this.detach(side, i, cx)),
                                     ),
                             ),
                     ),
             );
         }
         let bar = h_flex()
-            .px(px(10.))
-            .pb(px(10.))
-            .gap(px(2.))
+            .p(px(8.))
+            .gap(px(4.))
             .child(self.icon_button("attach", GIcon::Clip, "Attach", Act::Attach, cx))
-            .when(blank, |s| {
+            .when(conv.blank(), |s| {
                 s.child(self.chip("folder", folder_name(&conv.cwd), Kinds::Folders, &ink, cx))
             })
             .child(div().flex_1())
             .when_some(conv.context.filter(|c| *c >= 0.5), |s, used| {
                 s.child(
                     div()
+                        .flex_none()
                         .px(px(6.))
                         .text_size(ink.size(12.))
-                        .text_color(if used > 0.85 { ink.accent } else { ink.mute })
+                        .text_color(if used > 0.85 { ink.warn } else { ink.mute })
                         .child(format!("{:.0}% full", used * 100.)),
                 )
             })
             .when(!conv.model.is_empty(), |s| {
-                s.child(self.chip("model", self.model_name(), Kinds::Models, &ink, cx))
+                s.child(self.chip("model", self.model_name(conv), Kinds::Models, &ink, cx))
             })
-            .when(!conv.effort.is_empty() && !self.efforts().is_empty(), |s| {
-                s.child(self.chip("effort", conv.effort.clone(), Kinds::Efforts, &ink, cx))
-            })
-            .child(div().w(px(6.)))
+            .when(
+                !conv.effort.is_empty() && !self.efforts_of(conv).is_empty(),
+                |s| s.child(self.chip("effort", conv.effort.clone(), Kinds::Efforts, &ink, cx)),
+            )
+            .child(div().w(px(4.)))
             .child({
                 let idle = empty && !stop;
                 let (icon, tip) = if stop {
@@ -955,9 +1056,11 @@ impl Gray {
                 };
                 Button::new(if stop { "stop" } else { "send" })
                     .size(px(32.))
+                    .p_0()
                     .border_0()
+                    .rounded(ink.round)
                     .bg(if idle { ink.pick } else { ink.text })
-                    .icon(Icon::new(icon).size(px(16.)).text_color(if idle {
+                    .child(Icon::new(icon).size(px(17.)).text_color(if idle {
                         ink.mute
                     } else {
                         ink.page
@@ -965,6 +1068,7 @@ impl Gray {
                     .tooltip(tip)
                     .disabled(idle)
                     .on_click(cx.listener(move |this, _, window, cx| {
+                        this.at = side;
                         if stop {
                             this.act(Act::Stop, window, cx)
                         } else {
@@ -972,27 +1076,33 @@ impl Gray {
                         }
                     }))
             });
-        let inline = self
-            .picker
-            .as_ref()
-            .is_some_and(|p| p.kind.inline() && !p.shown.is_empty());
+        let inline = self.at == side
+            && self
+                .picker
+                .as_ref()
+                .is_some_and(|p| p.kind.inline() && !p.shown.is_empty());
         div()
             .relative()
             .w_full()
             .child(
                 v_flex()
                     .w_full()
-                    .border_1()
+                    .border(ink.edge)
                     .border_color(ink.line)
+                    .rounded(ink.round)
                     .bg(ink.code)
                     .when(!conv.files.is_empty(), |s| s.child(files))
                     .child(
-                        div().px(px(8.)).pt(px(10.)).pb(px(10.)).child(
-                            Textarea::new(&self.composer)
+                        div().px(px(6.)).pt(px(10.)).pb(px(6.)).child(
+                            Textarea::new(&self.talks[side].composer)
                                 .appearance(false)
+                                .text_size(ink.size(15.))
                                 .aria_label("Message")
                                 .on_paste(move |item, window, cx| {
-                                    entity.update(cx, |this, cx| this.paste(item, window, cx))
+                                    entity.update(cx, |this, cx| {
+                                        this.at = side;
+                                        this.paste(item, window, cx)
+                                    })
                                 }),
                         ),
                     )
@@ -1007,59 +1117,74 @@ impl Gray {
                         .right_0()
                         .mb(px(8.))
                         .occlude()
-                        .border_1()
+                        .border(ink.edge)
                         .border_color(ink.line)
-                        .bg(ink.page)
-                        .shadow_lg()
+                        .rounded(ink.round)
+                        .bg(ink.frame)
                         .children(self.choices_list(cx)),
                 )
             })
             .into_any_element()
     }
 
-    fn question(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub fn question(&self, key: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ink = ink(cx);
-        let ask = self.conv().ask.as_ref()?;
-        let question = ask.questions.get(ask.at)?;
+        let ask = self.known(key)?.ask.as_ref()?;
+        let question = ask.question();
         let options = question["options"].as_array().cloned().unwrap_or_default();
         let multi = question["multi"] == true;
-        let typing = options.is_empty() || question["no_other"] != true;
+        let typing = ask.open() || question["no_other"] != true;
         let detail = text_of(question, "detail");
+        let plain = options
+            .iter()
+            .all(|o| text_of(o, "description").is_empty() && text_of(o, "label").len() < 60);
+        let count = ask.questions.len();
         let mut body = v_flex()
-            .id("ask")
-            .track_focus(&self.ask_focus)
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
-                this.ask_key(&ev.keystroke.key, window, cx)
+            .id(("ask", key))
+            .track_focus(&ask.focus)
+            .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, window, cx| {
+                this.ask_key(key, &ev.keystroke.key, window, cx)
             }))
+            .on_click(|_, _, cx| cx.stop_propagation())
             .w_full()
-            .p(px(14.))
-            .gap(px(10.))
-            .border_1()
-            .border_color(ink.line)
-            .bg(ink.page)
+            .gap(px(12.))
+            .when(count > 1, |s| {
+                s.child(
+                    div()
+                        .text_size(ink.size(13.))
+                        .text_color(ink.mute)
+                        .child(format!("Question {} of {count}", ask.at + 1)),
+                )
+            })
             .child(
                 div()
-                    .line_height(ink.size(22.))
+                    .text_size(ink.size(18.))
+                    .line_height(ink.size(27.))
+                    .font_weight(FontWeight::MEDIUM)
                     .child(text_of(question, "question")),
             );
         if !detail.is_empty() {
             body = body.child(
                 div()
-                    .id("ask-detail")
+                    .id(("ask-detail", key))
                     .max_h(px(200.))
                     .overflow_y_scroll()
+                    .rounded(ink.round)
                     .bg(ink.frame)
-                    .p(px(10.))
-                    .text_color(ink.text)
+                    .p(px(12.))
                     .child(verbatim(
-                        SharedString::from(format!("ask-{}", ask.id)),
+                        SharedString::from(format!("ask-{key}-{}", ask.id)),
                         "",
                         &detail,
                         cx,
                     )),
             );
         }
-        let mut list = v_flex().gap(px(2.));
+        let mut list = if plain {
+            h_flex().flex_wrap().gap(px(8.))
+        } else {
+            v_flex().gap(px(4.))
+        };
         for (i, option) in options.iter().enumerate() {
             let label = text_of(option, "label");
             let about = text_of(option, "description");
@@ -1068,131 +1193,148 @@ impl Gray {
             list = list.child(
                 h_flex()
                     .id(("option", i))
-                    .min_h(ink.size(34.))
-                    .px(px(10.))
-                    .py(px(6.))
+                    .min_h(ink.row(34.))
+                    .px(px(12.))
+                    .py(px(5.))
                     .gap(px(10.))
+                    .rounded(ink.round)
                     .cursor_pointer()
-                    .text_size(ink.size(13.))
-                    .when(i == ask.cursor, |s| s.bg(ink.pick))
+                    .bg(if i == ask.cursor {
+                        ink.pick.blend(ink.text.opacity(0.07))
+                    } else {
+                        ink.frame
+                    })
                     .hover(|s| s.bg(ink.hover))
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.toggle_answer(&choice, window, cx)
+                        this.toggle_answer(key, &choice, window, cx)
                     }))
                     .when(multi, |s| {
                         s.child(
                             div()
-                                .size(px(16.))
+                                .size(px(14.))
                                 .flex_none()
-                                .border_1()
-                                .border_color(ink.mute)
-                                .when(on, |s| s.child(Icon::new(GIcon::Check).size(px(12.)))),
+                                .bg(if on { ink.text } else { ink.page })
+                                .when(on, |s| {
+                                    s.child(
+                                        Icon::new(GIcon::Check).size(px(14.)).text_color(ink.page),
+                                    )
+                                }),
                         )
                     })
-                    .child(div().flex_none().child(label))
-                    .child(div().min_w_0().text_color(ink.mute).child(about)),
+                    .child(div().flex_none().max_w_full().child(label))
+                    .when(!about.is_empty(), |s| {
+                        s.child(div().flex_1().min_w_0().text_color(ink.mute).child(about))
+                    }),
             );
         }
+        let ready = !ask.reply.read(cx).value().trim().is_empty() || !ask.picked.is_empty();
+        let send = Button::new(("answer", key))
+            .size(px(28.))
+            .p_0()
+            .border_0()
+            .rounded(ink.round)
+            .bg(if ready { ink.text } else { ink.pick })
+            .child(
+                Icon::new(GIcon::ArrowUp)
+                    .size(px(16.))
+                    .text_color(if ready { ink.page } else { ink.mute }),
+            )
+            .tooltip("Answer")
+            .disabled(!ready)
+            .on_click(cx.listener(move |this, _, window, cx| this.answer(key, None, window, cx)));
         Some(
             body.when(!options.is_empty(), |s| s.child(list))
-                .when(typing || multi, |s| {
+                .when(typing, |s| {
                     s.child(
                         h_flex()
-                            .gap(px(8.))
-                            .when(typing, |s| {
-                                s.child(
-                                    div()
-                                        .flex_1()
-                                        .child(Input::new(&self.reply).aria_label("Your answer")),
-                                )
-                            })
-                            .when(!typing, |s| s.child(div().flex_1()))
-                            .child(Button::new("answer").primary().label("Answer").on_click(
-                                cx.listener(|this, _, window, cx| this.answer(None, window, cx)),
-                            )),
+                            .h(ink.row(40.))
+                            .pr(px(6.))
+                            .rounded(ink.round)
+                            .bg(ink.frame)
+                            .child(
+                                div().flex_1().min_w_0().child(
+                                    Input::new(&ask.reply)
+                                        .appearance(false)
+                                        .text_size(ink.size(14.))
+                                        .aria_label("Your answer"),
+                                ),
+                            )
+                            .child(send),
+                    )
+                })
+                .when(!typing && multi, |s| {
+                    s.child(
+                        Button::new(("answer-all", key))
+                            .primary()
+                            .label("Answer")
+                            .disabled(!ready)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.answer(key, None, window, cx)
+                            })),
                     )
                 })
                 .into_any_element(),
         )
     }
 
-    fn dock(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub fn dock(&self, side: usize, cx: &mut Context<Self>) -> Div {
         let ink = ink(cx);
-        let conv = self.conv();
-        let setup = self.unconfigured && conv.trouble.is_none();
+        let conv = self.conv_at(side);
+        let told = conv.turns.last().is_some_and(|turn| {
+            turn.items
+                .iter()
+                .any(|i| matches!(&i.kind, Kind::Notice { text, .. } if text == NO_MODEL))
+        });
+        let setup = self.unconfigured && conv.trouble.is_none() && !told;
+        let asking = self.question(conv.key, cx).map(|question| {
+            div()
+                .p(px(16.))
+                .border(ink.edge)
+                .border_color(ink.line)
+                .rounded(ink.round)
+                .bg(ink.code)
+                .child(question)
+                .into_any_element()
+        });
+        let line = |color, said: String| div().px(px(14.)).text_color(color).child(said);
         v_flex()
             .w_full()
             .max_w(px(self.prefs.width().1))
-            .gap(px(8.))
+            .gap(ink.gap(10.))
             .when_some(conv.trouble.clone(), |s, trouble| {
-                s.child(
-                    div()
-                        .px(px(4.))
-                        .text_size(ink.size(13.))
-                        .text_color(ink.del)
-                        .child(trouble),
-                )
+                s.child(line(ink.del, trouble))
             })
-            .when(setup, |s| {
-                s.child(
-                    div()
-                        .px(px(4.))
-                        .text_size(ink.size(13.))
-                        .text_color(ink.accent)
-                        .child("Run Gray in a terminal to connect a model."),
-                )
-            })
-            .when_some(self.widget.clone(), |s, text| {
-                s.child(
-                    div()
+            .when(setup, |s| s.child(line(ink.warn, NO_MODEL.into())))
+            .when(side == 0 && self.pane != Some("widget"), |s| {
+                s.children(self.widget.as_ref().map(|text| {
+                    printed(text, &ink)
                         .id("widget")
-                        .px(px(4.))
+                        .px(px(14.))
                         .max_h(px(160.))
                         .overflow_y_scroll()
-                        .font_family(ink.mono.clone())
-                        .text_size(ink.mono_size)
-                        .line_height(ink.mono_size * 1.6)
-                        .text_color(ink.mute)
-                        .children(
-                            text.lines()
-                                .map(|l| div().whitespace_nowrap().child(l.replace(' ', "\u{a0}"))),
-                        ),
-                )
+                }))
             })
-            .child(self.question(cx).unwrap_or_else(|| self.composer(cx)))
+            .child(asking.unwrap_or_else(|| self.composer(side, cx)))
     }
 
-    fn conversation(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn conversation(&mut self, side: usize, cx: &mut Context<Self>) -> AnyElement {
         let ink = ink(cx);
-        let conv = self.conv();
+        let conv = self.conv_at(side);
         if conv.loading {
             return div()
                 .flex_1()
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(Spinner::new().small().color(ink.mute))
+                .child(spinner(ink.mute).small())
                 .into_any_element();
         }
-        if self.rows.is_empty() {
-            return v_flex()
-                .flex_1()
-                .min_h_0()
-                .items_center()
-                .justify_center()
-                .px(px(24.))
-                .pb(px(72.))
-                .gap(px(28.))
-                .child(
-                    svg()
-                        .path("icons/gray-logo.svg")
-                        .size(px(36.))
-                        .text_color(ink.text),
-                )
-                .child(self.dock(cx))
-                .into_any_element();
+        let talk = &self.talks[side];
+        if talk.rows.is_empty() {
+            return self.welcome(side, cx).into_any_element();
         }
-        let away = !self.list.is_following_tail() && self.list.is_scrolled_to_end() == Some(false);
+        let list_state = talk.list.clone();
+        let away = !talk.list.is_following_tail() && talk.list.is_scrolled_to_end() == Some(false);
         v_flex()
             .flex_1()
             .min_h_0()
@@ -1203,12 +1345,12 @@ impl Gray {
                     .min_h_0()
                     .child(
                         list(
-                            self.list.clone(),
-                            cx.processor(|this, ix: usize, _, cx| this.row(ix, cx)),
+                            list_state.clone(),
+                            cx.processor(move |this, ix: usize, _, cx| this.row(side, ix, cx)),
                         )
                         .size_full(),
                     )
-                    .vertical_scrollbar(&self.list)
+                    .vertical_scrollbar(&list_state)
                     .when(away, |s| {
                         s.child(
                             h_flex()
@@ -1218,15 +1360,22 @@ impl Gray {
                                 .right_0()
                                 .justify_center()
                                 .child(
-                                    Button::new("latest")
-                                        .small()
-                                        .icon(GIcon::ArrowDown)
-                                        .tooltip("Latest")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.list.set_follow_mode(FollowMode::Tail);
-                                            this.list.scroll_to_end();
+                                    self.icon_button(
+                                        "latest",
+                                        GIcon::ArrowDown,
+                                        "Latest",
+                                        Act::Stop,
+                                        cx,
+                                    )
+                                    .bg(ink.pick)
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            let list = &this.talks[side].list;
+                                            list.set_follow_mode(FollowMode::Tail);
+                                            list.scroll_to_end();
                                             cx.notify();
-                                        })),
+                                        },
+                                    )),
                                 ),
                         )
                     }),
@@ -1235,58 +1384,166 @@ impl Gray {
                 h_flex()
                     .flex_none()
                     .justify_center()
-                    .px(px(24.))
+                    .px(px(20.))
                     .pb(px(20.))
-                    .child(self.dock(cx)),
+                    .child(self.dock(side, cx)),
             )
             .into_any_element()
     }
 
-    fn pane(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub fn welcome(&self, side: usize, cx: &mut Context<Self>) -> Div {
         let ink = ink(cx);
         v_flex()
+            .flex_1()
+            .min_h_0()
+            .items_center()
+            .justify_center()
+            .px(px(20.))
+            .pb(px(72.))
+            .gap(ink.gap(28.))
+            .child(
+                svg()
+                    .path("icons/gray-logo.svg")
+                    .size(px(36.))
+                    .flex_none()
+                    .text_color(ink.text),
+            )
+            .child(self.dock(side, cx))
+    }
+
+    fn side_of_stage(&mut self, side: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+        div()
+            .id(("side", side))
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .capture_any_mouse_down(cx.listener(move |this, _, _, cx| {
+                if this.at != side {
+                    this.at = side;
+                    cx.notify();
+                }
+            }))
+            .child(self.conversation(side, cx))
+    }
+
+    fn chooser(&self, hidden: bool, cx: &mut Context<Self>) -> AnyElement {
+        let ink = ink(cx);
+        let title = div()
+            .font_weight(FontWeight::MEDIUM)
+            .child("Open in this pane");
+        v_flex()
             .size_full()
-            .border_l_1()
-            .border_color(ink.line)
+            .child(
+                self.topbar(Some(title), hidden, cx).child(
+                    self.icon_button("close-pane", GIcon::Close, "Close", Act::Unpane, cx)
+                        .on_click(cx.listener(|this, _, window, cx| this.dismiss(window, cx))),
+                ),
+            )
             .child(
                 h_flex()
-                    .h(px(48.))
-                    .flex_none()
-                    .pl(px(16.))
-                    .pr(px(10.))
-                    .justify_between()
-                    .text_size(ink.size(13.))
-                    .text_color(ink.text)
-                    .child("Changes")
-                    .child(self.icon_button(
-                        "close-changes",
-                        GIcon::Close,
-                        "Close",
-                        Act::Changes,
-                        cx,
-                    )),
+                    .mx(px(8.))
+                    .h(ink.row(40.))
+                    .pl(px(10.))
+                    .gap(px(4.))
+                    .rounded(ink.round)
+                    .bg(ink.frame)
+                    .child(Icon::new(GIcon::Search).size(px(16.)).text_color(ink.mute))
+                    .child(
+                        div().flex_1().child(
+                            Input::new(&self.search)
+                                .appearance(false)
+                                .text_size(ink.size(14.)),
+                        ),
+                    ),
             )
-            .child(match &self.changes {
-                Some(state) => Diff::new(state)
-                    .soft_wrap(true)
-                    .flex_1()
-                    .min_h_0()
-                    .into_any_element(),
-                None => div()
-                    .flex_1()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(ink.size(13.))
-                    .text_color(ink.mute)
-                    .child("No changes")
-                    .into_any_element(),
-            })
+            .children(self.choices_list(cx))
+            .into_any_element()
+    }
+
+    fn pane(&mut self, id: &'static str, hidden: bool, cx: &mut Context<Self>) -> AnyElement {
+        let ink = ink(cx);
+        let titled = |title: String| {
+            h_flex().gap(px(10.)).child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(title),
+            )
+        };
+        let note = |said: &'static str| {
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(ink.mute)
+                .child(said)
+                .into_any_element()
+        };
+        let (title, body) = match id {
+            "session" => (self.name(1, &ink), {
+                self.side_of_stage(1, cx).into_any_element()
+            }),
+            "widget" => {
+                let title = plugins::widget_name().unwrap_or("Plugin widget".into());
+                let body = match &self.widget {
+                    Some(text) => printed(text, &ink)
+                        .id("widget-pane")
+                        .flex_1()
+                        .min_h_0()
+                        .px(px(20.))
+                        .overflow_y_scroll()
+                        .into_any_element(),
+                    None => note("No plugin has a widget here"),
+                };
+                (titled(title), body)
+            }
+            _ => {
+                let title = titled("Changes".into()).when(self.changes.is_some(), |s| {
+                    s.child(
+                        div()
+                            .text_color(ink.add)
+                            .child(format!("+{}", self.stats.0)),
+                    )
+                    .child(
+                        div()
+                            .text_color(ink.del)
+                            .child(format!("−{}", self.stats.1)),
+                    )
+                });
+                let body = match &self.changes {
+                    Some(state) => Diff::new(state)
+                        .soft_wrap(true)
+                        .bg(gpui_kit::transparent_black())
+                        .flex_1()
+                        .min_h_0()
+                        .into_any_element(),
+                    None => note("No changes"),
+                };
+                (title, body)
+            }
+        };
+        v_flex()
+            .size_full()
+            .child(self.topbar(Some(title), hidden, cx).child(self.icon_button(
+                "close-pane",
+                GIcon::Close,
+                "Close",
+                Act::Unpane,
+                cx,
+            )))
+            .child(body)
+            .into_any_element()
     }
 
     fn overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ink = ink(cx);
-        let picker = self.picker.as_ref().filter(|p| !p.kind.inline())?;
+        let picker = self.picker.as_ref()?;
+        if picker.kind.inline() || picker.kind == Kinds::Split {
+            return None;
+        }
         Some(
             div()
                 .absolute()
@@ -1306,45 +1563,163 @@ impl Gray {
                     v_flex()
                         .w_full()
                         .max_w(px(560.))
-                        .border_1()
+                        .border(ink.edge)
                         .border_color(ink.line)
-                        .bg(ink.page)
-                        .shadow_lg()
+                        .rounded(ink.round)
+                        .bg(ink.frame)
                         .occlude()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(
                             div()
-                                .px(px(8.))
-                                .py(px(6.))
-                                .border_b_1()
+                                .px(px(6.))
+                                .pt(px(8.))
+                                .border_b(ink.edge)
                                 .border_color(ink.line)
-                                .child(Input::new(&self.search).appearance(false)),
+                                .child(
+                                    Input::new(&self.search)
+                                        .appearance(false)
+                                        .text_size(ink.size(14.)),
+                                ),
                         )
-                        .when(!picker.shown.is_empty(), |s| {
-                            s.children(self.choices_list(cx))
-                        }),
+                        .children(self.choices_list(cx)),
                 )
                 .into_any_element(),
         )
     }
+
+    fn stage(
+        &mut self,
+        hidden: bool,
+        room: f32,
+        tight: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ink = ink(cx);
+        if self.settings.is_some() {
+            return self.settings(hidden, cx);
+        }
+        if self.home {
+            return self.home_view(hidden, room, cx);
+        }
+        let choosing = self.picker.as_ref().is_some_and(|p| p.kind == Kinds::Split);
+        let open = self.pane;
+        if tight && (choosing || open.is_some()) {
+            return match open {
+                _ if choosing => self.chooser(hidden, cx),
+                Some(id) => self.pane(id, hidden, cx),
+                None => div().into_any_element(),
+            };
+        }
+        let right = self.prefs.pane_right();
+        let split = choosing || open.is_some();
+        let main = v_flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(self.main_bar(hidden && (right || !split), cx))
+            .child(self.side_of_stage(0, cx));
+        if !split {
+            return main.into_any_element();
+        }
+        let inner = match open {
+            _ if choosing => self.chooser(hidden && !right, cx),
+            Some(id) => self.pane(id, hidden && !right, cx),
+            None => div().into_any_element(),
+        };
+        let pane = div()
+            .relative()
+            .flex_none()
+            .w(px(pane_width(self.pane_width, room)))
+            .h_full()
+            .bg(ink.code.blend(ink.page.opacity(0.5)))
+            .when(right, |s| s.border_l(ink.edge))
+            .when(!right, |s| s.border_r(ink.edge))
+            .border_color(ink.line)
+            .child(inner)
+            .child(
+                div()
+                    .id("pane-edge")
+                    .absolute()
+                    .top_0()
+                    .when(right, |s| s.left(px(-3.)))
+                    .when(!right, |s| s.right(px(-3.)))
+                    .w(px(6.))
+                    .h_full()
+                    .cursor_col_resize()
+                    .on_drag(PaneEdge, |_, _, _, cx| cx.new(|_| gpui_kit::Empty))
+                    .on_click(cx.listener(|this, click: &ClickEvent, _, cx| {
+                        if click.click_count() == 2 {
+                            this.pane_width = PANE;
+                            this.save_window();
+                            cx.notify();
+                        }
+                    })),
+            );
+        let both = div().size_full().flex();
+        if right {
+            both.child(main).child(pane).into_any_element()
+        } else {
+            both.child(pane).child(main).into_any_element()
+        }
+    }
+}
+
+fn pane_width(width: f32, room: f32) -> f32 {
+    width.clamp(300., (room - 380.).max(300.))
+}
+
+fn printed(text: &str, ink: &Ink) -> Div {
+    div()
+        .font_family(ink.mono.clone())
+        .text_size(ink.mono_size)
+        .line_height(ink.mono_size * 1.6)
+        .text_color(ink.mute)
+        .children(
+            text.lines()
+                .map(|l| div().whitespace_nowrap().child(l.replace(' ', "\u{a0}"))),
+        )
+}
+
+fn pictures(files: &[std::path::PathBuf]) -> Div {
+    let mut out = h_flex().flex_wrap().gap(px(8.));
+    for path in files {
+        out = out.child(img(path.clone()).max_w(px(220.)).max_h(px(160.)));
+    }
+    out
+}
+
+fn headline(text: &str, files: &[std::path::PathBuf], ink: &Ink) -> Div {
+    let short = text.chars().count() <= 200 && text.lines().count() <= 3;
+    v_flex()
+        .w_full()
+        .gap(px(12.))
+        .when(!files.is_empty(), |s| s.child(pictures(files)))
+        .when(!text.is_empty(), |s| {
+            s.child(
+                div()
+                    .text_size(ink.size(if short { 22. } else { 16. }))
+                    .line_height(ink.size(if short { 30. } else { 26. }))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(text.to_string()),
+            )
+        })
 }
 
 fn bubble(text: &str, files: &[std::path::PathBuf], ink: &Ink) -> Div {
-    let mut pictures = h_flex().flex_wrap().justify_end().gap(px(8.));
-    for path in files {
-        pictures = pictures.child(img(path.clone()).max_w(px(220.)).max_h(px(160.)));
-    }
     v_flex()
         .w_full()
         .items_end()
         .gap(px(8.))
-        .when(!files.is_empty(), |s| s.child(pictures))
+        .when(!files.is_empty(), |s| {
+            s.child(pictures(files).justify_end())
+        })
         .when(!text.is_empty(), |s| {
             s.child(
                 div()
                     .max_w(relative(0.78))
                     .px(px(14.))
                     .py(px(8.))
+                    .rounded(ink.round)
                     .bg(ink.frame)
                     .line_height(ink.size(22.))
                     .child(text.to_string()),
@@ -1355,36 +1730,61 @@ fn bubble(text: &str, files: &[std::path::PathBuf], ink: &Ink) -> Div {
 impl Render for Gray {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ink = ink(cx);
-        let wide = window.viewport_size().width >= px(NARROW);
+        let full = f32::from(window.viewport_size().width);
+        let wide = full >= NARROW;
         let docked = self.sidebar && wide;
-        let main = v_flex()
-            .size_full()
-            .min_w_0()
-            .child(self.topbar(wide, cx))
-            .child(self.conversation(cx));
-        let stage = match (self.changes_open, wide) {
-            _ if self.settings.is_some() => self.settings(wide, cx),
-            (false, _) => main.into_any_element(),
-            (true, false) => self.pane(cx).into_any_element(),
-            (true, true) => h_resizable("stage")
-                .child(
-                    resizable_panel()
-                        .size_range(px(360.)..px(4000.))
-                        .child(main),
+        let left = self.prefs.sidebar_left();
+        let room = full - if docked { self.sidebar_width } else { 0. };
+        let hidden = !docked;
+        let covered = self.pane.is_some() && !self.home && full < TIGHT;
+        let veiled = (self.home && !self.boxed, covered);
+        if self.veiled != veiled {
+            self.veiled = veiled;
+            if self.picker.is_none() && self.settings.is_none() {
+                cx.on_next_frame(window, |this, window, cx| this.refocus(window, cx));
+            }
+        }
+        let held = window.focused(cx);
+        cx.on_next_frame(window, move |this, window, cx| {
+            if window.focused(cx) == held && !this.root_focus.contains_focused(window, cx) {
+                this.root_focus.focus(window, cx);
+            }
+        });
+        let shape = (room, self.pane_width, self.pane.is_some());
+        if self.painted != shape {
+            self.painted = shape;
+            cx.on_next_frame(window, |_, _, cx| cx.notify());
+        }
+        let stage = self.stage(hidden, room, full < TIGHT, cx);
+        let drawer = (self.drawer && !wide).then(|| {
+            div()
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .when(!left, |s| s.justify_end())
+                .bg(black().opacity(if cx.theme().mode.is_dark() { 0.5 } else { 0.24 }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.drawer = false;
+                        cx.notify();
+                    }),
                 )
                 .child(
-                    resizable_panel()
-                        .size(px(460.))
-                        .size_range(px(300.)..px(1200.))
-                        .child(self.pane(cx)),
+                    div()
+                        .h_full()
+                        .occlude()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(self.sidebar(cx)),
                 )
-                .into_any_element(),
-        };
+        });
         div()
+            .track_focus(&self.root_focus)
             .relative()
             .size_full()
             .flex()
-            .bg(if docked { ink.side } else { ink.page })
+            .bg(ink.page)
             .text_color(ink.text)
             .text_size(ink.size(14.))
             .font_family(cx.theme().font_family.clone())
@@ -1411,23 +1811,35 @@ impl Render for Gray {
                 this.attach(paths.paths(), window, cx)
             }))
             .on_drag_move(
-                cx.listener(|this, drag: &DragMoveEvent<SidebarEdge>, _, cx| {
-                    this.sidebar_width = sidebar_width(drag.event.position.x.into());
+                cx.listener(move |this, drag: &DragMoveEvent<SidebarEdge>, _, cx| {
+                    let x = f32::from(drag.event.position.x);
+                    this.sidebar_width = sidebar_width(if left { x } else { full - x });
+                    cx.notify();
+                }),
+            )
+            .on_drag_move(
+                cx.listener(move |this, drag: &DragMoveEvent<PaneEdge>, _, cx| {
+                    let x = f32::from(drag.event.position.x);
+                    let (from, to) = if left {
+                        (full - room, full)
+                    } else {
+                        (0., room)
+                    };
+                    let width = if this.prefs.pane_right() {
+                        to - x
+                    } else {
+                        x - from
+                    };
+                    this.pane_width = pane_width(width, room);
                     cx.notify();
                 }),
             )
             .on_drop(cx.listener(|this, _: &SidebarEdge, _, _| this.save_window()))
-            .when(docked, |s| s.child(self.sidebar(cx)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .when(docked, |s| {
-                        s.border_l_1().border_color(ink.line).bg(ink.page)
-                    })
-                    .child(stage),
-            )
+            .on_drop(cx.listener(|this, _: &PaneEdge, _, _| this.save_window()))
+            .when(docked && left, |s| s.child(self.sidebar(cx)))
+            .child(div().flex_1().min_w_0().h_full().child(stage))
+            .when(docked && !left, |s| s.child(self.sidebar(cx)))
+            .children(drawer)
             .children(self.overlay(cx))
     }
 }
