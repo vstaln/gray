@@ -165,7 +165,7 @@ impl Event {
             ),
             Event::TurnStart => (
                 "turn_start",
-                "`prompt`, `items?` (background turns: the prompt as `history` items)",
+                "`prompt`, `items?` (background turns and plugin commands: the prompt as `history` items)",
             ),
             Event::Text => ("text", "`delta`"),
             Event::Thinking => ("thinking", "`delta`"),
@@ -178,7 +178,7 @@ impl Event {
             ),
             Event::Usage => ("usage", "`step: true`, `usage`"),
             Event::TurnUsage => ("turn_usage", "`usage`, `stop_reason`"),
-            Event::Steered => ("steered", "`text`"),
+            Event::Steered => ("steered", "`text`, `items` (the text as `history` items)"),
             Event::Compacted => (
                 "compacted",
                 "`tokens_before/after`, `messages_before/after`, `reason`",

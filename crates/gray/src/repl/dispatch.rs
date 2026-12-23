@@ -531,7 +531,9 @@ pub(crate) async fn dispatch_command(
                     }
 
                     CommandOutcome::Prompt(prompt) => {
-                        *pending_command = Some(ReplCommand::Prompt(prompt));
+                        *pending_command = Some(ReplCommand::Prompt(
+                            crate::composer::transcript::command_prompt(&cmd, &prompt),
+                        ));
                     }
 
                     CommandOutcome::HostPicker { kind, arg, .. } if kind == "model" => {
