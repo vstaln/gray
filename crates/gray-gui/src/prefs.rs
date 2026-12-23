@@ -574,6 +574,19 @@ impl Prefs {
                     changed: true,
                 }),
         );
+        for action in crate::actions::all() {
+            let taken = |k: &String| out.iter().any(|s| s.keys.as_ref() == Some(k));
+            let keys = match own.get(&action.id) {
+                Some(v) => parsed(v),
+                None => action.keys.filter(|k| !taken(k)),
+            };
+            out.push(Shortcut {
+                changed: own.contains_key(&action.id),
+                title: action.title.unwrap_or(action.plugin),
+                id: action.id,
+                keys,
+            });
+        }
         out
     }
 }
@@ -620,7 +633,11 @@ fn put(map: &mut Map<String, Value>, at: &[&str], value: Option<Value>) {
 
 pub fn stamps() -> Vec<(PathBuf, Option<SystemTime>)> {
     let home = gray_home();
-    let mut files = vec![path(), home.join("plugins").join("lock.json")];
+    let mut files = vec![
+        path(),
+        home.join("plugins").join("lock.json"),
+        home.join("keybindings.json"),
+    ];
     let own = crate::data_dir();
     for dir in [
         home.join("themes"),

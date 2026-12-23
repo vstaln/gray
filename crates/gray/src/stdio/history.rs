@@ -119,9 +119,27 @@ fn push_user(msg: &gray_core::Message, at: u64, out: &mut Vec<Value>) {
             _ => {}
         }
     }
-    let (visible, notices) = split_synthetic_prompt(&text);
+    push_prompt(&text, attachments, msg.injected, at, out);
+}
+
+pub(crate) fn push_prompt(
+    text: &str,
+    mut attachments: Vec<String>,
+    injected: bool,
+    at: u64,
+    out: &mut Vec<Value>,
+) {
+    let (visible, notices) = split_synthetic_prompt(text);
+    let reports = notices
+        .iter()
+        .filter(|n| matches!(n, SyntheticNotice::Subagent(_)))
+        .count();
+    let mut pictures = match visible.trim().is_empty() && reports > 0 {
+        true => std::mem::take(&mut attachments),
+        false => Vec::new(),
+    };
     let relayed = visible.starts_with(crate::session_send::SEND_FROM_PREFIX);
-    if (relayed || !msg.injected && !is_synthetic_user_text(&visible))
+    if (relayed || !injected && !is_synthetic_user_text(&visible))
         && !(visible.trim().is_empty() && attachments.is_empty())
     {
         out.push(
@@ -129,8 +147,19 @@ fn push_user(msg: &gray_core::Message, at: u64, out: &mut Vec<Value>) {
         );
     }
     for notice in notices {
-        if let SyntheticNotice::Dim(line) = notice {
-            out.push(json!({"kind": "notice", "text": line, "at": at}));
+        match notice {
+            SyntheticNotice::Dim(line) => {
+                out.push(json!({"kind": "notice", "text": line, "at": at}));
+            }
+            SyntheticNotice::Subagent(card) => out.push(json!({
+                "kind": "report",
+                "name": card.name.strip_prefix("subagent/").unwrap_or(&card.name),
+                "text": card.body,
+                "failed": card.failed,
+                "elapsed_ms": card.elapsed_ms,
+                "attachments": std::mem::take(&mut pictures),
+                "at": at,
+            })),
         }
     }
 }

@@ -21,7 +21,7 @@ use gray_core::agent::Agent;
 use gray_core::event::Usage;
 use gray_core::message::Message;
 
-pub(crate) use events::{emit, emit_ask, emit_say, emit_say_lines};
+pub(crate) use events::{emit, emit_ask, emit_say, emit_say_in_turn, emit_say_lines};
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 pub(crate) static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -241,10 +241,22 @@ async fn run_turn(
     let turn_cancel = repl::TurnCancel::arm();
     begin_turn_state(turn_id.clone());
 
-    emit(
-        Event::TurnStart,
-        json!({"turn_id": turn_id, "prompt": text}),
-    );
+    let mut start = json!({"turn_id": turn_id, "prompt": text});
+    if req.is_null() {
+        let mut items = Vec::new();
+        let mut files = images.clone();
+        for path in repl::attachments::extract_inline_image_paths(&text, cwd) {
+            if !files.contains(&path) {
+                files.push(path);
+            }
+        }
+        let files = files.iter().map(|p| p.display().to_string()).collect();
+        let at = gray_core::time::now_millis() as u64;
+        history::push_prompt(&text, files, false, at, &mut items);
+        items.retain(|i| i["kind"] != "notice");
+        start["items"] = json!(items);
+    }
+    emit(Event::TurnStart, start);
 
     if config.model.is_none() && sess.agent.is_none() {
         emit_say(
@@ -412,6 +424,7 @@ async fn idle_tick(
     else {
         return Ok(());
     };
+    let capped = crate::turn_caps::check_caps(config, sess.totals.turns, sess.totals.cost);
     for card in &cards {
         match card {
             repl::notice::WakeCard::Job(j) => emit_say(
@@ -421,27 +434,31 @@ async fn idle_tick(
                     j.id, j.outcome, j.elapsed, j.log
                 ),
             ),
-            repl::notice::WakeCard::Cron(c) => emit_say(
-                "info",
-                &format!(
+            repl::notice::WakeCard::Cron(c) => {
+                let text = format!(
                     "cron: {}",
                     repl::notice::format_delivery_plain(&c.name, &c.body, c.reminder, c.failed)
-                ),
-            ),
+                );
+                if capped.is_none() && c.name.starts_with("subagent/") {
+                    emit_say_in_turn(&text);
+                } else {
+                    emit_say("info", &text);
+                }
+            }
             repl::notice::WakeCard::Spec(spec) => {
                 emit_say("info", repl::notice::spec_card_plain(spec).trim_end())
             }
             repl::notice::WakeCard::Text(t) => emit_say("info", t),
         }
     }
-    if let Some(msg) = crate::turn_caps::check_caps(config, sess.totals.turns, sess.totals.cost) {
+    if let Some(msg) = capped {
         emit_say("warn", &msg);
         crate::session_send::hold_back(&sends);
         return Ok(());
     }
     let mut images = Vec::new();
     for m in &sends {
-        emit_say("info", &crate::session_send::prompt_for(&m.from, &m.text));
+        emit_say_in_turn(&crate::session_send::prompt_for(&m.from, &m.text));
         images.extend(m.attachments.iter().cloned());
     }
     crate::session_send::mark_delivered(&sends);

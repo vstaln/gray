@@ -16,6 +16,9 @@ impl AssetSource for GrayAssets {
         if let Some(name) = path.strip_prefix("plugins/") {
             return Ok(crate::plugins::drawing(name).map(|d| Cow::Borrowed(d.as_bytes())));
         }
+        if let Some(rest) = path.strip_prefix("icons/plugin/") {
+            return Ok(crate::actions::drawing(rest).map(Cow::Owned));
+        }
         let stem = |path: &str| {
             let name = path.rsplit('/').next()?.strip_suffix(".svg")?;
             Some(name.to_string())

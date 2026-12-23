@@ -7,6 +7,7 @@ use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMe
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::text::{TextView, TextViewStyle};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -14,6 +15,7 @@ use gpui_kit::*;
 use crate::theme::{px, scale};
 use serde_json::Value;
 
+use crate::actions;
 use crate::app::{
     self, Act, Gray, Kinds, NARROW, NO_MODEL, PANE, Prompt, RECENT, SIDEBAR, Side, TIGHT,
     folder_name, sidebar_width,
@@ -22,7 +24,7 @@ use crate::dither::{dither, gauge};
 use crate::files::Shown;
 use crate::hexart;
 use crate::icons::GIcon;
-use crate::model::{Item, Kind, Level, Row, Tool, ago, text_of};
+use crate::model::{Item, Kind, Level, Row, Tool, ago, text_of, took};
 use crate::plugins;
 use crate::prefs::Art;
 use crate::theme::{Ink, hex, ink};
@@ -271,6 +273,13 @@ fn faded(text: String, rest: Hsla, hover: Hsla, group: &'static str) -> Div {
                 .bg(fade(rest))
                 .group_hover(group, move |s| s.bg(fade(hover))),
         )
+}
+
+fn whole(title: String) -> impl Fn(&mut Window, &mut App) -> AnyView {
+    move |window, cx| {
+        let title = title.clone();
+        Tooltip::element(move |_, _| div().max_w(px(360.)).child(title.clone())).build(window, cx)
+    }
 }
 
 #[derive(Clone)]
@@ -651,6 +660,9 @@ impl Gray {
                 .cursor_pointer()
                 .bg(rest)
                 .when(!active, |s| s.hover(|s| s.bg(ink.hover)))
+                .when(naming.is_none(), |s| {
+                    s.tooltip(whole(session.title.clone()))
+                })
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.act(Act::Open(open.clone()), window, cx)
                 }))
@@ -785,7 +797,8 @@ impl Gray {
                         .bg(rest)
                         .text_color(if active { ink.text } else { ink.mute })
                         .hover(|s| s.bg(over).text_color(ink.text))
-                        .child(faded(title, rest, over, "tab"))
+                        .child(faded(title.clone(), rest, over, "tab"))
+                        .tooltip(whole(title))
                         .children(mark)
                         .child(
                             Button::new(("close-tab", key))
@@ -868,7 +881,7 @@ impl Gray {
             _ => false,
         };
         let user = |row: Row| match row {
-            Row::Item(t, i) => matches!(conv.turns[t].items[i].kind, Kind::User { .. }),
+            Row::Item(t, i) => conv.turns[t].items[i].asks(),
             _ => false,
         };
         let gap = match row {
@@ -1094,8 +1107,8 @@ impl Gray {
             .is_some_and(|row| match *row {
                 Row::Head(on) | Row::Foot(on) => on == t,
                 Row::Item(on, i) => {
-                    let kind = &self.conv_at(side).turns[on].items[i].kind;
-                    on == t && !matches!(kind, Kind::User { .. })
+                    let item = &self.conv_at(side).turns[on].items[i];
+                    on == t && !item.asks()
                 }
                 Row::Queued(_) => false,
             });
@@ -1174,6 +1187,31 @@ impl Gray {
                 .text_color(ink.mute)
                 .child("Context compacted")
                 .into_any_element(),
+            Kind::Report(report) => {
+                let color = if report.failed { ink.del } else { ink.mute };
+                let glyph = Icon::new(GIcon::Bot).size(px(14.)).text_color(color);
+                let mut title = format!("Subagent {}", report.name);
+                if report.failed {
+                    title.push_str(", failed");
+                }
+                if report.took > 0 {
+                    title = format!("{title}, {}", took(report.took));
+                }
+                let detail = v_flex()
+                    .pl(px(24.))
+                    .pt(px(8.))
+                    .gap(px(12.))
+                    .text_size(ink.size(15.))
+                    .line_height(ink.size(24.))
+                    .child(markdown(id("report"), &report.text, cx))
+                    .when(!report.files.is_empty(), |s| {
+                        s.child(pictures(&report.files))
+                    })
+                    .into_any_element();
+                let glyph = glyph.into_any_element();
+                let none = String::new();
+                self.step((side, t, i), glyph, title, none, detail, ink, cx)
+            }
             Kind::Notice { level, text } => div()
                 .text_size(ink.size(14.))
                 .line_height(ink.size(22.))
@@ -1747,6 +1785,20 @@ impl Gray {
                         .child(format!("{:.0}% full", used * 100.)),
                 )
             })
+            .children(actions::all().into_iter().filter_map(|action| {
+                let title = action.title.clone()?;
+                Some(
+                    Button::new(SharedString::from(action.id.clone()))
+                        .ghost()
+                        .size(px(28.))
+                        .p_0()
+                        .child(action.icon().size(px(17.)))
+                        .tooltip(title)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.start_job(&action.id, side, window, cx)
+                        })),
+                )
+            }))
             .child(div().w(px(4.)))
             .child({
                 let idle = empty && !stop;
@@ -1777,6 +1829,7 @@ impl Gray {
                         }
                     }))
             });
+        let bar = self.job_bar(side, &ink, cx).unwrap_or(bar);
         let inline = self.at == side
             && self
                 .picker
