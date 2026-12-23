@@ -7,6 +7,8 @@ use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffLineRange, DiffS
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+
+use crate::theme::{px, scale};
 use serde_json::json;
 
 use crate::app::{Act, Gray, folder_name};
@@ -222,7 +224,7 @@ impl Gray {
         if !open || self.tree.is_empty() {
             return out;
         }
-        let row = f32::from(ink.row(28.));
+        let row = f32::from(ink.row(28.)) / scale();
         let tall = (self.tree.len() as f32 * row).min(self.tall * 0.3);
         out.child(
             uniform_list(

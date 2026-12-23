@@ -17,6 +17,7 @@ pub const SERIF_FONT: &str = "Gray Serif";
 pub const CODE_FONT: &str = "Gray Mono";
 pub const TEXT_SIZE: f32 = 14.;
 pub const CODE_SIZE: f32 = 12.;
+pub const ZOOM: (f32, f32) = (60., 200.);
 pub const WIDTHS: [(&str, f32); 4] = [
     ("Narrow", 560.),
     ("Medium", 680.),
@@ -47,7 +48,7 @@ const fn command(
 
 pub const DENSITIES: [(&str, f32); 3] = [("Compact", 0.75), ("Normal", 1.), ("Roomy", 1.3)];
 
-pub const COMMANDS: [Command; 20] = [
+pub const COMMANDS: [Command; 25] = [
     command("inbox", "Inbox", "secondary-i", GIcon::Inbox),
     command("search", "Search", "secondary-k", GIcon::Search),
     command("new", "New session", "secondary-n", GIcon::Plus),
@@ -87,6 +88,16 @@ pub const COMMANDS: [Command; 20] = [
         GIcon::SquareTerminal,
     ),
     command("stop", "Stop", "secondary-.", GIcon::Square),
+    command(
+        "reopen",
+        "Reopen closed tab",
+        "secondary-shift-t",
+        GIcon::ChevronLeft,
+    ),
+    command("zoom-in", "Zoom in", "secondary-=", GIcon::Plus),
+    command("zoom-out", "Zoom out", "secondary--", GIcon::Minus),
+    command("zoom-reset", "Reset zoom", "secondary-0", GIcon::Search),
+    command("full-screen", "Full screen", "f11", GIcon::Expand),
     command("quit", "Quit", "secondary-q", GIcon::Close),
 ];
 
@@ -172,7 +183,8 @@ fn defaults() -> Map<String, Value> {
         "code_size": CODE_SIZE,
         "width": "medium",
         "thinking": "folded",
-        "tools": "folded",
+        "tools": "open",
+        "zoom": 100,
         "notify": true,
         "home": "inbox",
         "sidebar": {"side": "left", "items": ["new", "search"], "group": "date", "icons": true, "files": false},
@@ -490,6 +502,11 @@ impl Prefs {
     pub fn size(&self, key: &str, default: f32) -> f32 {
         let size = self.all.get(key).and_then(Value::as_f64);
         size.map_or(default, |s| (s as f32).clamp(10., 22.))
+    }
+
+    pub fn zoom(&self) -> f32 {
+        let zoom = self.all.get("zoom").and_then(Value::as_f64);
+        zoom.map_or(100., |z| (z as f32).clamp(ZOOM.0, ZOOM.1))
     }
 
     pub fn text_font(&self) -> SharedString {
