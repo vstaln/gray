@@ -1596,16 +1596,7 @@ impl Gray {
                 },
             )
             .child(div().flex_1())
-            .when_some(conv.context.filter(|c| *c >= 0.5), |s, used| {
-                s.child(
-                    div()
-                        .flex_none()
-                        .px(px(6.))
-                        .text_size(ink.size(12.))
-                        .text_color(if used > 0.85 { ink.warn } else { ink.mute })
-                        .child(format!("{:.0}% full", used * 100.)),
-                )
-            })
+            .children(self.usage(side, &ink))
             .child(div().w(px(4.)))
             .child({
                 let idle = empty && !stop;

@@ -24,6 +24,7 @@ use crate::prefs::{self, COMMANDS, Prefs, Shortcut};
 use crate::slash::{self, Route};
 use crate::terminal::Drawer;
 use crate::theme::{self, Skin};
+use crate::usage::Usage;
 use crate::views::{self, Place};
 
 actions!(gray, [Dismiss, Complete]);
@@ -188,7 +189,7 @@ pub struct Conv {
     pub model: String,
     provider: String,
     pub effort: String,
-    pub context: Option<f32>,
+    pub usage: Option<Usage>,
     pub ask: Option<Ask>,
     pub files: Vec<PathBuf>,
     pub notes: Vec<Note>,
@@ -3841,7 +3842,7 @@ impl Gray {
             "model": conv.model,
             "effort": conv.effort,
             "efforts": self.efforts(),
-            "context": conv.context,
+            "usage": conv.usage.map(|u| u.rows()),
             "jobs": conv.jobs.shown(),
             "trouble": conv.trouble,
             "unconfigured": self.unconfigured,
@@ -3935,12 +3936,7 @@ impl Conv {
         self.model = text_of(row, "model");
         self.effort = text_of(row, "effort");
         self.provider = text_of(row, "provider_id");
-        if let (Some(used), Some(window)) =
-            (row["context_used"].as_f64(), row["context_window"].as_f64())
-            && window > 0.
-        {
-            self.context = Some((used / window) as f32);
-        }
+        self.usage = Usage::read(row).or(self.usage);
     }
 
     fn release(&mut self) {

@@ -20,6 +20,7 @@ mod settings;
 mod slash;
 mod terminal;
 mod theme;
+mod usage;
 mod view;
 mod views;
 
