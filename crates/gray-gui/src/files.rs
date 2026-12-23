@@ -156,7 +156,7 @@ impl Gray {
 
     pub fn tree_view(&self, cx: &mut Context<Self>) -> Div {
         let ink = ink(cx);
-        let open = self.prefs.flag(&["sidebar", "files"], true);
+        let open = self.prefs.flag(&["sidebar", "files"], false);
         let turn = Act::Set(vec!["sidebar", "files"], Some(json!(!open)));
         let chevron = |open: bool| {
             Icon::new(if open {
@@ -167,6 +167,9 @@ impl Gray {
             .size(px(12.))
             .text_color(ink.mute)
         };
+        if !open {
+            return div();
+        }
         let head = h_flex()
             .id("files")
             .h(ink.row(30.))

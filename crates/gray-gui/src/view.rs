@@ -1,6 +1,7 @@
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::diff::Diff;
 use gpui_kit::component::input::{Input, MoveDown, MoveUp, Textarea};
+use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::text::{TextView, TextViewStyle};
@@ -15,7 +16,7 @@ use crate::app::{
 };
 use crate::files::Shown;
 use crate::icons::GIcon;
-use crate::model::{Item, Kind, Level, Row, Tool, text_of};
+use crate::model::{Item, Kind, Level, Row, Tool, ago, text_of};
 use crate::plugins;
 use crate::theme::{Ink, ink};
 use crate::views::{self, Place};
@@ -142,6 +143,34 @@ pub fn spinner(color: Hsla) -> Spinner {
     Spinner::new().xsmall().icon(GIcon::Working).color(color)
 }
 
+fn fade(color: Hsla) -> Background {
+    linear_gradient(
+        90.,
+        linear_color_stop(color.opacity(0.), 0.),
+        linear_color_stop(color, 1.),
+    )
+}
+
+fn faded(text: String, rest: Hsla, hover: Hsla, group: &'static str) -> Div {
+    div()
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .child(text)
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .right_0()
+                .h_full()
+                .w(px(32.))
+                .bg(fade(rest))
+                .group_hover(group, move |s| s.bg(fade(hover))),
+        )
+}
+
 #[derive(Clone)]
 struct SidebarEdge;
 
@@ -233,6 +262,7 @@ impl Gray {
                     )),
             )
             .child(nav)
+            .child(self.chats_head(cx))
             .child(
                 div().flex_1().min_h_0().child(
                     list(
@@ -348,77 +378,179 @@ impl Gray {
         }
     }
 
+    fn chats_head(&self, cx: &mut Context<Self>) -> Div {
+        let ink = ink(cx);
+        let me = cx.weak_entity();
+        let group = self.prefs.group();
+        let archived = self.show_archived;
+        h_flex()
+            .flex_none()
+            .h(ink.row(36.))
+            .pl(px(18.))
+            .pr(px(10.))
+            .child(
+                div()
+                    .flex_1()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(if archived { "Archived" } else { "Chats" }),
+            )
+            .child(
+                Button::new("chats-more")
+                    .ghost()
+                    .size(px(26.))
+                    .p_0()
+                    .child(Icon::new(GIcon::More).size(px(16.)).text_color(ink.mute))
+                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                        let by = |name: &'static str, to: &'static str| {
+                            let act = Act::Set(vec!["sidebar", "group"], Some(to.into()));
+                            choice(&me, name, act).checked(group == to)
+                        };
+                        menu.item(by("By date", "date"))
+                            .item(by("By folder", "project"))
+                            .item(by("One list", "none"))
+                            .item(choice(&me, "Show archived", Act::Archived).checked(archived))
+                    }),
+            )
+    }
+
+    fn mark(&self, session: &str, ink: &Ink) -> Option<AnyElement> {
+        let conv = self.of_session(session);
+        let square = |color| div().size(px(7.)).mx(px(4.)).flex_none().bg(color);
+        if conv.is_some_and(|c| c.ask.is_some()) {
+            Some(square(ink.warn).into_any_element())
+        } else if conv.is_some_and(|c| c.running) {
+            Some(spinner(ink.mute).into_any_element())
+        } else if self.unread.contains(session) {
+            Some(square(ink.add).into_any_element())
+        } else {
+            None
+        }
+    }
+
+    fn session_menu(
+        &self,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + Clone + 'static + use<>
+    {
+        let me = cx.weak_entity();
+        let id = id.to_string();
+        let pinned = self.pinned.contains(&id);
+        let archived = self.archived.contains(&id);
+        move |menu, _, _| {
+            let item = |name, icon: GIcon, act: fn(String) -> Act| {
+                choice(&me, name, act(id.clone())).icon(icon)
+            };
+            menu.item(item("Open in new tab", GIcon::Plus, Act::Tabbed))
+                .item(item("Open beside", GIcon::Columns, Act::Beside))
+                .item(item(
+                    if pinned { "Unpin" } else { "Pin" },
+                    GIcon::Pin,
+                    Act::Pin,
+                ))
+                .item(item("Rename", GIcon::Compose, Act::Rename))
+                .item(item(
+                    if archived { "Unarchive" } else { "Archive" },
+                    GIcon::Archive,
+                    Act::Archive,
+                ))
+        }
+    }
+
     fn session_row(&self, i: usize, cx: &mut Context<Self>) -> Div {
         let ink = ink(cx);
         let session = &self.sessions[i];
         let id = &session.id;
-        let (open, pin, beside) = (id.clone(), id.clone(), id.clone());
-        let pinned = self.pinned.contains(id);
+        let (open, held) = (id.clone(), id.clone());
         let shown = |side: usize| self.conv_at(side).session.as_ref() == Some(id);
         let front = self.settings.is_none() && !self.home;
         let active = front && shown(0);
         let second = front && self.pane == Some("session") && shown(1);
-        let small = |what: &str, icon, tip: &'static str| {
-            Button::new(SharedString::from(format!("{what}-{id}")))
-                .ghost()
-                .xsmall()
-                .icon(icon)
-                .tooltip(tip)
+        let menu_open = self.menu.as_ref() == Some(id);
+        let rest = if active {
+            ink.pick
+        } else if second || menu_open {
+            ink.hover
+        } else {
+            ink.side
         };
+        let over = if active { ink.pick } else { ink.hover };
+        let naming = self.renaming.as_ref().filter(|(of, _, _)| of == id);
+        let title = match naming {
+            Some((_, input, _)) => div()
+                .flex_1()
+                .min_w_0()
+                .px(px(4.))
+                .bg(ink.page)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(Input::new(input).appearance(false).small().p_0()),
+            None => faded(session.title.clone(), rest, over, "session"),
+        };
+        let menu = self.session_menu(id, cx);
+        let me = cx.weak_entity();
+        let dots = div()
+            .absolute()
+            .right_0()
+            .top_0()
+            .h_full()
+            .flex()
+            .items_center()
+            .bg(over)
+            .when(!menu_open, |s| {
+                s.invisible().group_hover("session", |s| s.visible())
+            })
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                Button::new(SharedString::from(format!("more-{id}")))
+                    .ghost()
+                    .size(px(24.))
+                    .p_0()
+                    .child(Icon::new(GIcon::More).size(px(16.)))
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .dropdown_menu_with_anchor(Anchor::TopRight, menu.clone())
+                    .on_open_change(move |open, _, cx| {
+                        let to = open.then(|| held.clone());
+                        let _ = me.update(cx, |this, cx| {
+                            this.menu = to;
+                            cx.notify();
+                        });
+                    }),
+            );
+        let from = format!("{} · {}", folder_name(&session.cwd), ago(session.at));
         let card =
-            h_flex()
+            v_flex()
                 .id(SharedString::from(format!("s-{id}")))
                 .group("session")
-                .relative()
                 .w_full()
-                .h(ink.row(34.))
                 .px(px(10.))
-                .gap(px(8.))
+                .py(ink.gap(6.))
+                .gap(ink.gap(1.))
                 .rounded(ink.round)
                 .cursor_pointer()
-                .when(active, |s| s.bg(ink.pick))
-                .when(second, |s| s.bg(ink.hover))
+                .bg(rest)
                 .when(!active, |s| s.hover(|s| s.bg(ink.hover)))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.act(Act::Open(open.clone()), window, cx)
                 }))
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(session.title.clone()),
-                )
-                .children(
-                    self.state(id, &ink)
-                        .map(|state| div().group_hover("session", |s| s.invisible()).child(state)),
+                    h_flex()
+                        .relative()
+                        .w_full()
+                        .h(ink.size(22.))
+                        .gap(px(6.))
+                        .child(title)
+                        .children(self.mark(id, &ink))
+                        .when(naming.is_none(), |s| s.child(dots)),
                 )
                 .child(
-                    h_flex()
-                        .absolute()
-                        .right(px(4.))
-                        .top_0()
-                        .h_full()
-                        .pl(px(6.))
-                        .invisible()
-                        .bg(if active { ink.pick } else { ink.hover })
-                        .group_hover("session", |s| s.visible())
-                        .when(!active, |s| {
-                            s.child(small("beside", GIcon::Columns, "Open beside").on_click(
-                                cx.listener(move |this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    this.act(Act::Beside(beside.clone()), window, cx)
-                                }),
-                            ))
-                        })
-                        .child(
-                            small("pin", GIcon::Pin, if pinned { "Unpin" } else { "Pin" })
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    this.act(Act::Pin(pin.clone()), window, cx)
-                                })),
-                        ),
-                );
+                    div()
+                        .w_full()
+                        .truncate()
+                        .text_size(ink.size(12.))
+                        .text_color(ink.mute)
+                        .child(from),
+                )
+                .context_menu(menu);
         div().w_full().px(px(8.)).pb(ink.gap(1.)).child(card)
     }
 
@@ -479,29 +611,6 @@ impl Gray {
             )
     }
 
-    fn name(&self, side: usize, ink: &Ink) -> Div {
-        let conv = self.conv_at(side);
-        h_flex()
-            .gap(px(8.))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(self.title_of(conv)),
-            )
-            .when(!conv.blank(), |s| {
-                s.child(
-                    div()
-                        .flex_none()
-                        .max_w(relative(0.4))
-                        .truncate()
-                        .text_color(ink.mute)
-                        .child(folder_name(&conv.cwd)),
-                )
-            })
-    }
-
     fn tool(
         &self,
         name: &'static str,
@@ -525,13 +634,95 @@ impl Gray {
             .on_click(cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)))
     }
 
-    fn main_bar(&self, hidden: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn strip(&self, hidden: bool, cx: &mut Context<Self>) -> Div {
         let ink = ink(cx);
-        let open = self.pane == Some("changes");
-        let split = matches!(self.pane, Some("session" | "widget"));
-        self.topbar(Some(self.name(0, &ink).pr(px(12.))), hidden, cx)
-            .child(self.tool("Changes", open, Act::Pane("changes"), &ink, cx))
-            .child(self.tool("Split", split, Act::Pick(Kinds::Split), &ink, cx))
+        let front = self.settings.is_none() && !self.home;
+        let mut tabs = h_flex().min_w_0().h_full().gap(px(2.)).items_end();
+        for key in &self.tabs {
+            let key = *key;
+            let Some(conv) = self.convs.iter().find(|c| c.key == key) else {
+                continue;
+            };
+            let active = front && self.talks[0].key == key;
+            if self.home && conv.blank() {
+                continue;
+            }
+            let rest = if active { ink.page } else { ink.side };
+            let over = if active { ink.page } else { ink.hover };
+            let mark = conv.session.as_ref().and_then(|id| self.mark(id, &ink));
+            tabs =
+                tabs.child(
+                    h_flex()
+                        .id(("tab", key))
+                        .group("tab")
+                        .h(ink.row(36.))
+                        .w(px(210.))
+                        .flex_shrink_1()
+                        .min_w(px(64.))
+                        .pl(px(14.))
+                        .pr(px(6.))
+                        .gap(px(6.))
+                        .cursor_pointer()
+                        .bg(rest)
+                        .text_color(if active { ink.text } else { ink.mute })
+                        .hover(|s| s.bg(over).text_color(ink.text))
+                        .child(faded(self.title_of(conv), rest, over, "tab"))
+                        .children(mark)
+                        .child(
+                            Button::new(("close-tab", key))
+                                .ghost()
+                                .size(px(22.))
+                                .p_0()
+                                .when(!active, |s| {
+                                    s.invisible().group_hover("tab", |s| s.visible())
+                                })
+                                .child(Icon::new(GIcon::Close).size(px(13.)))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.act(Act::CloseTab(key), window, cx)
+                                })),
+                        )
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.act(Act::Show(key), window, cx)
+                        }))
+                        .on_mouse_down(
+                            MouseButton::Middle,
+                            cx.listener(move |this, _, window, cx| {
+                                this.act(Act::CloseTab(key), window, cx)
+                            }),
+                        ),
+                );
+        }
+        let open = front && self.pane == Some("changes");
+        let split = front && matches!(self.pane, Some("session" | "widget"));
+        h_flex()
+            .flex_none()
+            .h(ink.row(44.))
+            .px(px(8.))
+            .gap(px(4.))
+            .when(hidden, |s| {
+                s.child(self.icon_button(
+                    "sidebar",
+                    GIcon::PanelLeft,
+                    "Show sidebar",
+                    Act::Sidebar,
+                    cx,
+                ))
+                .child(self.icon_button(
+                    "search-top",
+                    GIcon::Search,
+                    "Search",
+                    Act::Pick(Kinds::Everything),
+                    cx,
+                ))
+            })
+            .child(tabs)
+            .child(self.icon_button("new-tab", GIcon::Plus, "New chat", Act::New, cx))
+            .child(div().flex_1())
+            .when(front, |s| {
+                s.child(self.tool("Changes", open, Act::Pane("changes"), &ink, cx))
+                    .child(self.tool("Split", split, Act::Pick(Kinds::Split), &ink, cx))
+            })
     }
 
     fn row(&mut self, side: usize, ix: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -1090,9 +1281,13 @@ impl Gray {
             .p(px(8.))
             .gap(px(4.))
             .child(self.icon_button("attach", GIcon::Clip, "Attach", Act::Attach, cx))
-            .when(conv.blank(), |s| {
-                s.child(self.chip("folder", folder_name(&conv.cwd), Kinds::Folders, &ink, cx))
+            .when(!conv.model.is_empty(), |s| {
+                s.child(self.chip("model", self.model_name(conv), Kinds::Models, &ink, cx))
             })
+            .when(
+                !conv.effort.is_empty() && !self.efforts_of(conv).is_empty(),
+                |s| s.child(self.chip("effort", conv.effort.clone(), Kinds::Efforts, &ink, cx)),
+            )
             .child(div().flex_1())
             .when_some(conv.context.filter(|c| *c >= 0.5), |s, used| {
                 s.child(
@@ -1104,13 +1299,6 @@ impl Gray {
                         .child(format!("{:.0}% full", used * 100.)),
                 )
             })
-            .when(!conv.model.is_empty(), |s| {
-                s.child(self.chip("model", self.model_name(conv), Kinds::Models, &ink, cx))
-            })
-            .when(
-                !conv.effort.is_empty() && !self.efforts_of(conv).is_empty(),
-                |s| s.child(self.chip("effort", conv.effort.clone(), Kinds::Efforts, &ink, cx)),
-            )
             .child(div().w(px(4.)))
             .child({
                 let idle = empty && !stop;
@@ -1361,7 +1549,14 @@ impl Gray {
                 .child(question)
                 .into_any_element()
         });
-        let line = |color, said: String| div().px(px(14.)).text_color(color).child(said);
+        let blank = conv.blank();
+        let line = |color, said: String| {
+            div()
+                .px(px(14.))
+                .when(blank, |s| s.py(px(8.)).bg(ink.page.opacity(0.85)))
+                .text_color(color)
+                .child(said)
+        };
         v_flex()
             .w_full()
             .max_w(px(self.prefs.width().1))
@@ -1370,15 +1565,18 @@ impl Gray {
                 s.child(line(ink.del, trouble))
             })
             .when(setup, |s| s.child(line(ink.warn, NO_MODEL.into())))
-            .when(side == 0 && self.pane != Some("widget"), |s| {
-                s.children(self.widget.as_ref().map(|text| {
-                    printed(text, &ink)
-                        .id("widget")
-                        .px(px(14.))
-                        .max_h(px(160.))
-                        .overflow_y_scroll()
-                }))
-            })
+            .when(
+                side == 0 && !conv.blank() && self.pane != Some("widget"),
+                |s| {
+                    s.children(self.widget.as_ref().map(|text| {
+                        printed(text, &ink)
+                            .id("widget")
+                            .px(px(14.))
+                            .max_h(px(160.))
+                            .overflow_y_scroll()
+                    }))
+                },
+            )
             .child(asking.unwrap_or_else(|| self.composer(side, cx)))
     }
 
@@ -1456,8 +1654,68 @@ impl Gray {
             .into_any_element()
     }
 
-    pub fn welcome(&self, side: usize, cx: &mut Context<Self>) -> Div {
+    pub fn backdrop(&self, cx: &App) -> Option<Div> {
         let ink = ink(cx);
+        let art = self.prefs.art()?;
+        let dark = cx.theme().mode.is_dark();
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .child(
+                    img(art)
+                        .size_full()
+                        .object_fit(ObjectFit::Cover)
+                        .opacity(if dark { 0.75 } else { 0.35 }),
+                )
+                .child(div().absolute().inset_0().bg(linear_gradient(
+                    180.,
+                    linear_color_stop(ink.page.opacity(0.), 0.1),
+                    linear_color_stop(ink.page, 0.85),
+                ))),
+        )
+    }
+
+    fn whereabouts(&self, side: usize, cx: &mut Context<Self>) -> Div {
+        let ink = ink(cx);
+        let conv = self.conv_at(side);
+        h_flex()
+            .pb(px(8.))
+            .gap(px(4.))
+            .child(
+                h_flex()
+                    .id("folder")
+                    .h(ink.row(30.))
+                    .px(px(10.))
+                    .gap(px(7.))
+                    .bg(ink.page.opacity(0.6))
+                    .rounded(ink.round)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(ink.hover))
+                    .child(Icon::new(GIcon::Folder).size(px(15.)))
+                    .child(folder_name(&conv.cwd))
+                    .child(Icon::new(GIcon::ChevronDown).size(px(12.)))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.at = side;
+                        this.open_picker(Kinds::Folders, window, cx)
+                    })),
+            )
+            .when_some(self.branch.clone().filter(|_| side == 0), |s, branch| {
+                s.child(
+                    h_flex()
+                        .h(ink.row(30.))
+                        .px(px(10.))
+                        .gap(px(7.))
+                        .min_w_0()
+                        .bg(ink.page.opacity(0.6))
+                        .rounded(ink.round)
+                        .child(Icon::new(GIcon::Branch).size(px(15.)))
+                        .child(div().min_w_0().truncate().child(branch)),
+                )
+            })
+    }
+
+    pub fn welcome(&self, side: usize, cx: &mut Context<Self>) -> Div {
         v_flex()
             .relative()
             .flex_1()
@@ -1466,23 +1724,15 @@ impl Gray {
             .items_center()
             .justify_center()
             .px(px(20.))
-            .pb(px(52.))
+            .pt(px(90.))
+            .children(self.backdrop(cx))
             .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        svg()
-                            .path("icons/gray-logo.svg")
-                            .size(px(620.))
-                            .flex_none()
-                            .text_color(ink.page.blend(ink.code.opacity(0.45))),
-                    ),
+                v_flex()
+                    .w_full()
+                    .max_w(px(720.))
+                    .child(self.whereabouts(side, cx))
+                    .child(self.dock(side, cx)),
             )
-            .child(div().w_full().max_w(px(720.)).child(self.dock(side, cx)))
     }
 
     fn side_of_stage(&mut self, side: usize, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -1562,9 +1812,14 @@ impl Gray {
             .filter(|_| id == "file")
             .map(|(path, _)| path.clone());
         let (title, body) = match id {
-            "session" => (self.name(1, &ink), {
-                self.side_of_stage(1, cx).into_any_element()
-            }),
+            "session" => (
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(self.title_of(self.conv_at(1))),
+                { self.side_of_stage(1, cx).into_any_element() },
+            ),
             "widget" => {
                 let title = plugins::widget_name().unwrap_or("Plugin widget".into());
                 let body = match &self.widget {
@@ -1740,7 +1995,6 @@ impl Gray {
             .flex_1()
             .min_w_0()
             .h_full()
-            .child(self.main_bar(hidden && (right || !split), cx))
             .child(self.side_of_stage(0, cx));
         if !split {
             return main.into_any_element();
@@ -1786,6 +2040,14 @@ impl Gray {
             both.child(pane).child(main).into_any_element()
         }
     }
+}
+
+fn choice(me: &WeakEntity<Gray>, name: &'static str, act: Act) -> PopupMenuItem {
+    let me = me.clone();
+    PopupMenuItem::new(name).on_click(move |_, window, cx| {
+        let act = act.clone();
+        let _ = me.update(cx, |this, cx| this.act(act, window, cx));
+    })
 }
 
 fn pane_width(width: f32, room: f32) -> f32 {
@@ -1883,7 +2145,8 @@ impl Render for Gray {
             self.painted = shape;
             cx.on_next_frame(window, |_, _, cx| cx.notify());
         }
-        let stage = self.stage(hidden, room, full < TIGHT, cx);
+        let strip = self.strip(hidden, cx);
+        let stage = self.stage(false, room, full < TIGHT, cx);
         let drawer = (self.drawer && !wide).then(|| {
             div()
                 .absolute()
@@ -1912,7 +2175,7 @@ impl Render for Gray {
             .relative()
             .size_full()
             .flex()
-            .bg(ink.page)
+            .bg(ink.side)
             .text_color(ink.text)
             .text_size(ink.size(14.))
             .font_family(cx.theme().font_family.clone())
@@ -1965,7 +2228,25 @@ impl Render for Gray {
             .on_drop(cx.listener(|this, _: &SidebarEdge, _, _| this.save_window()))
             .on_drop(cx.listener(|this, _: &PaneEdge, _, _| this.save_window()))
             .when(docked && left, |s| s.child(self.sidebar(cx)))
-            .child(div().flex_1().min_w_0().h_full().child(stage))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .pb(px(8.))
+                    .when(!docked || left, |s| s.pr(px(8.)))
+                    .when(!docked || !left, |s| s.pl(px(8.)))
+                    .child(strip)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_hidden()
+                            .rounded(ink.round)
+                            .bg(ink.page)
+                            .child(stage),
+                    ),
+            )
             .when(docked && !left, |s| s.child(self.sidebar(cx)))
             .children(drawer)
             .children(self.overlay(cx))

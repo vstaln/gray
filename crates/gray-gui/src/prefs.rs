@@ -46,10 +46,18 @@ const fn command(
 
 pub const DENSITIES: [(&str, f32); 3] = [("Compact", 0.75), ("Normal", 1.), ("Roomy", 1.3)];
 
-pub const COMMANDS: [Command; 16] = [
+pub const COMMANDS: [Command; 19] = [
     command("inbox", "Inbox", "secondary-i", GIcon::Inbox),
     command("search", "Search", "secondary-k", GIcon::Search),
     command("new", "New session", "secondary-n", GIcon::Plus),
+    command("close", "Close tab", "secondary-w", GIcon::Close),
+    command("next-tab", "Next tab", "ctrl-tab", GIcon::ChevronRight),
+    command(
+        "previous-tab",
+        "Previous tab",
+        "ctrl-shift-tab",
+        GIcon::ChevronLeft,
+    ),
     command("folder", "Open folder", "secondary-o", GIcon::Folder),
     command("model", "Change model", "secondary-shift-m", GIcon::Bot),
     command(
@@ -159,10 +167,11 @@ fn defaults() -> Map<String, Value> {
         "open_steps": false,
         "notify": true,
         "home": "inbox",
-        "sidebar": {"side": "left", "items": ["new", "search"], "group": "date", "icons": true, "files": true},
+        "sidebar": {"side": "left", "items": ["new", "search"], "group": "date", "icons": true, "files": false},
         "question": "headline",
         "density": "normal",
         "corners": 0,
+        "art": "athena",
         "lines": false,
         "pane": {"side": "right"},
     });
@@ -356,6 +365,23 @@ impl Prefs {
 
     pub fn pane_right(&self) -> bool {
         self.word(&["pane", "side"], &["right", "left"]) == "right"
+    }
+
+    pub fn art(&self) -> Option<gpui_kit::ImageSource> {
+        let said = self.text("art", "");
+        let name = said.to_lowercase();
+        if let Some(name) = crate::assets::ART.into_iter().find(|n| *n == name) {
+            return Some(SharedString::from(format!("art/{name}.png")).into());
+        }
+        let path = match said.strip_prefix("~/") {
+            Some(rest) => PathBuf::from(std::env::var_os("HOME")?).join(rest),
+            None => PathBuf::from(said),
+        };
+        path.is_file().then(|| path.into())
+    }
+
+    pub fn art_name(&self) -> String {
+        self.text("art", "")
     }
 
     pub fn headline(&self) -> bool {

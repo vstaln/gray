@@ -77,6 +77,17 @@ pub fn clock(at: u64) -> String {
         .to_string()
 }
 
+pub fn ago(at: u64) -> String {
+    let minutes = now().saturating_sub(at) / 60_000;
+    match minutes {
+        0 => "now".into(),
+        1..60 => format!("{minutes}m"),
+        60..1440 => format!("{}h", minutes / 60),
+        1440..43200 => format!("{}d", minutes / 1440),
+        _ => format!("{}mo", minutes / 43200),
+    }
+}
+
 pub fn day(at: u64) -> &'static str {
     let date = |ms: u64| {
         chrono::DateTime::from_timestamp_millis(ms as i64)

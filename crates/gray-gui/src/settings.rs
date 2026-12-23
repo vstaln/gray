@@ -461,6 +461,24 @@ impl Gray {
             ))
             .child(row("Width", width, ink))
             .child(row(
+                "Background",
+                self.options(
+                    vec!["art"],
+                    &self.prefs.art_name(),
+                    &[
+                        ("Athena", "athena"),
+                        ("Saturn", "saturn"),
+                        ("Glitch", "glitch"),
+                        ("Horizon", "horizon"),
+                        ("Victory", "victory"),
+                        ("None", "none"),
+                    ],
+                    ink,
+                    cx,
+                ),
+                ink,
+            ))
+            .child(row(
                 "Keep steps open",
                 self.switch(
                     "Keep steps open",
@@ -506,7 +524,7 @@ impl Gray {
                 self.switch(
                     "Files",
                     vec!["sidebar", "files"],
-                    self.prefs.flag(&["sidebar", "files"], true),
+                    self.prefs.flag(&["sidebar", "files"], false),
                     cx,
                 ),
                 ink,

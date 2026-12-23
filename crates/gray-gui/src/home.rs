@@ -97,7 +97,6 @@ impl Gray {
             return v_flex()
                 .id(("side", 0usize))
                 .size_full()
-                .child(self.topbar(None, hidden, cx))
                 .child(self.welcome(0, cx))
                 .into_any_element();
         }

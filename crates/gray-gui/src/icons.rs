@@ -33,9 +33,11 @@ macro_rules! icons {
 }
 
 icons! {
+    Archive "archive",
     ArrowDown "arrow-down",
     ArrowUp "arrow-up",
     Bot "bot",
+    Branch "branch",
     Chart "chart",
     Check "check",
     ChevronDown "chevron-down",
@@ -55,6 +57,7 @@ icons! {
     FolderOpen "folder-open",
     Inbox "inbox",
     PanelLeft "panel-left",
+    More "more",
     Pin "pin",
     Plug "plug",
     Plus "plus",
