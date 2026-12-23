@@ -14,11 +14,12 @@ use crate::app::{
     self, Act, Gray, Kinds, NARROW, NO_MODEL, PANE, SIDEBAR, Side, TIGHT, folder_name,
     sidebar_width,
 };
+use crate::dither::dither;
 use crate::files::Shown;
 use crate::icons::GIcon;
 use crate::model::{Item, Kind, Level, Row, Tool, ago, text_of};
 use crate::plugins;
-use crate::theme::{Ink, ink};
+use crate::theme::{Ink, hex, ink};
 use crate::views::{self, Place};
 
 pub fn markdown(id: impl Into<ElementId>, text: &str, cx: &App) -> TextView {
@@ -589,28 +590,43 @@ impl Gray {
         name: &'static str,
         on: bool,
         act: Act,
+        rest: Hsla,
         ink: &Ink,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         h_flex()
             .id(name)
             .flex_none()
-            .h(ink.row(28.))
-            .px(px(10.))
-            .gap(px(7.))
-            .rounded(ink.round)
+            .h_full()
+            .px(px(14.))
             .cursor_pointer()
-            .text_color(if on { ink.text } else { ink.mute })
-            .when(on, |s| s.bg(ink.pick))
-            .hover(|s| s.bg(ink.hover).text_color(ink.text))
+            .bg(if on { ink.page } else { rest })
+            .text_color(if on || rest.a == 0. {
+                ink.text
+            } else {
+                ink.mute
+            })
+            .hover(|s| {
+                s.bg(if on { ink.page } else { ink.hover })
+                    .text_color(ink.text)
+            })
             .child(name)
             .on_click(cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)))
     }
 
-    fn strip(&self, hidden: bool, cx: &mut Context<Self>) -> Div {
+    fn uncovered(&self) -> bool {
+        self.settings.is_none()
+            && !self.home
+            && self.pane.is_none()
+            && !self.picker.as_ref().is_some_and(|p| p.kind == Kinds::Split)
+            && !self.conv_at(0).loading
+            && self.talks[0].rows.is_empty()
+    }
+
+    fn strip(&self, hidden: bool, over_art: bool, cx: &mut Context<Self>) -> Div {
         let ink = ink(cx);
         let front = self.settings.is_none() && !self.home;
-        let mut tabs = h_flex().min_w_0().h_full().gap(px(2.)).items_end();
+        let mut tabs = h_flex().min_w_0().h_full();
         for key in &self.tabs {
             let key = *key;
             let Some(conv) = self.convs.iter().find(|c| c.key == key) else {
@@ -623,13 +639,15 @@ impl Gray {
             let rest = if active { ink.page } else { ink.side };
             let over = if active { ink.page } else { ink.hover };
             let mark = conv.session.as_ref().and_then(|id| self.mark(id, &ink));
+            let title = self.title_of(conv);
+            let room = title.chars().count() as f32 * 8.5 + 68.;
             tabs =
                 tabs.child(
                     h_flex()
                         .id(("tab", key))
                         .group("tab")
-                        .h(ink.row(36.))
-                        .w(px(210.))
+                        .h_full()
+                        .w(ink.size(room.clamp(96., 220.)))
                         .flex_shrink_1()
                         .min_w(px(64.))
                         .pl(px(14.))
@@ -639,16 +657,15 @@ impl Gray {
                         .bg(rest)
                         .text_color(if active { ink.text } else { ink.mute })
                         .hover(|s| s.bg(over).text_color(ink.text))
-                        .child(faded(self.title_of(conv), rest, over, "tab"))
+                        .child(faded(title, rest, over, "tab"))
                         .children(mark)
                         .child(
                             Button::new(("close-tab", key))
                                 .ghost()
                                 .size(px(22.))
                                 .p_0()
-                                .when(!active, |s| {
-                                    s.invisible().group_hover("tab", |s| s.visible())
-                                })
+                                .invisible()
+                                .group_hover("tab", |s| s.visible())
                                 .child(Icon::new(GIcon::Close).size(px(13.)))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     cx.stop_propagation();
@@ -668,33 +685,47 @@ impl Gray {
         }
         let open = front && self.pane == Some("changes");
         let split = front && matches!(self.pane, Some("session" | "widget"));
+        let blank = ink.side.opacity(if over_art { 0. } else { 1. });
+        let square = |button: Button| button.h_full().w(ink.row(40.)).bg(blank);
+        let field = (self.prefs.dithered() && !over_art).then(|| {
+            let (body, spark) = match self.prefs.tints() {
+                Some((body, spark)) => (hex(body), hex(spark)),
+                None => (cx.theme().primary, ink.text),
+            };
+            dither(body, spark, self.convs.iter().any(|c| c.running))
+        });
         h_flex()
+            .relative()
             .flex_none()
-            .h(ink.row(44.))
-            .px(px(8.))
-            .gap(px(4.))
+            .h(ink.row(40.))
             .when(hidden, |s| {
-                s.child(self.icon_button(
+                s.child(square(self.icon_button(
                     "sidebar",
                     GIcon::PanelLeft,
                     "Show sidebar",
                     Act::Sidebar,
                     cx,
-                ))
-                .child(self.icon_button(
+                )))
+                .child(square(self.icon_button(
                     "search-top",
                     GIcon::Search,
                     "Search",
                     Act::Pick(Kinds::Everything),
                     cx,
-                ))
+                )))
             })
             .child(tabs)
-            .child(self.icon_button("new-tab", GIcon::Plus, "New chat", Act::New, cx))
-            .child(div().flex_1())
+            .child(square(self.icon_button(
+                "new-tab",
+                GIcon::Plus,
+                "New chat",
+                Act::New,
+                cx,
+            )))
+            .child(div().relative().flex_1().h_full().children(field))
             .when(front, |s| {
-                s.child(self.tool("Changes", open, Act::Pane("changes"), &ink, cx))
-                    .child(self.tool("Split", split, Act::Pick(Kinds::Split), &ink, cx))
+                s.child(self.tool("Changes", open, Act::Pane("changes"), blank, &ink, cx))
+                    .child(self.tool("Split", split, Act::Pick(Kinds::Split), blank, &ink, cx))
             })
     }
 
@@ -1678,7 +1709,9 @@ impl Gray {
             .justify_center()
             .px(px(20.))
             .pt(px(90.))
-            .children(self.backdrop(cx))
+            .when(side != 0 || !self.uncovered(), |s| {
+                s.children(self.backdrop(cx))
+            })
             .child(
                 v_flex()
                     .w_full()
@@ -2098,7 +2131,10 @@ impl Render for Gray {
             self.painted = shape;
             cx.on_next_frame(window, |_, _, cx| cx.notify());
         }
-        let strip = self.strip(hidden, cx);
+        let bare = self.uncovered();
+        let art = bare.then(|| self.backdrop(cx)).flatten();
+        let covered_by_art = art.is_some();
+        let strip = self.strip(hidden, covered_by_art, cx);
         let stage = self.stage(false, room, full < TIGHT, cx);
         let drawer = (self.drawer && !wide).then(|| {
             div()
@@ -2189,15 +2225,24 @@ impl Render for Gray {
                     .pb(px(8.))
                     .when(!docked || left, |s| s.pr(px(8.)))
                     .when(!docked || !left, |s| s.pl(px(8.)))
-                    .child(strip)
                     .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
+                        v_flex()
+                            .relative()
+                            .size_full()
                             .overflow_hidden()
-                            .rounded(ink.round)
-                            .bg(ink.page)
-                            .child(stage),
+                            .when(art.is_some(), |s| s.rounded(ink.round).bg(ink.page))
+                            .children(art)
+                            .child(strip)
+                            .child(
+                                div()
+                                    .relative()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .overflow_hidden()
+                                    .rounded(ink.round)
+                                    .when(!covered_by_art, |s| s.bg(ink.page))
+                                    .child(stage),
+                            ),
                     ),
             )
             .when(docked && !left, |s| s.child(self.sidebar(cx)))

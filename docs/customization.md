@@ -201,3 +201,7 @@ is appended per turn.
 ## Tabs
 
 Ctrl+N opens a tab, Ctrl+W closes one, and Ctrl+Tab and Ctrl+Shift+Tab move between them. The shortcuts are named `new`, `close`, `next-tab` and `previous-tab`. A chat keeps running after its tab is closed.
+
+`bar` is the strip behind the tabs: `dither` or `plain`. The dither takes its two colours from `art`, or from the theme when you use your own picture, and it moves while a chat is working.
+
+`"style": "plain"` turns off the picture and the dither together without forgetting which ones you had chosen. `"style": "gray"` brings them back.

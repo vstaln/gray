@@ -2,6 +2,7 @@
 
 mod app;
 mod assets;
+mod dither;
 mod engine;
 mod files;
 mod git;
