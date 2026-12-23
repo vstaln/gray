@@ -93,9 +93,7 @@ pub(super) fn apply(tui: &mut Tui, a: Action) -> Option<KeyOutcome> {
             if !popup {
                 return None;
             }
-            tui.matches.clear();
-            tui.sel = 0;
-            tui.muted_text = Some(tui.textarea.text().to_string());
+            mute_completion(tui);
             edited
         }
         Action::Tab => {
@@ -337,6 +335,12 @@ fn restore_history(tui: &mut Tui, idx: usize) {
     );
 }
 
+fn mute_completion(tui: &mut Tui) {
+    tui.matches.clear();
+    tui.sel = 0;
+    tui.muted_text = Some(tui.textarea.text().to_string());
+}
+
 fn history_prev(tui: &mut Tui) {
     if tui.history.is_empty() {
         return;
@@ -350,6 +354,7 @@ fn history_prev(tui: &mut Tui) {
     {
         tui.history_idx = Some(idx - 1);
         restore_history(tui, idx - 1);
+        mute_completion(tui);
     }
 }
 
@@ -364,6 +369,7 @@ fn history_next(tui: &mut Tui) {
     } else {
         tui.history_idx = Some(idx + 1);
         restore_history(tui, idx + 1);
+        mute_completion(tui);
     }
 }
 
