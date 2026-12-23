@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::path::PathBuf;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -18,6 +19,7 @@ use crate::app::{
 };
 use crate::dither::{dither, gauge};
 use crate::files::Shown;
+use crate::find;
 use crate::flash;
 use crate::icons::GIcon;
 use crate::model::{Item, Kind, Level, Row, Tool, ago, text_of};
@@ -56,7 +58,7 @@ fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, cx: &App) -> Div {
     .code_block(code)
     .table(StyleRefinement::default().bg(cx.theme().background));
     let (mute, small) = (ink.mute, ink.size(12.));
-    let text = TextView::markdown(id, text.to_string())
+    let text = find::text(id, text.to_string(), cx)
         .style(style)
         .code_block_actions(move |block, _, _| {
             let code = block.code();
@@ -106,9 +108,10 @@ fn verbatim(id: impl Into<ElementId>, language: &str, text: &str, cx: &App) -> T
     }
     .paragraph_gap(rems(0.))
     .code_block(plain);
-    TextView::markdown(
+    find::text(
         id,
         format!("{fence}{language}\n{}\n{fence}", text.trim_end()),
+        cx,
     )
     .style(style)
     .code_block_actions(|_, _, _| Empty)
@@ -846,17 +849,25 @@ impl Gray {
                     }),
             )
             .child(
-                self.asked(&prompt.text, &prompt.files, None, ink)
+                self.asked(&prompt.text, &prompt.files, None, Vec::new(), ink)
                     .opacity(0.6),
             )
             .into_any_element()
     }
 
-    fn asked(&self, text: &str, files: &[PathBuf], tools: Option<Div>, ink: &Ink) -> Div {
+    fn asked(
+        &self,
+        text: &str,
+        files: &[PathBuf],
+        tools: Option<Div>,
+        lit: Vec<(Range<usize>, HighlightStyle)>,
+        ink: &Ink,
+    ) -> Div {
+        let words = StyledText::new(text.to_string()).with_highlights(lit);
         let headline = self.prefs.headline();
         let body = match headline {
-            true => headlined(text, ink),
-            false => bubble(text, ink),
+            true => headlined(text, words, ink),
+            false => bubble(words, ink),
         };
         v_flex()
             .group("asked")
@@ -1056,7 +1067,9 @@ impl Gray {
             Kind::User { text, files } => {
                 let prompt = Prompt::new(text.clone(), files.clone());
                 let tools = self.reuses(side, (t, i), prompt, ink, cx);
-                self.asked(text, files, Some(tools), ink).into_any_element()
+                let lit = self.find_lit(side, (t, i), text, ink);
+                self.asked(text, files, Some(tools), lit, ink)
+                    .into_any_element()
             }
             Kind::Text(text) => div()
                 .text_size(ink.size(16.))
@@ -1079,7 +1092,10 @@ impl Gray {
                 .child(if *level == Level::Info && text.contains('\n') {
                     verbatim(id("notice"), "", text, cx).into_any_element()
                 } else {
-                    div().child(text.clone()).into_any_element()
+                    let lit = self.find_lit(side, (t, i), text, ink);
+                    div()
+                        .child(StyledText::new(text.clone()).with_highlights(lit))
+                        .into_any_element()
                 })
                 .into_any_element(),
             Kind::Thinking(text) => {
@@ -1927,6 +1943,7 @@ impl Gray {
                         .size_full(),
                     )
                     .vertical_scrollbar(&list_state)
+                    .children(self.find_bar(side, cx))
                     .when(away, |s| {
                         s.child(
                             h_flex()
@@ -2407,7 +2424,7 @@ fn pictures(files: &[PathBuf]) -> Div {
     out
 }
 
-fn headlined(text: &str, ink: &Ink) -> Div {
+fn headlined(text: &str, words: StyledText, ink: &Ink) -> Div {
     let short = text.chars().count() <= 200 && text.lines().count() <= 3;
     div()
         .flex_1()
@@ -2415,10 +2432,10 @@ fn headlined(text: &str, ink: &Ink) -> Div {
         .text_size(ink.size(if short { 22. } else { 16. }))
         .line_height(ink.size(if short { 30. } else { 26. }))
         .font_weight(FontWeight::SEMIBOLD)
-        .child(text.to_string())
+        .child(words)
 }
 
-fn bubble(text: &str, ink: &Ink) -> Div {
+fn bubble(words: StyledText, ink: &Ink) -> Div {
     div()
         .min_w_0()
         .max_w(relative(0.75))
@@ -2428,7 +2445,7 @@ fn bubble(text: &str, ink: &Ink) -> Div {
         .bg(ink.frame)
         .text_size(ink.size(16.))
         .line_height(ink.size(24.))
-        .child(text.to_string())
+        .child(words)
 }
 
 impl Render for Gray {
@@ -2451,6 +2468,9 @@ impl Render for Gray {
             if self.picker.is_none() && self.settings.is_none() {
                 cx.on_next_frame(window, |this, window, cx| this.refocus(window, cx));
             }
+        }
+        if self.find.is_some() {
+            cx.on_next_frame(window, |this, _, cx| this.find_fill(cx));
         }
         let held = window.focused(cx);
         cx.on_next_frame(window, move |this, window, cx| {
@@ -2515,7 +2535,10 @@ impl Render for Gray {
             }))
             .capture_action(cx.listener(Self::copying))
             .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
-                if this.move_pick(-1, cx) || this.step_recall(-1, window, cx) {
+                if this.move_pick(-1, cx)
+                    || this.find_arrow(-1, window, cx)
+                    || this.step_recall(-1, window, cx)
+                {
                     cx.stop_propagation();
                 }
             }))
@@ -2530,7 +2553,10 @@ impl Render for Gray {
                 }
             }))
             .capture_action(cx.listener(|this, _: &MoveDown, window, cx| {
-                if this.move_pick(1, cx) || this.step_recall(1, window, cx) {
+                if this.move_pick(1, cx)
+                    || this.find_arrow(1, window, cx)
+                    || this.step_recall(1, window, cx)
+                {
                     cx.stop_propagation();
                 }
             }))

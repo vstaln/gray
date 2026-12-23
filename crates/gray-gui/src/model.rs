@@ -50,7 +50,7 @@ pub struct Steps {
 }
 
 impl Steps {
-    fn of(self, item: &Item) -> Option<Fold> {
+    pub fn of(self, item: &Item) -> Option<Fold> {
         match item.kind {
             Kind::Thinking(_) => Some(self.thinking),
             Kind::Tool(_) => Some(self.tools),

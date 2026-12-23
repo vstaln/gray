@@ -136,12 +136,18 @@ name and switches between looks, so a whole look can be shared as one file.
 
 `keys` maps a command (`inbox`, `search`, `new`, `folder`, `model`, `effort`,
 `theme`, `changes`, `terminal`, `split`, `sidebar`, `settings`, `next`, `previous`, `steps`,
-`history`, `undo`, `stop`, `quit`) or any slash command to a shortcut, and `null` removes one.
+`find`, `history`, `undo`, `stop`, `quit`) or any slash command to a shortcut, and `null` removes one.
 Stop is Ctrl+., Change effort is Ctrl+Shift+E and Ctrl+Shift+S opens or closes
 the steps of the last turn.
 
 An older `open_steps: true` still works and means `open` for both `thinking` and
 `tools`. The next change made in Settings writes it in the new form.
+
+### Find in a chat
+
+Ctrl+F searches the open chat, also inside closed steps, and opens the step a
+match is in. Enter or Down goes to the next match, Shift+Enter or Up to the one
+before, and Escape closes the search. The shortcut is named `find`.
 
 ### Earlier messages
 

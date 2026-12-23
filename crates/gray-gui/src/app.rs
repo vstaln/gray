@@ -14,6 +14,7 @@ use crate::changes::{self, Note, Review};
 use crate::content::Seek;
 use crate::engine::{Engine, EngineMsg, query};
 use crate::files::{Node, Shown};
+use crate::find::Find;
 use crate::flash;
 use crate::git;
 use crate::icons::{self, GIcon};
@@ -347,6 +348,7 @@ pub struct Gray {
     pub picker: Option<Picker>,
     pub undo: Option<Undo>,
     pub recall: Option<Recall>,
+    pub find: Option<Find>,
     pub dismissed: String,
     pub sidebar: bool,
     pub sidebar_width: f32,
@@ -668,6 +670,7 @@ impl Gray {
             picker: None,
             undo: None,
             recall: None,
+            find: None,
             dismissed: String::new(),
             sidebar: saved["sidebar"].as_bool().unwrap_or(true),
             sidebar_width: saved["width"]
@@ -1235,6 +1238,9 @@ impl Gray {
             "history" if (!self.home || self.boxed) && self.settings.is_none() => {
                 Act::Pick(Kinds::History)
             }
+            "find" if !self.home && self.settings.is_none() => {
+                return self.find_open(window, cx);
+            }
             "undo" if !self.home && self.settings.is_none() => Act::Pick(Kinds::Undo),
             "quit" => return cx.quit(),
             _ => return,
@@ -1369,6 +1375,7 @@ impl Gray {
                 self.keep(cx);
             }
         }
+        self.find_again(cx);
         let empty = self.inbox().is_empty();
         let typed = !self.typed_in(0, cx).trim().is_empty();
         self.boxed = empty || self.boxed && typed;
@@ -2679,6 +2686,9 @@ impl Gray {
         if self.undo_dismiss(window, cx) {
             return;
         }
+        if self.picker.is_none() && self.renaming.is_none() && self.find_close(window, cx) {
+            return;
+        }
         if self.renaming.take().is_some() {
             self.refocus(window, cx);
             cx.notify();
@@ -3892,6 +3902,7 @@ impl Gray {
                 "font": cx.theme().font_family,
                 "text": f32::from(cx.theme().font_size),
             },
+            "find": self.find.as_ref().map(Find::state),
             "settings": self.settings.map(|t| format!("{t:?}")),
             "prefs": self.prefs.own,
             "cataloguing": self.cataloguing,
