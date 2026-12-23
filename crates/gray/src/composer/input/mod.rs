@@ -92,7 +92,7 @@ pub(crate) fn handle_paste(tui: &mut Tui, pasted: String) -> bool {
         return true;
     }
     let n = pasted.chars().count();
-    let line_count = pasted.split('\n').count();
+    let line_count = pasted.lines().count();
 
     if line_count > 10 || n > 1000 {
         let max_id = tui
