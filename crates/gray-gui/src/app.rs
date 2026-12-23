@@ -12,6 +12,7 @@ use gpui_kit::*;
 use crate::theme::px;
 use serde_json::{Map, Value, json};
 
+use crate::actions::{self, Job};
 use crate::changes::{self, Note, Review};
 use crate::content::Seek;
 use crate::engine::{Engine, EngineMsg, query};
@@ -381,7 +382,7 @@ pub struct Gray {
     pub pane_width: f32,
     pub drawer_height: f32,
     pub painted: (f32, f32, bool),
-    pub veiled: (bool, bool),
+    pub veiled: (bool, bool, bool),
     pub root_focus: FocusHandle,
     pub pinned: Vec<String>,
     recent: Vec<(String, String)>,
@@ -401,6 +402,7 @@ pub struct Gray {
     pub recording: Option<String>,
     pub widget: Option<String>,
     pub subagents: Vec<Subagent>,
+    pub job: Option<Job>,
     stamps: Vec<(PathBuf, Option<SystemTime>)>,
     base_keys: Vec<KeyBinding>,
     closed: Vec<String>,
@@ -429,7 +431,7 @@ fn unsent() -> PathBuf {
     crate::data_dir().join("unsent.json")
 }
 
-fn complain(message: String, window: &mut Window, cx: &mut App) {
+pub fn complain(message: String, window: &mut Window, cx: &mut App) {
     window.push_notification(
         Notification::new()
             .message(message)
@@ -710,7 +712,7 @@ impl Gray {
             pane_width: saved["pane"].as_f64().map_or(PANE, |w| w.max(300.) as f32),
             drawer_height: saved["terminal"].as_f64().unwrap_or(260.) as f32,
             painted: (0., 0., false),
-            veiled: (false, false),
+            veiled: (false, false, false),
             root_focus: cx.focus_handle(),
             trail: Vec::new(),
             place: 0,
@@ -734,6 +736,7 @@ impl Gray {
             recording: None,
             widget: None,
             subagents: Vec::new(),
+            job: None,
             stamps: Vec::new(),
             base_keys,
             closed: Vec::new(),
@@ -828,22 +831,21 @@ impl Gray {
 
     fn watch_sessions(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let known = |this: &mut Self, _: &mut Context<Self>| {
-                let ids = this.sessions.iter().map(|s| s.id.clone());
-                ids.collect::<Vec<_>>()
-            };
-            while let Ok(ids) = this.update(cx, known) {
+            loop {
                 let scan = cx
                     .background_executor()
-                    .spawn(async move { crate::live::scan(&ids) });
+                    .spawn(async { crate::live::scan() });
                 let live = scan.await;
-                let _ = this.update(cx, |this, cx| {
+                let there = this.update(cx, |this, cx| {
                     if this.live != live {
                         this.live = live;
                         this.refresh_sessions(cx);
                         cx.notify();
                     }
                 });
+                if there.is_err() {
+                    break;
+                }
                 cx.background_executor().timer(Duration::from_secs(2)).await;
             }
         })
@@ -864,7 +866,7 @@ impl Gray {
         self.convs.iter().find(|c| c.session.as_deref() == Some(id))
     }
 
-    fn side_of(&self, key: usize) -> Option<usize> {
+    pub fn side_of(&self, key: usize) -> Option<usize> {
         self.talks.iter().position(|t| t.key == key)
     }
 
@@ -882,7 +884,7 @@ impl Gray {
             .update(cx, |c, cx| c.focus(window, cx));
     }
 
-    fn remember(&mut self, side: usize, cx: &mut Context<Self>) {
+    pub fn remember(&mut self, side: usize, cx: &mut Context<Self>) {
         let text = self.typed_in(side, cx);
         let key = self.talks[side].key;
         let Some(slot) = self.known(key).map(Conv::slot) else {
@@ -1079,6 +1081,7 @@ impl Gray {
         self.skins = theme::skins(&self.prefs);
         self.plugins = plugins::list();
         self.offers = plugins::offers();
+        actions::reload(cx);
         self.fill_fields(window, cx);
         for dark in [true, false] {
             let id = self.prefs.theme(dark);
@@ -1318,6 +1321,7 @@ impl Gray {
                 Act::Tabbed(self.closed.remove(at))
             }
             "quit" => return cx.quit(),
+            _ if id.starts_with("plugin.") => return self.start_job(id, self.at, window, cx),
             _ => return,
         };
         self.act(act, window, cx);
@@ -2006,7 +2010,7 @@ impl Gray {
         };
         match kind.as_str() {
             "turn_start" => {
-                conv.begin(text_of(&row, "prompt"));
+                conv.begin(&row);
                 if conv.halting {
                     conv.post("interrupt", json!({"type": "interrupt"}));
                 }
@@ -2027,6 +2031,7 @@ impl Gray {
                 conv.turn().push(Kind::User { text, files });
             }
             "compacted" => conv.turn().push(Kind::Compacted),
+            "say" if row["kind"] == "in_turn" => return,
             "say" | "error" => {
                 let level = match row["level"].as_str() {
                     Some("info") => Level::Info,
@@ -2836,7 +2841,9 @@ impl Gray {
     }
 
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.renaming.take().is_some() {
+        if self.job.take().is_some() {
+            self.sync(cx);
+        } else if self.renaming.take().is_some() {
             self.refocus(window, cx);
             cx.notify();
         } else if self.review.open() && self.picker.is_none() {
@@ -3453,6 +3460,9 @@ impl Gray {
     }
 
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.finish_job(true, cx) {
+            return;
+        }
         self.keep_note(cx);
         if self.picker.as_ref().is_some_and(|p| p.kind.inline()) && self.accept(window, cx) {
             return;
@@ -3782,7 +3792,8 @@ impl Gray {
     pub fn unfolded(&self, side: usize, t: usize, i: usize) -> bool {
         let item = &self.conv_at(side).turns[t].items[i];
         let thought = matches!(item.kind, Kind::Thinking(_));
-        let usual = thought && self.prefs.steps().thinking == Fold::Open;
+        let usual = matches!(item.kind, Kind::Report(_))
+            || thought && self.prefs.steps().thinking == Fold::Open;
         item.open.unwrap_or(usual)
     }
 
@@ -3806,6 +3817,25 @@ impl Gray {
             }
             _ => return,
         }
+        self.settle(side, cx);
+    }
+
+    pub fn toggle_whole(&mut self, side: usize, t: usize, i: usize, cx: &mut Context<Self>) {
+        self.at = side;
+        let item = &mut self.conv_mut().turns[t].items[i];
+        item.whole = !item.whole;
+        let talk = &self.talks[side];
+        let at = talk.rows.iter().position(|row| *row == Row::Item(t, i));
+        if let Some(item_ix) = at.filter(|at| *at <= talk.list.logical_scroll_top().item_ix) {
+            talk.list.scroll_to(ListOffset {
+                item_ix,
+                offset_in_item: gpui_kit::px(0.),
+            });
+        }
+        self.settle(side, cx);
+    }
+
+    fn settle(&mut self, side: usize, cx: &mut Context<Self>) {
         let talk = &mut self.talks[side];
         talk.list.pause_following_tail();
         talk.slack = talk.list.viewport_bounds().size.height;
@@ -4004,6 +4034,10 @@ impl Gray {
                     json!({"notice": text, "level": format!("{level:?}")})
                 }
                 Kind::Compacted => json!("compacted"),
+                Kind::Report(r) => json!({
+                    "report": r.name, "text": r.text, "files": r.files, "failed": r.failed,
+                    "open": self.unfolded(side, t, i),
+                }),
             }
         };
         let rows = self.talks[side].rows.iter();
@@ -4097,6 +4131,7 @@ impl Gray {
             "subagents": self.subagent_choices().iter().map(|c| json!([c.title, c.detail])).collect::<Vec<_>>(),
             "held": self.live,
             "queued": conv.queued.iter().map(|q| json!([q.text, format!("{:?}", q.relay)])).collect::<Vec<_>>(),
+            "job": self.job.as_ref().map(|j| &j.text),
             "changes": {"open": self.pane == Some("changes"), "added": self.stats.0, "removed": self.stats.1},
         });
         let path = PathBuf::from(path);
@@ -4206,18 +4241,24 @@ impl Conv {
         files
     }
 
-    fn begin(&mut self, text: String) {
+    fn begin(&mut self, row: &Value) {
         self.running = true;
         self.worked = true;
         if let Some(turn) = self.turns.last_mut().filter(|t| t.running && !t.confirmed) {
             turn.confirmed = true;
             return;
         }
-        let files = self.unqueue(&text);
         let mut turn = Turn::new(model::now());
         turn.running = true;
         turn.confirmed = true;
-        turn.push(Kind::User { text, files });
+        match row["items"].as_array() {
+            Some(items) => items.iter().for_each(|i| turn.ask(i)),
+            None => {
+                let text = text_of(row, "prompt");
+                let files = self.unqueue(&text);
+                turn.push(Kind::User { text, files });
+            }
+        }
         self.turns.push(turn);
     }
 

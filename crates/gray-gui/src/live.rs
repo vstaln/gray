@@ -99,10 +99,25 @@ pub fn sight(id: &str) -> Sight {
     }
 }
 
-pub fn scan(ids: &[String]) -> HashMap<String, bool> {
-    ids.iter()
+pub fn scan() -> HashMap<String, bool> {
+    std::fs::read_dir(sessions())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            Some(
+                entry
+                    .file_name()
+                    .to_str()?
+                    .strip_suffix(".open")?
+                    .to_string(),
+            )
+        })
         .filter(|id| held(id))
-        .map(|id| (id.clone(), working(id)))
+        .map(|id| {
+            let working = working(&id);
+            (id, working)
+        })
         .collect()
 }
 

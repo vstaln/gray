@@ -88,7 +88,7 @@ impl Request {
             Request::History => (
                 "history",
                 "`session?`",
-                "a saved session as ordered `items` (`user`, `thinking`, `text`, `tool`, `notice`, `compacted`, `turn_end`), compacted turns included; reads the file without opening the session",
+                "a saved session as ordered `items` (`user`, `thinking`, `text`, `tool`, `report`, `notice`, `compacted`, `turn_end`), compacted turns included; reads the file without opening the session",
             ),
             Request::Resume => (
                 "resume",
@@ -163,7 +163,10 @@ impl Event {
                 "hello",
                 "`gray_version`, `cwd`, `model`, `effort`, `provider_id`, `base_url`, `unconfigured` (always the first row)",
             ),
-            Event::TurnStart => ("turn_start", "`prompt`"),
+            Event::TurnStart => (
+                "turn_start",
+                "`prompt`, `items?` (background turns: the prompt as `history` items)",
+            ),
             Event::Text => ("text", "`delta`"),
             Event::Thinking => ("thinking", "`delta`"),
             Event::ToolStart => ("tool_start", "`id`, `name`"),
@@ -183,7 +186,7 @@ impl Event {
             Event::Notice => ("notice", "`kind`, `cause`"),
             Event::Say => (
                 "say",
-                "`level`, `text`, `kind?` — anything the REPL would print",
+                "`level`, `text`, `kind?` — anything the REPL would print; `in_turn` repeats in the next `turn_start` `items`",
             ),
             Event::Ask => ("ask", "`ask_id`, `questions` — answer with `approve`"),
             Event::TurnEnd => (

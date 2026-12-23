@@ -2818,6 +2818,7 @@ dependencies = [
  "chrono",
  "env_logger",
  "gpui-kit",
+ "image",
  "portable-pty",
  "serde",
  "serde_json",
