@@ -23,13 +23,24 @@ pub struct Tool {
 }
 
 pub enum Kind {
-    User { text: String, files: Vec<PathBuf> },
+    User {
+        text: String,
+        files: Vec<PathBuf>,
+    },
     Thinking(String),
     Text(String),
     Tool(Tool),
-    Notice { level: Level, text: String },
+    Notice {
+        level: Level,
+        text: String,
+    },
     Compacted,
     Report(Report),
+    Relay {
+        from: String,
+        text: String,
+        files: Vec<PathBuf>,
+    },
 }
 
 pub struct Report {
@@ -88,7 +99,6 @@ pub enum Row {
     Head(usize),
     Item(usize, usize),
     Foot(usize),
-    Queued(usize),
 }
 
 pub fn now() -> u64 {
@@ -281,7 +291,10 @@ impl Item {
     }
 
     pub fn asks(&self) -> bool {
-        matches!(self.kind, Kind::User { .. } | Kind::Report(_))
+        matches!(
+            self.kind,
+            Kind::User { .. } | Kind::Report(_) | Kind::Relay { .. }
+        )
     }
 
     fn is_work(&self) -> bool {
@@ -304,15 +317,20 @@ impl Turn {
     pub fn ask(&mut self, item: &Value) {
         let files = files_of(&item["attachments"]);
         let text = text_of(item, "text");
-        self.push(match item["kind"] == "report" {
-            true => Kind::Report(Report {
+        self.push(match item["kind"].as_str() {
+            Some("relay") => Kind::Relay {
+                from: text_of(item, "from"),
+                text,
+                files,
+            },
+            Some("report") => Kind::Report(Report {
                 name: text_of(item, "name"),
                 text,
                 files,
                 failed: item["failed"] == true,
                 took: item["elapsed_ms"].as_u64().unwrap_or_default(),
             }),
-            false => Kind::User {
+            _ => Kind::User {
                 text: unmarked(text, files.len()),
                 files,
             },
@@ -523,7 +541,7 @@ impl Turn {
             let shown = match (steps.of(item), &item.kind) {
                 (Some(Fold::Hidden), _) => failed,
                 (Some(mode), _) => self.open.unwrap_or(mode == Fold::Open),
-                (_, Kind::User { .. } | Kind::Report(_)) => true,
+                (_, Kind::User { .. } | Kind::Report(_) | Kind::Relay { .. }) => true,
                 (_, Kind::Notice { level, .. }) if *level != Level::Info => true,
                 _ => told || i >= end,
             };
@@ -540,12 +558,11 @@ impl Turn {
     }
 }
 
-pub fn rows(turns: &[Turn], queued: usize, steps: Steps) -> Vec<Row> {
+pub fn rows(turns: &[Turn], steps: Steps) -> Vec<Row> {
     let mut out = Vec::new();
     for (t, turn) in turns.iter().enumerate() {
         turn.rows(t, steps, &mut out);
     }
-    out.extend((0..queued).map(Row::Queued));
     out
 }
 
@@ -584,7 +601,7 @@ pub fn from_history(items: &[Value]) -> Vec<Turn> {
                 .and_then(|t| t.items.last())
                 .is_some_and(|i| matches!(i.kind, Kind::Tool(_)) || i.asks());
         let opens = match kind {
-            "user" | "report" => !steering,
+            "user" | "report" | "relay" => !steering,
             "notice" => closed,
             "turn_end" => false,
             _ => turns.is_empty(),
@@ -597,7 +614,7 @@ pub fn from_history(items: &[Value]) -> Vec<Turn> {
         };
         closed = false;
         match kind {
-            "user" | "report" => turn.ask(item),
+            "user" | "report" | "relay" => turn.ask(item),
             "thinking" => {
                 turn.push(Kind::Thinking(text_of(item, "text").trim().to_string()));
             }

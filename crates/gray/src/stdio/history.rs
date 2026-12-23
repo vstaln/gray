@@ -153,8 +153,23 @@ fn push_prompt(
         true => std::mem::take(&mut attachments),
         false => Vec::new(),
     };
-    let relayed = visible.starts_with(crate::session_send::SEND_FROM_PREFIX);
-    if (relayed || !injected && !is_synthetic_user_text(&visible))
+    let relayed = crate::session_send::split_relayed(&visible);
+    if !relayed.is_empty() {
+        for (from, text) in relayed {
+            let kind = match from == crate::session_send::FROM_WINDOW {
+                true => "user",
+                false => "relay",
+            };
+            out.push(json!({
+                "kind": kind,
+                "from": from,
+                "text": text,
+                "attachments": std::mem::take(&mut attachments),
+                "at": at,
+            }));
+        }
+    } else if !injected
+        && !is_synthetic_user_text(&visible)
         && !(visible.trim().is_empty() && attachments.is_empty())
     {
         out.push(

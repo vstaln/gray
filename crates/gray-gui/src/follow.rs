@@ -97,7 +97,6 @@ fn arrived(conv: &Conv, text: &str) -> bool {
 fn anchor(rows: &[Row], row: Row) -> Option<usize> {
     let turn = match row {
         Row::Head(t) | Row::Item(t, _) | Row::Foot(t) => t,
-        Row::Queued(_) => return None,
     };
     let of = |r: &Row| matches!(r, Row::Head(t) | Row::Item(t, _) if *t == turn);
     rows.iter()

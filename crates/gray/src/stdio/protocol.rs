@@ -3,6 +3,7 @@ pub(crate) enum Request {
     Prompt,
     Command,
     Steer,
+    Unqueue,
     Interrupt,
     Approve,
     ListCommands,
@@ -17,10 +18,11 @@ pub(crate) enum Request {
 }
 
 impl Request {
-    const ALL: [Request; 14] = [
+    const ALL: [Request; 15] = [
         Request::Prompt,
         Request::Command,
         Request::Steer,
+        Request::Unqueue,
         Request::Interrupt,
         Request::Approve,
         Request::ListCommands,
@@ -58,6 +60,11 @@ impl Request {
                 "`text`, `attachments?`",
                 "queue input for the running turn",
             ),
+            Request::Unqueue => (
+                "unqueue",
+                "`requests`",
+                "take queued inputs back by the ids that sent them; `removed` lists the ones not used yet",
+            ),
             Request::Interrupt => ("interrupt", "—", "cancel the running turn, as SIGINT does"),
             Request::Approve => (
                 "approve",
@@ -88,7 +95,7 @@ impl Request {
             Request::History => (
                 "history",
                 "`session?`",
-                "a saved session as ordered `items` (`user`, `thinking`, `text`, `tool`, `report`, `notice`, `compacted`, `turn_end`), compacted turns included; reads the file without opening the session",
+                "a saved session as ordered `items` (`user`, `thinking`, `text`, `tool`, `relay`, `report`, `notice`, `compacted`, `turn_end`), compacted turns included; reads the file without opening the session",
             ),
             Request::Resume => (
                 "resume",
@@ -239,7 +246,8 @@ Requests are `{"type": "…", "id": <any JSON>}`. Every request gets exactly one
 `result`; a line that is not JSON gets an `error` row with code `bad_json`.
 Requests *queued* mid-turn first get `{"queued": true}`, then a second
 `result` when their work completes: `{"turn_id": …}` if they ran as their own
-turn, `{"steered": true}` if the running turn consumed them.
+turn, `{"steered": true}` if the running turn consumed them, or
+`{"unqueued": true}` if `unqueue` took them back.
 
 ## Requests
 

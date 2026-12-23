@@ -10,6 +10,8 @@ use crate::error::CoreError;
 use crate::event::{AgentEvent, CompactReason, StopReason, StreamEvent, Usage};
 use crate::message::{ChatRequest, ContentBlock, Message, Role, ThoughtSignature};
 
+const STEERS_PER_STEP: usize = 32;
+
 const MAX_CUTOFFS: u8 = 3;
 
 const CUTOFF_NUDGE: &str = "Your last response hit the output token limit. Do not apologize, recap, or repeat yourself. Break the remaining work into smaller pieces.";
@@ -693,11 +695,14 @@ impl Agent {
                 self.surface_running_jobs(&ctx);
             }
 
-            if let Some(steer) = self.steer.clone()
-                && let Some(text) = steer()
-            {
-                emit!(AgentEvent::Steered { text: text.clone() });
-                self.messages.push(Message::user(text));
+            if let Some(steer) = self.steer.clone() {
+                for _ in 0..STEERS_PER_STEP {
+                    let Some(text) = steer() else {
+                        break;
+                    };
+                    emit!(AgentEvent::Steered { text: text.clone() });
+                    self.messages.push(Message::user(text));
+                }
             }
 
             if let Some(hook) = self.checkpoint.clone() {

@@ -187,6 +187,21 @@ fn route_incoming(tx: &tokio::sync::mpsc::UnboundedSender<Value>, v: Value) {
     match Request::parse(&ty) {
         Some(Request::Interrupt) => requests::interrupt(&id),
         Some(Request::Approve) => requests::approve(&v, &id),
+        Some(Request::Unqueue) => {
+            let asked = v["requests"].as_array().cloned().unwrap_or_default();
+            let mut removed = Vec::new();
+            lock(&STEER_QUEUE).retain(|(_, _, req)| {
+                let back = asked.contains(req);
+                if back {
+                    removed.push(req.clone());
+                }
+                !back
+            });
+            for req in &removed {
+                emit_result(req, true, json!({"unqueued": true}));
+            }
+            emit_result(&id, true, json!({"removed": removed}));
+        }
         Some(Request::Steer) => {
             let text = v
                 .get("text")

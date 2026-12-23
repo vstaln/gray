@@ -879,10 +879,12 @@ impl Gray {
         let previous = ix.checked_sub(1).and_then(|i| rows.get(i)).copied();
         let conv = self.conv_at(side);
         let step = |row: Row| match row {
-            Row::Item(t, i) => conv.turns[t]
-                .items
-                .get(i)
-                .is_some_and(|i| matches!(i.kind, Kind::Thinking(_) | Kind::Tool(_))),
+            Row::Item(t, i) => conv.turns[t].items.get(i).is_some_and(|i| {
+                !matches!(
+                    i.kind,
+                    Kind::User { .. } | Kind::Text(_) | Kind::Notice { .. }
+                )
+            }),
             _ => false,
         };
         let user = |row: Row| match row {
@@ -900,7 +902,6 @@ impl Gray {
             Row::Head(t) => self.head(side, t, &ink, cx),
             Row::Item(t, i) => self.item(side, t, i, &ink, cx),
             Row::Foot(t) => self.foot(side, t, &ink, cx),
-            Row::Queued(q) => self.waiting(side, q, &ink, cx),
         };
         div()
             .id(("row", ix))
@@ -929,58 +930,102 @@ impl Gray {
             .into_any_element()
     }
 
-    fn waiting(&self, side: usize, q: usize, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
+    fn tray(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
         let conv = self.conv_at(side);
-        let prompt = &conv.queued[q];
-        let label = |name: &'static str, tip: &'static str| {
-            Button::new((name, q))
-                .ghost()
-                .xsmall()
-                .child(
-                    div()
-                        .text_size(ink.size(12.))
-                        .text_color(ink.mute)
-                        .child(name),
-                )
-                .tooltip(tip)
-        };
-        v_flex()
-            .gap(px(4.))
-            .child(
-                h_flex()
-                    .gap(px(4.))
-                    .text_size(ink.size(12.))
-                    .text_color(ink.mute)
-                    .when(!self.prefs.headline(), |s| s.justify_end())
-                    .child(div().pr(px(8.)).child(match &prompt.relay {
-                        Some(Relay::Sending(_)) => "Sending",
-                        Some(Relay::Sent(_)) => "Delivered",
-                        _ if prompt.sent => "Sending with the next step",
-                        _ => "Queued",
-                    }))
-                    .when(!prompt.sent && !prompt.passing(), |s| {
-                        s.when(conv.running && prompt.steers(), |s| {
-                            s.child(label("Send now", "Add this to the running turn").on_click(
-                                cx.listener(move |this, _, _, cx| this.send_now(side, q, cx)),
-                            ))
-                        })
-                        .child(
-                            label("Edit", "Move back to the message box").on_click(cx.listener(
+        if conv.queued.is_empty() {
+            return None;
+        }
+        let rows = conv.queued.iter().enumerate().map(|(q, prompt)| {
+            let mut said = first_line(&prompt.text);
+            if !prompt.files.is_empty() {
+                let files = match prompt.files.len() {
+                    1 => "1 file".to_string(),
+                    n => format!("{n} files"),
+                };
+                said = match said.is_empty() {
+                    true => files,
+                    false => format!("{said} · {files}"),
+                };
+            }
+            let ours = prompt.relay.is_none();
+            let turns = ours && prompt.steers() && conv.running;
+            let when = match &prompt.relay {
+                Some(Relay::Sending(_)) => "Sending",
+                Some(Relay::Sent(_)) => "Delivered",
+                Some(_) => "Queued",
+                None if prompt.sent => "Next step",
+                None => "After this turn",
+            };
+            let tool = |name: &'static str, icon: GIcon, tip: &'static str| {
+                Button::new((name, q))
+                    .ghost()
+                    .xsmall()
+                    .icon(Icon::new(icon).text_color(ink.mute))
+                    .tooltip(tip)
+            };
+            h_flex()
+                .id(("queued", q))
+                .group("queued")
+                .h(ink.row(32.))
+                .flex_none()
+                .pl(px(14.))
+                .pr(px(8.))
+                .gap(px(8.))
+                .text_size(ink.size(14.))
+                .child(div().min_w_0().flex_1().truncate().child(said))
+                .when(!prompt.passing(), |s| {
+                    s.child(
+                        h_flex()
+                            .flex_none()
+                            .invisible()
+                            .group_hover("queued", |s| s.visible())
+                            .when(ours && conv.running, |s| {
+                                s.child(
+                                    tool("now", GIcon::ArrowUp, "Interrupt and send now").on_click(
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.send_now(side, q, cx)
+                                        }),
+                                    ),
+                                )
+                            })
+                            .child(tool("edit", GIcon::Compose, "Edit").on_click(cx.listener(
                                 move |this, _, window, cx| this.edit_queued(side, q, window, cx),
-                            )),
-                        )
-                        .child(
-                            label("Remove", "Do not send this").on_click(
+                            )))
+                            .child(tool("remove", GIcon::Close, "Remove").on_click(
                                 cx.listener(move |this, _, _, cx| this.drop_queued(side, q, cx)),
-                            ),
+                            )),
+                    )
+                })
+                .child(
+                    Button::new(("when", q))
+                        .ghost()
+                        .xsmall()
+                        .disabled(!turns)
+                        .child(
+                            div()
+                                .text_size(ink.size(12.))
+                                .text_color(ink.mute)
+                                .child(when),
                         )
-                    }),
-            )
-            .child(
-                self.asked(&prompt.text, &prompt.files, None, ink)
-                    .opacity(0.6),
-            )
-            .into_any_element()
+                        .when(turns, |s| {
+                            s.tooltip(match prompt.sent {
+                                true => "Hold until this turn is done",
+                                false => "Send with the next step",
+                            })
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| this.defer(side, q, cx))),
+                )
+        });
+        Some(
+            v_flex()
+                .id("tray")
+                .max_h(ink.row(32.) * 5.)
+                .overflow_y_scroll()
+                .border_b_1()
+                .border_color(ink.line)
+                .children(rows)
+                .into_any_element(),
+        )
     }
 
     fn asked(&self, text: &str, files: &[PathBuf], tools: Option<Div>, ink: &Ink) -> Div {
@@ -1117,7 +1162,6 @@ impl Gray {
                     let item = &self.conv_at(side).turns[on].items[i];
                     on == t && !item.asks()
                 }
-                Row::Queued(_) => false,
             });
         let last = t + 1 == self.conv_at(side).turns.len();
         h_flex()
@@ -1194,6 +1238,43 @@ impl Gray {
                 .text_color(ink.mute)
                 .child("Context compacted")
                 .into_any_element(),
+            Kind::Relay { from, text, files } => {
+                let chat = self.sessions.iter().find(|s| s.id == *from);
+                let title = chat.map_or(from.as_str(), |s| s.title.as_str());
+                let title = match title.char_indices().nth(40) {
+                    Some((cut, _)) => format!("{}…", title[..cut].trim_end()),
+                    None => title.to_string(),
+                };
+                let source = chat.map(|s| s.id.clone());
+                let detail = v_flex()
+                    .pl(px(24.))
+                    .pt(px(4.))
+                    .pb(px(8.))
+                    .gap(px(8.))
+                    .text_size(ink.size(15.))
+                    .line_height(ink.size(24.))
+                    .child(markdown(id("relay"), text, cx))
+                    .when(!files.is_empty(), |s| s.child(pictures(files)))
+                    .when_some(source, |s, source| {
+                        s.child(
+                            h_flex().child(
+                                Button::new(id("source"))
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(Icon::new(GIcon::ArrowUp).text_color(ink.mute))
+                                    .label("Open chat")
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.at = side;
+                                        this.act(Act::Open(source.clone()), window, cx)
+                                    })),
+                            ),
+                        )
+                    })
+                    .into_any_element();
+                let glyph = Icon::new(GIcon::Message).size(px(14.)).into_any_element();
+                let said = first_line(text);
+                self.step((side, t, i), glyph, title, said, detail, ink, cx)
+            }
             Kind::Report(report) => {
                 let color = if report.failed { ink.del } else { ink.mute };
                 let glyph = Icon::new(GIcon::Bot).size(px(14.)).text_color(color);
@@ -1381,6 +1462,13 @@ impl Gray {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let open = self.unfolded(side, t, i);
+        let kind = &self.conv_at(side).turns[t].items[i].kind;
+        let spoken = matches!(kind, Kind::Relay { .. });
+        let summary = if open && spoken {
+            String::new()
+        } else {
+            summary
+        };
         let slot = || {
             div()
                 .absolute()
@@ -1424,8 +1512,12 @@ impl Gray {
                                 .min_w_0()
                                 .flex_1()
                                 .truncate()
-                                .font_family(ink.mono.clone())
-                                .text_size(ink.mono_size)
+                                .map(|s| match spoken {
+                                    true => s.text_color(ink.mute),
+                                    false => {
+                                        s.font_family(ink.mono.clone()).text_size(ink.mono_size)
+                                    }
+                                })
                                 .child(summary),
                         )
                     }),
@@ -1861,6 +1953,7 @@ impl Gray {
                     .border_color(ink.line)
                     .rounded(ink.round)
                     .bg(ink.code)
+                    .children(self.tray(side, &ink, cx))
                     .when(!conv.files.is_empty(), |s| s.child(files))
                     .children(self.notes(side, cx))
                     .child(
