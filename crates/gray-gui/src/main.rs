@@ -12,6 +12,7 @@ mod home;
 mod icons;
 mod live;
 mod model;
+mod openvsx;
 mod plugins;
 mod prefs;
 mod recipe;

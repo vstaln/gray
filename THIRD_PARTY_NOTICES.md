@@ -41,6 +41,8 @@ this row; no verbatim upstream text ships in gray.
 | gray | upstream area | relationship |
 |---|---|---|
 | `crates/gray-gui/src/vscode.rs` | `apps/desktop/src/themes/vscode.ts`, `install.ts` (Copyright (c) 2025 Nous Research) | port to Rust of the color key order, comment stripping and light and dark pairing; the code colors are new |
+| `crates/gray-gui/src/openvsx.rs` | `apps/desktop/electron/vscode-marketplace.ts` (Copyright (c) 2025 Nous Research) | port to Rust of the in-memory .vsix reader and its limits; Open VSX replaces Microsoft's marketplace |
+| `crates/gray-gui/src/studio/shop.rs` | https://github.com/pingdotgg/t3code `apps/web/src/components/settings/ThemeSearchSection.tsx` (Copyright (c) 2026 T3 Tools Inc.) | port of the search and preview steps, own code |
 
 ## MIT — badlogic/pi-mono, prime-agent, OnlyTerp/toolrush, sst/opencode
 

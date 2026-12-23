@@ -1,3 +1,5 @@
+mod shop;
+
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -15,7 +17,8 @@ use crate::icons::GIcon;
 use crate::prefs::{colors_key, theme_key, write_object};
 use crate::recipe::{self, Recipe, faint, free_name, slug, tones};
 use crate::theme::{self, Ink, Skin, built_in, find, hex, ink, is_dark, px, rgb_of, scale};
-use crate::vscode;
+use crate::{openvsx, vscode};
+use shop::{Shop, origin};
 
 pub const WIDE: f32 = 348.;
 const LARGEST: u64 = 4 * 1024 * 1024;
@@ -73,6 +76,7 @@ pub enum Do {
     Copy,
     Rename,
     Import,
+    Find,
     Export,
     Delete,
     Sure,
@@ -103,6 +107,8 @@ enum Ask {
 enum Page {
     Edit,
     Import,
+    Find,
+    Choose,
 }
 
 struct Source {
@@ -132,6 +138,7 @@ pub struct Studio {
     ask: Option<Ask>,
     problem: Option<String>,
     focus: FocusHandle,
+    shop: Shop,
     _subs: Vec<Subscription>,
 }
 
@@ -139,16 +146,17 @@ struct Slide(usize);
 
 impl EventEmitter<Said> for Studio {}
 
-fn read_theme(path: &std::path::Path) -> Result<(String, String), String> {
+fn read_all(path: &std::path::Path, most: u64) -> Result<Vec<u8>, String> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let size = std::fs::metadata(path).map_err(|e| format!("{name} could not be read: {e}."))?;
-    if !size.is_file() || size.len() > LARGEST {
+    let said = |e: std::io::Error| match e.kind() {
+        std::io::ErrorKind::NotFound => format!("There is no file called {name}."),
+        _ => format!("{name} could not be read: {e}."),
+    };
+    let size = std::fs::metadata(path).map_err(said)?;
+    if !size.is_file() || size.len() > most {
         return Err(format!("{name} is not a theme file."));
     }
-    let text =
-        std::fs::read_to_string(path).map_err(|e| format!("{name} could not be read: {e}."))?;
-    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-    Ok((theme::titled(&stem), text))
+    std::fs::read(path).map_err(said)
 }
 
 fn understand(name: &str, text: &str) -> Result<Vec<Recipe>, String> {
@@ -234,7 +242,9 @@ impl Studio {
                 (name, simple, state)
             })
             .collect();
+        let (shop, heard) = Shop::new(window, cx);
         let mut subs = vec![
+            heard,
             cx.subscribe(&filter, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe_in(&name, window, |this, _, ev: &InputEvent, _, cx| {
                 if matches!(ev, InputEvent::Change) {
@@ -279,6 +289,7 @@ impl Studio {
             ask: None,
             problem: None,
             focus: cx.focus_handle(),
+            shop,
             _subs: subs,
         };
         this.settle(window, cx);
@@ -291,6 +302,7 @@ impl Studio {
                 let pasted = this.pasted.clone();
                 pasted.update(cx, |pasted, cx| pasted.focus(window, cx));
             }
+            Do::Find => this.enter_shop(window, cx),
             _ => this.focus.focus(window, cx),
         }
         this
@@ -318,6 +330,7 @@ impl Studio {
             "pair": self.mate.is_some(),
             "advanced": self.advanced,
             "importing": self.page == Page::Import,
+            "shop": self.shop.state(),
             "asking": self.ask.is_some(),
             "problem": self.problem,
             "changed": self.dirty(cx),
@@ -435,6 +448,8 @@ impl Studio {
             self.focus.focus(window, cx);
         } else if self.ask.take().is_some() {
             cx.notify();
+        } else if self.page == Page::Choose && self.shop.can_go_back() && self.waiting().is_none() {
+            self.go_back(window, cx);
         } else if self.dirty(cx) {
             self.ask = Some(Ask::Discard);
             cx.notify();
@@ -513,17 +528,6 @@ impl Studio {
             return self.fail("There are no colors in this file.".into(), cx);
         };
         let mut second = found.next();
-        if second.as_ref().is_some_and(|s| s.dark == first.dark) {
-            return self.fail(
-                "Both themes are for the same mode. Choose one dark and one light.".into(),
-                cx,
-            );
-        }
-        if let Some(other) = &mut second
-            && first.dark != cx.theme().mode.is_dark()
-        {
-            std::mem::swap(&mut first, other);
-        }
         let shared = second.as_ref().and_then(|s| {
             let name = vscode::bare(&first.name);
             (!name.is_empty() && name == vscode::bare(&s.name)).then_some(name)
@@ -568,7 +572,7 @@ impl Studio {
             return self.read(paths, window, cx);
         }
         match understand("This theme", text) {
-            Ok(found) => self.take(found, window, cx),
+            Ok(found) => self.receive("Pasted themes".into(), found, window, cx),
             Err(e) => self.fail(e, cx),
         }
     }
@@ -583,15 +587,21 @@ impl Studio {
         let reading = cx.background_executor().spawn(async move {
             let mut found = Vec::new();
             for path in paths {
-                let (name, text) = read_theme(&path)?;
-                found.extend(understand(&name, &text)?);
+                if path.extension().is_some_and(|e| e == "vsix") {
+                    found.extend(openvsx::unpack(&read_all(&path, openvsx::LARGEST)?)?);
+                    continue;
+                }
+                let bytes = read_all(&path, LARGEST)?;
+                let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+                let text = String::from_utf8_lossy(&bytes);
+                found.extend(understand(&theme::titled(&stem), &text)?);
             }
             Ok::<_, String>(found)
         });
         cx.spawn_in(window, async move |this, cx| {
             let found = reading.await;
             let _ = this.update_in(cx, |this, window, cx| match found {
-                Ok(found) => this.take(found, window, cx),
+                Ok(found) => this.receive("Themes".into(), found, window, cx),
                 Err(e) => this.fail(e, cx),
             });
         })
@@ -850,6 +860,7 @@ impl Studio {
             "For light mode"
         };
         v_flex()
+            .children(origin(&self.recipe, ink))
             .child(
                 div()
                     .bg(ink.frame)
@@ -935,7 +946,7 @@ impl Studio {
             .child(
                 div()
                     .text_color(ink.mute)
-                    .child("Themes made for Gray or for VS Code work here. Choose a dark and a light one together to keep them as a pair."),
+                    .child("Themes made for Gray or for VS Code work here, and so do VS Code extensions (.vsix). Choose a dark and a light one together to keep them as a pair."),
             )
             .child(
                 div()
@@ -1000,24 +1011,47 @@ impl Studio {
                         }),
                     )),
             ),
-            None => bar(self.problem.clone().unwrap_or_default()).child(
+            None => bar(self
+                .problem
+                .clone()
+                .or_else(|| self.waiting())
+                .unwrap_or_default())
+            .child(
                 h_flex()
                     .gap(px(8.))
-                    .child(match self.page {
-                        Page::Edit => Button::new("save-theme")
-                            .primary()
-                            .label(if self.mate.is_some() {
-                                "Save both"
-                            } else {
-                                "Save"
-                            })
-                            .disabled(self.name.read(cx).value().trim().is_empty())
-                            .on_click(cx.listener(|this, _, _, cx| this.save(false, cx))),
-                        Page::Import => Button::new("import-theme")
-                            .primary()
-                            .label("Import")
-                            .on_click(cx.listener(|this, _, window, cx| this.import(window, cx))),
+                    .when(self.page == Page::Find && self.problem.is_some(), |s| {
+                        s.child(self.again(cx))
                     })
+                    .children(match self.page {
+                        Page::Find | Page::Choose => None,
+                        Page::Edit => Some(
+                            Button::new("save-theme")
+                                .primary()
+                                .label(if self.mate.is_some() {
+                                    "Save both"
+                                } else {
+                                    "Save"
+                                })
+                                .disabled(self.name.read(cx).value().trim().is_empty())
+                                .on_click(cx.listener(|this, _, _, cx| this.save(false, cx))),
+                        ),
+                        Page::Import => Some(
+                            Button::new("import-theme")
+                                .primary()
+                                .label("Import")
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.import(window, cx)),
+                                ),
+                        ),
+                    })
+                    .when(
+                        matches!(self.page, Page::Edit | Page::Choose) && self.shop.can_go_back(),
+                        |s| {
+                            s.child(Button::new("shop-back").ghost().label("Back").on_click(
+                                cx.listener(|this, _, window, cx| this.go_back(window, cx)),
+                            ))
+                        },
+                    )
                     .child(
                         Button::new("cancel-theme")
                             .ghost()
@@ -1042,8 +1076,10 @@ impl Render for Studio {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ink = ink(cx);
         let title = match self.page {
-            Page::Import => "Import a theme",
-            Page::Edit => self.title,
+            Page::Import => "Import a theme".into(),
+            Page::Edit => self.title.to_string(),
+            Page::Find => "Find a theme".into(),
+            Page::Choose => self.shop_title(),
         };
         v_flex()
             .track_focus(&self.focus)
@@ -1071,6 +1107,8 @@ impl Render for Studio {
                     .child(match self.page {
                         Page::Edit => self.editing(&ink, cx),
                         Page::Import => self.importing(&ink, cx),
+                        Page::Find => self.finding(&ink, cx),
+                        Page::Choose => self.choosing(&ink, cx),
                     }),
             )
             .child(
@@ -1315,6 +1353,7 @@ impl Gray {
                 line()
                     .child(button("New", Do::New))
                     .child(button("Import", Do::Import))
+                    .child(button("Find online", Do::Find))
                     .child(
                         Button::new("all-themes")
                             .ghost()

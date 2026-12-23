@@ -2556,6 +2556,12 @@ impl Gray {
                     choice(GIcon::Plus, "New theme", "", Act::Theme(Do::New)),
                     choice(GIcon::Compose, edit, "", Act::Theme(Do::Edit)),
                     choice(GIcon::File, "Import a theme", "", Act::Theme(Do::Import)),
+                    choice(
+                        GIcon::Search,
+                        "Find themes online",
+                        "",
+                        Act::Theme(Do::Find),
+                    ),
                 ]
                 .into_iter()
                 .chain(skins.map(|s| {

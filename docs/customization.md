@@ -132,6 +132,11 @@ trailing commas. The code colors come along. Give it a dark and a light theme
 together and they are saved as a pair, one for each mode. A theme that only
 points at another file with `include` cannot be imported by itself.
 
+"Find themes online" searches [Open VSX](https://open-vsx.org). Choosing a theme
+shows it in the window, with its license, and nothing is kept until you save it.
+Import also opens a `.vsix` file. An extension is read in memory: only its
+description and the color themes it names are used, and nothing in it is run.
+
 ### Icons
 
 An SVG at `~/.gray/gui/icons/<name>.svg` replaces the built-in icon of that
