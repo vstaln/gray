@@ -20,6 +20,7 @@ use crate::app::{
 };
 use crate::dither::{dither, gauge};
 use crate::files::Shown;
+use crate::follow::Relay;
 use crate::icons::GIcon;
 use crate::model::{Item, Kind, Level, Row, Tool, ago, text_of};
 use crate::plugins;
@@ -545,6 +546,8 @@ impl Gray {
             "Waiting for you".into()
         } else if conv.is_some_and(|c| c.running) || self.open_elsewhere(id) == Some(true) {
             "Working".into()
+        } else if let Some(busy) = self.busy_subagents(id) {
+            busy
         } else if self.open_elsewhere(id).is_some() {
             format!("Open · {}", ago(session.at))
         } else {
@@ -846,9 +849,11 @@ impl Gray {
                     .text_size(ink.size(12.))
                     .text_color(ink.mute)
                     .when(!self.prefs.headline(), |s| s.justify_end())
-                    .child(div().pr(px(8.)).child(match prompt.sent {
-                        true => "Sending with the next step",
-                        false => "Queued",
+                    .child(div().pr(px(8.)).child(match &prompt.relay {
+                        Some(Relay::Sending(_)) => "Sending",
+                        Some(Relay::Sent(_)) => "Delivered",
+                        _ if prompt.sent => "Sending with the next step",
+                        _ => "Queued",
                     }))
                     .when(!prompt.sent && !prompt.passing(), |s| {
                         s.when(conv.running && prompt.steers(), |s| {
@@ -1271,6 +1276,11 @@ impl Gray {
         let ink = ink(cx);
         let picker = self.picker.as_ref()?;
         let split = picker.kind == Kinds::Split;
+        let share = if picker.kind == Kinds::Subagents {
+            0.7
+        } else {
+            0.45
+        };
         let fonts = matches!(picker.kind, Kinds::TextFonts | Kinds::CodeFonts);
         let models = picker.kind == Kinds::Models;
         let laned =
@@ -1352,7 +1362,7 @@ impl Gray {
                                 s.child(
                                     div()
                                         .flex_none()
-                                        .max_w(relative(0.45))
+                                        .max_w(relative(share))
                                         .truncate()
                                         .text_size(ink.size(12.))
                                         .text_color(ink.mute)
@@ -1556,7 +1566,8 @@ impl Gray {
         let ink = ink(cx);
         let conv = self.conv_at(side);
         let empty = self.typed_in(side, cx).trim().is_empty() && conv.bare();
-        let stop = conv.running && empty;
+        let sub = self.subagent(conv);
+        let stop = (conv.running || sub.is_some_and(|s| s.running)) && empty;
         let entity = cx.entity();
         let mut files = h_flex().flex_wrap().gap(px(8.)).px(px(14.)).pt(px(14.));
         for (i, path) in conv.files.iter().enumerate() {
@@ -1588,18 +1599,20 @@ impl Gray {
         let bar = h_flex()
             .p(px(8.))
             .gap(px(4.))
-            .child(self.icon_button("attach", GIcon::Clip, "Attach", Act::Attach, cx))
+            .when(sub.is_none(), |s| {
+                s.child(self.icon_button("attach", GIcon::Clip, "Attach", Act::Attach, cx))
+            })
             .child(
                 div()
                     .relative()
                     .min_w_0()
-                    .when(!conv.model.is_empty(), |s| {
+                    .when(sub.is_none() && !conv.model.is_empty(), |s| {
                         s.child(self.chip("model", self.model_name(conv), Kinds::Models, &ink, cx))
                     })
                     .children(self.model_menu(side, &ink, cx)),
             )
             .when(
-                !conv.effort.is_empty() && !self.efforts_of(conv).is_empty(),
+                sub.is_none() && !conv.effort.is_empty() && !self.efforts_of(conv).is_empty(),
                 |s| {
                     s.child(
                         div()
@@ -1905,6 +1918,7 @@ impl Gray {
                     }))
                 },
             )
+            .children(self.subagent_line(side, cx))
             .child(asking.unwrap_or_else(|| self.composer(side, cx)))
     }
 

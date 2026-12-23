@@ -23,6 +23,7 @@ use crate::live::{self, Sight};
 use crate::model::{self, Fold, Kind, Level, Row, Turn, clock, day, text_of};
 use crate::plugins::{self, Field, Plugin};
 use crate::prefs::{self, COMMANDS, Prefs, Shortcut, ZOOM};
+use crate::subagents::Subagent;
 use crate::terminal::Drawer;
 use crate::theme::{self, Skin};
 use crate::views::{self, Place};
@@ -238,6 +239,7 @@ pub enum Kinds {
     Placeable,
     Looks,
     Split,
+    Subagents,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -261,6 +263,7 @@ pub enum Act {
     Home,
     Show(usize),
     Pane(&'static str),
+    Subagent(String),
     Unfold(PathBuf),
     File(PathBuf),
     Line(PathBuf, usize),
@@ -397,6 +400,7 @@ pub struct Gray {
     pub settings_focus: FocusHandle,
     pub recording: Option<String>,
     pub widget: Option<String>,
+    pub subagents: Vec<Subagent>,
     stamps: Vec<(PathBuf, Option<SystemTime>)>,
     base_keys: Vec<KeyBinding>,
     closed: Vec<String>,
@@ -729,6 +733,7 @@ impl Gray {
             settings_focus: cx.focus_handle(),
             recording: None,
             widget: None,
+            subagents: Vec::new(),
             stamps: Vec::new(),
             base_keys,
             closed: Vec::new(),
@@ -772,6 +777,7 @@ impl Gray {
         this.watch_widget(cx);
         this.watch_sessions(cx);
         this.watch_shown(window, cx);
+        this.watch_subagents(window, cx);
         cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
@@ -942,6 +948,9 @@ impl Gray {
     }
 
     pub fn title_of(&self, conv: &Conv) -> String {
+        if let Some(sub) = self.subagent(conv) {
+            return sub.name.clone();
+        }
         let listed = self
             .sessions
             .iter()
@@ -1188,22 +1197,29 @@ impl Gray {
 
     fn watch_widget(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            while let Ok(cwd) = this.update(cx, |this, _| this.conv_at(0).cwd.clone()) {
-                let from = cwd.clone();
+            let front = |this: &mut Self, _: &mut Context<Self>| {
+                let conv = this.conv_at(0);
+                (conv.cwd.clone(), conv.session.clone())
+            };
+            while let Ok(at) = this.update(cx, front) {
+                let from = at.clone();
                 let task = cx
                     .background_executor()
-                    .spawn(async move { plugins::widget(&from) });
+                    .spawn(async move { plugins::widget(&from.0, from.1.as_deref()) });
                 let text = task.await;
                 let wait = if text.is_some() { 500 } else { 5000 };
                 let _ = this.update(cx, |this, cx| {
-                    if this.conv_at(0).cwd == cwd && this.widget != text {
+                    if front(this, cx) == at && this.widget != text {
                         this.widget = text;
                         this.sync(cx);
                     }
                 });
-                cx.background_executor()
-                    .timer(Duration::from_millis(wait))
-                    .await;
+                let until = Instant::now() + Duration::from_millis(wait);
+                while Instant::now() < until && this.update(cx, front).is_ok_and(|now| now == at) {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(250))
+                        .await;
+                }
             }
         })
         .detach();
@@ -1267,6 +1283,12 @@ impl Gray {
             "next" => return self.step_session(1, window, cx),
             "previous" => return self.step_session(-1, window, cx),
             "stop" if self.conv().running => Act::Stop,
+            "stop" if self.stop_subagent(window, cx) => return,
+            "subagents" if self.subagent_choices().is_empty() => {
+                let said = Notification::new().message("This chat has no subagents.");
+                return window.push_notification(said, cx);
+            }
+            "subagents" => Act::Pick(Kinds::Subagents),
             "stop" if self.working_elsewhere(self.at) => {
                 self.refuse(self.conv().key, "Stop it", window, cx);
                 return;
@@ -1605,8 +1627,21 @@ impl Gray {
         else {
             return;
         };
-        self.keys += 1;
-        let key = self.keys;
+        self.show_saved(side, id, cwd, window, cx);
+    }
+
+    pub fn show_saved(
+        &mut self,
+        side: usize,
+        id: &str,
+        cwd: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.of_session(id).is_some() {
+            return self.show_session(side, id, window, cx);
+        }
+        let key = self.token();
         self.convs.push(Conv {
             key,
             cwd,
@@ -2303,16 +2338,25 @@ impl Gray {
             let files = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.files = Some((cwd, files));
-                if this.picker.as_ref().is_some_and(|p| p.kind == Kinds::Files) {
-                    let all = this.choices(Kinds::Files, cx);
-                    if let Some(picker) = &mut this.picker {
-                        picker.all = all;
-                    }
-                    this.filter(cx);
-                }
+                this.refill(Kinds::Files, cx);
             });
         })
         .detach();
+    }
+
+    pub fn refill(&mut self, kind: Kinds, cx: &mut Context<Self>) {
+        if self.picker.as_ref().is_none_or(|p| p.kind != kind) {
+            return;
+        }
+        let all = self.choices(kind, cx);
+        let at = self.picker.as_ref().map_or(0, |p| p.at);
+        if let Some(picker) = &mut self.picker {
+            picker.all = all;
+        }
+        self.filter(cx);
+        if let Some(picker) = self.picker.as_mut().filter(|_| kind == Kinds::Subagents) {
+            picker.at = at.min(picker.shown.len().saturating_sub(1));
+        }
     }
 
     fn filter(&mut self, cx: &mut Context<Self>) {
@@ -2455,6 +2499,7 @@ impl Gray {
                     .collect(),
                 _ => Vec::new(),
             },
+            Kinds::Subagents => self.subagent_choices(),
             Kinds::Folders => {
                 let mut seen = BTreeSet::new();
                 let mut out = vec![choice(GIcon::FolderOpen, "Browse", "", Act::Browse)];
@@ -2625,6 +2670,7 @@ impl Gray {
                         "search" | "next" | "previous" => false,
                         "effort" => !self.efforts().is_empty(),
                         "stop" => self.conv().running,
+                        "subagents" => !self.subagent_choices().is_empty(),
                         "steps" => self.last_steps().is_some(),
                         _ => true,
                     })
@@ -2905,6 +2951,7 @@ impl Gray {
                 Kinds::Bindable | Kinds::Placeable => "Command",
                 Kinds::Looks => "Look",
                 Kinds::Split => "Session or panel",
+                Kinds::Subagents => "Subagent",
                 _ => "Search",
             };
             s.set_placeholder(hint, window, cx);
@@ -2987,6 +3034,7 @@ impl Gray {
                     self.show_session(1, &id, window, cx);
                 }
             }
+            Act::Subagent(run) => self.open_subagent(&run, window, cx),
             Act::BesideNew => {
                 let cwd = self.conv_at(0).cwd.clone();
                 self.pane = Some("session");
@@ -3251,6 +3299,7 @@ impl Gray {
                 self.reload(window, cx);
             }
             Act::Run(id) => return self.run(id, window, cx),
+            Act::Stop if self.stop_subagent(window, cx) => {}
             Act::Stop => {
                 let conv = self.conv_mut();
                 if conv.ready {
@@ -3412,6 +3461,9 @@ impl Gray {
             .to_string();
         if text.is_empty() && self.conv().bare() || self.conv().loading {
             return;
+        }
+        if self.steer(self.conv().key, text.clone(), window, cx) {
+            return self.sync(cx);
         }
         if let Some(line) = text.strip_prefix('/') {
             let own = match line {
@@ -4038,6 +4090,9 @@ impl Gray {
                 p.name, p.enabled, p.options.iter().map(|o| &o.value).collect::<Vec<_>>(),
             ])).collect::<Vec<_>>(),
             "widget": self.widget,
+            "subagents": self.subagent_choices().iter().map(|c| json!([c.title, c.detail])).collect::<Vec<_>>(),
+            "held": self.live,
+            "queued": conv.queued.iter().map(|q| json!([q.text, format!("{:?}", q.relay)])).collect::<Vec<_>>(),
             "changes": {"open": self.pane == Some("changes"), "added": self.stats.0, "removed": self.stats.1},
         });
         let path = PathBuf::from(path);

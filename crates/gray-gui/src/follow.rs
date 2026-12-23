@@ -15,6 +15,7 @@ use crate::{engine, prefs};
 const EVERY: Duration = Duration::from_millis(700);
 const LINGER: u64 = 20_000;
 const FROM: &str = "Gray window";
+const MISSING: &str = "provided by the gateway plugin";
 pub const TAKEN: &str = "already open in another process";
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -41,8 +42,11 @@ pub fn last_line(said: &[u8]) -> Option<String> {
     Some(line.trim_end_matches('.').to_string())
 }
 
+pub fn unsent(why: String) -> String {
+    format!("The message was not sent: {why}.")
+}
+
 fn send(cwd: &Path, session: &str, text: &str, files: &[PathBuf]) -> Result<String, String> {
-    let failed = |why: String| format!("The message was not sent: {why}.");
     let mut command = Command::new(engine::binary());
     command
         .args(["send", "--from", FROM])
@@ -55,15 +59,15 @@ fn send(cwd: &Path, session: &str, text: &str, files: &[PathBuf]) -> Result<Stri
     let out = command
         .args(["--", session, text])
         .output()
-        .map_err(|e| failed(e.to_string()))?;
+        .map_err(|e| unsent(e.to_string()))?;
     let answer: Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
     match answer["id"].as_str() {
         Some(id) if out.status.success() => Ok(id.to_string()),
-        _ => {
-            Err(failed(last_line(&out.stderr).unwrap_or_else(|| {
-                "the gateway plugin did not answer".into()
-            })))
-        }
+        _ => Err(unsent(match last_line(&out.stderr) {
+            Some(why) if why.contains(MISSING) => "the gateway plugin is not installed".into(),
+            Some(why) => why,
+            None => "the gateway plugin did not answer".into(),
+        })),
     }
 }
 
@@ -118,6 +122,9 @@ pub fn keep_place(list: &ListState, old: &[Row], new: &[Row], change: impl FnOnc
 impl Gray {
     pub fn held_elsewhere(&self, key: usize) -> bool {
         self.known(key).is_some_and(|conv| {
+            if self.subagent(conv).is_some() {
+                return true;
+            }
             let session = conv.session.as_ref().filter(|_| !conv.live());
             session
                 .is_some_and(|id| conv.queued.iter().any(|p| p.relay.is_some()) || live::held(id))
@@ -135,7 +142,10 @@ impl Gray {
         if let Some(id) = self.known(key).and_then(|c| c.session.as_ref())
             && held
         {
-            let said = format!("This chat is open in {}. {instead} there.", live::place(id));
+            let said = match self.known(key).and_then(|c| self.subagent(c)) {
+                Some(_) => "This is a subagent. You can only message or stop it.".into(),
+                None => format!("This chat is open in {}. {instead} there.", live::place(id)),
+            };
             window.push_notification(Notification::new().message(said), cx);
         }
         held
@@ -166,7 +176,7 @@ impl Gray {
         cx.spawn_in(window, async move |this, cx| {
             let sent = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.relayed(key, token, sent, window, cx);
+                this.relayed(key, token, sent.map(Relay::Waiting), window, cx);
                 this.sync(cx);
             });
         })
@@ -177,7 +187,7 @@ impl Gray {
         &mut self,
         key: usize,
         token: usize,
-        sent: Result<String, String>,
+        sent: Result<Relay, String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -187,9 +197,9 @@ impl Gray {
             return;
         };
         match sent {
-            Ok(id) => {
+            Ok(relay) => {
                 conv.trouble = None;
-                conv.queued[at].relay = Some(Relay::Waiting(id));
+                conv.queued[at].relay = Some(relay);
             }
             Err(why) => {
                 let prompt = conv.queued.remove(at);

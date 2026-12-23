@@ -48,7 +48,7 @@ const fn command(
 
 pub const DENSITIES: [(&str, f32); 3] = [("Compact", 0.75), ("Normal", 1.), ("Roomy", 1.3)];
 
-pub const COMMANDS: [Command; 25] = [
+pub const COMMANDS: [Command; 26] = [
     command("inbox", "Inbox", "secondary-i", GIcon::Inbox),
     command("search", "Search", "secondary-k", GIcon::Search),
     command("new", "New session", "secondary-n", GIcon::Plus),
@@ -87,6 +87,7 @@ pub const COMMANDS: [Command; 25] = [
         "secondary-shift-s",
         GIcon::SquareTerminal,
     ),
+    command("subagents", "Subagents", "", GIcon::Bot),
     command("stop", "Stop", "secondary-.", GIcon::Square),
     command(
         "reopen",

@@ -16,6 +16,7 @@ mod model;
 mod plugins;
 mod prefs;
 mod settings;
+mod subagents;
 mod terminal;
 mod theme;
 mod view;
