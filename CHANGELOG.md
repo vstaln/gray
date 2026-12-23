@@ -2,21 +2,13 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-24
+
 ### Added
 - **Plugins can fill an `@` list in the input box** with the `input/mention` hook. The essentials plugin uses it to pick files and folders.
 - **Neon's AI Gateway works with tools.** OpenAI models use its Responses endpoint, and the other models use chat completions.
 - **Plugins can start a new conversation** with `host/new_session`.
-
-### Changed
-- **The voice waveform is mirrored and has twice the detail.** It fades at both ends and glows brighter the louder you speak. With text already in the input box, it gets its own row below the text instead of being squeezed against the edge.
-
-### Fixed
-- **Command output, code and diffs refit when the window is resized.** They kept the line breaks of the width they were first shown at.
-- **Vim mode works before the first message.** Plugins only saw key presses once a conversation had started.
-- **The cache timer clears when the cache expires.** It used to freeze on the last second, and it did not notice when gray had refreshed the cache in the background. It also shows for ACP providers that report zero cached tokens.
-- **`gray --bare` tells the model to start servers in their own command.** A timeout stops everything the stuck command started, and nothing warned the model to keep servers apart.
-
-## [0.3.0] - 2026-12-22
+- **`gray -p --trajectory FILE` records the run** as an ATIF 1.7 file, the format Harbor and the Harness Leaderboard read. The file is replaced after every tool call, so a run that is killed keeps its steps.
 
 ### Changed
 - **Ctrl+B moves running commands to the background.** The turn carries on at once, and you hear when the command ends. `/jobs` now shows the command itself, opens its live output with enter and stops it with `u`.
@@ -31,6 +23,7 @@
 - **Plugin commands look like tools in the chat.** `kit web_search --query "rust news"` shows as `Searched "rust news"`, using the title each plugin already declares, and `kit` no longer appears. Web results show the title, link and a short snippet instead of raw JSON. This also covers commands that are piped, chained or given JSON.
 - **MCP servers work like commands.** `kit photocraft` lists that server's tools and `kit photocraft doc_new --width 100` runs one. Lists and help use these names instead of `mcp__photocraft__doc_new`, which still works. A wrong tool name now shows what the server has.
 - **The whole default system prompt is "You are gray."** This applies in normal mode and `--bare`. The working-style rules, editing example, model name, working directory and list of plugin commands that gray used to add are gone. Project `AGENTS.md` files and plugins still add their own context in normal mode, and a system prompt you edited yourself is kept.
+- **The voice waveform is mirrored and has twice the detail.** It fades at both ends and glows brighter the louder you speak. With text already in the input box, it gets its own row below the text instead of being squeezed against the edge.
 
 ### Fixed
 - **Tables are redrawn when the window changes width.** Their borders used to be cut and wrapped.
@@ -47,6 +40,13 @@
 - **The claude, cursor, grok, muse and opencode plugins no longer start with every session.** Their manifest name differs from their install name, so gray ignored the cached manifest and started all five each time. They now start when you use them.
 - **Plan mode and goal reminders reach the model.** Plugins send them through `agent/before_start`, which lean mode skipped, and lean mode was on by default.
 - **Old session lock files no longer slow every message.** gray never deleted `<id>.open`, so a busy home collected thousands of them and every check for running sessions opened each one. They now go away when a session closes, and the resume picker clears leftovers. Plugins are also asked for their prompt notes together.
+- **Command output, code and diffs refit when the window is resized.** They kept the line breaks of the width they were first shown at.
+- **Vim mode works before the first message.** Plugins only saw key presses once a conversation had started.
+- **The cache timer clears when the cache expires.** It used to freeze on the last second, and it did not notice when gray had refreshed the cache in the background. It also shows for ACP providers that report zero cached tokens.
+- **`gray --bare` tells the model to start servers in their own command.** A timeout stops everything the stuck command started, and nothing warned the model to keep servers apart.
+- **A long run survives when its summary does not fit either.** The request for the summary could overflow like the conversation it was meant to shorten, and the run ended. Long blocks in it are now cut until it fits.
+- **`gray -p` asks again after an empty reply,** at most twice, instead of failing.
+- **The chosen effort is kept when a provider rejects the extra reasoning fields.** Only those fields are dropped now, and `reasoning_effort` stays unless it is refused as well.
 
 ### Removed
 - **Lean mode is no longer a setting.** It was already the default. `--lean` is still accepted and does nothing; the `lean` config field and `GRAY_LEAN` are ignored.
