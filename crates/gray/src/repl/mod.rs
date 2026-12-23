@@ -1194,7 +1194,7 @@ pub async fn run_repl_mode(
             if let Some(agent) = agent.as_mut() {
                 let remaining = tui
                     .as_ref()
-                    .and_then(|(s, _)| s.lock().ok().and_then(|t| t.cache_remaining()));
+                    .and_then(|(s, _)| s.lock().ok().and_then(|mut t| t.cache_remaining()));
                 match remaining {
                     Some(r) if r > EXPIRY_LEAD => {
                         expiry_compact_tried = false;

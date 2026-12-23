@@ -167,6 +167,8 @@ pub struct Tui {
 
     pub(crate) cache: crate::cache::CacheTracker,
 
+    pub(crate) cache_was_warm: bool,
+
     pub(crate) warm_refreshed: Option<gray_core::cache_warm::WarmRefreshed>,
 
     pub(crate) cold_confirm_armed: Option<String>,
@@ -424,6 +426,7 @@ impl Tui {
             latest_usage: None,
             cumulative_usage: None,
             cache: crate::cache::CacheTracker::default(),
+            cache_was_warm: false,
             warm_refreshed: None,
             cold_confirm_armed: None,
             markdown_renderer: gray_markdown::StreamingMarkdownRenderer::new(
