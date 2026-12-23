@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::diff::Diff;
-use gpui_kit::component::input::{Input, MoveDown, MoveUp, Textarea};
+use gpui_kit::component::input::{Input, MoveDown, MoveLeft, MoveRight, MoveUp, Textarea};
 use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::spinner::Spinner;
@@ -13,14 +13,15 @@ use gpui_kit::*;
 use serde_json::Value;
 
 use crate::app::{
-    self, Act, Gray, Kinds, NARROW, NO_MODEL, PANE, Prompt, SIDEBAR, Side, TIGHT, folder_name,
-    sidebar_width,
+    self, Act, Gray, Kinds, NARROW, NO_MODEL, PANE, Prompt, RECENT, SIDEBAR, Side, TIGHT,
+    folder_name, sidebar_width,
 };
+use crate::dither::{dither, gauge};
 use crate::files::Shown;
 use crate::icons::GIcon;
 use crate::model::{Item, Kind, Level, Row, Tool, ago, text_of};
 use crate::plugins;
-use crate::theme::{Ink, ink};
+use crate::theme::{Ink, hex, ink};
 use crate::views::{self, Place};
 
 pub fn markdown(id: impl Into<ElementId>, text: &str, cx: &App) -> Div {
@@ -623,28 +624,45 @@ impl Gray {
         name: &'static str,
         on: bool,
         act: Act,
+        rest: Hsla,
         ink: &Ink,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         h_flex()
             .id(name)
             .flex_none()
-            .h(ink.row(28.))
-            .px(px(10.))
-            .gap(px(7.))
-            .rounded(ink.round)
+            .h_full()
+            .px(px(14.))
             .cursor_pointer()
-            .text_color(if on { ink.text } else { ink.mute })
-            .when(on, |s| s.bg(ink.pick))
-            .hover(|s| s.bg(ink.hover).text_color(ink.text))
+            .bg(if on { ink.page } else { rest })
+            .text_color(if on || rest.a == 0. {
+                ink.text
+            } else {
+                ink.mute
+            })
+            .hover(|s| {
+                s.bg(if on { ink.page } else { ink.hover })
+                    .text_color(ink.text)
+            })
             .child(name)
             .on_click(cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)))
     }
 
-    fn strip(&self, hidden: bool, cx: &mut Context<Self>) -> Div {
+    fn uncovered(&self) -> bool {
+        if self.home {
+            return self.settings.is_none() && self.boxed;
+        }
+        self.settings.is_none()
+            && self.pane.is_none()
+            && !self.picker.as_ref().is_some_and(|p| p.kind == Kinds::Split)
+            && !self.conv_at(0).loading
+            && self.talks[0].rows.is_empty()
+    }
+
+    fn strip(&self, hidden: bool, over_art: bool, cx: &mut Context<Self>) -> Div {
         let ink = ink(cx);
         let front = self.settings.is_none() && !self.home;
-        let mut tabs = h_flex().min_w_0().h_full().gap(px(2.)).items_end();
+        let mut tabs = h_flex().min_w_0().h_full();
         for key in &self.tabs {
             let key = *key;
             let Some(conv) = self.convs.iter().find(|c| c.key == key) else {
@@ -657,13 +675,15 @@ impl Gray {
             let rest = if active { ink.page } else { ink.side };
             let over = if active { ink.page } else { ink.hover };
             let mark = conv.session.as_ref().and_then(|id| self.mark(id, &ink));
+            let title = self.title_of(conv);
+            let room = title.chars().count() as f32 * 8.5 + 68.;
             tabs =
                 tabs.child(
                     h_flex()
                         .id(("tab", key))
                         .group("tab")
-                        .h(ink.row(36.))
-                        .w(px(210.))
+                        .h_full()
+                        .w(ink.size(room.clamp(96., 220.)))
                         .flex_shrink_1()
                         .min_w(px(64.))
                         .pl(px(14.))
@@ -673,16 +693,15 @@ impl Gray {
                         .bg(rest)
                         .text_color(if active { ink.text } else { ink.mute })
                         .hover(|s| s.bg(over).text_color(ink.text))
-                        .child(faded(self.title_of(conv), rest, over, "tab"))
+                        .child(faded(title, rest, over, "tab"))
                         .children(mark)
                         .child(
                             Button::new(("close-tab", key))
                                 .ghost()
                                 .size(px(22.))
                                 .p_0()
-                                .when(!active, |s| {
-                                    s.invisible().group_hover("tab", |s| s.visible())
-                                })
+                                .invisible()
+                                .group_hover("tab", |s| s.visible())
                                 .child(Icon::new(GIcon::Close).size(px(13.)))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     cx.stop_propagation();
@@ -702,37 +721,52 @@ impl Gray {
         }
         let open = front && self.pane == Some("changes");
         let split = front && matches!(self.pane, Some("session" | "widget"));
+        let blank = ink.side.opacity(if over_art { 0. } else { 1. });
+        let square = |button: Button| button.h_full().w(ink.row(40.)).bg(blank);
+        let field = (self.prefs.dithered() && !over_art).then(|| {
+            let (body, spark) = match self.prefs.tints() {
+                Some((body, spark)) => (hex(body), hex(spark)),
+                None => (cx.theme().primary, ink.text),
+            };
+            dither(body, spark, self.convs.iter().any(|c| c.running))
+        });
         h_flex()
+            .relative()
             .flex_none()
-            .h(ink.row(44.))
-            .px(px(8.))
-            .gap(px(4.))
+            .h(ink.row(40.))
             .when(hidden, |s| {
-                s.child(self.icon_button(
+                s.child(square(self.icon_button(
                     "sidebar",
                     GIcon::PanelLeft,
                     "Show sidebar",
                     Act::Sidebar,
                     cx,
-                ))
-                .child(self.icon_button(
+                )))
+                .child(square(self.icon_button(
                     "search-top",
                     GIcon::Search,
                     "Search",
                     Act::Pick(Kinds::Everything),
                     cx,
-                ))
+                )))
             })
             .child(tabs)
-            .child(self.icon_button("new-tab", GIcon::Plus, "New chat", Act::New, cx))
-            .child(div().flex_1())
+            .child(square(self.icon_button(
+                "new-tab",
+                GIcon::Plus,
+                "New chat",
+                Act::New,
+                cx,
+            )))
+            .child(div().relative().flex_1().h_full().children(field))
             .when(front, |s| {
-                s.child(self.tool("Changes", open, Act::Pane("changes"), &ink, cx))
-                    .child(self.tool("Split", split, Act::Pick(Kinds::Split), &ink, cx))
+                s.child(self.tool("Changes", open, Act::Pane("changes"), blank, &ink, cx))
+                    .child(self.tool("Split", split, Act::Pick(Kinds::Split), blank, &ink, cx))
             })
     }
 
     fn row(&mut self, side: usize, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        self.talks[side].drawn |= ix + 1 == self.talks[side].rows.len();
         let rows = &self.talks[side].rows;
         let Some(&row) = rows.get(ix) else {
             return div().into_any_element();
@@ -879,7 +913,7 @@ impl Gray {
             Button::new(SharedString::from(format!("{name}-{t}-{i}")))
                 .ghost()
                 .xsmall()
-                .icon(Icon::new(icon).size(px(14.)).text_color(ink.mute))
+                .child(Icon::new(icon).size(px(14.)).text_color(ink.mute))
                 .tooltip(name)
         };
         let text = prompt.text.clone();
@@ -1013,7 +1047,7 @@ impl Gray {
                             Button::new(("copy", t))
                                 .ghost()
                                 .xsmall()
-                                .icon(Icon::new(GIcon::Copy).size(px(14.)).text_color(ink.mute))
+                                .child(Icon::new(GIcon::Copy).size(px(14.)).text_color(ink.mute))
                                 .tooltip("Copy")
                                 .on_click(move |_, _, cx| {
                                     cx.write_to_clipboard(ClipboardItem::new_string(answer.clone()))
@@ -1240,6 +1274,9 @@ impl Gray {
         let picker = self.picker.as_ref()?;
         let split = picker.kind == Kinds::Split;
         let fonts = matches!(picker.kind, Kinds::TextFonts | Kinds::CodeFonts);
+        let models = picker.kind == Kinds::Models;
+        let laned =
+            models && picker.lane != RECENT && self.search.read(cx).value().trim().is_empty();
         if picker.shown.is_empty() {
             let said = match picker.kind {
                 kind if kind.inline() => return None,
@@ -1261,8 +1298,8 @@ impl Gray {
         }
         let mut body = v_flex()
             .id("choices")
-            .when(!split, |s| s.max_h(px(380.)))
-            .when(split, |s| s.flex_1().min_h_0())
+            .when(!split && !models, |s| s.max_h(px(380.)))
+            .when(split || models, |s| s.flex_1().min_h_0())
             .overflow_y_scroll()
             .track_scroll(&picker.scroll)
             .p(px(8.));
@@ -1302,7 +1339,7 @@ impl Gray {
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.act(act.clone(), window, cx)
                             }))
-                            .when(!fonts && !split, |s| {
+                            .when(!fonts && !split && !models, |s| {
                                 s.child(Icon::new(choice.icon).size(px(16.)).text_color(ink.mute))
                             })
                             .child(
@@ -1312,15 +1349,20 @@ impl Gray {
                                     .truncate()
                                     .child(choice.title.clone()),
                             )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .max_w(relative(0.45))
-                                    .truncate()
-                                    .text_size(ink.size(12.))
-                                    .text_color(ink.mute)
-                                    .child(choice.detail.clone()),
-                            )
+                            .when(!laned, |s| {
+                                s.child(
+                                    div()
+                                        .flex_none()
+                                        .max_w(relative(0.45))
+                                        .truncate()
+                                        .text_size(ink.size(12.))
+                                        .text_color(ink.mute)
+                                        .child(choice.detail.clone()),
+                                )
+                            })
+                            .when(models && choice.icon == GIcon::Check, |s| {
+                                s.child(Icon::new(GIcon::Check).size(px(14.)))
+                            })
                             .children(state),
                     ),
             );
@@ -1350,6 +1392,165 @@ impl Gray {
             .hover(|s| s.bg(ink.hover).text_color(ink.text))
             .child(div().truncate().child(label))
             .on_click(cx.listener(move |this, _, window, cx| this.open_picker(kind, window, cx)))
+    }
+
+    fn model_menu(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let picker = self.picker.as_ref()?;
+        if picker.kind != Kinds::Models || self.at != side {
+            return None;
+        }
+        let laned = self.search.read(cx).value().trim().is_empty();
+        let lanes = self.lanes();
+        let many = lanes.len() > 1;
+        let column = lanes.into_iter().enumerate().map(|(i, (id, name))| {
+            let here = laned && id == picker.lane;
+            h_flex()
+                .id(("lane", i))
+                .flex_none()
+                .h(ink.row(34.))
+                .px(px(10.))
+                .rounded(ink.round)
+                .cursor_pointer()
+                .text_color(if here { ink.text } else { ink.mute })
+                .when(here, |s| s.bg(ink.pick))
+                .when(!here, |s| s.hover(|s| s.bg(ink.hover)))
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.show_lane(id.clone(), window, cx)),
+                )
+                .child(div().min_w_0().truncate().child(name))
+        });
+        let column = v_flex()
+            .id("lanes")
+            .flex_none()
+            .w(px(150.))
+            .h_full()
+            .p(px(8.))
+            .overflow_y_scroll()
+            .bg(ink.code)
+            .children(column);
+        let panel = h_flex()
+            .items_start()
+            .occlude()
+            .w(px(if many { 520. } else { 370. }))
+            .h(px(380.))
+            .border(ink.edge)
+            .border_color(ink.line)
+            .rounded(ink.round)
+            .bg(ink.frame)
+            .overflow_hidden()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .when(many, |s| s.child(column))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(
+                        div().flex_none().px(px(6.)).pt(px(8.)).child(
+                            Input::new(&self.search)
+                                .appearance(false)
+                                .text_size(ink.size(14.)),
+                        ),
+                    )
+                    .children(self.choices_list(cx)),
+            );
+        let menu = anchored()
+            .anchor(Anchor::BottomLeft)
+            .snap_to_window_with_margin(px(8.))
+            .child(panel);
+        Some(
+            div()
+                .absolute()
+                .top(px(-8.))
+                .left_0()
+                .child(deferred(menu).with_priority(1))
+                .into_any_element(),
+        )
+    }
+
+    fn dial(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let picker = self.picker.as_ref()?;
+        if picker.kind != Kinds::Efforts || self.at != side {
+            return None;
+        }
+        let efforts = self.efforts_of(self.conv_at(side));
+        let (at, count) = (picker.at, efforts.len());
+        let full = (at as f32 + 0.5) / count.max(1) as f32;
+        let solid = !self.prefs.dithered();
+        let lit = match self.prefs.tints() {
+            Some((body, _)) if !solid && cx.theme().mode.is_dark() => {
+                hex(body).blend(ink.text.opacity(0.25))
+            }
+            Some((body, _)) if !solid => hex(body),
+            _ => cx.theme().primary,
+        };
+        let stops = (0..count).map(|i| {
+            div()
+                .id(("stop", i))
+                .flex_1()
+                .h_full()
+                .flex()
+                .justify_center()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| this.turn_dial(i, cx)),
+                )
+                .on_mouse_move(cx.listener(move |this, moved: &MouseMoveEvent, _, cx| {
+                    if moved.pressed_button == Some(MouseButton::Left) {
+                        this.turn_dial(i, cx)
+                    }
+                }))
+                .when(i == at, |s| s.child(div().w(px(9.)).h_full().bg(ink.text)))
+        });
+        let panel = v_flex()
+            .id("dial")
+            .track_focus(&self.dial_focus)
+            .occlude()
+            .w(px(280.))
+            .p(px(14.))
+            .gap(px(12.))
+            .rounded(ink.round)
+            .bg(ink.pick)
+            .on_key_down(cx.listener(move |this, key: &KeyDownEvent, window, cx| {
+                match key.keystroke.key.as_str() {
+                    "left" | "down" => this.turn_dial(at.saturating_sub(1), cx),
+                    "right" | "up" => this.turn_dial(at + 1, cx),
+                    "home" => this.turn_dial(0, cx),
+                    "end" => this.turn_dial(count, cx),
+                    "enter" | "space" => return this.dismiss(window, cx),
+                    _ => return,
+                }
+                cx.stop_propagation();
+                this.set_dial(window, cx);
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.set_dial(window, cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.set_dial(window, cx)),
+            )
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                h_flex()
+                    .justify_between()
+                    .child(div().text_color(ink.mute).child("Effort"))
+                    .child(efforts.get(at).cloned().unwrap_or_default()),
+            )
+            .child(
+                div()
+                    .relative()
+                    .h(px(30.))
+                    .cursor_pointer()
+                    .child(gauge(full, lit, ink.mute.opacity(0.35), solid))
+                    .child(h_flex().relative().size_full().children(stops)),
+            );
+        Some(
+            deferred(div().absolute().bottom(ink.row(36.)).left_0().child(panel))
+                .with_priority(1)
+                .into_any_element(),
+        )
     }
 
     fn composer(&self, side: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -1389,12 +1590,31 @@ impl Gray {
             .p(px(8.))
             .gap(px(4.))
             .child(self.icon_button("attach", GIcon::Clip, "Attach", Act::Attach, cx))
-            .when(!conv.model.is_empty(), |s| {
-                s.child(self.chip("model", self.model_name(conv), Kinds::Models, &ink, cx))
-            })
+            .child(
+                div()
+                    .relative()
+                    .min_w_0()
+                    .when(!conv.model.is_empty(), |s| {
+                        s.child(self.chip("model", self.model_name(conv), Kinds::Models, &ink, cx))
+                    })
+                    .children(self.model_menu(side, &ink, cx)),
+            )
             .when(
                 !conv.effort.is_empty() && !self.efforts_of(conv).is_empty(),
-                |s| s.child(self.chip("effort", conv.effort.clone(), Kinds::Efforts, &ink, cx)),
+                |s| {
+                    s.child(
+                        div()
+                            .relative()
+                            .child(self.chip(
+                                "effort",
+                                conv.effort.clone(),
+                                Kinds::Efforts,
+                                &ink,
+                                cx,
+                            ))
+                            .children(self.dial(side, &ink, cx)),
+                    )
+                },
             )
             .child(div().flex_1())
             .when_some(conv.context.filter(|c| *c >= 0.5), |s, used| {
@@ -1811,14 +2031,22 @@ impl Gray {
             .when_some(self.branch.clone().filter(|_| side == 0), |s, branch| {
                 s.child(
                     h_flex()
+                        .id("branch")
                         .h(ink.row(30.))
                         .px(px(10.))
                         .gap(px(7.))
                         .min_w_0()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(ink.hover))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.at = 0;
+                            this.open_picker(Kinds::Branches, window, cx)
+                        }))
                         .bg(ink.page.opacity(0.6))
                         .rounded(ink.round)
                         .child(Icon::new(GIcon::Branch).size(px(15.)))
-                        .child(div().min_w_0().truncate().child(branch)),
+                        .child(div().min_w_0().truncate().child(branch))
+                        .child(Icon::new(GIcon::ChevronDown).size(px(12.))),
                 )
             })
     }
@@ -1833,7 +2061,9 @@ impl Gray {
             .justify_center()
             .px(px(20.))
             .pt(px(90.))
-            .children(self.backdrop(cx))
+            .when(side != 0 || !self.uncovered(), |s| {
+                s.children(self.backdrop(cx))
+            })
             .child(
                 v_flex()
                     .w_full()
@@ -2030,6 +2260,19 @@ impl Gray {
         let picker = self.picker.as_ref()?;
         if picker.kind.inline() || picker.kind == Kinds::Split {
             return None;
+        }
+        if matches!(picker.kind, Kinds::Efforts | Kinds::Models) {
+            return Some(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| this.dismiss(window, cx)),
+                    )
+                    .into_any_element(),
+            );
         }
         Some(
             div()
@@ -2238,7 +2481,10 @@ impl Render for Gray {
             self.painted = shape;
             cx.on_next_frame(window, |_, _, cx| cx.notify());
         }
-        let strip = self.strip(hidden, cx);
+        let bare = self.uncovered();
+        let art = bare.then(|| self.backdrop(cx)).flatten();
+        let covered_by_art = art.is_some();
+        let strip = self.strip(hidden, covered_by_art, cx);
         let stage = self.stage(false, room, full < TIGHT, cx);
         let drawer = (self.drawer && !wide).then(|| {
             div()
@@ -2275,7 +2521,9 @@ impl Render for Gray {
             .on_action(cx.listener(|this, run: &app::Run, window, cx| this.run(&run.0, window, cx)))
             .on_action(cx.listener(|this, _: &app::Dismiss, window, cx| this.dismiss(window, cx)))
             .on_action(cx.listener(|this, _: &app::Complete, window, cx| {
-                if this.picker.is_some() {
+                if this.step_lane(1, window, cx) {
+                    cx.stop_propagation();
+                } else if this.picker.is_some() {
                     this.complete(window, cx);
                 } else {
                     window.focus_next(cx);
@@ -2283,6 +2531,16 @@ impl Render for Gray {
             }))
             .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
                 if this.move_pick(-1, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &MoveLeft, window, cx| {
+                if this.step_lane(-1, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &MoveRight, window, cx| {
+                if this.step_lane(1, window, cx) {
                     cx.stop_propagation();
                 }
             }))
@@ -2329,15 +2587,24 @@ impl Render for Gray {
                     .pb(px(8.))
                     .when(!docked || left, |s| s.pr(px(8.)))
                     .when(!docked || !left, |s| s.pl(px(8.)))
-                    .child(strip)
                     .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
+                        v_flex()
+                            .relative()
+                            .size_full()
                             .overflow_hidden()
-                            .rounded(ink.round)
-                            .bg(ink.page)
-                            .child(stage),
+                            .when(art.is_some(), |s| s.rounded(ink.round).bg(ink.page))
+                            .children(art)
+                            .child(strip)
+                            .child(
+                                div()
+                                    .relative()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .overflow_hidden()
+                                    .rounded(ink.round)
+                                    .when(!covered_by_art, |s| s.bg(ink.page))
+                                    .child(stage),
+                            ),
                     ),
             )
             .when(docked && !left, |s| s.child(self.sidebar(cx)))

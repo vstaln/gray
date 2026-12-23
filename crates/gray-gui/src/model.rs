@@ -159,6 +159,9 @@ impl Tool {
         let name = self.name.to_lowercase();
         let has = |words: &[&str]| words.iter().any(|w| name.contains(w));
         let subject = self.subject();
+        if subject.is_empty() && self.title() == "Run" {
+            return ("Working".into(), String::new());
+        }
         let line = subject.lines().next().unwrap_or_default().trim();
         let (verb, what) = if self.title() == "Run" {
             reads(&subject).unwrap_or(("Running", line.to_string()))
@@ -391,6 +394,7 @@ impl Turn {
         if let Some(tool) = busy.next() {
             let (verb, what) = tool.doing();
             return match busy.count() {
+                _ if what.is_empty() => (verb, what),
                 0 => (verb, what),
                 more => (verb, format!("{what} and {more} more")),
             };

@@ -22,6 +22,8 @@ const TABS: [(&str, Tab); 4] = [
     ("Plugins", Tab::Plugins),
 ];
 
+const TILES: usize = 5;
+
 fn row(title: impl Into<SharedString>, control: impl IntoElement, ink: &Ink) -> Div {
     h_flex()
         .min_h(ink.row(44.))
@@ -186,7 +188,7 @@ impl Gray {
         let act = skin.wear();
         v_flex()
             .id(SharedString::from(format!("theme-{}", skin.id)))
-            .w(px(126.))
+            .w(px(124.))
             .gap(px(6.))
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)))
@@ -237,8 +239,16 @@ impl Gray {
             })
             .collect();
         let chosen = self.skin(dark).map(|s| s.id.clone());
-        let mut tiles = h_flex().flex_wrap().items_start().gap(px(14.)).py(px(16.));
-        for skin in self.skins.iter().filter(|s| s.dark == dark) {
+        let mut tiles = h_flex().flex_wrap().items_start().gap(px(12.)).py(px(16.));
+        let all: Vec<&Skin> = self.skins.iter().filter(|s| s.dark == dark).collect();
+        let mut few: Vec<&Skin> = all.iter().copied().take(TILES).collect();
+        if let Some(own) = all.iter().find(|s| Some(&s.id) == chosen.as_ref())
+            && !few.iter().any(|s| s.id == own.id)
+        {
+            few.pop();
+            few.push(own);
+        }
+        for skin in few {
             let on = chosen.as_ref().is_some_and(|c| *c == skin.id);
             tiles = tiles.child(self.tile(skin, on, ink, cx));
         }
@@ -285,6 +295,16 @@ impl Gray {
                 ink,
             ))
             .child(tiles)
+            .child(row(
+                "More themes",
+                Button::new("all-themes")
+                    .ghost()
+                    .label(format!("Browse all {}", all.len()))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.act(Act::Pick(Kinds::Themes), window, cx)
+                    })),
+                ink,
+            ))
             .child(row("Your colors", colors, ink))
             .child(section("Text", ink))
             .child(row(
@@ -376,7 +396,56 @@ impl Gray {
             Some(name) => format!("Undo changes made on top of {name}"),
             None => "Go back to Gray's own look".into(),
         };
+        let plain = self.prefs.plain();
+        let style = if plain { "plain" } else { "gray" };
+        let bar = if self.prefs.dithered() {
+            "dither"
+        } else {
+            "plain"
+        };
         v_flex()
+            .child(row(
+                "Style",
+                self.options(
+                    vec!["style"],
+                    style,
+                    &[("Gray", "gray"), ("Plain", "plain")],
+                    ink,
+                    cx,
+                ),
+                ink,
+            ))
+            .when(!plain, |s| {
+                s.child(row(
+                    "Background",
+                    self.options(
+                        vec!["art"],
+                        &self.prefs.art_name(),
+                        &[
+                            ("Athena", "athena"),
+                            ("Saturn", "saturn"),
+                            ("Glitch", "glitch"),
+                            ("Horizon", "horizon"),
+                            ("Victory", "victory"),
+                            ("None", "none"),
+                        ],
+                        ink,
+                        cx,
+                    ),
+                    ink,
+                ))
+                .child(row(
+                    "Top bar",
+                    self.options(
+                        vec!["bar"],
+                        bar,
+                        &[("Dither", "dither"), ("Plain", "plain")],
+                        ink,
+                        cx,
+                    ),
+                    ink,
+                ))
+            })
             .when(worn.is_some() || !looks().is_empty(), |s| {
                 s.child(row("Saved look", picker, ink))
             })
@@ -468,24 +537,6 @@ impl Gray {
                 ink,
             ))
             .child(row("Width", width, ink))
-            .child(row(
-                "Background",
-                self.options(
-                    vec!["art"],
-                    &self.prefs.art_name(),
-                    &[
-                        ("Athena", "athena"),
-                        ("Saturn", "saturn"),
-                        ("Glitch", "glitch"),
-                        ("Horizon", "horizon"),
-                        ("Victory", "victory"),
-                        ("None", "none"),
-                    ],
-                    ink,
-                    cx,
-                ),
-                ink,
-            ))
             .child(row(
                 "Thinking",
                 self.options(vec!["thinking"], shown(steps.thinking), &modes, ink, cx),

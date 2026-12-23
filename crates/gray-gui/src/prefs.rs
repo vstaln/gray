@@ -174,6 +174,8 @@ fn defaults() -> Map<String, Value> {
         "density": "normal",
         "corners": 0,
         "art": "athena",
+        "bar": "dither",
+        "style": "gray",
         "lines": false,
         "pane": {"side": "right"},
     });
@@ -373,7 +375,29 @@ impl Prefs {
         self.word(&["pane", "side"], &["right", "left"]) == "right"
     }
 
+    pub fn plain(&self) -> bool {
+        self.word(&["style"], &["gray", "plain"]) == "plain"
+    }
+
+    pub fn dithered(&self) -> bool {
+        !self.plain() && self.word(&["bar"], &["dither", "plain"]) == "dither"
+    }
+
+    pub fn tints(&self) -> Option<(u32, u32)> {
+        Some(match self.art_name().to_lowercase().as_str() {
+            "athena" => (0x5b2fd0, 0xff9142),
+            "saturn" => (0x2348e0, 0xffa51f),
+            "glitch" => (0x3a4a78, 0xdfe8ff),
+            "horizon" => (0x0f7a86, 0xff3b45),
+            "victory" => (0xb52bb0, 0x35e07a),
+            _ => return None,
+        })
+    }
+
     pub fn art(&self) -> Option<gpui_kit::ImageSource> {
+        if self.plain() {
+            return None;
+        }
         let said = self.text("art", "");
         let name = said.to_lowercase();
         if let Some(name) = crate::assets::ART.into_iter().find(|n| *n == name) {

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub type Marks = HashMap<String, u64>;
@@ -30,6 +30,39 @@ pub fn branch(dir: &Path) -> Option<String> {
     let head = std::fs::read_to_string(git.join("HEAD")).ok()?;
     let name = head.trim().strip_prefix("ref: refs/heads/")?;
     Some(name.to_string())
+}
+
+pub fn branches(dir: &Path) -> Vec<(String, Option<PathBuf>)> {
+    let shape = "--format=%(refname:short)%09%(worktreepath)";
+    let args = ["for-each-ref", "--sort=-committerdate", shape, "refs/heads"];
+    git(dir, &args)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| {
+            let (name, place) = line.split_once('\t')?;
+            let place = Some(PathBuf::from(place)).filter(|p| p.is_dir());
+            Some((name.to_string(), place))
+        })
+        .collect()
+}
+
+pub fn switch(dir: &Path, name: &str, create: bool) -> Result<(), String> {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C").arg(dir).args(["switch", "--no-guess"]);
+    if create {
+        cmd.arg("--create");
+    }
+    let out = cmd.arg(name).output().map_err(|e| e.to_string())?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let said = String::from_utf8_lossy(&out.stderr);
+    let said = said.trim();
+    Err(said
+        .strip_prefix("error: ")
+        .or(said.strip_prefix("fatal: "))
+        .unwrap_or(said)
+        .to_string())
 }
 
 pub fn diff(dir: &Path) -> String {
