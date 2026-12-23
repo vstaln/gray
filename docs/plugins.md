@@ -103,7 +103,7 @@ capability, which the user grants at install (`gray plugin capabilities`):
   `text`; it answers `{"ok": false}` if that conversation is no longer open.
 - `host/sessions`: list running gray sessions (ids, pids, cwd and title).
 - `host/restart`: restart gray on the binary on disk, resuming the
-  conversation.
+  conversation. `cwd` (an absolute path) restarts it in that directory.
 - `host/link_rules` (capability `host.links`): turn matching transcript
   text into links; a rule's URL must start with `http://` or `https://`.
 
