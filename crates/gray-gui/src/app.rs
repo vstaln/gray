@@ -87,6 +87,21 @@ pub struct Session {
 pub struct Prompt {
     pub text: String,
     pub files: Vec<PathBuf>,
+    pub sent: bool,
+}
+
+impl Prompt {
+    fn new(text: String, files: Vec<PathBuf>) -> Self {
+        Self {
+            text,
+            files,
+            sent: false,
+        }
+    }
+
+    pub fn steers(&self) -> bool {
+        self.files.is_empty() && !self.text.starts_with('/')
+    }
 }
 
 pub struct Ask {
@@ -137,6 +152,7 @@ pub struct Conv {
     stale: bool,
     pub running: bool,
     worked: bool,
+    halting: bool,
     fresh: bool,
     twin: bool,
     pub loading: bool,
@@ -1617,6 +1633,9 @@ impl Gray {
         match kind.as_str() {
             "turn_start" => {
                 conv.begin(text_of(&row, "prompt"));
+                if conv.halting {
+                    conv.post("interrupt", json!({"type": "interrupt"}));
+                }
                 relist = true;
             }
             "text" => conv.turn().say(row["delta"].as_str().unwrap_or_default()),
@@ -1709,6 +1728,7 @@ impl Gray {
                 } else if side == Some(self.at) && self.picker.is_none() {
                     self.focus_composer(self.at, window, cx);
                 }
+                self.after_turn(key, ok && !interrupted, window, cx);
             }
             "result" => {
                 let asked = row["id"].as_u64().and_then(|id| conv.pending.remove(&id));
@@ -1744,9 +1764,6 @@ impl Gray {
                     Some("status") if ok => {
                         let status = &row["status"];
                         conv.greet(status);
-                        if status["queued_inputs"] == 0 && !conv.running {
-                            conv.queued.clear();
-                        }
                     }
                     _ => {}
                 }
@@ -1807,7 +1824,6 @@ impl Gray {
     }
 
     fn lost(&mut self, key: usize, reason: String, window: &mut Window, cx: &mut Context<Self>) {
-        let side = self.side_of(key);
         let Some(conv) = self.by_key(key) else { return };
         conv.release();
         conv.running = false;
@@ -1817,7 +1833,7 @@ impl Gray {
             let turn = conv.turns.pop().unwrap_or_default();
             for item in turn.items {
                 if let Kind::User { text, files } = item.kind {
-                    unsent.push(Prompt { text, files });
+                    unsent.push(Prompt::new(text, files));
                 }
             }
         } else if let Some(turn) = conv.turns.last_mut().filter(|t| t.running) {
@@ -1826,6 +1842,18 @@ impl Gray {
         }
         unsent.append(&mut conv.queued);
         conv.trouble = Some(reason);
+        self.put_back(key, unsent, window, cx);
+    }
+
+    fn put_back(
+        &mut self,
+        key: usize,
+        unsent: Vec<Prompt>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let side = self.side_of(key);
+        let Some(conv) = self.by_key(key) else { return };
         let mut texts = Vec::new();
         for prompt in unsent {
             texts.push(prompt.text);
@@ -2500,6 +2528,7 @@ impl Gray {
             Act::Stop => {
                 let conv = self.conv_mut();
                 if conv.ready {
+                    conv.halting = conv.running;
                     conv.post("interrupt", json!({"type": "interrupt"}));
                 } else if conv.engine.is_some() {
                     self.lost(key, String::new(), window, cx);
@@ -2684,26 +2713,109 @@ impl Gray {
         let side = self.at;
         let conv = self.conv_mut();
         let files = std::mem::take(&mut conv.files);
-        let row = json!({"type": "prompt", "text": text, "attachments": files});
+        let prompt = Prompt::new(text, files);
         if conv.running {
-            conv.queued.push(Prompt { text, files });
+            conv.queued.push(prompt);
+            self.fill("", window, cx);
         } else {
-            let mut turn = Turn::new(model::now());
-            turn.running = true;
-            turn.push(Kind::User { text, files });
-            conv.turns.push(turn);
-            conv.running = true;
-            conv.worked = true;
-            self.mark_changes(key, cx);
+            self.fill("", window, cx);
+            self.ask_model(key, prompt, window, cx);
         }
-        self.fill("", window, cx);
-        self.send(key, "prompt", row, window, cx);
         self.sync(cx);
         let talk = &self.talks[side];
         talk.composer
             .update(cx, |c, cx| c.set_placeholder("Message", window, cx));
         talk.list.set_follow_mode(FollowMode::Tail);
         talk.list.scroll_to_end();
+    }
+
+    fn ask_model(
+        &mut self,
+        key: usize,
+        prompt: Prompt,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(conv) = self.by_key(key) else { return };
+        let Prompt { text, files, .. } = prompt;
+        let row = json!({"type": "prompt", "text": text, "attachments": files});
+        let mut turn = Turn::new(model::now());
+        turn.running = true;
+        turn.push(Kind::User { text, files });
+        conv.turns.push(turn);
+        conv.running = true;
+        conv.worked = true;
+        self.mark_changes(key, cx);
+        self.send(key, "prompt", row, window, cx);
+    }
+
+    fn after_turn(
+        &mut self,
+        key: usize,
+        normal: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(conv) = self.by_key(key) else { return };
+        if !normal {
+            let (sent, unsent) = std::mem::take(&mut conv.queued)
+                .into_iter()
+                .partition(|p| p.sent);
+            conv.queued = sent;
+            conv.halting &= !conv.queued.is_empty();
+            self.put_back(key, unsent, window, cx);
+            return;
+        }
+        conv.halting = false;
+        if !conv.queued.is_empty() && conv.queued.iter().all(|p| !p.sent) {
+            let next = conv.queued.remove(0);
+            self.ask_model(key, next, window, cx);
+        }
+    }
+
+    pub fn send_now(&mut self, side: usize, q: usize, cx: &mut Context<Self>) {
+        self.at = side;
+        let conv = self.conv_mut();
+        if !conv.running || !conv.ready {
+            return;
+        }
+        let Some(prompt) = conv.queued.get_mut(q).filter(|p| !p.sent) else {
+            return;
+        };
+        prompt.sent = true;
+        let row = json!({"type": "steer", "text": prompt.text});
+        conv.post("steer", row);
+        self.sync(cx);
+    }
+
+    pub fn edit_queued(
+        &mut self,
+        side: usize,
+        q: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.at = side;
+        let key = self.talks[side].key;
+        if let Some(prompt) = self.unsent(q) {
+            self.put_back(key, vec![prompt], window, cx);
+            self.focus_composer(side, window, cx);
+        }
+        self.sync(cx);
+    }
+
+    pub fn drop_queued(&mut self, side: usize, q: usize, cx: &mut Context<Self>) {
+        self.at = side;
+        self.unsent(q);
+        self.sync(cx);
+    }
+
+    fn unsent(&mut self, q: usize) -> Option<Prompt> {
+        let queued = &mut self.conv_mut().queued;
+        queued
+            .get(q)
+            .is_some_and(|p| !p.sent)
+            .then(|| queued.remove(q))
     }
 
     fn run_command(&mut self, line: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -2848,7 +2960,7 @@ impl Gray {
         self.refocus(window, cx);
     }
 
-    pub fn toggle(&mut self, side: usize, row: Row, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn toggle(&mut self, side: usize, row: Row, cx: &mut Context<Self>) {
         self.at = side;
         let conv = self.conv_mut();
         let open = match row {
@@ -2869,12 +2981,15 @@ impl Gray {
             return;
         };
         let last = first + talk.rows.len().saturating_sub(before);
-        let me = cx.weak_entity();
-        window.on_next_frame(move |window, _| {
-            window.on_next_frame(move |_, cx| {
-                let _ = me.update(cx, |this, cx| this.reveal(side, first, last, cx));
-            });
-        });
+        cx.spawn(async move |this, cx| {
+            for wait in [30, 90, 180] {
+                cx.background_executor()
+                    .timer(Duration::from_millis(wait))
+                    .await;
+                let _ = this.update(cx, |this, cx| this.reveal(side, first, last, cx));
+            }
+        })
+        .detach();
     }
 
     fn reveal(&self, side: usize, first: usize, last: usize, cx: &mut Context<Self>) {
@@ -3158,6 +3273,7 @@ impl Conv {
 
     fn release(&mut self) {
         self.engine = None;
+        self.halting = false;
         self.stale = false;
         self.ready = false;
         self.generation = 0;
@@ -3183,7 +3299,7 @@ impl Conv {
     fn unqueue(&mut self, text: &str) -> Vec<PathBuf> {
         let mut files = Vec::new();
         self.queued.retain_mut(|q| {
-            let used = text.contains(&q.text);
+            let used = q.sent && text.contains(&q.text);
             if used {
                 files.append(&mut q.files);
             }

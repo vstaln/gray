@@ -537,20 +537,7 @@ impl Gray {
             Row::Head(t) => self.head(side, t, &ink, cx),
             Row::Item(t, i) => self.item(side, t, i, &ink, cx),
             Row::Foot(t) => self.foot(side, t, &ink, cx),
-            Row::Queued(q) => v_flex()
-                .gap(px(4.))
-                .child(
-                    div()
-                        .text_size(ink.size(12.))
-                        .text_color(ink.mute)
-                        .when(!self.prefs.headline(), |s| s.text_right())
-                        .child("Queued"),
-                )
-                .child(
-                    self.asked(&conv.queued[q].text, &conv.queued[q].files, &ink)
-                        .opacity(0.6),
-                )
-                .into_any_element(),
+            Row::Queued(q) => self.waiting(side, q, &ink, cx),
         };
         div()
             .w_full()
@@ -566,6 +553,55 @@ impl Gray {
                     .min_w_0()
                     .child(body),
             )
+            .into_any_element()
+    }
+
+    fn waiting(&self, side: usize, q: usize, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
+        let conv = self.conv_at(side);
+        let prompt = &conv.queued[q];
+        let label = |name: &'static str, tip: &'static str| {
+            Button::new((name, q))
+                .ghost()
+                .xsmall()
+                .child(
+                    div()
+                        .text_size(ink.size(12.))
+                        .text_color(ink.mute)
+                        .child(name),
+                )
+                .tooltip(tip)
+        };
+        v_flex()
+            .gap(px(4.))
+            .child(
+                h_flex()
+                    .gap(px(4.))
+                    .text_size(ink.size(12.))
+                    .text_color(ink.mute)
+                    .when(!self.prefs.headline(), |s| s.justify_end())
+                    .child(div().pr(px(8.)).child(match prompt.sent {
+                        true => "Sending with the next step",
+                        false => "Queued",
+                    }))
+                    .when(!prompt.sent, |s| {
+                        s.when(conv.running && prompt.steers(), |s| {
+                            s.child(label("Send now", "Add this to the running turn").on_click(
+                                cx.listener(move |this, _, _, cx| this.send_now(side, q, cx)),
+                            ))
+                        })
+                        .child(
+                            label("Edit", "Move back to the message box").on_click(cx.listener(
+                                move |this, _, window, cx| this.edit_queued(side, q, window, cx),
+                            )),
+                        )
+                        .child(
+                            label("Remove", "Do not send this").on_click(
+                                cx.listener(move |this, _, _, cx| this.drop_queued(side, q, cx)),
+                            ),
+                        )
+                    }),
+            )
+            .child(self.asked(&prompt.text, &prompt.files, ink).opacity(0.6))
             .into_any_element()
     }
 
@@ -609,9 +645,9 @@ impl Gray {
                 s.cursor_pointer()
                     .hover(|s| s.text_color(ink.text))
                     .child(Self::fold(turn.open))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.toggle(side, Row::Head(t), window, cx)
-                    }))
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.toggle(side, Row::Head(t), cx)),
+                    )
             })
             .into_any_element()
     }
@@ -840,9 +876,9 @@ impl Gray {
                     .cursor_pointer()
                     .text_color(if open { ink.text } else { ink.mute })
                     .hover(|s| s.text_color(ink.text))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.toggle(side, Row::Item(t, i), window, cx)
-                    }))
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.toggle(side, Row::Item(t, i), cx)),
+                    )
                     .child(
                         div()
                             .relative()
