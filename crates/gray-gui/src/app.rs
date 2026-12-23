@@ -10,6 +10,7 @@ use gpui_kit::component::{ActiveTheme, WindowExt};
 use gpui_kit::*;
 use serde_json::{Map, Value, json};
 
+use crate::aside::{Aside, Job};
 use crate::changes::{self, Note, Review};
 use crate::content::Seek;
 use crate::engine::{Engine, EngineMsg, query};
@@ -193,6 +194,7 @@ pub struct Conv {
     pub notes: Vec<Note>,
     pub tree: Option<String>,
     pub trouble: Option<String>,
+    pub aside: Option<Aside>,
     used: usize,
 }
 
@@ -278,6 +280,7 @@ pub enum Act {
     Mention(String),
     Attach,
     Undo(usize, usize),
+    Aside(Job, String),
     Recall(String, Vec<PathBuf>),
 }
 
@@ -1241,6 +1244,17 @@ impl Gray {
             "find" if !self.home && self.settings.is_none() => {
                 return self.find_open(window, cx);
             }
+            "copy-chat" | "export-chat" | "fork-chat" if !self.home && self.settings.is_none() => {
+                let job = match id {
+                    "copy-chat" => Job::Copy,
+                    "export-chat" => Job::Export,
+                    _ => Job::Fork,
+                };
+                let Some(session) = self.conv().session.clone() else {
+                    return complain("There is nothing in this chat yet.".into(), window, cx);
+                };
+                Act::Aside(job, session)
+            }
             "undo" if !self.home && self.settings.is_none() => Act::Pick(Kinds::Undo),
             "quit" => return cx.quit(),
             _ => return,
@@ -1609,7 +1623,7 @@ impl Gray {
         .detach();
     }
 
-    fn refresh_sessions(&mut self, cx: &mut Context<Self>) {
+    pub fn refresh_sessions(&mut self, cx: &mut Context<Self>) {
         if self.listing {
             self.list_again = true;
             return;
@@ -1844,6 +1858,12 @@ impl Gray {
             }
             return;
         }
+        if self.overheard(key, &row, window, cx) {
+            return;
+        }
+        let Some(conv) = self.by_key(key) else {
+            return;
+        };
         let mut relist = false;
         if let Some(id) = id
             && conv.session.as_deref() != Some(id)
@@ -3072,6 +3092,7 @@ impl Gray {
                     self.refocus(window, cx);
                 }
             }
+            Act::Aside(job, id) => return self.aside(id, job, window, cx),
             Act::Archive(id) => {
                 let back = self.archived.remove(&id);
                 if !back {
@@ -3976,14 +3997,36 @@ impl Conv {
         }
     }
 
-    fn release(&mut self) {
+    pub fn release(&mut self) {
         self.engine = None;
         self.halting = false;
         self.stale = false;
         self.ready = false;
         self.generation = 0;
+        self.aside = None;
         self.outbox.clear();
         self.pending.clear();
+    }
+
+    pub fn queue(&mut self, kind: &'static str, row: Value) {
+        if self.ready {
+            self.post(kind, row);
+        } else {
+            self.outbox.push((kind, row));
+        }
+    }
+
+    pub fn answers(&mut self, row: &Value) -> Option<&'static str> {
+        let id = row["id"].as_u64().filter(|_| row["type"] == "result")?;
+        let kind = self.pending.get(&id).copied();
+        if kind == Some("aside") {
+            self.pending.remove(&id);
+        }
+        kind
+    }
+
+    pub fn live(&self) -> bool {
+        self.engine.is_some()
     }
 
     fn post(&mut self, kind: &'static str, row: Value) {

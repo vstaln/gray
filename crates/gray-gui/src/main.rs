@@ -1,6 +1,7 @@
 #![recursion_limit = "256"]
 
 mod app;
+mod aside;
 mod assets;
 mod changes;
 mod content;

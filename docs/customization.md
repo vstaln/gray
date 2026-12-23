@@ -136,7 +136,7 @@ name and switches between looks, so a whole look can be shared as one file.
 
 `keys` maps a command (`inbox`, `search`, `new`, `folder`, `model`, `effort`,
 `theme`, `changes`, `terminal`, `split`, `sidebar`, `settings`, `next`, `previous`, `steps`,
-`find`, `history`, `undo`, `stop`, `quit`) or any slash command to a shortcut, and `null` removes one.
+`find`, `history`, `undo`, `copy-chat`, `export-chat`, `fork-chat`, `stop`, `quit`) or any slash command to a shortcut, and `null` removes one.
 Stop is Ctrl+., Change effort is Ctrl+Shift+E and Ctrl+Shift+S opens or closes
 the steps of the last turn.
 
@@ -167,6 +167,15 @@ restore. Files that were also changed outside Gray's turns are marked and start
 unticked. Messages only leaves every file as it is. `undo` lists the messages of
 the open chat and has no shortcut until you give it one. After a restart only
 the messages are undone.
+
+### Copy, export and fork a chat
+
+A right click on a chat in the sidebar or on its tab, or the search, offers
+these for a whole chat. Copy chat puts it on the clipboard as Markdown. Export
+writes it to `gray-<id>.md` in the chat's folder. Fork opens a copy in a new tab
+and leaves the chat as it is. They run `/export` and `/fork`, so they need the
+essentials plugin, and they wait for a chat that is still working. As shortcuts
+they are named `copy-chat`, `export-chat` and `fork-chat`.
 
 ### Messages while Gray works
 

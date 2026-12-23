@@ -17,6 +17,7 @@ use crate::app::{
     self, Act, Gray, Kinds, NARROW, NO_MODEL, PANE, Prompt, RECENT, SIDEBAR, Side, TIGHT,
     folder_name, sidebar_width,
 };
+use crate::aside;
 use crate::dither::{dither, gauge};
 use crate::files::Shown;
 use crate::find;
@@ -465,6 +466,7 @@ impl Gray {
                     GIcon::Archive,
                     Act::Archive,
                 ))
+                .map(|menu| aside::items(menu, &me, &id))
         }
     }
 
@@ -661,47 +663,51 @@ impl Gray {
             let mark = conv.session.as_ref().and_then(|id| self.mark(id, &ink));
             let title = self.title_of(conv);
             let room = title.chars().count() as f32 * 8.5 + 68.;
-            tabs =
-                tabs.child(
-                    h_flex()
-                        .id(("tab", key))
-                        .group("tab")
-                        .h_full()
-                        .w(ink.size(room.clamp(96., 220.)))
-                        .flex_shrink_1()
-                        .min_w(px(64.))
-                        .pl(px(14.))
-                        .pr(px(6.))
-                        .gap(px(6.))
-                        .cursor_pointer()
-                        .bg(rest)
-                        .text_color(if active { ink.text } else { ink.mute })
-                        .hover(|s| s.bg(over).text_color(ink.text))
-                        .child(faded(title, rest, over, "tab"))
-                        .children(mark)
-                        .child(
-                            Button::new(("close-tab", key))
-                                .ghost()
-                                .size(px(22.))
-                                .p_0()
-                                .invisible()
-                                .group_hover("tab", |s| s.visible())
-                                .child(Icon::new(GIcon::Close).size(px(13.)))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    this.act(Act::CloseTab(key), window, cx)
-                                })),
-                        )
+            let tab = h_flex()
+                .id(("tab", key))
+                .group("tab")
+                .h_full()
+                .w(ink.size(room.clamp(96., 220.)))
+                .flex_shrink_1()
+                .min_w(px(64.))
+                .pl(px(14.))
+                .pr(px(6.))
+                .gap(px(6.))
+                .cursor_pointer()
+                .bg(rest)
+                .text_color(if active { ink.text } else { ink.mute })
+                .hover(|s| s.bg(over).text_color(ink.text))
+                .child(faded(title, rest, over, "tab"))
+                .children(mark)
+                .child(
+                    Button::new(("close-tab", key))
+                        .ghost()
+                        .size(px(22.))
+                        .p_0()
+                        .invisible()
+                        .group_hover("tab", |s| s.visible())
+                        .child(Icon::new(GIcon::Close).size(px(13.)))
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.act(Act::Show(key), window, cx)
-                        }))
-                        .on_mouse_down(
-                            MouseButton::Middle,
-                            cx.listener(move |this, _, window, cx| {
-                                this.act(Act::CloseTab(key), window, cx)
-                            }),
-                        ),
+                            cx.stop_propagation();
+                            this.act(Act::CloseTab(key), window, cx)
+                        })),
+                )
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.act(Act::Show(key), window, cx)),
+                )
+                .on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(move |this, _, window, cx| {
+                        this.act(Act::CloseTab(key), window, cx)
+                    }),
                 );
+            let me = cx.weak_entity();
+            tabs = tabs.child(match conv.session.clone() {
+                Some(id) => tab
+                    .context_menu(move |menu, _, _| aside::items(menu, &me, &id))
+                    .into_any_element(),
+                None => tab.into_any_element(),
+            });
         }
         let blank = ink.side.opacity(if over_art { 0. } else { 1. });
         let square = |button: Button| button.h_full().w(ink.row(40.)).bg(blank);
@@ -2392,7 +2398,7 @@ impl Gray {
     }
 }
 
-fn choice(me: &WeakEntity<Gray>, name: &'static str, act: Act) -> PopupMenuItem {
+pub fn choice(me: &WeakEntity<Gray>, name: &'static str, act: Act) -> PopupMenuItem {
     let me = me.clone();
     PopupMenuItem::new(name).on_click(move |_, window, cx| {
         let act = act.clone();
