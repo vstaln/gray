@@ -113,6 +113,8 @@ impl Gray {
                 if this.talks[0].key != key || this.review.turn != turn {
                     return;
                 }
+                this.branch = git::branch(&this.conv_at(0).cwd);
+                cx.notify();
                 if this.review.open() {
                     this.review.stale = true;
                     return;

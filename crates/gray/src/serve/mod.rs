@@ -235,7 +235,7 @@ async fn answer(hub: &Arc<Hub>, stream: UnixStream) -> anyhow::Result<bool> {
             }
             op => {
                 let said = match op {
-                    "sessions" => sessions(&asked).await,
+                    "sessions" => sessions(hub, &asked).await,
                     "query" => chat::query(&hub.program, &asked).await,
                     _ => tokio::task::spawn_blocking(move || look::answer(&asked)).await?,
                 };
@@ -246,7 +246,7 @@ async fn answer(hub: &Arc<Hub>, stream: UnixStream) -> anyhow::Result<bool> {
     Ok(false)
 }
 
-async fn sessions(asked: &Value) -> anyhow::Result<Value> {
+async fn sessions(hub: &Hub, asked: &Value) -> anyhow::Result<Value> {
     let root = default_root().context("there is no place for saved chats")?;
     let limit = asked["limit"].as_u64().unwrap_or(200) as usize;
     let found = JsonlSessionStore::new(root)
@@ -254,5 +254,9 @@ async fn sessions(asked: &Value) -> anyhow::Result<Value> {
             !crate::resume::is_empty_session(s) && !crate::resume::is_auxiliary_session(s)
         })
         .await;
-    Ok(json!({"sessions": found}))
+    let open: HashMap<String, bool> = lock(&hub.chats)
+        .iter()
+        .filter_map(|c| c.working())
+        .collect();
+    Ok(json!({"sessions": found, "open": open}))
 }

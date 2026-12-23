@@ -137,6 +137,9 @@ impl Gray {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.adrift(key, window, cx) {
+            return true;
+        }
         let held = self.held_elsewhere(key);
         if let Some(id) = self.known(key).and_then(|c| c.session.as_ref())
             && held
@@ -254,7 +257,9 @@ impl Gray {
         let relaying = |c: &Conv| c.queued.iter().any(|p| p.relay.is_some());
         self.convs
             .iter()
-            .filter(|c| !c.live() && (shown.contains(&c.key) || relaying(c)))
+            .filter(|c| {
+                !c.live() && !crate::remote::far(&c.cwd) && (shown.contains(&c.key) || relaying(c))
+            })
             .filter_map(|c| {
                 let sends = c.queued.iter().filter_map(|p| match &p.relay {
                     Some(Relay::Waiting(id)) => Some(id.clone()),

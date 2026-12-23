@@ -189,7 +189,9 @@ impl State {
                 });
             }
             "turn_end" => {
-                self.turn = None;
+                if let Some(turn) = self.turn.take() {
+                    row["took"] = json!(gray_core::time::now_millis().saturating_sub(turn.at));
+                }
                 self.asks.clear();
             }
             "ask" => self.asks.extend(row["ask_id"].as_u64()),
@@ -261,6 +263,9 @@ fn shown(entry: &Entry, client: &str) -> Option<Value> {
     } else if row["type"] == "turn_start" && mine.is_none() {
         row["elsewhere"] = json!(!row["req"].is_null());
     }
+    if row["type"] == "turn_start" {
+        row["ago"] = json!(gray_core::time::now_millis().saturating_sub(began(&row)));
+    }
     if row.get("req").is_some() {
         row["req"] = id;
     }
@@ -297,6 +302,11 @@ impl Chat {
 
     pub fn session(&self) -> Option<String> {
         lock(&self.state).session.clone()
+    }
+
+    pub fn working(&self) -> Option<(String, bool)> {
+        let state = lock(&self.state);
+        Some((state.session.clone()?, state.turn.is_some()))
     }
 
     pub fn join(self: Arc<Self>) -> Arc<Self> {

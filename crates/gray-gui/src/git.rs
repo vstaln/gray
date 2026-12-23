@@ -6,6 +6,8 @@ use std::sync::Once;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use crate::remote;
+
 pub type Marks = HashMap<String, u64>;
 
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
@@ -21,6 +23,9 @@ fn git(dir: &Path, args: &[&str]) -> Option<String> {
 }
 
 pub fn branch(dir: &Path) -> Option<String> {
+    if remote::far(dir) {
+        return remote::branch(dir);
+    }
     let dot = dir
         .ancestors()
         .map(|d| d.join(".git"))
@@ -163,6 +168,9 @@ fn sweep() {
 }
 
 pub fn tree(dir: &Path) -> Option<String> {
+    if remote::far(dir) {
+        return remote::tree(dir);
+    }
     let scratch = Scratch::new(dir)?;
     scratch.run(&["add", "-u"], &[])?;
     let mut new = scratch.untracked();
@@ -174,6 +182,9 @@ pub fn tree(dir: &Path) -> Option<String> {
 }
 
 pub fn diff(dir: &Path, from: Option<&str>) -> String {
+    if remote::far(dir) {
+        return remote::diff(dir, from);
+    }
     let Some(scratch) = Scratch::new(dir) else {
         return String::new();
     };
@@ -193,12 +204,18 @@ pub fn diff(dir: &Path, from: Option<&str>) -> String {
 }
 
 pub fn top(dir: &Path) -> Option<PathBuf> {
+    if remote::far(dir) {
+        return remote::top(dir);
+    }
     dir.ancestors()
         .find(|d| d.join(".git").exists())
         .map(Path::to_path_buf)
 }
 
 pub fn files(dir: &Path) -> Vec<String> {
+    if remote::far(dir) {
+        return remote::names(dir);
+    }
     if let Some(list) = git(dir, &["ls-files", "-co", "--exclude-standard", "-z"]) {
         return list
             .split('\0')

@@ -10,6 +10,7 @@ use crate::flash;
 use crate::icons::GIcon;
 use crate::model::{self, text_of};
 use crate::prefs::gray_home;
+use crate::remote;
 use crate::view::choice;
 
 const FAILED: &str = "Gray could not do this";
@@ -130,6 +131,7 @@ async fn alone(cwd: PathBuf, id: String, job: Errand) -> Result<Done, String> {
                 }
             }
             EngineMsg::Row(row) => aside.hear(&row),
+            EngineMsg::Link(_) => {}
         }
         if aside.left == 0 {
             return aside.outcome(&id);
@@ -147,6 +149,13 @@ pub fn items(menu: PopupMenu, me: &WeakEntity<Gray>, id: &str) -> PopupMenu {
 
 impl Gray {
     pub fn aside(&mut self, id: String, job: Errand, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .source_of(&id)
+            .is_some_and(|(cwd, _)| remote::far(&cwd))
+        {
+            let said = "This does not work yet for chats on another machine.";
+            return complain(said.into(), window, cx);
+        }
         if let Some(conv) = self.of_session(&id) {
             if conv.running {
                 return complain("Wait until this chat has finished.".into(), window, cx);
