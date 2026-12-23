@@ -215,7 +215,16 @@ pub(crate) fn on_agent_event(
             );
         }
         AgentEvent::StepUsage { usage } => {
-            emit(Event::Usage, json!({"step": true, "usage": usage}));
+            super::note_cached(usage);
+            emit(
+                Event::Usage,
+                json!({
+                    "step": true,
+                    "usage": usage,
+                    "context_window": crate::setup::resolve_model_context_length(model),
+                    "cache_ttl_ms": crate::cache::cache_ttl().as_millis() as u64,
+                }),
+            );
         }
         AgentEvent::PrefixChanged { cause } => {
             emit(

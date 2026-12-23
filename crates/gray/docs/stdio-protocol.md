@@ -45,7 +45,7 @@ turn, `{"steered": true}` if the running turn consumed them.
 | `list_commands` | — | builtin registry + plugin commands |
 | `list_models` | `live?` | the catalog schema of `gray --dump-models`, with this session's effort levels |
 | `set_model` | `provider?`, `model?`, `effort?` | `/models` semantics, incl. variant suffixes and clamping; at least one field |
-| `status` | — | session/model/context/usage snapshot, `turn_in_flight`, `queued_inputs` |
+| `status` | — | session/model/context/usage snapshot, `turn_in_flight`, `queued_inputs`, `cache_ttl_ms`, `cache_left_ms`, `statuses` |
 | `list_sessions` | `all?`, `limit?` | saved sessions for this cwd, newest first |
 | `history` | `session?` | a saved session as ordered `items` (`user`, `thinking`, `text`, `tool`, `report`, `notice`, `compacted`, `turn_end`), compacted turns included; reads the file without opening the session |
 | `resume` | `session`, `last?`, `all?` | `/resume` through the real handler |
@@ -60,7 +60,7 @@ Turn-local events carry `turn_id` + `req`; ambient ones carry `req: null`.
 
 | type | fields |
 |------|--------|
-| `hello` | `gray_version`, `cwd`, `model`, `effort`, `provider_id`, `base_url`, `unconfigured` (always the first row) |
+| `hello` | `gray_version`, `cwd`, `model`, `effort`, `provider_id`, `base_url`, `unconfigured`, `context_window` (always the first row) |
 | `turn_start` | `prompt`, `items?` (background turns and plugin commands: the prompt as `history` items) |
 | `text` | `delta` |
 | `thinking` | `delta` |
@@ -68,8 +68,9 @@ Turn-local events carry `turn_id` + `req`; ambient ones carry `req: null`.
 | `tool_progress` | `id`, `name`, `args_so_far` |
 | `tool_call` | `id`, `name`, `args` |
 | `tool_result` | `id`, `name`, `args`, `output`, `exit?`, `is_error` (output ~8K, secrets redacted) |
-| `usage` | `step: true`, `usage` |
+| `usage` | `step: true`, `usage`, `context_window`, `cache_ttl_ms` |
 | `turn_usage` | `usage`, `stop_reason` |
+| `statuses` | `statuses` = `{key: text}`, what plugins put in the status line; sent when one changes |
 | `steered` | `text`, `items` (the text as `history` items) |
 | `compacted` | `tokens_before/after`, `messages_before/after`, `reason` |
 | `notice` | `kind`, `cause` |

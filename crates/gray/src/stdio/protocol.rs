@@ -89,7 +89,7 @@ impl Request {
             Request::Status => (
                 "status",
                 "—",
-                "session/model/context/usage snapshot, `turn_in_flight`, `queued_inputs`",
+                "session/model/context/usage snapshot, `turn_in_flight`, `queued_inputs`, `cache_ttl_ms`, `cache_left_ms`, `statuses`",
             ),
             Request::ListSessions => (
                 "list_sessions",
@@ -142,6 +142,7 @@ pub(crate) enum Event {
     ToolResult,
     Usage,
     TurnUsage,
+    Statuses,
     Steered,
     Compacted,
     Notice,
@@ -153,7 +154,7 @@ pub(crate) enum Event {
 }
 
 impl Event {
-    const ALL: [Event; 18] = [
+    const ALL: [Event; 19] = [
         Event::Hello,
         Event::TurnStart,
         Event::Text,
@@ -164,6 +165,7 @@ impl Event {
         Event::ToolResult,
         Event::Usage,
         Event::TurnUsage,
+        Event::Statuses,
         Event::Steered,
         Event::Compacted,
         Event::Notice,
@@ -182,7 +184,7 @@ impl Event {
         match self {
             Event::Hello => (
                 "hello",
-                "`gray_version`, `cwd`, `model`, `effort`, `provider_id`, `base_url`, `unconfigured` (always the first row)",
+                "`gray_version`, `cwd`, `model`, `effort`, `provider_id`, `base_url`, `unconfigured`, `context_window` (always the first row)",
             ),
             Event::TurnStart => (
                 "turn_start",
@@ -197,8 +199,15 @@ impl Event {
                 "tool_result",
                 "`id`, `name`, `args`, `output`, `exit?`, `is_error` (output ~8K, secrets redacted)",
             ),
-            Event::Usage => ("usage", "`step: true`, `usage`"),
+            Event::Usage => (
+                "usage",
+                "`step: true`, `usage`, `context_window`, `cache_ttl_ms`",
+            ),
             Event::TurnUsage => ("turn_usage", "`usage`, `stop_reason`"),
+            Event::Statuses => (
+                "statuses",
+                "`statuses` = `{key: text}`, what plugins put in the status line; sent when one changes",
+            ),
             Event::Steered => ("steered", "`text`, `items` (the text as `history` items)"),
             Event::Compacted => (
                 "compacted",

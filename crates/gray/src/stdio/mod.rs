@@ -37,6 +37,25 @@ pub(crate) static CURRENT_REQ: Mutex<Option<Value>> = Mutex::new(None);
 pub(crate) static TURN_STATE_SLOT: Mutex<StdioTurnState> = Mutex::new(StdioTurnState::Idle);
 pub(crate) static CURRENT_SESSION: Mutex<Option<String>> = Mutex::new(None);
 pub(crate) static LAST_USAGE: Mutex<Option<Usage>> = Mutex::new(None);
+static CACHED_AT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+static WARMED: Mutex<Option<gray_core::cache_warm::WarmRefreshed>> = Mutex::new(None);
+
+pub(crate) fn note_cached(usage: &Usage) {
+    *lock(&CACHED_AT) = usage.reports_cache().then(std::time::Instant::now);
+}
+
+pub(crate) fn set_warm_source(cell: gray_core::cache_warm::WarmRefreshed) {
+    *lock(&WARMED) = Some(cell);
+}
+
+pub(crate) fn cache_left() -> Option<std::time::Duration> {
+    let used = (*lock(&CACHED_AT))?;
+    let warmed = lock(&WARMED).as_ref().and_then(|cell| *lock(cell));
+    let at = warmed.map_or(used, |warmed| warmed.max(used));
+    crate::cache::cache_ttl()
+        .checked_sub(at.elapsed())
+        .filter(|left| !left.is_zero())
+}
 
 pub(crate) fn is_turn_active() -> bool {
     matches!(*lock(&TURN_STATE_SLOT), StdioTurnState::Running { .. })
@@ -652,6 +671,9 @@ pub async fn run_stdio_mode(
             "provider_id": config.provider_id,
             "base_url": config.base_url,
             "unconfigured": sess.unconfigured,
+            "context_window": config.model.as_deref().and_then(|model| {
+                config.context_window.or_else(|| crate::setup::context::known_model_context(model))
+            }),
         }),
     );
 

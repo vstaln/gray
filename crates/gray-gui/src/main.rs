@@ -5,6 +5,7 @@ mod app;
 mod aside;
 mod assets;
 mod basics;
+mod brands;
 mod changes;
 mod content;
 mod dither;

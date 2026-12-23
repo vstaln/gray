@@ -215,6 +215,10 @@ pub fn all_statuses(sep: &str) -> String {
         .unwrap_or_default()
 }
 
+pub fn statuses() -> BTreeMap<String, String> {
+    PLUGIN_STATUS.lock().map(|m| m.clone()).unwrap_or_default()
+}
+
 pub fn set_status(key: &str, text: &str) {
     let key = key.trim().to_string();
     if key.is_empty() {
@@ -236,6 +240,12 @@ pub fn set_status(key: &str, text: &str) {
     };
     if changed {
         bump();
+        if crate::stdio::is_active() {
+            crate::stdio::events::emit(
+                crate::stdio::protocol::Event::Statuses,
+                serde_json::json!({"statuses": statuses(), "req": null, "turn_id": null}),
+            );
+        }
     }
 }
 

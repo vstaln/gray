@@ -1,10 +1,13 @@
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::{Sizable, h_flex, v_flex};
+use gpui_kit::component::{IconNamed, Sizable, h_flex, v_flex};
 use gpui_kit::*;
 use serde_json::Value;
+use std::time::{Duration, Instant};
 
 use crate::app::Gray;
+use crate::brands;
+use crate::icons::GIcon;
 use crate::theme::{Ink, ink, px};
 
 #[derive(Clone, Copy, Default)]
@@ -13,13 +16,20 @@ pub struct Usage {
     window: f64,
     cached: Option<f64>,
     cost: Option<f64>,
+    keeps: Duration,
+    until: Option<Instant>,
+    shown: Option<u64>,
 }
 
 fn tokens(count: f64) -> String {
+    let short = |n: f64, unit: &str| match (n * 10.).round() / 10. {
+        n if n.fract() == 0. => format!("{n:.0}{unit}"),
+        n => format!("{n:.1}{unit}"),
+    };
     match count {
         c if c < 1000. => format!("{c:.0}"),
-        c if c < 999_500. => format!("{:.0}k", c / 1000.),
-        c => format!("{:.1}m", c / 1_000_000.),
+        c if c < 999_950. => short(c / 1000., "k"),
+        c => short(c / 1_000_000., "M"),
     }
 }
 
@@ -30,46 +40,154 @@ fn dollars(cost: f64) -> String {
     }
 }
 
+fn span(secs: u64) -> String {
+    match secs {
+        s if s >= 60 => format!("{}m", s / 60),
+        s => format!("{s}s"),
+    }
+}
+
 impl Usage {
-    pub fn read(status: &Value) -> Option<Self> {
-        let totals = &status["totals"];
-        Some(Self {
-            used: status["context_used"].as_f64()?,
-            window: status["context_window"].as_f64().filter(|w| *w > 0.)?,
-            cached: totals["cache_hit_pct"].as_f64(),
-            cost: totals["cost_usd"].as_f64().filter(|c| *c > 0.),
-        })
+    fn limits(&mut self, row: &Value) {
+        if let Some(window) = row["context_window"].as_f64() {
+            self.window = window;
+        }
+        if let Some(keeps) = row["cache_ttl_ms"].as_u64() {
+            self.keeps = Duration::from_millis(keeps);
+        }
+    }
+
+    pub fn read(&mut self, status: &Value) {
+        self.limits(status);
+        self.look(&status["last_turn_usage"]);
+        if status["totals"].is_object() {
+            let left = status["cache_left_ms"].as_u64();
+            self.until = left.map(|left| Instant::now() + Duration::from_millis(left));
+            let cost = status["totals"]["cost_usd"].as_f64();
+            self.cost = cost.filter(|c| *c > 0.).or(self.cost);
+        }
+    }
+
+    pub fn look(&mut self, usage: &Value) {
+        let count = |key: &str| usage[key].as_f64().unwrap_or_default();
+        let used = count("input_tokens");
+        if used <= 0. {
+            return;
+        }
+        let read = count("cache_read_input_tokens").max(count("cached_tokens"));
+        let told = usage["cache_reported"] == true || read + count("cache_write_input_tokens") > 0.;
+        self.used = used;
+        self.cached = told.then(|| read / used * 100.);
+    }
+
+    pub fn step(&mut self, row: &Value) {
+        self.limits(row);
+        self.look(&row["usage"]);
+        self.until = self
+            .cached
+            .filter(|_| !self.keeps.is_zero())
+            .map(|_| Instant::now() + self.keeps);
+    }
+
+    pub fn known(&self) -> bool {
+        self.used > 0. && self.window > 0.
     }
 
     pub fn full(&self) -> f64 {
         self.used / self.window
     }
 
+    fn left(&self) -> Option<u64> {
+        let left = self.until?.saturating_duration_since(Instant::now());
+        Some(left.as_secs()).filter(|s| *s > 0)
+    }
+
+    pub fn ticked(&mut self) -> bool {
+        let now = self.left().map(|s| if s >= 60 { s / 60 * 60 } else { s });
+        std::mem::replace(&mut self.shown, now) != now
+    }
+
+    pub fn lapsed(&mut self) -> bool {
+        self.until
+            .take_if(|until| *until <= Instant::now())
+            .is_some()
+    }
+
     pub fn rows(&self) -> Vec<(&'static str, String)> {
+        if !self.known() {
+            return Vec::new();
+        }
         let context = format!("{} of {}", tokens(self.used), tokens(self.window));
-        let mut rows = vec![("Context", context)];
-        rows.extend(self.cached.map(|c| ("From cache", format!("{c:.0}%"))));
+        let mut rows = vec![
+            ("Context", context),
+            ("Full", format!("{:.0}%", self.full() * 100.)),
+        ];
+        rows.extend(self.cached.map(|c| ("From cache", format!("{c:.1}%"))));
+        rows.extend(self.left().map(|s| ("Cache expires in", span(s))));
         rows.extend(self.cost.map(|c| ("Cost", dollars(c))));
         rows
     }
 }
 
 impl Gray {
-    pub fn usage(&self, side: usize, on: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let usage = self.conv_at(side).usage?;
+    pub fn status_line(&self, side: usize, on: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let conv = self.conv_at(side);
+        let figures = self.usage(side, on, cx);
+        if figures.is_none() && conv.statuses.is_empty() {
+            return None;
+        }
+        Some(
+            h_flex()
+                .h(on.row(26.))
+                .mt(px(4.))
+                .px(px(6.))
+                .gap(px(14.))
+                .text_size(on.size(12.))
+                .text_color(on.mute)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .px(px(8.))
+                        .truncate()
+                        .child(conv.statuses.join("   ")),
+                )
+                .children(figures)
+                .into_any_element(),
+        )
+    }
+
+    fn usage(&self, side: usize, on: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let usage = self.conv_at(side).usage;
+        if !usage.known() {
+            return None;
+        }
         let rows = usage.rows();
         let color = if usage.full() > 0.85 {
             on.warn
         } else {
             on.mute
         };
+        let context = format!("{} / {}", tokens(usage.used), tokens(usage.window));
+        let timer = usage.left().map(|left| {
+            h_flex()
+                .gap(px(5.))
+                .child(brands::mark(GIcon::Clock.path(), 12., on).text_color(on.mute))
+                .child(span(left))
+        });
         let figure = Button::new(("usage", side))
             .ghost()
             .small()
             .rounded(on.round)
             .text_size(on.size(12.))
-            .text_color(color)
-            .label(format!("{:.0}% full", usage.full() * 100.));
+            .text_color(on.mute)
+            .child(
+                h_flex()
+                    .gap(px(14.))
+                    .child(div().text_color(color).child(context))
+                    .children(usage.cached.map(|c| format!("{c:.1}% cache")))
+                    .children(timer),
+            );
         Some(
             Popover::new(("usage-detail", side))
                 .anchor(Anchor::BottomRight)

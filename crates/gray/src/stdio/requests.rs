@@ -94,13 +94,17 @@ pub(crate) fn stop_job(v: &Value, id: &Value) {
     emit_result(id, stopped, answer);
 }
 
-pub(crate) fn status(sess: &mut Session, config: &Config, cwd: &std::path::Path, id: &Value) {
-    let last = *lock(&LAST_USAGE);
-    let window = config
+pub(crate) fn context_window(config: &Config) -> usize {
+    config
         .model
         .as_deref()
         .map(crate::setup::resolve_model_context_length)
-        .unwrap_or(0);
+        .unwrap_or(0)
+}
+
+pub(crate) fn status(sess: &mut Session, config: &Config, cwd: &std::path::Path, id: &Value) {
+    let last = *lock(&LAST_USAGE);
+    let window = context_window(config);
     let t = &sess.totals;
     let cache_pct = (t.cache_input > 0).then(|| t.cache_read as f64 * 100.0 / t.cache_input as f64);
     emit_result(
@@ -127,6 +131,9 @@ pub(crate) fn status(sess: &mut Session, config: &Config, cwd: &std::path::Path,
                 "compact_ceiling": crate::compact::effective_compact_ceiling(config),
                 "context_used": last.as_ref().map(|u| u.input_tokens),
                 "last_turn_usage": last,
+                "cache_ttl_ms": crate::cache::cache_ttl().as_millis() as u64,
+                "cache_left_ms": super::cache_left().map(|left| left.as_millis() as u64),
+                "statuses": crate::statusline::statuses(),
                 "totals": {
                     "turns": t.turns,
                     "input_tokens": t.input,

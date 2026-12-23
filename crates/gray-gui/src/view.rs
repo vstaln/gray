@@ -9,7 +9,7 @@ use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::text::TextViewStyle;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconNamed, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -22,6 +22,7 @@ use crate::app::{
     effort_name, folder_name, sidebar_width,
 };
 use crate::aside;
+use crate::brands;
 use crate::dither::{dither, gauge};
 use crate::files::Shown;
 use crate::find;
@@ -1639,6 +1640,13 @@ impl Gray {
                 Act::Beside(id) | Act::Open(id) => self.state(id, &ink),
                 _ => None,
             };
+            let logo = match &choice.act {
+                Act::Model(from, id) if models => {
+                    let brand = brands::model(id, &choice.title, from);
+                    Some(brands::logo(brand, 15., &ink))
+                }
+                _ => None,
+            };
             let heading = (choice.group != group).then_some(choice.group);
             group = choice.group;
             body = body.child(
@@ -1671,6 +1679,7 @@ impl Gray {
                             .when(!fonts && !split && !models, |s| {
                                 s.child(Icon::new(choice.icon).size(px(16.)).text_color(ink.mute))
                             })
+                            .children(logo)
                             .child(
                                 div()
                                     .flex_1()
@@ -1702,6 +1711,7 @@ impl Gray {
     fn chip(
         &self,
         id: &'static str,
+        logo: Option<Svg>,
         label: String,
         kind: Kinds,
         ink: &Ink,
@@ -1713,13 +1723,15 @@ impl Gray {
             .min_w_0()
             .max_w(px(220.))
             .px(px(8.))
+            .gap(px(7.))
             .flex()
             .items_center()
             .rounded(ink.round)
             .text_color(ink.mute)
             .cursor_pointer()
             .hover(|s| s.bg(ink.hover).text_color(ink.text))
-            .child(div().truncate().child(label))
+            .children(logo)
+            .child(div().min_w_0().truncate().child(label))
             .on_click(cx.listener(move |this, _, window, cx| this.open_picker(kind, window, cx)))
     }
 
@@ -1733,7 +1745,12 @@ impl Gray {
         let many = lanes.len() > 1;
         let column = lanes.into_iter().enumerate().map(|(i, (id, name))| {
             let here = laned && id == picker.lane;
+            let logo = match id == RECENT {
+                true => brands::mark(GIcon::Clock.path(), 15., ink),
+                false => brands::logo(brands::provider(&id, &name), 15., ink),
+            };
             h_flex()
+                .gap(px(9.))
                 .id(("lane", i))
                 .flex_none()
                 .h(ink.row(34.))
@@ -1746,12 +1763,13 @@ impl Gray {
                 .on_click(
                     cx.listener(move |this, _, window, cx| this.show_lane(id.clone(), window, cx)),
                 )
+                .child(logo)
                 .child(div().min_w_0().truncate().child(name))
         });
         let column = v_flex()
             .id("lanes")
             .flex_none()
-            .w(px(150.))
+            .w(px(170.))
             .h_full()
             .p(px(8.))
             .overflow_y_scroll()
@@ -1760,7 +1778,7 @@ impl Gray {
         let panel = h_flex()
             .items_start()
             .occlude()
-            .w(px(if many { 520. } else { 370. }))
+            .w(px(if many { 540. } else { 370. }))
             .h(px(380.))
             .border(ink.edge)
             .border_color(ink.line)
@@ -1937,7 +1955,10 @@ impl Gray {
                     .relative()
                     .min_w_0()
                     .when(sub.is_none() && !conv.model.is_empty(), |s| {
-                        s.child(self.chip("model", self.model_name(conv), Kinds::Models, &ink, cx))
+                        let name = self.model_name(conv);
+                        let brand = brands::model(&conv.model, &name, &conv.provider);
+                        let logo = brands::logo(brand, 14., &ink);
+                        s.child(self.chip("model", Some(logo), name, Kinds::Models, &ink, cx))
                     })
                     .children(self.model_menu(side, &ink, cx)),
             )
@@ -1949,6 +1970,7 @@ impl Gray {
                             .relative()
                             .child(self.chip(
                                 "effort",
+                                None,
                                 effort_name(&conv.effort),
                                 Kinds::Efforts,
                                 &ink,
@@ -1959,7 +1981,6 @@ impl Gray {
                 },
             )
             .child(div().flex_1())
-            .children(self.usage(side, &ink, cx))
             .children(actions::all().into_iter().filter_map(|action| {
                 let title = action.title.clone()?;
                 Some(
@@ -2039,6 +2060,7 @@ impl Gray {
                     )
                     .child(bar),
             )
+            .children(self.status_line(side, &ink, cx))
             .when(inline, |s| {
                 s.child(
                     div()

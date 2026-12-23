@@ -93,6 +93,13 @@ fn bind_keys(base: &[KeyBinding], prefs: &Prefs, cx: &mut App) {
 
 pub const RECENT: &str = "*recent";
 
+fn said(statuses: &Value) -> Vec<String> {
+    let texts = statuses.as_object().into_iter().flat_map(|s| s.values());
+    texts
+        .filter_map(|t| Some(t.as_str()?.to_string()))
+        .collect()
+}
+
 fn lane_name(provider: &Value) -> String {
     let name = text_of(provider, "name");
     name.strip_suffix(" subscription").unwrap_or(&name).into()
@@ -240,9 +247,10 @@ pub struct Conv {
     twin: bool,
     pub loading: bool,
     pub model: String,
-    provider: String,
+    pub provider: String,
     pub effort: String,
-    pub usage: Option<Usage>,
+    pub usage: Usage,
+    pub statuses: Vec<String>,
     pub ask: Option<Ask>,
     pub files: Vec<PathBuf>,
     pub notes: Vec<Note>,
@@ -861,7 +869,14 @@ impl Gray {
                     if prefs::stamps() != this.stamps {
                         this.reload(window, cx);
                     }
-                    if this.convs.iter().any(|c| c.running) {
+                    let mut moved = false;
+                    for conv in &mut this.convs {
+                        moved |= conv.running || conv.usage.ticked();
+                        if conv.ready && conv.engine.is_some() && conv.usage.lapsed() {
+                            conv.post("status", json!({"type": "status"}));
+                        }
+                    }
+                    if moved {
                         cx.notify();
                     }
                     if let Some(Some(id)) = this.resume.take_if(|_| !this.listing) {
@@ -1368,7 +1383,7 @@ impl Gray {
             "changes" => Act::Pane("changes"),
             "jobs" => Act::Pane("jobs"),
             "usage" => {
-                self.detail = self.conv().usage.map(|_| self.at);
+                self.detail = self.conv().usage.known().then_some(self.at);
                 return cx.notify();
             }
             "sidebar" => Act::Sidebar,
@@ -1938,6 +1953,11 @@ impl Gray {
                         if session.is_some() {
                             match answers[0]["items"].as_array() {
                                 Some(items) => {
+                                    if let Some(end) =
+                                        items.iter().rfind(|i| i["usage"].is_object())
+                                    {
+                                        conv.usage.look(&end["usage"]);
+                                    }
                                     let mut turns = model::from_history(items);
                                     if working == Some(true) {
                                         follow::resume(&mut turns, items);
@@ -2271,6 +2291,8 @@ impl Gray {
                     None => conv.turn().push(Kind::User { text, files }),
                 }
             }
+            "usage" => conv.usage.step(&row),
+            "statuses" => conv.statuses = said(&row["statuses"]),
             "compacted" => conv.turn().push(Kind::Compacted),
             "say" if row["kind"] == "in_turn" => return,
             "say" | "error" => {
@@ -2970,7 +2992,7 @@ impl Gray {
                                 || self.subagent(self.conv()).is_some_and(|s| s.running)
                         }
                         "subagents" => !self.subagent_choices().is_empty(),
-                        "usage" => self.conv().usage.is_some() && !self.home,
+                        "usage" => self.conv().usage.known() && !self.home,
                         "steps" => self.last_steps().is_some(),
                         _ => true,
                     })
@@ -4484,7 +4506,8 @@ impl Gray {
             "model": conv.model,
             "effort": conv.effort,
             "efforts": self.efforts(),
-            "usage": conv.usage.map(|u| u.rows()),
+            "usage": conv.usage.rows(),
+            "statuses": conv.statuses,
             "jobs": conv.jobs.shown(),
             "trouble": conv.trouble,
             "unconfigured": self.unconfigured,
@@ -4589,7 +4612,10 @@ impl Conv {
         self.model = text_of(row, "model");
         self.effort = text_of(row, "effort");
         self.provider = text_of(row, "provider_id");
-        self.usage = Usage::read(row).or(self.usage);
+        self.usage.read(row);
+        if row["statuses"].is_object() {
+            self.statuses = said(&row["statuses"]);
+        }
     }
 
     pub fn release(&mut self) {

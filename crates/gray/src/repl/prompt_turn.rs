@@ -282,6 +282,9 @@ pub(crate) async fn run_prompt_turn(
         }
     };
 
+    if crate::stdio::is_active() {
+        crate::stdio::set_warm_source(agent.warm_refreshed());
+    }
     if let Some(s) = &tui_stream {
         s.lock()
             .expect("tui lock")
