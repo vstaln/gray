@@ -107,6 +107,7 @@ fn main() {
                     ),
                 ])
                 .expect("load gray fonts");
+            cx.set_app_identity("gray-gui", "Gray");
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::centered(size(px(1240.), px(820.)), cx)),
                 window_min_size: Some(size(px(420.), px(420.))),

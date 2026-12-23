@@ -254,6 +254,18 @@ pub struct Picker {
     pub scroll: ScrollHandle,
 }
 
+impl Picker {
+    fn opening(&self) -> Vec<Choice> {
+        let chats = self.all.iter().filter(|c| c.group == "Chats").count();
+        let hidden = 8..chats.max(8);
+        let all = self.all.iter().enumerate();
+        all.filter(|(i, _)| !hidden.contains(i))
+            .take(200)
+            .map(|(_, c)| c.clone())
+            .collect()
+    }
+}
+
 pub struct Gray {
     pub convs: Vec<Conv>,
     pub talks: [Talk; 2],
@@ -288,6 +300,7 @@ pub struct Gray {
     pub veiled: (bool, bool),
     pub root_focus: FocusHandle,
     pub pinned: Vec<String>,
+    recent: Vec<(String, String)>,
     pub prefs: Prefs,
     pub skins: Vec<Skin>,
     pub swatches: Vec<(&'static str, Entity<ColorPickerState>)>,
@@ -300,7 +313,6 @@ pub struct Gray {
     pub widget: Option<String>,
     stamps: Vec<(PathBuf, Option<SystemTime>)>,
     base_keys: Vec<KeyBinding>,
-    recent: Vec<(String, String)>,
     broken: Vec<String>,
     pub changes: Option<Entity<DiffState>>,
     pub stats: (usize, usize),
@@ -355,6 +367,18 @@ fn reading_dir(cwd: &Path) -> PathBuf {
     }
 }
 
+fn typed_folder(text: &str) -> Option<PathBuf> {
+    let text = text.trim();
+    let path = match text.strip_prefix('~') {
+        Some("") => home(),
+        Some(rest) => home().join(rest.strip_prefix('/')?),
+        None => PathBuf::from(text),
+    };
+    (path.is_absolute() && path.is_dir()).then(|| path.components().collect())
+}
+
+const LOOSE: usize = 400_000;
+
 fn score(query: &str, text: &str) -> Option<usize> {
     let text = text.to_lowercase();
     let mut total = 0;
@@ -383,6 +407,24 @@ impl Gray {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
+        let recent = saved["models"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| Some((m[0].as_str()?.into(), m[1].as_str()?.into())))
+            .collect();
+        let (me, main) = (cx.weak_entity(), window.window_handle());
+        cx.on_system_notification_response(move |answer, cx| {
+            let Ok(key) = answer.tag.parse() else { return };
+            let _ = main.update(cx, |_, window, cx| {
+                window.activate_window();
+                let _ = me.update(cx, |this, cx| {
+                    if this.known(key).is_some() {
+                        this.show(0, key, window, cx);
+                    }
+                });
+            });
+        });
         let base_keys: Vec<KeyBinding> = cx.key_bindings().borrow().bindings().cloned().collect();
         App::on_action(cx, |run: &Run, cx| {
             if run.0 == "quit" {
@@ -408,24 +450,6 @@ impl Gray {
                         .auto_grow(1, 12)
                         .submit_on_enter(true)
                         .placeholder("Ask Gray")
-        let recent = saved["models"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|m| Some((m[0].as_str()?.into(), m[1].as_str()?.into())))
-            .collect();
-        let (me, main) = (cx.weak_entity(), window.window_handle());
-        cx.on_system_notification_response(move |answer, cx| {
-            let Ok(key) = answer.tag.parse() else { return };
-            let _ = main.update(cx, |_, window, cx| {
-                window.activate_window();
-                let _ = me.update(cx, |this, cx| {
-                    if this.known(key).is_some() {
-                        this.show(0, key, window, cx);
-                    }
-                });
-            });
-        });
                 }),
                 rows: Vec::new(),
                 list,
@@ -580,6 +604,7 @@ impl Gray {
             side: Vec::new(),
             side_list: ListState::new(0, ListAlignment::Top, px(300.)),
             pinned: strings(&saved["pinned"]),
+            recent,
             prefs: Prefs::default(),
             skins: Vec::new(),
             swatches,
@@ -785,6 +810,7 @@ impl Gray {
             "width": self.sidebar_width,
             "pane": self.pane_width,
             "pinned": self.pinned,
+            "models": self.recent,
             "folder": self.conv_at(0).cwd,
             "session": self.conv_at(0).session,
         });
@@ -1044,10 +1070,24 @@ impl Gray {
             "next" => return self.step_session(1, window, cx),
             "previous" => return self.step_session(-1, window, cx),
             "stop" if self.conv().running => Act::Stop,
+            "steps" if !self.home && self.settings.is_none() => {
+                if let Some(row) = self.last_steps() {
+                    self.toggle(self.at, row, cx);
+                }
+                return;
+            }
             "quit" => return cx.quit(),
             _ => return,
         };
         self.act(act, window, cx);
+    }
+
+    fn last_steps(&self) -> Option<Row> {
+        let talk = &self.talks[self.at];
+        let turns = &self.conv().turns;
+        let last = turns.len().checked_sub(1)?;
+        let row = Row::Head(last);
+        (turns[last].has_steps() && talk.rows.contains(&row)).then_some(row)
     }
 
     fn record(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -1070,26 +1110,12 @@ impl Gray {
             self.save(&["keys", &id], value, window, cx);
         } else if !bare || function {
             self.bind(&id, key, window, cx);
-            "steps" if !self.home && self.settings.is_none() => {
-                if let Some(row) = self.last_steps() {
-                    self.toggle(self.at, row, cx);
-                }
-                return;
-            }
         }
         true
     }
 
     fn bind(&mut self, id: &str, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) {
         let same = |keys: &str| {
-    fn last_steps(&self) -> Option<Row> {
-        let talk = &self.talks[self.at];
-        let turns = &self.conv().turns;
-        let last = turns.len().checked_sub(1)?;
-        let row = Row::Head(last);
-        (turns[last].has_steps() && talk.rows.contains(&row)).then_some(row)
-    }
-
             prefs::strokes(keys)
                 .is_some_and(|s| s[0].key == key.key && s[0].modifiers == key.modifiers)
         };
@@ -1726,8 +1752,10 @@ impl Gray {
                     _sub: sub,
                 };
                 ask.preselect();
+                let question = text_of(ask.question(), "question");
                 conv.ask = Some(ask);
                 self.prepare_reply(key, window, cx);
+                self.tell(key, question, window, cx);
                 let calm = self.picker.is_none();
                 if seen && calm && side == Some(self.at) {
                     self.refocus(window, cx);
@@ -1745,6 +1773,7 @@ impl Gray {
                     });
                 }
                 turn.finish(ok, interrupted, Some(took));
+                let broke = turn.broke();
                 turn.open = steps;
                 conv.running = false;
                 conv.ask = None;
@@ -1774,7 +1803,6 @@ impl Gray {
                     window.push_notification(
                         Notification::new()
                             .message(text_of(&row, "error"))
-                self.tell(key, question, window, cx);
                             .with_type(NotificationType::Error),
                         cx,
                     );
@@ -1792,7 +1820,6 @@ impl Gray {
                         if let Some(items) = row["items"].as_array() {
                             let mut turns = model::from_history(items);
                             if turns.len() == conv.turns.len() {
-                let broke = turn.broke();
                                 for (new, old) in turns.iter_mut().zip(&conv.turns) {
                                     new.changed = old.changed;
                                 }
@@ -1863,6 +1890,9 @@ impl Gray {
     }
 
     fn lost(&mut self, key: usize, reason: String, window: &mut Window, cx: &mut Context<Self>) {
+        if !reason.is_empty() && self.known(key).is_some_and(|c| c.running) {
+            self.tell(key, "Failed".into(), window, cx);
+        }
         let Some(conv) = self.by_key(key) else { return };
         conv.release();
         conv.running = false;
@@ -1905,9 +1935,6 @@ impl Gray {
         texts.push(match side {
             Some(side) => self.typed_in(side, cx),
             None => self.draft(&slot).to_string(),
-        if !reason.is_empty() && self.known(key).is_some_and(|c| c.running) {
-            self.tell(key, "Failed".into(), window, cx);
-        }
         });
         texts.retain(|t| !t.is_empty());
         let text = texts.join("\n\n");
@@ -2013,7 +2040,7 @@ impl Gray {
             picker.at = 0;
             picker.scroll.set_offset(point(px(0.), px(0.)));
             if query.trim().is_empty() {
-                picker.shown = picker.all.iter().take(200).cloned().collect();
+                picker.shown = picker.opening();
             } else {
                 let mut found: Vec<(usize, &Choice)> = picker
                     .all
@@ -2022,18 +2049,43 @@ impl Gray {
                         score(query, &c.title)
                             .or_else(|| {
                                 score(query, &format!("{} {}", c.title, c.detail))
-                                    .filter(|s| *s < 400_000)
+                                    .filter(|s| *s < LOOSE)
                                     .map(|s| s + 200_000)
                             })
                             .map(|s| (s, c))
                     })
                     .collect();
-                found.sort_by_key(|(s, c)| (c.group, *s));
+                if picker.kind == Kinds::Everything && found.iter().any(|(s, _)| *s < LOOSE) {
+                    found.retain(|(s, _)| *s < LOOSE);
+                }
+                let mut groups: Vec<&str> = Vec::new();
+                for choice in &picker.all {
+                    if !groups.contains(&choice.group) {
+                        groups.push(choice.group);
+                    }
+                }
+                found.sort_by_key(|(s, c)| (groups.iter().position(|g| *g == c.group), *s));
                 picker.shown = found
                     .into_iter()
                     .take(200)
                     .map(|(_, c)| c.clone())
                     .collect();
+                if picker.kind == Kinds::Folders
+                    && let Some(path) = typed_folder(query)
+                {
+                    let same = |c: &Choice| matches!(&c.act, Act::Folder(p) if *p == path);
+                    picker.shown.retain(|c| !same(c));
+                    picker.shown.insert(
+                        0,
+                        Choice {
+                            icon: GIcon::Folder,
+                            title: folder_name(&path),
+                            detail: path.display().to_string(),
+                            group: "",
+                            act: Act::Folder(path),
+                        },
+                    );
+                }
             }
         }
         self.sync(cx);
@@ -2070,22 +2122,6 @@ impl Gray {
                     .collect(),
                 _ => Vec::new(),
             },
-                if picker.kind == Kinds::Folders
-                    && let Some(path) = typed_folder(query)
-                {
-                    let same = |c: &Choice| matches!(&c.act, Act::Folder(p) if *p == path);
-                    picker.shown.retain(|c| !same(c));
-                    picker.shown.insert(
-                        0,
-                        Choice {
-                            icon: GIcon::Folder,
-                            title: folder_name(&path),
-                            detail: path.display().to_string(),
-                            group: "",
-                            act: Act::Folder(path),
-                        },
-                    );
-                }
             Kinds::Folders => {
                 let mut seen = BTreeSet::new();
                 let mut out = vec![choice(GIcon::FolderOpen, "Browse", "", Act::Browse)];
@@ -2101,23 +2137,52 @@ impl Gray {
                 }
                 out
             }
-            Kinds::Models => self
-                .providers()
-                .flat_map(|p| {
-                    let provider = text_of(p, "id");
-                    let name = text_of(p, "name");
-                    p["models"].as_array().into_iter().flatten().map(move |m| {
-                        let id = text_of(m, "id");
-                        let title = m["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(&id);
-                        choice(
-                            GIcon::Bot,
-                            title,
-                            &name,
-                            Act::Model(provider.clone(), id.clone()),
-                        )
+            Kinds::Models => {
+                let mut out: Vec<Choice> = self
+                    .providers()
+                    .flat_map(|p| {
+                        let provider = text_of(p, "id");
+                        let name = text_of(p, "name");
+                        p["models"].as_array().into_iter().flatten().map(move |m| {
+                            let id = text_of(m, "id");
+                            let title = m["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(&id);
+                            choice(
+                                GIcon::Bot,
+                                title,
+                                &name,
+                                Act::Model(provider.clone(), id.clone()),
+                            )
+                        })
                     })
-                })
-                .collect(),
+                    .collect();
+                let conv = self.conv();
+                let chosen = self.recent.iter().find(|(_, m)| *m == conv.model);
+                let from = match (conv.provider.is_empty(), chosen) {
+                    (true, Some((provider, _))) => provider,
+                    _ => &conv.provider,
+                };
+                let rank = |c: &Choice| {
+                    let Act::Model(provider, id) = &c.act else {
+                        return usize::MAX;
+                    };
+                    if conv.model == *id && (from.is_empty() || from == provider) {
+                        return 0;
+                    }
+                    self.recent
+                        .iter()
+                        .position(|(p, m)| p == provider && m == id)
+                        .map_or(usize::MAX, |at| at + 1)
+                };
+                for c in &mut out {
+                    (c.group, c.icon) = match rank(c) {
+                        0 => ("Current", GIcon::Check),
+                        usize::MAX => ("All models", c.icon),
+                        _ => ("Recent", c.icon),
+                    };
+                }
+                out.sort_by_key(rank);
+                out
+            }
             Kinds::Efforts => self
                 .efforts()
                 .iter()
@@ -2213,30 +2278,39 @@ impl Gray {
             }
             Kinds::Everything => {
                 let shortcuts = self.prefs.shortcuts();
-                let mut out: Vec<Choice> = COMMANDS
-                    .iter()
-                    .zip(&shortcuts)
-                    .filter(|(c, _)| match c.id {
-                        "search" | "next" | "previous" => false,
-                        "effort" => !self.efforts().is_empty(),
-                        "stop" => self.conv().running,
-                        _ => true,
-                    })
-                    .map(|(c, s)| {
-                        let keys = s.keys.as_deref().map(prefs::label).unwrap_or_default();
-                        choice(c.icon, c.title, &keys, Act::Run(c.id))
-                    })
-                    .collect();
-                out.push(choice(GIcon::Plug, "Plugins", "", Act::Tab(Tab::Plugins)));
-                out.extend(commands);
-                out.extend(self.sessions.iter().map(|s| {
+                let grouped = |group, mut c: Choice| {
+                    c.group = group;
+                    c
+                };
+                let chats = self.sessions.iter().map(|s| {
                     choice(
                         GIcon::Inbox,
                         &s.title,
                         &folder_name(&s.cwd),
                         Act::Open(s.id.clone()),
                     )
-                }));
+                });
+                let mut out: Vec<Choice> = chats.map(|c| grouped("Chats", c)).collect();
+                let own = COMMANDS
+                    .iter()
+                    .zip(&shortcuts)
+                    .filter(|(c, _)| match c.id {
+                        "search" | "next" | "previous" => false,
+                        "effort" => !self.efforts().is_empty(),
+                        "stop" => self.conv().running,
+                        "steps" => self.last_steps().is_some(),
+                        _ => true,
+                    })
+                    .map(|(c, s)| {
+                        let keys = s.keys.as_deref().map(prefs::label).unwrap_or_default();
+                        choice(c.icon, c.title, &keys, Act::Run(c.id))
+                    });
+                let plugins = choice(GIcon::Plug, "Plugins", "", Act::Tab(Tab::Plugins));
+                out.extend(
+                    own.chain([plugins])
+                        .chain(commands)
+                        .map(|c| grouped("Commands", c)),
+                );
                 out
             }
         }
@@ -2298,7 +2372,6 @@ impl Gray {
         match act {
             Some(act) => {
                 self.act(act, window, cx);
-                        "steps" => self.last_steps().is_some(),
                 true
             }
             None => false,
@@ -2370,11 +2443,14 @@ impl Gray {
         let all = self.choices(kind, cx);
         self.picker = Some(Picker {
             kind,
-            shown: all.clone(),
+            shown: Vec::new(),
             all,
             at: 0,
             scroll: ScrollHandle::new(),
         });
+        if let Some(picker) = &mut self.picker {
+            picker.shown = picker.opening();
+        }
         if kind == Kinds::Models || kind == Kinds::Everything {
             self.load_catalog(cx);
         }
@@ -2514,6 +2590,16 @@ impl Gray {
             Act::Browse => self.browse(true, window, cx),
             Act::Attach => self.browse(false, window, cx),
             Act::Model(provider, model) => {
+                let conv = self.conv();
+                let old = (conv.provider.clone(), conv.model.clone());
+                for used in [old, (provider.clone(), model.clone())] {
+                    self.recent.retain(|m| *m != used);
+                    if !used.0.is_empty() && !used.1.is_empty() {
+                        self.recent.insert(0, used);
+                    }
+                }
+                self.recent.truncate(6);
+                self.save_window();
                 let row = json!({"type": "set_model", "provider": provider, "model": model});
                 self.send(key, "set_model", row, window, cx);
             }
@@ -2809,6 +2895,20 @@ impl Gray {
         self.send(key, "prompt", row, window, cx);
     }
 
+    fn tell(&self, key: usize, said: String, window: &Window, cx: &App) {
+        if window.is_window_active() || !self.prefs.notify() {
+            return;
+        }
+        if let Some(conv) = self.known(key) {
+            cx.show_system_notification(SystemNotification {
+                tag: key.to_string().into(),
+                title: self.title_of(conv).into(),
+                body: said.into(),
+                actions: Vec::new(),
+            });
+        }
+    }
+
     fn after_turn(
         &mut self,
         key: usize,
@@ -2895,20 +2995,6 @@ impl Gray {
         conv.worked = true;
         if !rewrites {
             let mut turn = Turn::new(model::now());
-    fn tell(&self, key: usize, said: String, window: &Window, cx: &App) {
-        if window.is_window_active() || !self.prefs.notify() {
-            return;
-        }
-        if let Some(conv) = self.known(key) {
-            cx.show_system_notification(SystemNotification {
-                tag: key.to_string().into(),
-                title: self.title_of(conv).into(),
-                body: said.into(),
-                actions: Vec::new(),
-            });
-        }
-    }
-
             turn.confirmed = true;
             turn.push(Kind::User {
                 text: format!("/{line}"),

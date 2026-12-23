@@ -442,6 +442,11 @@ impl Gray {
                 self.options(vec!["pane", "side"], pane, &sides, ink, cx),
                 ink,
             ))
+            .child(row(
+                "Notifications",
+                self.switch("Notifications", vec!["notify"], self.prefs.notify(), cx),
+                ink,
+            ))
             .child(section("Conversation", ink))
             .child(row(
                 "Your messages",
@@ -457,11 +462,6 @@ impl Gray {
             .child(row("Width", width, ink))
             .child(row(
                 "Keep steps open",
-            .child(row(
-                "Notifications",
-                self.switch("Notifications", vec!["notify"], self.prefs.notify(), cx),
-                ink,
-            ))
                 self.switch(
                     "Keep steps open",
                     vec!["open_steps"],

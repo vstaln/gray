@@ -441,6 +441,10 @@ impl Prefs {
             .unwrap_or(WIDTHS[1])
     }
 
+    pub fn notify(&self) -> bool {
+        self.flag(&["notify"], true)
+    }
+
     pub fn open_steps(&self) -> bool {
         self.flag(&["open_steps"], false)
     }
@@ -452,10 +456,6 @@ impl Prefs {
             .get("keys")
             .and_then(Value::as_object)
             .unwrap_or(&empty);
-    pub fn notify(&self) -> bool {
-        self.flag(&["notify"], true)
-    }
-
         let parsed = |v: &Value| {
             v.as_str()
                 .filter(|k| strokes(k).is_some())
