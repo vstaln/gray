@@ -864,7 +864,8 @@ pub(crate) fn dispatch_agent_event(
                     && t.last_retry_detail.as_deref() != Some(details.as_str())
                 {
                     t.last_retry_detail = Some(details.clone());
-                    let trunc = crate::repl::format::truncate_chars(details, 200);
+                    let details = details.replace('\n', " ");
+                    let trunc = crate::repl::format::truncate_chars(&details, 200);
                     t.push_warning(&format!("Request failed, retrying — {trunc}"));
                 }
             }
