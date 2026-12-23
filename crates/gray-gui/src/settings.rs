@@ -5,13 +5,15 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconNamed, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+
+use crate::theme::px;
 use serde_json::{Value, json};
 
 use crate::app::{Act, Gray, Kinds, Tab};
 use crate::icons::GIcon;
 use crate::model::Fold;
 use crate::plugins;
-use crate::prefs::{CODE_SIZE, DENSITIES, TEXT_SIZE, WIDTHS, label, looks, number};
+use crate::prefs::{CODE_SIZE, DENSITIES, TEXT_SIZE, WIDTHS, ZOOM, label, looks, number};
 use crate::theme::{Ink, Mode, Skin, hex, ink, titled};
 use crate::view::spinner;
 use crate::views::{self, Place};
@@ -149,7 +151,7 @@ impl Gray {
         &self,
         key: &'static str,
         size: f32,
-        (low, high): (f32, f32),
+        (low, high, by): (f32, f32, f32),
         ink: &Ink,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -166,7 +168,7 @@ impl Gray {
         };
         h_flex()
             .gap(px(4.))
-            .child(step("−", -1.))
+            .child(step("−", -by))
             .child(
                 div()
                     .w(px(28.))
@@ -174,7 +176,7 @@ impl Gray {
                     .text_color(ink.text)
                     .child(format!("{size}")),
             )
-            .child(step("+", 1.))
+            .child(step("+", by))
     }
 
     fn font(
@@ -331,6 +333,11 @@ impl Gray {
             .child(row("Your colors", colors, ink))
             .child(section("Text", ink))
             .child(row(
+                "Zoom",
+                self.stepper("zoom", self.prefs.zoom(), (ZOOM.0, ZOOM.1, 10.), ink, cx),
+                ink,
+            ))
+            .child(row(
                 "Text",
                 h_flex()
                     .gap(px(8.))
@@ -338,7 +345,7 @@ impl Gray {
                     .child(self.stepper(
                         "text_size",
                         self.prefs.size("text_size", TEXT_SIZE),
-                        (10., 22.),
+                        (10., 22., 1.),
                         ink,
                         cx,
                     )),
@@ -352,7 +359,7 @@ impl Gray {
                     .child(self.stepper(
                         "code_size",
                         self.prefs.size("code_size", CODE_SIZE),
-                        (10., 22.),
+                        (10., 22., 1.),
                         ink,
                         cx,
                     )),
@@ -361,7 +368,7 @@ impl Gray {
             .child(section("Shapes", ink))
             .child(row(
                 "Rounded corners",
-                self.stepper("corners", self.prefs.corners(), (0., 24.), ink, cx),
+                self.stepper("corners", self.prefs.corners(), (0., 24., 1.), ink, cx),
                 ink,
             ))
             .child(row(

@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use gpui_kit::component::highlighter::HighlightTheme;
 use gpui_kit::component::{ActiveTheme, Theme, ThemeMode};
@@ -663,7 +664,19 @@ fn syntax(shade: &Shade, dark: bool) -> Option<Arc<HighlightTheme>> {
     .map(Arc::new)
 }
 
+const BASE: f32 = 0.9;
+static SCALE: AtomicU32 = AtomicU32::new(BASE.to_bits());
+
+pub fn scale() -> f32 {
+    f32::from_bits(SCALE.load(Ordering::Relaxed))
+}
+
+pub fn px(at_full: f32) -> Pixels {
+    gpui_kit::px(at_full * scale())
+}
+
 pub fn paint(skin: &Skin, prefs: &Prefs, window: &mut Window, cx: &mut App) {
+    SCALE.store((BASE * prefs.zoom() / 100.).to_bits(), Ordering::Relaxed);
     let (shade, dark) = (&skin.shade, skin.dark);
     let mode = if dark {
         ThemeMode::Dark

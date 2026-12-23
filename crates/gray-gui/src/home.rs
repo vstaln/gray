@@ -2,6 +2,8 @@ use gpui_kit::component::{Icon, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::theme::px;
+
 use crate::app::{Act, Conv, Gray, folder_name};
 use crate::icons::GIcon;
 use crate::theme::{Ink, ink};

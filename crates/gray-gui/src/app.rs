@@ -8,6 +8,8 @@ use gpui_kit::component::input::{InputEvent, InputState, Position, TextareaState
 use gpui_kit::component::notification::{Notification, NotificationType};
 use gpui_kit::component::{ActiveTheme, WindowExt};
 use gpui_kit::*;
+
+use crate::theme::px;
 use serde_json::{Map, Value, json};
 
 use crate::engine::{Engine, EngineMsg, query};
@@ -16,7 +18,7 @@ use crate::git;
 use crate::icons::{self, GIcon};
 use crate::model::{self, Fold, Kind, Level, Row, Turn, clock, day, text_of};
 use crate::plugins::{self, Field, Plugin};
-use crate::prefs::{self, COMMANDS, Prefs, Shortcut};
+use crate::prefs::{self, COMMANDS, Prefs, Shortcut, ZOOM};
 use crate::theme::{self, Skin};
 use crate::views::{self, Place};
 
@@ -38,6 +40,22 @@ fn bind_keys(base: &[KeyBinding], prefs: &Prefs, cx: &mut App) {
             KeyBinding::new("escape", Dismiss, context),
             KeyBinding::new("tab", Complete, context),
         ]);
+        cx.bind_keys((1..=9).map(|n| {
+            KeyBinding::new(
+                &format!("secondary-{n}"),
+                Run(format!("tab-{n}").into()),
+                context,
+            )
+        }));
+        if prefs
+            .shortcuts()
+            .iter()
+            .any(|s| s.id == "zoom-in" && s.keys.as_deref() == Some("secondary-="))
+        {
+            for keys in ["secondary-+", "secondary-shift-="] {
+                cx.bind_keys([KeyBinding::new(keys, Run("zoom-in".into()), context)]);
+            }
+        }
     }
 }
 
@@ -349,6 +367,7 @@ pub struct Gray {
     pub widget: Option<String>,
     stamps: Vec<(PathBuf, Option<SystemTime>)>,
     base_keys: Vec<KeyBinding>,
+    closed: Vec<String>,
     broken: Vec<String>,
     pub changes: Option<Entity<DiffState>>,
     pub stats: (usize, usize),
@@ -672,6 +691,7 @@ impl Gray {
             widget: None,
             stamps: Vec::new(),
             base_keys,
+            closed: Vec::new(),
             broken: Vec::new(),
             changes: None,
             stats: (0, 0),
@@ -1178,6 +1198,14 @@ impl Gray {
                 let by = if id == "next-tab" { 1 } else { count - 1 };
                 Act::Show(self.tabs[(at + by) % count])
             }
+            _ if id.starts_with("tab-") => {
+                let at = id[4..].parse::<usize>().unwrap_or(1) - 1;
+                let last = self.tabs.len().saturating_sub(1);
+                let Some(key) = self.tabs.get(if at == 8 { last } else { at }) else {
+                    return;
+                };
+                Act::Show(*key)
+            }
             "folder" => Act::Pick(Kinds::Folders),
             "model" => Act::Pick(Kinds::Models),
             "effort" if !self.efforts().is_empty() => Act::Pick(Kinds::Efforts),
@@ -1200,10 +1228,26 @@ impl Gray {
                 }
                 return;
             }
+            "zoom-in" => return self.zoom(10., window, cx),
+            "zoom-out" => return self.zoom(-10., window, cx),
+            "zoom-reset" => Act::Set(vec!["zoom"], None),
+            "full-screen" => return window.toggle_fullscreen(),
+            "reopen" => {
+                let known = |id: &String| self.sessions.iter().any(|s| s.id == *id);
+                let Some(at) = self.closed.iter().rposition(known) else {
+                    return;
+                };
+                Act::Tabbed(self.closed.remove(at))
+            }
             "quit" => return cx.quit(),
             _ => return,
         };
         self.act(act, window, cx);
+    }
+
+    fn zoom(&mut self, by: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let to = (self.prefs.zoom() + by).clamp(ZOOM.0, ZOOM.1);
+        self.act(Act::Set(vec!["zoom"], Some(prefs::number(to))), window, cx)
     }
 
     fn last_steps(&self) -> Option<Row> {
@@ -2970,6 +3014,11 @@ impl Gray {
                     return;
                 };
                 self.tabs.remove(at);
+                let session = self.convs.iter().find(|c| c.key == key);
+                if let Some(id) = session.and_then(|c| c.session.clone()) {
+                    self.closed.retain(|c| *c != id);
+                    self.closed.push(id);
+                }
                 if self.talks[0].key == key {
                     let next = self.tabs.get(at).or(self.tabs.last()).copied();
                     self.at = 0;
@@ -3653,6 +3702,10 @@ impl Gray {
         };
         if let Some(id) = usize::try_from(next).ok().and_then(|i| order.get(i)) {
             self.act(Act::Open(id.clone()), window, cx);
+            let row = |s: &Side| matches!(s, Side::Session(i) if self.sessions[*i].id == *id);
+            if let Some(ix) = self.side.iter().position(row) {
+                self.side_list.scroll_to_reveal_item(ix);
+            }
         }
     }
 
