@@ -695,6 +695,7 @@ impl Gray {
             let mark = conv.session.as_ref().and_then(|id| self.mark(id, &ink));
             let title = self.title_of(conv);
             let room = title.chars().count() as f32 * 8.5 + 68.;
+            let held = format!("tab-{key}");
             let tab = h_flex()
                 .id(("tab", key))
                 .group("tab")
@@ -710,7 +711,21 @@ impl Gray {
                 .text_color(if active { ink.text } else { ink.mute })
                 .hover(|s| s.bg(over).text_color(ink.text))
                 .child(faded(title.clone(), rest, over, "tab"))
-                .tooltip(whole(title))
+                .when(self.menu.as_ref() != Some(&held), |s| {
+                    s.tooltip(whole(title))
+                })
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, _, _, cx| {
+                        this.menu = Some(held.clone());
+                        cx.notify();
+                    }),
+                )
+                .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                    if !over && this.menu.take().is_some() {
+                        cx.notify();
+                    }
+                }))
                 .children(mark)
                 .child(
                     Button::new(("close-tab", key))
