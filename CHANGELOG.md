@@ -7,6 +7,9 @@
 - **Neon's AI Gateway works with tools.** OpenAI models use its Responses endpoint, and the other models use chat completions.
 - **Plugins can start a new conversation** with `host/new_session`.
 
+### Changed
+- **The voice waveform is mirrored and has twice the detail.** It fades at both ends and glows brighter the louder you speak.
+
 ### Fixed
 - **Command output, code and diffs refit when the window is resized.** They kept the line breaks of the width they were first shown at.
 - **Vim mode works before the first message.** Plugins only saw key presses once a conversation had started.

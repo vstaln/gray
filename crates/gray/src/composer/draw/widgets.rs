@@ -36,12 +36,28 @@ pub(crate) fn shimmer_spans(text: &str, elapsed: Duration) -> Vec<Span<'static>>
         .collect()
 }
 
+fn wave_glow(th: &crate::theme::UiTheme) -> Color {
+    fn luminance(c: Color) -> Option<f32> {
+        let Color::Rgb(r, g, b) = c else {
+            return None;
+        };
+        let lin = |v: u8| (v as f32 / 255.0).powf(2.2);
+        Some(0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b))
+    }
+    match (luminance(th.accent), luminance(th.input_bg)) {
+        (Some(a), Some(bg)) if (a.max(bg) + 0.05) / (a.min(bg) + 0.05) < 3.0 => th.text_bright,
+        _ => th.accent,
+    }
+}
+
 pub(crate) fn action_line(
     banner: &crate::composer::action::ActionBanner,
     w: usize,
 ) -> Line<'static> {
     use crate::composer::action::ActionBanner;
     const BARS: std::ops::RangeInclusive<char> = '\u{2581}'..='\u{2588}';
+    const LEFT: [u32; 4] = [0x04, 0x06, 0x07, 0x47];
+    const RIGHT: [u32; 4] = [0x20, 0x30, 0x38, 0xb8];
     let th = crate::theme::theme();
     let (text, hint, elapsed) = match banner {
         ActionBanner::Error(e) => {
@@ -57,7 +73,15 @@ pub(crate) fn action_line(
         } => (text, hint, *elapsed),
     };
     let label = text.trim_end_matches(|c| BARS.contains(&c));
-    let bars: Vec<char> = text[label.len()..].chars().collect();
+    let levels: Vec<usize> = text[label.len()..]
+        .chars()
+        .map(|c| (c as u32 - *BARS.start() as u32) as usize)
+        .collect();
+    let bars: Vec<(usize, usize)> = levels
+        .rchunks(2)
+        .rev()
+        .map(|c| (c[0], c[c.len() - 1]))
+        .collect();
     let label: String = label.chars().take(w).collect();
     let label_w = display_width(&label);
     let hint_w = display_width(hint);
@@ -70,14 +94,14 @@ pub(crate) fn action_line(
     } else {
         vec![Span::styled(label, Style::default().fg(th.text_soft))]
     };
-    for (i, bar) in bars.iter().enumerate() {
-        let age = (i + 1) as f32 / bars.len() as f32;
-        let color = if *bar == *BARS.start() {
-            th.text_faint
-        } else {
-            crate::tui::blend_color(th.text_faint, th.accent, 0.25 + 0.75 * age)
-        };
-        spans.push(Span::styled(bar.to_string(), Style::default().fg(color)));
+    let glow = wave_glow(&th);
+    for (i, (l, r)) in bars.iter().enumerate() {
+        let old = ((i as f32 + 0.5) / bars.len() as f32 * 2.0).min(1.0);
+        let new = ((bars.len() - i) as f32 / 3.0).min(1.0);
+        let loud = (*l.max(r) as f32 / 4.0).min(1.0);
+        let color = crate::tui::blend_color(th.text_faint, glow, loud * old * new);
+        let dots = char::from_u32(0x2800 + LEFT[l / 2] + RIGHT[r / 2]).unwrap_or(' ');
+        spans.push(Span::styled(dots.to_string(), Style::default().fg(color)));
     }
     if hint_fits {
         spans.push(Span::raw(" ".repeat(w - label_w - bars.len() - hint_w)));

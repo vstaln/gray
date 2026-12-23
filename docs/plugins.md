@@ -245,7 +245,7 @@ Pressing a key runs the plugin's CLI argv followed by `argv`. While it runs,
 the input box shows `busy` in place of the placeholder (or on its bottom row
 when there is a draft) and a blinking prompt glyph, and Esc kills it. The last
 stderr line replaces `busy`: `text<TAB>hint`, where trailing `▁`–`█` characters
-in `text` are drawn as a waveform. Trimmed stdout is inserted at the caret. A non-zero exit or empty
+in `text` are drawn as a mirrored waveform, two per cell. Trimmed stdout is inserted at the caret. A non-zero exit or empty
 output shows the last line of stderr as an error. Keys already bound in
 `keybindings.json` win over plugin keys. An action with `"on": "turn_end"`
 also starts by itself after each finished answer, with the answer text in
