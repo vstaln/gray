@@ -269,12 +269,14 @@ fn wrap_styled_spans(
             } else if is_space && cur_line.is_empty() {
                 continue;
             } else if word_w > avail.min(get_avail(false)) {
-                if cur_w > 0 {
+                let only_indent =
+                    cur_w <= max_w / 2 && cur_line.iter().all(|s| s.content.trim().is_empty());
+                if cur_w > 0 && !only_indent {
                     result.push(std::mem::take(&mut cur_line));
                     is_first_line = false;
                     cur_w = 0;
                 }
-                let line_cap = get_avail(is_first_line).max(1);
+                let line_cap = get_avail(is_first_line).saturating_sub(cur_w).max(1);
                 let mut chunks: Vec<String> = Vec::new();
                 let mut chunk = String::new();
                 for c in word.chars() {
