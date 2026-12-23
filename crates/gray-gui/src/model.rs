@@ -241,6 +241,16 @@ impl Turn {
         }
     }
 
+    pub fn broke(&self) -> bool {
+        matches!(
+            self.items.last().map(|i| &i.kind),
+            Some(Kind::Notice {
+                level: Level::Error,
+                ..
+            })
+        )
+    }
+
     pub fn answer(&self) -> String {
         let after = self.work_end();
         let parts: Vec<&str> = self.items[after..]

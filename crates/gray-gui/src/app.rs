@@ -407,6 +407,24 @@ impl Gray {
                         .auto_grow(1, 12)
                         .submit_on_enter(true)
                         .placeholder("Ask Gray")
+        let recent = saved["models"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| Some((m[0].as_str()?.into(), m[1].as_str()?.into())))
+            .collect();
+        let (me, main) = (cx.weak_entity(), window.window_handle());
+        cx.on_system_notification_response(move |answer, cx| {
+            let Ok(key) = answer.tag.parse() else { return };
+            let _ = main.update(cx, |_, window, cx| {
+                window.activate_window();
+                let _ = me.update(cx, |this, cx| {
+                    if this.known(key).is_some() {
+                        this.show(0, key, window, cx);
+                    }
+                });
+            });
+        });
                 }),
                 rows: Vec::new(),
                 list,
@@ -1728,7 +1746,11 @@ impl Gray {
                 } else if side == Some(self.at) && self.picker.is_none() {
                     self.focus_composer(self.at, window, cx);
                 }
-                self.after_turn(key, ok && !interrupted, window, cx);
+                self.after_turn(key, ok && !interrupted && !broke, window, cx);
+                if !interrupted && !self.known(key).is_some_and(|c| c.running) {
+                    let said = if ok && !broke { "Finished" } else { "Failed" };
+                    self.tell(key, said.into(), window, cx);
+                }
             }
             "result" => {
                 let asked = row["id"].as_u64().and_then(|id| conv.pending.remove(&id));
@@ -1737,6 +1759,7 @@ impl Gray {
                     window.push_notification(
                         Notification::new()
                             .message(text_of(&row, "error"))
+                self.tell(key, question, window, cx);
                             .with_type(NotificationType::Error),
                         cx,
                     );
@@ -1754,6 +1777,7 @@ impl Gray {
                         if let Some(items) = row["items"].as_array() {
                             let mut turns = model::from_history(items);
                             if turns.len() == conv.turns.len() {
+                let broke = turn.broke();
                                 for (new, old) in turns.iter_mut().zip(&conv.turns) {
                                     new.changed = old.changed;
                                 }
@@ -1866,6 +1890,9 @@ impl Gray {
         texts.push(match side {
             Some(side) => self.typed_in(side, cx),
             None => self.draft(&slot).to_string(),
+        if !reason.is_empty() && self.known(key).is_some_and(|c| c.running) {
+            self.tell(key, "Failed".into(), window, cx);
+        }
         });
         texts.retain(|t| !t.is_empty());
         let text = texts.join("\n\n");
@@ -2592,14 +2619,15 @@ impl Gray {
                     }
                 }
                 Ok(Ok(Some(paths))) => this.attach(&paths, window, cx),
-                Ok(Err(e)) => {
-                    window.push_notification(
-                        Notification::new()
-                            .message(e.to_string())
-                            .with_type(NotificationType::Error),
-                        cx,
-                    );
-                }
+                Ok(Err(_)) => complain(
+                    match folder {
+                        true => "The file chooser could not be opened. Type the folder's path instead.",
+                        false => "The file chooser could not be opened. Drop the file on the window, or type @ and its name.",
+                    }
+                    .into(),
+                    window,
+                    cx,
+                ),
                 _ => {}
             });
         })
@@ -2867,6 +2895,20 @@ impl Gray {
         &mut self,
         key: usize,
         pressed: &str,
+    fn tell(&self, key: usize, said: String, window: &Window, cx: &App) {
+        if window.is_window_active() || !self.prefs.notify() {
+            return;
+        }
+        if let Some(conv) = self.known(key) {
+            cx.show_system_notification(SystemNotification {
+                tag: key.to_string().into(),
+                title: self.title_of(conv).into(),
+                body: said.into(),
+                actions: Vec::new(),
+            });
+        }
+    }
+
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

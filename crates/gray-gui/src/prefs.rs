@@ -157,6 +157,7 @@ fn defaults() -> Map<String, Value> {
     all.as_object().cloned().unwrap_or_default()
 }
 
+        "notify": true,
 fn overlay(base: &mut Map<String, Value>, top: &Map<String, Value>) {
     for (key, value) in top {
         match (base.get_mut(key), value) {
@@ -440,6 +441,10 @@ impl Prefs {
             .get("keys")
             .and_then(Value::as_object)
             .unwrap_or(&empty);
+    pub fn notify(&self) -> bool {
+        self.flag(&["notify"], true)
+    }
+
         let parsed = |v: &Value| {
             v.as_str()
                 .filter(|k| strokes(k).is_some())

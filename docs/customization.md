@@ -82,6 +82,7 @@ alone.
 | `lines` | divider lines between areas | `false` |
 | `width` | conversation column: `narrow`, `medium`, `wide`, `full` | `medium` |
 | `open_steps` | keep the steps of a turn open | `false` |
+| `notify` | a desktop notification when a turn finishes, fails or asks while the window is not focused | `true` |
 | `sidebar.side` | `left`, `right` | `left` |
 | `sidebar.items` | ordered list of `inbox`, `new`, `search`, `projects`, `plugins` or any slash command; what is left out is hidden | `new`, `search` |
 | `sidebar.group` | `date`, `project`, `none` | `date` |
