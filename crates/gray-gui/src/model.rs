@@ -33,7 +33,30 @@ pub enum Kind {
 
 pub struct Item {
     pub kind: Kind,
-    pub open: bool,
+    pub open: Option<bool>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Fold {
+    Hidden,
+    Folded,
+    Open,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Steps {
+    pub thinking: Fold,
+    pub tools: Fold,
+}
+
+impl Steps {
+    fn of(self, item: &Item) -> Option<Fold> {
+        match item.kind {
+            Kind::Thinking(_) => Some(self.thinking),
+            Kind::Tool(_) => Some(self.tools),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -45,7 +68,7 @@ pub struct Turn {
     pub confirmed: bool,
     pub interrupted: bool,
     pub failed: bool,
-    pub open: bool,
+    pub open: Option<bool>,
     pub before: Option<Marks>,
     pub changed: Option<usize>,
 }
@@ -132,6 +155,30 @@ impl Tool {
         }
     }
 
+    pub fn doing(&self) -> (String, String) {
+        let name = self.name.to_lowercase();
+        let has = |words: &[&str]| words.iter().any(|w| name.contains(w));
+        let subject = self.subject();
+        if subject.is_empty() && self.title() == "Run" {
+            return ("Working".into(), String::new());
+        }
+        let line = subject.lines().next().unwrap_or_default().trim();
+        let (verb, what) = if self.title() == "Run" {
+            reads(&subject).unwrap_or(("Running", line.to_string()))
+        } else if has(&["edit", "write", "patch"]) {
+            ("Editing", base(line))
+        } else if has(&["grep", "search", "find", "glob"]) {
+            ("Searching for", line.to_string())
+        } else if has(&["fetch", "browser", "url"]) {
+            ("Opening", line.to_string())
+        } else if has(&["read", "view"]) {
+            ("Reading", base(line))
+        } else {
+            return (self.title(), line.to_string());
+        };
+        (verb.into(), what)
+    }
+
     pub fn subject(&self) -> String {
         const KEYS: [&str; 9] = [
             "command",
@@ -157,6 +204,38 @@ impl Tool {
     }
 }
 
+fn reads(command: &str) -> Option<(&'static str, String)> {
+    let command = command.trim();
+    let command = match command.split_once("&&") {
+        Some((first, rest)) if first.starts_with("cd ") => rest.trim(),
+        _ => command,
+    };
+    if command.contains(['>', ';', '&', '\n', '$', '`']) {
+        return None;
+    }
+    let mut words = command.split('|').next()?.split_whitespace();
+    let program = words.next()?;
+    let words: Vec<&str> = words.collect();
+    match program {
+        "sed" if words.first() != Some(&"-n") => None,
+        "cat" | "head" | "tail" | "sed" | "nl" => {
+            let path = words.last().filter(|w| !w.starts_with('-'))?;
+            Some(("Reading", base(path.trim_matches(['"', '\'']))))
+        }
+        "ls" | "tree" => {
+            let path = words.iter().rfind(|w| !w.starts_with('-'));
+            Some(("Listing", path.map_or("files".into(), |p| base(p))))
+        }
+        "rg" | "grep" | "find" | "fd" => Some(("Searching", String::new())),
+        _ => None,
+    }
+}
+
+fn base(path: &str) -> String {
+    let path = path.trim_end_matches('/');
+    path.rsplit('/').next().unwrap_or(path).to_string()
+}
+
 fn exit_of(v: &Value) -> Option<String> {
     let label = match v {
         Value::String(s) if s.starts_with("exit ") => s.clone(),
@@ -176,7 +255,7 @@ fn args_of(v: &Value) -> Value {
 
 impl Item {
     fn new(kind: Kind) -> Self {
-        Self { kind, open: false }
+        Self { kind, open: None }
     }
 
     fn is_work(&self) -> bool {
@@ -288,19 +367,43 @@ impl Turn {
             s => format!("{}h {}m", s / 3600, s % 3600 / 60),
         };
         if self.running {
-            return format!("Working for {}", took(now().saturating_sub(self.started)));
+            let (verb, subject) = self.current();
+            return format!("{verb} {subject}").trim_end().to_string();
         }
         let verb = if self.interrupted {
             "Stopped"
         } else if self.failed {
             "Failed"
+        } else if self.only_thought() {
+            "Thought"
         } else {
             "Worked"
         };
         match (self.duration, verb) {
-            (Some(ms), "Worked") => format!("Worked for {}", took(ms)),
+            (Some(ms), "Worked" | "Thought") => format!("{verb} for {}", took(ms)),
             (Some(ms), _) => format!("{verb} after {}", took(ms)),
             (None, _) => verb.into(),
+        }
+    }
+
+    pub fn current(&self) -> (String, String) {
+        let mut busy = self.items.iter().filter_map(|i| match &i.kind {
+            Kind::Tool(tool) if !tool.done => Some(tool),
+            _ => None,
+        });
+        if let Some(tool) = busy.next() {
+            let (verb, what) = tool.doing();
+            return match busy.count() {
+                _ if what.is_empty() => (verb, what),
+                0 => (verb, what),
+                more => (verb, format!("{what} and {more} more")),
+            };
+        }
+        match self.items.last().map(|i| &i.kind) {
+            Some(Kind::Tool(tool)) => tool.doing(),
+            Some(Kind::Thinking(_)) => ("Thinking".into(), String::new()),
+            Some(Kind::Text(_)) => ("Writing".into(), String::new()),
+            _ => ("Working".into(), String::new()),
         }
     }
 
@@ -345,69 +448,50 @@ impl Turn {
         !self.running && !self.answer().is_empty()
     }
 
-    fn folded(&self, t: usize, end: usize, out: &mut Vec<Row>) {
-        let stopped = self.interrupted || self.failed;
-        let mut head = !stopped && !self.has_steps();
-        for (i, item) in self.items.iter().enumerate() {
-            let user = matches!(item.kind, Kind::User { .. });
-            if !head && (!user || i > 0) {
-                out.push(Row::Head(t));
-                head = true;
-            }
-            let shown = match &item.kind {
-                Kind::User { .. } => true,
-                Kind::Notice { level, .. } => *level != Level::Info,
-                Kind::Text(_) => stopped,
-                _ => false,
-            };
-            if shown || self.open || i >= end {
-                out.push(Row::Item(t, i));
-            }
-        }
-        if !head {
-            out.push(Row::Head(t));
-        }
-        if self.answered() || self.changed() > 0 {
-            out.push(Row::Foot(t));
-        }
+    pub fn only_thought(&self) -> bool {
+        let tool = |i: &Item| matches!(i.kind, Kind::Tool(_));
+        self.has_steps() && !self.items.iter().any(tool)
     }
 
-    fn rows(&self, t: usize, headline: bool, out: &mut Vec<Row>) {
-        let has_tool = self.items.iter().any(|i| matches!(i.kind, Kind::Tool(_)));
-        let grouped = self.running || self.interrupted || self.failed || has_tool;
-        let end = if self.running {
-            self.items.len()
-        } else {
-            self.work_end()
+    pub fn foldable(&self, steps: Steps) -> bool {
+        self.modes(steps).any(|m| m != Fold::Hidden)
+    }
+
+    pub fn opened(&self, steps: Steps) -> bool {
+        let usual = || self.modes(steps).all(|m| m != Fold::Folded);
+        self.foldable(steps) && self.open.unwrap_or_else(usual)
+    }
+
+    fn modes(&self, steps: Steps) -> impl Iterator<Item = Fold> + '_ {
+        self.items.iter().filter_map(move |i| steps.of(i))
+    }
+
+    fn rows(&self, t: usize, steps: Steps, out: &mut Vec<Row>) {
+        let end = self.work_end();
+        let stopped = self.interrupted || self.failed;
+        let foldable = self.foldable(steps);
+        let headed = match self.running {
+            true => self.has_steps() || self.answer().is_empty(),
+            false => stopped || foldable,
         };
-        if headline && !self.running {
-            return self.folded(t, end, out);
-        }
-        let partial = self.interrupted || self.failed;
-        let steps = self.items[..end]
-            .iter()
-            .filter(|i| !matches!(i.kind, Kind::User { .. }))
-            .count();
-        let shown = match (self.open || !grouped, self.running) {
-            (true, _) => steps,
-            (false, true) => 6,
-            (false, false) => 0,
-        };
-        let mut left = steps;
-        let mut head = !grouped;
+        let part = || self.modes(steps).any(|m| m == Fold::Open);
+        let told = self.running || stopped || !foldable || self.open.unwrap_or_else(part);
+        let mut head = !headed;
         for (i, item) in self.items.iter().enumerate() {
             let user = matches!(item.kind, Kind::User { .. });
             if !head && (!user || i > 0) {
                 out.push(Row::Head(t));
                 head = true;
             }
-            let hidden = i < end && !user && {
-                left -= 1;
-                left >= shown
+            let failed = matches!(&item.kind, Kind::Tool(tool) if tool.failed);
+            let shown = match (steps.of(item), &item.kind) {
+                (Some(Fold::Hidden), _) => failed,
+                (Some(mode), _) => self.open.unwrap_or(mode == Fold::Open),
+                (_, Kind::User { .. }) => true,
+                (_, Kind::Notice { level, .. }) if *level != Level::Info => true,
+                _ => told || i >= end,
             };
-            let loud = matches!(&item.kind, Kind::Notice { level, .. } if *level != Level::Info);
-            let said = partial && matches!(item.kind, Kind::Text(_));
-            if !hidden || loud || said {
+            if shown {
                 out.push(Row::Item(t, i));
             }
         }
@@ -420,10 +504,10 @@ impl Turn {
     }
 }
 
-pub fn rows(turns: &[Turn], queued: usize, headline: bool) -> Vec<Row> {
+pub fn rows(turns: &[Turn], queued: usize, steps: Steps) -> Vec<Row> {
     let mut out = Vec::new();
     for (t, turn) in turns.iter().enumerate() {
-        turn.rows(t, headline, &mut out);
+        turn.rows(t, steps, &mut out);
     }
     out.extend((0..queued).map(Row::Queued));
     out
@@ -435,6 +519,21 @@ pub fn files_of(v: &Value) -> Vec<PathBuf> {
         .flatten()
         .filter_map(|p| p.as_str().map(PathBuf::from))
         .collect()
+}
+
+fn unmarked(text: String, files: usize) -> String {
+    let mut out = text;
+    for _ in 0..files {
+        let Some(at) = out.find("[image: ") else {
+            break;
+        };
+        let Some(end) = out[at..].find(']') else {
+            break;
+        };
+        out.replace_range(at..=at + end, "");
+        out = out.trim().to_string();
+    }
+    out
 }
 
 pub fn from_history(items: &[Value]) -> Vec<Turn> {
@@ -461,10 +560,11 @@ pub fn from_history(items: &[Value]) -> Vec<Turn> {
         };
         closed = false;
         match kind {
-            "user" => turn.push(Kind::User {
-                text: text_of(item, "text"),
-                files: files_of(&item["attachments"]),
-            }),
+            "user" => {
+                let files = files_of(&item["attachments"]);
+                let text = unmarked(text_of(item, "text"), files.len());
+                turn.push(Kind::User { text, files });
+            }
             "thinking" => {
                 turn.push(Kind::Thinking(text_of(item, "text").trim().to_string()));
             }

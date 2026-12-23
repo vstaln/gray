@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use crate::app::{Act, Gray, Kinds, Tab};
 use crate::icons::GIcon;
+use crate::model::Fold;
 use crate::prefs::{CODE_SIZE, DENSITIES, TEXT_SIZE, WIDTHS, label, looks, number};
 use crate::theme::{Ink, Mode, Skin, hex, ink, titled};
 use crate::view::spinner;
@@ -20,6 +21,8 @@ const TABS: [(&str, Tab); 4] = [
     ("Shortcuts", Tab::Shortcuts),
     ("Plugins", Tab::Plugins),
 ];
+
+const TILES: usize = 5;
 
 fn row(title: impl Into<SharedString>, control: impl IntoElement, ink: &Ink) -> Div {
     h_flex()
@@ -185,7 +188,7 @@ impl Gray {
         let act = skin.wear();
         v_flex()
             .id(SharedString::from(format!("theme-{}", skin.id)))
-            .w(px(126.))
+            .w(px(124.))
             .gap(px(6.))
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)))
@@ -236,8 +239,16 @@ impl Gray {
             })
             .collect();
         let chosen = self.skin(dark).map(|s| s.id.clone());
-        let mut tiles = h_flex().flex_wrap().items_start().gap(px(14.)).py(px(16.));
-        for skin in self.skins.iter().filter(|s| s.dark == dark) {
+        let mut tiles = h_flex().flex_wrap().items_start().gap(px(12.)).py(px(16.));
+        let all: Vec<&Skin> = self.skins.iter().filter(|s| s.dark == dark).collect();
+        let mut few: Vec<&Skin> = all.iter().copied().take(TILES).collect();
+        if let Some(own) = all.iter().find(|s| Some(&s.id) == chosen.as_ref())
+            && !few.iter().any(|s| s.id == own.id)
+        {
+            few.pop();
+            few.push(own);
+        }
+        for skin in few {
             let on = chosen.as_ref().is_some_and(|c| *c == skin.id);
             tiles = tiles.child(self.tile(skin, on, ink, cx));
         }
@@ -284,6 +295,16 @@ impl Gray {
                 ink,
             ))
             .child(tiles)
+            .child(row(
+                "More themes",
+                Button::new("all-themes")
+                    .ghost()
+                    .label(format!("Browse all {}", all.len()))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.act(Act::Pick(Kinds::Themes), window, cx)
+                    })),
+                ink,
+            ))
             .child(row("Your colors", colors, ink))
             .child(section("Text", ink))
             .child(row(
@@ -375,7 +396,73 @@ impl Gray {
             Some(name) => format!("Undo changes made on top of {name}"),
             None => "Go back to Gray's own look".into(),
         };
+        let plain = self.prefs.plain();
+        let style = if plain { "plain" } else { "gray" };
+        let bar = if self.prefs.dithered() {
+            "dither"
+        } else {
+            "plain"
+        };
         v_flex()
+            .child(row(
+                "Style",
+                self.options(
+                    vec!["style"],
+                    style,
+                    &[("Gray", "gray"), ("Plain", "plain")],
+                    ink,
+                    cx,
+                ),
+                ink,
+            ))
+            .when(!plain, |s| {
+                s.child(row(
+                    "Background",
+                    self.options(
+                        vec!["art"],
+                        &self.prefs.art_name(),
+                        &[
+                            ("Athena", "athena"),
+                            ("Saturn", "saturn"),
+                            ("Glitch", "glitch"),
+                            ("Horizon", "horizon"),
+                            ("Victory", "victory"),
+                            ("None", "none"),
+                        ],
+                        ink,
+                        cx,
+                    ),
+                    ink,
+                ))
+                .when(self.prefs.art().is_some(), |s| {
+                    s.child(row(
+                        "Background in chats",
+                        self.options(
+                            vec!["art_in_chats"],
+                            if self.prefs.art_in_chats() {
+                                "dimmed"
+                            } else {
+                                "off"
+                            },
+                            &[("Dimmed", "dimmed"), ("Off", "off")],
+                            ink,
+                            cx,
+                        ),
+                        ink,
+                    ))
+                })
+                .child(row(
+                    "Top bar",
+                    self.options(
+                        vec!["bar"],
+                        bar,
+                        &[("Dither", "dither"), ("Plain", "plain")],
+                        ink,
+                        cx,
+                    ),
+                    ink,
+                ))
+            })
             .when(worn.is_some() || !looks().is_empty(), |s| {
                 s.child(row("Saved look", picker, ink))
             })
@@ -422,6 +509,13 @@ impl Gray {
         } else {
             "left"
         };
+        let steps = self.prefs.steps();
+        let shown = |mode| match mode {
+            Fold::Hidden => "hidden",
+            Fold::Folded => "folded",
+            Fold::Open => "open",
+        };
+        let modes = [("Hidden", "hidden"), ("Folded", "folded"), ("Open", "open")];
         let asked = if self.prefs.headline() {
             "headline"
         } else {
@@ -453,7 +547,7 @@ impl Gray {
                 self.options(
                     vec!["question"],
                     asked,
-                    &[("Headline", "headline"), ("Bubble", "bubble")],
+                    &[("Bubble", "bubble"), ("Headline", "headline")],
                     ink,
                     cx,
                 ),
@@ -461,31 +555,13 @@ impl Gray {
             ))
             .child(row("Width", width, ink))
             .child(row(
-                "Background",
-                self.options(
-                    vec!["art"],
-                    &self.prefs.art_name(),
-                    &[
-                        ("Athena", "athena"),
-                        ("Saturn", "saturn"),
-                        ("Glitch", "glitch"),
-                        ("Horizon", "horizon"),
-                        ("Victory", "victory"),
-                        ("None", "none"),
-                    ],
-                    ink,
-                    cx,
-                ),
+                "Thinking",
+                self.options(vec!["thinking"], shown(steps.thinking), &modes, ink, cx),
                 ink,
             ))
             .child(row(
-                "Keep steps open",
-                self.switch(
-                    "Keep steps open",
-                    vec!["open_steps"],
-                    self.prefs.open_steps(),
-                    cx,
-                ),
+                "Tools",
+                self.options(vec!["tools"], shown(steps.tools), &modes, ink, cx),
                 ink,
             ))
             .child(section("Sidebar", ink))
@@ -704,10 +780,19 @@ impl Gray {
                 ))
                 .child(install());
         }
+        let ring = cx.theme().ring;
+        let mut models = false;
         let mut out = v_flex().pt(ink.gap(16.));
         for plugin in &self.plugins {
             let name = plugin.name.clone();
             let busy = self.busy.contains(&plugin.name);
+            if plugin.models && !models {
+                models = true;
+                out = out.child(section("Model providers", ink));
+            }
+            let folds = plugin.enabled && !plugin.options.is_empty();
+            let open = folds && self.optioned.contains(&plugin.name);
+            let unfold = Act::Options(plugin.name.clone());
             out = out.child(
                 h_flex()
                     .min_h(ink.row(44.))
@@ -715,11 +800,28 @@ impl Gray {
                     .border_b(ink.edge)
                     .border_color(ink.line)
                     .child(
-                        div()
+                        h_flex()
+                            .id(SharedString::from(format!("unfold-{name}")))
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .child(plugin.title.clone()),
+                            .h(ink.row(36.))
+                            .gap(px(8.))
+                            .border_1()
+                            .border_color(transparent_black())
+                            .child(div().min_w_0().truncate().child(plugin.title.clone()))
+                            .when(folds, |s| {
+                                let mark = match open {
+                                    true => GIcon::ChevronDown,
+                                    false => GIcon::ChevronRight,
+                                };
+                                s.tab_index(0)
+                                    .cursor_pointer()
+                                    .focus_visible(|s| s.border_color(ring))
+                                    .child(Icon::new(mark).size(px(15.)).text_color(ink.mute))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.act(unfold.clone(), window, cx)
+                                    }))
+                            }),
                     )
                     .when(busy, |s| s.child(spinner(ink.mute)))
                     .child(
@@ -732,7 +834,7 @@ impl Gray {
                             })),
                     ),
             );
-            if !plugin.enabled {
+            if !open {
                 continue;
             }
             for option in &plugin.options {
