@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 use crate::app::{Gray, complain};
 use crate::icons::GIcon;
 use crate::prefs::{gray_home, read_object, strokes};
-use crate::theme::Ink;
+use crate::theme::{Ink, px};
 use crate::view::spinner;
 
 static ALL: RwLock<Vec<Action>> = RwLock::new(Vec::new());
