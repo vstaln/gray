@@ -61,7 +61,7 @@ alone.
   "density": "normal",
   "corners": 0,
   "lines": false,
-  "tools": "open",
+  "tools": "listed",
   "sidebar": {
     "side": "left",
     "items": ["new", "search", "/compact"],
@@ -82,7 +82,7 @@ alone.
 | `lines` | divider lines between areas | `false` |
 | `width` | conversation column: `narrow`, `medium`, `wide`, `full` | `medium` |
 | `thinking` | `hidden`, `folded` or `open` | `folded` |
-| `tools` | `hidden`, `folded` or `open`; a failed tool shows even when hidden | `folded` |
+| `tools` | `hidden`, `folded` (one line for the turn), `listed` (one line for each tool) or `open` (each tool with its input and output); a failed tool shows even when hidden | `listed` |
 | `notify` | a desktop notification when a turn finishes, fails or asks while the window is not focused | `true` |
 | `sidebar.side` | `left`, `right` | `left` |
 | `sidebar.items` | ordered list of `inbox`, `new`, `search`, `projects`, `plugins` or any slash command; what is left out is hidden | `new`, `search` |

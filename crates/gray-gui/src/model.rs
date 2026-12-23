@@ -64,6 +64,7 @@ pub struct Item {
 pub enum Fold {
     Hidden,
     Folded,
+    Listed,
     Open,
 }
 
@@ -534,7 +535,8 @@ impl Turn {
         let stopped = self.interrupted || self.failed;
         let foldable = self.foldable(steps);
         let headed = !self.running && (stopped || foldable);
-        let part = || self.modes(steps).any(|m| m == Fold::Open);
+        let listed = |m| matches!(m, Fold::Listed | Fold::Open);
+        let part = || self.modes(steps).any(listed);
         let told = self.running || stopped || !foldable || self.open.unwrap_or_else(part);
         let mut head = !headed;
         for (i, item) in self.items.iter().enumerate() {
@@ -546,7 +548,7 @@ impl Turn {
             let failed = matches!(&item.kind, Kind::Tool(tool) if tool.failed);
             let shown = match (steps.of(item), &item.kind) {
                 (Some(Fold::Hidden), _) => failed,
-                (Some(mode), _) => self.open.unwrap_or(mode == Fold::Open),
+                (Some(mode), _) => self.open.unwrap_or(listed(mode)),
                 (_, Kind::User { .. } | Kind::Report(_) | Kind::Relay { .. }) => true,
                 (_, Kind::Notice { level, .. }) if *level != Level::Info => true,
                 _ => told || i >= end,

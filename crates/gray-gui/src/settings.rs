@@ -540,9 +540,16 @@ impl Gray {
         let shown = |mode| match mode {
             Fold::Hidden => "hidden",
             Fold::Folded => "folded",
+            Fold::Listed => "listed",
             Fold::Open => "open",
         };
-        let modes = [("Hidden", "hidden"), ("Folded", "folded"), ("Open", "open")];
+        let modes = [
+            ("Hidden", "hidden"),
+            ("Folded", "folded"),
+            ("Listed", "listed"),
+            ("Open", "open"),
+        ];
+        let thoughts = [modes[0], modes[1], modes[3]];
         let asked = if self.prefs.headline() {
             "headline"
         } else {
@@ -583,7 +590,7 @@ impl Gray {
             .child(row("Width", width, ink))
             .child(row(
                 "Thinking",
-                self.options(vec!["thinking"], shown(steps.thinking), &modes, ink, cx),
+                self.options(vec!["thinking"], shown(steps.thinking), &thoughts, ink, cx),
                 ink,
             ))
             .child(row(

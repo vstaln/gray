@@ -194,7 +194,7 @@ fn defaults() -> Map<String, Value> {
         "code_size": CODE_SIZE,
         "width": "medium",
         "thinking": "folded",
-        "tools": "open",
+        "tools": "listed",
         "zoom": 100,
         "notify": true,
         "home": "inbox",
@@ -546,7 +546,8 @@ impl Prefs {
     }
 
     pub fn steps(&self) -> Steps {
-        let mode = |key| match self.word(&[key], &["folded", "open", "hidden"]) {
+        let mode = |key| match self.word(&[key], &["folded", "listed", "open", "hidden"]) {
+            "listed" => Fold::Listed,
             "open" => Fold::Open,
             "hidden" => Fold::Hidden,
             _ => Fold::Folded,
