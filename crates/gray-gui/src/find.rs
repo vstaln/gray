@@ -344,6 +344,7 @@ impl Gray {
         let here = find.here().map(|(place, _)| place);
         let before = find.opened.take_if(|(place, ..)| Some(*place) != here);
         let mut opened = find.opened.take();
+        let mut moved = before.is_some();
         let Some(conv) = self.by_key(key) else { return };
         if let Some(((t, i), was)) = before
             && let Some(old) = conv.turns.get_mut(t)
@@ -358,6 +359,7 @@ impl Gray {
             && let Some(turn) = conv.turns.get_mut(t)
             && !matches!(turn.items[i].kind, Kind::User { .. } | Kind::Text(_))
         {
+            moved |= opened.is_none();
             opened.get_or_insert(((t, i), was(turn, i)));
             turn.open = Some(true);
             turn.items[i].open = Some(true);
@@ -380,7 +382,14 @@ impl Gray {
             let talk = &self.talks[side];
             if let Some(ix) = talk.rows.iter().position(|r| *r == Row::Item(t, i)) {
                 talk.list.pause_following_tail();
-                talk.list.scroll_to_reveal_item(ix);
+                if moved {
+                    talk.list.scroll_to(ListOffset {
+                        item_ix: ix,
+                        offset_in_item: gpui_kit::px(0.),
+                    });
+                } else {
+                    talk.list.scroll_to_reveal_item(ix);
+                }
             }
         }
         let names: Vec<String> = cx.global::<Marks>().held.keys().cloned().collect();
