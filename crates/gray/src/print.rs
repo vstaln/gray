@@ -1295,6 +1295,23 @@ async fn run_print_inner(
     }
     log::debug!(target: "gray_timing", "spawn_to_ready_ms={}", crate::turn_caps::process_start().elapsed().as_millis());
 
+    let trajectory = config.trajectory.as_ref().map(|path| {
+        std::sync::Mutex::new(crate::trajectory::Trajectory::new(
+            path.clone(),
+            session_id.as_str(),
+            config.model.as_deref(),
+            config.thinking_effort.clone(),
+            agent.system_prompt(),
+            agent.tool_defs(),
+        ))
+    });
+    let record_user = |message: &Message| {
+        if let Some(mut t) = trajectory.as_ref().and_then(|t| t.lock().ok()) {
+            t.user(message);
+        }
+    };
+    record_user(&user_msg);
+
     let sigint_cancel = cancel.clone();
     let sigint_task = tokio::spawn(async move {
         if tokio::signal::ctrl_c().await.is_ok() {
@@ -1329,6 +1346,9 @@ async fn run_print_inner(
                 Some(u) => u.accumulate(usage),
                 None => turn_usage = Some(*usage),
             }
+        }
+        if let Some(mut t) = trajectory.as_ref().and_then(|t| t.lock().ok()) {
+            t.event(ev);
         }
         if render_err.is_some() {
             return;
@@ -1434,12 +1454,10 @@ async fn run_print_inner(
             } else {
                 eprintln!("Usage limit reset \u{b7} continuing the session");
             }
+            let go_on = Message::user(CONTINUE_AFTER_QUOTA);
+            record_user(&go_on);
             run_result = agent
-                .run_streaming(
-                    gray_core::message::Message::user(CONTINUE_AFTER_QUOTA),
-                    ctx.clone(),
-                    &mut on_event,
-                )
+                .run_streaming(go_on, ctx.clone(), &mut on_event)
                 .await
                 .map_err(map_err);
             continue;
@@ -1474,12 +1492,10 @@ async fn run_print_inner(
             .map(|n| format!("{}\n{n}", crate::composer::transcript::BG_NOTICE_MARKER))
             .collect::<Vec<_>>()
             .join("\n\n");
+        let notice = Message::user_injected(text);
+        record_user(&notice);
         run_result = agent
-            .run_streaming(
-                gray_core::message::Message::user_injected(text),
-                ctx.clone(),
-                &mut on_event,
-            )
+            .run_streaming(notice, ctx.clone(), &mut on_event)
             .await
             .map_err(map_err);
     }

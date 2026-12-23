@@ -45,6 +45,7 @@ pub(crate) mod term_signals;
 pub(crate) mod text_width;
 pub mod theme;
 pub mod tool_fmt;
+pub(crate) mod trajectory;
 pub mod tui;
 pub mod turn_caps;
 pub mod update;
@@ -624,6 +625,13 @@ pub struct Cli {
         help = "Stop the turn after SECS wall-clock seconds"
     )]
     pub max_wall_secs: Option<u64>,
+
+    #[arg(
+        long,
+        value_name = "FILE",
+        help = "Write the run to FILE as an ATIF trajectory, updated as it goes (with -p)"
+    )]
+    pub trajectory: Option<std::path::PathBuf>,
 
     #[command(subcommand)]
     pub command: Option<Commands>,
