@@ -808,21 +808,52 @@ fn input_click_pos(tui: &Tui, m: &crossterm::event::MouseEvent) -> Option<usize>
     if tui.search.is_some() || text.is_empty() || m.row < hit.top || m.row >= hit.top + hit.rows {
         return None;
     }
-    let chips = super::draw::attachment_cells(&tui.attachments, text);
     let row = (m.row - hit.top).clamp(1, hit.rows.saturating_sub(2).max(1)) as usize;
-    let target = (row, m.column.saturating_sub(hit.x) as usize);
+    Some(draft_pos_at(
+        tui,
+        (row, m.column.saturating_sub(hit.x) as usize),
+    ))
+}
+
+fn draft_cell(tui: &Tui, pos: usize) -> (usize, usize) {
+    let text = tui.textarea.text();
+    let width = tui
+        .input_hit
+        .as_ref()
+        .map_or(tui.last_width as usize, |hit| hit.width);
+    let chips = super::draw::attachment_cells(&tui.attachments, text);
+    let b = super::draw::widgets::build_input_box(text, pos, width, None, None, &chips, None);
+    (b.cur_row, b.cur_col)
+}
+
+fn draft_pos_at(tui: &Tui, target: (usize, usize)) -> usize {
+    let text = tui.textarea.text();
     let bounds: Vec<usize> = text
         .char_indices()
         .map(|(i, _)| i)
         .chain(std::iter::once(text.len()))
         .collect();
-    let at = |pos: usize| {
-        let b =
-            super::draw::widgets::build_input_box(text, pos, hit.width, None, None, &chips, None);
-        (b.cur_row, b.cur_col)
-    };
-    let idx = bounds.partition_point(|&p| at(p) <= target);
-    Some(bounds[idx.saturating_sub(1)])
+    let idx = bounds.partition_point(|&p| draft_cell(tui, p) <= target);
+    bounds[idx.saturating_sub(1)]
+}
+
+fn move_row(tui: &mut Tui, down: bool) -> bool {
+    let (row, col) = draft_cell(tui, tui.textarea.cursor());
+    let edge = if down { tui.textarea.text().len() } else { 0 };
+    if row == draft_cell(tui, edge).0 {
+        return false;
+    }
+    let col = tui.textarea.preferred_col().unwrap_or(col);
+    let row = if down { row + 1 } else { row - 1 };
+    let pos = draft_pos_at(tui, (row, col));
+    tui.textarea.move_to_row_pos(pos, col, down);
+    true
+}
+
+fn move_to_first_row_end(tui: &mut Tui) {
+    let (row, _) = draft_cell(tui, 0);
+    let pos = draft_pos_at(tui, (row, usize::MAX));
+    tui.textarea.set_cursor(pos);
 }
 
 fn try_submit(tui: &mut Tui) -> Option<(String, Vec<PathBuf>)> {

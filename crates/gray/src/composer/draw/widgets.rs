@@ -147,7 +147,7 @@ pub(crate) fn wrap_line(chars: &[char], content_w: usize, cursor: Option<usize>)
     let at = cursor.map(|c| {
         let row = rows
             .iter()
-            .position(|&(_, end)| c <= end)
+            .position(|&(_, end)| c < end)
             .unwrap_or(rows.len() - 1);
         let (s, e) = rows[row];
         (
