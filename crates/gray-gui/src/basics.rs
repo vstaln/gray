@@ -2,8 +2,9 @@ use std::fs::{File, OpenOptions, TryLockError, create_dir_all};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::v_flex;
+use gpui_kit::component::{Disableable, Sizable, v_flex};
 use gpui_kit::*;
 use serde_json::Value;
 
@@ -109,8 +110,17 @@ impl Gray {
                 })
                 .collect()
         };
+        let busy = self.busy.contains("update");
+        let update = Button::new("update-gray")
+            .ghost()
+            .small()
+            .label(if busy { "Updating" } else { "Update" })
+            .disabled(busy)
+            .on_click(cx.listener(|this, _, window, cx| this.act(Act::Run("update"), window, cx)));
+        let version = concat!("Version ", env!("CARGO_PKG_VERSION"));
         v_flex()
             .child(section("Gray", ink))
+            .child(row(version, update, ink))
             .children(rows(&ENGINE))
             .child(section("Terminal", ink))
             .children(rows(&TERMINAL))

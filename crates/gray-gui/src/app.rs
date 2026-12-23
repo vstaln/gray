@@ -279,6 +279,7 @@ pub enum Kinds {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
+    General,
     Layout,
     Appearance,
     Shortcuts,
@@ -1502,11 +1503,13 @@ impl Gray {
             return;
         }
         window.push_notification(Notification::new().message("Updating Gray."), cx);
+        cx.notify();
         let task = cx.background_executor().spawn(async { update::run() });
         cx.spawn_in(window, async move |this, cx| {
             let done = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.busy.remove("update");
+                cx.notify();
                 let changed = match done {
                     Ok(changed) => changed,
                     Err(e) => return complain(e, window, cx),
@@ -3563,7 +3566,7 @@ impl Gray {
             Act::Settings => {
                 self.settings = match self.settings {
                     Some(_) => None,
-                    None => Some(Tab::Layout),
+                    None => Some(Tab::General),
                 };
                 self.refocus(window, cx);
             }

@@ -18,7 +18,8 @@ use crate::theme::{Ink, Mode, Skin, hex, ink, titled};
 use crate::view::spinner;
 use crate::views::{self, Place};
 
-const TABS: [(&str, Tab); 4] = [
+const TABS: [(&str, Tab); 5] = [
+    ("General", Tab::General),
     ("Layout", Tab::Layout),
     ("Appearance", Tab::Appearance),
     ("Shortcuts", Tab::Shortcuts),
@@ -1068,13 +1069,14 @@ impl Gray {
 
     pub fn settings(&self, hidden: bool, cx: &mut Context<Self>) -> AnyElement {
         let ink = ink(cx);
-        let tab = self.settings.unwrap_or(Tab::Layout);
+        let tab = self.settings.unwrap_or(Tab::General);
         let tabs = TABS
             .into_iter()
             .map(|(name, t)| (name.to_string(), t == tab, Act::Tab(t)))
             .collect();
         let body = match tab {
-            Tab::Layout => self.layout(&ink, cx).child(self.basics(&ink, cx)),
+            Tab::General => self.basics(&ink, cx),
+            Tab::Layout => self.layout(&ink, cx),
             Tab::Appearance => self.appearance(&ink, cx),
             Tab::Shortcuts => self.shortcuts(&ink, cx),
             Tab::Plugins => self.plugins(&ink, cx),

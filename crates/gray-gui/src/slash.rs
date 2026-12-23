@@ -17,7 +17,7 @@ pub fn route(line: &str, known: &[(String, String)]) -> Option<Route> {
         "theme" if bare => Route::Window(Act::Run("theme")),
         "new" | "clear" | "reset" => Route::Window(Act::New),
         "resume" | "sessions" => Route::Window(Act::Pick(Kinds::Everything)),
-        "settings" => Route::Window(Act::Tab(Tab::Layout)),
+        "settings" => Route::Window(Act::Tab(Tab::General)),
         "plugins" if bare => Route::Window(Act::Tab(Tab::Plugins)),
         "quit" | "exit" => Route::Window(Act::Run("quit")),
         "update" | "upgrade" => Route::Window(Act::Run("update")),

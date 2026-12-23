@@ -406,7 +406,7 @@ impl Gray {
                         GIcon::Settings,
                         self.settings.is_some_and(|tab| tab != app::Tab::Plugins),
                         match self.settings {
-                            Some(app::Tab::Plugins) => Act::Tab(app::Tab::Layout),
+                            Some(app::Tab::Plugins) => Act::Tab(app::Tab::General),
                             _ => Act::Settings,
                         },
                         cx,
