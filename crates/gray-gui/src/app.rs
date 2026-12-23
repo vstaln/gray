@@ -19,6 +19,7 @@ use crate::icons::{self, GIcon};
 use crate::model::{self, Fold, Kind, Level, Row, Turn, clock, day, text_of};
 use crate::plugins::{self, Field, Plugin};
 use crate::prefs::{self, COMMANDS, Prefs, Shortcut};
+use crate::slash::{self, Route};
 use crate::terminal::Drawer;
 use crate::theme::{self, Skin};
 use crate::views::{self, Place};
@@ -173,6 +174,7 @@ pub struct Conv {
     outbox: Vec<(&'static str, Value)>,
     pending: HashMap<u64, &'static str>,
     rewriting: bool,
+    spoke: bool,
     stale: bool,
     pub running: bool,
     worked: bool,
@@ -1959,8 +1961,11 @@ impl Gray {
                 }
                 match asked {
                     Some("command") => {
+                        let spoke = std::mem::take(&mut conv.spoke);
                         if std::mem::take(&mut conv.rewriting) {
                             conv.post("history", json!({"type": "history"}));
+                        } else if ok && let Some(turn) = conv.turns.last_mut() {
+                            slash::close(turn, spoke);
                         }
                         conv.post("status", json!({"type": "status"}));
                         self.refresh_changes(cx);
@@ -3255,20 +3260,16 @@ impl Gray {
             return;
         }
         if let Some(line) = text.strip_prefix('/') {
-            let own = match line {
-                "models" | "model" => Some(Act::Pick(Kinds::Models)),
-                "new" | "clear" => Some(Act::New),
-                "resume" | "sessions" => Some(Act::Pick(Kinds::Everything)),
-                _ => None,
-            };
-            if let Some(act) = own {
+            if let Some(route) = slash::route(line, &self.commands) {
                 self.fill("", window, cx);
-                return self.act(act, window, cx);
-            }
-            let name = line.split_whitespace().next().unwrap_or_default();
-            if self.commands.iter().any(|(known, _)| known == name) {
-                self.fill("", window, cx);
-                self.run_command(line, window, cx);
+                match route {
+                    Route::Window(act) => return self.act(act, window, cx),
+                    Route::Engine => self.run_command(line, window, cx),
+                    Route::Terminal => {
+                        let said = slash::needs_terminal(line);
+                        window.push_notification(Notification::new().message(said), cx);
+                    }
+                }
                 self.sync(cx);
                 return;
             }
@@ -3417,6 +3418,7 @@ impl Gray {
             return;
         }
         conv.rewriting = rewrites;
+        conv.spoke = false;
         conv.worked = true;
         if !rewrites {
             let mut turn = Turn::new(model::now());
@@ -3980,7 +3982,9 @@ impl Conv {
         window: &mut Window,
         cx: &mut Context<Gray>,
     ) {
+        let text = slash::readable(&text);
         if text.trim().is_empty() {
+            self.spoke = true;
             return;
         }
         let quiet = self.pending.values().any(|k| *k == "set_model");

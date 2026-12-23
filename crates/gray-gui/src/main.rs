@@ -15,6 +15,7 @@ mod model;
 mod plugins;
 mod prefs;
 mod settings;
+mod slash;
 mod terminal;
 mod theme;
 mod view;
