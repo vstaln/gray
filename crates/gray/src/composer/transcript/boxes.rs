@@ -566,6 +566,15 @@ impl Tui {
                                 super::SyntheticNotice::Dim(line) => {
                                     self.push_dim(format!("\u{2b22} {line}"));
                                 }
+                                super::SyntheticNotice::Job(card) => {
+                                    let (header, body) = crate::repl::notice::job_card_lines(&card);
+                                    self.push_tool_box(header, body);
+                                }
+                                super::SyntheticNotice::Monitor(card) => {
+                                    let (header, body) =
+                                        crate::repl::notice::monitor_card_lines(&card);
+                                    self.push_tool_box(header, body);
+                                }
                                 super::SyntheticNotice::Subagent(card) => {
                                     let (header, body) =
                                         crate::repl::notice::cron_card_lines(&card, self.width());

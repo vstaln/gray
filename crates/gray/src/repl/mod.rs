@@ -1104,6 +1104,13 @@ pub async fn run_repl_mode(
                             let (header, body) = notice::job_card_lines(j);
                             shared.lock().expect("tui lock").push_tool_box(header, body);
                         }
+                        (notice::WakeCard::Monitor(m), Some((shared, _))) => {
+                            let (header, body) = notice::monitor_card_lines(m);
+                            shared.lock().expect("tui lock").push_tool_box(header, body);
+                        }
+                        (notice::WakeCard::Monitor(m), None) => {
+                            say(None, &format!("monitor \u{b7} {}", m.name))
+                        }
                         (notice::WakeCard::Spec(spec), tui) => {
                             say_spec_card(tui.map(|(s, _)| s), spec);
                         }

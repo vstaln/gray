@@ -1337,9 +1337,12 @@ impl Gray {
             }
             Kind::Report(report) => {
                 let color = if report.failed { ink.del } else { ink.mute };
-                let glyph = Icon::new(GIcon::Bot).size(px(14.)).text_color(color);
-                let mut title = format!("Subagent {}", report.name);
-                if report.failed {
+                let (icon, mut title) = match report.event {
+                    true => (GIcon::SquareTerminal, report.name.clone()),
+                    false => (GIcon::Bot, format!("Subagent {}", report.name)),
+                };
+                let glyph = Icon::new(icon).size(px(14.)).text_color(color);
+                if report.failed && !report.event {
                     title.push_str(", failed");
                 }
                 if report.took > 0 {
@@ -1351,14 +1354,17 @@ impl Gray {
                     .gap(px(12.))
                     .text_size(ink.size(15.))
                     .line_height(ink.size(24.))
-                    .child(markdown(id("report"), &report.text, cx))
+                    .child(match report.event {
+                        true => verbatim(id("report"), "", &report.text, cx).into_any_element(),
+                        false => markdown(id("report"), &report.text, cx).into_any_element(),
+                    })
                     .when(!report.files.is_empty(), |s| {
                         s.child(pictures(&report.files))
                     })
                     .into_any_element();
                 let glyph = glyph.into_any_element();
-                let none = String::new();
-                self.step((side, t, i), glyph, title, none, detail, ink, cx)
+                let summary = report.summary.clone();
+                self.step((side, t, i), glyph, title, summary, detail, ink, cx)
             }
             Kind::Notice { level, text } => div()
                 .text_size(ink.size(14.))

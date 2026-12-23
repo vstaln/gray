@@ -678,6 +678,71 @@ const NUDGE_LINE_PREFIXES: &[&str] = &["Continue the pending user request"];
 pub(crate) enum SyntheticNotice {
     Dim(String),
     Subagent(Box<crate::session_mailbox::CronCard>),
+    Job(crate::repl::notice::JobCard),
+    Monitor(MonitorCard),
+}
+
+pub(crate) const MONITOR_OPEN: &str = "<monitor-event ";
+const MONITOR_CLOSE: &str = "</monitor-event>";
+const MONITOR_NOTE: &str = "This is output from the command you are monitoring";
+const MONITOR_WAKE: &str = "monitor \u{b7} ";
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct MonitorCard {
+    pub name: String,
+    pub body: String,
+    pub ended: Option<String>,
+}
+
+impl MonitorCard {
+    fn read(open: &str, lines: &[&str]) -> Self {
+        let attribute = |key: &str| {
+            let (_, rest) = open.split_once(&format!("{key}=\""))?;
+            let end = rest.find("\" id=\"").or_else(|| rest.rfind('"'))?;
+            Some(rest[..end].to_string())
+        };
+        let id = open
+            .rsplit_once(" id=\"")
+            .and_then(|(_, rest)| rest.split_once('"'))
+            .map_or("", |(id, _)| id);
+        let ending = format!("[monitor {id} ");
+        let ended = lines
+            .last()
+            .and_then(|l| l.strip_prefix(&ending)?.strip_suffix(']'))
+            .map(str::to_string);
+        let kept = lines.len() - usize::from(ended.is_some());
+        Self {
+            name: attribute("description").unwrap_or_else(|| id.to_string()),
+            body: lines[..kept].join("\n").trim().to_string(),
+            ended,
+        }
+    }
+
+    pub fn of(prompt: &str) -> Option<Self> {
+        let (_, notices) = split_synthetic_prompt(prompt);
+        notices.into_iter().find_map(|n| match n {
+            SyntheticNotice::Monitor(card) => Some(card),
+            _ => None,
+        })
+    }
+
+    pub fn gist(&self) -> String {
+        let last = self.body.lines().rfind(|l| !l.trim().is_empty());
+        let line = last.unwrap_or_default().trim();
+        let stamp = |c: char| c.is_ascii_digit() || "-:.,/TZ+[] ".contains(c);
+        let told = line.trim_start_matches(stamp);
+        let cut = line.len() - told.len();
+        match cut >= 8 && line[..cut].contains(':') && !told.is_empty() {
+            true => told.to_string(),
+            false => line.to_string(),
+        }
+    }
+
+    pub fn failed(&self) -> bool {
+        self.ended
+            .as_deref()
+            .is_some_and(|e| !matches!(e, "exited with code 0" | "stopped"))
+    }
 }
 
 pub(crate) fn split_synthetic_prompt(text: &str) -> (String, Vec<SyntheticNotice>) {
@@ -688,8 +753,28 @@ pub(crate) fn split_synthetic_prompt(text: &str) -> (String, Vec<SyntheticNotice
     let mut hidden = false;
     let mut in_kit_tag = false;
     let mut report: Option<Vec<&str>> = None;
+    let mut monitor: Option<(&str, Vec<&str>)> = None;
+    let closes = text.contains(MONITOR_CLOSE);
     for line in text.lines() {
         let trimmed = line.trim();
+        if let Some((open, mut lines)) = monitor.take() {
+            if trimmed == MONITOR_CLOSE {
+                notices.push(SyntheticNotice::Monitor(MonitorCard::read(open, &lines)));
+            } else {
+                lines.push(line);
+                monitor = Some((open, lines));
+            }
+            continue;
+        }
+        if closes && line.starts_with(MONITOR_OPEN) {
+            finish_report(&mut report, &mut notices);
+            in_notice = false;
+            monitor = Some((line, Vec::new()));
+            continue;
+        }
+        if closes && line.starts_with(MONITOR_NOTE) {
+            continue;
+        }
         if matches!(
             trimmed,
             "<kit>" | "<kit-update>" | "<toolbox>" | "<toolbox-update>" | "<command-prompt>"
@@ -721,6 +806,9 @@ pub(crate) fn split_synthetic_prompt(text: &str) -> (String, Vec<SyntheticNotice
             continue;
         }
         if let Some(card) = line.strip_prefix(WAKE_MARKER) {
+            if closes && card.starts_with(MONITOR_WAKE) {
+                continue;
+            }
             visible.clear();
             notices.push(SyntheticNotice::Dim(card.trim().to_string()));
             continue;
@@ -740,7 +828,10 @@ pub(crate) fn split_synthetic_prompt(text: &str) -> (String, Vec<SyntheticNotice
             lines.push(line);
         } else if in_notice {
             if !hidden && !captured && !line.trim().is_empty() {
-                notices.push(SyntheticNotice::Dim(line.trim().to_string()));
+                notices.push(match crate::repl::notice::parse_job_notice(line.trim()) {
+                    Some(job) => SyntheticNotice::Job(job),
+                    None => SyntheticNotice::Dim(line.trim().to_string()),
+                });
                 captured = true;
             }
         } else {

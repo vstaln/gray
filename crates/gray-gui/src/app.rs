@@ -4204,7 +4204,7 @@ impl Gray {
     pub fn unfolded(&self, side: usize, t: usize, i: usize) -> bool {
         let item = &self.conv_at(side).turns[t].items[i];
         let thought = matches!(item.kind, Kind::Thinking(_));
-        let usual = matches!(item.kind, Kind::Report(_))
+        let usual = matches!(&item.kind, Kind::Report(r) if !r.event)
             || thought && self.prefs.steps().thinking == Fold::Open;
         item.open.unwrap_or(usual)
     }
