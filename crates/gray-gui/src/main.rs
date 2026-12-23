@@ -7,6 +7,7 @@ mod content;
 mod dither;
 mod engine;
 mod files;
+mod flash;
 mod git;
 mod home;
 mod icons;

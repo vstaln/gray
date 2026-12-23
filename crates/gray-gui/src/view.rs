@@ -18,6 +18,7 @@ use crate::app::{
 };
 use crate::dither::{dither, gauge};
 use crate::files::Shown;
+use crate::flash;
 use crate::icons::GIcon;
 use crate::model::{Item, Kind, Level, Row, Tool, ago, text_of};
 use crate::plugins;
@@ -74,11 +75,7 @@ fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, cx: &App) -> Div {
                                 .xsmall()
                                 .icon(Icon::new(GIcon::Copy).text_color(mute))
                                 .tooltip("Copy")
-                                .on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(
-                                        code.to_string(),
-                                    ))
-                                }),
+                                .on_click(move |_, _, cx| flash::copy(code.to_string(), cx)),
                         ),
                 )
         })
@@ -900,9 +897,10 @@ impl Gray {
             .invisible()
             .group_hover("asked", |s| s.visible())
             .when(!text.is_empty(), |s| {
-                s.child(button("Copy", GIcon::Copy).on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
-                }))
+                s.child(
+                    button("Copy", GIcon::Copy)
+                        .on_click(move |_, _, cx| flash::copy(text.clone(), cx)),
+                )
             })
             .child(button("Edit", GIcon::Compose).on_click(cx.listener(
                 move |this, _, window, cx| {
@@ -1027,9 +1025,7 @@ impl Gray {
                                 .xsmall()
                                 .child(Icon::new(GIcon::Copy).size(px(14.)).text_color(ink.mute))
                                 .tooltip("Copy")
-                                .on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(answer.clone()))
-                                }),
+                                .on_click(move |_, _, cx| flash::copy(answer.clone(), cx)),
                         ),
                 )
             })
@@ -2508,6 +2504,7 @@ impl Render for Gray {
                     window.focus_next(cx);
                 }
             }))
+            .capture_action(cx.listener(Self::copying))
             .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
                 if this.move_pick(-1, cx) {
                     cx.stop_propagation();
@@ -2589,5 +2586,6 @@ impl Render for Gray {
             .when(docked && !left, |s| s.child(self.sidebar(cx)))
             .children(drawer)
             .children(self.overlay(cx))
+            .child(flash::view(cx))
     }
 }

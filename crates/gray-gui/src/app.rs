@@ -14,6 +14,7 @@ use crate::changes::{self, Note, Review};
 use crate::content::Seek;
 use crate::engine::{Engine, EngineMsg, query};
 use crate::files::{Node, Shown};
+use crate::flash;
 use crate::git;
 use crate::icons::{self, GIcon};
 use crate::model::{self, Fold, Kind, Level, Row, Turn, clock, day, text_of};
@@ -3026,9 +3027,11 @@ impl Gray {
                 }
             }
             Act::Archive(id) => {
-                if !self.archived.remove(&id) {
+                let back = self.archived.remove(&id);
+                if !back {
                     self.archived.insert(id);
                 }
+                flash::show(if back { "Restored" } else { "Archived" }, cx);
                 self.save_window();
             }
             Act::Archived => self.show_archived = !self.show_archived,
@@ -3063,6 +3066,7 @@ impl Gray {
                         self.look_name
                             .update(cx, |i, cx| i.set_value("", window, cx));
                         self.reload(window, cx);
+                        flash::show("Saved", cx);
                     }
                     Err(e) => complain(e, window, cx),
                 }
