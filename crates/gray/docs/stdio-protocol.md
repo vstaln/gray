@@ -61,7 +61,7 @@ Turn-local events carry `turn_id` + `req`; ambient ones carry `req: null`.
 | type | fields |
 |------|--------|
 | `hello` | `gray_version`, `cwd`, `model`, `effort`, `provider_id`, `base_url`, `unconfigured` (always the first row) |
-| `turn_start` | `prompt`, `items?` (background turns: the prompt as `history` items) |
+| `turn_start` | `prompt`, `items?` (background turns and plugin commands: the prompt as `history` items) |
 | `text` | `delta` |
 | `thinking` | `delta` |
 | `tool_start` | `id`, `name` |
@@ -70,7 +70,7 @@ Turn-local events carry `turn_id` + `req`; ambient ones carry `req: null`.
 | `tool_result` | `id`, `name`, `args`, `output`, `exit?`, `is_error` (output ~8K, secrets redacted) |
 | `usage` | `step: true`, `usage` |
 | `turn_usage` | `usage`, `stop_reason` |
-| `steered` | `text` |
+| `steered` | `text`, `items` (the text as `history` items) |
 | `compacted` | `tokens_before/after`, `messages_before/after`, `reason` |
 | `notice` | `kind`, `cause` |
 | `say` | `level`, `text`, `kind?` — anything the REPL would print; `in_turn` repeats in the next `turn_start` `items` |

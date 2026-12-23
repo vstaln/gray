@@ -43,6 +43,9 @@ pub(crate) fn real_user_text(message: &Message) -> Option<String> {
 pub(crate) fn is_synthetic_user_text(text: &str) -> bool {
     let head = text.trim_start();
     SYNTHETIC_USER_PREFIXES.iter().any(|p| head.starts_with(p))
+        || text
+            .lines()
+            .any(|l| l.starts_with(crate::composer::transcript::WAKE_MARKER))
 }
 
 pub(super) fn user_summary_text(message: &Message) -> String {

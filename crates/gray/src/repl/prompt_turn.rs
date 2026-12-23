@@ -683,7 +683,9 @@ fn take_steerable(
 ) -> Option<String> {
     loop {
         let (text, images) = queued.front()?;
-        if !images.is_empty() || text.starts_with('/') {
+        let command =
+            text.starts_with('/') && !crate::composer::transcript::is_command_prompt(text);
+        if !images.is_empty() || command {
             return None;
         }
         let (text, _) = queued.pop_front().expect("front checked above");
@@ -749,6 +751,9 @@ fn steer_inbox(tui: Option<&crate::composer::SharedTui>, sid: Option<&str>) -> O
                 let mut t = shared.lock().expect("tui lock");
                 let (header, body) = super::notice::spec_card_lines(spec, t.width());
                 t.push_tool_box(header, body);
+            }
+            (Some(c), None, _) if crate::stdio::is_active() && c.name.starts_with("subagent/") => {
+                crate::stdio::emit_say_in_turn(&d.card)
             }
             _ => say(tui, &d.card),
         }

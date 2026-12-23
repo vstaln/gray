@@ -2129,6 +2129,7 @@ impl Gray {
                                     .bg(ink.pick)
                                     .on_click(cx.listener(
                                         move |this, _, _, cx| {
+                                            this.talks[side].place = None;
                                             let list = &this.talks[side].list;
                                             list.set_follow_mode(FollowMode::Tail);
                                             list.scroll_to_end();
