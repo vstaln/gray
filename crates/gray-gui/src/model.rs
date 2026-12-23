@@ -34,6 +34,7 @@ pub enum Kind {
 pub struct Item {
     pub kind: Kind,
     pub open: Option<bool>,
+    pub whole: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -255,7 +256,11 @@ fn args_of(v: &Value) -> Value {
 
 impl Item {
     fn new(kind: Kind) -> Self {
-        Self { kind, open: None }
+        Self {
+            kind,
+            open: None,
+            whole: false,
+        }
     }
 
     fn is_work(&self) -> bool {

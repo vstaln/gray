@@ -3621,6 +3621,25 @@ impl Gray {
             }
             _ => return,
         }
+        self.settle(side, cx);
+    }
+
+    pub fn toggle_whole(&mut self, side: usize, t: usize, i: usize, cx: &mut Context<Self>) {
+        self.at = side;
+        let item = &mut self.conv_mut().turns[t].items[i];
+        item.whole = !item.whole;
+        let talk = &self.talks[side];
+        let at = talk.rows.iter().position(|row| *row == Row::Item(t, i));
+        if let Some(item_ix) = at.filter(|at| *at <= talk.list.logical_scroll_top().item_ix) {
+            talk.list.scroll_to(ListOffset {
+                item_ix,
+                offset_in_item: gpui_kit::px(0.),
+            });
+        }
+        self.settle(side, cx);
+    }
+
+    fn settle(&mut self, side: usize, cx: &mut Context<Self>) {
         let talk = &mut self.talks[side];
         talk.list.pause_following_tail();
         talk.slack = talk.list.viewport_bounds().size.height;
