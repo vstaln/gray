@@ -328,9 +328,7 @@ fn arm_quit(tui: &mut Tui, arm: &mut QuitArm, ev: &crossterm::event::KeyEvent) {
         .map(|c| c.display().replace('+', "-"))
         .unwrap_or_else(|| "same key".to_string());
     let hint = format!("{label} again to quit");
-    if !tail_line_is(tui, &hint) {
-        tui.push_dim(hint);
-    }
+    tui.set_hint_for(&hint, QUIT_ARM_WINDOW);
 }
 
 fn tail_line_is(tui: &Tui, text: &str) -> bool {

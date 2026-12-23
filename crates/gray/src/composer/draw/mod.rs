@@ -418,6 +418,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
             })
         });
 
+    let hint = tui.hint_active().map(str::to_string);
     let reveal = tui.home_reveal_alpha();
     let mut strip_hits: Vec<(u16, u16, u16, String)> = Vec::new();
     let mut popup_hits: Vec<(u16, u16, u16, usize)> = Vec::new();
@@ -559,9 +560,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
                     1,
                 ),
             );
-        } else if let Some((shown, hint)) = &tui.hint
-            && shown.elapsed() < super::HINT_TTL
-        {
+        } else if let Some(hint) = &hint {
             let mut line = tui.hint_line.clone().unwrap_or_else(|| {
                 Line::from(Span::styled(
                     hint.clone(),
