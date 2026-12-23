@@ -901,9 +901,10 @@ pub(crate) fn chat_has_reasoning_params(body: &OpenAiChatRequest) -> bool {
 }
 
 pub(crate) fn strip_chat_reasoning_params(body: &mut OpenAiChatRequest) {
-    body.reasoning_effort = None;
-    body.reasoning = None;
-    body.thinking = None;
+    let extra = body.reasoning.take().is_some() | body.thinking.take().is_some();
+    if !extra {
+        body.reasoning_effort = None;
+    }
 }
 
 pub(crate) fn responses_has_reasoning(body: &ResponsesRequest) -> bool {
