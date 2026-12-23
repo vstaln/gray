@@ -2848,19 +2848,49 @@ impl Gray {
         self.refocus(window, cx);
     }
 
-    pub fn toggle(&mut self, side: usize, row: Row, cx: &mut Context<Self>) {
+    pub fn toggle(&mut self, side: usize, row: Row, window: &mut Window, cx: &mut Context<Self>) {
         self.at = side;
         let conv = self.conv_mut();
-        match row {
-            Row::Head(t) | Row::Foot(t) => conv.turns[t].open = !conv.turns[t].open,
-            Row::Item(t, i) => {
-                let item = &mut conv.turns[t].items[i];
-                item.open = !item.open;
-            }
-            _ => {}
-        }
+        let open = match row {
+            Row::Head(t) => &mut conv.turns[t].open,
+            Row::Item(t, i) => &mut conv.turns[t].items[i].open,
+            _ => return,
+        };
+        *open = !*open;
+        let opened = *open;
+        let before = self.talks[side].rows.len();
         self.talks[side].list.pause_following_tail();
         self.sync(cx);
+        if !opened {
+            return;
+        }
+        let talk = &self.talks[side];
+        let Some(first) = talk.rows.iter().position(|r| *r == row) else {
+            return;
+        };
+        let last = first + talk.rows.len().saturating_sub(before);
+        let me = cx.weak_entity();
+        window.on_next_frame(move |window, _| {
+            window.on_next_frame(move |_, cx| {
+                let _ = me.update(cx, |this, cx| this.reveal(side, first, last, cx));
+            });
+        });
+    }
+
+    fn reveal(&self, side: usize, first: usize, last: usize, cx: &mut Context<Self>) {
+        let list = &self.talks[side].list;
+        let view = list.viewport_bounds();
+        let Some(top) = list.bounds_for_item(first).map(|b| b.top()) else {
+            return;
+        };
+        let bottom = list
+            .bounds_for_item(last)
+            .map_or(Pixels::MAX, |b| b.bottom());
+        let over = (bottom - view.bottom()).min(top - view.top());
+        if over > px(0.) {
+            list.scroll_by(over);
+            cx.notify();
+        }
     }
 
     pub fn onward(&self, by: isize) -> Option<usize> {
@@ -2984,7 +3014,6 @@ impl Gray {
         rows.map(|row| match *row {
             Row::Head(t) => json!({"head": conv.turns[t].headline()}),
             Row::Item(t, i) => item(t, i),
-            Row::Foot(t) if self.prefs.headline() => json!({"foot": conv.turns[t].headline()}),
             Row::Foot(_) => json!({"foot": ""}),
             Row::Queued(q) => json!({"queued": conv.queued[q].text}),
         })

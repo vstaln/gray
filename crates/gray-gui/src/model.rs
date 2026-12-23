@@ -325,26 +325,29 @@ impl Turn {
     }
 
     fn folded(&self, t: usize, end: usize, out: &mut Vec<Row>) {
-        let mut steps = Vec::new();
+        let stopped = self.interrupted || self.failed;
+        let mut head = !stopped && !self.has_steps();
         for (i, item) in self.items.iter().enumerate() {
+            let user = matches!(item.kind, Kind::User { .. });
+            if !head && (!user || i > 0) {
+                out.push(Row::Head(t));
+                head = true;
+            }
             let shown = match &item.kind {
                 Kind::User { .. } => true,
-                Kind::Notice { level, .. } => i >= end || *level != Level::Info,
-                Kind::Text(_) => i >= end || self.interrupted || self.failed,
-                _ => i >= end,
+                Kind::Notice { level, .. } => *level != Level::Info,
+                Kind::Text(_) => stopped,
+                _ => false,
             };
-            if shown {
+            if shown || self.open || i >= end {
                 out.push(Row::Item(t, i));
-            } else {
-                steps.push(Row::Item(t, i));
             }
         }
-        let stopped = self.interrupted || self.failed;
-        if stopped || self.has_steps() || self.answered() || self.changed() > 0 {
-            out.push(Row::Foot(t));
+        if !head {
+            out.push(Row::Head(t));
         }
-        if self.open {
-            out.append(&mut steps);
+        if self.answered() || self.changed() > 0 {
+            out.push(Row::Foot(t));
         }
     }
 

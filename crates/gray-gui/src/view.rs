@@ -530,7 +530,7 @@ impl Gray {
             Row::Foot(_) => 14.,
             _ if user(row) => 40.,
             _ if step(row) && previous.is_some_and(step) => 4.,
-            _ if step(row) && matches!(previous, Some(Row::Head(_) | Row::Foot(_))) => 6.,
+            _ if step(row) && matches!(previous, Some(Row::Head(_))) => 6.,
             _ => 16.,
         };
         let body = match row {
@@ -594,7 +594,11 @@ impl Gray {
             .id(("head", t))
             .h(ink.size(24.))
             .gap(px(8.))
-            .text_color(if waiting { ink.warn } else { ink.mute })
+            .text_color(match turn.failed {
+                true => ink.del,
+                false if waiting => ink.warn,
+                false => ink.mute,
+            })
             .child(if waiting {
                 "Waiting for your answer".into()
             } else {
@@ -605,9 +609,9 @@ impl Gray {
                 s.cursor_pointer()
                     .hover(|s| s.text_color(ink.text))
                     .child(Self::fold(turn.open))
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.toggle(side, Row::Head(t), cx)),
-                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.toggle(side, Row::Head(t), window, cx)
+                    }))
             })
             .into_any_element()
     }
@@ -616,31 +620,11 @@ impl Gray {
         let turn = &self.conv_at(side).turns[t];
         let answer = turn.answer();
         let changed = turn.changed();
-        let folded = self.prefs.headline();
-        let steps = turn.has_steps();
-        let said = steps || turn.duration.is_some() || turn.interrupted || turn.failed;
         h_flex()
             .min_h(ink.size(24.))
             .flex_wrap()
             .gap_x(px(28.))
             .text_color(ink.mute)
-            .when(folded && said, |s| {
-                s.child(
-                    h_flex()
-                        .id(("foot", t))
-                        .gap(px(6.))
-                        .when(turn.failed, |s| s.text_color(ink.del))
-                        .child(turn.headline())
-                        .when(steps, |s| {
-                            s.cursor_pointer()
-                                .hover(|s| s.text_color(ink.text))
-                                .child(Self::fold(turn.open))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.toggle(side, Row::Foot(t), cx)
-                                }))
-                        }),
-                )
-            })
             .when(changed > 0, |s| {
                 let files = if changed == 1 { "file" } else { "files" };
                 s.child(
@@ -856,9 +840,9 @@ impl Gray {
                     .cursor_pointer()
                     .text_color(if open { ink.text } else { ink.mute })
                     .hover(|s| s.text_color(ink.text))
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.toggle(side, Row::Item(t, i), cx)),
-                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.toggle(side, Row::Item(t, i), window, cx)
+                    }))
                     .child(
                         div()
                             .relative()
