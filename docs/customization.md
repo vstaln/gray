@@ -114,6 +114,19 @@ the main ones; these are all of them:
 - Changes: `add`, `del`
 - Code: `key`, `str`, `func`, `kind`, `num`
 
+### Your own themes
+
+Settings > Appearance and the theme picker (Ctrl+K, then "theme") both offer New
+and Import, and Duplicate, Rename, Export and Delete for the theme in use. Pick a
+background and an accent and the other colors follow. The sliders shift the
+background shades, and Advanced lists every color with a filter and a Reset for
+each. The window shows changes as you make them, and Cancel puts back what you
+had. Editing a built-in theme makes a copy. A text color below 4.5 to 1 against
+its background gets a warning and a Fix button.
+
+Themes are saved in `~/.gray/themes` and work in the terminal too. Colors that
+only the window uses are kept under `_gui`, which the terminal ignores.
+
 ### Icons
 
 An SVG at `~/.gray/gui/icons/<name>.svg` replaces the built-in icon of that

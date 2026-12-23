@@ -8,23 +8,24 @@ use serde_json::{Map, Value, json};
 
 use crate::app::Act;
 use crate::prefs::{CODE_SIZE, Prefs, TEXT_SIZE, gray_home, theme_key};
+use crate::recipe::Recipe;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Seed {
-    page: u32,
-    text: u32,
-    accent: u32,
-    del: u32,
-    add: u32,
-    warn: u32,
-    key: u32,
-    str: u32,
-    func: u32,
-    kind: u32,
-    num: u32,
+    pub page: u32,
+    pub text: u32,
+    pub accent: u32,
+    pub del: u32,
+    pub add: u32,
+    pub warn: u32,
+    pub key: u32,
+    pub str: u32,
+    pub func: u32,
+    pub kind: u32,
+    pub num: u32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Shade {
     pub page: u32,
     pub text: u32,
@@ -57,7 +58,11 @@ struct Worn {
     lines: bool,
 }
 
-const DERIVED: [&str; 10] = [
+pub const SEEDED: [&str; 11] = [
+    "page", "text", "accent", "del", "add", "warn", "key", "str", "func", "kind", "num",
+];
+
+pub const DERIVED: [&str; 10] = [
     "mute",
     "frame",
     "code",
@@ -71,33 +76,30 @@ const DERIVED: [&str; 10] = [
 ];
 
 impl Seed {
-    fn tuned(mut self, own: &Map<String, Value>) -> Self {
-        for (name, slot) in [
-            ("page", &mut self.page),
-            ("text", &mut self.text),
-            ("accent", &mut self.accent),
-            ("del", &mut self.del),
-            ("add", &mut self.add),
-            ("warn", &mut self.warn),
-            ("key", &mut self.key),
-            ("str", &mut self.str),
-            ("func", &mut self.func),
-            ("kind", &mut self.kind),
-            ("num", &mut self.num),
-        ] {
-            if let Some(color) = own.get(name).and_then(parse) {
-                *slot = color;
-            }
-        }
-        if let Some(color) = own.get("background").and_then(parse) {
-            self.page = color;
-        }
-        self
+    pub fn slot(&mut self, name: &str) -> Option<&mut u32> {
+        Some(match name {
+            "background" | "page" => &mut self.page,
+            "text" => &mut self.text,
+            "accent" => &mut self.accent,
+            "del" => &mut self.del,
+            "add" => &mut self.add,
+            "warn" => &mut self.warn,
+            "key" => &mut self.key,
+            "str" => &mut self.str,
+            "func" => &mut self.func,
+            "kind" => &mut self.kind,
+            "num" => &mut self.num,
+            _ => return None,
+        })
+    }
+
+    pub fn named(mut self, name: &str) -> Option<u32> {
+        self.slot(name).copied()
     }
 }
 
 impl Shade {
-    fn slot(&mut self, name: &str) -> Option<&mut u32> {
+    pub fn slot(&mut self, name: &str) -> Option<&mut u32> {
         Some(match name {
             "background" | "page" => &mut self.page,
             "text" => &mut self.text,
@@ -136,23 +138,28 @@ pub struct Skin {
     pub id: String,
     pub name: String,
     pub dark: bool,
+    pub own: bool,
     pub shade: Shade,
-    seed: Seed,
+    pub recipe: Recipe,
 }
 
 impl Skin {
-    fn grown(name: String, id: String, dark: bool, seed: Seed) -> Self {
+    pub fn grown(id: String, own: bool, recipe: Recipe) -> Self {
         Self {
             id,
-            name,
-            dark,
-            shade: derive(seed),
-            seed,
+            name: recipe.name.clone(),
+            dark: recipe.dark,
+            own,
+            shade: recipe.shade(),
+            recipe,
         }
     }
 
     pub fn wear(&self) -> Act {
-        Act::Set(vec![theme_key(self.dark)], Some(json!(self.id)))
+        match &self.recipe.pair {
+            Some(_) => Act::Wear(self.id.clone(), self.dark),
+            None => Act::Set(vec![theme_key(self.dark)], Some(json!(self.id))),
+        }
     }
 }
 
@@ -336,12 +343,8 @@ pub fn skins(prefs: &Prefs) -> Vec<Skin> {
     let mut out = Vec::new();
     for (name, dark, light) in SEEDS {
         for (dark, colors) in [(true, dark), (false, light)] {
-            out.push(Skin::grown(
-                name.into(),
-                name.into(),
-                dark,
-                seeded(dark, colors),
-            ));
+            let recipe = Recipe::new(name.into(), dark, seeded(dark, colors));
+            out.push(Skin::grown(name.into(), false, recipe));
         }
     }
     let files = std::fs::read_dir(gray_home().join("themes"));
@@ -354,8 +357,8 @@ pub fn skins(prefs: &Prefs) -> Vec<Skin> {
         .filter_map(|p| {
             let theme: Value = serde_json::from_slice(&std::fs::read(&p).ok()?).ok()?;
             let id = p.file_stem()?.to_string_lossy().to_string();
-            let (dark, seed) = translate(&theme)?;
-            Some(Skin::grown(titled(&id), id, dark, seed))
+            let recipe = Recipe::read(&theme, &titled(&id))?;
+            Some(Skin::grown(id, true, recipe))
         })
         .collect();
     own.sort_by(|a, b| a.id.cmp(&b.id));
@@ -368,17 +371,20 @@ pub fn skins(prefs: &Prefs) -> Vec<Skin> {
     out.extend(own);
     for skin in &mut out {
         let colors = prefs.colors(skin.dark, &skin.id);
-        let mut shade = derive(skin.seed.tuned(&colors));
-        for name in DERIVED {
-            if let Some(color) = colors.get(name).and_then(parse)
-                && let Some(slot) = shade.slot(name)
-            {
-                *slot = color;
-            }
+        if !colors.is_empty() {
+            skin.recipe.tune(&colors);
+            skin.shade = skin.recipe.shade();
         }
-        skin.shade = shade;
     }
     out
+}
+
+pub fn built_in(name: &str) -> bool {
+    SEEDS.iter().any(|s| same(s.0, name))
+}
+
+pub fn plain_seed(dark: bool) -> Seed {
+    seeded(dark, if dark { SEEDS[0].1 } else { SEEDS[0].2 })
 }
 
 pub fn titled(id: &str) -> String {
@@ -435,7 +441,7 @@ fn curve(c: f32) -> f32 {
     }
 }
 
-fn lab(color: u32) -> [f32; 3] {
+pub fn lab(color: u32) -> [f32; 3] {
     let [r, g, b] = [16, 8, 0].map(|shift| curve((color >> shift & 255) as f32 / 255.));
     let l = (0.412_221_47 * r + 0.536_332_54 * g + 0.051_445_995 * b).cbrt();
     let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
@@ -447,7 +453,7 @@ fn lab(color: u32) -> [f32; 3] {
     ]
 }
 
-fn unlab([l, a, b]: [f32; 3]) -> u32 {
+pub fn unlab([l, a, b]: [f32; 3]) -> u32 {
     let x = (l + 0.396_337_78 * a + 0.215_803_76 * b).powi(3);
     let y = (l - 0.105_561_346 * a - 0.063_854_17 * b).powi(3);
     let z = (l - 0.089_484_18 * a - 1.291_485_5 * b).powi(3);
@@ -467,12 +473,12 @@ fn unlab([l, a, b]: [f32; 3]) -> u32 {
     })
 }
 
-fn mix(a: u32, b: u32, much: f32) -> u32 {
+pub fn mix(a: u32, b: u32, much: f32) -> u32 {
     let (a, b) = (lab(a), lab(b));
     unlab([0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * much))
 }
 
-fn reach(color: u32, on: &[u32], text: u32, least: f32) -> u32 {
+pub fn reach(color: u32, on: &[u32], text: u32, least: f32) -> u32 {
     let [mut l, a, b] = lab(color);
     let step = if luminance(text) > luminance(on[0]) {
         0.01
@@ -487,19 +493,19 @@ fn reach(color: u32, on: &[u32], text: u32, least: f32) -> u32 {
     out
 }
 
-fn luminance(color: u32) -> f32 {
+pub fn luminance(color: u32) -> f32 {
     [(16, 0.2126), (8, 0.7152), (0, 0.0722)]
         .into_iter()
         .map(|(shift, weight)| weight * curve((color >> shift & 255) as f32 / 255.))
         .sum()
 }
 
-fn contrast(a: u32, b: u32) -> f32 {
+pub fn contrast(a: u32, b: u32) -> f32 {
     let (a, b) = (luminance(a) + 0.05, luminance(b) + 0.05);
     a.max(b) / a.min(b)
 }
 
-fn derive(seed: Seed) -> Shade {
+pub fn derive(seed: Seed) -> Shade {
     let page = seed.page;
     let end = if contrast(0xffffff, page) > contrast(0, page) {
         0xffffff
@@ -575,7 +581,7 @@ fn seeded(dark: bool, colors: [u32; 10]) -> Seed {
     }
 }
 
-fn translate(theme: &Value) -> Option<(bool, Seed)> {
+pub fn translate(theme: &Value) -> Option<(bool, Seed)> {
     let none = Map::new();
     let vars = theme["vars"].as_object().unwrap_or(&none);
     let colors = theme["colors"].as_object()?;
@@ -584,7 +590,7 @@ fn translate(theme: &Value) -> Option<(bool, Seed)> {
         Some(mode) => mode != "light",
         None => get("surface_bg").is_none_or(|bg| luminance(bg) < 0.2),
     };
-    let own = seeded(dark, if dark { SEEDS[0].1 } else { SEEDS[0].2 });
+    let own = plain_seed(dark);
     let pick = |name: &str, or: u32| get(name).unwrap_or(or);
     let seed = Seed {
         page: pick("surface_bg", own.page),

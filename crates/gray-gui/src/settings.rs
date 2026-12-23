@@ -310,6 +310,11 @@ impl Gray {
                     .child(title),
             );
         }
+        let themes: Vec<Div> = self
+            .theme_rows(all.len(), cx)
+            .into_iter()
+            .map(|(title, control)| row(title, control, ink))
+            .collect();
         v_flex()
             .child(section("Look", ink))
             .child(self.look(ink, cx))
@@ -320,16 +325,7 @@ impl Gray {
                 ink,
             ))
             .child(tiles)
-            .child(row(
-                "More themes",
-                Button::new("all-themes")
-                    .ghost()
-                    .label(format!("Browse all {}", all.len()))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.act(Act::Pick(Kinds::Themes), window, cx)
-                    })),
-                ink,
-            ))
+            .children(themes)
             .child(row("Your colors", colors, ink))
             .child(section("Text", ink))
             .child(row(
