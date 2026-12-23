@@ -13,6 +13,7 @@ use crate::follow::{self, Relay};
 use crate::icons::GIcon;
 use crate::model::{self, text_of};
 use crate::prefs::gray_home;
+use crate::remote;
 use crate::theme::{ink, px};
 use crate::{plugins, view};
 
@@ -229,6 +230,10 @@ impl Gray {
         let Some(sub) = self.subagent(conv).filter(|s| s.running) else {
             return false;
         };
+        if remote::far(&conv.cwd) {
+            window.push_notification(Notification::new().message(remote::NOT_YET), cx);
+            return true;
+        }
         let (owner, run) = (sub.owner.clone(), sub.run.clone());
         let cwd = place(&conv.cwd);
         let task = cx
@@ -262,7 +267,9 @@ impl Gray {
         let Some(sub) = self.subagent(conv) else {
             return false;
         };
-        let refused = if !sub.managed {
+        let refused = if remote::far(&conv.cwd) {
+            Some(remote::NOT_YET)
+        } else if !sub.managed {
             Some("This subagent cannot take messages.")
         } else if !conv.files.is_empty() {
             Some("Files cannot be sent to a subagent.")

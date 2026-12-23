@@ -447,6 +447,15 @@ impl Gray {
         refused
     }
 
+    pub fn far_away(&self, id: &str, window: &mut Window, cx: &mut App) -> bool {
+        let session = self.sessions.iter().find(|s| s.id == id);
+        let away = session.is_some_and(|s| remote::far(&s.cwd));
+        if away {
+            complain(remote::NOT_YET.into(), window, cx);
+        }
+        away
+    }
+
     pub fn heard_far(&mut self, key: usize, row: &Value, cx: &mut Context<Self>) -> bool {
         let side = self.side_of(key);
         let Some((machine, _)) = self.known(key).and_then(|c| remote::split(&c.cwd)) else {

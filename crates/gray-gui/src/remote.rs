@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+pub const NOT_YET: &str = "This does not work yet for chats on another machine.";
 const SPEAKS: u64 = 1;
 const GREETING: Duration = Duration::from_secs(20);
 const ANSWER: Duration = Duration::from_secs(90);
@@ -33,6 +34,13 @@ pub fn far(path: &Path) -> bool {
 
 pub fn join(machine: &str, path: &str) -> PathBuf {
     format!("ssh://{machine}/{}", path.trim_start_matches('/')).into()
+}
+
+pub fn placed(cwd: &Path, path: PathBuf) -> PathBuf {
+    match split(cwd).zip(path.to_str()) {
+        Some(((machine, _), text)) if !far(&path) => join(&machine, text),
+        _ => path,
+    }
 }
 
 pub fn proper(machine: &str) -> bool {

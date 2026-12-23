@@ -153,8 +153,7 @@ impl Gray {
             .source_of(&id)
             .is_some_and(|(cwd, _)| remote::far(&cwd))
         {
-            let said = "This does not work yet for chats on another machine.";
-            return complain(said.into(), window, cx);
+            return complain(remote::NOT_YET.into(), window, cx);
         }
         if let Some(conv) = self.of_session(&id) {
             if conv.running {

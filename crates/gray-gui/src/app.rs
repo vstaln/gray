@@ -3401,6 +3401,7 @@ impl Gray {
                 self.talks[1].key = 0;
                 self.at = 0;
                 self.pane = Some("file");
+                let path = remote::placed(&self.conv_at(0).cwd, path);
                 self.view_file(path, cx);
                 self.refocus(window, cx);
             }
@@ -3408,6 +3409,7 @@ impl Gray {
                 self.act(Act::File(path), window, cx);
                 self.goto = Some(line);
             }
+            Act::Reveal(path) if remote::far(&path) => {}
             Act::Reveal(path) => cx.open_with_system(&path),
             Act::Add(path) => {
                 self.at = 0;
@@ -3583,6 +3585,7 @@ impl Gray {
                 }
                 self.save_window();
             }
+            Act::Rename(id) if self.far_away(&id, window, cx) => {}
             Act::Rename(id) => {
                 let title = self.sessions.iter().find(|s| s.id == id);
                 let title = title.map(|s| s.title.clone()).unwrap_or_default();
