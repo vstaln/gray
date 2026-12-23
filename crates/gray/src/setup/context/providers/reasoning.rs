@@ -220,7 +220,7 @@ pub fn supported_efforts(model_id: &str) -> Option<Vec<&'static str>> {
             .unwrap_or(leaf);
         let seg = core.rsplit('-').next().unwrap_or("");
         if seg == "none"
-            || super::super::super::THINKING_LEVELS
+            || super::super::super::plain_thinking_levels()
                 .iter()
                 .any(|(l, _)| *l == seg)
         {
@@ -235,7 +235,7 @@ pub fn supported_thinking_levels(model_id: &str) -> Vec<(&'static str, &'static 
         return vec![("off", "No reasoning")];
     }
     let Some(want) = supported_efforts(model_id) else {
-        return super::super::super::THINKING_LEVELS.to_vec();
+        return super::super::super::plain_thinking_levels().to_vec();
     };
     super::super::super::THINKING_LEVELS
         .iter()

@@ -418,6 +418,15 @@ pub fn folder_name(path: &Path) -> String {
     )
 }
 
+pub fn effort_name(level: &str) -> String {
+    if level == "xhigh" {
+        return "XHigh".into();
+    }
+    let mut letters = level.chars();
+    let first = letters.next().map(|c| c.to_uppercase());
+    first.into_iter().flatten().chain(letters).collect()
+}
+
 fn reading_dir(cwd: &Path) -> PathBuf {
     if cwd.is_dir() {
         cwd.to_path_buf()
@@ -1576,6 +1585,7 @@ impl Gray {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let cwd = reading_dir(&cwd);
         let other = self.talks[1 - side].key;
         let blank = self
             .convs
@@ -2507,7 +2517,7 @@ impl Gray {
             Kinds::Efforts => self
                 .efforts()
                 .iter()
-                .map(|e| choice(GIcon::Effort, e, "", Act::Effort(e.clone())))
+                .map(|e| choice(GIcon::Effort, &effort_name(e), "", Act::Effort(e.clone())))
                 .collect(),
             Kinds::TextFonts | Kinds::CodeFonts => {
                 let code = kind == Kinds::CodeFonts;

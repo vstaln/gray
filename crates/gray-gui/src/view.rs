@@ -18,7 +18,7 @@ use serde_json::Value;
 use crate::actions;
 use crate::app::{
     self, Act, Gray, Kinds, NARROW, NO_MODEL, PANE, Prompt, RECENT, SIDEBAR, Side, TIGHT,
-    folder_name, sidebar_width,
+    effort_name, folder_name, sidebar_width,
 };
 use crate::dither::{dither, gauge};
 use crate::files::Shown;
@@ -1635,12 +1635,12 @@ impl Gray {
         let (at, count) = (picker.at, efforts.len());
         let full = (at as f32 + 0.5) / count.max(1) as f32;
         let solid = !self.prefs.dithered();
-        let lit = match self.prefs.tints() {
-            Some((body, _)) if !solid && cx.theme().mode.is_dark() => {
-                hex(body).blend(ink.text.opacity(0.25))
+        let ends = match self.prefs.tints() {
+            Some((body, spark)) if cx.theme().mode.is_dark() => {
+                (hex(body).blend(ink.text.opacity(0.25)), hex(spark))
             }
-            Some((body, _)) if !solid => hex(body),
-            _ => cx.theme().primary,
+            Some((body, spark)) => (hex(body), hex(spark)),
+            _ => (cx.theme().primary, cx.theme().primary),
         };
         let stops = (0..count).map(|i| {
             div()
@@ -1694,14 +1694,14 @@ impl Gray {
                 h_flex()
                     .justify_between()
                     .child(div().text_color(ink.mute).child("Effort"))
-                    .child(efforts.get(at).cloned().unwrap_or_default()),
+                    .child(efforts.get(at).map(|e| effort_name(e)).unwrap_or_default()),
             )
             .child(
                 div()
                     .relative()
                     .h(px(30.))
                     .cursor_pointer()
-                    .child(gauge(full, lit, ink.mute.opacity(0.35), solid))
+                    .child(gauge(full, ends, ink.mute.opacity(0.35), solid))
                     .child(h_flex().relative().size_full().children(stops)),
             );
         Some(
@@ -1765,7 +1765,7 @@ impl Gray {
                             .relative()
                             .child(self.chip(
                                 "effort",
-                                conv.effort.clone(),
+                                effort_name(&conv.effort),
                                 Kinds::Efforts,
                                 &ink,
                                 cx,

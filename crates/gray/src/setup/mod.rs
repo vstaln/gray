@@ -168,7 +168,14 @@ pub const THINKING_LEVELS: &[(&str, &str)] = &[
     ("high", "Deep reasoning"),
     ("xhigh", "Very deep reasoning"),
     ("max", "Maximum reasoning"),
+    ("ultra", "Maximum reasoning, shared across subagents"),
+    ("persistent", "Keeps working for up to 24 hours"),
 ];
+
+pub(crate) fn plain_thinking_levels() -> &'static [(&'static str, &'static str)] {
+    let modes = THINKING_LEVELS.iter().position(|(l, _)| *l == "ultra");
+    &THINKING_LEVELS[..modes.unwrap_or(THINKING_LEVELS.len())]
+}
 
 pub fn warm_model_context_cache(config: &Config) {
     let base = config.base_url.clone();
