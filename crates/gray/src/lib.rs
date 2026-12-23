@@ -204,7 +204,7 @@ pub(crate) fn sync_context_budget(agent: &mut gray_core::agent::Agent, config: &
         config.compact_at,
         window,
         reserve,
-        crate::setup::model_price_cliff(model).map(|c| c as usize),
+        crate::setup::model_price_cliff(config).map(|c| c as usize),
     );
     agent.set_context_budget(
         window,
@@ -324,7 +324,8 @@ async fn build_agent_inner(
 
     let wire_model = crate::setup::wire_model_for(config).unwrap_or_else(|| model.clone());
 
-    let effort_model = if crate::setup::variants::row_shape(model).is_some() {
+    let scope = crate::setup::variants::models_scope(config);
+    let effort_model = if crate::setup::variants::row_shape(&scope, model).is_some() {
         model
     } else {
         &wire_model
@@ -332,7 +333,7 @@ async fn build_agent_inner(
     let reasoning_effort = config
         .thinking_effort
         .as_deref()
-        .map(|effort| crate::setup::clamp_thinking_level(effort_model, effort).to_string());
+        .map(|effort| crate::setup::clamp_thinking_level(&scope, effort_model, effort).to_string());
     let plugin_warm_replay = dynamic
         .as_ref()
         .is_some_and(|p| p.installed().provider.transport.request.warm_replay);

@@ -33,7 +33,7 @@ pub(crate) fn picker_scope(
 
 pub(crate) fn saved_models_for(list_key: &str, sort_base: &str) -> Vec<(String, String)> {
     let mut models = super::context::load_provider_model_list(list_key);
-    saved_config_locked().sort_models(sort_base, &mut models);
+    saved_config_locked().sort_models(list_key, sort_base, &mut models);
     models
 }
 

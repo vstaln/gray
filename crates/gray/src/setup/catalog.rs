@@ -861,7 +861,7 @@ impl SavedConfig {
         self.model_parts = parts.clone();
     }
 
-    pub(crate) fn sort_models(&self, base_url: &str, models: &mut [(String, String)]) {
+    pub(crate) fn sort_models(&self, scope: &str, base_url: &str, models: &mut [(String, String)]) {
         let base = normalize_custom_base_url(base_url);
         let current = self
             .base_url
@@ -870,7 +870,7 @@ impl SavedConfig {
             .and(self.model.as_deref());
         let recent = self.recent_models.get(&base);
         models.sort_by_key(|(id, _)| {
-            let composite = super::variants::row_shape(id).is_some_and(|s| s.is_composite());
+            let composite = super::variants::row_shape(scope, id).is_some_and(|s| s.is_composite());
             let rank = if current == Some(id.as_str()) {
                 0
             } else {
@@ -1121,8 +1121,10 @@ pub fn build_connect_items(
 
 pub fn default_thinking_effort(config: &mut crate::config::Config) -> anyhow::Result<()> {
     if config.thinking_effort.is_none()
-        && crate::setup::model_supports_reasoning(&config.model.clone().unwrap_or_default())
-            != Some(false)
+        && crate::setup::model_supports_reasoning(
+            &crate::setup::variants::models_scope(config),
+            &config.model.clone().unwrap_or_default(),
+        ) != Some(false)
     {
         config.thinking_effort = Some("high".to_string());
         if let Ok(path) = crate::setup::saved_config_path() {
