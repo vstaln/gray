@@ -156,6 +156,7 @@ pub enum Kinds {
     Models,
     Efforts,
     Folders,
+    Branches,
     Slash,
     Files,
     TextFonts,
@@ -197,6 +198,7 @@ pub enum Act {
     Unpane,
     Go(isize),
     Folder(PathBuf),
+    Branch(String, bool),
     Browse,
     Model(String, String),
     Effort(String),
@@ -2035,6 +2037,16 @@ impl Gray {
                     .take(200)
                     .map(|(_, c)| c.clone())
                     .collect();
+                let name = query.split_whitespace().collect::<Vec<_>>().join("-");
+                if picker.kind == Kinds::Branches && !picker.all.iter().any(|c| c.title == name) {
+                    picker.shown.push(Choice {
+                        icon: GIcon::Plus,
+                        title: format!("Create {name}"),
+                        detail: String::new(),
+                        group: "",
+                        act: Act::Branch(name, true),
+                    });
+                }
             }
         }
         self.sync(cx);
@@ -2084,6 +2096,24 @@ impl Gray {
                         ));
                     }
                 }
+                out
+            }
+            Kinds::Branches => {
+                let now = self.branch.as_deref();
+                let mut out: Vec<Choice> = git::branches(&self.conv_at(0).cwd)
+                    .into_iter()
+                    .map(|(name, place)| match place {
+                        _ if now == Some(&name) => {
+                            choice(GIcon::Check, &name, "", Act::Branch(name.clone(), false))
+                        }
+                        Some(place) => {
+                            let detail = place.display().to_string();
+                            choice(GIcon::Folder, &name, &detail, Act::Folder(place))
+                        }
+                        None => choice(GIcon::Branch, &name, "", Act::Branch(name.clone(), false)),
+                    })
+                    .collect();
+                out.sort_by_key(|c| c.icon != GIcon::Check);
                 out
             }
             Kinds::Models => self
@@ -2370,6 +2400,7 @@ impl Gray {
                 Kinds::Models => "Model",
                 Kinds::Efforts => "Effort",
                 Kinds::Folders => "Folder",
+                Kinds::Branches => "Branch",
                 Kinds::TextFonts | Kinds::CodeFonts => "Font",
                 Kinds::Themes => "Theme",
                 Kinds::Bindable | Kinds::Placeable => "Command",
@@ -2489,6 +2520,40 @@ impl Gray {
                     let id = self.trail[to].clone();
                     self.show_session(0, &id, window, cx)
                 }
+            }
+            Act::Branch(name, create) => {
+                if self.branch.as_ref() == Some(&name) {
+                    return;
+                }
+                let cwd = self.conv_at(0).cwd.clone();
+                if self.convs.iter().any(|c| c.running && c.cwd == cwd) {
+                    window.push_notification(
+                        Notification::new()
+                            .message("A chat is working in this folder. Switch when it is done.")
+                            .with_type(NotificationType::Warning),
+                        cx,
+                    );
+                    return;
+                }
+                let task = cx
+                    .background_executor()
+                    .spawn(async move { git::switch(&cwd, &name, create) });
+                cx.spawn_in(window, async move |this, cx| {
+                    let done = task.await;
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        if let Err(e) = done {
+                            window.push_notification(
+                                Notification::new()
+                                    .message(e)
+                                    .with_type(NotificationType::Error),
+                                cx,
+                            );
+                        }
+                        this.refresh_changes(cx);
+                        cx.notify();
+                    });
+                })
+                .detach();
             }
             Act::Folder(cwd) => {
                 if !self.conv().blank() {

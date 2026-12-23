@@ -1689,14 +1689,22 @@ impl Gray {
             .when_some(self.branch.clone().filter(|_| side == 0), |s, branch| {
                 s.child(
                     h_flex()
+                        .id("branch")
                         .h(ink.row(30.))
                         .px(px(10.))
                         .gap(px(7.))
                         .min_w_0()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(ink.hover))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.at = 0;
+                            this.open_picker(Kinds::Branches, window, cx)
+                        }))
                         .bg(ink.page.opacity(0.6))
                         .rounded(ink.round)
                         .child(Icon::new(GIcon::Branch).size(px(15.)))
-                        .child(div().min_w_0().truncate().child(branch)),
+                        .child(div().min_w_0().truncate().child(branch))
+                        .child(Icon::new(GIcon::ChevronDown).size(px(12.))),
                 )
             })
     }
