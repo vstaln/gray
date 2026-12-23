@@ -23,7 +23,7 @@ use crate::app::{
 use crate::dither::{dither, gauge};
 use crate::files::Shown;
 use crate::icons::GIcon;
-use crate::model::{Item, Kind, Level, Row, Tool, ago, text_of};
+use crate::model::{Item, Kind, Level, Row, Tool, ago, text_of, took};
 use crate::plugins;
 use crate::theme::{Ink, hex, ink};
 use crate::views::{self, Place};
@@ -792,7 +792,7 @@ impl Gray {
             _ => false,
         };
         let user = |row: Row| match row {
-            Row::Item(t, i) => matches!(conv.turns[t].items[i].kind, Kind::User { .. }),
+            Row::Item(t, i) => conv.turns[t].items[i].asks(),
             _ => false,
         };
         let gap = match row {
@@ -1018,8 +1018,8 @@ impl Gray {
             .is_some_and(|row| match *row {
                 Row::Head(on) | Row::Foot(on) => on == t,
                 Row::Item(on, i) => {
-                    let kind = &self.conv_at(side).turns[on].items[i].kind;
-                    on == t && !matches!(kind, Kind::User { .. })
+                    let item = &self.conv_at(side).turns[on].items[i];
+                    on == t && !item.asks()
                 }
                 Row::Queued(_) => false,
             });
@@ -1098,6 +1098,31 @@ impl Gray {
                 .text_color(ink.mute)
                 .child("Context compacted")
                 .into_any_element(),
+            Kind::Report(report) => {
+                let color = if report.failed { ink.del } else { ink.mute };
+                let glyph = Icon::new(GIcon::Bot).size(px(14.)).text_color(color);
+                let mut title = format!("Subagent {}", report.name);
+                if report.failed {
+                    title.push_str(", failed");
+                }
+                if report.took > 0 {
+                    title = format!("{title}, {}", took(report.took));
+                }
+                let detail = v_flex()
+                    .pl(px(24.))
+                    .pt(px(8.))
+                    .gap(px(12.))
+                    .text_size(ink.size(15.))
+                    .line_height(ink.size(24.))
+                    .child(markdown(id("report"), &report.text, cx))
+                    .when(!report.files.is_empty(), |s| {
+                        s.child(pictures(&report.files))
+                    })
+                    .into_any_element();
+                let glyph = glyph.into_any_element();
+                let none = String::new();
+                self.step((side, t, i), glyph, title, none, detail, ink, cx)
+            }
             Kind::Notice { level, text } => div()
                 .text_size(ink.size(14.))
                 .line_height(ink.size(22.))

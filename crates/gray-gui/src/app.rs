@@ -1897,7 +1897,7 @@ impl Gray {
         };
         match kind.as_str() {
             "turn_start" => {
-                conv.begin(text_of(&row, "prompt"));
+                conv.begin(&row);
                 if conv.halting {
                     conv.post("interrupt", json!({"type": "interrupt"}));
                 }
@@ -1918,6 +1918,7 @@ impl Gray {
                 conv.turn().push(Kind::User { text, files });
             }
             "compacted" => conv.turn().push(Kind::Compacted),
+            "say" if row["kind"] == "in_turn" => return,
             "say" | "error" => {
                 let level = match row["level"].as_str() {
                     Some("info") => Level::Info,
@@ -3607,7 +3608,8 @@ impl Gray {
     pub fn unfolded(&self, side: usize, t: usize, i: usize) -> bool {
         let item = &self.conv_at(side).turns[t].items[i];
         let thought = matches!(item.kind, Kind::Thinking(_));
-        let usual = thought && self.prefs.steps().thinking == Fold::Open;
+        let usual = matches!(item.kind, Kind::Report(_))
+            || thought && self.prefs.steps().thinking == Fold::Open;
         item.open.unwrap_or(usual)
     }
 
@@ -3829,6 +3831,10 @@ impl Gray {
                     json!({"notice": text, "level": format!("{level:?}")})
                 }
                 Kind::Compacted => json!("compacted"),
+                Kind::Report(r) => json!({
+                    "report": r.name, "text": r.text, "files": r.files, "failed": r.failed,
+                    "open": self.unfolded(side, t, i),
+                }),
             }
         };
         let rows = self.talks[side].rows.iter();
@@ -4015,18 +4021,24 @@ impl Conv {
         files
     }
 
-    fn begin(&mut self, text: String) {
+    fn begin(&mut self, row: &Value) {
         self.running = true;
         self.worked = true;
         if let Some(turn) = self.turns.last_mut().filter(|t| t.running && !t.confirmed) {
             turn.confirmed = true;
             return;
         }
-        let files = self.unqueue(&text);
         let mut turn = Turn::new(model::now());
         turn.running = true;
         turn.confirmed = true;
-        turn.push(Kind::User { text, files });
+        match row["items"].as_array() {
+            Some(items) => items.iter().for_each(|i| turn.ask(i)),
+            None => {
+                let text = text_of(row, "prompt");
+                let files = self.unqueue(&text);
+                turn.push(Kind::User { text, files });
+            }
+        }
         self.turns.push(turn);
     }
 
