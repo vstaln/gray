@@ -963,6 +963,11 @@ const QUOTA_PROBE_EVERY: Duration = Duration::from_secs(15 * 60);
 
 const MAX_QUOTA_PROBES: u16 = 1000;
 
+const MAX_EMPTY_REPLIES: u8 = 2;
+
+const EMPTY_REPLY_NUDGE: &str =
+    "Your last reply was empty. Continue the task, or answer in text if it is finished.";
+
 const CONTINUE_AFTER_QUOTA: &str =
     "Your usage limit has reset. Continue the task where you left off.";
 
@@ -975,6 +980,22 @@ fn quota_resume_wait(error: &anyhow::Error) -> Option<Duration> {
         } => Some(*wait),
         _ => None,
     }
+}
+
+fn ends_with_text(messages: &[Message]) -> bool {
+    messages.last().is_some_and(|m| {
+        m.role == gray_core::message::Role::Assistant && !m.text_content().trim().is_empty()
+    })
+}
+
+fn is_empty_reply(error: &anyhow::Error) -> bool {
+    error.chain().any(|e| {
+        matches!(
+            e.downcast_ref::<gray_core::error::CoreError>(),
+            Some(gray_core::error::CoreError::Provider(why))
+                if why.starts_with(gray_core::error::EMPTY_REPLY)
+        )
+    })
 }
 
 fn is_cancelled(error: &anyhow::Error) -> bool {
@@ -1381,6 +1402,7 @@ async fn run_print_inner(
     let exec = agent.executor_handle();
     let mut quota_resumes: u8 = 0;
     let mut quota_probes: u16 = 0;
+    let mut empty_replies: u8 = 0;
     loop {
         if cancel.is_cancelled() {
             break;
@@ -1390,6 +1412,20 @@ async fn run_print_inner(
         {
             wall_expired.store(true, std::sync::atomic::Ordering::Relaxed);
             break;
+        }
+        let empty = match &run_result {
+            Ok(events) => !events.is_empty() && !ends_with_text(agent.messages()),
+            Err(error) => is_empty_reply(error),
+        };
+        if empty && empty_replies < MAX_EMPTY_REPLIES {
+            empty_replies += 1;
+            let nudge = Message::user_injected(EMPTY_REPLY_NUDGE);
+            record_user(&nudge);
+            run_result = agent
+                .run_streaming(nudge, ctx.clone(), &mut on_event)
+                .await
+                .map_err(map_err);
+            continue;
         }
         if let Err(error) = &run_result {
             observe_quota(&config.provider_id, error);

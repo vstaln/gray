@@ -1394,7 +1394,8 @@ impl Agent {
                 }
                 self.emit_turn_end(&billed).await;
                 return Err(CoreError::Provider(format!(
-                    "model ended its turn with no text or tool call (stop={stop_reason:?})"
+                    "{} (stop={stop_reason:?})",
+                    crate::error::EMPTY_REPLY
                 )));
             }
 
