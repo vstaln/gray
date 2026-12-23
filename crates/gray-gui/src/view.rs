@@ -24,6 +24,7 @@ use crate::follow::Relay;
 use crate::icons::GIcon;
 use crate::model::{Item, Kind, Level, Row, Tool, ago, text_of};
 use crate::plugins;
+use crate::subagents::Subagent;
 use crate::terminal::TermEdge;
 use crate::theme::{Ink, hex, ink};
 use crate::views::{self, Place};
@@ -2179,11 +2180,28 @@ impl Gray {
             .map(|(path, _)| path.clone());
         let (title, body) = match id {
             "session" => (
-                div()
+                h_flex()
                     .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(self.title_of(self.conv_at(1))),
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(self.title_of(self.conv_at(1))),
+                    )
+                    .children(
+                        self.subagent(self.conv_at(1))
+                            .and_then(Subagent::ended)
+                            .map(|said| {
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(ink.size(13.))
+                                    .text_color(ink.mute)
+                                    .child(said)
+                            }),
+                    ),
                 { self.side_of_stage(1, cx).into_any_element() },
             ),
             "widget" => {

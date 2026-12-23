@@ -75,6 +75,10 @@ impl Subagent {
         }
     }
 
+    pub fn ended(&self) -> Option<String> {
+        (!self.running).then(|| self.detail())
+    }
+
     fn detail(&self) -> String {
         let doing = if self.running {
             &self.activity
@@ -112,6 +116,11 @@ impl Gray {
     pub fn subagent(&self, conv: &Conv) -> Option<&Subagent> {
         let id = conv.session.as_deref().filter(|id| !id.is_empty())?;
         self.subagents.iter().find(|s| s.session == id)
+    }
+
+    pub fn stray_subagent(&self) -> bool {
+        let owner = self.subagent(self.conv_at(1)).map(|s| &s.owner);
+        owner.is_some() && owner != self.conv_at(0).session.as_ref()
     }
 
     pub fn busy_subagents(&self, session: &str) -> Option<String> {
@@ -274,7 +283,7 @@ impl Gray {
             conv.queued.push(prompt);
         }
         let task = cx.background_executor().spawn(async move {
-            plugins::ask(PLUGIN, &cwd, Some(&owner), &["steer", &run, &text])
+            plugins::ask(PLUGIN, &cwd, Some(&owner), &["steer", "--", &run, &text])
         });
         cx.spawn_in(window, async move |this, cx| {
             let sent = task.await;

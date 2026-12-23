@@ -1489,6 +1489,10 @@ impl Gray {
                 _ => self.tabs.push(key),
             }
         }
+        if side == 0 && self.stray_subagent() {
+            self.pane = None;
+            self.talks[1].key = 0;
+        }
         if side == 0 {
             let idle: Vec<usize> = self
                 .convs
@@ -1526,7 +1530,7 @@ impl Gray {
         let steps = self.prefs.steps();
         let conv = self.conv();
         let rows = model::rows(&conv.turns, conv.queued.len(), steps);
-        let hint = if rows.is_empty() {
+        let hint = if rows.is_empty() && !conv.loading {
             "Ask Gray"
         } else {
             "Message"
