@@ -8,7 +8,7 @@
 - **Plugins can start a new conversation** with `host/new_session`.
 
 ### Changed
-- **The voice waveform is mirrored and has twice the detail.** It fades at both ends and glows brighter the louder you speak.
+- **The voice waveform is mirrored and has twice the detail.** It fades at both ends and glows brighter the louder you speak. With text already in the input box, it gets its own row below the text instead of being squeezed against the edge.
 
 ### Fixed
 - **Command output, code and diffs refit when the window is resized.** They kept the line breaks of the width they were first shown at.

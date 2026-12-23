@@ -222,9 +222,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
     } else {
         1 + n.min(3) as u16 + u16::from(n > 3) + 1
     };
-    let search_h: u16 = u16::from(
-        tui.search.is_some() || !matches!(tui.action, crate::composer::action::ActionState::Idle),
-    );
+    let search_h: u16 = u16::from(tui.search.is_some());
 
     let ask_est: u16 = tui
         .ask_modal
@@ -253,7 +251,10 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
     let action_banner = tui.action.banner();
     let action_inline = action_banner.is_some() && text.is_empty() && chips.is_empty();
     let ghost = ghost.filter(|_| !action_inline);
-    let ibox = build_input_box(
+    let action_glyph = tui.action.prompt_glyph();
+    let inline_glyph = action_glyph.filter(|_| action_inline);
+    let action_below = action_banner.is_some() && !action_inline;
+    let mut ibox = build_input_box(
         &text,
         cursor,
         w,
@@ -263,8 +264,11 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
             ..h
         }),
         &chips,
-        tui.action.prompt_glyph(),
+        inline_glyph,
     );
+    if action_below {
+        ibox.add_action_row();
+    }
     let viewport = tui.terminal.viewport_area;
     let viewport_y = viewport.y;
     let notes_at_bottom = bottom_notes.is_some()
@@ -273,15 +277,11 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
     let ibox = if bottom_notes.is_none() || notes_at_bottom {
         ibox
     } else {
-        build_input_box(
-            &text,
-            cursor,
-            w,
-            ghost,
-            home,
-            &chips,
-            tui.action.prompt_glyph(),
-        )
+        let mut ibox = build_input_box(&text, cursor, w, ghost, home, &chips, inline_glyph);
+        if action_below {
+            ibox.add_action_row();
+        }
+        ibox
     };
     let asking = tui.ask_modal.is_some();
     let ask_gap = u16::from(asking);
@@ -741,10 +741,21 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
             let row = if action_inline {
                 ibox.cur_row
             } else {
-                ibox.lead_h + ibox.band_h - 1
+                ibox.lead_h + ibox.band_h - 2
             };
             let y = box_y + row as u16;
             let x = area.x + ibox.x as u16 + 3;
+            if let Some(glyph) = action_glyph.filter(|_| action_below && y < area.bottom()) {
+                frame.render_widget(
+                    Paragraph::new(Span::styled(
+                        glyph,
+                        Style::default()
+                            .fg(crate::theme::theme().text_soft)
+                            .add_modifier(Modifier::BOLD),
+                    )),
+                    Rect::new(x - 2, y, 1, 1),
+                );
+            }
             let w = ibox.width.saturating_sub(5);
             if y < area.bottom() {
                 frame.render_widget(

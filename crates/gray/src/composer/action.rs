@@ -439,8 +439,24 @@ impl Tui {
 
     pub(crate) fn action_tick(&mut self) -> ActionTick {
         let running = self.action_running();
+        let first = matches!(
+            self.action,
+            ActionState::Running {
+                inserted: false,
+                ..
+            }
+        );
         let (text, submit) = self.action.poll();
         if let Some(text) = text {
+            let before = self.textarea.text()[..self.textarea.cursor()]
+                .chars()
+                .next_back();
+            if first
+                && before.is_some_and(|c| c.is_alphanumeric() || ".,!?;:)".contains(c))
+                && text.starts_with(char::is_alphanumeric)
+            {
+                self.textarea.insert_str(" ");
+            }
             self.textarea.insert_str(&text);
             self.history_idx = None;
             self.sel = 0;

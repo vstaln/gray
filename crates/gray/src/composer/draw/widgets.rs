@@ -123,6 +123,15 @@ pub(crate) struct InputBox {
     pub(crate) cur_col: usize,
 }
 
+impl InputBox {
+    pub(crate) fn add_action_row(&mut self) {
+        let end = self.lead_h + self.band_h;
+        self.lines
+            .splice(end..end, [Line::from(""), Line::from("")]);
+        self.band_h += 2;
+    }
+}
+
 pub(crate) type InputCell = (char, Style);
 
 fn marker_kind_label(marker_text: &str) -> &'static str {
