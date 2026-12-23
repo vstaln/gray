@@ -548,6 +548,9 @@ impl Conv {
         let taken = !self.owes("prompt")
             && waiting.as_ref().and_then(asked) == turns.last().and_then(asked);
         let waiting = waiting.filter(|_| !taken);
+        if let Some(end) = items.iter().rfind(|i| i["usage"].is_object()) {
+            self.usage.look(&end["usage"]);
+        }
         self.running = running || waiting.is_some();
         self.turns = turns;
         self.turns.extend(waiting);
