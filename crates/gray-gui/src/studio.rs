@@ -284,7 +284,7 @@ impl Studio {
             tones: [0.; 3],
             anchor: (0, Vec::new()),
             tracks: Default::default(),
-            knobs: [(); 3].map(|_| cx.focus_handle()),
+            knobs: [(); 3].map(|_| cx.focus_handle().tab_stop(true)),
             advanced: false,
             ask: None,
             problem: None,

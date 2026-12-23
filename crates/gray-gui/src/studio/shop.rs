@@ -137,6 +137,7 @@ impl Studio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.problem = None;
         self.shop.title = title;
         let pair = themes.len() == 2 && themes[0].dark != themes[1].dark;
         if themes.len() == 1 || pair {

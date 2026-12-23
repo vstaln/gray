@@ -1351,7 +1351,11 @@ impl Gray {
             }
             "folder" => Act::Pick(Kinds::Folders),
             "model" => Act::Pick(Kinds::Models),
-            "effort" if !self.efforts().is_empty() => Act::Pick(Kinds::Efforts),
+            "effort" if self.efforts().is_empty() => {
+                let said = Notification::new().message("This model has no effort setting.");
+                return window.push_notification(said, cx);
+            }
+            "effort" => Act::Pick(Kinds::Efforts),
             "theme" => Act::Pick(Kinds::Themes),
             "inbox" => Act::Home,
             "split" => Act::Pick(Kinds::Split),
