@@ -246,7 +246,9 @@ pub enum Act {
     Record(String),
     Unset(String),
     Options(String),
-    Toggle(String, bool),
+    Change(&'static str, String),
+    Shelf(bool),
+    Confirm(Option<(&'static str, String)>),
     Choose(String, String, Value),
     Run(&'static str),
     Stop,
@@ -338,6 +340,10 @@ pub struct Gray {
     pub busy: BTreeSet<String>,
     pub settings: Option<Tab>,
     pub optioned: BTreeSet<String>,
+    pub offers: Vec<plugins::Offer>,
+    pub shelf: bool,
+    pub confirm: Option<(&'static str, String)>,
+    pub finder: Entity<InputState>,
     pub settings_focus: FocusHandle,
     pub recording: Option<String>,
     pub widget: Option<String>,
@@ -488,12 +494,14 @@ impl Gray {
             }
         });
         let search = cx.new(|cx| InputState::new(window, cx));
+        let finder = cx.new(|cx| InputState::new(window, cx).placeholder("Search plugins"));
         let look_name = cx.new(|cx| InputState::new(window, cx).placeholder("Name this look"));
         let swatches: Vec<_> = COLORS
             .into_iter()
             .map(|name| (name, cx.new(|cx| ColorPickerState::new(window, cx))))
             .collect();
         let mut subs = vec![
+            cx.observe(&finder, |_, _, cx| cx.notify()),
             cx.on_app_quit(|this, _| {
                 this.keep_now();
                 async {}
@@ -655,6 +663,10 @@ impl Gray {
             busy: BTreeSet::new(),
             settings: None,
             optioned: BTreeSet::new(),
+            offers: Vec::new(),
+            shelf: false,
+            confirm: None,
+            finder,
             settings_focus: cx.focus_handle(),
             recording: None,
             widget: None,
@@ -988,6 +1000,7 @@ impl Gray {
         self.broken = broken;
         self.skins = theme::skins(&self.prefs);
         self.plugins = plugins::list();
+        self.offers = plugins::offers();
         self.fill_fields(window, cx);
         for dark in [true, false] {
             let id = self.prefs.theme(dark);
@@ -1246,29 +1259,36 @@ impl Gray {
         self.save(&["keys", id], value, window, cx);
     }
 
-    fn toggle_plugin(
+    fn change_plugin(
         &mut self,
+        verb: &'static str,
         name: String,
-        on: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if !self.busy.insert(name.clone()) {
             return;
         }
+        self.confirm = None;
+        cx.notify();
         let target = name.clone();
         let task = cx
             .background_executor()
-            .spawn(async move { plugins::toggle(&target, on) });
+            .spawn(async move { plugins::change(verb, &target) });
         cx.spawn_in(window, async move |this, cx| {
             let done = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.busy.remove(&name);
+                let added = done.is_ok() && matches!(verb, "install" | "update");
                 match done {
                     Ok(()) => this.renew(window, cx),
                     Err(e) => complain(e, window, cx),
                 }
                 this.reload(window, cx);
+                let asks = |p: &plugins::Plugin| p.name == name && !p.asks.is_empty();
+                if added && this.plugins.iter().any(asks) {
+                    this.confirm = Some(("capabilities", name));
+                }
             });
         })
         .detach();
@@ -3052,7 +3072,15 @@ impl Gray {
                 }
                 cx.notify();
             }
-            Act::Toggle(name, on) => self.toggle_plugin(name, on, window, cx),
+            Act::Change(verb, name) => self.change_plugin(verb, name, window, cx),
+            Act::Shelf(on) => {
+                self.shelf = on;
+                cx.notify();
+            }
+            Act::Confirm(what) => {
+                self.confirm = what;
+                cx.notify();
+            }
             Act::Choose(plugin, option, value) => {
                 match plugins::choose(&plugin, &option, value) {
                     Ok(()) => self.renew(window, cx),

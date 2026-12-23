@@ -24,6 +24,9 @@ impl AssetSource for GrayAssets {
             let logo: &'static [u8] = include_bytes!("../assets/icons/gray-logo.svg");
             return Ok(Some(Cow::Borrowed(logo)));
         }
+        if let Some(name) = path.strip_prefix("plugins/") {
+            return Ok(crate::plugins::drawing(name).map(|d| Cow::Borrowed(d.as_bytes())));
+        }
         if let Some(name) = path.strip_prefix("art/") {
             return Ok(art(name).map(Cow::Borrowed));
         }
