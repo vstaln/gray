@@ -5,7 +5,7 @@ use gpui_kit::*;
 use serde_json::Value;
 
 use crate::app::Gray;
-use crate::theme::{Ink, ink};
+use crate::theme::{Ink, ink, px};
 
 #[derive(Clone, Copy, Default)]
 pub struct Usage {

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::app::{Act, Conv, Gray};
 use crate::model::text_of;
-use crate::theme::Ink;
+use crate::theme::{Ink, px};
 
 const EVERY: Duration = Duration::from_secs(1);
 const LINES: usize = 200;

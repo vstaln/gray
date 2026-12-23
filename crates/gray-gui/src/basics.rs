@@ -95,7 +95,7 @@ impl Gray {
                     .child(div().text_color(ink.del).child(e));
             }
         };
-        let mut rows = |all: &'static [Basic]| -> Vec<Div> {
+        let rows = |all: &'static [Basic]| -> Vec<Div> {
             all.iter()
                 .map(|c| {
                     let on = saved.get(c.key).and_then(Value::as_bool).unwrap_or(c.usual);

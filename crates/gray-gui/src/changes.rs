@@ -15,7 +15,7 @@ use gpui_kit::*;
 use crate::app::Gray;
 use crate::git;
 use crate::icons::GIcon;
-use crate::theme::ink;
+use crate::theme::{ink, px};
 
 pub struct Note {
     path: String,
