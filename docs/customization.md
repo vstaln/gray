@@ -114,6 +114,29 @@ the main ones; these are all of them:
 - Changes: `add`, `del`
 - Code: `key`, `str`, `func`, `kind`, `num`
 
+### Your own themes
+
+Settings > Appearance and the theme picker (Ctrl+K, then "theme") both offer New
+and Import, and Duplicate, Rename, Export and Delete for the theme in use. Pick a
+background and an accent and the other colors follow. The sliders shift the
+background shades, and Advanced lists every color with a filter and a Reset for
+each. The window shows changes as you make them, and Cancel puts back what you
+had. Editing a built-in theme makes a copy. A text color below 4.5 to 1 against
+its background gets a warning and a Fix button.
+
+Themes are saved in `~/.gray/themes` and work in the terminal too. Colors that
+only the window uses are kept under `_gui`, which the terminal ignores.
+
+Import also reads VS Code color themes, from a file or pasted, with comments and
+trailing commas. The code colors come along. Give it a dark and a light theme
+together and they are saved as a pair, one for each mode. A theme that only
+points at another file with `include` cannot be imported by itself.
+
+"Find themes online" searches [Open VSX](https://open-vsx.org). Choosing a theme
+shows it in the window, with its license, and nothing is kept until you save it.
+Import also opens a `.vsix` file. An extension is read in memory: only its
+description and the color themes it names are used, and nothing in it is run.
+
 ### Icons
 
 An SVG at `~/.gray/gui/icons/<name>.svg` replaces the built-in icon of that

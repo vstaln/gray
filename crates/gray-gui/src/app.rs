@@ -26,6 +26,7 @@ use crate::plugins::{self, Field, Plugin};
 use crate::prefs::{self, COMMANDS, Prefs, Shortcut, ZOOM};
 use crate::subagents::Subagent;
 use crate::terminal::Drawer;
+use crate::studio::{Do, Question, Studio};
 use crate::theme::{self, Skin};
 use crate::views::{self, Place};
 
@@ -306,6 +307,8 @@ pub enum Act {
     Settings,
     Tab(Tab),
     Set(Vec<&'static str>, Option<Value>),
+    Wear(String, bool),
+    Theme(Do),
     Look(Option<String>),
     SaveLook,
     Clear,
@@ -404,6 +407,8 @@ pub struct Gray {
     recent: Vec<(String, String)>,
     pub prefs: Prefs,
     pub skins: Vec<Skin>,
+    pub studio: Option<(Entity<Studio>, Subscription)>,
+    pub asking: Option<Question>,
     pub swatches: Vec<(&'static str, Entity<ColorPickerState>)>,
     coloring: Option<Task<()>>,
     pub plugins: Vec<Plugin>,
@@ -756,6 +761,8 @@ impl Gray {
             recent,
             prefs: Prefs::default(),
             skins: Vec::new(),
+            studio: None,
+            asking: None,
             swatches,
             coloring: None,
             plugins: Vec::new(),
@@ -1039,12 +1046,13 @@ impl Gray {
         let _ = std::fs::write(dir.join("window.json"), row.to_string());
     }
 
-    fn paint(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn paint(&self, window: &mut Window, cx: &mut Context<Self>) {
         let dark = theme::is_dark(self.prefs.mode(), window);
         let Some(skin) = self.skin(dark) else {
             return;
         };
-        theme::paint(skin, &self.prefs, window, cx);
+        let preview = self.preview(cx);
+        theme::paint(preview.as_ref().unwrap_or(skin), &self.prefs, window, cx);
         for (name, state) in &self.swatches {
             let color = skin.shade.named(name);
             state.update(cx, |state, cx| {
@@ -1085,6 +1093,10 @@ impl Gray {
                 this.save(&[group, &id], value, window, cx);
             });
         }));
+    }
+
+    pub fn renew_look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reload(window, cx);
     }
 
     fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2711,9 +2723,29 @@ impl Gray {
             Kinds::Themes => {
                 let dark = cx.theme().mode.is_dark();
                 let skins = self.skins.iter().filter(|s| s.dark == dark);
-                skins
-                    .map(|s| choice(GIcon::Theme, &s.name, "", s.wear()))
-                    .collect()
+                let edit = if self.skin(dark).is_some_and(|s| s.own) {
+                    "Edit this theme"
+                } else {
+                    "Edit a copy of this theme"
+                };
+                [
+                    choice(GIcon::Plus, "New theme", "", Act::Theme(Do::New)),
+                    choice(GIcon::Compose, edit, "", Act::Theme(Do::Edit)),
+                    choice(GIcon::File, "Import a theme", "", Act::Theme(Do::Import)),
+                    choice(
+                        GIcon::Search,
+                        "Find themes online",
+                        "",
+                        Act::Theme(Do::Find),
+                    ),
+                ]
+                .into_iter()
+                .chain(skins.map(|s| {
+                    let mut c = choice(GIcon::Theme, &s.name, "", s.wear());
+                    c.group = "Themes";
+                    c
+                }))
+                .collect()
             }
             Kinds::Bindable => self
                 .commands
@@ -2980,6 +3012,14 @@ impl Gray {
             }
             self.refocus(window, cx);
             self.sync(cx);
+        } else if let Some((studio, _)) = self
+            .studio
+            .as_ref()
+            .filter(|s| s.0.read(cx).holds_focus(window, cx))
+        {
+            studio
+                .clone()
+                .update(cx, |studio, cx| studio.escape(window, cx));
         } else if let Some(open) = self
             .swatches
             .iter()
@@ -3102,6 +3142,10 @@ impl Gray {
             self.refocus(window, cx);
         }
         self.recording = None;
+        if self.guarded(&act) {
+            let said = "Save or cancel the theme you are editing first.";
+            return complain(said.into(), window, cx);
+        }
         if !matches!(
             act,
             Act::Sidebar
@@ -3382,6 +3426,8 @@ impl Gray {
                 self.refocus(window, cx);
             }
             Act::Set(at, value) => self.save(&at, value, window, cx),
+            Act::Wear(id, dark) => self.wear(&id, dark, window, cx),
+            Act::Theme(what) => self.themed(what, window, cx),
             Act::Look(name) => {
                 self.save(&["look"], name.map(|n| json!(n)), window, cx);
             }
@@ -4293,6 +4339,7 @@ impl Gray {
                 "font": cx.theme().font_family,
                 "text": f32::from(cx.theme().font_size),
             },
+            "studio": self.studio.as_ref().map(|s| s.0.read(cx).state(cx)),
             "settings": self.settings.map(|t| format!("{t:?}")),
             "prefs": self.prefs.own,
             "cataloguing": self.cataloguing,

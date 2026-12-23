@@ -30,6 +30,7 @@ use crate::plugins;
 use crate::prefs::Art;
 use crate::subagents::Subagent;
 use crate::terminal::TermEdge;
+use crate::studio::WIDE;
 use crate::theme::{Ink, hex, ink};
 use crate::views::{self, Place};
 
@@ -2765,6 +2766,9 @@ impl Render for Gray {
         let ink = ink(cx);
         let full = f32::from(window.viewport_size().width) / scale();
         let wide = full >= NARROW;
+        let beside = full >= TIGHT;
+        let studio = self.studio_panel(beside, &ink);
+        let full = full - if beside && studio.is_some() { WIDE } else { 0. };
         self.tall = f32::from(window.viewport_size().height) / scale();
         if self.tree_of != self.conv_at(0).cwd {
             self.load_tree(cx);
@@ -2922,6 +2926,7 @@ impl Render for Gray {
             )
             .when(docked && !left, |s| s.child(self.sidebar(cx)))
             .children(drawer)
+            .children(studio)
             .children(self.overlay(cx))
     }
 }

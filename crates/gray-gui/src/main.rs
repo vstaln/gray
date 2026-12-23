@@ -15,14 +15,18 @@ mod home;
 mod icons;
 mod live;
 mod model;
+mod openvsx;
 mod plugins;
 mod prefs;
+mod recipe;
 mod settings;
 mod subagents;
 mod terminal;
+mod studio;
 mod theme;
 mod view;
 mod views;
+mod vscode;
 
 use gpui_kit::*;
 use std::path::PathBuf;
