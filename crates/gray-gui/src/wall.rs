@@ -13,12 +13,13 @@ use crate::hexart::{self, Light};
 use crate::settings::row;
 use crate::studio::Do;
 use crate::theme::{Ink, Skin, contrast, ink, painted, px, rgb_of, titled, worn_dark};
-use crate::wallpaper::{Bytes, STRENGTH, Source, Wallpaper, colors, shelve};
+use crate::view::whole;
+use crate::wallpaper::{Bytes, STRENGTH, Source, Wallpaper, shelve};
 use crate::{palette, recipe};
 
 const BRIGHT: [f32; 2] = [0.35, 0.75];
 const FAINT: [f32; 2] = [0.1, 0.13];
-const OWN: &str = "your picture";
+const OWN: &str = "Your picture";
 
 fn over(under: u32, top: u32, much: f32) -> u32 {
     [16, 8, 0].into_iter().fold(0, |out, at| {
@@ -76,7 +77,7 @@ impl Gray {
         }
         let skin = self.shown_skin(cx)?;
         let paper = self.paper(&skin);
-        let source = paper.source(colors(&skin.recipe))?;
+        let source = paper.source(&skin.recipe)?;
         Some((paper, source))
     }
 
@@ -84,12 +85,12 @@ impl Gray {
         if self.prefs.plain() {
             return None;
         }
-        self.paper(skin).source(colors(&skin.recipe))
+        self.paper(skin).source(&skin.recipe)
     }
 
     pub fn tints(&self, cx: &App) -> Option<(u32, u32)> {
         match self.wall(cx)?.1 {
-            Source::BuiltIn(name, colors) => hexart::tints(name, colors),
+            Source::BuiltIn { name, colors, .. } => hexart::tints(name, colors),
             _ => None,
         }
     }
@@ -104,7 +105,7 @@ impl Gray {
         let ink = ink(cx);
         let (paper, source) = self.wall(cx)?;
         let (bright, faint) = self.strengths(&paper, cx);
-        let drawn = matches!(source, Source::BuiltIn(..));
+        let drawn = matches!(source, Source::BuiltIn { .. });
         let asked = if full { bright } else { faint };
         let light = hexart::light(slot, cx).filter(|_| !(full && drawn));
         let opacity = readable(asked, light, full, &ink);
@@ -131,10 +132,10 @@ impl Gray {
         };
         let ink = ink(cx);
         let (bright, faint) = self.strengths(&paper, cx);
-        let drawn = matches!(source, Source::BuiltIn(..));
+        let drawn = matches!(source, Source::BuiltIn { .. });
         let light = hexart::light(0, cx);
         let kind = match &source {
-            Source::BuiltIn(..) => "built in",
+            Source::BuiltIn { .. } => "built in",
             Source::Picture { .. } => "picture",
             Source::Drawing(_) => "drawing",
         };
@@ -166,7 +167,7 @@ impl Gray {
         let dark = worn_dark(cx);
         v_flex()
             .id(SharedString::from(format!("wall-{name}")))
-            .w(px(100.))
+            .w(px(130.))
             .gap(px(6.))
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -174,7 +175,7 @@ impl Gray {
             }))
             .child(
                 div()
-                    .h(px(60.))
+                    .h(px(78.))
                     .overflow_hidden()
                     .border_2()
                     .border_color(if on { ink.text } else { ink.line })
@@ -194,14 +195,13 @@ impl Gray {
                     .truncate()
                     .text_size(ink.size(12.))
                     .text_color(if on { ink.text } else { ink.mute })
-                    .child(titled(name)),
+                    .child(name.to_string()),
             )
             .into_any_element()
     }
 
     pub fn wall_rows(&self, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {
         let skin = self.shown_skin(cx)?;
-        let dyes = colors(&skin.recipe);
         let chosen = self.prefs.wallpaper();
         let own = chosen.as_ref().filter(|p| p.is_picture()).cloned();
         let said = chosen.as_ref().map(|p| p.picture.to_lowercase());
@@ -209,24 +209,29 @@ impl Gray {
         let themed = themed.unwrap_or_else(|| Wallpaper::new(ART[0]));
         let mut cards = h_flex().flex_wrap().gap(px(12.)).pt(px(12.)).pb(px(8.));
         cards = cards.child(self.wall_card(
-            "from the theme",
+            "The theme's own",
             None,
-            themed.source(dyes),
+            themed.source(&skin.recipe),
             chosen.is_none(),
             ink,
             cx,
         ));
         for name in ART {
             let on = said.as_deref() == Some(name);
-            let source = Some(Source::BuiltIn(name, dyes));
-            cards = cards.child(self.wall_card(name, Some(json!(name)), source, on, ink, cx));
+            let source = Wallpaper::new(name).source(&skin.recipe);
+            cards =
+                cards.child(self.wall_card(&titled(name), Some(json!(name)), source, on, ink, cx));
         }
         if let Some(own) = &own {
             let value = Some(json!(own.picture));
-            cards = cards.child(self.wall_card(OWN, value, own.source(dyes), true, ink, cx));
+            cards =
+                cards.child(self.wall_card(OWN, value, own.source(&skin.recipe), true, ink, cx));
         }
-        let none = own.is_none() && chosen.as_ref().is_some_and(|p| p.source(dyes).is_none());
-        cards = cards.child(self.wall_card("none", Some(json!("none")), None, none, ink, cx));
+        let none = own.is_none()
+            && chosen
+                .as_ref()
+                .is_some_and(|p| p.source(&skin.recipe).is_none());
+        cards = cards.child(self.wall_card("None", Some(json!("none")), None, none, ink, cx));
         let buttons = h_flex()
             .gap(px(4.))
             .child(
@@ -283,20 +288,26 @@ impl Gray {
         }
         let out = out.when_some(self.wall(cx), |s, (paper, source)| {
             let (bright, _) = self.strengths(&paper, cx);
-            let drawn = matches!(source, Source::BuiltIn(..));
-            let light = hexart::light(hexart::slot(&format!("wall {OWN}")), cx);
-            let used = readable(bright, light.filter(|_| !drawn && own.is_some()), true, ink);
+            let drawn = matches!(source, Source::BuiltIn { .. });
+            let light = hexart::light(0, cx).filter(|_| !drawn);
+            let most = (readable(1., light, true, ink) * 100.).floor();
+            let most = most.max(STRENGTH.0);
             let asked = (bright * 100.).round();
-            let held = (used * 100.).round();
-            let title = match held < asked {
-                true => format!("Strength, held at {held} so text stays readable"),
-                false => "Strength".into(),
-            };
-            s.child(row(
-                title,
-                self.stepper("art_strength", asked, (STRENGTH.0, STRENGTH.1, 5.), ink, cx),
+            let steps = self.stepper(
+                "art_strength",
+                asked.min(most),
+                (STRENGTH.0, most, 5.),
                 ink,
-            ))
+                cx,
+            );
+            s.child(
+                div()
+                    .id("strength")
+                    .when(asked >= most && most < STRENGTH.1, |s| {
+                        s.tooltip(whole("Any stronger and text on it is hard to read".into()))
+                    })
+                    .child(row("Strength", steps, ink)),
+            )
         });
         Some(div().child(out))
     }

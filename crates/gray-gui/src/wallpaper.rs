@@ -41,7 +41,11 @@ pub enum Bytes {
 
 #[derive(Clone, PartialEq)]
 pub enum Source {
-    BuiltIn(&'static str, Option<[u32; 3]>),
+    BuiltIn {
+        name: &'static str,
+        colors: Option<[u32; 3]>,
+        dark: bool,
+    },
     Picture {
         bytes: Bytes,
         dithered: bool,
@@ -139,9 +143,13 @@ impl Wallpaper {
         self.data.is_some() || self.file().is_some()
     }
 
-    pub fn source(&self, colors: Option<[u32; 3]>) -> Option<Source> {
+    pub fn source(&self, theme: &Recipe) -> Option<Source> {
         if let Some(name) = built_in(&self.picture) {
-            return Some(Source::BuiltIn(name, colors));
+            return Some(Source::BuiltIn {
+                name,
+                colors: colors(theme),
+                dark: theme.dark,
+            });
         }
         let bytes = match &self.data {
             Some(data) => Bytes::Held(data.clone()),
@@ -260,7 +268,7 @@ pub fn sweep(theme: &str, picture: &str) {
     }
 }
 
-pub fn colors(recipe: &Recipe) -> Option<[u32; 3]> {
+fn colors(recipe: &Recipe) -> Option<[u32; 3]> {
     let seed = recipe.seed;
     if seed.accent == plain_seed(recipe.dark).accent {
         return None;

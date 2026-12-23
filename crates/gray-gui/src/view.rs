@@ -285,7 +285,7 @@ fn faded(text: String, rest: Hsla, hover: Hsla, group: &'static str) -> Div {
         )
 }
 
-fn whole(title: String) -> impl Fn(&mut Window, &mut App) -> AnyView {
+pub fn whole(title: String) -> impl Fn(&mut Window, &mut App) -> AnyView {
     move |window, cx| {
         let title = title.clone();
         Tooltip::element(move |_, _| div().max_w(px(360.)).child(title.clone())).build(window, cx)
@@ -2942,9 +2942,12 @@ impl Render for Gray {
                     cx.stop_propagation();
                 }
             }))
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
-                this.attach(paths.paths(), window, cx)
-            }))
+            .on_drop(cx.listener(
+                |this, paths: &ExternalPaths, window, cx| match this.settings {
+                    Some(app::Tab::Appearance) => this.hang(paths.paths(), window, cx),
+                    _ => this.attach(paths.paths(), window, cx),
+                },
+            ))
             .on_drag_move(
                 cx.listener(move |this, drag: &DragMoveEvent<SidebarEdge>, _, cx| {
                     let x = f32::from(drag.event.position.x) / scale();

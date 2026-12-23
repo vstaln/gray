@@ -153,8 +153,12 @@ fn ask(slot: usize, want: &Want, window: &mut Window, cx: &mut App) {
 fn draw(want: &Want) -> Option<(Frame, Light)> {
     let (wide, high) = (want.wide, want.high);
     let drawn = match &want.source {
-        Source::BuiltIn(name, colors) => {
-            RgbaImage::from_raw(wide, high, plate::draw(name, *colors, wide, high)?)?
+        Source::BuiltIn { name, colors, dark } => {
+            let mut out = RgbaImage::from_raw(wide, high, plate::draw(name, *colors, wide, high)?)?;
+            if !dark {
+                dye::on_paper(&mut out);
+            }
+            out
         }
         Source::Picture {
             bytes,
@@ -220,7 +224,7 @@ pub fn shrunk(bytes: &[u8]) -> Option<Vec<u8>> {
 pub fn sketch(source: &Source, wide: u32, high: u32) -> Option<Vec<u32>> {
     let color = |p: [u8; 3]| p.iter().fold(0, |all, c| all << 8 | u32::from(*c));
     Some(match source {
-        Source::BuiltIn(name, colors) => {
+        Source::BuiltIn { name, colors, .. } => {
             let raw = plate::draw(name, *colors, wide, high)?;
             raw.chunks(4).map(|p| color([p[2], p[1], p[0]])).collect()
         }
@@ -256,9 +260,11 @@ fn measure(drawn: &RgbaImage) -> Light {
             for y in (top..(top + BLOCK).min(high)).step_by(2) {
                 for x in (left..(left + BLOCK).min(wide)).step_by(2) {
                     let p = &raw[(y * wide + x) * 4..];
-                    sum += 0.0722 * f32::from(p[0])
+                    let lit = 0.0722 * f32::from(p[0])
                         + 0.7152 * f32::from(p[1])
                         + 0.2126 * f32::from(p[2]);
+                    let solid = f32::from(p[3]) / 255.;
+                    sum += lit * solid + 255. * (1. - solid);
                     count += 1.;
                 }
             }
