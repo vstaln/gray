@@ -18,6 +18,7 @@ mod prefs;
 mod settings;
 mod terminal;
 mod theme;
+mod undo;
 mod view;
 mod views;
 

@@ -123,7 +123,7 @@ falls back to the built-in icon. Names: `arrow-down`, `arrow-up`, `bot`,
 `clip`, `close`, `columns`, `compose`, `copy`, `effort`, `external-link`,
 `file`, `file-text`, `folder`, `folder-open`, `inbox`, `panel-left`, `pin`,
 `plug`, `plus`, `search`, `settings`, `square`, `square-terminal`, `theme`,
-`working`.
+`undo`, `working`.
 
 ### Looks
 
@@ -136,12 +136,22 @@ name and switches between looks, so a whole look can be shared as one file.
 
 `keys` maps a command (`inbox`, `search`, `new`, `folder`, `model`, `effort`,
 `theme`, `changes`, `terminal`, `split`, `sidebar`, `settings`, `next`, `previous`, `steps`,
-`stop`, `quit`) or any slash command to a shortcut, and `null` removes one.
+`undo`, `stop`, `quit`) or any slash command to a shortcut, and `null` removes one.
 Stop is Ctrl+., Change effort is Ctrl+Shift+E and Ctrl+Shift+S opens or closes
 the steps of the last turn.
 
 An older `open_steps: true` still works and means `open` for both `thinking` and
 `tools`. The next change made in Settings writes it in the new form.
+
+### Undo to a message
+
+Undo to here, beside Copy and Edit on a message you sent, takes that message and
+everything after it out of the chat and puts its text back in the message box.
+If Gray changed files since then, the window lists them and asks which to
+restore. Files that were also changed outside Gray's turns are marked and start
+unticked. Messages only leaves every file as it is. `undo` lists the messages of
+the open chat and has no shortcut until you give it one. After a restart only
+the messages are undone.
 
 ### Messages while Gray works
 

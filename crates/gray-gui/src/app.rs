@@ -22,6 +22,7 @@ use crate::plugins::{self, Field, Plugin};
 use crate::prefs::{self, COMMANDS, Prefs, Shortcut};
 use crate::terminal::Drawer;
 use crate::theme::{self, Skin};
+use crate::undo::Undo;
 use crate::views::{self, Place};
 
 actions!(gray, [Dismiss, Complete]);
@@ -209,6 +210,7 @@ pub enum Kinds {
     Placeable,
     Looks,
     Split,
+    Undo,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -272,6 +274,7 @@ pub enum Act {
     Slash(String),
     Mention(String),
     Attach,
+    Undo(usize, usize),
 }
 
 #[derive(Clone)]
@@ -339,6 +342,7 @@ pub struct Gray {
     pub home_focus: FocusHandle,
     pub dial_focus: FocusHandle,
     pub picker: Option<Picker>,
+    pub undo: Option<Undo>,
     dismissed: String,
     pub sidebar: bool,
     pub sidebar_width: f32,
@@ -389,7 +393,7 @@ fn unsent() -> PathBuf {
     crate::data_dir().join("unsent.json")
 }
 
-fn complain(message: String, window: &mut Window, cx: &mut App) {
+pub fn complain(message: String, window: &mut Window, cx: &mut App) {
     window.push_notification(
         Notification::new()
             .message(message)
@@ -658,6 +662,7 @@ impl Gray {
             home_focus: cx.focus_handle(),
             dial_focus: cx.focus_handle(),
             picker: None,
+            undo: None,
             dismissed: String::new(),
             sidebar: saved["sidebar"].as_bool().unwrap_or(true),
             sidebar_width: saved["width"]
@@ -1222,6 +1227,7 @@ impl Gray {
             "terminal" if self.settings.is_none() => {
                 return self.toggle_terminal(window, cx);
             }
+            "undo" if !self.home && self.settings.is_none() => Act::Pick(Kinds::Undo),
             "quit" => return cx.quit(),
             _ => return,
         };
@@ -1754,7 +1760,7 @@ impl Gray {
         true
     }
 
-    fn send(
+    pub fn send(
         &mut self,
         key: usize,
         kind: &'static str,
@@ -1959,6 +1965,8 @@ impl Gray {
                     );
                 }
                 match asked {
+                    Some("undo-find") => return self.undo_found(key, &row, window, cx),
+                    Some("undo") => return self.undone(key, &row, window, cx),
                     Some("command") => {
                         if std::mem::take(&mut conv.rewriting) {
                             conv.post("history", json!({"type": "history"}));
@@ -2052,6 +2060,8 @@ impl Gray {
         conv.release();
         conv.running = false;
         conv.ask = None;
+        self.undo.take_if(|u| u.key == key);
+        let Some(conv) = self.by_key(key) else { return };
         let mut unsent: Vec<Prompt> = Vec::new();
         if conv.turns.last().is_some_and(|t| t.running && !t.confirmed) {
             let turn = conv.turns.pop().unwrap_or_default();
@@ -2069,7 +2079,15 @@ impl Gray {
         self.put_back(key, unsent, window, cx);
     }
 
-    fn put_back(
+    pub fn reread_after_undo(&mut self, key: usize) {
+        if let Some(conv) = self.by_key(key) {
+            conv.worked = true;
+            conv.post("history", json!({"type": "history"}));
+            conv.post("status", json!({"type": "status"}));
+        }
+    }
+
+    pub fn put_back(
         &mut self,
         key: usize,
         unsent: Vec<Prompt>,
@@ -2398,6 +2416,7 @@ impl Gray {
                     })
                     .collect()
             }
+            Kinds::Undo => self.undo_choices(),
             Kinds::Themes => {
                 let dark = cx.theme().mode.is_dark();
                 let skins = self.skins.iter().filter(|s| s.dark == dark);
@@ -2646,6 +2665,9 @@ impl Gray {
     }
 
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.undo_dismiss(window, cx) {
+            return;
+        }
         if self.renaming.take().is_some() {
             self.refocus(window, cx);
             cx.notify();
@@ -2762,6 +2784,7 @@ impl Gray {
                 Kinds::Bindable | Kinds::Placeable => "Command",
                 Kinds::Looks => "Look",
                 Kinds::Split => "Session or panel",
+                Kinds::Undo => "Undo to",
                 _ => "Search",
             };
             s.set_placeholder(hint, window, cx);
@@ -2782,6 +2805,7 @@ impl Gray {
             self.refocus(window, cx);
         }
         self.recording = None;
+        self.undo.take_if(|u| u.asking());
         if !matches!(
             act,
             Act::Sidebar
@@ -3110,6 +3134,7 @@ impl Gray {
                 self.run_command(&name, window, cx);
             }
             Act::Mention(path) => self.mention(&path, window, cx),
+            Act::Undo(t, i) => self.undo_to(self.at, (t, i), window, cx),
         }
         self.sync(cx);
     }
@@ -3836,6 +3861,7 @@ impl Gray {
             "sessions": self.sessions.iter().map(|s| &s.title).collect::<Vec<_>>(),
             "models": self.providers().map(|p| p["models"].as_array().map_or(0, Vec::len)).sum::<usize>(),
             "commands": self.commands.iter().map(|c| &c.0).collect::<Vec<_>>(),
+            "undo": self.undo.as_ref().map(Undo::state),
             "picker": self.picker.as_ref().map(|p| json!({
                 "kind": format!("{:?}", p.kind),
                 "at": p.at,

@@ -521,7 +521,7 @@ pub fn files_of(v: &Value) -> Vec<PathBuf> {
         .collect()
 }
 
-fn unmarked(text: String, files: usize) -> String {
+pub fn unmarked(text: String, files: usize) -> String {
     let mut out = text;
     for _ in 0..files {
         let Some(at) = out.find("[image: ") else {

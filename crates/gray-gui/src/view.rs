@@ -891,6 +891,7 @@ impl Gray {
                 .child(Icon::new(icon).size(px(14.)).text_color(ink.mute))
                 .tooltip(name)
         };
+        let undoable = self.undoable(&prompt.text);
         let text = prompt.text.clone();
         h_flex()
             .flex_none()
@@ -908,6 +909,11 @@ impl Gray {
                     this.reuse(side, prompt, window, cx)
                 },
             )))
+            .when(undoable, |s| {
+                s.child(button("Undo to here", GIcon::Undo).on_click(
+                    cx.listener(move |this, _, window, cx| this.undo_to(side, (t, i), window, cx)),
+                ))
+            })
     }
 
     fn fold(open: bool) -> Icon {
@@ -1260,6 +1266,7 @@ impl Gray {
                     "Slash commands appear here once a session has started.".into()
                 }
                 _ if picker.seek.is_some() => return None,
+                Kinds::Undo if self.search.read(cx).value().is_empty() => "No messages yet".into(),
                 _ => "Nothing matches".into(),
             };
             return Some(
@@ -2586,6 +2593,7 @@ impl Render for Gray {
             .when(docked && !left, |s| s.child(self.sidebar(cx)))
             .children(drawer)
             .children(self.overlay(cx))
+            .children(self.undo_view(cx))
             .child(flash::view(cx))
     }
 }
