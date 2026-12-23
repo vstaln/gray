@@ -28,6 +28,7 @@ pub struct Plugin {
     pub name: String,
     pub title: String,
     pub enabled: bool,
+    pub models: bool,
     pub options: Vec<Choices>,
 }
 
@@ -78,6 +79,18 @@ fn option(declared: &Value, saved: &Map<String, Value>) -> Option<Choices> {
     })
 }
 
+fn readable(name: &str) -> String {
+    let words = name.replace(['-', '_'], " ");
+    if !words.contains(['a', 'e', 'i', 'o', 'u', 'y', ' ']) {
+        return words.to_uppercase();
+    }
+    let mut letters = words.chars();
+    letters
+        .next()
+        .map(|first| first.to_uppercase().chain(letters).collect())
+        .unwrap_or_default()
+}
+
 pub fn list() -> Vec<Plugin> {
     let dir = gray_home().join("plugins");
     let lock = object(&dir.join("lock.json"));
@@ -90,8 +103,13 @@ pub fn list() -> Vec<Plugin> {
             let saved = read_object(&values(name)).unwrap_or_default();
             Plugin {
                 name: name.clone(),
-                title: manifest["display_name"].as_str().unwrap_or(name).into(),
+                title: manifest["display_name"]
+                    .as_str()
+                    .map_or_else(|| readable(name), Into::into),
                 enabled: entry["enabled"] != false,
+                models: manifest["providers"]
+                    .as_array()
+                    .is_some_and(|p| !p.is_empty()),
                 options: manifest["settings"]
                     .as_array()
                     .into_iter()
@@ -101,7 +119,7 @@ pub fn list() -> Vec<Plugin> {
             }
         })
         .collect();
-    out.sort_by_key(|p| (p.options.is_empty(), p.title.to_lowercase()));
+    out.sort_by_key(|p| (p.models, p.options.is_empty(), p.title.to_lowercase()));
     out
 }
 

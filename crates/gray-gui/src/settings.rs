@@ -780,10 +780,19 @@ impl Gray {
                 ))
                 .child(install());
         }
+        let ring = cx.theme().ring;
+        let mut models = false;
         let mut out = v_flex().pt(ink.gap(16.));
         for plugin in &self.plugins {
             let name = plugin.name.clone();
             let busy = self.busy.contains(&plugin.name);
+            if plugin.models && !models {
+                models = true;
+                out = out.child(section("Model providers", ink));
+            }
+            let folds = plugin.enabled && !plugin.options.is_empty();
+            let open = folds && self.optioned.contains(&plugin.name);
+            let unfold = Act::Options(plugin.name.clone());
             out = out.child(
                 h_flex()
                     .min_h(ink.row(44.))
@@ -791,11 +800,28 @@ impl Gray {
                     .border_b(ink.edge)
                     .border_color(ink.line)
                     .child(
-                        div()
+                        h_flex()
+                            .id(SharedString::from(format!("unfold-{name}")))
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .child(plugin.title.clone()),
+                            .h(ink.row(36.))
+                            .gap(px(8.))
+                            .border_1()
+                            .border_color(transparent_black())
+                            .child(div().min_w_0().truncate().child(plugin.title.clone()))
+                            .when(folds, |s| {
+                                let mark = match open {
+                                    true => GIcon::ChevronDown,
+                                    false => GIcon::ChevronRight,
+                                };
+                                s.tab_index(0)
+                                    .cursor_pointer()
+                                    .focus_visible(|s| s.border_color(ring))
+                                    .child(Icon::new(mark).size(px(15.)).text_color(ink.mute))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.act(unfold.clone(), window, cx)
+                                    }))
+                            }),
                     )
                     .when(busy, |s| s.child(spinner(ink.mute)))
                     .child(
@@ -808,7 +834,7 @@ impl Gray {
                             })),
                     ),
             );
-            if !plugin.enabled {
+            if !open {
                 continue;
             }
             for option in &plugin.options {

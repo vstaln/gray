@@ -245,6 +245,7 @@ pub enum Act {
     Uncolor,
     Record(String),
     Unset(String),
+    Options(String),
     Toggle(String, bool),
     Choose(String, String, Value),
     Run(&'static str),
@@ -336,6 +337,7 @@ pub struct Gray {
     pub plugins: Vec<Plugin>,
     pub busy: BTreeSet<String>,
     pub settings: Option<Tab>,
+    pub optioned: BTreeSet<String>,
     pub settings_focus: FocusHandle,
     pub recording: Option<String>,
     pub widget: Option<String>,
@@ -652,6 +654,7 @@ impl Gray {
             plugins: Vec::new(),
             busy: BTreeSet::new(),
             settings: None,
+            optioned: BTreeSet::new(),
             settings_focus: cx.focus_handle(),
             recording: None,
             widget: None,
@@ -3043,6 +3046,12 @@ impl Gray {
                 self.refocus(window, cx);
             }
             Act::Unset(id) => self.save(&["keys", &id], None, window, cx),
+            Act::Options(name) => {
+                if !self.optioned.remove(&name) {
+                    self.optioned.insert(name);
+                }
+                cx.notify();
+            }
             Act::Toggle(name, on) => self.toggle_plugin(name, on, window, cx),
             Act::Choose(plugin, option, value) => {
                 match plugins::choose(&plugin, &option, value) {
