@@ -135,7 +135,7 @@ name and switches between looks, so a whole look can be shared as one file.
 ### Shortcuts
 
 `keys` maps a command (`inbox`, `search`, `new`, `folder`, `model`, `effort`,
-`theme`, `changes`, `split`, `sidebar`, `settings`, `next`, `previous`, `steps`,
+`theme`, `changes`, `terminal`, `split`, `sidebar`, `settings`, `next`, `previous`, `steps`,
 `stop`, `quit`) or any slash command to a shortcut, and `null` removes one.
 Stop is Ctrl+., Change effort is Ctrl+Shift+E and Ctrl+Shift+S opens or closes
 the steps of the last turn.
@@ -222,3 +222,7 @@ Ctrl+N opens a tab, Ctrl+W closes one, and Ctrl+Tab and Ctrl+Shift+Tab move betw
 `bar` is the strip behind the tabs: `dither` or `plain`. The dither takes its two colours from `art`, or from the theme when you use your own picture, and it moves while a chat is working.
 
 `"style": "plain"` turns off the picture and the dither together without forgetting which ones you had chosen. `"style": "gray"` brings them back.
+
+## Terminal
+
+Ctrl+J shows and hides a terminal under the chat, in the chat's folder. The shortcut is named `terminal`. While the terminal has focus, Ctrl plus a letter goes to the shell, so shortcuts such as Ctrl+W and Ctrl+D act there and not on the window. Ctrl+Shift+C and Ctrl+Shift+V copy and paste. Closing the tab or the window ends the shell.

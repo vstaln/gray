@@ -2,13 +2,18 @@ use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::LazyLock;
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 
 use crate::engine;
+use crate::follow::last_line;
 use crate::model::text_of;
 use crate::prefs::{gray_home, read_object, write_object};
+use crate::subagents::PLUGIN;
+
+const LIMIT: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Field {
@@ -293,38 +298,46 @@ pub fn widget_name() -> Option<String> {
     Some(title.unwrap_or_else(|| titled(&name)))
 }
 
-pub fn widget(cwd: &Path) -> Option<String> {
+fn argv(name: &str, cwd: &Path) -> Option<Vec<String>> {
     let dir = gray_home().join("plugins");
-    let name = text_of(&object(&dir.join("widgets.json")), "name");
     let lock = object(&dir.join("lock.json"));
     let here = object(&cwd.join(".gray").join("plugins.json"));
-    let entry = lock["plugins"].get(&name)?;
-    if entry["enabled"] == false || here["plugins"][&name]["enabled"] == false {
+    let entry = lock["plugins"].get(name)?;
+    if entry["enabled"] == false || here["plugins"][name]["enabled"] == false {
         return None;
     }
-    let argv = entry["cli_argv"]
+    entry["cli_argv"]
         .as_array()
         .or(entry["argv"].as_array())?
         .iter()
-        .map(|a| a.as_str())
-        .collect::<Option<Vec<_>>>()?;
-    let (program, args) = argv.split_first()?;
-    let mut child = Command::new(program)
+        .map(|a| a.as_str().map(String::from))
+        .collect()
+}
+
+pub fn ask(
+    name: &str,
+    cwd: &Path,
+    session: Option<&str>,
+    words: &[&str],
+) -> Result<String, String> {
+    let argv = argv(name, cwd).ok_or_else(|| format!("The {name} plugin is off"))?;
+    let (program, args) = argv.split_first().ok_or("The plugin has no program")?;
+    let mut command = Command::new(program);
+    match session {
+        Some(id) => command.env("GRAY_SESSION_ID", id),
+        None => command.env_remove("GRAY_SESSION_ID"),
+    };
+    let mut child = command
         .args(args)
-        .arg("widget")
+        .args(words)
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
-        .ok()?;
-    let mut stdout = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = stdout.read_to_end(&mut bytes);
-        bytes
-    });
-    let until = Instant::now() + Duration::from_secs(10);
+        .map_err(|e| e.to_string())?;
+    let (out, err) = (drain(child.stdout.take()), drain(child.stderr.take()));
+    let until = Instant::now() + LIMIT;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -332,14 +345,34 @@ pub fn widget(cwd: &Path) -> Option<String> {
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return None;
+                return Err(format!("The {name} plugin did not answer"));
             }
         }
     };
     if !status.success() {
+        let said = last_line(&err.join().unwrap_or_default());
+        return Err(said.unwrap_or_else(|| format!("The {name} plugin failed")));
+    }
+    Ok(String::from_utf8_lossy(&out.join().unwrap_or_default()).into_owned())
+}
+
+fn drain(from: Option<impl Read + Send + 'static>) -> JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut from) = from {
+            let _ = from.read_to_end(&mut bytes);
+        }
+        bytes
+    })
+}
+
+pub fn widget(cwd: &Path, session: Option<&str>) -> Option<String> {
+    let dir = gray_home().join("plugins");
+    let name = text_of(&object(&dir.join("widgets.json")), "name");
+    if name.is_empty() || name == PLUGIN {
         return None;
     }
-    let said: Value = serde_json::from_slice(&reader.join().ok()?).ok()?;
+    let said: Value = serde_json::from_str(&ask(&name, cwd, session, &["widget"]).ok()?).ok()?;
     let text = said["text"].as_str()?.trim_end();
     (said["version"] == 1 && !text.trim().is_empty()).then(|| text.to_string())
 }

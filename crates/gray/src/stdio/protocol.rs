@@ -12,11 +12,12 @@ pub(crate) enum Request {
     ListSessions,
     History,
     Resume,
+    Rewind,
     Shutdown,
 }
 
 impl Request {
-    const ALL: [Request; 13] = [
+    const ALL: [Request; 14] = [
         Request::Prompt,
         Request::Command,
         Request::Steer,
@@ -29,6 +30,7 @@ impl Request {
         Request::ListSessions,
         Request::History,
         Request::Resume,
+        Request::Rewind,
         Request::Shutdown,
     ];
 
@@ -92,6 +94,11 @@ impl Request {
                 "resume",
                 "`session`, `last?`, `all?`",
                 "`/resume` through the real handler",
+            ),
+            Request::Rewind => (
+                "rewind",
+                "`text`, `skip?`, `files?`",
+                "`/undo` back to a chosen message, dropping it and everything after it; see Rewind",
             ),
             Request::Shutdown => (
                 "shutdown",
@@ -258,6 +265,24 @@ sent mid-turn are queued: the running turn may consume them as a steer,
 leftovers run in order after it, and the deferred `turn_start` carries their
 original `req`. Background work (jobs, cron, mailbox) emits `say` and may run
 auto-turns between requests — poll `status` to tell idle from busy.
+
+## Rewind
+
+`rewind` names the message by its `text`, as `history` shows it; `skip` passes
+over that many later messages with the same text. It fails, changing nothing,
+when a turn is running or the message is no longer in context.
+
+Without `files`, a rewind that could restore files changes nothing and answers
+`{"rewound": false, "files": [{"path", "edited"}]}`: the files changed by the
+dropped turns, relative to the top of the git worktree, with `edited` true when
+one was also changed outside those turns. Name them to the user, then send the
+request again with `files` set to the paths to restore, or `[]` to rewind the
+conversation only. When there is nothing to restore, the first request rewinds.
+
+A rewind answers `{"rewound": true, "text", "restored", "restore_error"}`, and
+`/redo` brings back the messages and the files it replaced, until the next
+prompt. File changes are known only to the process that ran the turns, so after
+a restart a rewind changes the conversation only.
 
 ## Client notes
 

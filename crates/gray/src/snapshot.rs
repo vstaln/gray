@@ -20,6 +20,7 @@ pub(crate) struct Turn {
     prompt: String,
     repo: Repo,
     start: String,
+    end: String,
     files: Vec<String>,
 }
 
@@ -29,6 +30,7 @@ struct Undone {
     prompt: String,
     dropped: Vec<Message>,
     turns: Vec<Turn>,
+    files: Vec<String>,
     before: Option<String>,
 }
 
@@ -251,17 +253,18 @@ pub(crate) async fn finish(start: Start, session: Option<&str>, messages: &[Mess
     let files = tokio::task::spawn_blocking(move || {
         let end = capture_in(&start.repo)?;
         let files = changed(&start.repo, &start.tree, &end)?;
-        anyhow::Ok((start, files))
+        anyhow::Ok((start, end, files))
     })
     .await;
     match files {
-        Ok(Ok((start, files))) if !files.is_empty() => {
+        Ok(Ok((start, end, files))) if !files.is_empty() => {
             TURNS.lock().expect("undo lock").push(Turn {
                 session,
                 at,
                 prompt,
                 repo: start.repo,
                 start: start.tree,
+                end,
                 files,
             });
         }
@@ -276,25 +279,71 @@ pub(crate) struct Undo {
     pub(crate) replace_draft: Option<String>,
 }
 
+pub(crate) struct Touched {
+    pub(crate) path: String,
+    pub(crate) edited: bool,
+}
+
+fn belongs(turn: &Turn, session: Option<&str>, cut: usize) -> bool {
+    turn.session.as_deref() == session && turn.at >= cut
+}
+
+fn matches(turn: &Turn, messages: &[Message]) -> bool {
+    messages
+        .get(turn.at)
+        .is_some_and(|m| is_prompt(m) && m.text_content() == turn.prompt)
+}
+
+pub(crate) async fn touched(
+    session: Option<&str>,
+    cut: usize,
+    messages: &[Message],
+) -> anyhow::Result<Vec<Touched>> {
+    let turns: Vec<Turn> = TURNS
+        .lock()
+        .expect("undo lock")
+        .iter()
+        .filter(|t| belongs(t, session, cut) && matches(t, messages))
+        .cloned()
+        .collect();
+    tokio::task::spawn_blocking(move || {
+        let mut out: Vec<Touched> = Vec::new();
+        for (i, turn) in turns.iter().enumerate() {
+            for file in &turn.files {
+                if !out.iter().any(|t| t.path == *file) {
+                    out.push(Touched {
+                        path: file.clone(),
+                        edited: false,
+                    });
+                }
+            }
+            let next = match turns.get(i + 1) {
+                Some(next) => next.start.clone(),
+                None => capture_in(&turn.repo)?,
+            };
+            let by_hand = changed(&turn.repo, &turn.end, &next)?;
+            for file in out.iter_mut().filter(|t| by_hand.contains(&t.path)) {
+                file.edited = true;
+            }
+        }
+        Ok(out)
+    })
+    .await?
+}
+
 pub(crate) async fn undo(
     session: Option<&str>,
     cut: usize,
     messages: &[Message],
+    only: Option<&[String]>,
     draft: &str,
 ) -> Undo {
     let turns: Vec<Turn> = {
         let mut all = TURNS.lock().expect("undo lock");
-        let (mine, rest): (Vec<Turn>, Vec<Turn>) = all
-            .drain(..)
-            .partition(|t| t.session.as_deref() == session && t.at >= cut);
+        let (mine, rest): (Vec<Turn>, Vec<Turn>) =
+            all.drain(..).partition(|t| belongs(t, session, cut));
         *all = rest;
-        mine.into_iter()
-            .filter(|t| {
-                messages
-                    .get(t.at)
-                    .is_some_and(|m| is_prompt(m) && m.text_content() == t.prompt)
-            })
-            .collect()
+        mine.into_iter().filter(|t| matches(t, messages)).collect()
     };
     let prompt = messages[cut].text_content();
     let replace = {
@@ -306,11 +355,20 @@ pub(crate) async fn undo(
                 .find(|u| u.session.as_deref() == session)
                 .is_some_and(|u| u.prompt == draft)
     };
+    let wanted = |file: &String| only.is_none_or(|only| only.contains(file));
     let mut files: Vec<String> = Vec::new();
+    for file in turns.iter().flat_map(|t| &t.files) {
+        if wanted(file) && !files.contains(file) {
+            files.push(file.clone());
+        }
+    }
     let mut before = None;
     let mut error = None;
-    if !turns.is_empty() {
-        let work = turns.clone();
+    if !files.is_empty() {
+        let mut work = turns.clone();
+        for turn in &mut work {
+            turn.files.retain(wanted);
+        }
         let result = tokio::task::spawn_blocking(move || {
             let before = capture_in(&work[0].repo)?;
             for turn in work.iter().rev() {
@@ -325,13 +383,6 @@ pub(crate) async fn undo(
             Ok(tree) => before = Some(tree),
             Err(e) => error = Some(e.to_string()),
         }
-        for turn in &turns {
-            for file in &turn.files {
-                if !files.contains(file) {
-                    files.push(file.clone());
-                }
-            }
-        }
     }
     UNDONE.lock().expect("undo lock").push(Undone {
         session: session.map(str::to_string),
@@ -339,6 +390,7 @@ pub(crate) async fn undo(
         prompt: prompt.clone(),
         dropped: messages[cut..].to_vec(),
         turns,
+        files: files.clone(),
         before,
     });
     Undo {
@@ -366,14 +418,13 @@ pub(crate) async fn redo(session: Option<&str>, len: usize) -> Option<Redo> {
     let mut error = None;
     let mut files = 0;
     if let Some(before) = undone.before.clone() {
-        let turns = undone.turns.clone();
+        let repo = undone.turns.first().map(|t| t.repo.clone());
+        let back = undone.files.clone();
         let result = tokio::task::spawn_blocking(move || {
-            let mut count = 0;
-            for turn in &turns {
-                restore(&turn.repo, &before, &turn.files)?;
-                count += turn.files.len();
+            if let Some(repo) = repo {
+                restore(&repo, &before, &back)?;
             }
-            anyhow::Ok(count)
+            anyhow::Ok(back.len())
         })
         .await
         .map_err(anyhow::Error::from)

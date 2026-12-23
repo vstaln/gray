@@ -88,6 +88,13 @@ pub(crate) fn items(entries: &[SessionEntry]) -> Vec<Value> {
     out
 }
 
+pub(super) fn user_text(msg: &gray_core::Message) -> Option<String> {
+    let mut out = Vec::new();
+    push_user(msg, 0, &mut out);
+    let user = out.iter().find(|item| item["kind"] == "user")?;
+    user["text"].as_str().map(str::to_string)
+}
+
 fn push_user(msg: &gray_core::Message, at: u64, out: &mut Vec<Value>) {
     let from_tool = msg
         .content

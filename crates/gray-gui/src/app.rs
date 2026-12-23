@@ -1,9 +1,9 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use gpui_kit::component::color_picker::{ColorPickerEvent, ColorPickerState};
-use gpui_kit::component::diff::{DiffFile, DiffState};
+use gpui_kit::component::diff::DiffState;
 use gpui_kit::component::input::{InputEvent, InputState, Position, TextareaState};
 use gpui_kit::component::notification::{Notification, NotificationType};
 use gpui_kit::component::{ActiveTheme, WindowExt};
@@ -13,13 +13,19 @@ use crate::theme::px;
 use serde_json::{Map, Value, json};
 
 use crate::actions::{self, Job};
+use crate::changes::{self, Note, Review};
+use crate::content::Seek;
 use crate::engine::{Engine, EngineMsg, query};
 use crate::files::{Node, Shown};
+use crate::follow::{self, Relay};
 use crate::git;
 use crate::icons::{self, GIcon};
+use crate::live::{self, Sight};
 use crate::model::{self, Fold, Kind, Level, Row, Turn, clock, day, text_of};
 use crate::plugins::{self, Field, Plugin};
 use crate::prefs::{self, COMMANDS, Prefs, Shortcut, ZOOM};
+use crate::subagents::Subagent;
+use crate::terminal::Drawer;
 use crate::theme::{self, Skin};
 use crate::views::{self, Place};
 
@@ -58,6 +64,17 @@ fn bind_keys(base: &[KeyBinding], prefs: &Prefs, cx: &mut App) {
             }
         }
     }
+    let inside = Some("Terminal");
+    let typed = |keys: &str| {
+        Keystroke::parse(keys)
+            .is_ok_and(|k| k.modifiers == Modifiers::control() && k.key.len() == 1)
+    };
+    let own = prefs.shortcuts().into_iter().filter(|s| s.id != "terminal");
+    let own = own.filter_map(|s| s.keys).filter(|keys| typed(keys));
+    cx.bind_keys(own.map(|keys| KeyBinding::new(&keys, NoAction, inside)));
+    cx.bind_keys(
+        ["escape", "tab", "shift-tab"].map(|keys| KeyBinding::new(keys, NoAction, inside)),
+    );
 }
 
 pub const RECENT: &str = "*recent";
@@ -114,6 +131,7 @@ pub struct Prompt {
     pub text: String,
     pub files: Vec<PathBuf>,
     pub sent: bool,
+    pub relay: Option<Relay>,
 }
 
 impl Prompt {
@@ -122,7 +140,12 @@ impl Prompt {
             text,
             files,
             sent: false,
+            relay: None,
         }
+    }
+
+    pub fn passing(&self) -> bool {
+        !matches!(self.relay, None | Some(Relay::Waiting(_)))
     }
 
     pub fn steers(&self) -> bool {
@@ -172,6 +195,7 @@ pub struct Conv {
     pub cwd: PathBuf,
     pub turns: Vec<Turn>,
     pub queued: Vec<Prompt>,
+    pub drawer: Option<Drawer>,
     engine: Option<Engine>,
     generation: usize,
     ready: bool,
@@ -191,8 +215,14 @@ pub struct Conv {
     pub context: Option<f32>,
     pub ask: Option<Ask>,
     pub files: Vec<PathBuf>,
+    pub notes: Vec<Note>,
+    pub tree: Option<String>,
     pub trouble: Option<String>,
     used: usize,
+    pub sight: Option<Sight>,
+    reading: usize,
+    misread: bool,
+    rest: Option<Instant>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -211,6 +241,7 @@ pub enum Kinds {
     Placeable,
     Looks,
     Split,
+    Subagents,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -234,8 +265,10 @@ pub enum Act {
     Home,
     Show(usize),
     Pane(&'static str),
+    Subagent(String),
     Unfold(PathBuf),
     File(PathBuf),
+    Line(PathBuf, usize),
     Reveal(PathBuf),
     Add(PathBuf),
     Beside(String),
@@ -292,6 +325,7 @@ pub struct Picker {
     pub shown: Vec<Choice>,
     pub at: usize,
     pub scroll: ScrollHandle,
+    pub seek: Option<Seek>,
     pub lane: String,
 }
 
@@ -348,8 +382,9 @@ pub struct Gray {
     pub drawer: bool,
     pub pane: Option<&'static str>,
     pub pane_width: f32,
+    pub drawer_height: f32,
     pub painted: (f32, f32, bool),
-    pub veiled: (bool, bool),
+    pub veiled: (bool, bool, bool),
     pub root_focus: FocusHandle,
     pub pinned: Vec<String>,
     recent: Vec<(String, String)>,
@@ -368,6 +403,7 @@ pub struct Gray {
     pub settings_focus: FocusHandle,
     pub recording: Option<String>,
     pub widget: Option<String>,
+    pub subagents: Vec<Subagent>,
     pub job: Option<Job>,
     stamps: Vec<(PathBuf, Option<SystemTime>)>,
     base_keys: Vec<KeyBinding>,
@@ -375,12 +411,14 @@ pub struct Gray {
     broken: Vec<String>,
     pub changes: Option<Entity<DiffState>>,
     pub stats: (usize, usize),
+    pub review: Review,
     files: Option<(PathBuf, Vec<String>)>,
     pub tree: Vec<Node>,
     pub tree_of: PathBuf,
     pub tall: f32,
     pub unfolded: BTreeSet<PathBuf>,
     pub viewed: Option<(PathBuf, Shown)>,
+    pub goto: Option<usize>,
     trail: Vec<String>,
     place: usize,
     pub side: Vec<Side>,
@@ -404,7 +442,7 @@ pub fn complain(message: String, window: &mut Window, cx: &mut App) {
     );
 }
 
-fn home() -> PathBuf {
+pub fn home() -> PathBuf {
     std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from)
 }
 
@@ -437,6 +475,10 @@ fn typed_folder(text: &str) -> Option<PathBuf> {
 }
 
 const LOOSE: usize = 400_000;
+
+pub fn loose(query: &str, choice: &Choice) -> bool {
+    score(query, &format!("{} {}", choice.title, choice.detail)).is_none_or(|s| s >= LOOSE)
+}
 
 fn score(query: &str, text: &str) -> Option<usize> {
     let text = text.to_lowercase();
@@ -528,6 +570,7 @@ impl Gray {
             cx.observe(&finder, |_, _, cx| cx.notify()),
             cx.on_app_quit(|this, _| {
                 this.keep_now();
+                let _ = std::fs::remove_dir_all(git::scratch());
                 async {}
             }),
             cx.subscribe_in(
@@ -671,8 +714,9 @@ impl Gray {
             drawer: false,
             pane: None,
             pane_width: saved["pane"].as_f64().map_or(PANE, |w| w.max(300.) as f32),
+            drawer_height: saved["terminal"].as_f64().unwrap_or(260.) as f32,
             painted: (0., 0., false),
-            veiled: (false, false),
+            veiled: (false, false, false),
             root_focus: cx.focus_handle(),
             trail: Vec::new(),
             place: 0,
@@ -695,6 +739,7 @@ impl Gray {
             settings_focus: cx.focus_handle(),
             recording: None,
             widget: None,
+            subagents: Vec::new(),
             job: None,
             stamps: Vec::new(),
             base_keys,
@@ -702,12 +747,14 @@ impl Gray {
             broken: Vec::new(),
             changes: None,
             stats: (0, 0),
+            review: Review::default(),
             files: None,
             tree: Vec::new(),
             tree_of: PathBuf::new(),
             tall: 0.,
             unfolded: BTreeSet::new(),
             viewed: None,
+            goto: None,
             _subs: subs,
         };
         for tab in saved["tabs"].as_array().into_iter().flatten().take(20) {
@@ -736,6 +783,8 @@ impl Gray {
         this.load_catalog(cx);
         this.watch_widget(cx);
         this.watch_sessions(cx);
+        this.watch_shown(window, cx);
+        this.watch_subagents(window, cx);
         cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
@@ -770,7 +819,7 @@ impl Gray {
             .unwrap_or(&self.convs[0])
     }
 
-    fn conv_mut(&mut self) -> &mut Conv {
+    pub fn conv_mut(&mut self) -> &mut Conv {
         let key = self.talks[self.at].key;
         let at = self.convs.iter().position(|c| c.key == key).unwrap_or(0);
         &mut self.convs[at]
@@ -780,28 +829,27 @@ impl Gray {
         self.convs.iter().find(|c| c.key == key)
     }
 
-    fn by_key(&mut self, key: usize) -> Option<&mut Conv> {
+    pub fn by_key(&mut self, key: usize) -> Option<&mut Conv> {
         self.convs.iter_mut().find(|c| c.key == key)
     }
 
     fn watch_sessions(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let known = |this: &mut Self, _: &mut Context<Self>| {
-                let ids = this.sessions.iter().map(|s| s.id.clone());
-                ids.collect::<Vec<_>>()
-            };
-            while let Ok(ids) = this.update(cx, known) {
+            loop {
                 let scan = cx
                     .background_executor()
-                    .spawn(async move { crate::live::scan(&ids) });
+                    .spawn(async { crate::live::scan() });
                 let live = scan.await;
-                let _ = this.update(cx, |this, cx| {
+                let there = this.update(cx, |this, cx| {
                     if this.live != live {
                         this.live = live;
                         this.refresh_sessions(cx);
                         cx.notify();
                     }
                 });
+                if there.is_err() {
+                    break;
+                }
                 cx.background_executor().timer(Duration::from_secs(2)).await;
             }
         })
@@ -811,6 +859,11 @@ impl Gray {
     pub fn open_elsewhere(&self, id: &str) -> Option<bool> {
         let mine = self.of_session(id).is_some_and(|c| c.engine.is_some());
         self.live.get(id).copied().filter(|_| !mine)
+    }
+
+    pub fn working_elsewhere(&self, side: usize) -> bool {
+        let session = self.conv_at(side).session.as_ref();
+        session.is_some_and(|id| self.open_elsewhere(id) == Some(true))
     }
 
     pub fn of_session(&self, id: &str) -> Option<&Conv> {
@@ -901,6 +954,9 @@ impl Gray {
     }
 
     pub fn title_of(&self, conv: &Conv) -> String {
+        if let Some(sub) = self.subagent(conv) {
+            return sub.name.clone();
+        }
         let listed = self
             .sessions
             .iter()
@@ -942,6 +998,7 @@ impl Gray {
             "sidebar": self.sidebar,
             "width": self.sidebar_width,
             "pane": self.pane_width,
+            "terminal": self.drawer_height,
             "pinned": self.pinned,
             "models": self.recent,
             "archived": self.archived,
@@ -1147,22 +1204,29 @@ impl Gray {
 
     fn watch_widget(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            while let Ok(cwd) = this.update(cx, |this, _| this.conv_at(0).cwd.clone()) {
-                let from = cwd.clone();
+            let front = |this: &mut Self, _: &mut Context<Self>| {
+                let conv = this.conv_at(0);
+                (conv.cwd.clone(), conv.session.clone())
+            };
+            while let Ok(at) = this.update(cx, front) {
+                let from = at.clone();
                 let task = cx
                     .background_executor()
-                    .spawn(async move { plugins::widget(&from) });
+                    .spawn(async move { plugins::widget(&from.0, from.1.as_deref()) });
                 let text = task.await;
                 let wait = if text.is_some() { 500 } else { 5000 };
                 let _ = this.update(cx, |this, cx| {
-                    if this.conv_at(0).cwd == cwd && this.widget != text {
+                    if front(this, cx) == at && this.widget != text {
                         this.widget = text;
                         this.sync(cx);
                     }
                 });
-                cx.background_executor()
-                    .timer(Duration::from_millis(wait))
-                    .await;
+                let until = Instant::now() + Duration::from_millis(wait);
+                while Instant::now() < until && this.update(cx, front).is_ok_and(|now| now == at) {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(250))
+                        .await;
+                }
             }
         })
         .detach();
@@ -1226,6 +1290,16 @@ impl Gray {
             "next" => return self.step_session(1, window, cx),
             "previous" => return self.step_session(-1, window, cx),
             "stop" if self.conv().running => Act::Stop,
+            "stop" if self.stop_subagent(window, cx) => return,
+            "subagents" if self.subagent_choices().is_empty() => {
+                let said = Notification::new().message("This chat has no subagents.");
+                return window.push_notification(said, cx);
+            }
+            "subagents" => Act::Pick(Kinds::Subagents),
+            "stop" if self.working_elsewhere(self.at) => {
+                self.refuse(self.conv().key, "Stop it", window, cx);
+                return;
+            }
             "steps" if !self.home && self.settings.is_none() => {
                 if let Some(row) = self.last_steps() {
                     self.toggle(self.at, row, cx);
@@ -1235,6 +1309,9 @@ impl Gray {
                     }
                 }
                 return;
+            }
+            "terminal" if self.settings.is_none() => {
+                return self.toggle_terminal(window, cx);
             }
             "zoom-in" => return self.zoom(10., window, cx),
             "zoom-out" => return self.zoom(-10., window, cx),
@@ -1381,8 +1458,10 @@ impl Gray {
                     .zip(talk.rows[head..].iter().rev())
                     .take_while(|(a, b)| a == b)
                     .count();
-                talk.list
-                    .splice(head..talk.rows.len() - tail, rows.len() - tail - head);
+                let (list, end) = (&talk.list, talk.rows.len() - tail);
+                follow::keep_place(list, &talk.rows, &rows, || {
+                    list.splice(head..end, rows.len() - tail - head)
+                });
                 talk.rows = rows;
             }
             let key = talk.key;
@@ -1481,6 +1560,7 @@ impl Gray {
         self.at = side;
         if side == 0 {
             self.home = false;
+            self.keep_note(cx);
             self.changes = None;
             self.stats = (0, 0);
         }
@@ -1493,11 +1573,21 @@ impl Gray {
                 _ => self.tabs.push(key),
             }
         }
+        if side == 0 && self.stray_subagent() {
+            self.pane = None;
+            self.talks[1].key = 0;
+        }
         if side == 0 {
             let idle: Vec<usize> = self
                 .convs
                 .iter()
-                .filter(|c| c.blank() && c.key != key && self.draft(&c.slot()).is_empty())
+                .filter(|c| {
+                    c.blank()
+                        && c.key != key
+                        && c.bare()
+                        && c.drawer.is_none()
+                        && self.draft(&c.slot()).is_empty()
+                })
                 .map(|c| c.key)
                 .collect();
             self.tabs.retain(|k| !idle.contains(k));
@@ -1513,7 +1603,9 @@ impl Gray {
             shown.contains(&c.key)
                 || tabs.contains(&c.key)
                 || c.engine.is_some()
-                || !c.files.is_empty()
+                || !c.bare()
+                || !c.queued.is_empty()
+                || c.drawer.is_some()
                 || c.session.is_some() && drafts.contains_key(&c.slot())
         });
         self.picker = None;
@@ -1522,7 +1614,7 @@ impl Gray {
         let steps = self.prefs.steps();
         let conv = self.conv();
         let rows = model::rows(&conv.turns, conv.queued.len(), steps);
-        let hint = if rows.is_empty() {
+        let hint = if rows.is_empty() && !conv.loading {
             "Ask Gray"
         } else {
             "Message"
@@ -1622,8 +1714,21 @@ impl Gray {
         else {
             return;
         };
-        self.keys += 1;
-        let key = self.keys;
+        self.show_saved(side, id, cwd, window, cx);
+    }
+
+    pub fn show_saved(
+        &mut self,
+        side: usize,
+        id: &str,
+        cwd: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.of_session(id).is_some() {
+            return self.show_session(side, id, window, cx);
+        }
+        let key = self.token();
         self.convs.push(Conv {
             key,
             cwd,
@@ -1635,11 +1740,19 @@ impl Gray {
         self.reread(key, cx);
     }
 
-    fn reread(&mut self, key: usize, cx: &mut Context<Self>) {
-        let Some(conv) = self.known(key).filter(|c| c.engine.is_none()) else {
+    pub fn reread(&mut self, key: usize, cx: &mut Context<Self>) {
+        let reading = self.token();
+        let began = Instant::now();
+        let Some(conv) = self.by_key(key).filter(|c| c.engine.is_none()) else {
             return;
         };
+        conv.reading = reading;
         let (dir, session) = (reading_dir(&conv.cwd), conv.session.clone());
+        let sight = session.as_deref().map(live::sight);
+        conv.sight = sight.clone();
+        if let Some((id, sight)) = session.as_ref().zip(sight) {
+            self.see(id, sight.working);
+        }
         let request = match &session {
             Some(id) => json!({"type": "history", "session": id}),
             None => json!({"type": "status"}),
@@ -1651,33 +1764,51 @@ impl Gray {
             let answer = task.await;
             let _ = this.update(cx, |this, cx| {
                 let side = this.side_of(key);
-                let Some(conv) = this.by_key(key).filter(|c| c.engine.is_none()) else {
+                let working = session.as_ref().and_then(|id| this.open_elsewhere(id));
+                let Some(conv) = this.by_key(key).filter(|c| c.reading == reading) else {
                     return;
                 };
+                conv.reading = 0;
+                conv.rest = Some(follow::rest_after(began.elapsed()));
+                if conv.engine.is_some() {
+                    return;
+                }
                 let first = std::mem::take(&mut conv.loading);
                 let mut unconfigured = None;
                 match answer {
                     Ok((hello, answers)) => {
                         conv.greet(&hello);
                         unconfigured = hello["unconfigured"].as_bool();
-                        conv.trouble = None;
+                        if first || std::mem::take(&mut conv.misread) {
+                            conv.trouble = None;
+                        }
                         if session.is_some() {
                             match answers[0]["items"].as_array() {
                                 Some(items) => {
                                     let mut turns = model::from_history(items);
+                                    if working == Some(true) {
+                                        follow::resume(&mut turns, items);
+                                    }
                                     for (new, old) in turns.iter_mut().zip(&conv.turns) {
                                         new.open = old.open;
+                                        new.changed = old.changed;
                                         for (a, b) in new.items.iter_mut().zip(&old.items) {
                                             a.open = b.open;
                                         }
                                     }
                                     conv.turns = turns;
                                 }
-                                None => conv.trouble = Some(text_of(&answers[0], "error")),
+                                None => {
+                                    conv.trouble = Some(text_of(&answers[0], "error"));
+                                    conv.misread = true;
+                                }
                             }
                         }
                     }
-                    Err(e) => conv.trouble = Some(e),
+                    Err(e) => {
+                        conv.trouble = Some(e);
+                        conv.misread = true;
+                    }
                 }
                 if let Some(value) = unconfigured {
                     this.unconfigured = value;
@@ -1796,35 +1927,17 @@ impl Gray {
         .detach();
     }
 
-    pub fn refresh_changes(&mut self, cx: &mut Context<Self>) {
-        self.load_tree(cx);
-        self.branch = git::branch(&self.conv_at(0).cwd);
-        let (key, cwd) = (self.talks[0].key, self.conv_at(0).cwd.clone());
-        let task = cx
-            .background_executor()
-            .spawn(async move { DiffFile::parse(&git::diff(&cwd)).unwrap_or_default() });
-        cx.spawn(async move |this, cx| {
-            let files = task.await;
-            let _ = this.update(cx, |this, cx| {
-                if this.talks[0].key != key {
-                    return;
-                }
-                this.stats = files
-                    .iter()
-                    .fold((0, 0), |(a, d), f| (a + f.additions(), d + f.deletions()));
-                match (&this.changes, files.is_empty()) {
-                    (_, true) => this.changes = None,
-                    (Some(state), _) => state.update(cx, |s, cx| s.set_files(files, cx)),
-                    (None, _) => this.changes = Some(cx.new(|cx| DiffState::new(files, cx))),
-                }
-                this.snapshot(cx);
-                cx.notify();
-            });
-        })
-        .detach();
+    pub fn token(&mut self) -> usize {
+        self.keys += 1;
+        self.keys
     }
 
-    fn ensure_engine(&mut self, key: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub fn ensure_engine(
+        &mut self,
+        key: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let mut idle: Vec<(usize, usize)> = self
             .convs
             .iter()
@@ -2167,10 +2280,14 @@ impl Gray {
         };
         let task = cx
             .background_executor()
-            .spawn(async move { git::marks(&cwd) });
+            .spawn(async move { (git::tree(&cwd), git::marks(&cwd)) });
         cx.spawn(async move |this, cx| {
-            let marks = task.await;
-            let _ = this.update(cx, |this, _| {
+            let (tree, marks) = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(conv) = this.by_key(key) {
+                    conv.tree = tree;
+                    this.refresh_changes(cx);
+                }
                 let turn = this.by_key(key).and_then(|c| c.turns.last_mut());
                 if let Some(turn) = turn.filter(|t| t.running) {
                     turn.before = Some(marks);
@@ -2181,7 +2298,8 @@ impl Gray {
     }
 
     fn lost(&mut self, key: usize, reason: String, window: &mut Window, cx: &mut Context<Self>) {
-        if !reason.is_empty() && self.known(key).is_some_and(|c| c.running) {
+        let taken = reason.contains(follow::TAKEN);
+        if !taken && !reason.is_empty() && self.known(key).is_some_and(|c| c.running) {
             self.tell(key, "Failed".into(), window, cx);
         }
         let Some(conv) = self.by_key(key) else { return };
@@ -2201,11 +2319,21 @@ impl Gray {
             turn.finish(false, false, Some(took));
         }
         unsent.append(&mut conv.queued);
+        if taken {
+            conv.trouble = None;
+            if unsent.is_empty() {
+                self.refuse(key, "Do this", window, cx);
+            }
+            for prompt in unsent {
+                self.relay(key, prompt, window, cx);
+            }
+            return;
+        }
         conv.trouble = Some(reason);
         self.put_back(key, unsent, window, cx);
     }
 
-    fn put_back(
+    pub fn put_back(
         &mut self,
         key: usize,
         unsent: Vec<Prompt>,
@@ -2279,6 +2407,7 @@ impl Gray {
                 shown: Vec::new(),
                 at: 0,
                 scroll: ScrollHandle::new(),
+                seek: None,
                 lane: String::new(),
             });
         }
@@ -2298,16 +2427,25 @@ impl Gray {
             let files = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.files = Some((cwd, files));
-                if this.picker.as_ref().is_some_and(|p| p.kind == Kinds::Files) {
-                    let all = this.choices(Kinds::Files, cx);
-                    if let Some(picker) = &mut this.picker {
-                        picker.all = all;
-                    }
-                    this.filter(cx);
-                }
+                this.refill(Kinds::Files, cx);
             });
         })
         .detach();
+    }
+
+    pub fn refill(&mut self, kind: Kinds, cx: &mut Context<Self>) {
+        if self.picker.as_ref().is_none_or(|p| p.kind != kind) {
+            return;
+        }
+        let all = self.choices(kind, cx);
+        let at = self.picker.as_ref().map_or(0, |p| p.at);
+        if let Some(picker) = &mut self.picker {
+            picker.all = all;
+        }
+        self.filter(cx);
+        if let Some(picker) = self.picker.as_mut().filter(|_| kind == Kinds::Subagents) {
+            picker.at = at.min(picker.shown.len().saturating_sub(1));
+        }
     }
 
     fn filter(&mut self, cx: &mut Context<Self>) {
@@ -2326,6 +2464,7 @@ impl Gray {
             None => return,
         };
         self.narrow(&query, cx);
+        self.seek(&query, cx);
     }
 
     fn narrow(&mut self, query: &str, cx: &mut Context<Self>) {
@@ -2449,6 +2588,7 @@ impl Gray {
                     .collect(),
                 _ => Vec::new(),
             },
+            Kinds::Subagents => self.subagent_choices(),
             Kinds::Folders => {
                 let mut seen = BTreeSet::new();
                 let mut out = vec![choice(GIcon::FolderOpen, "Browse", "", Act::Browse)];
@@ -2618,7 +2758,11 @@ impl Gray {
                     .filter(|(c, _)| match c.id {
                         "search" | "next" | "previous" => false,
                         "effort" => !self.efforts().is_empty(),
-                        "stop" => self.conv().running,
+                        "stop" => {
+                            self.conv().running
+                                || self.subagent(self.conv()).is_some_and(|s| s.running)
+                        }
+                        "subagents" => !self.subagent_choices().is_empty(),
                         "steps" => self.last_steps().is_some(),
                         _ => true,
                     })
@@ -2785,6 +2929,8 @@ impl Gray {
         } else if self.renaming.take().is_some() {
             self.refocus(window, cx);
             cx.notify();
+        } else if self.review.open() && self.picker.is_none() {
+            self.close_note(window, cx);
         } else if let Some(picker) = self.picker.take() {
             if picker.kind.inline() {
                 let composer = self.talks[self.at].composer.read(cx);
@@ -2834,6 +2980,9 @@ impl Gray {
         if let Some(effort) = self.efforts().get(at)
             && *effort != self.conv().effort
         {
+            if self.refuse(self.conv().key, "Change the effort", window, cx) {
+                return;
+            }
             let row = json!({"type": "set_model", "effort": effort});
             self.send(self.conv().key, "set_model", row, window, cx);
         }
@@ -2863,6 +3012,7 @@ impl Gray {
                 shown: Vec::new(),
                 at: at.unwrap_or_default(),
                 scroll: ScrollHandle::new(),
+                seek: None,
                 lane: String::new(),
             });
             self.dial_focus.focus(window, cx);
@@ -2875,6 +3025,7 @@ impl Gray {
             all,
             at: 0,
             scroll: ScrollHandle::new(),
+            seek: None,
             lane: String::new(),
         });
         if let Some(picker) = &mut self.picker {
@@ -2894,6 +3045,7 @@ impl Gray {
                 Kinds::Bindable | Kinds::Placeable => "Command",
                 Kinds::Looks => "Look",
                 Kinds::Split => "Session or panel",
+                Kinds::Subagents => "Subagent",
                 _ => "Search",
             };
             s.set_placeholder(hint, window, cx);
@@ -2954,6 +3106,10 @@ impl Gray {
                 self.view_file(path, cx);
                 self.refocus(window, cx);
             }
+            Act::Line(path, line) => {
+                self.act(Act::File(path), window, cx);
+                self.goto = Some(line);
+            }
             Act::Reveal(path) => cx.open_with_system(&path),
             Act::Add(path) => {
                 self.at = 0;
@@ -2972,6 +3128,7 @@ impl Gray {
                     self.show_session(1, &id, window, cx);
                 }
             }
+            Act::Subagent(run) => self.open_subagent(&run, window, cx),
             Act::BesideNew => {
                 let cwd = self.conv_at(0).cwd.clone();
                 self.pane = Some("session");
@@ -3066,6 +3223,8 @@ impl Gray {
             }
             Act::Browse => self.browse(true, window, cx),
             Act::Attach => self.browse(false, window, cx),
+            Act::Model(..) if self.refuse(key, "Change the model", window, cx) => {}
+            Act::Effort(_) if self.refuse(key, "Change the effort", window, cx) => {}
             Act::Model(provider, model) => {
                 let conv = self.conv();
                 let old = (conv.provider.clone(), conv.model.clone());
@@ -3102,6 +3261,9 @@ impl Gray {
                     return;
                 };
                 self.tabs.remove(at);
+                if let Some(conv) = self.by_key(key) {
+                    conv.drawer = None;
+                }
                 let session = self.convs.iter().find(|c| c.key == key);
                 if let Some(id) = session.and_then(|c| c.session.clone()) {
                     self.closed.retain(|c| *c != id);
@@ -3231,6 +3393,7 @@ impl Gray {
                 self.reload(window, cx);
             }
             Act::Run(id) => return self.run(id, window, cx),
+            Act::Stop if self.stop_subagent(window, cx) => {}
             Act::Stop => {
                 let conv = self.conv_mut();
                 if conv.ready {
@@ -3249,7 +3412,7 @@ impl Gray {
         self.sync(cx);
     }
 
-    fn fill(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn fill(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.picker.as_ref().is_some_and(|p| p.kind.inline()) {
             self.picker = None;
         }
@@ -3383,6 +3546,7 @@ impl Gray {
         if self.finish_job(true, cx) {
             return;
         }
+        self.keep_note(cx);
         if self.picker.as_ref().is_some_and(|p| p.kind.inline()) && self.accept(window, cx) {
             return;
         }
@@ -3392,8 +3556,11 @@ impl Gray {
             .value()
             .trim()
             .to_string();
-        if text.is_empty() && self.conv().files.is_empty() || self.conv().loading {
+        if text.is_empty() && self.conv().bare() || self.conv().loading {
             return;
+        }
+        if self.steer(self.conv().key, text.clone(), window, cx) {
+            return self.sync(cx);
         }
         if let Some(line) = text.strip_prefix('/') {
             let own = match line {
@@ -3408,6 +3575,10 @@ impl Gray {
             }
             let name = line.split_whitespace().next().unwrap_or_default();
             if !name.is_empty() && !name.contains('/') {
+                let key = self.talks[self.at].key;
+                if self.refuse(key, &format!("Run /{name}"), window, cx) {
+                    return;
+                }
                 self.fill("", window, cx);
                 self.run_command(line, window, cx);
                 self.sync(cx);
@@ -3415,7 +3586,8 @@ impl Gray {
             }
         }
         let key = self.talks[self.at].key;
-        if !self.ensure_engine(key, window, cx) {
+        let held = self.held_elsewhere(key);
+        if !held && !self.ensure_engine(key, window, cx) {
             self.sync(cx);
             return;
         }
@@ -3423,8 +3595,12 @@ impl Gray {
         let side = self.at;
         let conv = self.conv_mut();
         let files = std::mem::take(&mut conv.files);
+        let text = changes::told(text, &std::mem::take(&mut conv.notes));
         let prompt = Prompt::new(text, files);
-        if conv.running {
+        if held {
+            self.fill("", window, cx);
+            self.relay(key, prompt, window, cx);
+        } else if conv.running {
             conv.queued.push(prompt);
             self.fill("", window, cx);
         } else {
@@ -3441,7 +3617,7 @@ impl Gray {
         talk.list.scroll_to_end();
     }
 
-    fn ask_model(
+    pub fn ask_model(
         &mut self,
         key: usize,
         prompt: Prompt,
@@ -3537,17 +3713,28 @@ impl Gray {
     }
 
     fn unsent(&mut self, q: usize) -> Option<Prompt> {
-        let queued = &mut self.conv_mut().queued;
-        queued
-            .get(q)
-            .is_some_and(|p| !p.sent)
-            .then(|| queued.remove(q))
+        let conv = self.conv_mut();
+        let session = conv.session.clone().unwrap_or_default();
+        let queued = &mut conv.queued;
+        let mine = match queued.get(q)? {
+            p if p.sent => false,
+            Prompt { relay: None, .. } => true,
+            Prompt {
+                relay: Some(Relay::Waiting(id)),
+                ..
+            } => live::withdraw(&session, id),
+            _ => false,
+        };
+        mine.then(|| queued.remove(q))
     }
 
     fn run_command(&mut self, line: &str, window: &mut Window, cx: &mut Context<Self>) {
         let key = self.talks[self.at].key;
         self.home = false;
         let name = line.split_whitespace().next().unwrap_or_default();
+        if self.refuse(key, &format!("Run /{name}"), window, cx) {
+            return;
+        }
         let rewrites = REWRITES.contains(&name);
         let conv = self.conv_mut();
         if conv.running {
@@ -3948,7 +4135,7 @@ impl Gray {
         .collect()
     }
 
-    fn snapshot(&self, cx: &App) {
+    pub fn snapshot(&self, cx: &App) {
         let Some(path) = std::env::var_os("GRAY_GUI_STATE") else {
             return;
         };
@@ -3996,7 +4183,9 @@ impl Gray {
             "following": self.talks[0].list.is_following_tail(),
             "ask": conv.ask.as_ref().map(|a| a.question()),
             "draft": self.typed_in(0, cx),
+            "terminals": self.convs.iter().filter(|c| c.drawer.is_some()).count(),
             "files": conv.files,
+            "notes": conv.notes.iter().map(|n| n.quoted()).collect::<Vec<_>>(),
             "sessions": self.sessions.iter().map(|s| &s.title).collect::<Vec<_>>(),
             "models": self.providers().map(|p| p["models"].as_array().map_or(0, Vec::len)).sum::<usize>(),
             "commands": self.commands.iter().map(|c| &c.0).collect::<Vec<_>>(),
@@ -4024,6 +4213,9 @@ impl Gray {
                 p.name, p.enabled, p.options.iter().map(|o| &o.value).collect::<Vec<_>>(),
             ])).collect::<Vec<_>>(),
             "widget": self.widget,
+            "subagents": self.subagent_choices().iter().map(|c| json!([c.title, c.detail])).collect::<Vec<_>>(),
+            "held": self.live,
+            "queued": conv.queued.iter().map(|q| json!([q.text, format!("{:?}", q.relay)])).collect::<Vec<_>>(),
             "job": self.job.as_ref().map(|j| &j.text),
             "changes": {"open": self.pane == Some("changes"), "added": self.stats.0, "removed": self.stats.1},
         });
@@ -4059,8 +4251,20 @@ impl Ask {
 }
 
 impl Conv {
+    pub fn bare(&self) -> bool {
+        self.files.is_empty() && self.notes.is_empty()
+    }
+
     pub fn blank(&self) -> bool {
         self.fresh && self.turns.is_empty()
+    }
+
+    pub fn live(&self) -> bool {
+        self.engine.is_some()
+    }
+
+    pub fn rested(&self) -> bool {
+        self.reading == 0 && self.rest.is_none_or(|until| Instant::now() >= until)
     }
 
     fn slot(&self) -> String {

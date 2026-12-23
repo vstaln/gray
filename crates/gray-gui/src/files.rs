@@ -3,6 +3,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffLineRange, DiffSide, DiffState};
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -14,7 +15,7 @@ use crate::app::{Act, Gray, folder_name};
 use crate::icons::GIcon;
 use crate::theme::ink;
 
-const LIMIT: u64 = 200_000;
+const LIMIT: u64 = 2_000_000;
 const PICTURES: [&str; 7] = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp"];
 
 pub struct Node {
@@ -25,7 +26,7 @@ pub struct Node {
 }
 
 pub enum Shown {
-    Text(String),
+    Text(String, Entity<DiffState>),
     Picture,
     Nothing(&'static str),
 }
@@ -88,28 +89,28 @@ fn walk(dir: &Path, open: &BTreeSet<PathBuf>, depth: usize, out: &mut Vec<Node>)
     }
 }
 
-fn read(path: &Path) -> Shown {
+fn read(path: &Path) -> Result<String, Shown> {
     let kind = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     if PICTURES.contains(&kind.to_lowercase().as_str()) {
-        return Shown::Picture;
+        return Err(Shown::Picture);
     }
     if !path.is_file() {
-        return Shown::Nothing("This file is gone");
+        return Err(Shown::Nothing("This file is gone"));
     }
     let Ok(file) = std::fs::File::open(path) else {
-        return Shown::Nothing("This file cannot be read");
+        return Err(Shown::Nothing("This file cannot be read"));
     };
     let mut bytes = Vec::new();
     if file.take(LIMIT + 1).read_to_end(&mut bytes).is_err() {
-        return Shown::Nothing("This file cannot be read");
+        return Err(Shown::Nothing("This file cannot be read"));
     }
     if bytes.len() as u64 > LIMIT {
-        return Shown::Nothing("This file is too large to show here");
+        return Err(Shown::Nothing("This file is too large to show here"));
     }
     match String::from_utf8(bytes) {
-        Ok(text) if text.trim().is_empty() => Shown::Nothing("This file is empty"),
-        Ok(text) if !text.contains('\0') => Shown::Text(text),
-        _ => Shown::Nothing("This file is not text"),
+        Ok(text) if text.trim().is_empty() => Err(Shown::Nothing("This file is empty")),
+        Ok(text) if !text.contains('\0') => Ok(text),
+        _ => Err(Shown::Nothing("This file is not text")),
     }
 }
 
@@ -136,12 +137,40 @@ impl Gray {
                 if let Some((shown, path)) = viewed
                     && this.viewed.as_ref().is_some_and(|(p, _)| *p == path)
                 {
-                    this.viewed = Some((path, shown));
+                    this.lay_out(path, shown, cx);
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    fn lay_out(&mut self, path: PathBuf, read: Result<String, Shown>, cx: &mut Context<Self>) {
+        let text = match read {
+            Ok(text) => text,
+            Err(shown) => {
+                self.viewed = Some((path, shown));
+                return;
+            }
+        };
+        let name = path.display().to_string();
+        let same = |shown: &Shown| matches!(shown, Shown::Text(old, _) if *old == text);
+        if !self.viewed.as_ref().is_some_and(|(_, shown)| same(shown)) {
+            let end = if text.ends_with('\n') { "" } else { "\n" };
+            let file = DiffFile::unchanged(name.clone(), &format!("{text}{end}"));
+            let state = cx.new(|cx| DiffState::new([file], cx));
+            self.viewed = Some((path, Shown::Text(text, state)));
+        }
+        if let Some(line) = self.goto.take()
+            && let Some((_, Shown::Text(_, state))) = &self.viewed
+        {
+            state.update(cx, |state, cx| {
+                let new = DiffSide::Modified;
+                let above = line.saturating_sub(6).max(1);
+                state.scroll_to_line(DiffLinePosition::new(name.clone(), new, above), cx);
+                state.set_selected_lines(Some(DiffLineRange::new(name, new, line, line)), cx);
+            });
+        }
     }
 
     pub fn unfold(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -152,6 +181,7 @@ impl Gray {
     }
 
     pub fn view_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.goto = None;
         self.viewed = Some((path, Shown::Nothing("")));
         self.load_tree(cx);
     }

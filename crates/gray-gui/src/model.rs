@@ -509,10 +509,7 @@ impl Turn {
         let end = self.work_end();
         let stopped = self.interrupted || self.failed;
         let foldable = self.foldable(steps);
-        let headed = match self.running {
-            true => self.has_steps() || self.answer().is_empty(),
-            false => stopped || foldable,
-        };
+        let headed = !self.running && (stopped || foldable);
         let part = || self.modes(steps).any(|m| m == Fold::Open);
         let told = self.running || stopped || !foldable || self.open.unwrap_or_else(part);
         let mut head = !headed;
@@ -534,7 +531,7 @@ impl Turn {
                 out.push(Row::Item(t, i));
             }
         }
-        if !head {
+        if !head || self.running {
             out.push(Row::Head(t));
         }
         if self.answered() || !self.running && self.changed() > 0 {

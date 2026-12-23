@@ -2,6 +2,9 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Once;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 pub type Marks = HashMap<String, u64>;
 
@@ -12,8 +15,9 @@ fn git(dir: &Path, args: &[&str]) -> Option<String> {
         .args(args)
         .output()
         .ok()?;
-    let ok = out.status.success() || (args.contains(&"--no-index") && out.status.code() == Some(1));
-    ok.then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 pub fn branch(dir: &Path) -> Option<String> {
@@ -65,24 +69,133 @@ pub fn switch(dir: &Path, name: &str, create: bool) -> Result<(), String> {
         .to_string())
 }
 
-pub fn diff(dir: &Path) -> String {
-    let mut text = git(dir, &["diff", "HEAD", "--no-color", "--no-ext-diff"])
-        .or_else(|| git(dir, &["diff", "--no-color", "--no-ext-diff"]))
-        .unwrap_or_default();
-    let new = git(dir, &["ls-files", "-o", "--exclude-standard", "-z"]).unwrap_or_default();
-    for path in new.split('\0').filter(|p| !p.is_empty()).take(200) {
-        let args = [
-            "diff",
-            "--no-color",
-            "--no-ext-diff",
-            "--no-index",
-            "--",
-            "/dev/null",
-            path,
-        ];
-        text.push_str(&git(dir, &args).unwrap_or_default());
+const EMPTY: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+const LARGE: u64 = 5_000_000;
+const PLENTY: usize = 2000;
+
+struct Scratch {
+    dir: PathBuf,
+    index: PathBuf,
+    real: PathBuf,
+}
+
+impl Scratch {
+    fn new(dir: &Path) -> Option<Self> {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let inside = |name: &str| {
+            let path = git(dir, &["rev-parse", "--git-path", name])?;
+            Some(dir.join(path.trim_end_matches('\n')))
+        };
+        let (from, real) = (inside("index")?, inside("objects")?);
+        sweep();
+        std::fs::create_dir_all(scratch().join("objects")).ok()?;
+        let index = scratch().join(NEXT.fetch_add(1, Ordering::Relaxed).to_string());
+        if from.exists() {
+            std::fs::copy(from, &index).ok()?;
+        }
+        Some(Self {
+            dir: dir.to_path_buf(),
+            index,
+            real: real.canonicalize().ok()?,
+        })
     }
-    text
+
+    fn run(&self, args: &[&str], paths: &[String]) -> Option<String> {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(&self.dir)
+            .arg("--literal-pathspecs")
+            .args(["-c", "core.quotePath=false"])
+            .args(["-c", "core.bigFileThreshold=5m"])
+            .args(["-c", "diff.noprefix=false"])
+            .args(["-c", "diff.mnemonicPrefix=false"])
+            .args(args)
+            .args(paths)
+            .env("GIT_INDEX_FILE", &self.index)
+            .env("GIT_OBJECT_DIRECTORY", scratch().join("objects"))
+            .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &self.real)
+            .output()
+            .ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    fn untracked(&self) -> Vec<String> {
+        let list = self.run(&["ls-files", "-o", "--exclude-standard", "-z"], &[]);
+        list.unwrap_or_default()
+            .split('\0')
+            .filter(|p| !p.is_empty() && !p.ends_with('/'))
+            .take(PLENTY)
+            .map(str::to_string)
+            .collect()
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.index);
+    }
+}
+
+pub fn scratch() -> PathBuf {
+    crate::data_dir()
+        .join("scratch")
+        .join(std::process::id().to_string())
+}
+
+fn sweep() {
+    static SWEPT: Once = Once::new();
+    SWEPT.call_once(|| {
+        let old = |e: &std::fs::DirEntry| {
+            let changed = e.metadata().and_then(|m| m.modified()).ok();
+            changed
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age > Duration::from_secs(3 * 86400))
+        };
+        let around = scratch().parent().map(std::fs::read_dir);
+        for entry in around.into_iter().flatten().flatten().flatten() {
+            if old(&entry) {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    });
+}
+
+pub fn tree(dir: &Path) -> Option<String> {
+    let scratch = Scratch::new(dir)?;
+    scratch.run(&["add", "-u"], &[])?;
+    let mut new = scratch.untracked();
+    new.retain(|p| std::fs::symlink_metadata(dir.join(p)).is_ok_and(|m| m.len() < LARGE));
+    if !new.is_empty() {
+        scratch.run(&["add", "--"], &new)?;
+    }
+    Some(scratch.run(&["write-tree"], &[])?.trim().to_string())
+}
+
+pub fn diff(dir: &Path, from: Option<&str>) -> String {
+    let Some(scratch) = Scratch::new(dir) else {
+        return String::new();
+    };
+    let new = scratch.untracked();
+    if !new.is_empty() {
+        scratch.run(&["add", "-N", "--"], &new);
+    }
+    let against = |base| {
+        let args = ["diff", base, "--no-color", "--no-ext-diff", "--no-textconv"];
+        scratch.run(&args, &[])
+    };
+    match from {
+        Some(tree) => against(tree),
+        None => against("HEAD").or_else(|| against(EMPTY)),
+    }
+    .unwrap_or_default()
+}
+
+pub fn top(dir: &Path) -> Option<PathBuf> {
+    dir.ancestors()
+        .find(|d| d.join(".git").exists())
+        .map(Path::to_path_buf)
 }
 
 pub fn files(dir: &Path) -> Vec<String> {
@@ -122,7 +235,7 @@ pub fn marks(dir: &Path) -> Marks {
     let mut out: Marks = HashMap::new();
     let mut file = String::new();
     let mut hasher = DefaultHasher::new();
-    for line in diff(dir).lines() {
+    for line in diff(dir, None).lines() {
         if line.starts_with("diff --git ") {
             if !file.is_empty() {
                 out.insert(std::mem::take(&mut file), hasher.finish());

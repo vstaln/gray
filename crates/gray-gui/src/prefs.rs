@@ -48,7 +48,7 @@ const fn command(
 
 pub const DENSITIES: [(&str, f32); 3] = [("Compact", 0.75), ("Normal", 1.), ("Roomy", 1.3)];
 
-pub const COMMANDS: [Command; 24] = [
+pub const COMMANDS: [Command; 26] = [
     command("inbox", "Inbox", "secondary-i", GIcon::Inbox),
     command("search", "Search", "secondary-k", GIcon::Search),
     command("new", "New session", "secondary-n", GIcon::Plus),
@@ -70,6 +70,12 @@ pub const COMMANDS: [Command; 24] = [
     ),
     command("theme", "Change theme", "", GIcon::Theme),
     command("changes", "Toggle changes", "secondary-d", GIcon::Columns),
+    command(
+        "terminal",
+        "Toggle terminal",
+        "secondary-j",
+        GIcon::SquareTerminal,
+    ),
     command("split", "Split", "secondary-\\", GIcon::Columns),
     command("sidebar", "Toggle sidebar", "secondary-b", GIcon::PanelLeft),
     command("settings", "Settings", "secondary-,", GIcon::Settings),
@@ -81,6 +87,7 @@ pub const COMMANDS: [Command; 24] = [
         "secondary-shift-s",
         GIcon::SquareTerminal,
     ),
+    command("subagents", "Subagents", "", GIcon::Bot),
     command("stop", "Stop", "secondary-.", GIcon::Square),
     command(
         "reopen",
