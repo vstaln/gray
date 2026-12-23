@@ -168,6 +168,11 @@ pub(crate) async fn maybe_run(bare: bool) -> Option<Outcome> {
         return None;
     }
     let gray = self_step().await;
+    if !matches!(gray, SelfOutcome::Failed(_))
+        && let Err(e) = crate::update::desktop::follow().await
+    {
+        log::warn!("auto-update: desktop app update failed: {e:#}");
+    }
     let (mut updated, mut rebuilt, mut failed) = (0usize, 0usize, 0usize);
     match crate::plugin_cli::update_managed("all").await {
         Ok(rows) => {

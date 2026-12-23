@@ -43,6 +43,11 @@ jobs:
         shell: bash
         run: |
           CARGO_VER=$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)"/\1/')
+          GUI_VER=$(grep -m1 '^version' crates/gray-gui/Cargo.toml | sed 's/.*"\(.*\)"/\1/')
+          if [ "$GUI_VER" != "$CARGO_VER" ]; then
+            echo "::error::desktop app version $GUI_VER does not match $CARGO_VER"
+            exit 1
+          fi
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             TAG="${GITHUB_REF_NAME#v}"
             if [ "$TAG" != "$CARGO_VER" ]; then

@@ -1,4 +1,5 @@
 pub mod auto;
+pub(crate) mod desktop;
 pub(crate) mod exe_watch;
 
 use std::fs::OpenOptions;
@@ -292,7 +293,6 @@ fn download_to(url: &str, dest: &Path, quiet: bool, what: &str) -> anyhow::Resul
     )
 }
 
-#[cfg(windows)]
 fn sums_digest(sums: &str, name: &str) -> anyhow::Result<String> {
     let found: Vec<&str> = sums
         .lines()
@@ -552,6 +552,21 @@ fn warn_on_divergence() {
     }
 }
 
+async fn update_desktop_after_gray() -> anyhow::Result<()> {
+    let _lock = acquire_update_lock()?;
+    match desktop::follow().await {
+        Ok(desktop::Desktop::Updated) => {
+            println!("{} desktop app updated", crate::tui::glyph("✓", "v"));
+        }
+        Ok(desktop::Desktop::Unpublished) => {
+            println!("The desktop app has no release yet, so it was not changed.");
+        }
+        Ok(desktop::Desktop::Current | desktop::Desktop::Absent) => {}
+        Err(e) => anyhow::bail!("desktop app: update failed: {e:#}"),
+    }
+    Ok(())
+}
+
 async fn update_plugins_after_gray() {
     match crate::plugin_cli::update_managed("all").await {
         Ok(rows) => {
@@ -596,6 +611,7 @@ pub async fn update_now() -> anyhow::Result<()> {
             );
             update_plugins_after_gray().await;
             warn_on_shadow();
+            update_desktop_after_gray().await?;
             return Ok(());
         }
         Ok(Ok(_)) => {}
@@ -613,6 +629,7 @@ pub async fn update_now() -> anyhow::Result<()> {
     );
     update_plugins_after_gray().await;
     warn_on_shadow();
+    update_desktop_after_gray().await?;
     Ok(())
 }
 

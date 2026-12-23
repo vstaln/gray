@@ -32,6 +32,7 @@ mod subagents;
 mod terminal;
 mod theme;
 mod undo;
+mod update;
 mod usage;
 mod view;
 mod views;
@@ -52,8 +53,16 @@ pub fn data_dir() -> PathBuf {
         })
 }
 
+pub fn program() -> Option<&'static PathBuf> {
+    static PROGRAM: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    PROGRAM
+        .get_or_init(|| std::env::current_exe().ok())
+        .as_ref()
+}
+
 fn main() {
     env_logger::init();
+    let program = program();
     match std::env::args().nth(1).as_deref() {
         Some("--version" | "-V") => {
             println!("Gray {}", env!("CARGO_PKG_VERSION"));
@@ -77,6 +86,9 @@ fn main() {
         .with_assets(assets::GrayAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            if let Some(program) = program {
+                cx.set_restart_path(program.clone());
+            }
             cx.text_system()
                 .add_fonts(vec![
                     std::borrow::Cow::Borrowed(

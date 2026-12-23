@@ -2,6 +2,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
+use gpui_kit::component::button::Button;
 use gpui_kit::component::color_picker::{ColorPickerEvent, ColorPickerState};
 use gpui_kit::component::diff::DiffState;
 use gpui_kit::component::input::{InputEvent, InputState, Position, TextareaState};
@@ -34,6 +35,7 @@ use crate::subagents::Subagent;
 use crate::terminal::Drawer;
 use crate::theme::{self, Skin, px};
 use crate::undo::Undo;
+use crate::update;
 use crate::usage::Usage;
 use crate::views::{self, Place};
 
@@ -1422,6 +1424,14 @@ impl Gray {
                 };
                 Act::Tabbed(self.closed.remove(at))
             }
+            "update" => return self.update_gray(window, cx),
+            "restart" => {
+                if self.convs.iter().any(|c| c.running) {
+                    let said = "A chat is still working. Restart when it is done.";
+                    return window.push_notification(Notification::new().message(said), cx);
+                }
+                return cx.restart();
+            }
             "quit" => return cx.quit(),
             _ if id.starts_with("plugin.") => return self.start_job(id, self.at, window, cx),
             _ => return,
@@ -1485,6 +1495,43 @@ impl Gray {
         let usual = COMMANDS.iter().any(|c| c.id == id && same(c.keys));
         let value = (!usual).then(|| json!(key.unparse()));
         self.save(&["keys", id], value, window, cx);
+    }
+
+    fn update_gray(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.busy.insert("update".into()) {
+            return;
+        }
+        window.push_notification(Notification::new().message("Updating Gray."), cx);
+        let task = cx.background_executor().spawn(async { update::run() });
+        cx.spawn_in(window, async move |this, cx| {
+            let done = task.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.busy.remove("update");
+                let changed = match done {
+                    Ok(changed) => changed,
+                    Err(e) => return complain(e, window, cx),
+                };
+                if !changed {
+                    let said = Notification::new().message("Gray is up to date.");
+                    return window.push_notification(said, cx);
+                }
+                let me = cx.entity().downgrade();
+                let said =
+                    Notification::new()
+                        .message("Gray was updated.")
+                        .action(move |_, _, _| {
+                            let me = me.clone();
+                            Button::new("restart").label("Restart").on_click(
+                                move |_, window, cx| {
+                                    let _ =
+                                        me.update(cx, |this, cx| this.run("restart", window, cx));
+                                },
+                            )
+                        });
+                window.push_notification(said, cx);
+            });
+        })
+        .detach();
     }
 
     fn change_plugin(

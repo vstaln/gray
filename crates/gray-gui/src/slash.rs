@@ -20,9 +20,9 @@ pub fn route(line: &str, known: &[(String, String)]) -> Option<Route> {
         "settings" => Route::Window(Act::Tab(Tab::Layout)),
         "plugins" if bare => Route::Window(Act::Tab(Tab::Plugins)),
         "quit" | "exit" => Route::Window(Act::Run("quit")),
-        "update" | "upgrade" | "restart" | "reboot" | "agentsmd" | "sys" | "hehe" => {
-            Route::Terminal
-        }
+        "update" | "upgrade" => Route::Window(Act::Run("update")),
+        "restart" | "reboot" => Route::Window(Act::Run("restart")),
+        "agentsmd" | "sys" | "hehe" => Route::Terminal,
         "models" | "model" | "provider" | "plugins" | "compress" | "help" | "reload" => {
             Route::Engine
         }
