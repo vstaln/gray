@@ -1253,7 +1253,7 @@ pub mod ask_card;
 mod diff;
 
 pub use diff::{DiffHunk, DiffLine, DiffTag, parse_diff_hunks, render_diff_hunks};
-pub(crate) use diff::{highlight_line_spans, wrap_styled_spans};
+pub(crate) use diff::{highlight_line_spans, wrap_body_line};
 
 pub fn render_code_block(content: &str, path: Option<&Path>) -> Vec<Line<'static>> {
     let syntect = gray_markdown::get_syntect();
@@ -1281,46 +1281,26 @@ fn prettify_output(trimmed: &str) -> (String, Option<&'static str>) {
     (trimmed.to_string(), None)
 }
 
-fn push_numbered_wrapped(
-    lines: &mut Vec<Line<'static>>,
+fn numbered_line(
     line_num: usize,
     text: &str,
     highlighter: &mut Option<gray_markdown::syntect::easy::HighlightLines<'_>>,
     gutter_width: usize,
-    content_w: usize,
-) {
-    let syntect = gray_markdown::get_syntect();
-    let expanded = expand_tabs(text);
-    let indent_count = expanded.chars().take_while(|c| *c == ' ').count();
-    let cont_indent_len = indent_count.min(content_w / 2);
-    let cont_indent_str = " ".repeat(cont_indent_len);
-
-    let row_spans = highlight_line_spans(&expanded, highlighter, syntect, None);
-    let wrapped_rows = wrap_styled_spans(row_spans, content_w, cont_indent_len);
-
-    let gutter_str = format!("{:>width$} | ", line_num, width = gutter_width);
-    let cont_gutter_str = format!("{:>width$} | ", "", width = gutter_width);
-
-    for (ci, chunk_spans) in wrapped_rows.into_iter().enumerate() {
-        let mut spans = Vec::new();
-        spans.push(Span::raw("  "));
-        if ci == 0 {
-            spans.push(Span::styled(
-                gutter_str.clone(),
-                Style::default().fg(crate::theme::theme().diff_gutter),
-            ));
-        } else {
-            spans.push(Span::styled(
-                cont_gutter_str.clone(),
-                Style::default().fg(crate::theme::theme().diff_gutter),
-            ));
-            if cont_indent_len > 0 {
-                spans.push(Span::raw(cont_indent_str.clone()));
-            }
-        }
-        spans.extend(chunk_spans);
-        lines.push(Line::from(spans));
-    }
+) -> Line<'static> {
+    let mut spans = vec![
+        Span::raw("  "),
+        Span::styled(
+            format!("{line_num:>gutter_width$} | "),
+            Style::default().fg(crate::theme::theme().diff_gutter),
+        ),
+    ];
+    spans.extend(highlight_line_spans(
+        &expand_tabs(text),
+        highlighter,
+        gray_markdown::get_syntect(),
+        None,
+    ));
+    Line::from(spans)
 }
 
 fn render_numbered_lines(
@@ -1337,23 +1317,9 @@ fn render_numbered_lines(
     let gutter_width = total.to_string().len().max(3);
     let mut lines = Vec::new();
 
-    let term_w = crossterm::terminal::size()
-        .map(|(w, _)| w as usize)
-        .unwrap_or(120)
-        .max(60);
-    let overhead = 2 + gutter_width + 3 + 2;
-    let content_w = term_w.saturating_sub(overhead).max(20);
-
     if total > MAX_LINES_TO_SHOW {
         for (idx, line_text) in raw_lines.iter().take(HEAD).enumerate() {
-            push_numbered_wrapped(
-                &mut lines,
-                idx + 1,
-                line_text,
-                highlighter,
-                gutter_width,
-                content_w,
-            );
+            lines.push(numbered_line(idx + 1, line_text, highlighter, gutter_width));
         }
         let omitted = total.saturating_sub(HEAD + TAIL);
         let gutter_pad = " ".repeat(gutter_width + 3);
@@ -1368,26 +1334,17 @@ fn render_numbered_lines(
             ),
         ]));
         for (idx, line_text) in raw_lines.iter().skip(total - TAIL).enumerate() {
-            push_numbered_wrapped(
-                &mut lines,
+            lines.push(numbered_line(
                 total - TAIL + idx + 1,
                 line_text,
                 highlighter,
                 gutter_width,
-                content_w,
-            );
+            ));
         }
         return lines;
     }
     for (idx, line_text) in raw_lines.iter().enumerate() {
-        push_numbered_wrapped(
-            &mut lines,
-            idx + 1,
-            line_text,
-            highlighter,
-            gutter_width,
-            content_w,
-        );
+        lines.push(numbered_line(idx + 1, line_text, highlighter, gutter_width));
     }
 
     lines

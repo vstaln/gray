@@ -8,6 +8,7 @@
 - **Plugins can start a new conversation** with `host/new_session`.
 
 ### Fixed
+- **Command output, code and diffs refit when the window is resized.** They kept the line breaks of the width they were first shown at.
 - **Vim mode works before the first message.** Plugins only saw key presses once a conversation had started.
 
 ## [0.3.0] - 2026-12-22

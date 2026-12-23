@@ -280,7 +280,7 @@ pub(crate) fn wrap_styled_line_with_ranges(
 }
 
 fn list_marker_len(rest: &str) -> usize {
-    for bullet in ["• ", "- ", "* ", "+ "] {
+    for bullet in ["• ", "- ", "* ", "+ ", "→ "] {
         if rest.starts_with(bullet) {
             return bullet.len();
         }
