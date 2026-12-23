@@ -2,6 +2,7 @@
 
 mod app;
 mod assets;
+mod changes;
 mod engine;
 mod files;
 mod git;

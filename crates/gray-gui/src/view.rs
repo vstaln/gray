@@ -1,5 +1,4 @@
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::diff::Diff;
 use gpui_kit::component::input::{Input, MoveDown, MoveUp, Textarea};
 use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement;
@@ -1247,7 +1246,7 @@ impl Gray {
     fn composer(&self, side: usize, cx: &mut Context<Self>) -> AnyElement {
         let ink = ink(cx);
         let conv = self.conv_at(side);
-        let empty = self.typed_in(side, cx).trim().is_empty() && conv.files.is_empty();
+        let empty = self.typed_in(side, cx).trim().is_empty() && conv.bare();
         let stop = conv.running && empty;
         let entity = cx.entity();
         let mut files = h_flex().flex_wrap().gap(px(8.)).px(px(14.)).pt(px(14.));
@@ -1345,6 +1344,7 @@ impl Gray {
                     .rounded(ink.round)
                     .bg(ink.code)
                     .when(!conv.files.is_empty(), |s| s.child(files))
+                    .children(self.notes(side, cx))
                     .child(
                         div().px(px(6.)).pt(px(10.)).pb(px(6.)).child(
                             Textarea::new(&self.talks[side].composer)
@@ -1785,7 +1785,13 @@ impl Gray {
             .into_any_element()
     }
 
-    fn pane(&mut self, id: &'static str, hidden: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn pane(
+        &mut self,
+        id: &'static str,
+        hidden: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let ink = ink(cx);
         let titled = |title: String| {
             h_flex().gap(px(10.)).child(
@@ -1865,28 +1871,11 @@ impl Gray {
                 None => (titled("File".into()), note("No file is open")),
             },
             _ => {
-                let title = titled("Changes".into()).when(self.changes.is_some(), |s| {
-                    s.child(
-                        div()
-                            .text_color(ink.add)
-                            .child(format!("+{}", self.stats.0)),
-                    )
-                    .child(
-                        div()
-                            .text_color(ink.del)
-                            .child(format!("−{}", self.stats.1)),
-                    )
-                });
-                let body = match &self.changes {
-                    Some(state) => Diff::new(state)
-                        .soft_wrap(true)
-                        .bg(gpui_kit::transparent_black())
-                        .flex_1()
-                        .min_h_0()
-                        .into_any_element(),
+                let body = match self.changes.clone() {
+                    Some(state) => self.changes_body(state, window, cx),
                     None => note("No changes"),
                 };
-                (title, body)
+                (self.changes_title(cx), body)
             }
         };
         v_flex()
@@ -1971,6 +1960,7 @@ impl Gray {
         hidden: bool,
         room: f32,
         tight: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ink = ink(cx);
@@ -1985,7 +1975,7 @@ impl Gray {
         if tight && (choosing || open.is_some()) {
             return match open {
                 _ if choosing => self.chooser(hidden, cx),
-                Some(id) => self.pane(id, hidden, cx),
+                Some(id) => self.pane(id, hidden, window, cx),
                 None => div().into_any_element(),
             };
         }
@@ -2001,7 +1991,7 @@ impl Gray {
         }
         let inner = match open {
             _ if choosing => self.chooser(hidden && !right, cx),
-            Some(id) => self.pane(id, hidden && !right, cx),
+            Some(id) => self.pane(id, hidden && !right, window, cx),
             None => div().into_any_element(),
         };
         let pane = div()
@@ -2146,7 +2136,7 @@ impl Render for Gray {
             cx.on_next_frame(window, |_, _, cx| cx.notify());
         }
         let strip = self.strip(hidden, cx);
-        let stage = self.stage(false, room, full < TIGHT, cx);
+        let stage = self.stage(false, room, full < TIGHT, window, cx);
         let drawer = (self.drawer && !wide).then(|| {
             div()
                 .absolute()

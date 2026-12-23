@@ -3,13 +3,14 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use gpui_kit::component::color_picker::{ColorPickerEvent, ColorPickerState};
-use gpui_kit::component::diff::{DiffFile, DiffState};
+use gpui_kit::component::diff::DiffState;
 use gpui_kit::component::input::{InputEvent, InputState, Position, TextareaState};
 use gpui_kit::component::notification::{Notification, NotificationType};
 use gpui_kit::component::{ActiveTheme, WindowExt};
 use gpui_kit::*;
 use serde_json::{Map, Value, json};
 
+use crate::changes::{self, Note, Review};
 use crate::engine::{Engine, EngineMsg, query};
 use crate::files::{Node, Shown};
 use crate::git;
@@ -162,6 +163,8 @@ pub struct Conv {
     pub context: Option<f32>,
     pub ask: Option<Ask>,
     pub files: Vec<PathBuf>,
+    pub notes: Vec<Note>,
+    pub tree: Option<String>,
     pub trouble: Option<String>,
     used: usize,
 }
@@ -329,6 +332,7 @@ pub struct Gray {
     broken: Vec<String>,
     pub changes: Option<Entity<DiffState>>,
     pub stats: (usize, usize),
+    pub review: Review,
     files: Option<(PathBuf, Vec<String>)>,
     pub tree: Vec<Node>,
     pub tree_of: PathBuf,
@@ -477,6 +481,7 @@ impl Gray {
         let mut subs = vec![
             cx.on_app_quit(|this, _| {
                 this.keep_now();
+                let _ = std::fs::remove_dir_all(git::scratch());
                 async {}
             }),
             cx.subscribe_in(
@@ -640,6 +645,7 @@ impl Gray {
             broken: Vec::new(),
             changes: None,
             stats: (0, 0),
+            review: Review::default(),
             files: None,
             tree: Vec::new(),
             tree_of: PathBuf::new(),
@@ -707,7 +713,7 @@ impl Gray {
             .unwrap_or(&self.convs[0])
     }
 
-    fn conv_mut(&mut self) -> &mut Conv {
+    pub fn conv_mut(&mut self) -> &mut Conv {
         let key = self.talks[self.at].key;
         let at = self.convs.iter().position(|c| c.key == key).unwrap_or(0);
         &mut self.convs[at]
@@ -717,7 +723,7 @@ impl Gray {
         self.convs.iter().find(|c| c.key == key)
     }
 
-    fn by_key(&mut self, key: usize) -> Option<&mut Conv> {
+    pub fn by_key(&mut self, key: usize) -> Option<&mut Conv> {
         self.convs.iter_mut().find(|c| c.key == key)
     }
 
@@ -1229,7 +1235,7 @@ impl Gray {
         self.load_catalog(cx);
     }
 
-    fn sync(&mut self, cx: &mut Context<Self>) {
+    pub fn sync(&mut self, cx: &mut Context<Self>) {
         let headline = self.prefs.headline();
         for side in 0..self.talks.len() {
             let rows = match self.known(self.talks[side].key) {
@@ -1274,6 +1280,7 @@ impl Gray {
         self.at = side;
         if side == 0 {
             self.home = false;
+            self.keep_note(cx);
             self.changes = None;
             self.stats = (0, 0);
         }
@@ -1289,7 +1296,9 @@ impl Gray {
             let idle: Vec<usize> = self
                 .convs
                 .iter()
-                .filter(|c| c.blank() && c.key != key && self.draft(&c.slot()).is_empty())
+                .filter(|c| {
+                    c.blank() && c.key != key && c.bare() && self.draft(&c.slot()).is_empty()
+                })
                 .map(|c| c.key)
                 .collect();
             self.tabs.retain(|k| !idle.contains(k));
@@ -1305,7 +1314,7 @@ impl Gray {
             shown.contains(&c.key)
                 || tabs.contains(&c.key)
                 || c.engine.is_some()
-                || !c.files.is_empty()
+                || !c.bare()
                 || c.session.is_some() && drafts.contains_key(&c.slot())
         });
         self.picker = None;
@@ -1575,34 +1584,6 @@ impl Gray {
                         }
                         this.filter(cx);
                     }
-                }
-                this.snapshot(cx);
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub fn refresh_changes(&mut self, cx: &mut Context<Self>) {
-        self.load_tree(cx);
-        self.branch = git::branch(&self.conv_at(0).cwd);
-        let (key, cwd) = (self.talks[0].key, self.conv_at(0).cwd.clone());
-        let task = cx
-            .background_executor()
-            .spawn(async move { DiffFile::parse(&git::diff(&cwd)).unwrap_or_default() });
-        cx.spawn(async move |this, cx| {
-            let files = task.await;
-            let _ = this.update(cx, |this, cx| {
-                if this.talks[0].key != key {
-                    return;
-                }
-                this.stats = files
-                    .iter()
-                    .fold((0, 0), |(a, d), f| (a + f.additions(), d + f.deletions()));
-                match (&this.changes, files.is_empty()) {
-                    (_, true) => this.changes = None,
-                    (Some(state), _) => state.update(cx, |s, cx| s.set_files(files, cx)),
-                    (None, _) => this.changes = Some(cx.new(|cx| DiffState::new(files, cx))),
                 }
                 this.snapshot(cx);
                 cx.notify();
@@ -1947,10 +1928,14 @@ impl Gray {
         };
         let task = cx
             .background_executor()
-            .spawn(async move { git::marks(&cwd) });
+            .spawn(async move { (git::tree(&cwd), git::marks(&cwd)) });
         cx.spawn(async move |this, cx| {
-            let marks = task.await;
-            let _ = this.update(cx, |this, _| {
+            let (tree, marks) = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(conv) = this.by_key(key) {
+                    conv.tree = tree;
+                    this.refresh_changes(cx);
+                }
                 let turn = this.by_key(key).and_then(|c| c.turns.last_mut());
                 if let Some(turn) = turn.filter(|t| t.running) {
                     turn.before = Some(marks);
@@ -2472,6 +2457,8 @@ impl Gray {
         if self.renaming.take().is_some() {
             self.refocus(window, cx);
             cx.notify();
+        } else if self.review.open() && self.picker.is_none() {
+            self.close_note(window, cx);
         } else if let Some(picker) = self.picker.take() {
             if picker.kind.inline() {
                 let composer = self.talks[self.at].composer.read(cx);
@@ -2968,6 +2955,7 @@ impl Gray {
     }
 
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_note(cx);
         if self.picker.as_ref().is_some_and(|p| p.kind.inline()) && self.accept(window, cx) {
             return;
         }
@@ -2977,7 +2965,7 @@ impl Gray {
             .value()
             .trim()
             .to_string();
-        if text.is_empty() && self.conv().files.is_empty() || self.conv().loading {
+        if text.is_empty() && self.conv().bare() || self.conv().loading {
             return;
         }
         if let Some(line) = text.strip_prefix('/') {
@@ -3008,6 +2996,7 @@ impl Gray {
         let side = self.at;
         let conv = self.conv_mut();
         let files = std::mem::take(&mut conv.files);
+        let text = changes::told(text, &std::mem::take(&mut conv.notes));
         let prompt = Prompt::new(text, files);
         if conv.running {
             conv.queued.push(prompt);
@@ -3467,7 +3456,7 @@ impl Gray {
         .collect()
     }
 
-    fn snapshot(&self, cx: &App) {
+    pub fn snapshot(&self, cx: &App) {
         let Some(path) = std::env::var_os("GRAY_GUI_STATE") else {
             return;
         };
@@ -3516,6 +3505,7 @@ impl Gray {
             "ask": conv.ask.as_ref().map(|a| a.question()),
             "draft": self.typed_in(0, cx),
             "files": conv.files,
+            "notes": conv.notes.iter().map(|n| n.quoted()).collect::<Vec<_>>(),
             "sessions": self.sessions.iter().map(|s| &s.title).collect::<Vec<_>>(),
             "models": self.providers().map(|p| p["models"].as_array().map_or(0, Vec::len)).sum::<usize>(),
             "commands": self.commands.iter().map(|c| &c.0).collect::<Vec<_>>(),
@@ -3577,6 +3567,10 @@ impl Ask {
 }
 
 impl Conv {
+    pub fn bare(&self) -> bool {
+        self.files.is_empty() && self.notes.is_empty()
+    }
+
     pub fn blank(&self) -> bool {
         self.fresh && self.turns.is_empty()
     }
