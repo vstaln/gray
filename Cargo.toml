@@ -49,6 +49,7 @@ crossterm = "0.28"
 ratatui = "0.29"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 tempfile = "3"
+ignore = "0.4"
 chrono = { version = "0.4", features = ["serde"] }
 cron = "0.12"
 axum = { version = "0.7", features = ["json"] }

@@ -841,7 +841,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
                 let item_y = pop_y + (i - start) as u16;
                 popup_hits.push((item_y, rect.x, rect.right(), i));
                 let is_sel = i == tui.sel;
-                let cmd_str = format!(" /{name} ");
+                let cmd_str = row_label(name);
                 let desc_str = format!(" {} ", brief(desc));
                 let swatch = theme_row_swatch(name);
                 let used_len = match_row_width(name, desc);
@@ -1191,13 +1191,26 @@ fn chrome_row(line: Line<'static>) -> Paragraph<'static> {
         .block(Block::default().style(Style::default().bg(crate::theme::theme().surface_bg)))
 }
 
+fn row_label(name: &str) -> String {
+    const MAX: usize = 60;
+    let Some(path) = name.strip_prefix('@') else {
+        return format!(" /{name} ");
+    };
+    let chars = path.chars().count();
+    if chars <= MAX {
+        return format!(" {path} ");
+    }
+    let tail: String = path.chars().skip(chars - MAX + 1).collect();
+    format!(" …{tail} ")
+}
+
 fn match_row_width(name: &str, desc: &str) -> usize {
     let swatch = theme_row_swatch(name).map_or(0, |sw| {
         sw.iter()
             .map(|sp| display_width(sp.content.as_ref()))
             .sum::<usize>()
     });
-    display_width(&format!(" /{name} ")) + display_width(&format!(" {} ", brief(desc))) + swatch
+    display_width(&row_label(name)) + display_width(&format!(" {} ", brief(desc))) + swatch
 }
 
 fn brief(desc: &str) -> String {

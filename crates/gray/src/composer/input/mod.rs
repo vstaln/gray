@@ -7,10 +7,12 @@ use super::Tui;
 mod attach;
 mod clipboard;
 pub(crate) mod keys;
+mod mention;
 mod plugin_key;
 
 use keys::KeyOutcome;
 
+use attach::{attach_image, is_attachable_path};
 pub(crate) use attach::{attachments_ready, try_attach_clipboard_image, try_attach_image_paste};
 pub(crate) use clipboard::paste_from_system_clipboard;
 
@@ -394,7 +396,9 @@ pub(crate) fn sync_completion(tui: &mut Tui, cwd: &Path) {
         return;
     }
     tui.muted_text = None;
-    tui.matches = if let Some(range) = inline_slash(&cur_text, tui.textarea.cursor()) {
+    tui.matches = if let Some(range) = mention::token(&cur_text, tui.textarea.cursor()) {
+        mention::matches(&cur_text[range], cwd)
+    } else if let Some(range) = inline_slash(&cur_text, tui.textarea.cursor()) {
         let token = &cur_text[range.start..tui.textarea.cursor()];
         let prefix = token[1..].to_ascii_lowercase();
         let mut matches = crate::repl::completion_matches_dyn(token, cwd);
@@ -597,7 +601,7 @@ pub(crate) fn read_line(
                 }
                 tick
             };
-            if tick.running {
+            if tick.running || mention::take_fresh() {
                 needs_draw = true;
             }
             if crate::host::wake_requested() {

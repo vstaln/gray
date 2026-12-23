@@ -99,6 +99,9 @@ pub(super) fn apply(tui: &mut Tui, a: Action) -> Option<KeyOutcome> {
             edited
         }
         Action::Tab => {
+            if super::mention::accept(tui) {
+                return edited;
+            }
             let (name, _) = tui.matches.get(tui.sel)?.clone();
             let cur = tui.textarea.text();
             if let Some(mut range) = super::inline_slash(cur, tui.textarea.cursor()) {
@@ -139,6 +142,9 @@ pub(super) fn apply(tui: &mut Tui, a: Action) -> Option<KeyOutcome> {
             edited
         }
         Action::Submit => {
+            if super::mention::accept(tui) {
+                return edited;
+            }
             let cur = tui.textarea.text();
             if let Some(range) = super::inline_slash(cur, tui.textarea.cursor()) {
                 let before_cursor = &cur[range.start..tui.textarea.cursor()];
