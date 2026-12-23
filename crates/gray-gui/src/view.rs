@@ -2372,7 +2372,8 @@ impl Gray {
                     .gap(px(8.))
                     .child(
                         div()
-                            .min_w_0()
+                            .flex_none()
+                            .max_w(relative(0.6))
                             .truncate()
                             .font_weight(FontWeight::MEDIUM)
                             .child(self.title_of(self.conv_at(1))),

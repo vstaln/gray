@@ -2678,7 +2678,10 @@ impl Gray {
                     .filter(|(c, _)| match c.id {
                         "search" | "next" | "previous" => false,
                         "effort" => !self.efforts().is_empty(),
-                        "stop" => self.conv().running,
+                        "stop" => {
+                            self.conv().running
+                                || self.subagent(self.conv()).is_some_and(|s| s.running)
+                        }
                         "subagents" => !self.subagent_choices().is_empty(),
                         "steps" => self.last_steps().is_some(),
                         _ => true,
