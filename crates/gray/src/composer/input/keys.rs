@@ -93,9 +93,7 @@ pub(super) fn apply(tui: &mut Tui, a: Action) -> Option<KeyOutcome> {
             if !popup {
                 return None;
             }
-            tui.matches.clear();
-            tui.sel = 0;
-            tui.muted_text = Some(tui.textarea.text().to_string());
+            mute_completion(tui);
             edited
         }
         Action::Tab => {
@@ -186,20 +184,22 @@ pub(super) fn apply(tui: &mut Tui, a: Action) -> Option<KeyOutcome> {
             edited
         }
         Action::CursorUp => {
-            let has_multiline = tui.textarea.text().contains('\n');
-            let at_top = tui.history_idx.is_some() || tui.textarea.cursor() == 0 || !has_multiline;
-            if at_top && !tui.history.is_empty() {
-                history_prev(tui);
-            } else {
-                tui.textarea.move_up();
+            if !super::move_row(tui, false) {
+                if tui.history.is_empty() {
+                    tui.textarea.set_cursor(0);
+                } else {
+                    history_prev(tui);
+                }
             }
             edited
         }
         Action::CursorDown => {
-            if tui.history_idx.is_some() {
-                history_next(tui);
-            } else {
-                tui.textarea.move_down();
+            if !super::move_row(tui, true) {
+                if tui.history_idx.is_some() {
+                    history_next(tui);
+                } else {
+                    tui.textarea.move_to_end();
+                }
             }
             edited
         }
@@ -337,6 +337,12 @@ fn restore_history(tui: &mut Tui, idx: usize) {
     );
 }
 
+fn mute_completion(tui: &mut Tui) {
+    tui.matches.clear();
+    tui.sel = 0;
+    tui.muted_text = Some(tui.textarea.text().to_string());
+}
+
 fn history_prev(tui: &mut Tui) {
     if tui.history.is_empty() {
         return;
@@ -350,6 +356,8 @@ fn history_prev(tui: &mut Tui) {
     {
         tui.history_idx = Some(idx - 1);
         restore_history(tui, idx - 1);
+        super::move_to_first_row_end(tui);
+        mute_completion(tui);
     }
 }
 
@@ -364,6 +372,7 @@ fn history_next(tui: &mut Tui) {
     } else {
         tui.history_idx = Some(idx + 1);
         restore_history(tui, idx + 1);
+        mute_completion(tui);
     }
 }
 

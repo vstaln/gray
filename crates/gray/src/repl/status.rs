@@ -547,7 +547,7 @@ pub(crate) async fn handle_compact(
             super::notice::push_notice(
                 &mut shared.lock().expect("tui lock"),
                 "Nothing to compact",
-                "conversation is empty",
+                "(conversation is empty)",
                 false,
             );
         } else {
@@ -665,7 +665,7 @@ pub(crate) async fn handle_compact(
                 super::notice::push_notice(
                     &mut shared.lock().expect("tui lock"),
                     "Nothing to compact",
-                    "a summary would not be smaller than the history it replaces",
+                    "(a summary would not be smaller than the history it replaces)",
                     false,
                 );
             } else {
