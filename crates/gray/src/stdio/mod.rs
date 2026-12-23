@@ -97,6 +97,22 @@ pub(crate) fn take_steer() -> Option<String> {
     Some(text)
 }
 
+fn unqueue(v: &Value, id: &Value) {
+    let asked = v["requests"].as_array().cloned().unwrap_or_default();
+    let mut removed = Vec::new();
+    lock(&STEER_QUEUE).retain(|(_, _, req)| {
+        let back = asked.contains(req);
+        if back {
+            removed.push(req.clone());
+        }
+        !back
+    });
+    for req in &removed {
+        emit_result(req, true, json!({"unqueued": true}));
+    }
+    emit_result(id, true, json!({"removed": removed}));
+}
+
 fn push_queued(text: String, images: Vec<PathBuf>, req: Value) {
     lock(&STEER_QUEUE).push_back((text, images, req));
 }
@@ -187,21 +203,7 @@ fn route_incoming(tx: &tokio::sync::mpsc::UnboundedSender<Value>, v: Value) {
     match Request::parse(&ty) {
         Some(Request::Interrupt) => requests::interrupt(&id),
         Some(Request::Approve) => requests::approve(&v, &id),
-        Some(Request::Unqueue) => {
-            let asked = v["requests"].as_array().cloned().unwrap_or_default();
-            let mut removed = Vec::new();
-            lock(&STEER_QUEUE).retain(|(_, _, req)| {
-                let back = asked.contains(req);
-                if back {
-                    removed.push(req.clone());
-                }
-                !back
-            });
-            for req in &removed {
-                emit_result(req, true, json!({"unqueued": true}));
-            }
-            emit_result(&id, true, json!({"removed": removed}));
-        }
+        Some(Request::Unqueue) => unqueue(&v, &id),
         Some(Request::Steer) => {
             let text = v
                 .get("text")
@@ -746,6 +748,10 @@ pub async fn run_stdio_mode(
                             .to_string();
                         push_queued(text, parse_attachments(&v), id.clone());
                         emit_result(&id, true, json!({"queued": true}));
+                        Ok(())
+                    }
+                    Some(Request::Unqueue) => {
+                        unqueue(&v, &id);
                         Ok(())
                     }
                     Some(Request::Interrupt) => {
