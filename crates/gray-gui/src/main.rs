@@ -20,6 +20,7 @@ mod studio;
 mod theme;
 mod view;
 mod views;
+mod vscode;
 
 use gpui_kit::*;
 use std::path::PathBuf;

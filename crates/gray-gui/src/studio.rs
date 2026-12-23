@@ -15,6 +15,7 @@ use crate::icons::GIcon;
 use crate::prefs::{colors_key, theme_key, write_object};
 use crate::recipe::{self, Recipe, faint, free_name, slug, tones};
 use crate::theme::{self, Ink, Skin, built_in, find, hex, ink, is_dark, px, rgb_of, scale};
+use crate::vscode;
 
 pub const WIDE: f32 = 348.;
 const LARGEST: u64 = 4 * 1024 * 1024;
@@ -151,11 +152,30 @@ fn read_theme(path: &std::path::Path) -> Result<(String, String), String> {
 }
 
 fn understand(name: &str, text: &str) -> Result<Vec<Recipe>, String> {
-    let theme: Value =
-        serde_json::from_str(text).map_err(|e| format!("This is not a theme file: {e}."))?;
-    Recipe::read(&theme, name)
-        .map(|r| vec![r])
-        .ok_or("There are no colors in this file.".into())
+    let text = vscode::plain_json(text);
+    let mut found = Vec::new();
+    for theme in serde_json::Deserializer::from_str(&text).into_iter::<Value>() {
+        let theme = theme.map_err(|e| {
+            format!(
+                "{name} could not be read. It has a mistake on line {}.",
+                e.line()
+            )
+        })?;
+        let own = theme["name"].as_str().map(str::trim);
+        let title = own.filter(|n| !n.is_empty()).unwrap_or(name);
+        found.push(if vscode::is_theme(&theme) {
+            vscode::convert(&theme, title)?
+        } else {
+            Recipe::read(&theme, name)
+                .filter(|_| recipe::colored(&theme))
+                .ok_or(format!("There are no colors in {name}."))?
+        });
+    }
+    match found.len() {
+        0 => Err(format!("{name} is empty.")),
+        1 | 2 => Ok(found),
+        _ => Err("Choose one theme, or a dark one and a light one.".into()),
+    }
 }
 
 impl Studio {
@@ -504,7 +524,11 @@ impl Studio {
         {
             std::mem::swap(&mut first, other);
         }
-        let name = free_name(&first.name);
+        let shared = second.as_ref().and_then(|s| {
+            let name = vscode::bare(&first.name);
+            (!name.is_empty() && name == vscode::bare(&s.name)).then_some(name)
+        });
+        let name = free_name(shared.as_ref().unwrap_or(&first.name));
         for recipe in [Some(&mut first), second.as_mut()].into_iter().flatten() {
             recipe.name = name.clone();
             recipe.pair = None;
@@ -543,7 +567,7 @@ impl Studio {
                 .collect();
             return self.read(paths, window, cx);
         }
-        match understand("My theme", text) {
+        match understand("This theme", text) {
             Ok(found) => self.take(found, window, cx),
             Err(e) => self.fail(e, cx),
         }
@@ -911,7 +935,7 @@ impl Studio {
             .child(
                 div()
                     .text_color(ink.mute)
-                    .child("Gray's own themes work here. Choose a dark and a light one together to keep them as a pair."),
+                    .child("Themes made for Gray or for VS Code work here. Choose a dark and a light one together to keep them as a pair."),
             )
             .child(
                 div()

@@ -127,6 +127,11 @@ its background gets a warning and a Fix button.
 Themes are saved in `~/.gray/themes` and work in the terminal too. Colors that
 only the window uses are kept under `_gui`, which the terminal ignores.
 
+Import also reads VS Code color themes, from a file or pasted, with comments and
+trailing commas. The code colors come along. Give it a dark and a light theme
+together and they are saved as a pair, one for each mode. A theme that only
+points at another file with `include` cannot be imported by itself.
+
 ### Icons
 
 An SVG at `~/.gray/gui/icons/<name>.svg` replaces the built-in icon of that

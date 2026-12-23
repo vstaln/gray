@@ -36,6 +36,12 @@ this row; no verbatim upstream text ships in gray.
 | `crates/gray-plugin/src/capabilities.rs` | `plugin_capabilities.py` (one id per enforcing surface) | port of the capability-id scheme, own consent/audit layer |
 | `crates/gray/src/gateway/progress.rs` (removed; was: turn-progress rows) | hermes gateway progress craft | was a port; file deleted, row kept for history |
 
+## MIT — NousResearch/hermes-agent, VS Code themes
+
+| gray | upstream area | relationship |
+|---|---|---|
+| `crates/gray-gui/src/vscode.rs` | `apps/desktop/src/themes/vscode.ts`, `install.ts` (Copyright (c) 2025 Nous Research) | port to Rust of the color key order, comment stripping and light and dark pairing; the code colors are new |
+
 ## MIT — badlogic/pi-mono, prime-agent, OnlyTerp/toolrush, sst/opencode
 
 | gray | upstream | license | relationship |

@@ -380,6 +380,12 @@ pub fn faint(name: &str, shade: &Shade) -> Option<Faint> {
     })
 }
 
+pub fn colored(theme: &Value) -> bool {
+    theme["colors"]
+        .as_object()
+        .is_some_and(|c| c.values().any(|v| v.is_string() || v.is_number()))
+}
+
 pub fn slug(name: &str) -> String {
     let mut out = String::new();
     for c in name.trim().chars() {
