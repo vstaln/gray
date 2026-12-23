@@ -615,8 +615,10 @@ impl Gray {
     }
 
     fn uncovered(&self) -> bool {
+        if self.home {
+            return self.settings.is_none() && self.boxed;
+        }
         self.settings.is_none()
-            && !self.home
             && self.pane.is_none()
             && !self.picker.as_ref().is_some_and(|p| p.kind == Kinds::Split)
             && !self.conv_at(0).loading
