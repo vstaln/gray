@@ -1,4 +1,5 @@
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::diff::{Diff, DiffChangeIndicator};
 use gpui_kit::component::input::{Input, MoveDown, MoveUp, Textarea};
 use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement;
@@ -1139,6 +1140,7 @@ impl Gray {
                 Kinds::Bindable | Kinds::Placeable if self.commands.is_empty() => {
                     "Slash commands appear here once a session has started.".into()
                 }
+                _ if picker.seek.is_some() => return None,
                 _ => "Nothing matches".into(),
             };
             return Some(
@@ -1842,16 +1844,15 @@ impl Gray {
             }
             "file" => match &self.viewed {
                 Some((path, shown)) => {
-                    let kind = path.extension().and_then(|e| e.to_str()).unwrap_or("");
                     let body = match shown {
-                        Shown::Text(text) => div()
-                            .id(SharedString::from(format!("file-{}", path.display())))
+                        Shown::Text(_, state) => Diff::new(state)
+                            .header_visible(false)
+                            .change_indicator(DiffChangeIndicator::None)
+                            .soft_wrap(true)
+                            .border_0()
+                            .bg(gpui_kit::transparent_black())
                             .flex_1()
                             .min_h_0()
-                            .px(px(20.))
-                            .pb(px(20.))
-                            .overflow_y_scroll()
-                            .child(verbatim("file-text", kind, text, cx))
                             .into_any_element(),
                         Shown::Picture => div()
                             .flex_1()

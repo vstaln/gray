@@ -11,6 +11,7 @@ use gpui_kit::*;
 use serde_json::{Map, Value, json};
 
 use crate::changes::{self, Note, Review};
+use crate::content::Seek;
 use crate::engine::{Engine, EngineMsg, query};
 use crate::files::{Node, Shown};
 use crate::git;
@@ -209,6 +210,7 @@ pub enum Act {
     Pane(&'static str),
     Unfold(PathBuf),
     File(PathBuf),
+    Line(PathBuf, usize),
     Reveal(PathBuf),
     Add(PathBuf),
     Beside(String),
@@ -261,6 +263,7 @@ pub struct Picker {
     pub shown: Vec<Choice>,
     pub at: usize,
     pub scroll: ScrollHandle,
+    pub seek: Option<Seek>,
 }
 
 impl Picker {
@@ -339,6 +342,7 @@ pub struct Gray {
     pub tall: f32,
     pub unfolded: BTreeSet<PathBuf>,
     pub viewed: Option<(PathBuf, Shown)>,
+    pub goto: Option<usize>,
     trail: Vec<String>,
     place: usize,
     pub side: Vec<Side>,
@@ -362,7 +366,7 @@ fn complain(message: String, window: &mut Window, cx: &mut App) {
     );
 }
 
-fn home() -> PathBuf {
+pub fn home() -> PathBuf {
     std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from)
 }
 
@@ -395,6 +399,10 @@ fn typed_folder(text: &str) -> Option<PathBuf> {
 }
 
 const LOOSE: usize = 400_000;
+
+pub fn loose(query: &str, choice: &Choice) -> bool {
+    score(query, &format!("{} {}", choice.title, choice.detail)).is_none_or(|s| s >= LOOSE)
+}
 
 fn score(query: &str, text: &str) -> Option<usize> {
     let text = text.to_lowercase();
@@ -652,6 +660,7 @@ impl Gray {
             tall: 0.,
             unfolded: BTreeSet::new(),
             viewed: None,
+            goto: None,
             _subs: subs,
         };
         for tab in saved["tabs"].as_array().into_iter().flatten().take(20) {
@@ -2043,6 +2052,7 @@ impl Gray {
                 shown: Vec::new(),
                 at: 0,
                 scroll: ScrollHandle::new(),
+                seek: None,
             });
         }
         self.narrow(&query, cx);
@@ -2089,6 +2099,7 @@ impl Gray {
             None => return,
         };
         self.narrow(&query, cx);
+        self.seek(&query, cx);
     }
 
     fn narrow(&mut self, query: &str, cx: &mut Context<Self>) {
@@ -2508,6 +2519,7 @@ impl Gray {
             all,
             at: 0,
             scroll: ScrollHandle::new(),
+            seek: None,
         });
         if let Some(picker) = &mut self.picker {
             picker.shown = picker.opening();
@@ -2581,6 +2593,10 @@ impl Gray {
                 self.pane = Some("file");
                 self.view_file(path, cx);
                 self.refocus(window, cx);
+            }
+            Act::Line(path, line) => {
+                self.act(Act::File(path), window, cx);
+                self.goto = Some(line);
             }
             Act::Reveal(path) => cx.open_with_system(&path),
             Act::Add(path) => {
