@@ -41,6 +41,11 @@ fn bind_keys(base: &[KeyBinding], prefs: &Prefs, cx: &mut App) {
     }
 }
 
+fn lane_name(provider: &Value) -> String {
+    let name = text_of(provider, "name");
+    name.strip_suffix(" subscription").unwrap_or(&name).into()
+}
+
 const LIVE_ENGINES: usize = 4;
 const EDITING: [&str; 6] = [
     "secondary-a",
@@ -244,6 +249,7 @@ pub struct Picker {
     pub shown: Vec<Choice>,
     pub at: usize,
     pub scroll: ScrollHandle,
+    pub lane: String,
 }
 
 pub struct Gray {
@@ -1499,10 +1505,21 @@ impl Gray {
                     this.catalog = answers[0]["catalog"].take();
                     if let Some(kind) = this.picker.as_ref().map(|p| p.kind) {
                         let all = this.choices(kind, cx);
+                        let mut held = None;
                         if let Some(picker) = &mut this.picker {
                             picker.all = all;
+                            held = picker.shown.get(picker.at).map(|c| c.title.clone());
                         }
                         this.filter(cx);
+                        if let Some(picker) = &mut this.picker
+                            && let Some(at) = picker
+                                .shown
+                                .iter()
+                                .position(|c| Some(&c.title) == held.as_ref())
+                        {
+                            picker.at = at;
+                            picker.scroll.scroll_to_item(at);
+                        }
                     }
                 }
                 this.snapshot(cx);
@@ -1965,6 +1982,7 @@ impl Gray {
                 shown: Vec::new(),
                 at: 0,
                 scroll: ScrollHandle::new(),
+                lane: String::new(),
             });
         }
         self.narrow(&query, cx);
@@ -2017,7 +2035,21 @@ impl Gray {
         if let Some(picker) = &mut self.picker {
             picker.at = 0;
             picker.scroll.set_offset(point(px(0.), px(0.)));
-            if query.trim().is_empty() {
+            if query.trim().is_empty() && picker.kind == Kinds::Models {
+                let lane = |c: &Choice| match &c.act {
+                    Act::Model(provider, _) => provider.clone(),
+                    _ => String::new(),
+                };
+                if !picker.all.iter().any(|c| lane(c) == picker.lane) {
+                    let used = picker.all.iter().find(|c| c.icon == GIcon::Check);
+                    picker.lane = used.or(picker.all.first()).map(lane).unwrap_or_default();
+                }
+                let mine = picker.all.iter().filter(|c| lane(c) == picker.lane);
+                picker.shown = mine.cloned().collect();
+                let used = picker.shown.iter().position(|c| c.icon == GIcon::Check);
+                picker.at = used.unwrap_or_default();
+                picker.scroll.scroll_to_item(picker.at);
+            } else if query.trim().is_empty() {
                 picker.shown = picker.all.iter().take(200).cloned().collect();
             } else {
                 let mut found: Vec<(usize, &Choice)> = picker
@@ -2118,23 +2150,28 @@ impl Gray {
                 out.sort_by_key(|c| c.icon != GIcon::Check);
                 out
             }
-            Kinds::Models => self
-                .providers()
-                .flat_map(|p| {
-                    let provider = text_of(p, "id");
-                    let name = text_of(p, "name");
-                    p["models"].as_array().into_iter().flatten().map(move |m| {
-                        let id = text_of(m, "id");
-                        let title = m["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(&id);
-                        choice(
-                            GIcon::Bot,
-                            title,
-                            &name,
-                            Act::Model(provider.clone(), id.clone()),
-                        )
+            Kinds::Models => {
+                let model = self.conv().model.as_str();
+                let from = self.origin(self.conv());
+                self.providers()
+                    .flat_map(|p| {
+                        let provider = text_of(p, "id");
+                        let name = lane_name(p);
+                        let tail = format!(" ({name})");
+                        let from = &from;
+                        p["models"].as_array().into_iter().flatten().map(move |m| {
+                            let id = text_of(m, "id");
+                            let title = m["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(&id);
+                            let title = title.strip_suffix(&tail).unwrap_or(title);
+                            let icon = match id == model && provider == *from {
+                                true => GIcon::Check,
+                                false => GIcon::Bot,
+                            };
+                            choice(icon, title, &name, Act::Model(provider.clone(), id.clone()))
+                        })
                     })
-                })
-                .collect(),
+                    .collect()
+            }
             Kinds::Efforts => self
                 .efforts()
                 .iter()
@@ -2265,6 +2302,54 @@ impl Gray {
             .into_iter()
             .flatten()
             .filter(|p| p["connected"] == true || p["detected"] == true || p["kind"] == "free")
+    }
+
+    fn origin(&self, conv: &Conv) -> String {
+        if !conv.provider.is_empty() {
+            return conv.provider.clone();
+        }
+        let has = |p: &&Value| {
+            let mut models = p["models"].as_array().into_iter().flatten();
+            models.any(|m| m["id"] == conv.model.as_str())
+        };
+        self.providers()
+            .filter(has)
+            .max_by_key(|p| p["active"] == true)
+            .map(|p| text_of(p, "id"))
+            .unwrap_or_default()
+    }
+
+    pub fn lanes(&self) -> Vec<(String, String)> {
+        self.providers()
+            .filter(|p| p["models"].as_array().is_some_and(|m| !m.is_empty()))
+            .map(|p| (text_of(p, "id"), lane_name(p)))
+            .collect()
+    }
+
+    pub fn show_lane(&mut self, lane: String, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(picker) = &mut self.picker {
+            picker.lane = lane;
+        }
+        self.search.update(cx, |s, cx| {
+            s.set_value("", window, cx);
+            s.focus(window, cx);
+        });
+        self.narrow("", cx);
+    }
+
+    pub fn step_lane(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let lanes = self.lanes();
+        let lane = match &self.picker {
+            Some(p) if p.kind == Kinds::Models && !lanes.is_empty() => &p.lane,
+            _ => return false,
+        };
+        if !self.search.read(cx).value().is_empty() {
+            return false;
+        }
+        let at = lanes.iter().position(|(id, _)| id == lane).unwrap_or(0) as isize;
+        let next = (at + by).rem_euclid(lanes.len() as isize) as usize;
+        self.show_lane(lanes[next].0.clone(), window, cx);
+        true
     }
 
     fn efforts(&self) -> Vec<String> {
@@ -2407,9 +2492,14 @@ impl Gray {
             self.settings = None;
         }
         self.drawer = false;
-        if kind == Kinds::Efforts {
+        if matches!(kind, Kinds::Efforts | Kinds::Models) {
             self.settings = None;
             self.home = self.home && self.boxed;
+        }
+        if kind == Kinds::Efforts {
+            if self.efforts().is_empty() {
+                return self.sync(cx);
+            }
             let at = self.efforts().iter().position(|e| *e == self.conv().effort);
             self.picker = Some(Picker {
                 kind,
@@ -2417,6 +2507,7 @@ impl Gray {
                 shown: Vec::new(),
                 at: at.unwrap_or_default(),
                 scroll: ScrollHandle::new(),
+                lane: String::new(),
             });
             self.dial_focus.focus(window, cx);
             return self.sync(cx);
@@ -2428,6 +2519,7 @@ impl Gray {
             all,
             at: 0,
             scroll: ScrollHandle::new(),
+            lane: String::new(),
         });
         if kind == Kinds::Models || kind == Kinds::Everything {
             self.load_catalog(cx);
@@ -2449,7 +2541,10 @@ impl Gray {
             s.set_value("", window, cx);
             s.focus(window, cx);
         });
-        self.sync(cx);
+        match kind {
+            Kinds::Models => self.narrow("", cx),
+            _ => self.sync(cx),
+        }
     }
 
     pub fn act(&mut self, act: Act, window: &mut Window, cx: &mut Context<Self>) {

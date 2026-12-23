@@ -1,6 +1,6 @@
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::diff::Diff;
-use gpui_kit::component::input::{Input, MoveDown, MoveUp, Textarea};
+use gpui_kit::component::input::{Input, MoveDown, MoveLeft, MoveRight, MoveUp, Textarea};
 use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::spinner::Spinner;
@@ -1118,6 +1118,8 @@ impl Gray {
         let picker = self.picker.as_ref()?;
         let split = picker.kind == Kinds::Split;
         let fonts = matches!(picker.kind, Kinds::TextFonts | Kinds::CodeFonts);
+        let models = picker.kind == Kinds::Models;
+        let laned = models && self.search.read(cx).value().trim().is_empty();
         if picker.shown.is_empty() {
             let said = match picker.kind {
                 kind if kind.inline() => return None,
@@ -1139,8 +1141,8 @@ impl Gray {
         }
         let mut body = v_flex()
             .id("choices")
-            .when(!split, |s| s.max_h(px(380.)))
-            .when(split, |s| s.flex_1().min_h_0())
+            .when(!split && !models, |s| s.max_h(px(380.)))
+            .when(split || models, |s| s.flex_1().min_h_0())
             .overflow_y_scroll()
             .track_scroll(&picker.scroll)
             .p(px(8.));
@@ -1180,7 +1182,7 @@ impl Gray {
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.act(act.clone(), window, cx)
                             }))
-                            .when(!fonts && !split, |s| {
+                            .when(!fonts && !split && !models, |s| {
                                 s.child(Icon::new(choice.icon).size(px(16.)).text_color(ink.mute))
                             })
                             .child(
@@ -1190,15 +1192,20 @@ impl Gray {
                                     .truncate()
                                     .child(choice.title.clone()),
                             )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .max_w(relative(0.45))
-                                    .truncate()
-                                    .text_size(ink.size(12.))
-                                    .text_color(ink.mute)
-                                    .child(choice.detail.clone()),
-                            )
+                            .when(!laned, |s| {
+                                s.child(
+                                    div()
+                                        .flex_none()
+                                        .max_w(relative(0.45))
+                                        .truncate()
+                                        .text_size(ink.size(12.))
+                                        .text_color(ink.mute)
+                                        .child(choice.detail.clone()),
+                                )
+                            })
+                            .when(models && choice.icon == GIcon::Check, |s| {
+                                s.child(Icon::new(GIcon::Check).size(px(14.)))
+                            })
                             .children(state),
                     ),
             );
@@ -1228,6 +1235,80 @@ impl Gray {
             .hover(|s| s.bg(ink.hover).text_color(ink.text))
             .child(div().truncate().child(label))
             .on_click(cx.listener(move |this, _, window, cx| this.open_picker(kind, window, cx)))
+    }
+
+    fn model_menu(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let picker = self.picker.as_ref()?;
+        if picker.kind != Kinds::Models || self.at != side {
+            return None;
+        }
+        let laned = self.search.read(cx).value().trim().is_empty();
+        let lanes = self.lanes();
+        let many = lanes.len() > 1;
+        let column = lanes.into_iter().enumerate().map(|(i, (id, name))| {
+            let here = laned && id == picker.lane;
+            h_flex()
+                .id(("lane", i))
+                .flex_none()
+                .h(ink.row(34.))
+                .px(px(10.))
+                .rounded(ink.round)
+                .cursor_pointer()
+                .text_color(if here { ink.text } else { ink.mute })
+                .when(here, |s| s.bg(ink.pick))
+                .when(!here, |s| s.hover(|s| s.bg(ink.hover)))
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.show_lane(id.clone(), window, cx)),
+                )
+                .child(div().min_w_0().truncate().child(name))
+        });
+        let column = v_flex()
+            .id("lanes")
+            .flex_none()
+            .w(px(150.))
+            .h_full()
+            .p(px(8.))
+            .overflow_y_scroll()
+            .bg(ink.code)
+            .children(column);
+        let panel = h_flex()
+            .items_start()
+            .occlude()
+            .w(px(if many { 520. } else { 370. }))
+            .h(px(380.))
+            .border(ink.edge)
+            .border_color(ink.line)
+            .rounded(ink.round)
+            .bg(ink.frame)
+            .overflow_hidden()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .when(many, |s| s.child(column))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(
+                        div().flex_none().px(px(6.)).pt(px(8.)).child(
+                            Input::new(&self.search)
+                                .appearance(false)
+                                .text_size(ink.size(14.)),
+                        ),
+                    )
+                    .children(self.choices_list(cx)),
+            );
+        let menu = anchored()
+            .anchor(Anchor::BottomLeft)
+            .snap_to_window_with_margin(px(8.))
+            .child(panel);
+        Some(
+            div()
+                .absolute()
+                .top(px(-8.))
+                .left_0()
+                .child(deferred(menu).with_priority(1))
+                .into_any_element(),
+        )
     }
 
     fn dial(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1352,9 +1433,15 @@ impl Gray {
             .p(px(8.))
             .gap(px(4.))
             .child(self.icon_button("attach", GIcon::Clip, "Attach", Act::Attach, cx))
-            .when(!conv.model.is_empty(), |s| {
-                s.child(self.chip("model", self.model_name(conv), Kinds::Models, &ink, cx))
-            })
+            .child(
+                div()
+                    .relative()
+                    .min_w_0()
+                    .when(!conv.model.is_empty(), |s| {
+                        s.child(self.chip("model", self.model_name(conv), Kinds::Models, &ink, cx))
+                    })
+                    .children(self.model_menu(side, &ink, cx)),
+            )
             .when(
                 !conv.effort.is_empty() && !self.efforts_of(conv).is_empty(),
                 |s| {
@@ -2017,7 +2104,7 @@ impl Gray {
         if picker.kind.inline() || picker.kind == Kinds::Split {
             return None;
         }
-        if picker.kind == Kinds::Efforts {
+        if matches!(picker.kind, Kinds::Efforts | Kinds::Models) {
             return Some(
                 div()
                     .absolute()
@@ -2292,7 +2379,9 @@ impl Render for Gray {
             .on_action(cx.listener(|this, run: &app::Run, window, cx| this.run(&run.0, window, cx)))
             .on_action(cx.listener(|this, _: &app::Dismiss, window, cx| this.dismiss(window, cx)))
             .on_action(cx.listener(|this, _: &app::Complete, window, cx| {
-                if this.picker.is_some() {
+                if this.step_lane(1, window, cx) {
+                    cx.stop_propagation();
+                } else if this.picker.is_some() {
                     this.complete(window, cx);
                 } else {
                     window.focus_next(cx);
@@ -2300,6 +2389,16 @@ impl Render for Gray {
             }))
             .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
                 if this.move_pick(-1, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &MoveLeft, window, cx| {
+                if this.step_lane(-1, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &MoveRight, window, cx| {
+                if this.step_lane(1, window, cx) {
                     cx.stop_propagation();
                 }
             }))
