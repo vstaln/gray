@@ -114,6 +114,7 @@ impl Jobs {
                         id: id.clone(),
                         elapsed: j.started.elapsed(),
                         stopping: j.cancel.is_cancelled(),
+                        log: j.log.clone(),
                     },
                 )
             })

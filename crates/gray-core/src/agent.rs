@@ -337,6 +337,8 @@ pub struct BackgroundJob {
     pub elapsed: Duration,
 
     pub stopping: bool,
+
+    pub log: std::path::PathBuf,
 }
 
 pub type ProviderStream = BoxStream<'static, Result<StreamEvent, ProviderError>>;

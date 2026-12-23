@@ -13,11 +13,13 @@ pub(crate) enum Request {
     History,
     Resume,
     Rewind,
+    Jobs,
+    StopJob,
     Shutdown,
 }
 
 impl Request {
-    const ALL: [Request; 14] = [
+    const ALL: [Request; 16] = [
         Request::Prompt,
         Request::Command,
         Request::Steer,
@@ -31,6 +33,8 @@ impl Request {
         Request::History,
         Request::Resume,
         Request::Rewind,
+        Request::Jobs,
+        Request::StopJob,
         Request::Shutdown,
     ];
 
@@ -99,6 +103,16 @@ impl Request {
                 "rewind",
                 "`text`, `skip?`, `files?`",
                 "`/undo` back to a chosen message, dropping it and everything after it; see Rewind",
+            ),
+            Request::Jobs => (
+                "jobs",
+                "—",
+                "running background jobs, also during a turn: `jobs` = `[{id, elapsed_ms, stopping, log, output}]`, where `output` is the end of the log",
+            ),
+            Request::StopJob => (
+                "stop_job",
+                "`job`",
+                "stop one running background job, also during a turn; fails if it is not running",
             ),
             Request::Shutdown => (
                 "shutdown",

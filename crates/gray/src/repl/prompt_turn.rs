@@ -167,6 +167,11 @@ pub(crate) async fn run_prompt_turn(
                 } else {
                     *agent = Some(built);
                 }
+                crate::host::set_background_source(
+                    agent
+                        .as_ref()
+                        .map(|a| (a.executor_handle(), jobs::session_ctx(cwd, sid.as_deref()))),
+                );
             }
             Err(e) => {
                 if tui_stream.is_some() {

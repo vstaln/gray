@@ -36,7 +36,7 @@ pub(crate) fn emit(event: Event, mut row: Value) {
     let _ = out.flush();
 }
 
-fn strip_ansi(text: &str) -> String {
+pub(crate) fn strip_ansi(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {

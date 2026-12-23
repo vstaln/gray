@@ -5,13 +5,13 @@ mod assets;
 mod basics;
 mod changes;
 mod content;
-
 mod dither;
 mod engine;
 mod files;
 mod git;
 mod home;
 mod icons;
+mod jobs;
 mod live;
 mod model;
 mod plugins;

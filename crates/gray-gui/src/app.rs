@@ -17,6 +17,7 @@ use crate::engine::{Engine, EngineMsg, query};
 use crate::files::{Node, Shown};
 use crate::git;
 use crate::icons::{self, GIcon};
+use crate::jobs::Jobs;
 use crate::model::{self, Fold, Kind, Level, Row, Turn, clock, day, text_of};
 use crate::plugins::{self, Field, Plugin};
 use crate::prefs::{self, COMMANDS, Prefs, Shortcut};
@@ -176,6 +177,7 @@ pub struct Conv {
     pending: HashMap<u64, &'static str>,
     rewriting: bool,
     spoke: bool,
+    pub jobs: Jobs,
     stale: bool,
     pub running: bool,
     worked: bool,
@@ -272,6 +274,7 @@ pub enum Act {
     Choose(String, String, Value),
     Run(&'static str),
     Stop,
+    StopJob(String),
     Slash(String),
     Mention(String),
     Attach,
@@ -1207,6 +1210,7 @@ impl Gray {
             "inbox" => Act::Home,
             "split" => Act::Pick(Kinds::Split),
             "changes" => Act::Pane("changes"),
+            "jobs" => Act::Pane("jobs"),
             "sidebar" => Act::Sidebar,
             "settings" => Act::Settings,
             "next" => return self.step_session(1, window, cx),
@@ -1857,6 +1861,9 @@ impl Gray {
             "tool_start" | "tool_call" => conv.turn().tool(&row),
             "tool_result" => {
                 conv.turn().tool(&row);
+                if row["name"] == "bash" {
+                    conv.ask_jobs();
+                }
                 if side == Some(0) && self.pane == Some("changes") {
                     self.refresh_changes(cx);
                 }
@@ -1953,7 +1960,7 @@ impl Gray {
             "result" => {
                 let asked = row["id"].as_u64().and_then(|id| conv.pending.remove(&id));
                 let ok = row["ok"].as_bool().unwrap_or(false);
-                if !ok && asked != Some("prompt") {
+                if !ok && !matches!(asked, Some("prompt" | "jobs")) {
                     window.push_notification(
                         Notification::new()
                             .message(text_of(&row, "error"))
@@ -1987,7 +1994,9 @@ impl Gray {
                     Some("status") if ok => {
                         let status = &row["status"];
                         conv.greet(status);
+                        conv.ask_jobs();
                     }
+                    Some("jobs") => self.take_jobs(key, &row, cx),
                     _ => {}
                 }
             }
@@ -3114,6 +3123,10 @@ impl Gray {
                     self.conv_mut().trouble = None;
                 }
             }
+            Act::StopJob(id) => {
+                self.at = 0;
+                self.conv_mut().stop_job(&id);
+            }
             Act::Slash(name) => {
                 self.run_command(&name, window, cx);
             }
@@ -3829,6 +3842,7 @@ impl Gray {
             "effort": conv.effort,
             "efforts": self.efforts(),
             "context": conv.context,
+            "jobs": conv.jobs.shown(),
             "trouble": conv.trouble,
             "unconfigured": self.unconfigured,
             "rows": shown[0],
@@ -3937,6 +3951,7 @@ impl Conv {
         self.generation = 0;
         self.outbox.clear();
         self.pending.clear();
+        self.jobs = Jobs::default();
     }
 
     fn post(&mut self, kind: &'static str, row: Value) {

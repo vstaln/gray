@@ -1885,6 +1885,7 @@ impl Gray {
                     }))
                 },
             )
+            .children(self.jobs_line(side, &ink, cx))
             .child(asking.unwrap_or_else(|| self.composer(side, cx)))
     }
 
@@ -2166,6 +2167,7 @@ impl Gray {
                 };
                 (titled(title), body)
             }
+            "jobs" => (titled("Background jobs".into()), self.jobs_pane(&ink, cx)),
             "file" => match &self.viewed {
                 Some((path, shown)) => {
                     let body = match shown {

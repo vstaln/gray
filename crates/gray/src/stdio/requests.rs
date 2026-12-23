@@ -47,6 +47,53 @@ pub(crate) fn approve(v: &Value, id: &Value) {
     }
 }
 
+const JOB_TAIL: u64 = 16 * 1024;
+
+fn job_output(log: &std::path::Path) -> std::io::Result<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(log)?;
+    let from = file.metadata()?.len().saturating_sub(JOB_TAIL);
+    file.seek(SeekFrom::Start(from))?;
+    let mut bytes = Vec::new();
+    file.take(JOB_TAIL).read_to_end(&mut bytes)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let whole = match text.split_once('\n') {
+        Some((_, rest)) if from > 0 => rest,
+        _ => &text,
+    };
+    Ok(super::events::strip_ansi(whole))
+}
+
+pub(crate) fn jobs(id: &Value) {
+    let running = crate::host::background_source()
+        .map(|(exec, ctx)| exec.background_jobs(&ctx))
+        .unwrap_or_default();
+    let jobs: Vec<Value> = running
+        .iter()
+        .map(|job| {
+            json!({
+                "id": job.id,
+                "elapsed_ms": job.elapsed.as_millis() as u64,
+                "stopping": job.stopping,
+                "log": job.log.display().to_string(),
+                "output": job_output(&job.log).unwrap_or_default(),
+            })
+        })
+        .collect();
+    emit_result(id, true, json!({"jobs": jobs}));
+}
+
+pub(crate) fn stop_job(v: &Value, id: &Value) {
+    let job = v.get("job").and_then(|j| j.as_str()).unwrap_or_default();
+    let stopped = crate::host::background_source()
+        .is_some_and(|(exec, ctx)| exec.cancel_background(&ctx, job));
+    let answer = match stopped {
+        true => Value::Object(Default::default()),
+        false => json!({"error": format!("job {job} is not running")}),
+    };
+    emit_result(id, stopped, answer);
+}
+
 pub(crate) fn status(sess: &mut Session, config: &Config, cwd: &std::path::Path, id: &Value) {
     let last = *lock(&LAST_USAGE);
     let window = config
