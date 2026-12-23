@@ -145,14 +145,17 @@ pub(crate) async fn handle_resume(
     tui: Option<&crate::composer::SharedTui>,
     hide_thinking: &mut bool,
 ) {
-    if args.target.is_none() {
-        let at_home = tui.is_some_and(|s| s.lock().expect("tui lock").is_home());
-        if !at_home
-            && !resume_trailer_fresh(session_state)
-            && let Some(line) = current_session_line(session_state)
-        {
-            say(tui, &line);
-        }
+    let at_home = tui.is_some_and(|s| s.lock().expect("tui lock").is_home());
+    let mut leaving_line =
+        if args.target.is_none() && !at_home && !resume_trailer_fresh(session_state) {
+            current_session_line(session_state)
+        } else {
+            None
+        };
+    if tui.is_none()
+        && let Some(line) = leaving_line.take()
+    {
+        say(None, &line);
     }
     let bg = tui.as_ref().map(|s| s.lock().expect("tui lock").snapshot());
 
@@ -338,6 +341,11 @@ pub(crate) async fn handle_resume(
             }
             match build_agent(&build_config, cwd, Some(sid.as_str())).await {
                 Ok(built) => {
+                    if session_state.as_ref().is_some_and(|s| s.session_id != sid)
+                        && let Some(line) = leaving_line
+                    {
+                        say(tui, &line);
+                    }
                     *totals = SessionTotals::from_entries(&entries, model);
                     let shared_history = std::sync::Arc::new(
                         entries
