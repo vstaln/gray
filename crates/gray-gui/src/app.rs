@@ -2245,7 +2245,9 @@ impl Gray {
                         conv.post("status", json!({"type": "status"}));
                         self.refresh_changes(cx);
                     }
-                    Some("set_model") => conv.post("status", json!({"type": "status"})),
+                    Some("set_model") => {
+                        conv.post("status", json!({"type": "status"}));
+                    }
                     Some("history") if ok && !conv.running => {
                         if let Some(items) = row["items"].as_array() {
                             let mut turns = model::from_history(items);
