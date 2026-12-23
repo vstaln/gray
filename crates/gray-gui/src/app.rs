@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 use crate::basics;
 use crate::changes::{self, Note, Review};
 use crate::content::Seek;
-use crate::engine::{Engine, EngineMsg, query};
+use crate::engine::{Engine, EngineMsg, query, query_with_plugins};
 use crate::files::{Node, Shown};
 use crate::git;
 use crate::icons::{self, GIcon};
@@ -350,6 +350,7 @@ pub struct Gray {
     apart: bool,
     pub archived: BTreeSet<String>,
     pub show_archived: bool,
+    pub detail: Option<usize>,
     pub renaming: Option<(String, Entity<InputState>, Subscription)>,
     pub menu: Option<String>,
     pub branch: Option<String>,
@@ -676,6 +677,7 @@ impl Gray {
             apart: false,
             archived: strings(&saved["archived"]).into_iter().collect(),
             show_archived: false,
+            detail: None,
             renaming: None,
             menu: None,
             branch: None,
@@ -1253,6 +1255,10 @@ impl Gray {
             "split" => Act::Pick(Kinds::Split),
             "changes" => Act::Pane("changes"),
             "jobs" => Act::Pane("jobs"),
+            "usage" => {
+                self.detail = self.conv().usage.map(|_| self.at);
+                return cx.notify();
+            }
             "sidebar" => Act::Sidebar,
             "settings" => Act::Settings,
             "next" => return self.step_session(1, window, cx),
@@ -1715,22 +1721,17 @@ impl Gray {
         let dir = reading_dir(&self.conv().cwd);
         self.cataloguing = true;
         let task = cx.background_executor().spawn(async move {
-            query(
-                &dir,
-                &[
-                    json!({"type": "list_models"}),
-                    json!({"type": "list_commands"}),
-                ],
-            )
+            let commands = query_with_plugins(&dir, &[json!({"type": "list_commands"})]);
+            (query(&dir, &[json!({"type": "list_models"})]), commands)
         });
         cx.spawn(async move |this, cx| {
-            let answer = task.await;
+            let (models, commands) = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.cataloguing = false;
-                if let Ok((_, mut answers)) = answer {
+                if let Ok((_, answers)) = commands {
                     const HIDDEN: [&str; 6] =
                         ["new", "sessions", "update", "reload", "agentsmd", "help"];
-                    this.commands = answers[1]["commands"]
+                    this.commands = answers[0]["commands"]
                         .as_array()
                         .into_iter()
                         .flatten()
@@ -1738,24 +1739,26 @@ impl Gray {
                         .map(|c| (text_of(c, "name"), text_of(c, "description")))
                         .filter(|(name, _)| !HIDDEN.contains(&name.as_str()))
                         .collect();
+                }
+                if let Ok((_, mut answers)) = models {
                     this.catalog = answers[0]["catalog"].take();
-                    if let Some(kind) = this.picker.as_ref().map(|p| p.kind) {
-                        let all = this.choices(kind, cx);
-                        let mut held = None;
-                        if let Some(picker) = &mut this.picker {
-                            picker.all = all;
-                            held = picker.shown.get(picker.at).map(|c| c.title.clone());
-                        }
-                        this.filter(cx);
-                        if let Some(picker) = &mut this.picker
-                            && let Some(at) = picker
-                                .shown
-                                .iter()
-                                .position(|c| Some(&c.title) == held.as_ref())
-                        {
-                            picker.at = at;
-                            picker.scroll.scroll_to_item(at);
-                        }
+                }
+                if let Some(kind) = this.picker.as_ref().map(|p| p.kind) {
+                    let all = this.choices(kind, cx);
+                    let mut held = None;
+                    if let Some(picker) = &mut this.picker {
+                        picker.all = all;
+                        held = picker.shown.get(picker.at).map(|c| c.title.clone());
+                    }
+                    this.filter(cx);
+                    if let Some(picker) = &mut this.picker
+                        && let Some(at) = picker
+                            .shown
+                            .iter()
+                            .position(|c| Some(&c.title) == held.as_ref())
+                    {
+                        picker.at = at;
+                        picker.scroll.scroll_to_item(at);
                     }
                 }
                 this.snapshot(cx);
@@ -2570,6 +2573,7 @@ impl Gray {
                         "search" | "next" | "previous" => false,
                         "effort" => !self.efforts().is_empty(),
                         "stop" => self.conv().running,
+                        "usage" => self.conv().usage.is_some() && !self.home,
                         "steps" => self.last_steps().is_some(),
                         _ => true,
                     })
@@ -2731,7 +2735,7 @@ impl Gray {
     }
 
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.renaming.take().is_some() {
+        if self.renaming.take().is_some() || self.detail.take().is_some() {
             self.refocus(window, cx);
             cx.notify();
         } else if self.review.open() && self.picker.is_none() {
@@ -3350,7 +3354,12 @@ impl Gray {
 
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.keep_note(cx);
-        if self.picker.as_ref().is_some_and(|p| p.kind.inline()) && self.accept(window, cx) {
+        let named =
+            |line: &str| !self.commands.is_empty() && slash::route(line, &self.commands).is_some();
+        let typed = self.typed_in(self.at, cx).trim().to_string();
+        let exact = typed.strip_prefix('/').is_some_and(named);
+        let choosing = |p: &Picker| p.kind.inline() && !(exact && p.at == 0);
+        if self.picker.as_ref().is_some_and(choosing) && self.accept(window, cx) {
             return;
         }
         let text = self.talks[self.at]
@@ -3364,6 +3373,7 @@ impl Gray {
         }
         if let Some(line) = text.strip_prefix('/') {
             if let Some(route) = slash::route(line, &self.commands) {
+                self.picker = None;
                 self.fill("", window, cx);
                 match route {
                     Route::Window(act) => return self.act(act, window, cx),

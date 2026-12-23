@@ -1616,7 +1616,7 @@ impl Gray {
                 },
             )
             .child(div().flex_1())
-            .children(self.usage(side, &ink))
+            .children(self.usage(side, &ink, cx))
             .child(div().w(px(4.)))
             .child({
                 let idle = empty && !stop;

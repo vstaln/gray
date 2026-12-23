@@ -55,10 +55,9 @@ impl Usage {
 }
 
 impl Gray {
-    pub fn usage(&self, side: usize, on: &Ink) -> Option<AnyElement> {
+    pub fn usage(&self, side: usize, on: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
         let usage = self.conv_at(side).usage?;
         let rows = usage.rows();
-        let said = rows.iter().map(|(name, value)| format!("{name} {value}"));
         let color = if usage.full() > 0.85 {
             on.warn
         } else {
@@ -70,13 +69,20 @@ impl Gray {
             .rounded(on.round)
             .text_size(on.size(12.))
             .text_color(color)
-            .label(format!("{:.0}% full", usage.full() * 100.))
-            .tooltip(said.collect::<Vec<_>>().join("\n"));
+            .label(format!("{:.0}% full", usage.full() * 100.));
         Some(
             Popover::new(("usage-detail", side))
                 .anchor(Anchor::BottomRight)
                 .rounded(on.round)
                 .trigger(figure)
+                .open(self.detail == Some(side))
+                .on_open_change(cx.listener(move |this, open: &bool, window, cx| {
+                    this.detail = open.then_some(side);
+                    if !open {
+                        this.refocus(window, cx);
+                    }
+                    cx.notify();
+                }))
                 .content(move |_, _, cx| {
                     let ink = ink(cx);
                     v_flex()

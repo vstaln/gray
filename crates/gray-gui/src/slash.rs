@@ -24,6 +24,7 @@ pub fn route(line: &str, known: &[(String, String)]) -> Option<Route> {
         "models" | "model" | "provider" | "plugins" | "compress" | "help" | "reload" => {
             Route::Engine
         }
+        _ if known.is_empty() && !name.contains('/') => Route::Engine,
         _ if known.iter().any(|(k, _)| k == name) => Route::Engine,
         _ => return None,
     })
