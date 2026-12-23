@@ -10,6 +10,8 @@ use gpui_kit::component::text::{TextView, TextViewStyle};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+
+use crate::theme::{px, scale};
 use serde_json::Value;
 
 use crate::app::{
@@ -150,7 +152,10 @@ fn tool_icon(tool: &Tool) -> GIcon {
 }
 
 pub fn spinner(color: Hsla) -> Spinner {
-    Spinner::new().xsmall().icon(GIcon::Working).color(color)
+    Spinner::new()
+        .with_size(px(14.))
+        .icon(GIcon::Working)
+        .color(color)
 }
 
 fn fade(color: Hsla) -> Background {
@@ -407,9 +412,9 @@ impl Gray {
             .child(
                 Button::new("chats-more")
                     .ghost()
-                    .size(px(26.))
+                    .size(px(22.))
                     .p_0()
-                    .child(Icon::new(GIcon::More).size(px(16.)).text_color(ink.mute))
+                    .child(Self::dots(&ink))
                     .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                         let by = |name: &'static str, to: &'static str| {
                             let act = Act::Set(vec!["sidebar", "group"], Some(to.into()));
@@ -423,17 +428,25 @@ impl Gray {
             )
     }
 
+    fn dots(ink: &Ink) -> Icon {
+        Icon::new(GIcon::More).size(px(14.)).text_color(ink.mute)
+    }
+
     fn mark(&self, session: &str, ink: &Ink) -> Option<AnyElement> {
         let conv = self.of_session(session);
-        let square = |color| div().size(px(7.)).mx(px(4.)).flex_none().bg(color);
+        let dot = |color| {
+            div()
+                .flex_none()
+                .child(Icon::new(GIcon::Hexagon).size(px(10.)).text_color(color))
+        };
         if conv.is_some_and(|c| c.ask.is_some()) {
-            Some(square(ink.warn).into_any_element())
+            Some(dot(ink.warn).into_any_element())
         } else if conv.is_some_and(|c| c.running) || self.open_elsewhere(session) == Some(true) {
             Some(spinner(ink.mute).into_any_element())
         } else if self.unread.contains(session) {
-            Some(square(ink.add).into_any_element())
+            Some(dot(ink.add).into_any_element())
         } else if self.open_elsewhere(session).is_some() {
-            Some(square(ink.mute).into_any_element())
+            Some(dot(ink.mute).into_any_element())
         } else {
             None
         }
@@ -502,7 +515,7 @@ impl Gray {
         let me = cx.weak_entity();
         let dots = div()
             .absolute()
-            .right_0()
+            .right(px(-8.))
             .top_0()
             .h_full()
             .flex()
@@ -515,9 +528,9 @@ impl Gray {
             .child(
                 Button::new(SharedString::from(format!("more-{id}")))
                     .ghost()
-                    .size(px(24.))
+                    .size(px(22.))
                     .p_0()
-                    .child(Icon::new(GIcon::More).size(px(16.)))
+                    .child(Self::dots(&ink))
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .dropdown_menu_with_anchor(Anchor::TopRight, menu.clone())
                     .on_open_change(move |open, _, cx| {
@@ -561,7 +574,14 @@ impl Gray {
                         .h(ink.size(22.))
                         .gap(px(6.))
                         .child(title)
-                        .children(self.mark(id, &ink))
+                        .children(self.mark(id, &ink).map(|mark| {
+                            h_flex()
+                                .flex_none()
+                                .justify_center()
+                                .w(px(22.))
+                                .mr(px(-8.))
+                                .child(mark)
+                        }))
                         .when(naming.is_none(), |s| s.child(dots)),
                 )
                 .child(
@@ -2442,9 +2462,9 @@ fn bubble(text: &str, ink: &Ink) -> Div {
 impl Render for Gray {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ink = ink(cx);
-        let full = f32::from(window.viewport_size().width);
+        let full = f32::from(window.viewport_size().width) / scale();
         let wide = full >= NARROW;
-        self.tall = f32::from(window.viewport_size().height);
+        self.tall = f32::from(window.viewport_size().height) / scale();
         if self.tree_of != self.conv_at(0).cwd {
             self.load_tree(cx);
         }
@@ -2546,14 +2566,14 @@ impl Render for Gray {
             }))
             .on_drag_move(
                 cx.listener(move |this, drag: &DragMoveEvent<SidebarEdge>, _, cx| {
-                    let x = f32::from(drag.event.position.x);
+                    let x = f32::from(drag.event.position.x) / scale();
                     this.sidebar_width = sidebar_width(if left { x } else { full - x });
                     cx.notify();
                 }),
             )
             .on_drag_move(
                 cx.listener(move |this, drag: &DragMoveEvent<PaneEdge>, _, cx| {
-                    let x = f32::from(drag.event.position.x);
+                    let x = f32::from(drag.event.position.x) / scale();
                     let (from, to) = if left {
                         (full - room, full)
                     } else {
