@@ -1062,8 +1062,8 @@ pub async fn run_repl_mode(
             say_block(tui.as_ref().map(|(s, _)| s), block);
         }
 
-        if let Some(resume) = crate::host::take_restart_request() {
-            maintenance::restart_with(&tui, resume).await;
+        if let Some(restart) = crate::host::take_restart_request() {
+            maintenance::restart_with(&tui, restart.resume, restart.cwd.as_deref()).await;
         }
 
         if interactive && pending_command.is_none() {
