@@ -7,17 +7,6 @@ pub struct GrayAssets;
 
 pub const ART: [&str; 5] = ["athena", "saturn", "glitch", "horizon", "victory"];
 
-fn art(name: &str) -> Option<&'static [u8]> {
-    Some(match name {
-        "athena.png" => include_bytes!("../assets/art/athena.png"),
-        "saturn.png" => include_bytes!("../assets/art/saturn.png"),
-        "glitch.png" => include_bytes!("../assets/art/glitch.png"),
-        "horizon.png" => include_bytes!("../assets/art/horizon.png"),
-        "victory.png" => include_bytes!("../assets/art/victory.png"),
-        _ => return None,
-    })
-}
-
 impl AssetSource for GrayAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         if path == "icons/gray-logo.svg" {
@@ -26,9 +15,6 @@ impl AssetSource for GrayAssets {
         }
         if let Some(name) = path.strip_prefix("plugins/") {
             return Ok(crate::plugins::drawing(name).map(|d| Cow::Borrowed(d.as_bytes())));
-        }
-        if let Some(name) = path.strip_prefix("art/") {
-            return Ok(art(name).map(Cow::Borrowed));
         }
         if let Some(rest) = path.strip_prefix("icons/plugin/") {
             return Ok(crate::actions::drawing(rest).map(Cow::Owned));

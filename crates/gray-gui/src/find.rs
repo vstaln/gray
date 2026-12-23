@@ -11,8 +11,9 @@ use serde_json::{Value, json};
 
 use crate::app::Gray;
 use crate::icons::GIcon;
-use crate::model::{Fold, Item, Kind, Row, Steps, Tool};
+use crate::model::{Fold, Item, Kind, Row, Steps, Tool, Turn};
 use crate::theme::{Ink, ink, px};
+use crate::view::TITLED;
 
 type Place = (usize, usize);
 
@@ -20,7 +21,6 @@ struct Held {
     source: String,
     state: Entity<TextViewState>,
     seen: Option<RenderedText>,
-    painted: usize,
     _sub: Subscription,
 }
 
@@ -33,6 +33,13 @@ struct Marks {
 
 impl Global for Marks {}
 
+#[derive(Clone, Copy)]
+struct Was {
+    turn: Option<bool>,
+    item: Option<bool>,
+    whole: bool,
+}
+
 pub struct Find {
     key: usize,
     side: usize,
@@ -42,7 +49,7 @@ pub struct Find {
     found: Vec<(Place, usize)>,
     at: usize,
     reveal: bool,
-    opened: Option<(Place, Option<bool>, Option<bool>)>,
+    opened: Option<(Place, Was)>,
     _sub: Subscription,
 }
 
@@ -72,22 +79,36 @@ fn spans(text: &str, query: &str) -> Vec<Range<usize>> {
     found.collect()
 }
 
-fn shelled(tool: &Tool) -> bool {
-    tool.title() == "Run" && !tool.subject().is_empty()
-}
-
 fn told(tool: &Tool) -> String {
+    let subject = tool.subject();
+    let shell = tool.title() == "Run" && !subject.is_empty();
     match &tool.args {
-        _ if shelled(tool) => String::new(),
-        Value::Object(map) if map.len() > 1 => {
+        Value::Object(map) if !shell && map.len() > 1 => {
             let lines = map.iter().map(|(k, v)| match v {
+                Value::String(s) if s.contains('\n') => format!("{k}:\n{s}"),
                 Value::String(s) => format!("{k}: {s}"),
                 _ => format!("{k}: {v}"),
             });
             lines.collect::<Vec<_>>().join("\n")
         }
-        _ => tool.subject(),
+        _ => subject,
     }
+}
+
+fn titled(tool: &Tool) -> bool {
+    let input = told(tool);
+    !input.contains('\n') && input.chars().count() <= TITLED && !tool.output.trim().is_empty()
+}
+
+fn within(name: &str, source: &str, query: &str) -> usize {
+    let fenced = !["text-", "think-", "report-"]
+        .iter()
+        .any(|p| name.starts_with(p));
+    let inner = match (source.find('\n'), source.rfind('\n')) {
+        (Some(from), Some(to)) if fenced && from < to => &source[from + 1..to],
+        _ => source,
+    };
+    spans(inner, query).len()
 }
 
 fn size(item: &Item) -> usize {
@@ -97,6 +118,7 @@ fn size(item: &Item) -> usize {
         | Kind::Text(text)
         | Kind::Notice { text, .. } => text.len(),
         Kind::Tool(tool) => tool.output.len() + tool.args.to_string().len(),
+        Kind::Report(report) => report.text.len(),
         Kind::Compacted => 0,
     }
 }
@@ -107,13 +129,8 @@ fn count(item: &Item, query: &str) -> usize {
         | Kind::Thinking(text)
         | Kind::Text(text)
         | Kind::Notice { text, .. } => spans(text, query).len(),
-        Kind::Tool(tool) => {
-            let command = match shelled(tool) {
-                true => spans(&tool.subject(), query).len(),
-                false => spans(&told(tool), query).len(),
-            };
-            command + spans(&tool.output, query).len()
-        }
+        Kind::Tool(tool) => spans(&told(tool), query).len() + spans(&tool.output, query).len(),
+        Kind::Report(report) => spans(&report.text, query).len(),
         Kind::Compacted => 0,
     }
 }
@@ -127,10 +144,9 @@ fn shades(ink: &Ink) -> (Hsla, Hsla) {
     (ink.warn.opacity(0.22), ink.warn.opacity(0.6))
 }
 
-pub fn text(id: impl Into<ElementId>, source: String, cx: &App) -> TextView {
-    let id = id.into();
+pub fn text(id: &ElementId, piece: usize, source: String, cx: &App) -> TextView {
     if let Some(marks) = cx.try_global::<Marks>().filter(|m| !m.query.is_empty()) {
-        let name = id.to_string();
+        let name = format!("{id}/{piece}");
         let held = marks.held.get(&name);
         if held.is_none_or(|h| h.source != source)
             && (held.is_some() || !spans(&source, &marks.query).is_empty())
@@ -144,7 +160,15 @@ pub fn text(id: impl Into<ElementId>, source: String, cx: &App) -> TextView {
             return TextView::new(&held.state);
         }
     }
-    TextView::markdown(id, source)
+    TextView::markdown(("piece", piece), source)
+}
+
+fn was(turn: &Turn, i: usize) -> Was {
+    Was {
+        turn: turn.open,
+        item: turn.items[i].open,
+        whole: turn.items[i].whole,
+    }
 }
 
 impl Find {
@@ -321,28 +345,30 @@ impl Gray {
         let before = find.opened.take_if(|(place, ..)| Some(*place) != here);
         let mut opened = find.opened.take();
         let Some(conv) = self.by_key(key) else { return };
-        if let Some(((t, i), turn, item)) = before
+        if let Some(((t, i), was)) = before
             && let Some(old) = conv.turns.get_mut(t)
         {
-            old.open = turn;
+            old.open = was.turn;
             if let Some(old) = old.items.get_mut(i) {
-                old.open = item;
+                old.open = was.item;
+                old.whole = was.whole;
             }
         }
         if let Some((t, i)) = here
             && let Some(turn) = conv.turns.get_mut(t)
             && !matches!(turn.items[i].kind, Kind::User { .. } | Kind::Text(_))
         {
-            opened.get_or_insert(((t, i), turn.open, turn.items[i].open));
+            opened.get_or_insert(((t, i), was(turn, i)));
             turn.open = Some(true);
             turn.items[i].open = Some(true);
+            turn.items[i].whole = true;
         } else if let Some((t, i)) = here {
             let row = Row::Item(t, i);
             self.sync(cx);
             if !self.talks[side].rows.contains(&row)
                 && let Some(turn) = self.by_key(key).and_then(|c| c.turns.get_mut(t))
             {
-                opened.get_or_insert(((t, i), turn.open, turn.items[i].open));
+                opened.get_or_insert(((t, i), was(turn, i)));
                 turn.open = Some(true);
             }
         }
@@ -370,6 +396,7 @@ impl Gray {
             return;
         }
         let wanted = cx.global::<Marks>().wanted.take();
+        let names: Vec<String> = wanted.keys().cloned().collect();
         for (name, source) in wanted {
             let held = cx.global::<Marks>().held.get(&name);
             if let Some(state) = held.map(|h| h.state.clone()) {
@@ -391,30 +418,36 @@ impl Gray {
                     source,
                     state,
                     seen: None,
-                    painted: 0,
                     _sub: sub,
                 };
                 cx.global_mut::<Marks>().held.insert(name.clone(), held);
             }
+        }
+        for name in names {
             self.find_paint(&name, cx);
             cx.notify();
         }
     }
 
-    fn find_nth(&self, name: &str, cx: &App) -> Option<(usize, bool)> {
+    fn find_nth(&self, name: &str, cx: &App) -> Option<usize> {
         let find = self.find.as_ref()?;
-        let ((t, i), nth) = find.here()?;
-        let session = self.known(find.key)?.session.as_deref().unwrap_or("new");
-        let end = format!("-{session}-{t}-{i}");
-        match name.strip_suffix(&end)? {
-            "output" => {
-                let command = cx.global::<Marks>().held.get(&format!("command{end}"));
-                let before = command.map_or(0, |h| h.painted);
-                Some((nth.checked_sub(before)?, false))
-            }
-            "command" => Some((nth, false)),
-            _ => Some((nth, true)),
+        let ((t, i), mut nth) = find.here()?;
+        let conv = self.known(find.key)?;
+        let session = conv.session.as_deref().unwrap_or("new");
+        let (base, piece) = name.rsplit_once('/')?;
+        let what = base.strip_suffix(&format!("-{session}-{t}-{i}"))?;
+        if what == "output"
+            && let Kind::Tool(tool) = &conv.turns.get(t)?.items.get(i)?.kind
+        {
+            nth = nth.checked_sub(spans(&told(tool), &find.query).len())?;
         }
+        let marks = cx.global::<Marks>();
+        for n in 0..piece.parse().ok()? {
+            if let Some(held) = marks.held.get(&format!("{base}/{n}")) {
+                nth = nth.checked_sub(within(base, &held.source, &find.query))?;
+            }
+        }
+        Some(nth)
     }
 
     fn find_paint(&mut self, name: &str, cx: &mut Context<Self>) {
@@ -426,17 +459,20 @@ impl Gray {
         let Some(state) = marks.held.get(name).map(|h| h.state.clone()) else {
             return;
         };
-        let (seen, painted, shown) = state.update(cx, |state, cx| {
+        let (seen, shown) = state.update(cx, |state, cx| {
             let text = state.rendered_text();
             let source = text.source().to_string();
             let mut found: Vec<_> = spans(&source, &query)
                 .into_iter()
                 .map(|span| text.range_for_source(span))
                 .collect();
-            if name.starts_with("command-") || name.starts_with("output-") {
+            if ["command-", "output-", "notice-"]
+                .iter()
+                .any(|p| name.starts_with(p))
+            {
                 found.retain(Option::is_some);
             }
-            let here = now.and_then(|(nth, _)| found.get(nth)?.clone());
+            let here = now.and_then(|nth| found.get(nth)?.clone());
             let lit = found.iter().flatten().map(|range| {
                 let shade = if here.as_ref() == Some(range) {
                     strong
@@ -449,15 +485,13 @@ impl Gray {
             let mut shown = false;
             if let Some(range) = here
                 && reveal
-                && now.is_some_and(|(_, scrolls)| scrolls)
             {
                 shown = state.reveal_range(range, cx).is_ok();
             }
-            (text, found.len(), shown)
+            (text, shown)
         });
         if let Some(held) = cx.global_mut::<Marks>().held.get_mut(name) {
             held.seen = Some(seen);
-            held.painted = painted;
         }
         if shown && let Some(find) = &mut self.find {
             find.reveal = false;
@@ -482,6 +516,23 @@ impl Gray {
             (span, shade_of(shade))
         })
         .collect()
+    }
+
+    pub fn find_title(
+        &self,
+        side: usize,
+        (t, i): Place,
+        text: &str,
+        ink: &Ink,
+    ) -> Vec<(Range<usize>, HighlightStyle)> {
+        let item = || {
+            let conv = self.known(self.find.as_ref()?.key)?;
+            conv.turns.get(t)?.items.get(i)
+        };
+        match item().map(|item| &item.kind) {
+            Some(Kind::Tool(tool)) if titled(tool) => self.find_lit(side, (t, i), text, ink),
+            _ => Vec::new(),
+        }
     }
 
     pub fn find_bar(&self, side: usize, cx: &mut Context<Self>) -> Option<AnyElement> {

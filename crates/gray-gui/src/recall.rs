@@ -155,13 +155,13 @@ impl Gray {
         if let Some(conv) = self.by_key(key) {
             conv.files = files;
         }
-        self.settle(text);
+        self.keep_recall(text);
         self.fill(text, window, cx);
         self.sync(cx);
         true
     }
 
-    fn settle(&mut self, text: &str) {
+    fn keep_recall(&mut self, text: &str) {
         self.dismissed = text
             .rsplit(char::is_whitespace)
             .next()
@@ -206,7 +206,7 @@ impl Gray {
     ) {
         let key = self.conv().key;
         let empty = self.typed_in(self.at, cx).is_empty() && self.conv().bare();
-        self.settle(&text);
+        self.keep_recall(&text);
         self.recall = None;
         if empty {
             let entries = load();

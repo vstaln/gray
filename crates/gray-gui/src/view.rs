@@ -7,7 +7,7 @@ use gpui_kit::component::input::{Input, MoveDown, MoveLeft, MoveRight, MoveUp, T
 use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::text::{TextView, TextViewStyle};
+use gpui_kit::component::text::TextViewStyle;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
@@ -26,9 +26,11 @@ use crate::dither::{dither, gauge};
 use crate::files::Shown;
 use crate::find;
 use crate::flash;
+use crate::hexart;
 use crate::icons::GIcon;
-use crate::model::{Item, Kind, Level, Row, Tool, ago, text_of};
+use crate::model::{Item, Kind, Level, Row, Tool, ago, text_of, took};
 use crate::plugins;
+use crate::prefs::Art;
 use crate::terminal::TermEdge;
 use crate::theme::{Ink, hex, ink};
 use crate::views::{self, Place};
@@ -63,35 +65,80 @@ fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, cx: &App) -> Div {
     .code_block(code)
     .table(StyleRefinement::default().bg(cx.theme().background));
     let (mute, small) = (ink.mute, ink.size(12.));
-    let text = find::text(id, text.to_string(), cx)
-        .style(style)
-        .code_block_actions(move |block, _, _| {
-            let code = block.code();
-            h_flex()
-                .gap(px(4.))
-                .text_size(small)
-                .text_color(mute)
-                .children(block.lang())
-                .child(
-                    div()
-                        .invisible()
-                        .group_hover("prose", |s| s.visible())
+    let id = id.into();
+    let views = pieces(text, true)
+        .into_iter()
+        .enumerate()
+        .map(|(n, piece)| {
+            find::text(&id, n, piece.to_string(), cx)
+                .style(style.clone())
+                .code_block_actions(move |block, _, _| {
+                    let code = block.code();
+                    h_flex()
+                        .gap(px(4.))
+                        .text_size(small)
+                        .text_color(mute)
+                        .children(block.lang())
                         .child(
-                            Button::new("copy")
-                                .ghost()
-                                .xsmall()
-                                .icon(Icon::new(GIcon::Copy).text_color(mute))
-                                .tooltip("Copy")
-                                .on_click(move |_, _, cx| flash::copy(code.to_string(), cx)),
-                        ),
-                )
-        })
-        .text_color(color)
-        .selectable(true);
-    div().group("prose").w_full().min_w_0().child(text)
+                            div()
+                                .invisible()
+                                .group_hover("prose", |s| s.visible())
+                                .child(
+                                    Button::new("copy")
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(Icon::new(GIcon::Copy).text_color(mute))
+                                        .tooltip("Copy")
+                                        .on_click(move |_, _, cx| {
+                                            flash::copy(code.to_string(), cx)
+                                        }),
+                                ),
+                        )
+                })
+                .text_color(color)
+                .selectable(true)
+        });
+    v_flex().group("prose").w_full().min_w_0().child(
+        v_flex()
+            .id(id.clone())
+            .w_full()
+            .gap(rems(1.))
+            .children(views),
+    )
 }
 
-fn verbatim(id: impl Into<ElementId>, language: &str, text: &str, cx: &App) -> TextView {
+const PIECE: usize = 3500;
+
+fn pieces(text: &str, markdown: bool) -> Vec<&str> {
+    let (mut out, mut start, mut safe, mut at) = (vec![], 0, 0, 0);
+    let mut fence: Option<&str> = None;
+    for line in text.split_inclusive('\n') {
+        if at + line.len() - start > PIECE && safe > start {
+            out.push(&text[start..safe]);
+            start = safe;
+        }
+        let bare = line.trim();
+        at += line.len();
+        if markdown {
+            let mark = ['`', '~'].into_iter().find_map(|c| {
+                let run = bare.len() - bare.trim_start_matches(c).len();
+                (run >= 3).then(|| &bare[..run])
+            });
+            fence = match (fence, mark) {
+                (None, mark) => mark,
+                (Some(open), Some(mark)) if mark.starts_with(open) && mark == bare => None,
+                (open, _) => open,
+            };
+        }
+        if !markdown || fence.is_none() && bare.is_empty() {
+            safe = at;
+        }
+    }
+    out.push(&text[start..]);
+    out
+}
+
+fn verbatim(id: impl Into<ElementId>, language: &str, text: &str, cx: &App) -> Stateful<Div> {
     let ink = ink(cx);
     let longest = text
         .lines()
@@ -113,14 +160,62 @@ fn verbatim(id: impl Into<ElementId>, language: &str, text: &str, cx: &App) -> T
     }
     .paragraph_gap(rems(0.))
     .code_block(plain);
-    find::text(
-        id,
-        format!("{fence}{language}\n{}\n{fence}", text.trim_end()),
-        cx,
-    )
-    .style(style)
-    .code_block_actions(|_, _, _| Empty)
-    .selectable(true)
+    let id = id.into();
+    let views = pieces(text.trim_end(), false)
+        .into_iter()
+        .enumerate()
+        .map(|(n, piece)| {
+            let piece = piece.strip_suffix('\n').unwrap_or(piece);
+            let fenced = format!("{fence}{language}\n{piece}\n{fence}");
+            find::text(&id, n, fenced, cx)
+                .style(style.clone())
+                .code_block_actions(|_, _, _| Empty)
+                .selectable(true)
+        });
+    v_flex().id(id.clone()).w_full().children(views)
+}
+
+const INPUT_ROWS: usize = 8;
+const OUTPUT_ROWS: usize = 16;
+const ROW_CHARS: usize = 110;
+pub const TITLED: usize = 80;
+
+fn rows_of(line: &str) -> usize {
+    line.chars().count().div_ceil(ROW_CHARS).max(1)
+}
+
+fn opening(text: &str) -> &str {
+    let (mut end, mut left) = (0, INPUT_ROWS);
+    for line in text.split_inclusive('\n') {
+        let rows = rows_of(line.trim_end());
+        if rows > left {
+            if end == 0 {
+                let cut = line.char_indices().nth(left * ROW_CHARS);
+                end = cut.map_or(line.len(), |(at, _)| at);
+            }
+            break;
+        }
+        end += line.len();
+        left -= rows;
+    }
+    &text[..end]
+}
+
+fn ending(text: &str) -> &str {
+    let (mut start, mut left) = (text.len(), OUTPUT_ROWS);
+    for line in text.split_inclusive('\n').rev() {
+        let rows = rows_of(line.trim_end());
+        if rows > left {
+            if start == text.len() {
+                let cut = line.char_indices().nth_back(left * ROW_CHARS - 1);
+                start -= cut.map_or(line.len(), |(at, _)| line.len() - at);
+            }
+            break;
+        }
+        start -= line.len();
+        left -= rows;
+    }
+    &text[start..]
 }
 
 pub fn first_line(text: &str) -> String {
@@ -814,7 +909,7 @@ impl Gray {
             _ => false,
         };
         let user = |row: Row| match row {
-            Row::Item(t, i) => matches!(conv.turns[t].items[i].kind, Kind::User { .. }),
+            Row::Item(t, i) => conv.turns[t].items[i].asks(),
             _ => false,
         };
         let gap = match row {
@@ -1055,8 +1150,8 @@ impl Gray {
             .is_some_and(|row| match *row {
                 Row::Head(on) | Row::Foot(on) => on == t,
                 Row::Item(on, i) => {
-                    let kind = &self.conv_at(side).turns[on].items[i].kind;
-                    on == t && !matches!(kind, Kind::User { .. })
+                    let item = &self.conv_at(side).turns[on].items[i];
+                    on == t && !item.asks()
                 }
                 Row::Queued(_) => false,
             });
@@ -1135,6 +1230,31 @@ impl Gray {
                 .text_color(ink.mute)
                 .child("Context compacted")
                 .into_any_element(),
+            Kind::Report(report) => {
+                let color = if report.failed { ink.del } else { ink.mute };
+                let glyph = Icon::new(GIcon::Bot).size(px(14.)).text_color(color);
+                let mut title = format!("Subagent {}", report.name);
+                if report.failed {
+                    title.push_str(", failed");
+                }
+                if report.took > 0 {
+                    title = format!("{title}, {}", took(report.took));
+                }
+                let detail = v_flex()
+                    .pl(px(24.))
+                    .pt(px(8.))
+                    .gap(px(12.))
+                    .text_size(ink.size(15.))
+                    .line_height(ink.size(24.))
+                    .child(markdown(id("report"), &report.text, cx))
+                    .when(!report.files.is_empty(), |s| {
+                        s.child(pictures(&report.files))
+                    })
+                    .into_any_element();
+                let glyph = glyph.into_any_element();
+                let none = String::new();
+                self.step((side, t, i), glyph, title, none, detail, ink, cx)
+            }
             Kind::Notice { level, text } => div()
                 .text_size(ink.size(14.))
                 .line_height(ink.size(22.))
@@ -1185,8 +1305,8 @@ impl Gray {
                 };
                 let subject = tool.subject();
                 let shell = tool.title() == "Run" && !subject.is_empty();
-                let mut text = match &tool.args {
-                    Value::Object(map) if map.len() > 1 => map
+                let input = match &tool.args {
+                    Value::Object(map) if !shell && map.len() > 1 => map
                         .iter()
                         .map(|(k, v)| match v {
                             Value::String(s) if s.contains('\n') => format!("{k}:\n{s}"),
@@ -1197,41 +1317,75 @@ impl Gray {
                         .join("\n"),
                     _ => subject.clone(),
                 };
-                if shell {
-                    text.clear();
-                }
-                if !tool.output.trim().is_empty() {
-                    text = format!("{text}\n\n{}", tool.output.trim_matches('\n'));
-                }
+                let output = tool.output.trim_matches('\n').trim_end();
+                let whole = conv.turns[t].items[i].whole;
+                let (asked, said) = (opening(&input), ending(output));
+                let clipped = asked.len() < input.len() || said.len() < output.len();
+                let (asked, said) = match whole {
+                    true => (input.as_str(), output),
+                    false => (asked, said),
+                };
+                let titled = !input.contains('\n') && input.chars().count() <= TITLED;
+                let asks = !(asked.trim().is_empty() || titled && !output.is_empty());
+                let language = if shell { "bash" } else { "" };
+                let lines = input.lines().count() + output.lines().count();
                 let detail = div()
                     .id(id("detail"))
                     .my(px(4.))
-                    .py(px(12.))
-                    .px(px(14.))
-                    .max_h(px(320.))
-                    .overflow_y_scroll()
                     .border(ink.edge)
                     .border_color(ink.line)
                     .rounded(ink.round)
                     .bg(ink.code)
                     .text_color(ink.text)
-                    .when(shell, |s| {
-                        s.child(verbatim(id("command"), "bash", &subject, cx))
+                    .when(asks, |s| {
+                        s.child(div().px(px(14.)).py(px(10.)).child(verbatim(
+                            id("command"),
+                            language,
+                            asked,
+                            cx,
+                        )))
                     })
-                    .when(shell && !text.trim().is_empty(), |s| {
-                        s.child(div().h(px(10.)))
-                    })
-                    .when(!text.trim().is_empty(), |s| {
-                        s.child(verbatim(id("output"), "", text.trim_matches('\n'), cx))
+                    .when(!said.is_empty(), |s| {
+                        s.child(
+                            div()
+                                .px(px(14.))
+                                .py(px(10.))
+                                .when(asks, |s| s.border_t_1().border_color(ink.line))
+                                .child(verbatim(id("output"), "", said, cx)),
+                        )
                     })
                     .when_some(tool.exit.clone(), |s, exit| {
                         s.child(
                             div()
-                                .pt(px(8.))
+                                .px(px(14.))
+                                .pb(px(10.))
                                 .font_family(ink.mono.clone())
                                 .text_size(ink.mono_size)
                                 .text_color(ink.del)
                                 .child(exit),
+                        )
+                    })
+                    .when(clipped, |s| {
+                        s.child(
+                            div()
+                                .id(id("whole"))
+                                .px(px(14.))
+                                .py(px(7.))
+                                .border_t_1()
+                                .border_color(ink.line)
+                                .cursor_pointer()
+                                .text_size(ink.size(13.))
+                                .text_color(ink.mute)
+                                .hover(|s| s.text_color(ink.text))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.toggle_whole(side, t, i, cx);
+                                    this.refocus(window, cx)
+                                }))
+                                .child(match (whole, lines) {
+                                    (true, _) => "Show less".to_string(),
+                                    (false, 0..=2) => "Show all".to_string(),
+                                    (false, lines) => format!("Show all {lines} lines"),
+                                }),
                         )
                     })
                     .into_any_element();
@@ -1266,6 +1420,7 @@ impl Gray {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let open = self.unfolded(side, t, i);
+        let lit = self.find_title(side, (t, i), &summary, ink);
         let slot = || {
             div()
                 .absolute()
@@ -1311,7 +1466,7 @@ impl Gray {
                                 .truncate()
                                 .font_family(ink.mono.clone())
                                 .text_size(ink.mono_size)
-                                .child(summary),
+                                .child(StyledText::new(summary).with_highlights(lit)),
                         )
                     }),
             )
@@ -2053,20 +2208,31 @@ impl Gray {
             .into_any_element()
     }
 
-    pub fn backdrop(&self, full: bool, cx: &App) -> Option<Div> {
+    pub fn backdrop(&self, slot: usize, full: bool, cx: &App) -> Option<Div> {
         let ink = ink(cx);
         let art = self.prefs.art()?;
         let dark = cx.theme().mode.is_dark();
-        let picture = img(art).size_full().object_fit(ObjectFit::Cover);
+        let picture = |opacity| match art {
+            Art::BuiltIn(name) => div()
+                .size_full()
+                .opacity(opacity)
+                .child(hexart::picture(slot, name))
+                .into_any_element(),
+            Art::File(path) => img(path)
+                .size_full()
+                .object_fit(ObjectFit::Cover)
+                .opacity(opacity)
+                .into_any_element(),
+        };
         if !full {
-            let dim = picture.opacity(if dark { 0.13 } else { 0.1 });
+            let dim = picture(if dark { 0.13 } else { 0.1 });
             return Some(div().absolute().inset_0().child(dim));
         }
         Some(
             div()
                 .absolute()
                 .inset_0()
-                .child(picture.opacity(if dark { 0.75 } else { 0.35 }))
+                .child(picture(if dark { 0.75 } else { 0.35 }))
                 .child(div().absolute().inset_0().bg(linear_gradient(
                     180.,
                     linear_color_stop(ink.page.opacity(0.), 0.1),
@@ -2133,7 +2299,7 @@ impl Gray {
             .px(px(20.))
             .pt(px(90.))
             .when(side != 0 || !self.uncovered(), |s| {
-                s.children(self.backdrop(true, cx))
+                s.children(self.backdrop(side + 1, true, cx))
             })
             .child(
                 v_flex()
@@ -2554,7 +2720,7 @@ impl Render for Gray {
         }
         let bare = self.uncovered();
         let art = (bare || self.prefs.art_in_chats())
-            .then(|| self.backdrop(bare, cx))
+            .then(|| self.backdrop(0, bare, cx))
             .flatten();
         let covered_by_art = art.is_some();
         let strip = self.strip(hidden, covered_by_art && bare, cx);

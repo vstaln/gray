@@ -12,6 +12,7 @@ mod files;
 mod find;
 mod flash;
 mod git;
+mod hexart;
 mod home;
 mod icons;
 mod live;

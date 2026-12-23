@@ -1951,7 +1951,7 @@ impl Gray {
         };
         match kind.as_str() {
             "turn_start" => {
-                conv.begin(text_of(&row, "prompt"));
+                conv.begin(&row);
                 if conv.halting {
                     conv.post("interrupt", json!({"type": "interrupt"}));
                 }
@@ -1972,6 +1972,7 @@ impl Gray {
                 conv.turn().push(Kind::User { text, files });
             }
             "compacted" => conv.turn().push(Kind::Compacted),
+            "say" if row["kind"] == "in_turn" => return,
             "say" | "error" => {
                 let level = match row["level"].as_str() {
                     Some("info") => Level::Info,
@@ -3713,7 +3714,8 @@ impl Gray {
     pub fn unfolded(&self, side: usize, t: usize, i: usize) -> bool {
         let item = &self.conv_at(side).turns[t].items[i];
         let thought = matches!(item.kind, Kind::Thinking(_));
-        let usual = thought && self.prefs.steps().thinking == Fold::Open;
+        let usual = matches!(item.kind, Kind::Report(_))
+            || thought && self.prefs.steps().thinking == Fold::Open;
         item.open.unwrap_or(usual)
     }
 
@@ -3737,6 +3739,25 @@ impl Gray {
             }
             _ => return,
         }
+        self.settle(side, cx);
+    }
+
+    pub fn toggle_whole(&mut self, side: usize, t: usize, i: usize, cx: &mut Context<Self>) {
+        self.at = side;
+        let item = &mut self.conv_mut().turns[t].items[i];
+        item.whole = !item.whole;
+        let talk = &self.talks[side];
+        let at = talk.rows.iter().position(|row| *row == Row::Item(t, i));
+        if let Some(item_ix) = at.filter(|at| *at <= talk.list.logical_scroll_top().item_ix) {
+            talk.list.scroll_to(ListOffset {
+                item_ix,
+                offset_in_item: gpui_kit::px(0.),
+            });
+        }
+        self.settle(side, cx);
+    }
+
+    fn settle(&mut self, side: usize, cx: &mut Context<Self>) {
         let talk = &mut self.talks[side];
         talk.list.pause_following_tail();
         talk.slack = talk.list.viewport_bounds().size.height;
@@ -3935,6 +3956,10 @@ impl Gray {
                     json!({"notice": text, "level": format!("{level:?}")})
                 }
                 Kind::Compacted => json!("compacted"),
+                Kind::Report(r) => json!({
+                    "report": r.name, "text": r.text, "files": r.files, "failed": r.failed,
+                    "open": self.unfolded(side, t, i),
+                }),
             }
         };
         let rows = self.talks[side].rows.iter();
@@ -4151,18 +4176,24 @@ impl Conv {
         files
     }
 
-    fn begin(&mut self, text: String) {
+    fn begin(&mut self, row: &Value) {
         self.running = true;
         self.worked = true;
         if let Some(turn) = self.turns.last_mut().filter(|t| t.running && !t.confirmed) {
             turn.confirmed = true;
             return;
         }
-        let files = self.unqueue(&text);
         let mut turn = Turn::new(model::now());
         turn.running = true;
         turn.confirmed = true;
-        turn.push(Kind::User { text, files });
+        match row["items"].as_array() {
+            Some(items) => items.iter().for_each(|i| turn.ask(i)),
+            None => {
+                let text = text_of(row, "prompt");
+                let files = self.unqueue(&text);
+                turn.push(Kind::User { text, files });
+            }
+        }
         self.turns.push(turn);
     }
 
