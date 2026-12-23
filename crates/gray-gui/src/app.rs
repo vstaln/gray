@@ -11,6 +11,7 @@ use gpui_kit::*;
 use serde_json::{Map, Value, json};
 
 use crate::engine::{Engine, EngineMsg, query};
+use crate::files::{Node, Shown};
 use crate::git;
 use crate::icons::{self, GIcon};
 use crate::model::{self, Kind, Level, Row, Turn, clock, day, text_of};
@@ -187,6 +188,10 @@ pub enum Act {
     Home,
     Show(usize),
     Pane(&'static str),
+    Unfold(PathBuf),
+    File(PathBuf),
+    Reveal(PathBuf),
+    Add(PathBuf),
     Beside(String),
     BesideNew,
     Unpane,
@@ -283,6 +288,11 @@ pub struct Gray {
     pub changes: Option<Entity<DiffState>>,
     pub stats: (usize, usize),
     files: Option<(PathBuf, Vec<String>)>,
+    pub tree: Vec<Node>,
+    pub tree_of: PathBuf,
+    pub tall: f32,
+    pub unfolded: BTreeSet<PathBuf>,
+    pub viewed: Option<(PathBuf, Shown)>,
     trail: Vec<String>,
     place: usize,
     pub side: Vec<Side>,
@@ -551,6 +561,11 @@ impl Gray {
             changes: None,
             stats: (0, 0),
             files: None,
+            tree: Vec::new(),
+            tree_of: PathBuf::new(),
+            tall: 0.,
+            unfolded: BTreeSet::new(),
+            viewed: None,
             _subs: subs,
         };
         this.show_new(0, cwd, window, cx);
@@ -1424,6 +1439,7 @@ impl Gray {
     }
 
     pub fn refresh_changes(&mut self, cx: &mut Context<Self>) {
+        self.load_tree(cx);
         let (key, cwd) = (self.talks[0].key, self.conv_at(0).cwd.clone());
         let task = cx
             .background_executor()
@@ -2322,6 +2338,21 @@ impl Gray {
                 self.pane = (!open).then_some(id);
                 self.refresh_changes(cx);
                 self.refocus(window, cx);
+            }
+            Act::Unfold(path) => self.unfold(path, cx),
+            Act::File(path) => {
+                self.home = false;
+                self.settings = None;
+                self.talks[1].key = 0;
+                self.at = 0;
+                self.pane = Some("file");
+                self.view_file(path, cx);
+                self.refocus(window, cx);
+            }
+            Act::Reveal(path) => cx.open_with_system(&path),
+            Act::Add(path) => {
+                self.at = 0;
+                self.attach(&[path], window, cx);
             }
             Act::Unpane => {
                 self.pane = None;

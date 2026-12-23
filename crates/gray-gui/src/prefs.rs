@@ -136,7 +136,6 @@ pub fn label(keys: &str) -> String {
 }
 
 fn defaults() -> Map<String, Value> {
-    let items: Vec<&str> = views::at(Place::Sidebar).map(|v| v.id).collect();
     let all = json!({
         "mode": "system",
         "dark_theme": "Gray",
@@ -148,7 +147,7 @@ fn defaults() -> Map<String, Value> {
         "width": "medium",
         "open_steps": false,
         "home": "inbox",
-        "sidebar": {"side": "left", "items": items, "group": "date", "icons": true},
+        "sidebar": {"side": "left", "items": ["new", "search"], "group": "date", "icons": true, "files": true},
         "question": "headline",
         "density": "normal",
         "corners": 0,

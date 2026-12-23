@@ -1,14 +1,11 @@
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{Icon, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::app::{Act, Conv, Gray, folder_name};
 use crate::icons::GIcon;
-use crate::model::age;
 use crate::theme::{Ink, ink};
 use crate::view::{first_line, markdown};
-
-const RECENT: usize = 5;
 
 struct Entry {
     id: String,
@@ -101,11 +98,7 @@ impl Gray {
                 .id(("side", 0usize))
                 .size_full()
                 .child(self.topbar(None, hidden, cx))
-                .child(
-                    self.welcome(0, cx)
-                        .children(self.recent(&ink, cx))
-                        .pb(px(if self.sessions.is_empty() { 72. } else { 32. })),
-                )
+                .child(self.welcome(0, cx))
                 .into_any_element();
         }
         let roomy = room >= 820.;
@@ -198,58 +191,5 @@ impl Gray {
                     .child(column),
             )
             .into_any_element()
-    }
-
-    fn recent(&self, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {
-        if self.sessions.is_empty() {
-            return None;
-        }
-        let mut out = v_flex()
-            .w_full()
-            .max_w(px(self.prefs.width().1))
-            .gap(ink.gap(1.))
-            .child(
-                div()
-                    .px(px(14.))
-                    .pb(ink.gap(6.))
-                    .text_size(ink.size(12.))
-                    .text_color(ink.mute)
-                    .child("Recent"),
-            );
-        for session in self.sessions.iter().take(RECENT) {
-            let open = session.id.clone();
-            out = out.child(
-                h_flex()
-                    .id(SharedString::from(format!("recent-{}", session.id)))
-                    .h(ink.row(34.))
-                    .px(px(14.))
-                    .gap(px(12.))
-                    .rounded(ink.round)
-                    .cursor_pointer()
-                    .hover(|s| s.bg(ink.hover))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.act(Act::Open(open.clone()), window, cx)
-                    }))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(session.title.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(ink.size(13.))
-                            .text_color(ink.mute)
-                            .child(format!(
-                                "{}, {}",
-                                folder_name(&session.cwd),
-                                age(session.at)
-                            )),
-                    ),
-            );
-        }
-        Some(out)
     }
 }

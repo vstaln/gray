@@ -481,6 +481,16 @@ impl Gray {
                 ),
                 ink,
             ))
+            .child(row(
+                "Files",
+                self.switch(
+                    "Files",
+                    vec!["sidebar", "files"],
+                    self.prefs.flag(&["sidebar", "files"], true),
+                    cx,
+                ),
+                ink,
+            ))
             .child(self.entries(ink, cx))
     }
 

@@ -13,6 +13,7 @@ use crate::app::{
     self, Act, Gray, Kinds, NARROW, NO_MODEL, PANE, SIDEBAR, Side, TIGHT, folder_name,
     sidebar_width,
 };
+use crate::files::Shown;
 use crate::icons::GIcon;
 use crate::model::{Item, Kind, Level, Row, Tool, text_of};
 use crate::plugins;
@@ -166,10 +167,26 @@ impl Gray {
                     .pr(px(12.))
                     .gap(px(2.))
                     .child(
-                        svg()
-                            .path("icons/gray-logo.svg")
-                            .size(px(22.))
-                            .text_color(ink.text),
+                        h_flex()
+                            .id("home-mark")
+                            .gap(px(9.))
+                            .cursor_pointer()
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.act(Act::Home, window, cx)),
+                            )
+                            .child(
+                                svg()
+                                    .path("icons/gray-logo.svg")
+                                    .size(px(20.))
+                                    .flex_none()
+                                    .text_color(ink.text),
+                            )
+                            .child(
+                                div()
+                                    .text_size(ink.size(16.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child("Gray"),
+                            ),
                     )
                     .child(div().flex_1())
                     .child(
@@ -198,6 +215,7 @@ impl Gray {
                     .size_full(),
                 ),
             )
+            .child(self.tree_view(cx))
             .child(
                 div()
                     .flex_none()
@@ -483,7 +501,7 @@ impl Gray {
     fn main_bar(&self, hidden: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let ink = ink(cx);
         let open = self.pane == Some("changes");
-        let split = self.pane.is_some() && !open;
+        let split = matches!(self.pane, Some("session" | "widget"));
         self.topbar(Some(self.name(0, &ink).pr(px(12.))), hidden, cx)
             .child(self.tool("Changes", open, Act::Pane("changes"), &ink, cx))
             .child(self.tool("Split", split, Act::Pick(Kinds::Split), &ink, cx))
@@ -1394,21 +1412,30 @@ impl Gray {
     pub fn welcome(&self, side: usize, cx: &mut Context<Self>) -> Div {
         let ink = ink(cx);
         v_flex()
+            .relative()
             .flex_1()
             .min_h_0()
+            .overflow_hidden()
             .items_center()
             .justify_center()
             .px(px(20.))
-            .pb(px(72.))
-            .gap(ink.gap(28.))
+            .pb(px(52.))
             .child(
-                svg()
-                    .path("icons/gray-logo.svg")
-                    .size(px(36.))
-                    .flex_none()
-                    .text_color(ink.text),
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        svg()
+                            .path("icons/gray-logo.svg")
+                            .size(px(620.))
+                            .flex_none()
+                            .text_color(ink.page.blend(ink.code.opacity(0.45))),
+                    ),
             )
-            .child(self.dock(side, cx))
+            .child(div().w_full().max_w(px(720.)).child(self.dock(side, cx)))
     }
 
     fn side_of_stage(&mut self, side: usize, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -1482,6 +1509,11 @@ impl Gray {
                 .child(said)
                 .into_any_element()
         };
+        let file = self
+            .viewed
+            .as_ref()
+            .filter(|_| id == "file")
+            .map(|(path, _)| path.clone());
         let (title, body) = match id {
             "session" => (self.name(1, &ink), {
                 self.side_of_stage(1, cx).into_any_element()
@@ -1500,6 +1532,36 @@ impl Gray {
                 };
                 (titled(title), body)
             }
+            "file" => match &self.viewed {
+                Some((path, shown)) => {
+                    let kind = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+                    let body = match shown {
+                        Shown::Text(text) => div()
+                            .id(SharedString::from(format!("file-{}", path.display())))
+                            .flex_1()
+                            .min_h_0()
+                            .px(px(20.))
+                            .pb(px(20.))
+                            .overflow_y_scroll()
+                            .child(verbatim("file-text", kind, text, cx))
+                            .into_any_element(),
+                        Shown::Picture => div()
+                            .flex_1()
+                            .min_h_0()
+                            .p(px(20.))
+                            .child(
+                                img(path.clone())
+                                    .size_full()
+                                    .object_fit(ObjectFit::ScaleDown),
+                            )
+                            .into_any_element(),
+                        Shown::Nothing(said) => note(said),
+                    };
+                    let near = path.strip_prefix(&self.tree_of).unwrap_or(path);
+                    (titled(near.display().to_string()), body)
+                }
+                None => (titled("File".into()), note("No file is open")),
+            },
             _ => {
                 let title = titled("Changes".into()).when(self.changes.is_some(), |s| {
                     s.child(
@@ -1527,13 +1589,28 @@ impl Gray {
         };
         v_flex()
             .size_full()
-            .child(self.topbar(Some(title), hidden, cx).child(self.icon_button(
-                "close-pane",
-                GIcon::Close,
-                "Close",
-                Act::Unpane,
-                cx,
-            )))
+            .child(
+                self.topbar(Some(title), hidden, cx)
+                    .children(file.into_iter().flat_map(|path| {
+                        [
+                            self.icon_button(
+                                "add-file",
+                                GIcon::Clip,
+                                "Add to message",
+                                Act::Add(path.clone()),
+                                cx,
+                            ),
+                            self.icon_button(
+                                "reveal-file",
+                                GIcon::ExternalLink,
+                                "Open in its app",
+                                Act::Reveal(path),
+                                cx,
+                            ),
+                        ]
+                    }))
+                    .child(self.icon_button("close-pane", GIcon::Close, "Close", Act::Unpane, cx)),
+            )
             .child(body)
             .into_any_element()
     }
@@ -1732,6 +1809,10 @@ impl Render for Gray {
         let ink = ink(cx);
         let full = f32::from(window.viewport_size().width);
         let wide = full >= NARROW;
+        self.tall = f32::from(window.viewport_size().height);
+        if self.tree_of != self.conv_at(0).cwd {
+            self.load_tree(cx);
+        }
         let docked = self.sidebar && wide;
         let left = self.prefs.sidebar_left();
         let room = full - if docked { self.sidebar_width } else { 0. };

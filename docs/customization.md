@@ -64,7 +64,7 @@ alone.
   "open_steps": true,
   "sidebar": {
     "side": "left",
-    "items": ["inbox", "new", "search", "/compact"],
+    "items": ["new", "search", "/compact"],
     "group": "project",
     "icons": true
   },
@@ -83,9 +83,10 @@ alone.
 | `width` | conversation column: `narrow`, `medium`, `wide`, `full` | `medium` |
 | `open_steps` | keep the steps of a turn open | `false` |
 | `sidebar.side` | `left`, `right` | `left` |
-| `sidebar.items` | ordered list of `inbox`, `new`, `search`, `projects`, `plugins` or any slash command; what is left out is hidden | the first five |
+| `sidebar.items` | ordered list of `inbox`, `new`, `search`, `projects`, `plugins` or any slash command; what is left out is hidden | `new`, `search` |
 | `sidebar.group` | `date`, `project`, `none` | `date` |
 | `sidebar.icons` | icons beside the sidebar items | `true` |
+| `sidebar.files` | show the files of the open folder below the sessions | `true` |
 | `pane.side` | `right`, `left` | `right` |
 
 Settings and Plugins can always be reached from the palette (Ctrl+K), even when
@@ -140,7 +141,11 @@ name and switches between looks, so a whole look can be shared as one file.
 The inbox lists sessions that wait for an answer, have finished since you last
 looked, or are working. A question can be answered there. Waiting questions are
 known only for sessions this window runs. With nothing to list, it shows the
-message box and recent sessions.
+message box. The Gray logo opens it.
+
+Files at the end of the sidebar belong to the open folder. A click shows a file in
+the pane, where it can be added to the message. Hidden and ignored files are
+left out.
 
 Hover a session in the sidebar to pin it to the top. The edges of the sidebar
 and the pane can be dragged, and their widths are remembered. The pane holds

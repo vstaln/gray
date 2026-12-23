@@ -1,0 +1,245 @@
+use std::collections::{BTreeSet, HashSet};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+use serde_json::json;
+
+use crate::app::{Act, Gray, folder_name};
+use crate::icons::GIcon;
+use crate::theme::ink;
+
+const LIMIT: u64 = 200_000;
+const PICTURES: [&str; 7] = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp"];
+
+pub struct Node {
+    path: PathBuf,
+    name: String,
+    depth: usize,
+    folder: bool,
+}
+
+pub enum Shown {
+    Text(String),
+    Picture,
+    Nothing(&'static str),
+}
+
+fn ignored(dir: &Path, names: &[String]) -> HashSet<String> {
+    let child = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["check-ignore", "-z", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn();
+    let Ok(mut child) = child else {
+        return HashSet::new();
+    };
+    let list = names.join("\0");
+    let feed = child
+        .stdin
+        .take()
+        .map(|mut pipe| std::thread::spawn(move || pipe.write_all(list.as_bytes())));
+    let out = child.wait_with_output();
+    if let Some(feed) = feed {
+        let _ = feed.join();
+    }
+    out.map(|o| {
+        String::from_utf8_lossy(&o.stdout)
+            .split('\0')
+            .map(str::to_string)
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+fn walk(dir: &Path, open: &BTreeSet<PathBuf>, depth: usize, out: &mut Vec<Node>) {
+    let mut found: Vec<Node> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| Node {
+            path: entry.path(),
+            name: entry.file_name().to_string_lossy().into_owned(),
+            depth,
+            folder: entry.path().is_dir(),
+        })
+        .filter(|node| !node.name.starts_with('.'))
+        .collect();
+    let names: Vec<String> = found.iter().map(|node| node.name.clone()).collect();
+    if !names.is_empty() {
+        let skip = ignored(dir, &names);
+        found.retain(|node| !skip.contains(&node.name));
+    }
+    found.sort_by_key(|node| (!node.folder, node.name.to_lowercase()));
+    for node in found {
+        let inside = (node.folder && open.contains(&node.path)).then(|| node.path.clone());
+        out.push(node);
+        if let Some(path) = inside {
+            walk(&path, open, depth + 1, out);
+        }
+    }
+}
+
+fn read(path: &Path) -> Shown {
+    let kind = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    if PICTURES.contains(&kind.to_lowercase().as_str()) {
+        return Shown::Picture;
+    }
+    if !path.is_file() {
+        return Shown::Nothing("This file is gone");
+    }
+    let Ok(file) = std::fs::File::open(path) else {
+        return Shown::Nothing("This file cannot be read");
+    };
+    let mut bytes = Vec::new();
+    if file.take(LIMIT + 1).read_to_end(&mut bytes).is_err() {
+        return Shown::Nothing("This file cannot be read");
+    }
+    if bytes.len() as u64 > LIMIT {
+        return Shown::Nothing("This file is too large to show here");
+    }
+    match String::from_utf8(bytes) {
+        Ok(text) if text.trim().is_empty() => Shown::Nothing("This file is empty"),
+        Ok(text) if !text.contains('\0') => Shown::Text(text),
+        _ => Shown::Nothing("This file is not text"),
+    }
+}
+
+impl Gray {
+    pub fn load_tree(&mut self, cx: &mut Context<Self>) {
+        let cwd = self.conv_at(0).cwd.clone();
+        if self.tree_of != cwd {
+            self.tree.clear();
+        }
+        self.tree_of = cwd.clone();
+        let open = self.unfolded.clone();
+        let viewed = self.viewed.as_ref().map(|(path, _)| path.clone());
+        let task = cx.background_executor().spawn(async move {
+            let mut out = Vec::new();
+            walk(&cwd, &open, 0, &mut out);
+            (cwd, open, out, viewed.map(|path| (read(&path), path)))
+        });
+        cx.spawn(async move |this, cx| {
+            let (cwd, open, tree, viewed) = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.tree_of == cwd && this.unfolded == open {
+                    this.tree = tree;
+                }
+                if let Some((shown, path)) = viewed
+                    && this.viewed.as_ref().is_some_and(|(p, _)| *p == path)
+                {
+                    this.viewed = Some((path, shown));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn unfold(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if !self.unfolded.remove(&path) {
+            self.unfolded.insert(path);
+        }
+        self.load_tree(cx);
+    }
+
+    pub fn view_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.viewed = Some((path, Shown::Nothing("")));
+        self.load_tree(cx);
+    }
+
+    pub fn tree_view(&self, cx: &mut Context<Self>) -> Div {
+        let ink = ink(cx);
+        let open = self.prefs.flag(&["sidebar", "files"], true);
+        let turn = Act::Set(vec!["sidebar", "files"], Some(json!(!open)));
+        let chevron = |open: bool| {
+            Icon::new(if open {
+                GIcon::ChevronDown
+            } else {
+                GIcon::ChevronRight
+            })
+            .size(px(12.))
+            .text_color(ink.mute)
+        };
+        let head = h_flex()
+            .id("files")
+            .h(ink.row(30.))
+            .px(px(18.))
+            .gap(px(6.))
+            .flex_none()
+            .cursor_pointer()
+            .text_size(ink.size(12.))
+            .text_color(ink.mute)
+            .hover(|s| s.text_color(ink.text))
+            .on_click(cx.listener(move |this, _, window, cx| this.act(turn.clone(), window, cx)))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(format!("Files in {}", folder_name(&self.tree_of))),
+            )
+            .child(chevron(open));
+        let out = v_flex().flex_none().w_full().pt(ink.gap(10.)).child(head);
+        if !open || self.tree.is_empty() {
+            return out;
+        }
+        let row = f32::from(ink.row(28.));
+        let tall = (self.tree.len() as f32 * row).min(self.tall * 0.3);
+        out.child(
+            uniform_list(
+                "tree",
+                self.tree.len(),
+                cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                    let ink = crate::theme::ink(cx);
+                    range
+                        .filter_map(|i| this.tree.get(i).map(|node| (i, node)))
+                        .map(|(i, node)| {
+                            let act = match node.folder {
+                                true => Act::Unfold(node.path.clone()),
+                                false => Act::File(node.path.clone()),
+                            };
+                            let on = !this.home
+                                && this.pane == Some("file")
+                                && this.viewed.as_ref().is_some_and(|(p, _)| *p == node.path);
+                            let mark = match node.folder {
+                                true if this.unfolded.contains(&node.path) => {
+                                    Some(GIcon::ChevronDown)
+                                }
+                                true => Some(GIcon::ChevronRight),
+                                false => None,
+                            };
+                            div().w_full().px(px(8.)).child(
+                                h_flex()
+                                    .id(("node", i))
+                                    .h(ink.row(28.))
+                                    .pl(px(10. + 14. * node.depth as f32))
+                                    .pr(px(10.))
+                                    .gap(px(6.))
+                                    .rounded(ink.round)
+                                    .cursor_pointer()
+                                    .when(on, |s| s.bg(ink.pick))
+                                    .when(!on, |s| s.hover(|s| s.bg(ink.hover)))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.act(act.clone(), window, cx)
+                                    }))
+                                    .child(div().size(px(12.)).flex_none().children(
+                                        mark.map(|m| {
+                                            Icon::new(m).size(px(12.)).text_color(ink.mute)
+                                        }),
+                                    ))
+                                    .child(div().min_w_0().truncate().child(node.name.clone())),
+                            )
+                        })
+                        .collect()
+                }),
+            )
+            .h(px(tall)),
+        )
+    }
+}

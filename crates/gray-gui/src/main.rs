@@ -3,6 +3,7 @@
 mod app;
 mod assets;
 mod engine;
+mod files;
 mod git;
 mod home;
 mod icons;
