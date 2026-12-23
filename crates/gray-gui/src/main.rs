@@ -6,6 +6,7 @@ mod dither;
 mod engine;
 mod files;
 mod git;
+mod hexart;
 mod home;
 mod icons;
 mod live;

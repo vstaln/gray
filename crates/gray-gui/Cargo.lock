@@ -2781,6 +2781,7 @@ dependencies = [
  "chrono",
  "env_logger",
  "gpui-kit",
+ "image",
  "serde",
  "serde_json",
 ]

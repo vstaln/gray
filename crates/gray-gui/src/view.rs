@@ -18,9 +18,11 @@ use crate::app::{
 };
 use crate::dither::{dither, gauge};
 use crate::files::Shown;
+use crate::hexart;
 use crate::icons::GIcon;
 use crate::model::{Item, Kind, Level, Row, Tool, ago, text_of};
 use crate::plugins;
+use crate::prefs::Art;
 use crate::theme::{Ink, hex, ink};
 use crate::views::{self, Place};
 
@@ -1959,20 +1961,31 @@ impl Gray {
             .into_any_element()
     }
 
-    pub fn backdrop(&self, full: bool, cx: &App) -> Option<Div> {
+    pub fn backdrop(&self, slot: usize, full: bool, cx: &App) -> Option<Div> {
         let ink = ink(cx);
         let art = self.prefs.art()?;
         let dark = cx.theme().mode.is_dark();
-        let picture = img(art).size_full().object_fit(ObjectFit::Cover);
+        let picture = |opacity| match art {
+            Art::BuiltIn(name) => div()
+                .size_full()
+                .opacity(opacity)
+                .child(hexart::picture(slot, name))
+                .into_any_element(),
+            Art::File(path) => img(path)
+                .size_full()
+                .object_fit(ObjectFit::Cover)
+                .opacity(opacity)
+                .into_any_element(),
+        };
         if !full {
-            let dim = picture.opacity(if dark { 0.13 } else { 0.1 });
+            let dim = picture(if dark { 0.13 } else { 0.1 });
             return Some(div().absolute().inset_0().child(dim));
         }
         Some(
             div()
                 .absolute()
                 .inset_0()
-                .child(picture.opacity(if dark { 0.75 } else { 0.35 }))
+                .child(picture(if dark { 0.75 } else { 0.35 }))
                 .child(div().absolute().inset_0().bg(linear_gradient(
                     180.,
                     linear_color_stop(ink.page.opacity(0.), 0.1),
@@ -2039,7 +2052,7 @@ impl Gray {
             .px(px(20.))
             .pt(px(90.))
             .when(side != 0 || !self.uncovered(), |s| {
-                s.children(self.backdrop(true, cx))
+                s.children(self.backdrop(side + 1, true, cx))
             })
             .child(
                 v_flex()
@@ -2460,7 +2473,7 @@ impl Render for Gray {
         }
         let bare = self.uncovered();
         let art = (bare || self.prefs.art_in_chats())
-            .then(|| self.backdrop(bare, cx))
+            .then(|| self.backdrop(0, bare, cx))
             .flatten();
         let covered_by_art = art.is_some();
         let strip = self.strip(hidden, covered_by_art && bare, cx);

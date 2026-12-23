@@ -244,6 +244,11 @@ pub fn looks() -> Vec<String> {
     names
 }
 
+pub enum Art {
+    BuiltIn(&'static str),
+    File(PathBuf),
+}
+
 #[derive(Clone, Default)]
 pub struct Prefs {
     pub own: Map<String, Value>,
@@ -395,20 +400,20 @@ impl Prefs {
         })
     }
 
-    pub fn art(&self) -> Option<gpui_kit::ImageSource> {
+    pub fn art(&self) -> Option<Art> {
         if self.plain() {
             return None;
         }
         let said = self.text("art", "");
         let name = said.to_lowercase();
         if let Some(name) = crate::assets::ART.into_iter().find(|n| *n == name) {
-            return Some(SharedString::from(format!("art/{name}.png")).into());
+            return Some(Art::BuiltIn(name));
         }
         let path = match said.strip_prefix("~/") {
             Some(rest) => PathBuf::from(std::env::var_os("HOME")?).join(rest),
             None => PathBuf::from(said),
         };
-        path.is_file().then(|| path.into())
+        path.is_file().then_some(Art::File(path))
     }
 
     pub fn art_in_chats(&self) -> bool {
