@@ -424,6 +424,21 @@ pub fn files_of(v: &Value) -> Vec<PathBuf> {
         .collect()
 }
 
+fn unmarked(text: String, files: usize) -> String {
+    let mut out = text;
+    for _ in 0..files {
+        let Some(at) = out.find("[image: ") else {
+            break;
+        };
+        let Some(end) = out[at..].find(']') else {
+            break;
+        };
+        out.replace_range(at..=at + end, "");
+        out = out.trim().to_string();
+    }
+    out
+}
+
 pub fn from_history(items: &[Value]) -> Vec<Turn> {
     let mut turns: Vec<Turn> = Vec::new();
     let mut closed = true;
@@ -448,10 +463,11 @@ pub fn from_history(items: &[Value]) -> Vec<Turn> {
         };
         closed = false;
         match kind {
-            "user" => turn.push(Kind::User {
-                text: text_of(item, "text"),
-                files: files_of(&item["attachments"]),
-            }),
+            "user" => {
+                let files = files_of(&item["attachments"]);
+                let text = unmarked(text_of(item, "text"), files.len());
+                turn.push(Kind::User { text, files });
+            }
             "thinking" => {
                 turn.push(Kind::Thinking(text_of(item, "text").trim().to_string()));
             }

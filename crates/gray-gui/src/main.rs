@@ -8,6 +8,7 @@ mod files;
 mod git;
 mod home;
 mod icons;
+mod live;
 mod model;
 mod plugins;
 mod prefs;

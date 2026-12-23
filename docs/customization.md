@@ -198,6 +198,8 @@ is appended per turn.
 
 `art` is the picture behind the message box on an empty chat. It is `athena`, `saturn`, `glitch`, `horizon`, `victory` or `none`, or the path of your own picture, such as `"art": "~/Pictures/wave.png"`.
 
+`art_in_chats` keeps the same picture behind an open chat: `dimmed` or `off`.
+
 ## Tabs
 
 Ctrl+N opens a tab, Ctrl+W closes one, and Ctrl+Tab and Ctrl+Shift+Tab move between them. The shortcuts are named `new`, `close`, `next-tab` and `previous-tab`. A chat keeps running after its tab is closed.

@@ -392,10 +392,12 @@ impl Gray {
         let square = |color| div().size(px(7.)).mx(px(4.)).flex_none().bg(color);
         if conv.is_some_and(|c| c.ask.is_some()) {
             Some(square(ink.warn).into_any_element())
-        } else if conv.is_some_and(|c| c.running) {
+        } else if conv.is_some_and(|c| c.running) || self.open_elsewhere(session) == Some(true) {
             Some(spinner(ink.mute).into_any_element())
         } else if self.unread.contains(session) {
             Some(square(ink.add).into_any_element())
+        } else if self.open_elsewhere(session).is_some() {
+            Some(square(ink.mute).into_any_element())
         } else {
             None
         }
@@ -490,7 +492,17 @@ impl Gray {
                         });
                     }),
             );
-        let from = format!("{} · {}", folder_name(&session.cwd), ago(session.at));
+        let conv = self.of_session(id);
+        let when = if conv.is_some_and(|c| c.ask.is_some()) {
+            "Waiting for you".into()
+        } else if conv.is_some_and(|c| c.running) || self.open_elsewhere(id) == Some(true) {
+            "Working".into()
+        } else if self.open_elsewhere(id).is_some() {
+            format!("Open · {}", ago(session.at))
+        } else {
+            ago(session.at)
+        };
+        let from = format!("{} · {when}", folder_name(&session.cwd));
         let card =
             v_flex()
                 .id(SharedString::from(format!("s-{id}")))
@@ -585,35 +597,6 @@ impl Gray {
             )
     }
 
-    fn tool(
-        &self,
-        name: &'static str,
-        on: bool,
-        act: Act,
-        rest: Hsla,
-        ink: &Ink,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        h_flex()
-            .id(name)
-            .flex_none()
-            .h_full()
-            .px(px(14.))
-            .cursor_pointer()
-            .bg(if on { ink.page } else { rest })
-            .text_color(if on || rest.a == 0. {
-                ink.text
-            } else {
-                ink.mute
-            })
-            .hover(|s| {
-                s.bg(if on { ink.page } else { ink.hover })
-                    .text_color(ink.text)
-            })
-            .child(name)
-            .on_click(cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)))
-    }
-
     fn uncovered(&self) -> bool {
         if self.home {
             return self.settings.is_none() && self.boxed;
@@ -685,8 +668,6 @@ impl Gray {
                         ),
                 );
         }
-        let open = front && self.pane == Some("changes");
-        let split = front && matches!(self.pane, Some("session" | "widget"));
         let blank = ink.side.opacity(if over_art { 0. } else { 1. });
         let square = |button: Button| button.h_full().w(ink.row(40.)).bg(blank);
         let field = (self.prefs.dithered() && !over_art).then(|| {
@@ -725,10 +706,6 @@ impl Gray {
                 cx,
             )))
             .child(div().relative().flex_1().h_full().children(field))
-            .when(front, |s| {
-                s.child(self.tool("Changes", open, Act::Pane("changes"), blank, &ink, cx))
-                    .child(self.tool("Split", split, Act::Pick(Kinds::Split), blank, &ink, cx))
-            })
     }
 
     fn row(&mut self, side: usize, ix: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -1825,20 +1802,20 @@ impl Gray {
             .into_any_element()
     }
 
-    pub fn backdrop(&self, cx: &App) -> Option<Div> {
+    pub fn backdrop(&self, full: bool, cx: &App) -> Option<Div> {
         let ink = ink(cx);
         let art = self.prefs.art()?;
         let dark = cx.theme().mode.is_dark();
+        let picture = img(art).size_full().object_fit(ObjectFit::Cover);
+        if !full {
+            let dim = picture.opacity(if dark { 0.13 } else { 0.1 });
+            return Some(div().absolute().inset_0().child(dim));
+        }
         Some(
             div()
                 .absolute()
                 .inset_0()
-                .child(
-                    img(art)
-                        .size_full()
-                        .object_fit(ObjectFit::Cover)
-                        .opacity(if dark { 0.75 } else { 0.35 }),
-                )
+                .child(picture.opacity(if dark { 0.75 } else { 0.35 }))
                 .child(div().absolute().inset_0().bg(linear_gradient(
                     180.,
                     linear_color_stop(ink.page.opacity(0.), 0.1),
@@ -1905,7 +1882,7 @@ impl Gray {
             .px(px(20.))
             .pt(px(90.))
             .when(side != 0 || !self.uncovered(), |s| {
-                s.children(self.backdrop(cx))
+                s.children(self.backdrop(true, cx))
             })
             .child(
                 v_flex()
@@ -2340,9 +2317,11 @@ impl Render for Gray {
             cx.on_next_frame(window, |_, _, cx| cx.notify());
         }
         let bare = self.uncovered();
-        let art = bare.then(|| self.backdrop(cx)).flatten();
+        let art = (bare || self.prefs.art_in_chats())
+            .then(|| self.backdrop(bare, cx))
+            .flatten();
         let covered_by_art = art.is_some();
-        let strip = self.strip(hidden, covered_by_art, cx);
+        let strip = self.strip(hidden, covered_by_art && bare, cx);
         let stage = self.stage(false, room, full < TIGHT, cx);
         let drawer = (self.drawer && !wide).then(|| {
             div()

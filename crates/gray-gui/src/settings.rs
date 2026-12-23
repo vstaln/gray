@@ -418,6 +418,23 @@ impl Gray {
                     ),
                     ink,
                 ))
+                .when(self.prefs.art().is_some(), |s| {
+                    s.child(row(
+                        "Background in chats",
+                        self.options(
+                            vec!["art_in_chats"],
+                            if self.prefs.art_in_chats() {
+                                "dimmed"
+                            } else {
+                                "off"
+                            },
+                            &[("Dimmed", "dimmed"), ("Off", "off")],
+                            ink,
+                            cx,
+                        ),
+                        ink,
+                    ))
+                })
                 .child(row(
                     "Top bar",
                     self.options(

@@ -261,6 +261,7 @@ pub struct Gray {
     resume: Option<Option<String>>,
     drafts: Map<String, Value>,
     pub unread: BTreeSet<String>,
+    pub live: HashMap<String, bool>,
     keeping: Option<Task<()>>,
     keys: usize,
     pub sessions: Vec<Session>,
@@ -536,6 +537,7 @@ impl Gray {
             resume: None,
             drafts,
             unread: unread.into_iter().collect(),
+            live: HashMap::new(),
             keeping: None,
             keys: 0,
             sessions: Vec::new(),
@@ -623,6 +625,7 @@ impl Gray {
         this.refresh_sessions(cx);
         this.load_catalog(cx);
         this.watch_widget(cx);
+        this.watch_sessions(cx);
         cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
@@ -669,6 +672,35 @@ impl Gray {
 
     fn by_key(&mut self, key: usize) -> Option<&mut Conv> {
         self.convs.iter_mut().find(|c| c.key == key)
+    }
+
+    fn watch_sessions(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let known = |this: &mut Self, _: &mut Context<Self>| {
+                let ids = this.sessions.iter().map(|s| s.id.clone());
+                ids.collect::<Vec<_>>()
+            };
+            while let Ok(ids) = this.update(cx, known) {
+                let scan = cx
+                    .background_executor()
+                    .spawn(async move { crate::live::scan(&ids) });
+                let live = scan.await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.live != live {
+                        this.live = live;
+                        this.refresh_sessions(cx);
+                        cx.notify();
+                    }
+                });
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+            }
+        })
+        .detach();
+    }
+
+    pub fn open_elsewhere(&self, id: &str) -> Option<bool> {
+        let mine = self.of_session(id).is_some_and(|c| c.engine.is_some());
+        self.live.get(id).copied().filter(|_| !mine)
     }
 
     pub fn of_session(&self, id: &str) -> Option<&Conv> {

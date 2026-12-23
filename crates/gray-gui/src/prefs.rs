@@ -160,6 +160,7 @@ fn defaults() -> Map<String, Value> {
         "density": "normal",
         "corners": 0,
         "art": "athena",
+        "art_in_chats": "dimmed",
         "bar": "dither",
         "style": "gray",
         "lines": false,
@@ -390,6 +391,10 @@ impl Prefs {
             None => PathBuf::from(said),
         };
         path.is_file().then(|| path.into())
+    }
+
+    pub fn art_in_chats(&self) -> bool {
+        self.word(&["art_in_chats"], &["dimmed", "off"]) == "dimmed"
     }
 
     pub fn art_name(&self) -> String {
