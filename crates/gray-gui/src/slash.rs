@@ -1,0 +1,90 @@
+use crate::app::{Act, Kinds, Tab};
+use crate::model::{Kind, Level, Turn};
+
+pub enum Route {
+    Window(Act),
+    Engine,
+    Terminal,
+}
+
+pub fn route(line: &str, known: &[(String, String)]) -> Option<Route> {
+    let mut words = line.split_whitespace();
+    let name = words.next()?;
+    let bare = words.next().is_none();
+    Some(match name {
+        "models" | "model" | "provider" if bare => Route::Window(Act::Pick(Kinds::Models)),
+        "new" | "clear" | "reset" => Route::Window(Act::New),
+        "resume" | "sessions" => Route::Window(Act::Pick(Kinds::Everything)),
+        "settings" => Route::Window(Act::Tab(Tab::Layout)),
+        "plugins" if bare => Route::Window(Act::Tab(Tab::Plugins)),
+        "quit" | "exit" => Route::Window(Act::Run("quit")),
+        "update" | "upgrade" | "restart" | "reboot" | "agentsmd" | "sys" | "hehe" => {
+            Route::Terminal
+        }
+        "models" | "model" | "provider" | "plugins" | "compress" | "help" | "reload" => {
+            Route::Engine
+        }
+        _ if known.iter().any(|(k, _)| k == name) => Route::Engine,
+        _ => return None,
+    })
+}
+
+pub fn needs_terminal(line: &str) -> String {
+    let name = line.split_whitespace().next().unwrap_or_default();
+    format!("/{name} needs the terminal.")
+}
+
+pub fn close(turn: &mut Turn, spoke: bool) {
+    let [item] = turn.items.as_slice() else {
+        return;
+    };
+    let Kind::User { text, .. } = &item.kind else {
+        return;
+    };
+    let Some(line) = text.strip_prefix('/') else {
+        return;
+    };
+    let name = line.split_whitespace().next().unwrap_or_default();
+    let text = if spoke {
+        format!("/{name} has nothing to show.")
+    } else {
+        needs_terminal(line)
+    };
+    turn.push(Kind::Notice {
+        level: Level::Info,
+        text,
+    });
+}
+
+pub fn readable(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\u{1b}' => match chars.next() {
+                Some('[') => {
+                    chars.by_ref().find(|c| ('@'..='~').contains(c));
+                }
+                Some(']' | 'P' | '^' | '_' | 'X') => {
+                    while let Some(c) = chars.next() {
+                        if c == '\u{7}' || c == '\u{9c}' {
+                            break;
+                        }
+                        if c == '\u{1b}' {
+                            chars.next_if_eq(&'\\');
+                            break;
+                        }
+                    }
+                }
+                Some(' '..='/') => {
+                    chars.by_ref().find(|c| ('0'..='~').contains(c));
+                }
+                _ => {}
+            },
+            '\n' | '\t' => out.push(c),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
+}

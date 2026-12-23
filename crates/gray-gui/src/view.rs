@@ -1933,16 +1933,7 @@ impl Gray {
                 },
             )
             .child(div().flex_1())
-            .when_some(conv.context.filter(|c| *c >= 0.5), |s, used| {
-                s.child(
-                    div()
-                        .flex_none()
-                        .px(px(6.))
-                        .text_size(ink.size(12.))
-                        .text_color(if used > 0.85 { ink.warn } else { ink.mute })
-                        .child(format!("{:.0}% full", used * 100.)),
-                )
-            })
+            .children(self.usage(side, &ink, cx))
             .children(actions::all().into_iter().filter_map(|action| {
                 let title = action.title.clone()?;
                 Some(
@@ -2239,6 +2230,7 @@ impl Gray {
                 },
             )
             .children(self.subagent_line(side, cx))
+            .children(self.jobs_line(side, &ink, cx))
             .child(asking.unwrap_or_else(|| self.composer(side, cx)))
     }
 
@@ -2551,6 +2543,7 @@ impl Gray {
                 };
                 (titled(title), body)
             }
+            "jobs" => (titled("Background jobs".into()), self.jobs_pane(&ink, cx)),
             "file" => match &self.viewed {
                 Some((path, shown)) => {
                     let body = match shown {

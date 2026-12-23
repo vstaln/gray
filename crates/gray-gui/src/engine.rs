@@ -53,8 +53,18 @@ fn parse(line: &str) -> Option<Result<Value, String>> {
     ))
 }
 
-pub fn query(cwd: &Path, requests: &[Value]) -> Result<(Value, Vec<Value>), String> {
-    let mut child = command(cwd, &["--bare"])
+type Answers = Result<(Value, Vec<Value>), String>;
+
+pub fn query(cwd: &Path, requests: &[Value]) -> Answers {
+    ask(cwd, &["--bare"], requests)
+}
+
+pub fn query_with_plugins(cwd: &Path, requests: &[Value]) -> Answers {
+    ask(cwd, &[], requests)
+}
+
+fn ask(cwd: &Path, args: &[&str], requests: &[Value]) -> Answers {
+    let mut child = command(cwd, args)
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| started(cwd, e))?;

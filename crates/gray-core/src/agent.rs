@@ -343,10 +343,11 @@ pub trait ToolExecutor: Send + Sync {
 pub struct BackgroundJob {
     pub id: String,
     pub command: String,
-    pub log: std::path::PathBuf,
     pub elapsed: Duration,
 
     pub stopping: bool,
+
+    pub log: std::path::PathBuf,
 }
 
 pub type ProviderStream = BoxStream<'static, Result<StreamEvent, ProviderError>>;

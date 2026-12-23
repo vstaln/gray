@@ -116,6 +116,7 @@ fn size(item: &Item) -> usize {
         Kind::User { text, .. }
         | Kind::Thinking(text)
         | Kind::Text(text)
+        | Kind::Relay { text, .. }
         | Kind::Notice { text, .. } => text.len(),
         Kind::Tool(tool) => tool.output.len() + tool.args.to_string().len(),
         Kind::Report(report) => report.text.len(),
@@ -128,6 +129,7 @@ fn count(item: &Item, query: &str) -> usize {
         Kind::User { text, .. }
         | Kind::Thinking(text)
         | Kind::Text(text)
+        | Kind::Relay { text, .. }
         | Kind::Notice { text, .. } => spans(text, query).len(),
         Kind::Tool(tool) => spans(&told(tool), query).len() + spans(&tool.output, query).len(),
         Kind::Report(report) => spans(&report.text, query).len(),

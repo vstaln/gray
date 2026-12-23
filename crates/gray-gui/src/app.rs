@@ -12,25 +12,29 @@ use serde_json::{Map, Value, json};
 
 use crate::actions::{self, Job};
 use crate::aside::{Aside, Errand};
+use crate::basics;
 use crate::changes::{self, Note, Review};
 use crate::content::Seek;
-use crate::engine::{Engine, EngineMsg, query};
+use crate::engine::{Engine, EngineMsg, query, query_with_plugins};
 use crate::files::{Node, Shown};
 use crate::find::Find;
 use crate::flash;
 use crate::follow::{self, Relay};
 use crate::git;
 use crate::icons::{self, GIcon};
+use crate::jobs::Jobs;
 use crate::live::{self, Sight};
 use crate::model::{self, Fold, Kind, Level, Row, Turn, clock, day, text_of};
 use crate::plugins::{self, Field, Plugin};
 use crate::prefs::{self, COMMANDS, Prefs, Shortcut, ZOOM};
 use crate::recall::{self, Recall};
+use crate::slash::{self, Route};
 use crate::studio::{Do, Question, Studio};
 use crate::subagents::Subagent;
 use crate::terminal::Drawer;
 use crate::theme::{self, Skin, px};
 use crate::undo::Undo;
+use crate::usage::Usage;
 use crate::views::{self, Place};
 
 actions!(gray, [Dismiss, Complete]);
@@ -219,6 +223,8 @@ pub struct Conv {
     outbox: Vec<(&'static str, Value)>,
     pending: HashMap<u64, &'static str>,
     rewriting: bool,
+    spoke: bool,
+    pub jobs: Jobs,
     stale: bool,
     pub running: bool,
     worked: bool,
@@ -230,7 +236,7 @@ pub struct Conv {
     pub model: String,
     provider: String,
     pub effort: String,
-    pub context: Option<f32>,
+    pub usage: Option<Usage>,
     pub ask: Option<Ask>,
     pub files: Vec<PathBuf>,
     pub notes: Vec<Note>,
@@ -315,6 +321,7 @@ pub enum Act {
     Set(Vec<&'static str>, Option<Value>),
     Wear(String, bool),
     Theme(Do),
+    Basic(&'static str, bool),
     Look(Option<String>),
     SaveLook,
     Clear,
@@ -328,6 +335,7 @@ pub enum Act {
     Choose(String, String, Value),
     Run(&'static str),
     Stop,
+    StopJob(String),
     Slash(String),
     Mention(String),
     Attach,
@@ -386,6 +394,7 @@ pub struct Gray {
     apart: bool,
     pub archived: BTreeSet<String>,
     pub show_archived: bool,
+    pub detail: Option<usize>,
     pub renaming: Option<(String, Entity<InputState>, Subscription)>,
     pub menu: Option<String>,
     pub branch: Option<String>,
@@ -737,6 +746,7 @@ impl Gray {
             apart: false,
             archived: strings(&saved["archived"]).into_iter().collect(),
             show_archived: false,
+            detail: None,
             renaming: None,
             menu: None,
             branch: None,
@@ -1342,6 +1352,11 @@ impl Gray {
             "inbox" => Act::Home,
             "split" => Act::Pick(Kinds::Split),
             "changes" => Act::Pane("changes"),
+            "jobs" => Act::Pane("jobs"),
+            "usage" => {
+                self.detail = self.conv().usage.map(|_| self.at);
+                return cx.notify();
+            }
             "sidebar" => Act::Sidebar,
             "settings" => Act::Settings,
             "next" => return self.step_session(1, window, cx),
@@ -1954,22 +1969,17 @@ impl Gray {
         let dir = reading_dir(&self.conv().cwd);
         self.cataloguing = true;
         let task = cx.background_executor().spawn(async move {
-            query(
-                &dir,
-                &[
-                    json!({"type": "list_models"}),
-                    json!({"type": "list_commands"}),
-                ],
-            )
+            let commands = query_with_plugins(&dir, &[json!({"type": "list_commands"})]);
+            (query(&dir, &[json!({"type": "list_models"})]), commands)
         });
         cx.spawn(async move |this, cx| {
-            let answer = task.await;
+            let (models, commands) = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.cataloguing = false;
-                if let Ok((_, mut answers)) = answer {
+                if let Ok((_, answers)) = commands {
                     const HIDDEN: [&str; 6] =
                         ["new", "sessions", "update", "reload", "agentsmd", "help"];
-                    this.commands = answers[1]["commands"]
+                    this.commands = answers[0]["commands"]
                         .as_array()
                         .into_iter()
                         .flatten()
@@ -1977,24 +1987,26 @@ impl Gray {
                         .map(|c| (text_of(c, "name"), text_of(c, "description")))
                         .filter(|(name, _)| !HIDDEN.contains(&name.as_str()))
                         .collect();
+                }
+                if let Ok((_, mut answers)) = models {
                     this.catalog = answers[0]["catalog"].take();
-                    if let Some(kind) = this.picker.as_ref().map(|p| p.kind) {
-                        let all = this.choices(kind, cx);
-                        let mut held = None;
-                        if let Some(picker) = &mut this.picker {
-                            picker.all = all;
-                            held = picker.shown.get(picker.at).map(|c| c.title.clone());
-                        }
-                        this.filter(cx);
-                        if let Some(picker) = &mut this.picker
-                            && let Some(at) = picker
-                                .shown
-                                .iter()
-                                .position(|c| Some(&c.title) == held.as_ref())
-                        {
-                            picker.at = at;
-                            picker.scroll.scroll_to_item(at);
-                        }
+                }
+                if let Some(kind) = this.picker.as_ref().map(|p| p.kind) {
+                    let all = this.choices(kind, cx);
+                    let mut held = None;
+                    if let Some(picker) = &mut this.picker {
+                        picker.all = all;
+                        held = picker.shown.get(picker.at).map(|c| c.title.clone());
+                    }
+                    this.filter(cx);
+                    if let Some(picker) = &mut this.picker
+                        && let Some(at) = picker
+                            .shown
+                            .iter()
+                            .position(|c| Some(&c.title) == held.as_ref())
+                    {
+                        picker.at = at;
+                        picker.scroll.scroll_to_item(at);
                     }
                 }
                 this.snapshot(cx);
@@ -2183,6 +2195,9 @@ impl Gray {
             "tool_start" | "tool_call" => conv.turn().tool(&row),
             "tool_result" => {
                 conv.turn().tool(&row);
+                if row["name"] == "bash" {
+                    conv.ask_jobs();
+                }
                 if side == Some(0) && self.pane == Some("changes") {
                     self.refresh_changes(cx);
                 }
@@ -2289,9 +2304,9 @@ impl Gray {
                 let asked = row["id"].as_u64().and_then(|id| conv.pending.remove(&id));
                 let ok = row["ok"].as_bool().unwrap_or(false);
                 if asked == Some("unqueue") {
-                    return self.recalled(key, &row, window, cx);
+                    return self.taken_back(key, &row, window, cx);
                 }
-                if !ok && asked != Some("prompt") {
+                if !ok && !matches!(asked, Some("prompt" | "jobs")) {
                     window.push_notification(
                         Notification::new()
                             .message(text_of(&row, "error"))
@@ -2303,13 +2318,18 @@ impl Gray {
                     Some("undo-find") => return self.undo_found(key, &row, window, cx),
                     Some("undo") => return self.undone(key, &row, window, cx),
                     Some("command") => {
+                        let spoke = std::mem::take(&mut conv.spoke);
                         if std::mem::take(&mut conv.rewriting) {
                             conv.post("history", json!({"type": "history"}));
+                        } else if ok && let Some(turn) = conv.turns.last_mut() {
+                            slash::close(turn, spoke);
                         }
                         conv.post("status", json!({"type": "status"}));
                         self.refresh_changes(cx);
                     }
-                    Some("set_model") => conv.post("status", json!({"type": "status"})),
+                    Some("set_model") => {
+                        conv.post("status", json!({"type": "status"}));
+                    }
                     Some("history") if ok && !conv.running => {
                         if let Some(items) = row["items"].as_array() {
                             let mut turns = model::from_history(items);
@@ -2324,7 +2344,9 @@ impl Gray {
                     Some("status") if ok => {
                         let status = &row["status"];
                         conv.greet(status);
+                        conv.ask_jobs();
                     }
+                    Some("jobs") => self.take_jobs(key, &row, cx),
                     _ => {}
                 }
             }
@@ -2887,6 +2909,7 @@ impl Gray {
                                 || self.subagent(self.conv()).is_some_and(|s| s.running)
                         }
                         "subagents" => !self.subagent_choices().is_empty(),
+                        "usage" => self.conv().usage.is_some() && !self.home,
                         "steps" => self.last_steps().is_some(),
                         _ => true,
                     })
@@ -3056,7 +3079,7 @@ impl Gray {
         }
         if self.job.take().is_some() {
             self.sync(cx);
-        } else if self.renaming.take().is_some() {
+        } else if self.renaming.take().is_some() || self.detail.take().is_some() {
             self.refocus(window, cx);
             cx.notify();
         } else if self.review.open() && self.picker.is_none() {
@@ -3406,13 +3429,13 @@ impl Gray {
                     return;
                 };
                 self.tabs.remove(at);
-                let session = self.convs.iter().find(|c| c.key == key);
-                if let Some(id) = session.and_then(|c| c.session.clone()) {
+                let session = self.by_key(key).and_then(|conv| {
+                    conv.drawer = None;
+                    conv.session.clone()
+                });
+                if let Some(id) = session {
                     self.closed.retain(|c| *c != id);
                     self.closed.push(id);
-                }
-                if let Some(conv) = self.by_key(key) {
-                    conv.drawer = None;
                 }
                 if self.talks[0].key == key {
                     let next = self.tabs.get(at).or(self.tabs.last()).copied();
@@ -3496,6 +3519,11 @@ impl Gray {
             Act::Set(at, value) => self.save(&at, value, window, cx),
             Act::Wear(id, dark) => self.wear(&id, dark, window, cx),
             Act::Theme(what) => self.themed(what, window, cx),
+            Act::Basic(key, on) => {
+                if let Err(e) = basics::save(key, on) {
+                    complain(e, window, cx);
+                }
+            }
             Act::Look(name) => {
                 self.save(&["look"], name.map(|n| json!(n)), window, cx);
             }
@@ -3556,6 +3584,10 @@ impl Gray {
                     self.lost(key, String::new(), window, cx);
                     self.conv_mut().trouble = None;
                 }
+            }
+            Act::StopJob(id) => {
+                self.at = 0;
+                self.conv_mut().stop_job(&id);
             }
             Act::Slash(name) => {
                 self.run_command(&name, window, cx);
@@ -3702,7 +3734,11 @@ impl Gray {
             return;
         }
         self.keep_note(cx);
-        if self.picker.as_ref().is_some_and(|p| p.kind.inline()) && self.accept(window, cx) {
+        let named = |line: &str| slash::route(line, &self.commands).is_some();
+        let typed = self.typed_in(self.at, cx).trim().to_string();
+        let exact = typed.strip_prefix('/').is_some_and(named);
+        let choosing = |p: &Picker| p.kind.inline() && !(exact && p.at == 0);
+        if self.picker.as_ref().is_some_and(choosing) && self.accept(window, cx) {
             return;
         }
         let text = self.talks[self.at]
@@ -3720,24 +3756,26 @@ impl Gray {
             return self.sync(cx);
         }
         if let Some(line) = text.strip_prefix('/') {
-            let own = match line {
-                "models" | "model" => Some(Act::Pick(Kinds::Models)),
-                "new" | "clear" => Some(Act::New),
-                "resume" | "sessions" => Some(Act::Pick(Kinds::Everything)),
-                _ => None,
-            };
-            if let Some(act) = own {
-                self.fill("", window, cx);
-                return self.act(act, window, cx);
-            }
             let name = line.split_whitespace().next().unwrap_or_default();
-            if !name.is_empty() && !name.contains('/') {
-                let key = self.talks[self.at].key;
-                if self.refuse(key, &format!("Run /{name}"), window, cx) {
-                    return;
+            let asked = !name.is_empty() && !name.contains('/');
+            let route = slash::route(line, &self.commands);
+            if let Some(route) = route.or(asked.then_some(Route::Engine)) {
+                if matches!(route, Route::Engine) {
+                    let key = self.talks[self.at].key;
+                    if self.refuse(key, &format!("Run /{name}"), window, cx) {
+                        return;
+                    }
                 }
+                self.picker = None;
                 self.fill("", window, cx);
-                self.run_command(line, window, cx);
+                match route {
+                    Route::Window(act) => return self.act(act, window, cx),
+                    Route::Engine => self.run_command(line, window, cx),
+                    Route::Terminal => {
+                        let said = slash::needs_terminal(line);
+                        window.push_notification(Notification::new().message(said), cx);
+                    }
+                }
                 self.sync(cx);
                 return;
             }
@@ -3863,7 +3901,7 @@ impl Gray {
         self.sync(cx);
     }
 
-    fn recalled(&mut self, key: usize, row: &Value, window: &mut Window, cx: &mut Context<Self>) {
+    fn taken_back(&mut self, key: usize, row: &Value, window: &mut Window, cx: &mut Context<Self>) {
         let Some(conv) = self.by_key(key) else { return };
         let removed = row["removed"].as_array().cloned().unwrap_or_default();
         let mut edits = Vec::new();
@@ -3951,6 +3989,7 @@ impl Gray {
             return;
         }
         conv.rewriting = rewrites;
+        conv.spoke = false;
         conv.worked = true;
         if !rewrites {
             let mut turn = Turn::new(model::now());
@@ -4384,7 +4423,8 @@ impl Gray {
             "model": conv.model,
             "effort": conv.effort,
             "efforts": self.efforts(),
-            "context": conv.context,
+            "usage": conv.usage.map(|u| u.rows()),
+            "jobs": conv.jobs.shown(),
             "trouble": conv.trouble,
             "unconfigured": self.unconfigured,
             "rows": shown[0],
@@ -4470,10 +4510,6 @@ impl Conv {
         self.fresh && self.turns.is_empty()
     }
 
-    pub fn live(&self) -> bool {
-        self.engine.is_some()
-    }
-
     pub fn rested(&self) -> bool {
         self.reading == 0 && self.rest.is_none_or(|until| Instant::now() >= until)
     }
@@ -4492,12 +4528,7 @@ impl Conv {
         self.model = text_of(row, "model");
         self.effort = text_of(row, "effort");
         self.provider = text_of(row, "provider_id");
-        if let (Some(used), Some(window)) =
-            (row["context_used"].as_f64(), row["context_window"].as_f64())
-            && window > 0.
-        {
-            self.context = Some((used / window) as f32);
-        }
+        self.usage = Usage::read(row).or(self.usage);
     }
 
     pub fn release(&mut self) {
@@ -4509,6 +4540,7 @@ impl Conv {
         self.aside = None;
         self.outbox.clear();
         self.pending.clear();
+        self.jobs = Jobs::default();
     }
 
     pub fn queue(&mut self, kind: &'static str, row: Value) {
@@ -4532,7 +4564,7 @@ impl Conv {
         self.engine.is_some()
     }
 
-    fn post(&mut self, kind: &'static str, row: Value) -> Option<u64> {
+    pub fn post(&mut self, kind: &'static str, row: Value) -> Option<u64> {
         let id = self.engine.as_mut()?.request(row);
         self.pending.insert(id, kind);
         Some(id)
@@ -4642,7 +4674,9 @@ impl Conv {
         window: &mut Window,
         cx: &mut Context<Gray>,
     ) {
+        let text = slash::readable(&text);
         if text.trim().is_empty() {
+            self.spoke = true;
             return;
         }
         let quiet = self.pending.values().any(|k| *k == "set_model");

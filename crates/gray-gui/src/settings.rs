@@ -27,7 +27,7 @@ const TABS: [(&str, Tab); 4] = [
 
 const TILES: usize = 5;
 
-fn row(title: impl Into<SharedString>, control: impl IntoElement, ink: &Ink) -> Div {
+pub fn row(title: impl Into<SharedString>, control: impl IntoElement, ink: &Ink) -> Div {
     h_flex()
         .min_h(ink.row(44.))
         .py(ink.gap(4.))
@@ -39,7 +39,7 @@ fn row(title: impl Into<SharedString>, control: impl IntoElement, ink: &Ink) -> 
         .child(div().flex_none().child(control))
 }
 
-fn section(title: &'static str, ink: &Ink) -> Div {
+pub fn section(title: &'static str, ink: &Ink) -> Div {
     div()
         .pt(ink.gap(28.))
         .pb(ink.gap(6.))
@@ -1074,7 +1074,7 @@ impl Gray {
             .map(|(name, t)| (name.to_string(), t == tab, Act::Tab(t)))
             .collect();
         let body = match tab {
-            Tab::Layout => self.layout(&ink, cx),
+            Tab::Layout => self.layout(&ink, cx).child(self.basics(&ink, cx)),
             Tab::Appearance => self.appearance(&ink, cx),
             Tab::Shortcuts => self.shortcuts(&ink, cx),
             Tab::Plugins => self.plugins(&ink, cx),

@@ -216,6 +216,8 @@ fn route_incoming(tx: &tokio::sync::mpsc::UnboundedSender<Value>, v: Value) {
             push_queued(text, images, id.clone());
             emit_result(&id, true, json!({"queued": true}));
         }
+        Some(Request::Jobs) => requests::jobs(&id),
+        Some(Request::StopJob) => requests::stop_job(&v, &id),
         Some(Request::Rewind) if is_turn_active() => {
             emit_result(
                 &id,
@@ -777,6 +779,14 @@ pub async fn run_stdio_mode(
                         Ok(())
                     }
                     Some(Request::Rewind) => rewind::rewind(&mut sess, &v, &id).await,
+                    Some(Request::Jobs) => {
+                        requests::jobs(&id);
+                        Ok(())
+                    }
+                    Some(Request::StopJob) => {
+                        requests::stop_job(&v, &id);
+                        Ok(())
+                    }
                     Some(Request::Shutdown) => {
                         sess.quit = true;
                         emit_result(&id, true, json!({"bye": true}));

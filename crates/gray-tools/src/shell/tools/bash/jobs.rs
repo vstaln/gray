@@ -153,9 +153,9 @@ impl Jobs {
                     gray_core::agent::BackgroundJob {
                         id: id.clone(),
                         command: j.command.clone(),
-                        log: j.log.clone(),
                         elapsed: j.started.elapsed(),
                         stopping: j.cancel.is_cancelled(),
+                        log: j.log.clone(),
                     },
                 )
             })

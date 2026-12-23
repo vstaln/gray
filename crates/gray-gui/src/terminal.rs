@@ -464,14 +464,14 @@ impl Terminal {
                     background_color: None,
                     underline: batch.flags.intersects(Flags::ALL_UNDERLINES).then(|| {
                         UnderlineStyle {
-                            thickness: px(1.),
+                            thickness: gpui_kit::px(1.),
                             color: Some(batch.ink),
                             wavy: batch.flags.contains(Flags::UNDERCURL),
                         }
                     }),
                     strikethrough: batch.flags.contains(Flags::STRIKEOUT).then(|| {
                         StrikethroughStyle {
-                            thickness: px(1.),
+                            thickness: gpui_kit::px(1.),
                             color: Some(batch.ink),
                         }
                     }),
@@ -513,7 +513,7 @@ impl Terminal {
                 Some((bounds, last))
                     if *last == color
                         && bounds.top() == at.y
-                        && (bounds.right() - at.x).abs() < px(0.1) =>
+                        && (bounds.right() - at.x).abs() < gpui_kit::px(0.1) =>
                 {
                     bounds.size.width += block.width;
                 }
@@ -584,10 +584,13 @@ impl Terminal {
             match cursor.shape {
                 CursorShape::Hidden => None,
                 _ if !focused => Some(outline(bounds, ink.mute, BorderStyle::Solid)),
-                CursorShape::Beam => Some(line(Bounds::new(at, size_of(px(2.), block.height)))),
+                CursorShape::Beam => Some(line(Bounds::new(
+                    at,
+                    size_of(gpui_kit::px(2.), block.height),
+                ))),
                 CursorShape::Underline => Some(line(Bounds::new(
-                    at + point(px(0.), block.height - px(2.)),
-                    size_of(block.width, px(2.)),
+                    at + point(gpui_kit::px(0.), block.height - gpui_kit::px(2.)),
+                    size_of(block.width, gpui_kit::px(2.)),
                 ))),
                 _ => Some(line(bounds)),
             }
