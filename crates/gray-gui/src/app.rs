@@ -12,6 +12,7 @@ use gpui_kit::*;
 use crate::theme::px;
 use serde_json::{Map, Value, json};
 
+use crate::actions::{self, Job};
 use crate::engine::{Engine, EngineMsg, query};
 use crate::files::{Node, Shown};
 use crate::git;
@@ -365,6 +366,7 @@ pub struct Gray {
     pub settings_focus: FocusHandle,
     pub recording: Option<String>,
     pub widget: Option<String>,
+    pub job: Option<Job>,
     stamps: Vec<(PathBuf, Option<SystemTime>)>,
     base_keys: Vec<KeyBinding>,
     closed: Vec<String>,
@@ -391,7 +393,7 @@ fn unsent() -> PathBuf {
     crate::data_dir().join("unsent.json")
 }
 
-fn complain(message: String, window: &mut Window, cx: &mut App) {
+pub fn complain(message: String, window: &mut Window, cx: &mut App) {
     window.push_notification(
         Notification::new()
             .message(message)
@@ -689,6 +691,7 @@ impl Gray {
             settings_focus: cx.focus_handle(),
             recording: None,
             widget: None,
+            job: None,
             stamps: Vec::new(),
             base_keys,
             closed: Vec::new(),
@@ -810,7 +813,7 @@ impl Gray {
         self.convs.iter().find(|c| c.session.as_deref() == Some(id))
     }
 
-    fn side_of(&self, key: usize) -> Option<usize> {
+    pub fn side_of(&self, key: usize) -> Option<usize> {
         self.talks.iter().position(|t| t.key == key)
     }
 
@@ -828,7 +831,7 @@ impl Gray {
             .update(cx, |c, cx| c.focus(window, cx));
     }
 
-    fn remember(&mut self, side: usize, cx: &mut Context<Self>) {
+    pub fn remember(&mut self, side: usize, cx: &mut Context<Self>) {
         let text = self.typed_in(side, cx);
         let key = self.talks[side].key;
         let Some(slot) = self.known(key).map(Conv::slot) else {
@@ -1021,6 +1024,7 @@ impl Gray {
         self.skins = theme::skins(&self.prefs);
         self.plugins = plugins::list();
         self.offers = plugins::offers();
+        actions::reload(cx);
         self.fill_fields(window, cx);
         for dark in [true, false] {
             let id = self.prefs.theme(dark);
@@ -1240,6 +1244,7 @@ impl Gray {
                 Act::Tabbed(self.closed.remove(at))
             }
             "quit" => return cx.quit(),
+            _ if id.starts_with("plugin.") => return self.start_job(id, self.at, window, cx),
             _ => return,
         };
         self.act(act, window, cx);
@@ -1352,7 +1357,7 @@ impl Gray {
         self.load_catalog(cx);
     }
 
-    fn sync(&mut self, cx: &mut Context<Self>) {
+    pub fn sync(&mut self, cx: &mut Context<Self>) {
         let steps = self.prefs.steps();
         for side in 0..self.talks.len() {
             let rows = match self.known(self.talks[side].key) {
@@ -2694,7 +2699,9 @@ impl Gray {
     }
 
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.renaming.take().is_some() {
+        if self.job.take().is_some() {
+            self.sync(cx);
+        } else if self.renaming.take().is_some() {
             self.refocus(window, cx);
             cx.notify();
         } else if let Some(picker) = self.picker.take() {
@@ -3292,6 +3299,9 @@ impl Gray {
     }
 
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.finish_job(true, cx) {
+            return;
+        }
         if self.picker.as_ref().is_some_and(|p| p.kind.inline()) && self.accept(window, cx) {
             return;
         }
@@ -3907,6 +3917,7 @@ impl Gray {
                 p.name, p.enabled, p.options.iter().map(|o| &o.value).collect::<Vec<_>>(),
             ])).collect::<Vec<_>>(),
             "widget": self.widget,
+            "job": self.job.as_ref().map(|j| &j.text),
             "changes": {"open": self.pane == Some("changes"), "added": self.stats.0, "removed": self.stats.1},
         });
         let path = PathBuf::from(path);

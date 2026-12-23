@@ -14,6 +14,7 @@ use gpui_kit::*;
 use crate::theme::{px, scale};
 use serde_json::Value;
 
+use crate::actions;
 use crate::app::{
     self, Act, Gray, Kinds, NARROW, NO_MODEL, PANE, Prompt, RECENT, SIDEBAR, Side, TIGHT,
     folder_name, sidebar_width,
@@ -1624,6 +1625,20 @@ impl Gray {
                         .child(format!("{:.0}% full", used * 100.)),
                 )
             })
+            .children(actions::all().into_iter().filter_map(|action| {
+                let title = action.title.clone()?;
+                Some(
+                    Button::new(SharedString::from(action.id.clone()))
+                        .ghost()
+                        .size(px(28.))
+                        .p_0()
+                        .child(action.icon().size(px(17.)))
+                        .tooltip(title)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.start_job(&action.id, side, window, cx)
+                        })),
+                )
+            }))
             .child(div().w(px(4.)))
             .child({
                 let idle = empty && !stop;
@@ -1654,6 +1669,7 @@ impl Gray {
                         }
                     }))
             });
+        let bar = self.job_bar(side, &ink, cx).unwrap_or(bar);
         let inline = self.at == side
             && self
                 .picker

@@ -139,6 +139,8 @@ name and switches between looks, so a whole look can be shared as one file.
 `stop`, `quit`) or any slash command to a shortcut, and `null` removes one.
 Stop is Ctrl+., Change effort is Ctrl+Shift+E and Ctrl+Shift+S opens or closes
 the steps of the last turn.
+A plugin's message box action is `plugin.<plugin>.<id>` and starts out on the
+key it has in the terminal. The plugin supplies its button's name and icon.
 
 An older `open_steps: true` still works and means `open` for both `thinking` and
 `tools`. The next change made in Settings writes it in the new form.
