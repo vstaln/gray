@@ -67,16 +67,14 @@ stamp on line 1 is how it knows). Edit anything, even whitespace, and it
 becomes yours forever. `/agentsmd` Ctrl-R restores the default and its stamp.
 
 This file IS the stored system prompt. Comments like this one stay in the
-file but are stripped before the prompt reaches the model. After it, gray
-appends a small runtime block: identity, harness facts, and your working
-directory / repo / branch. Per turn it may also inject ephemeral context —
-<project_context> from every AGENTS.md / CLAUDE.md at or above cwd, and notes
-from plugins installed with --global.
+file but are stripped before the prompt reaches the model. Per turn gray may
+also inject ephemeral context: <project_context> from every AGENTS.md /
+CLAUDE.md at or above cwd, and notes from plugins installed with --global.
 
 Edit with `/agentsmd` (Ctrl-S save & apply, Ctrl-R reset to default,
 Ctrl-X cancel).
 -->
-You are Gray, running on the user's machine.
+You are gray.
 "#;
 
 const MANAGED_STAMP_PREFIX: &str = "<!-- gray:managed sha256:";
@@ -94,34 +92,6 @@ pub fn stamped_system_prompt(body: &str) -> String {
 fn managed_body(file: &str) -> Option<&str> {
     let (first, rest) = file.split_once('\n')?;
     (first == managed_stamp(rest)).then_some(rest)
-}
-
-const BARE_CORE: &str = "You are a helpful assistant that can interact with a computer.
-
-Work through the task step by step, iterating on problems as they appear:
-1. Find and read the files that matter.
-2. Reproduce the problem or check the current behaviour with a small script.
-3. Change the source to fix it.
-4. Run the script again to confirm the fix.
-5. Try the edge cases.
-6. Read the task again and check every requirement it states: names, files, formats and outputs.
-7. When it all holds, stop and reply with a short summary and no tool call.
-
-Trust the facts in the task and its files (dates, versions, paths, data) over your own assumptions.
-
-Until you are done, each reply should say briefly what you are doing and include at least one tool call.";
-
-const BARE_SHELL_EXAMPLES: &str = "- Create a file: cat <<'EOF' > path ... EOF
-- View lines with numbers: nl -ba path | sed -n '10,20p'
-- Start a server, in its own tool call so a later timeout cannot stop it: nohup CMD > /tmp/NAME.log 2>&1 & (run tests and builds in the foreground, with a larger timeout if they need it)
-
-When commands do not depend on each other, send them as separate tool calls in one reply; they run at the same time.";
-
-pub fn bare_sys_prompt() -> String {
-    format!(
-        "{BARE_CORE}\n\nUseful commands:\n{}\n{BARE_SHELL_EXAMPLES}",
-        system_prompt::CHECKED_EDIT
-    )
 }
 
 pub fn sys_prompt_path() -> anyhow::Result<PathBuf> {
@@ -335,7 +305,7 @@ async fn build_agent_inner(
     let api_key = config.api_key.as_deref().unwrap_or("");
 
     let body = if config.bare {
-        bare_sys_prompt()
+        DEFAULT_SYS_PROMPT.to_string()
     } else {
         load_or_create_system_prompt_at(&sys_prompt_path()?)?
     };
@@ -395,22 +365,6 @@ async fn build_agent_inner(
         saved.cache_warming.unwrap_or(true),
     );
 
-    let identity = if config.bare {
-        String::new()
-    } else {
-        let provider = dynamic
-            .as_ref()
-            .map(|p| p.installed().provider.name.clone())
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| config.provider_id.clone());
-        system_prompt::identity_block(
-            crate::setup::selected_model_label(config)
-                .as_deref()
-                .unwrap_or(""),
-            model,
-            &provider,
-        )
-    };
     let attribution = (!config.bare && crate::settings::commit_attribution())
         .then(|| system_prompt::commit_attribution(model));
     let prebooted_plugins = if !config.bare && spawn_plugins {
@@ -426,7 +380,6 @@ async fn build_agent_inner(
         || config.context_window.is_some()
         || config.context_reserve.is_some()
         || config.compact_at.is_some();
-    let config_bare = config.bare;
     let agent = gray_plugin::builder::build_agent(gray_plugin::builder::BuilderOptions {
         model: wire_model.clone(),
         api_key: api_key.to_string(),
@@ -441,40 +394,13 @@ async fn build_agent_inner(
         cwd: cwd.to_path_buf(),
 
         system_prompt: {
-            let session_cwd = cwd.to_path_buf();
             Box::new(
-                move |_registry: &gray_tools::Registry, manifests: &[gray_plugin::Manifest]| {
+                move |_registry: &gray_tools::Registry, _manifests: &[gray_plugin::Manifest]| {
                     let mut prompt = system_prompt::build_system_prompt(Some(body));
-                    if !identity.is_empty() {
-                        if !prompt.is_empty() {
-                            prompt.push_str("\n\n");
-                        }
-                        prompt.push_str(&identity);
-                    }
-
-                    if !config_bare {
+                    if let Some(attribution) = &attribution {
                         prompt.push_str("\n\n");
-                        prompt.push_str(&system_prompt::harness_facts(Some(
-                            std::time::Duration::from_secs(cache_ttl_secs),
-                        )));
-                        prompt.push_str("\n\n");
-                        prompt.push_str(&system_prompt::session_card(&session_cwd));
-
-                        let plugins = system_prompt::plugins_block(
-                            manifests,
-                            &crate::plugin_cli::forwardable_names(),
-                        );
-                        if !plugins.is_empty() {
-                            prompt.push_str("\n\n");
-                            prompt.push_str(&plugins);
-                        }
-
-                        if let Some(attribution) = &attribution {
-                            prompt.push_str("\n\n");
-                            prompt.push_str(attribution);
-                        }
+                        prompt.push_str(attribution);
                     }
-
                     prompt
                 },
             )
@@ -537,7 +463,7 @@ pub(crate) fn extra_surface_plugins(
 #[command(
     name = "gray",
     version,
-    about = "gray — a minimal, modular agent harness in Rust.",
+    about = "Gray — a minimal, modular agent harness in Rust.",
     after_help = "Run with no arguments for the interactive REPL. Use -p for one-shot print mode.",
     group(ArgGroup::new("one_shot_input").args(["print", "input_json"]))
 )]
@@ -823,7 +749,7 @@ pub enum Commands {
         revoke: bool,
     },
 
-    #[command(visible_alias = "upgrade", about = "Install a newer gray build")]
+    #[command(visible_alias = "upgrade", about = "Install a newer Gray build")]
     Update {
         #[arg(
             long,

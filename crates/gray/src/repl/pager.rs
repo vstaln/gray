@@ -206,6 +206,7 @@ pub(crate) fn run_pager<F>(
     initial: Vec<PagerPage>,
     refresh: Option<&mut F>,
     bg: &BackgroundSnapshot,
+    follow: bool,
 ) -> anyhow::Result<()>
 where
     F: FnMut() -> Vec<PagerPage> + ?Sized,
@@ -217,20 +218,35 @@ where
     let mut pages = initial;
     let mut refresh = refresh;
     let mut page = 0usize;
-    let mut scroll = 0usize;
+    let mut scroll = if follow { usize::MAX } else { 0 };
+    let mut at_end = follow;
 
     if pages.is_empty() {
         return Ok(());
     }
     loop {
         page = page.min(pages.len().saturating_sub(1));
-        terminal
-            .draw(|frame| draw_pager(frame, bg, &pages, page, &mut scroll, refresh.is_some()))?;
+        terminal.draw(|frame| {
+            draw_pager(
+                frame,
+                bg,
+                &pages,
+                page,
+                &mut scroll,
+                refresh.is_some() && !follow,
+            )
+        })?;
 
         if crate::composer::input::stdin_gone() {
             return Ok(());
         }
         if !poll(Duration::from_millis(250))? {
+            if follow && let Some(f) = refresh.as_mut() {
+                pages = (**f)();
+                if at_end {
+                    scroll = usize::MAX;
+                }
+            }
             continue;
         }
         let Event::Key(KeyEvent {
@@ -260,9 +276,11 @@ where
             }
             KeyCode::Up | KeyCode::Char('k') => {
                 scroll = scroll.saturating_sub(1);
+                at_end = false;
             }
             KeyCode::Down | KeyCode::Char('j') => {
                 scroll += 1;
+                at_end = follow && scroll >= pages[page].lines.len().saturating_sub(1);
             }
             KeyCode::Char('r') => {
                 if let Some(f) = refresh.as_mut() {

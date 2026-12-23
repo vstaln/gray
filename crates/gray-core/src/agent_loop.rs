@@ -295,6 +295,13 @@ fn turn_retry_wait(e: &ProviderError, attempt: u8) -> Option<std::time::Duration
     if silent_stall(e) && attempt >= MAX_STREAM_STALL_RETRIES {
         return None;
     }
+    let long_quota = matches!(
+        e.class(),
+        ProviderError::Quota { resets_in: Some(wait), .. } if *wait > retry_budget()
+    );
+    if long_quota && crate::agent::INTERACTIVE_SESSION.load(std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
     if reset_clock_wait(&e.to_string()).is_some_and(|wait| wait > retry_budget()) {
         return None;
     }
@@ -1560,11 +1567,7 @@ impl Agent {
                                 for hook in &self.hooks {
                                     hook.post_tool(name, &output).await;
                                 }
-                                emit!(AgentEvent::tool_result(
-                                    id.clone(),
-                                    output.content.clone(),
-                                    output.is_error,
-                                ));
+                                emit!(AgentEvent::tool_output(id.clone(), &output));
                                 self.messages.push(Message {
                                     role: Role::User,
                                     injected: false,
@@ -1659,11 +1662,7 @@ impl Agent {
                         for hook in &self.hooks {
                             hook.post_tool(name, &report).await;
                         }
-                        emit!(AgentEvent::tool_result(
-                            id.clone(),
-                            report.content.clone(),
-                            report.is_error,
-                        ));
+                        emit!(AgentEvent::tool_output(id.clone(), &report));
                         self.messages.push(Message {
                             role: Role::User,
                             injected: false,
@@ -1686,11 +1685,7 @@ impl Agent {
                     hook.post_tool(name, &output).await;
                 }
 
-                emit!(AgentEvent::tool_result(
-                    id.clone(),
-                    output.content.clone(),
-                    output.is_error,
-                ));
+                emit!(AgentEvent::tool_output(id.clone(), &output));
                 self.messages.push(Message {
                     role: Role::User,
                     injected: false,

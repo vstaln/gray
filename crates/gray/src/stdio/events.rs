@@ -181,6 +181,7 @@ pub(crate) fn on_agent_event(
             id,
             output,
             is_error,
+            ..
         } => {
             let (name, args) = pending_tools
                 .remove(id)

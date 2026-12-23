@@ -296,7 +296,7 @@ pub fn lock_saved_config_at(path: &Path) -> anyhow::Result<SavedConfigLock> {
             Err(std::fs::TryLockError::WouldBlock) => {
                 if std::time::Instant::now() >= deadline {
                     anyhow::bail!(
-                        "another gray process is writing the config ({}); try again",
+                        "another Gray process is writing the config ({}); try again",
                         lock_path.display()
                     );
                 }

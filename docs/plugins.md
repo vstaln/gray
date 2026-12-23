@@ -74,6 +74,11 @@ v1 methods (unclaimed = no IPC):
 
 - `input/submit` — `{"text","session"}` → `{text}` rewrite,
   `{handled: true}` swallow (no turn, nothing recorded), else pass.
+- `input/mention` — `{"query","session"}` → `{"items": [{"label", "detail"?,
+  "insert"?}]}`. Asked when the word at the caret starts with `@`; `query` is
+  that word without the `@`. gray lists the items in the given order, and
+  accepting one replaces the word with `insert` (default `label`). A `label`
+  that is the path of an image, PDF, video or audio file is attached instead.
 - `agent/before_start` — `{"session"}` → `{text}` appended to history as a
   user message before the turn's first request.
 - `context/build` — `{"messages","session"}` → `{"messages":[...]}`
@@ -93,7 +98,9 @@ capability, which the user grants at install (`gray plugin capabilities`):
   (`host/notice`, `host/notify`).
 - `host/run`: run an agent turn as the user, with their model, credentials
   and budget; `host/complete` completes text with their model and
-  `host/inject` puts a message in the conversation.
+  `host/inject` puts a message in the conversation. `host/new_session` leaves
+  an idle conversation (its id in `session`) for a new one that starts with
+  `text`; it answers `{"ok": false}` if that conversation is no longer open.
 - `host/sessions`: list running gray sessions (ids, pids, cwd and title).
 - `host/restart`: restart gray on the binary on disk, resuming the
   conversation.
@@ -235,13 +242,22 @@ A manifest can bind keys in the input box to a plugin command:
 ```
 
 Pressing a key runs the plugin's CLI argv followed by `argv`. While it runs,
-the input box shows `busy` above it and a blinking prompt glyph, and Esc
-kills it. Trimmed stdout is inserted at the caret. A non-zero exit or empty
+the input box shows `busy` in place of the placeholder (or on its own row below
+the draft) and a blinking prompt glyph, and Esc kills it. The last
+stderr line replaces `busy`: `text<TAB>hint`, where trailing `▁`–`█` characters
+in `text` are drawn as a mirrored waveform, two per cell. Trimmed stdout is inserted at the caret. A non-zero exit or empty
 output shows the last line of stderr as an error. Keys already bound in
 `keybindings.json` win over plugin keys. An action with `"on": "turn_end"`
 also starts by itself after each finished answer, with the answer text in
 `GRAY_TURN_TEXT`; it ends silently on exit 0, and any key press kills it. The plugin needs a CLI entry
 (`cli_argv` in the lock), and actions load at startup.
+
+The desktop app runs the same actions, except `turn_end`. An action with an
+`id` and a `title` gets a button in the message box, drawn from `icon`, the
+text of an SVG whose shape is used and whose colors are ignored. A leading `●`
+in the status draws a steady mark; without it a spinner turns. The app sends
+`stop` on stdin when the user finishes. It cannot report key releases and says
+so with `GRAY_ACTION_PRESS=1`.
 
 ## Settings
 

@@ -185,9 +185,9 @@ pub async fn run_onboarding(config: &mut Config) -> anyhow::Result<bool> {
 
     crate::tui::print_logo();
     print!("\r\n");
-    print_wrapped("\x1b[2mWelcome to gray by alignment\x1b[0m", 2);
+    print_wrapped("\x1b[2mWelcome to Gray by alignment\x1b[0m", 2);
     print_wrapped(
-        "\x1b[2mgray is a minimal agent that runs tools, edits code, and works with any model provider.\x1b[0m",
+        "\x1b[2mGray is a minimal agent that runs tools, edits code, and works with any model provider.\x1b[0m",
         2,
     );
     print!("\r\n");

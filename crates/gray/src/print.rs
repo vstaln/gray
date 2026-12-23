@@ -693,6 +693,7 @@ impl JsonOutput {
                 id,
                 output,
                 is_error,
+                ..
             } => {
                 if let Some(name) = self.tools.remove(id) {
                     row["label"] = self.display_name(&name).into();

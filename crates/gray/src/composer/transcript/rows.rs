@@ -280,7 +280,7 @@ pub(crate) fn wrap_styled_line_with_ranges(
 }
 
 fn list_marker_len(rest: &str) -> usize {
-    for bullet in ["• ", "- ", "* ", "+ "] {
+    for bullet in ["• ", "- ", "* ", "+ ", "→ "] {
         if rest.starts_with(bullet) {
             return bullet.len();
         }
@@ -429,7 +429,8 @@ pub(crate) fn format_user_prompt_lines(
         if raw_line.is_empty() {
             lines.push(Line::from(vec![prefix]).style(bg_style));
         } else {
-            let mut cells: Vec<crate::composer::draw::widgets::InputCell> = raw_line
+            let expanded = crate::tool_fmt::expand_tabs(raw_line);
+            let mut cells: Vec<crate::composer::draw::widgets::InputCell> = expanded
                 .chars()
                 .map(|c| (c, Style::default().fg(text_primary)))
                 .collect();

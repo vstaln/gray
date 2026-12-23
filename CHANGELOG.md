@@ -2,8 +2,25 @@
 
 ## [Unreleased]
 
+### Added
+- **Plugins can fill an `@` list in the input box** with the `input/mention` hook. The essentials plugin uses it to pick files and folders.
+- **Neon's AI Gateway works with tools.** OpenAI models use its Responses endpoint, and the other models use chat completions.
+- **Plugins can start a new conversation** with `host/new_session`.
+
 ### Changed
-- **`gray --bare` stops a command after 300 seconds unless it asks for longer.** There was no limit before, so one stuck command could hang a whole run. Bare mode also shows 12 KiB of long output instead of 32 KiB, and its prompt asks the model to check every stated requirement before stopping, edit files in a way that fails when the old text is missing, and run independent commands together.
+- **The voice waveform is mirrored and has twice the detail.** It fades at both ends and glows brighter the louder you speak. With text already in the input box, it gets its own row below the text instead of being squeezed against the edge.
+
+### Fixed
+- **Command output, code and diffs refit when the window is resized.** They kept the line breaks of the width they were first shown at.
+- **Vim mode works before the first message.** Plugins only saw key presses once a conversation had started.
+- **The cache timer clears when the cache expires.** It used to freeze on the last second, and it did not notice when gray had refreshed the cache in the background. It also shows for ACP providers that report zero cached tokens.
+- **`gray --bare` tells the model to start servers in their own command.** A timeout stops everything the stuck command started, and nothing warned the model to keep servers apart.
+
+## [0.3.0] - 2026-12-22
+
+### Changed
+- **Ctrl+B moves running commands to the background.** The turn carries on at once, and you hear when the command ends. `/jobs` now shows the command itself, opens its live output with enter and stops it with `u`.
+- **`gray --bare` stops a command after 300 seconds unless it asks for longer.** There was no limit before, so one stuck command could hang a whole run. Bare mode also shows 12 KiB of long output instead of 32 KiB.
 - **Shortened output keeps more of the beginning.** One third now comes from the start and two thirds from the end, instead of one tenth and nine tenths, so first errors stay visible.
 - **Images are saved as files next to the session, not as text inside it.** Each picture, video or audio clip goes into `~/.gray/sessions/<id>.media/` once, and the log points at it. Logs with images inside still open, and pruning a session deletes its media. Versions up to 0.2.63 cannot show images from logs written by this version.
 - **`gray sessions list` stops reading once it has enough sessions.** It used to read every saved session before applying `--limit`. It now also leaves out sessions started by subagents, `-p` runs and other tools, as the resume picker does.
@@ -13,9 +30,14 @@
 - **`bash` is the only tool the model gets.** Plugins could ask for up to three tools of their own next to it with `direct_tool`. That field is now ignored, and those tools run as `kit <name>` commands like every other plugin tool.
 - **Plugin commands look like tools in the chat.** `kit web_search --query "rust news"` shows as `Searched "rust news"`, using the title each plugin already declares, and `kit` no longer appears. Web results show the title, link and a short snippet instead of raw JSON. This also covers commands that are piped, chained or given JSON.
 - **MCP servers work like commands.** `kit photocraft` lists that server's tools and `kit photocraft doc_new --width 100` runs one. Lists and help use these names instead of `mcp__photocraft__doc_new`, which still works. A wrong tool name now shows what the server has.
-- **gray shows the model a file edit that fails when the old text is missing,** in normal mode and `--bare`. It also asks the model to trust the facts in the task over its own assumptions.
+- **The whole default system prompt is "You are gray."** This applies in normal mode and `--bare`. The working-style rules, editing example, model name, working directory and list of plugin commands that gray used to add are gone. Project `AGENTS.md` files and plugins still add their own context in normal mode, and a system prompt you edited yourself is kept.
 
 ### Fixed
+- **Tables are redrawn when the window changes width.** Their borders used to be cut and wrapped.
+- **Chats with many images no longer get stuck on "an image in the conversation could not be processed".** Images wider or taller than 2000 pixels are now shrunk before they are sent.
+- **Multi-line pastes no longer auto-send every line.** Terminals that deliver pasted text as rapid keystrokes instead of a bracketed paste (such as Windows terminals) used to submit the first line and queue the rest as separate follow-up messages. Rapid bursts with newlines are now coalesced into a single paste.
+- **Voice stays inside the input box.** The recording and transcribing row was painted across the whole window and covered the line above the box. The timer and waveform now take the placeholder's place, or the box's bottom row when you have typed something.
+- **Commands that run at the same time each show their own duration.** Every card used to show the time of the slowest one.
 - **Servers started with `&` keep working after the command returns.** gray closed their output pipe after 2 seconds, so a server that logs to the terminal answered once and then failed. They now also keep working after gray exits.
 - Links in long chats stay clickable in Ghostty. gray used one link slot per letter and per image cell, so Ghostty ran out and dropped the rest.
 - Links also work on text printed while a menu window was open, on wrapped lines that contain bullets or curly quotes, and on paths with a line number such as `main.rs:12`.

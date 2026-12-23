@@ -911,7 +911,7 @@ pub async fn run_repl_mode(
                             && exe_notified != w.disk_id()
                         {
                             exe_notified = w.disk_id();
-                            let notice = "gray was updated — /restart to load it".to_string();
+                            let notice = "Gray was updated — /restart to load it".to_string();
                             if t.is_home() {
                                 t.set_home_update(Some(notice));
                             } else {
@@ -1084,6 +1084,11 @@ pub async fn run_repl_mode(
                 h.abort();
             }
 
+            if let Some(text) = crate::host::take_new_session(sid.as_deref()) {
+                pending_command = Some(ReplCommand::New(Some(text)));
+                continue;
+            }
+
             bg_wake = notice::arm_background_wake(agent.as_ref(), sid.as_deref(), &cwd);
             if let Some((cards, prompt, sends)) =
                 notice::idle_wake(agent.as_ref(), sid.as_deref(), &cwd)
@@ -1189,7 +1194,7 @@ pub async fn run_repl_mode(
             if let Some(agent) = agent.as_mut() {
                 let remaining = tui
                     .as_ref()
-                    .and_then(|(s, _)| s.lock().ok().and_then(|t| t.cache_remaining()));
+                    .and_then(|(s, _)| s.lock().ok().and_then(|mut t| t.cache_remaining()));
                 match remaining {
                     Some(r) if r > EXPIRY_LEAD => {
                         expiry_compact_tried = false;

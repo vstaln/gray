@@ -110,13 +110,17 @@ pub(crate) fn footer_label(jobs: usize, wakes: &[Wake], now: i64) -> Option<Stri
     (!parts.is_empty()).then(|| parts.join(" \u{b7} "))
 }
 
+const JOB_COMMAND_CHARS: usize = 72;
+
 fn job_row(job: &BackgroundJob) -> String {
-    let state = if job.stopping { "stopping" } else { "running" };
-    format!(
-        "job {} \u{2014} {state} {}",
-        job.id,
-        age(job.elapsed.as_secs())
-    )
+    let full = gray_tools::shell::label::core_command(&job.command).command;
+    let first = full.lines().next().unwrap_or_default();
+    let mut shown: String = first.chars().take(JOB_COMMAND_CHARS).collect();
+    if shown.len() < full.trim_end().len() {
+        shown.push('\u{2026}');
+    }
+    let state = if job.stopping { "stopping \u{b7} " } else { "" };
+    format!("{shown} \u{b7} {state}{}", age(job.elapsed.as_secs()))
 }
 
 fn wake_row(wake: &Wake, now: i64) -> String {
@@ -134,12 +138,14 @@ pub(crate) fn items(jobs: &[BackgroundJob], wakes: &[Wake], now: i64) -> Vec<Man
         row: job_row(j),
         lit: !j.stopping,
         read_only: j.stopping,
+        open: true,
     });
     let wake_items = wakes.iter().map(|w| ManagerItem {
         name: format!("wake:{}", w.id),
         row: wake_row(w, now),
         lit: true,
         read_only: false,
+        open: false,
     });
     job_items.chain(wake_items).collect()
 }
@@ -398,19 +404,86 @@ pub(crate) fn run_jobs_modal(
     ctx: ToolContext,
 ) -> anyhow::Result<bool> {
     let sid = ctx.session_id.clone();
-    run_install_manager(
-        bg,
-        &JOBS_SPEC,
-        || {
-            let wakes = load_wakes(home, sid.as_deref());
-            let jobs = exec
-                .as_ref()
-                .map(|e| e.background_jobs(&ctx))
-                .unwrap_or_default();
-            items(&jobs, &wakes, gray_core::time::now_secs() as i64)
-        },
-        |name| remove(exec.as_deref(), &ctx, home, name),
-    )
+    let list = || {
+        exec.as_ref()
+            .map(|e| e.background_jobs(&ctx))
+            .unwrap_or_default()
+    };
+    let mut changed = false;
+    let mut selected: Option<String> = None;
+    loop {
+        let (stopped, open) = run_install_manager(
+            bg,
+            &JOBS_SPEC,
+            || {
+                let wakes = load_wakes(home, sid.as_deref());
+                items(&list(), &wakes, gray_core::time::now_secs() as i64)
+            },
+            |name| remove(exec.as_deref(), &ctx, home, name),
+            selected.as_deref(),
+        )?;
+        changed |= stopped;
+        let Some(name) = open else {
+            return Ok(changed);
+        };
+        if let Some(job) = list()
+            .into_iter()
+            .find(|j| name.strip_prefix("job:") == Some(j.id.as_str()))
+        {
+            let snapshot = bg
+                .cloned()
+                .unwrap_or_else(crate::setup::BackgroundSnapshot::default_initial);
+            let mut pages = || vec![output_page(&job)];
+            super::pager::run_pager(pages(), Some(&mut pages), &snapshot, true)?;
+        }
+        selected = Some(name);
+    }
+}
+
+const OUTPUT_TAIL_BYTES: u64 = 64 * 1024;
+
+fn output_page(job: &BackgroundJob) -> super::pager::PagerPage {
+    use ratatui::style::Style;
+    use ratatui::text::{Line, Span};
+    use std::io::{Seek, SeekFrom};
+
+    let mut bytes = Vec::new();
+    let read = std::fs::File::open(&job.log).and_then(|mut file| {
+        let start = file.metadata()?.len().saturating_sub(OUTPUT_TAIL_BYTES);
+        file.seek(SeekFrom::Start(start))?;
+        file.take(OUTPUT_TAIL_BYTES).read_to_end(&mut bytes)
+    });
+    let output = match read {
+        Ok(_) => crate::tui::strip_ansi(&String::from_utf8_lossy(&bytes)),
+        Err(e) => format!("could not read {}: {e}", job.log.display()),
+    };
+    let theme = crate::theme::theme();
+    let width = crossterm::terminal::size()
+        .map_or(84, |(cols, _)| usize::from(cols.saturating_sub(6)))
+        .clamp(20, 84);
+    let styled = |text: &str, color| {
+        crate::composer::transcript::wrap_styled_line(
+            Line::from(Span::styled(
+                text.replace('\t', "    "),
+                Style::default().fg(color),
+            )),
+            width,
+        )
+    };
+    let lines = job
+        .command
+        .lines()
+        .flat_map(|line| styled(line, theme.text_dim))
+        .chain([Line::default()])
+        .chain(output.lines().flat_map(|line| {
+            let shown = line.trim_end_matches('\r').rsplit('\r').next();
+            styled(shown.unwrap_or_default(), theme.text_body)
+        }))
+        .collect();
+    super::pager::PagerPage {
+        tab: job.id.clone(),
+        lines,
+    }
 }
 
 pub(crate) fn spawn_footer_poller() {

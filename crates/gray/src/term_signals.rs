@@ -50,8 +50,8 @@ fn title_sequence(title: Title, cwd: &Path) -> Option<String> {
     let dir = dir_label(cwd);
     match title {
         Title::Off => None,
-        Title::Idle => Some(format!("\x1b]0;{dir} · gray\x07")),
-        Title::Working => Some(format!("\x1b]0;● {dir} · gray\x07")),
+        Title::Idle => Some(format!("\x1b]0;{dir} · Gray\x07")),
+        Title::Working => Some(format!("\x1b]0;● {dir} · Gray\x07")),
     }
 }
 
@@ -147,7 +147,7 @@ pub(crate) fn notify(title: &str, body: &str) -> bool {
     let title = clean(title);
     let body = clean(body);
     let title = if title.trim().is_empty() {
-        "gray".to_string()
+        "Gray".to_string()
     } else {
         title
     };

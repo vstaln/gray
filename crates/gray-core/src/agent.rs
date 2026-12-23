@@ -323,6 +323,14 @@ pub trait ToolExecutor: Send + Sync {
         false
     }
 
+    fn has_foreground_command(&self) -> bool {
+        false
+    }
+
+    fn background_foreground_commands(&self) -> bool {
+        false
+    }
+
     fn execute(
         &self,
         ctx: &ToolContext,
@@ -334,6 +342,8 @@ pub trait ToolExecutor: Send + Sync {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackgroundJob {
     pub id: String,
+    pub command: String,
+    pub log: std::path::PathBuf,
     pub elapsed: Duration,
 
     pub stopping: bool,
@@ -448,6 +458,34 @@ impl KeyReply {
             action,
             clear_badge: v.get("badge").is_some_and(|b| b.is_null()),
         })
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Mention {
+    pub label: String,
+    pub detail: String,
+    pub insert: String,
+}
+
+impl Mention {
+    pub fn list_from_result(v: &serde_json::Value) -> Vec<Self> {
+        let text = |item: &serde_json::Value, key: &str| {
+            item.get(key).and_then(|t| t.as_str()).map(str::to_string)
+        };
+        v.get("items")
+            .and_then(|i| i.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|item| {
+                let label = text(item, "label").filter(|l| !l.is_empty())?;
+                Some(Self {
+                    detail: text(item, "detail").unwrap_or_default(),
+                    insert: text(item, "insert").unwrap_or_else(|| label.clone()),
+                    label,
+                })
+            })
+            .collect()
     }
 }
 
@@ -670,6 +708,10 @@ pub trait PluginHooks: Send + Sync {
 
     async fn input_key(&self, _press: &KeyPress) -> Option<KeyReply> {
         None
+    }
+
+    async fn input_mention(&self, _query: &str) -> Vec<Mention> {
+        Vec::new()
     }
 
     async fn agent_before_start(&self) -> Option<String> {

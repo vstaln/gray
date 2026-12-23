@@ -274,6 +274,8 @@ impl Tui {
             false
         };
         let cache_ticking = self.cache_remaining().is_some();
+        let cache_expired =
+            std::mem::replace(&mut self.cache_was_warm, cache_ticking) && !cache_ticking;
         let footer_changed = crate::statusline::version() != self.status_line_seen;
         if self.intro_started.is_none() {
             self.tick_replay();
@@ -284,6 +286,7 @@ impl Tui {
             && !self.plugin_widget.active()
             && !widget_changed
             && !cache_ticking
+            && !cache_expired
             && !footer_changed
             && !hint_cleared
         {

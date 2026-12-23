@@ -17,7 +17,9 @@ mod margins;
 pub(crate) mod rows;
 
 pub(crate) use crate::tui::strip_ansi;
-pub(crate) use boxes::{is_media_stub_text, media_stub_saved_path, render_markdown_lines};
+pub(crate) use boxes::{
+    is_media_stub_text, media_stub_saved_path, redraw_tables, render_markdown_lines,
+};
 pub(crate) use cards::{format_tool_box_lines, format_tool_box_lines_multi};
 pub(crate) use rows::{
     GUTTER, format_user_prompt_lines, left_pad, prose_width, thinking_fragment_rows,
@@ -149,7 +151,17 @@ pub(crate) fn layout_history(
                     format_tool_box_lines_multi(header, body, links, w).0,
                 );
             }
-            TranscriptEntry::StyledLines { lines, .. } => place(&mut out, &mut owed, lines.clone()),
+            TranscriptEntry::StyledLines {
+                lines,
+                table_source,
+                ..
+            } => {
+                let rows = match table_source {
+                    Some(source) => redraw_tables(source, lines, w).0,
+                    None => lines.clone(),
+                };
+                place(&mut out, &mut owed, rows);
+            }
             TranscriptEntry::ThinkingRun(text) => {
                 place(
                     &mut out,
@@ -225,6 +237,7 @@ pub(crate) fn attach_stream_punctuation(
         entries.push(super::TranscriptEntry::StyledLines {
             lines: vec![Line::from(suffix.to_string())],
             hyperlinks: Vec::new(),
+            table_source: None,
         });
         cap_history_entries(entries);
         return None;
@@ -233,6 +246,7 @@ pub(crate) fn attach_stream_punctuation(
     entries.push(super::TranscriptEntry::StyledLines {
         lines: vec![Line::from(suffix.to_string())],
         hyperlinks: Vec::new(),
+        table_source: None,
     });
     cap_history_entries(entries);
     None
@@ -533,7 +547,11 @@ impl Tui {
                 let hyperlinks = view.hyperlinks.to_vec();
                 let offset = t.committed_markdown_lines;
                 t.committed_markdown_lines = frozen_len;
-                t.push_styled_lines_with_hyperlinks(new_lines, &hyperlinks, offset);
+                let end = t.markdown_renderer.frozen_source_len();
+                let source =
+                    t.markdown_renderer.source()[t.committed_markdown_bytes..end].to_string();
+                t.committed_markdown_bytes = end;
+                t.push_markdown_lines(new_lines, &hyperlinks, offset, &source);
             });
         }
         self.feeding_markdown = was_feeding;

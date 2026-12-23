@@ -988,7 +988,7 @@ async fn update_inner(target: &str, check: bool) -> anyhow::Result<Vec<UpdateRow
                 UpdateRow::new(
                     name,
                     UpdateAction::NeedsUpdate(format!(
-                        "registered executable {} is not gray's copy — reinstall it from the index to let gray update it",
+                        "registered executable {} is not Gray's copy — reinstall it from the index to let Gray update it",
                         exe.display()
                     )),
                 )
