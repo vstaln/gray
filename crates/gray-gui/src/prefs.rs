@@ -264,6 +264,11 @@ pub fn looks() -> Vec<String> {
     names
 }
 
+pub enum Art {
+    BuiltIn(&'static str),
+    File(PathBuf),
+}
+
 #[derive(Clone, Default)]
 pub struct Prefs {
     pub own: Map<String, Value>,
@@ -415,20 +420,20 @@ impl Prefs {
         })
     }
 
-    pub fn art(&self) -> Option<gpui_kit::ImageSource> {
+    pub fn art(&self) -> Option<Art> {
         if self.plain() {
             return None;
         }
         let said = self.text("art", "");
         let name = said.to_lowercase();
         if let Some(name) = crate::assets::ART.into_iter().find(|n| *n == name) {
-            return Some(SharedString::from(format!("art/{name}.png")).into());
+            return Some(Art::BuiltIn(name));
         }
         let path = match said.strip_prefix("~/") {
             Some(rest) => PathBuf::from(std::env::var_os("HOME")?).join(rest),
             None => PathBuf::from(said),
         };
-        path.is_file().then(|| path.into())
+        path.is_file().then_some(Art::File(path))
     }
 
     pub fn art_in_chats(&self) -> bool {
@@ -577,6 +582,19 @@ impl Prefs {
                     changed: true,
                 }),
         );
+        for action in crate::actions::all() {
+            let taken = |k: &String| out.iter().any(|s| s.keys.as_ref() == Some(k));
+            let keys = match own.get(&action.id) {
+                Some(v) => parsed(v),
+                None => action.keys.filter(|k| !taken(k)),
+            };
+            out.push(Shortcut {
+                changed: own.contains_key(&action.id),
+                title: action.title.unwrap_or(action.plugin),
+                id: action.id,
+                keys,
+            });
+        }
         out
     }
 }
@@ -623,7 +641,11 @@ fn put(map: &mut Map<String, Value>, at: &[&str], value: Option<Value>) {
 
 pub fn stamps() -> Vec<(PathBuf, Option<SystemTime>)> {
     let home = gray_home();
-    let mut files = vec![path(), home.join("plugins").join("lock.json")];
+    let mut files = vec![
+        path(),
+        home.join("plugins").join("lock.json"),
+        home.join("keybindings.json"),
+    ];
     let own = crate::data_dir();
     for dir in [
         home.join("themes"),

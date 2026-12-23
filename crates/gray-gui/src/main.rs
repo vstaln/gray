@@ -1,5 +1,6 @@
 #![recursion_limit = "256"]
 
+mod actions;
 mod app;
 mod assets;
 mod basics;
@@ -9,6 +10,7 @@ mod dither;
 mod engine;
 mod files;
 mod git;
+mod hexart;
 mod home;
 mod icons;
 mod jobs;

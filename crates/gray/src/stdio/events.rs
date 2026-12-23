@@ -61,6 +61,13 @@ pub(crate) fn emit_say(level: &str, text: &str) {
     );
 }
 
+pub(crate) fn emit_say_in_turn(text: &str) {
+    emit(
+        Event::Say,
+        json!({"level": "info", "kind": "in_turn", "text": strip_ansi(text)}),
+    );
+}
+
 pub(crate) fn emit_say_lines(lines: &[ratatui::text::Line<'static>]) {
     let text = lines
         .iter()

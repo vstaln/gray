@@ -29,11 +29,21 @@ pub enum Kind {
     Tool(Tool),
     Notice { level: Level, text: String },
     Compacted,
+    Report(Report),
+}
+
+pub struct Report {
+    pub name: String,
+    pub text: String,
+    pub files: Vec<PathBuf>,
+    pub failed: bool,
+    pub took: u64,
 }
 
 pub struct Item {
     pub kind: Kind,
     pub open: Option<bool>,
+    pub whole: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -98,6 +108,14 @@ pub fn clock(at: u64) -> String {
     let same = at.date_naive() == now.date_naive();
     at.format(if same { "%H:%M" } else { "%-d %b, %H:%M" })
         .to_string()
+}
+
+pub fn took(ms: u64) -> String {
+    match ms / 1000 {
+        s if s < 60 => format!("{}s", s.max(1)),
+        s if s < 3600 => format!("{}m {}s", s / 60, s % 60),
+        s => format!("{}h {}m", s / 3600, s % 3600 / 60),
+    }
 }
 
 pub fn ago(at: u64) -> String {
@@ -255,7 +273,15 @@ fn args_of(v: &Value) -> Value {
 
 impl Item {
     fn new(kind: Kind) -> Self {
-        Self { kind, open: None }
+        Self {
+            kind,
+            open: None,
+            whole: false,
+        }
+    }
+
+    pub fn asks(&self) -> bool {
+        matches!(self.kind, Kind::User { .. } | Kind::Report(_))
     }
 
     fn is_work(&self) -> bool {
@@ -273,6 +299,24 @@ impl Turn {
 
     pub fn push(&mut self, kind: Kind) {
         self.items.push(Item::new(kind));
+    }
+
+    pub fn ask(&mut self, item: &Value) {
+        let files = files_of(&item["attachments"]);
+        let text = text_of(item, "text");
+        self.push(match item["kind"] == "report" {
+            true => Kind::Report(Report {
+                name: text_of(item, "name"),
+                text,
+                files,
+                failed: item["failed"] == true,
+                took: item["elapsed_ms"].as_u64().unwrap_or_default(),
+            }),
+            false => Kind::User {
+                text: unmarked(text, files.len()),
+                files,
+            },
+        });
     }
 
     pub fn say(&mut self, delta: &str) {
@@ -361,11 +405,6 @@ impl Turn {
     }
 
     pub fn headline(&self) -> String {
-        let took = |ms: u64| match ms / 1000 {
-            s if s < 60 => format!("{}s", s.max(1)),
-            s if s < 3600 => format!("{}m {}s", s / 60, s % 60),
-            s => format!("{}h {}m", s / 3600, s % 3600 / 60),
-        };
         if self.running {
             let (verb, subject) = self.current();
             return format!("{verb} {subject}").trim_end().to_string();
@@ -478,7 +517,7 @@ impl Turn {
         let told = self.running || stopped || !foldable || self.open.unwrap_or_else(part);
         let mut head = !headed;
         for (i, item) in self.items.iter().enumerate() {
-            let user = matches!(item.kind, Kind::User { .. });
+            let user = item.asks();
             if !head && (!user || i > 0) {
                 out.push(Row::Head(t));
                 head = true;
@@ -487,7 +526,7 @@ impl Turn {
             let shown = match (steps.of(item), &item.kind) {
                 (Some(Fold::Hidden), _) => failed,
                 (Some(mode), _) => self.open.unwrap_or(mode == Fold::Open),
-                (_, Kind::User { .. }) => true,
+                (_, Kind::User { .. } | Kind::Report(_)) => true,
                 (_, Kind::Notice { level, .. }) if *level != Level::Info => true,
                 _ => told || i >= end,
             };
@@ -546,9 +585,9 @@ pub fn from_history(items: &[Value]) -> Vec<Turn> {
             && turns
                 .last()
                 .and_then(|t| t.items.last())
-                .is_some_and(|i| matches!(i.kind, Kind::Tool(_) | Kind::User { .. }));
+                .is_some_and(|i| matches!(i.kind, Kind::Tool(_)) || i.asks());
         let opens = match kind {
-            "user" => !steering,
+            "user" | "report" => !steering,
             "turn_end" => false,
             _ => turns.is_empty(),
         };
@@ -560,11 +599,7 @@ pub fn from_history(items: &[Value]) -> Vec<Turn> {
         };
         closed = false;
         match kind {
-            "user" => {
-                let files = files_of(&item["attachments"]);
-                let text = unmarked(text_of(item, "text"), files.len());
-                turn.push(Kind::User { text, files });
-            }
+            "user" | "report" => turn.ask(item),
             "thinking" => {
                 turn.push(Kind::Thinking(text_of(item, "text").trim().to_string()));
             }

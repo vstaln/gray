@@ -47,7 +47,7 @@ turn, `{"steered": true}` if the running turn consumed them.
 | `set_model` | `provider?`, `model?`, `effort?` | `/models` semantics, incl. variant suffixes and clamping; at least one field |
 | `status` | — | session/model/context/usage snapshot, `turn_in_flight`, `queued_inputs` |
 | `list_sessions` | `all?`, `limit?` | saved sessions for this cwd, newest first |
-| `history` | `session?` | a saved session as ordered `items` (`user`, `thinking`, `text`, `tool`, `notice`, `compacted`, `turn_end`), compacted turns included; reads the file without opening the session |
+| `history` | `session?` | a saved session as ordered `items` (`user`, `thinking`, `text`, `tool`, `report`, `notice`, `compacted`, `turn_end`), compacted turns included; reads the file without opening the session |
 | `resume` | `session`, `last?`, `all?` | `/resume` through the real handler |
 | `rewind` | `text`, `skip?`, `files?` | `/undo` back to a chosen message, dropping it and everything after it; see Rewind |
 | `jobs` | — | running background jobs, also during a turn: `jobs` = `[{id, elapsed_ms, stopping, log, output}]`, where `output` is the end of the log |
@@ -61,7 +61,7 @@ Turn-local events carry `turn_id` + `req`; ambient ones carry `req: null`.
 | type | fields |
 |------|--------|
 | `hello` | `gray_version`, `cwd`, `model`, `effort`, `provider_id`, `base_url`, `unconfigured` (always the first row) |
-| `turn_start` | `prompt` |
+| `turn_start` | `prompt`, `items?` (background turns: the prompt as `history` items) |
 | `text` | `delta` |
 | `thinking` | `delta` |
 | `tool_start` | `id`, `name` |
@@ -73,7 +73,7 @@ Turn-local events carry `turn_id` + `req`; ambient ones carry `req: null`.
 | `steered` | `text` |
 | `compacted` | `tokens_before/after`, `messages_before/after`, `reason` |
 | `notice` | `kind`, `cause` |
-| `say` | `level`, `text`, `kind?` — anything the REPL would print |
+| `say` | `level`, `text`, `kind?` — anything the REPL would print; `in_turn` repeats in the next `turn_start` `items` |
 | `ask` | `ask_id`, `questions` — answer with `approve` |
 | `turn_end` | `ok`, `interrupted`, `usage`, `error?` (errors arrive as `say` before it) |
 | `result` | `id`, `ok`, `error?` and the payload keys inline; `req` equals `id`, `turn_id` is set only when the result closes that turn |
