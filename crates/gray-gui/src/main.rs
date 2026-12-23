@@ -2,8 +2,10 @@
 
 mod app;
 mod assets;
+mod basics;
 mod changes;
 mod content;
+
 mod dither;
 mod engine;
 mod files;

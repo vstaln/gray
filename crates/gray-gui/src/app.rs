@@ -10,6 +10,7 @@ use gpui_kit::component::{ActiveTheme, WindowExt};
 use gpui_kit::*;
 use serde_json::{Map, Value, json};
 
+use crate::basics;
 use crate::changes::{self, Note, Review};
 use crate::content::Seek;
 use crate::engine::{Engine, EngineMsg, query};
@@ -259,6 +260,7 @@ pub enum Act {
     Settings,
     Tab(Tab),
     Set(Vec<&'static str>, Option<Value>),
+    Basic(&'static str, bool),
     Look(Option<String>),
     SaveLook,
     Clear,
@@ -3058,6 +3060,11 @@ impl Gray {
                 self.refocus(window, cx);
             }
             Act::Set(at, value) => self.save(&at, value, window, cx),
+            Act::Basic(key, on) => {
+                if let Err(e) = basics::save(key, on) {
+                    complain(e, window, cx);
+                }
+            }
             Act::Look(name) => {
                 self.save(&["look"], name.map(|n| json!(n)), window, cx);
             }
