@@ -1298,14 +1298,19 @@ impl Gray {
                 .text_color(ink.mute)
                 .child("Context compacted")
                 .into_any_element(),
-            Kind::Relay { from, text, files } => {
+            Kind::Relay {
+                from,
+                name,
+                text,
+                files,
+            } => {
                 let chat = self.sessions.iter().find(|s| s.id == *from);
-                let title = chat.map_or(from.as_str(), |s| s.title.as_str());
+                let title = chat.map(|s| &s.title).or(name.as_ref()).unwrap_or(from);
                 let title = match title.char_indices().nth(40) {
-                    Some((cut, _)) => format!("{}…", title[..cut].trim_end()),
-                    None => title.to_string(),
+                    Some((cut, _)) if !self.unfolded(side, t, i) => format!("{}…", title[..cut].trim_end()),
+                    _ => title.to_string(),
                 };
-                let source = chat.map(|s| s.id.clone());
+                let source = name.as_ref().map(|_| from.clone());
                 let detail = v_flex()
                     .pl(px(24.))
                     .pt(px(4.))

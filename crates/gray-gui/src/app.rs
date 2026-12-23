@@ -1048,6 +1048,7 @@ impl Gray {
             .map(|s| s.title.clone())
             .filter(|t| t != "Untitled");
         listed
+            .or_else(|| live::title(conv.session.as_deref()?))
             .or_else(|| {
                 conv.turns
                     .iter()
@@ -1879,6 +1880,7 @@ impl Gray {
             .iter()
             .find(|s| s.id == id)
             .map(|s| s.cwd.clone())
+            .or_else(|| live::folder(id))
         else {
             return;
         };
@@ -4447,8 +4449,13 @@ impl Gray {
                     json!({"notice": text, "level": format!("{level:?}")})
                 }
                 Kind::Compacted => json!("compacted"),
-                Kind::Relay { from, text, files } => json!({
-                    "relay": from, "text": text, "files": files,
+                Kind::Relay {
+                    from,
+                    name,
+                    text,
+                    files,
+                } => json!({
+                    "relay": from, "name": name, "text": text, "files": files,
                 }),
                 Kind::Report(r) => json!({
                     "report": r.name, "text": r.text, "files": r.files, "failed": r.failed,

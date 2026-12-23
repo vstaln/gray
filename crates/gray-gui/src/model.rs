@@ -38,6 +38,7 @@ pub enum Kind {
     Report(Report),
     Relay {
         from: String,
+        name: Option<String>,
         text: String,
         files: Vec<PathBuf>,
     },
@@ -322,6 +323,7 @@ impl Turn {
         self.push(match item["kind"].as_str() {
             Some("relay") => Kind::Relay {
                 from: text_of(item, "from"),
+                name: crate::live::name(&text_of(item, "from")),
                 text,
                 files,
             },
