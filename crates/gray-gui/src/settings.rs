@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use crate::app::{Act, Gray, Kinds, Tab};
 use crate::icons::GIcon;
+use crate::model::Fold;
 use crate::prefs::{CODE_SIZE, DENSITIES, TEXT_SIZE, WIDTHS, label, looks, number};
 use crate::theme::{Ink, Mode, Skin, hex, ink, titled};
 use crate::view::spinner;
@@ -56,6 +57,7 @@ impl Gray {
         ink: &Ink,
         cx: &mut Context<Self>,
     ) -> Div {
+        let ring = cx.theme().ring;
         let mut out = h_flex()
             .p(px(3.))
             .gap(px(2.))
@@ -68,6 +70,10 @@ impl Gray {
                     .h(ink.row(28.))
                     .rounded(ink.round)
                     .px(px(12.))
+                    .tab_index(0)
+                    .border_1()
+                    .border_color(transparent_black())
+                    .focus_visible(|s| s.border_color(ring))
                     .text_size(ink.size(13.))
                     .cursor_pointer()
                     .text_color(if on { ink.text } else { ink.mute })
@@ -155,8 +161,13 @@ impl Gray {
         ink: &Ink,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let ring = cx.theme().ring;
         h_flex()
             .id(SharedString::from(format!("{kind:?}")))
+            .tab_index(0)
+            .border_1()
+            .border_color(transparent_black())
+            .focus_visible(|s| s.border_color(ring))
             .h(ink.size(28.))
             .px(px(8.))
             .gap(px(6.))
@@ -345,8 +356,13 @@ impl Gray {
     fn look(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
         let worn = self.prefs.look();
         let name = worn.unwrap_or("None").to_string();
+        let ring = cx.theme().ring;
         let picker = h_flex()
             .id("looks")
+            .tab_index(0)
+            .border_1()
+            .border_color(transparent_black())
+            .focus_visible(|s| s.border_color(ring))
             .h(ink.row(28.))
             .px(px(8.))
             .gap(px(6.))
@@ -493,6 +509,13 @@ impl Gray {
         } else {
             "left"
         };
+        let steps = self.prefs.steps();
+        let shown = |mode| match mode {
+            Fold::Hidden => "hidden",
+            Fold::Folded => "folded",
+            Fold::Open => "open",
+        };
+        let modes = [("Hidden", "hidden"), ("Folded", "folded"), ("Open", "open")];
         let asked = if self.prefs.headline() {
             "headline"
         } else {
@@ -513,13 +536,18 @@ impl Gray {
                 self.options(vec!["pane", "side"], pane, &sides, ink, cx),
                 ink,
             ))
+            .child(row(
+                "Notifications",
+                self.switch("Notifications", vec!["notify"], self.prefs.notify(), cx),
+                ink,
+            ))
             .child(section("Conversation", ink))
             .child(row(
                 "Your messages",
                 self.options(
                     vec!["question"],
                     asked,
-                    &[("Headline", "headline"), ("Bubble", "bubble")],
+                    &[("Bubble", "bubble"), ("Headline", "headline")],
                     ink,
                     cx,
                 ),
@@ -527,13 +555,13 @@ impl Gray {
             ))
             .child(row("Width", width, ink))
             .child(row(
-                "Keep steps open",
-                self.switch(
-                    "Keep steps open",
-                    vec!["open_steps"],
-                    self.prefs.open_steps(),
-                    cx,
-                ),
+                "Thinking",
+                self.options(vec!["thinking"], shown(steps.thinking), &modes, ink, cx),
+                ink,
+            ))
+            .child(row(
+                "Tools",
+                self.options(vec!["tools"], shown(steps.tools), &modes, ink, cx),
                 ink,
             ))
             .child(section("Sidebar", ink))

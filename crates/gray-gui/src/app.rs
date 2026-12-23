@@ -14,7 +14,7 @@ use crate::engine::{Engine, EngineMsg, query};
 use crate::files::{Node, Shown};
 use crate::git;
 use crate::icons::{self, GIcon};
-use crate::model::{self, Kind, Level, Row, Turn, clock, day, text_of};
+use crate::model::{self, Fold, Kind, Level, Row, Turn, clock, day, text_of};
 use crate::plugins::{self, Field, Plugin};
 use crate::prefs::{self, COMMANDS, Prefs, Shortcut};
 use crate::theme::{self, Skin};
@@ -40,6 +40,8 @@ fn bind_keys(base: &[KeyBinding], prefs: &Prefs, cx: &mut App) {
         ]);
     }
 }
+
+pub const RECENT: &str = "*recent";
 
 fn lane_name(provider: &Value) -> String {
     let name = text_of(provider, "name");
@@ -92,6 +94,21 @@ pub struct Session {
 pub struct Prompt {
     pub text: String,
     pub files: Vec<PathBuf>,
+    pub sent: bool,
+}
+
+impl Prompt {
+    pub fn new(text: String, files: Vec<PathBuf>) -> Self {
+        Self {
+            text,
+            files,
+            sent: false,
+        }
+    }
+
+    pub fn steers(&self) -> bool {
+        self.files.is_empty() && !self.text.starts_with('/')
+    }
 }
 
 pub struct Ask {
@@ -111,6 +128,8 @@ pub struct Talk {
     pub composer: Entity<TextareaState>,
     pub rows: Vec<Row>,
     pub list: ListState,
+    pub slack: Pixels,
+    pub drawn: bool,
 }
 
 #[derive(Default)]
@@ -142,6 +161,7 @@ pub struct Conv {
     stale: bool,
     pub running: bool,
     worked: bool,
+    halting: bool,
     fresh: bool,
     twin: bool,
     pub loading: bool,
@@ -252,8 +272,21 @@ pub struct Picker {
     pub lane: String,
 }
 
+impl Picker {
+    fn opening(&self) -> Vec<Choice> {
+        let chats = self.all.iter().filter(|c| c.group == "Chats").count();
+        let hidden = 8..chats.max(8);
+        let all = self.all.iter().enumerate();
+        all.filter(|(i, _)| !hidden.contains(i))
+            .take(200)
+            .map(|(_, c)| c.clone())
+            .collect()
+    }
+}
+
 pub struct Gray {
     pub convs: Vec<Conv>,
+    pub pointed: Option<(usize, usize)>,
     pub talks: [Talk; 2],
     pub at: usize,
     pub home: bool,
@@ -295,6 +328,7 @@ pub struct Gray {
     pub veiled: (bool, bool),
     pub root_focus: FocusHandle,
     pub pinned: Vec<String>,
+    recent: Vec<(String, String)>,
     pub prefs: Prefs,
     pub skins: Vec<Skin>,
     pub swatches: Vec<(&'static str, Entity<ColorPickerState>)>,
@@ -361,6 +395,18 @@ fn reading_dir(cwd: &Path) -> PathBuf {
     }
 }
 
+fn typed_folder(text: &str) -> Option<PathBuf> {
+    let text = text.trim();
+    let path = match text.strip_prefix('~') {
+        Some("") => home(),
+        Some(rest) => home().join(rest.strip_prefix('/')?),
+        None => PathBuf::from(text),
+    };
+    (path.is_absolute() && path.is_dir()).then(|| path.components().collect())
+}
+
+const LOOSE: usize = 400_000;
+
 fn score(query: &str, text: &str) -> Option<usize> {
     let text = text.to_lowercase();
     let mut total = 0;
@@ -389,6 +435,24 @@ impl Gray {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
+        let recent = saved["models"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| Some((m[0].as_str()?.into(), m[1].as_str()?.into())))
+            .collect();
+        let (me, main) = (cx.weak_entity(), window.window_handle());
+        cx.on_system_notification_response(move |answer, cx| {
+            let Ok(key) = answer.tag.parse() else { return };
+            let _ = main.update(cx, |_, window, cx| {
+                window.activate_window();
+                let _ = me.update(cx, |this, cx| {
+                    if this.known(key).is_some() {
+                        this.show(0, key, window, cx);
+                    }
+                });
+            });
+        });
         let base_keys: Vec<KeyBinding> = cx.key_bindings().borrow().bindings().cloned().collect();
         App::on_action(cx, |run: &Run, cx| {
             if run.0 == "quit" {
@@ -409,6 +473,8 @@ impl Gray {
             list.set_follow_mode(FollowMode::Tail);
             Talk {
                 key: 0,
+                slack: px(0.),
+                drawn: false,
                 composer: cx.new(|cx| {
                     TextareaState::new(window, cx)
                         .auto_grow(1, 12)
@@ -531,6 +597,7 @@ impl Gray {
         let mut this = Self {
             convs: Vec::new(),
             talks,
+            pointed: None,
             at: 0,
             home: false,
             boxed: true,
@@ -577,6 +644,7 @@ impl Gray {
             side: Vec::new(),
             side_list: ListState::new(0, ListAlignment::Top, px(300.)),
             pinned: strings(&saved["pinned"]),
+            recent,
             prefs: Prefs::default(),
             skins: Vec::new(),
             swatches,
@@ -833,6 +901,7 @@ impl Gray {
             "width": self.sidebar_width,
             "pane": self.pane_width,
             "pinned": self.pinned,
+            "models": self.recent,
             "archived": self.archived,
             "tabs": tabs,
             "folder": self.conv_at(0).cwd,
@@ -891,7 +960,7 @@ impl Gray {
 
     fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.stamps = prefs::stamps();
-        let steps = self.prefs.open_steps();
+        let steps = self.prefs.steps();
         let problem = self.prefs.problem.clone();
         match Prefs::load() {
             Ok(prefs) => self.prefs = prefs,
@@ -926,10 +995,12 @@ impl Gray {
         }
         bind_keys(&self.base_keys, &self.prefs, cx);
         self.paint(window, cx);
-        let open = self.prefs.open_steps();
-        if steps != open {
+        if steps != self.prefs.steps() {
             for turn in self.convs.iter_mut().flat_map(|c| &mut c.turns) {
-                turn.open = open;
+                turn.open = None;
+                for item in &mut turn.items {
+                    item.open = None;
+                }
             }
         }
         for talk in &self.talks {
@@ -1103,10 +1174,28 @@ impl Gray {
             "next" => return self.step_session(1, window, cx),
             "previous" => return self.step_session(-1, window, cx),
             "stop" if self.conv().running => Act::Stop,
+            "steps" if !self.home && self.settings.is_none() => {
+                if let Some(row) = self.last_steps() {
+                    self.toggle(self.at, row, cx);
+                    let talk = &self.talks[self.at];
+                    if let Some(ix) = talk.rows.iter().position(|r| *r == row) {
+                        talk.list.scroll_to_reveal_item(ix);
+                    }
+                }
+                return;
+            }
             "quit" => return cx.quit(),
             _ => return,
         };
         self.act(act, window, cx);
+    }
+
+    fn last_steps(&self) -> Option<Row> {
+        let talk = &self.talks[self.at];
+        let turns = &self.conv().turns;
+        let last = turns.len().checked_sub(1)?;
+        let row = Row::Head(last);
+        (turns[last].foldable(self.prefs.steps()) && talk.rows.contains(&row)).then_some(row)
     }
 
     fn record(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -1197,10 +1286,10 @@ impl Gray {
     }
 
     fn sync(&mut self, cx: &mut Context<Self>) {
-        let headline = self.prefs.headline();
+        let steps = self.prefs.steps();
         for side in 0..self.talks.len() {
             let rows = match self.known(self.talks[side].key) {
-                Some(conv) => model::rows(&conv.turns, conv.queued.len(), headline),
+                Some(conv) => model::rows(&conv.turns, conv.queued.len(), steps),
                 None => Vec::new(),
             };
             let talk = &mut self.talks[side];
@@ -1278,9 +1367,9 @@ impl Gray {
         self.picker = None;
         self.settings = None;
         self.recording = None;
-        let headline = self.prefs.headline();
+        let steps = self.prefs.steps();
         let conv = self.conv();
-        let rows = model::rows(&conv.turns, conv.queued.len(), headline);
+        let rows = model::rows(&conv.turns, conv.queued.len(), steps);
         let hint = if rows.is_empty() {
             "Ask Gray"
         } else {
@@ -1289,6 +1378,7 @@ impl Gray {
         let talk = &mut self.talks[side];
         talk.rows = rows;
         talk.list.reset(talk.rows.len());
+        talk.slack = px(0.);
         talk.list.set_follow_mode(FollowMode::Tail);
         talk.list.scroll_to_end();
         talk.composer.update(cx, |c, cx| {
@@ -1410,7 +1500,6 @@ impl Gray {
             let answer = task.await;
             let _ = this.update(cx, |this, cx| {
                 let side = this.side_of(key);
-                let steps = this.prefs.open_steps();
                 let Some(conv) = this.by_key(key).filter(|c| c.engine.is_none()) else {
                     return;
                 };
@@ -1425,9 +1514,6 @@ impl Gray {
                             match answers[0]["items"].as_array() {
                                 Some(items) => {
                                     let mut turns = model::from_history(items);
-                                    for turn in &mut turns {
-                                        turn.open = steps;
-                                    }
                                     for (new, old) in turns.iter_mut().zip(&conv.turns) {
                                         new.open = old.open;
                                         for (a, b) in new.items.iter_mut().zip(&old.items) {
@@ -1681,7 +1767,6 @@ impl Gray {
     ) {
         let side = self.side_of(key);
         let seen = self.seen(key);
-        let steps = self.prefs.open_steps();
         let Some(conv) = self.by_key(key).filter(|c| c.generation == generation) else {
             return;
         };
@@ -1741,6 +1826,9 @@ impl Gray {
         match kind.as_str() {
             "turn_start" => {
                 conv.begin(text_of(&row, "prompt"));
+                if conv.halting {
+                    conv.post("interrupt", json!({"type": "interrupt"}));
+                }
                 relist = true;
             }
             "text" => conv.turn().say(row["delta"].as_str().unwrap_or_default()),
@@ -1798,8 +1886,10 @@ impl Gray {
                     _sub: sub,
                 };
                 ask.preselect();
+                let question = text_of(ask.question(), "question");
                 conv.ask = Some(ask);
                 self.prepare_reply(key, window, cx);
+                self.tell(key, question, window, cx);
                 let calm = self.picker.is_none();
                 if seen && calm && side == Some(self.at) {
                     self.refocus(window, cx);
@@ -1817,7 +1907,7 @@ impl Gray {
                     });
                 }
                 turn.finish(ok, interrupted, Some(took));
-                turn.open = steps;
+                let broke = turn.broke();
                 conv.running = false;
                 conv.ask = None;
                 conv.post("status", json!({"type": "status"}));
@@ -1832,6 +1922,11 @@ impl Gray {
                     self.keep(cx);
                 } else if side == Some(self.at) && self.picker.is_none() {
                     self.focus_composer(self.at, window, cx);
+                }
+                self.after_turn(key, ok && !interrupted && !broke, window, cx);
+                if !interrupted && !self.known(key).is_some_and(|c| c.running) {
+                    let said = if ok && !broke { "Finished" } else { "Failed" };
+                    self.tell(key, said.into(), window, cx);
                 }
             }
             "result" => {
@@ -1868,9 +1963,6 @@ impl Gray {
                     Some("status") if ok => {
                         let status = &row["status"];
                         conv.greet(status);
-                        if status["queued_inputs"] == 0 && !conv.running {
-                            conv.queued.clear();
-                        }
                     }
                     _ => {}
                 }
@@ -1931,7 +2023,9 @@ impl Gray {
     }
 
     fn lost(&mut self, key: usize, reason: String, window: &mut Window, cx: &mut Context<Self>) {
-        let side = self.side_of(key);
+        if !reason.is_empty() && self.known(key).is_some_and(|c| c.running) {
+            self.tell(key, "Failed".into(), window, cx);
+        }
         let Some(conv) = self.by_key(key) else { return };
         conv.release();
         conv.running = false;
@@ -1941,7 +2035,7 @@ impl Gray {
             let turn = conv.turns.pop().unwrap_or_default();
             for item in turn.items {
                 if let Kind::User { text, files } = item.kind {
-                    unsent.push(Prompt { text, files });
+                    unsent.push(Prompt::new(text, files));
                 }
             }
         } else if let Some(turn) = conv.turns.last_mut().filter(|t| t.running) {
@@ -1950,6 +2044,18 @@ impl Gray {
         }
         unsent.append(&mut conv.queued);
         conv.trouble = Some(reason);
+        self.put_back(key, unsent, window, cx);
+    }
+
+    fn put_back(
+        &mut self,
+        key: usize,
+        unsent: Vec<Prompt>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let side = self.side_of(key);
+        let Some(conv) = self.by_key(key) else { return };
         let mut texts = Vec::new();
         for prompt in unsent {
             texts.push(prompt.text);
@@ -1966,9 +2072,10 @@ impl Gray {
         texts.retain(|t| !t.is_empty());
         let text = texts.join("\n\n");
         if let Some(side) = side {
-            self.talks[side]
-                .composer
-                .update(cx, |c, cx| c.set_value(text.clone(), window, cx));
+            self.talks[side].composer.update(cx, |c, cx| {
+                c.set_value(text.clone(), window, cx);
+                c.set_selected_range(text.len()..text.len(), cx);
+            });
         }
         self.redraft(slot, text, cx);
     }
@@ -2064,6 +2171,7 @@ impl Gray {
     }
 
     fn narrow(&mut self, query: &str, cx: &mut Context<Self>) {
+        let recents = self.recents();
         if let Some(picker) = &mut self.picker {
             picker.at = 0;
             picker.scroll.set_offset(point(px(0.), px(0.)));
@@ -2072,17 +2180,26 @@ impl Gray {
                     Act::Model(provider, _) => provider.clone(),
                     _ => String::new(),
                 };
-                if !picker.all.iter().any(|c| lane(c) == picker.lane) {
+                let recent = picker.lane == RECENT && !recents.is_empty();
+                if !recent && !picker.all.iter().any(|c| lane(c) == picker.lane) {
                     let used = picker.all.iter().find(|c| c.icon == GIcon::Check);
                     picker.lane = used.or(picker.all.first()).map(lane).unwrap_or_default();
                 }
-                let mine = picker.all.iter().filter(|c| lane(c) == picker.lane);
-                picker.shown = mine.cloned().collect();
+                picker.shown = if recent {
+                    let named = |(provider, id): &(String, String)| {
+                        let same = |c: &&Choice| matches!(&c.act, Act::Model(p, m) if p == provider && m == id);
+                        picker.all.iter().find(same).cloned()
+                    };
+                    recents.iter().filter_map(named).collect()
+                } else {
+                    let mine = picker.all.iter().filter(|c| lane(c) == picker.lane);
+                    mine.cloned().collect()
+                };
                 let used = picker.shown.iter().position(|c| c.icon == GIcon::Check);
                 picker.at = used.unwrap_or_default();
                 picker.scroll.scroll_to_item(picker.at);
             } else if query.trim().is_empty() {
-                picker.shown = picker.all.iter().take(200).cloned().collect();
+                picker.shown = picker.opening();
             } else {
                 let mut found: Vec<(usize, &Choice)> = picker
                     .all
@@ -2091,18 +2208,43 @@ impl Gray {
                         score(query, &c.title)
                             .or_else(|| {
                                 score(query, &format!("{} {}", c.title, c.detail))
-                                    .filter(|s| *s < 400_000)
+                                    .filter(|s| *s < LOOSE)
                                     .map(|s| s + 200_000)
                             })
                             .map(|s| (s, c))
                     })
                     .collect();
-                found.sort_by_key(|(s, c)| (c.group, *s));
+                if picker.kind == Kinds::Everything && found.iter().any(|(s, _)| *s < LOOSE) {
+                    found.retain(|(s, _)| *s < LOOSE);
+                }
+                let mut groups: Vec<&str> = Vec::new();
+                for choice in &picker.all {
+                    if !groups.contains(&choice.group) {
+                        groups.push(choice.group);
+                    }
+                }
+                found.sort_by_key(|(s, c)| (groups.iter().position(|g| *g == c.group), *s));
                 picker.shown = found
                     .into_iter()
                     .take(200)
                     .map(|(_, c)| c.clone())
                     .collect();
+                if picker.kind == Kinds::Folders
+                    && let Some(path) = typed_folder(query)
+                {
+                    let same = |c: &Choice| matches!(&c.act, Act::Folder(p) if *p == path);
+                    picker.shown.retain(|c| !same(c));
+                    picker.shown.insert(
+                        0,
+                        Choice {
+                            icon: GIcon::Folder,
+                            title: folder_name(&path),
+                            detail: path.display().to_string(),
+                            group: "",
+                            act: Act::Folder(path),
+                        },
+                    );
+                }
                 let name = query.split_whitespace().collect::<Vec<_>>().join("-");
                 if picker.kind == Kinds::Branches && !picker.all.iter().any(|c| c.title == name) {
                     picker.shown.push(Choice {
@@ -2299,30 +2441,39 @@ impl Gray {
             }
             Kinds::Everything => {
                 let shortcuts = self.prefs.shortcuts();
-                let mut out: Vec<Choice> = COMMANDS
-                    .iter()
-                    .zip(&shortcuts)
-                    .filter(|(c, _)| match c.id {
-                        "search" | "next" | "previous" => false,
-                        "effort" => !self.efforts().is_empty(),
-                        "stop" => self.conv().running,
-                        _ => true,
-                    })
-                    .map(|(c, s)| {
-                        let keys = s.keys.as_deref().map(prefs::label).unwrap_or_default();
-                        choice(c.icon, c.title, &keys, Act::Run(c.id))
-                    })
-                    .collect();
-                out.push(choice(GIcon::Plug, "Plugins", "", Act::Tab(Tab::Plugins)));
-                out.extend(commands);
-                out.extend(self.sessions.iter().map(|s| {
+                let grouped = |group, mut c: Choice| {
+                    c.group = group;
+                    c
+                };
+                let chats = self.sessions.iter().map(|s| {
                     choice(
                         GIcon::Inbox,
                         &s.title,
                         &folder_name(&s.cwd),
                         Act::Open(s.id.clone()),
                     )
-                }));
+                });
+                let mut out: Vec<Choice> = chats.map(|c| grouped("Chats", c)).collect();
+                let own = COMMANDS
+                    .iter()
+                    .zip(&shortcuts)
+                    .filter(|(c, _)| match c.id {
+                        "search" | "next" | "previous" => false,
+                        "effort" => !self.efforts().is_empty(),
+                        "stop" => self.conv().running,
+                        "steps" => self.last_steps().is_some(),
+                        _ => true,
+                    })
+                    .map(|(c, s)| {
+                        let keys = s.keys.as_deref().map(prefs::label).unwrap_or_default();
+                        choice(c.icon, c.title, &keys, Act::Run(c.id))
+                    });
+                let plugins = choice(GIcon::Plug, "Plugins", "", Act::Tab(Tab::Plugins));
+                out.extend(
+                    own.chain([plugins])
+                        .chain(commands)
+                        .map(|c| grouped("Commands", c)),
+                );
                 out
             }
         }
@@ -2352,10 +2503,23 @@ impl Gray {
     }
 
     pub fn lanes(&self) -> Vec<(String, String)> {
-        self.providers()
+        let recent = !self.recents().is_empty();
+        let recent = recent.then(|| (RECENT.to_string(), "Recent".to_string()));
+        let named = self
+            .providers()
             .filter(|p| p["models"].as_array().is_some_and(|m| !m.is_empty()))
-            .map(|p| (text_of(p, "id"), lane_name(p)))
-            .collect()
+            .map(|p| (text_of(p, "id"), lane_name(p)));
+        recent.into_iter().chain(named).collect()
+    }
+
+    fn recents(&self) -> Vec<(String, String)> {
+        let offered = |(provider, id): &&(String, String)| {
+            self.providers()
+                .filter(|p| p["id"] == provider.as_str())
+                .flat_map(|p| p["models"].as_array().into_iter().flatten())
+                .any(|m| m["id"] == id.as_str())
+        };
+        self.recent.iter().filter(offered).cloned().collect()
     }
 
     pub fn show_lane(&mut self, lane: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -2547,12 +2711,15 @@ impl Gray {
         let all = self.choices(kind, cx);
         self.picker = Some(Picker {
             kind,
-            shown: all.clone(),
+            shown: Vec::new(),
             all,
             at: 0,
             scroll: ScrollHandle::new(),
             lane: String::new(),
         });
+        if let Some(picker) = &mut self.picker {
+            picker.shown = picker.opening();
+        }
         if kind == Kinds::Models || kind == Kinds::Everything {
             self.load_catalog(cx);
         }
@@ -2740,6 +2907,16 @@ impl Gray {
             Act::Browse => self.browse(true, window, cx),
             Act::Attach => self.browse(false, window, cx),
             Act::Model(provider, model) => {
+                let conv = self.conv();
+                let old = (conv.provider.clone(), conv.model.clone());
+                for used in [old, (provider.clone(), model.clone())] {
+                    self.recent.retain(|m| *m != used);
+                    if !used.0.is_empty() && !used.1.is_empty() {
+                        self.recent.insert(0, used);
+                    }
+                }
+                self.recent.truncate(6);
+                self.save_window();
                 let row = json!({"type": "set_model", "provider": provider, "model": model});
                 self.send(key, "set_model", row, window, cx);
             }
@@ -2878,6 +3055,7 @@ impl Gray {
             Act::Stop => {
                 let conv = self.conv_mut();
                 if conv.ready {
+                    conv.halting = conv.running;
                     conv.post("interrupt", json!({"type": "interrupt"}));
                 } else if conv.engine.is_some() {
                     self.lost(key, String::new(), window, cx);
@@ -2941,14 +3119,15 @@ impl Gray {
                     }
                 }
                 Ok(Ok(Some(paths))) => this.attach(&paths, window, cx),
-                Ok(Err(e)) => {
-                    window.push_notification(
-                        Notification::new()
-                            .message(e.to_string())
-                            .with_type(NotificationType::Error),
-                        cx,
-                    );
-                }
+                Ok(Err(_)) => complain(
+                    match folder {
+                        true => "The file chooser could not be opened. Type the folder's path instead.",
+                        false => "The file chooser could not be opened. Drop the file on the window, or type @ and its name.",
+                    }
+                    .into(),
+                    window,
+                    cx,
+                ),
                 _ => {}
             });
         })
@@ -3062,26 +3241,124 @@ impl Gray {
         let side = self.at;
         let conv = self.conv_mut();
         let files = std::mem::take(&mut conv.files);
-        let row = json!({"type": "prompt", "text": text, "attachments": files});
+        let prompt = Prompt::new(text, files);
         if conv.running {
-            conv.queued.push(Prompt { text, files });
+            conv.queued.push(prompt);
+            self.fill("", window, cx);
         } else {
-            let mut turn = Turn::new(model::now());
-            turn.running = true;
-            turn.push(Kind::User { text, files });
-            conv.turns.push(turn);
-            conv.running = true;
-            conv.worked = true;
-            self.mark_changes(key, cx);
+            self.fill("", window, cx);
+            self.ask_model(key, prompt, window, cx);
         }
-        self.fill("", window, cx);
-        self.send(key, "prompt", row, window, cx);
         self.sync(cx);
-        let talk = &self.talks[side];
+        let talk = &mut self.talks[side];
         talk.composer
             .update(cx, |c, cx| c.set_placeholder("Message", window, cx));
+        talk.slack = px(0.);
         talk.list.set_follow_mode(FollowMode::Tail);
         talk.list.scroll_to_end();
+    }
+
+    fn ask_model(
+        &mut self,
+        key: usize,
+        prompt: Prompt,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(conv) = self.by_key(key) else { return };
+        let Prompt { text, files, .. } = prompt;
+        let row = json!({"type": "prompt", "text": text, "attachments": files});
+        let mut turn = Turn::new(model::now());
+        turn.running = true;
+        turn.push(Kind::User { text, files });
+        conv.turns.push(turn);
+        conv.running = true;
+        conv.worked = true;
+        self.mark_changes(key, cx);
+        self.send(key, "prompt", row, window, cx);
+    }
+
+    fn tell(&self, key: usize, said: String, window: &Window, cx: &App) {
+        if window.is_window_active() || !self.prefs.notify() {
+            return;
+        }
+        if let Some(conv) = self.known(key) {
+            cx.show_system_notification(SystemNotification {
+                tag: key.to_string().into(),
+                title: self.title_of(conv).into(),
+                body: said.into(),
+                actions: Vec::new(),
+            });
+        }
+    }
+
+    fn after_turn(
+        &mut self,
+        key: usize,
+        normal: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(conv) = self.by_key(key) else { return };
+        if !normal {
+            let (sent, unsent) = std::mem::take(&mut conv.queued)
+                .into_iter()
+                .partition(|p| p.sent);
+            conv.queued = sent;
+            conv.halting &= !conv.queued.is_empty();
+            self.put_back(key, unsent, window, cx);
+            return;
+        }
+        conv.halting = false;
+        if !conv.queued.is_empty() && conv.queued.iter().all(|p| !p.sent) {
+            let next = conv.queued.remove(0);
+            self.ask_model(key, next, window, cx);
+        }
+    }
+
+    pub fn send_now(&mut self, side: usize, q: usize, cx: &mut Context<Self>) {
+        self.at = side;
+        let conv = self.conv_mut();
+        if !conv.running || !conv.ready {
+            return;
+        }
+        let Some(prompt) = conv.queued.get_mut(q).filter(|p| !p.sent) else {
+            return;
+        };
+        prompt.sent = true;
+        let row = json!({"type": "steer", "text": prompt.text});
+        conv.post("steer", row);
+        self.sync(cx);
+    }
+
+    pub fn edit_queued(
+        &mut self,
+        side: usize,
+        q: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.at = side;
+        let key = self.talks[side].key;
+        if let Some(prompt) = self.unsent(q) {
+            self.put_back(key, vec![prompt], window, cx);
+            self.focus_composer(side, window, cx);
+        }
+        self.sync(cx);
+    }
+
+    pub fn drop_queued(&mut self, side: usize, q: usize, cx: &mut Context<Self>) {
+        self.at = side;
+        self.unsent(q);
+        self.sync(cx);
+    }
+
+    fn unsent(&mut self, q: usize) -> Option<Prompt> {
+        let queued = &mut self.conv_mut().queued;
+        queued
+            .get(q)
+            .is_some_and(|p| !p.sent)
+            .then(|| queued.remove(q))
     }
 
     fn run_command(&mut self, line: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -3226,18 +3503,84 @@ impl Gray {
         self.refocus(window, cx);
     }
 
+    pub fn unfolded(&self, side: usize, t: usize, i: usize) -> bool {
+        let item = &self.conv_at(side).turns[t].items[i];
+        let thought = matches!(item.kind, Kind::Thinking(_));
+        let usual = thought && self.prefs.steps().thinking == Fold::Open;
+        item.open.unwrap_or(usual)
+    }
+
     pub fn toggle(&mut self, side: usize, row: Row, cx: &mut Context<Self>) {
         self.at = side;
-        let conv = self.conv_mut();
+        let steps = self.prefs.steps();
         match row {
-            Row::Head(t) | Row::Foot(t) => conv.turns[t].open = !conv.turns[t].open,
-            Row::Item(t, i) => {
-                let item = &mut conv.turns[t].items[i];
-                item.open = !item.open;
+            Row::Head(t) => {
+                let turn = &mut self.conv_mut().turns[t];
+                let open = !turn.opened(steps);
+                turn.open = Some(open);
+                if open && turn.only_thought() {
+                    for item in &mut turn.items {
+                        item.open = Some(true);
+                    }
+                }
             }
-            _ => {}
+            Row::Item(t, i) => {
+                let open = !self.unfolded(side, t, i);
+                self.conv_mut().turns[t].items[i].open = Some(open);
+            }
+            _ => return,
         }
-        self.talks[side].list.pause_following_tail();
+        let talk = &mut self.talks[side];
+        talk.list.pause_following_tail();
+        talk.slack = talk.list.viewport_bounds().size.height;
+        talk.drawn = false;
+        self.sync(cx);
+        cx.spawn(async move |this, cx| {
+            for left in (0..30).rev() {
+                cx.background_executor()
+                    .timer(Duration::from_millis(30))
+                    .await;
+                let settled = this.update(cx, |this, cx| {
+                    let settled = this.talks[side].drawn || left == 0;
+                    if settled {
+                        this.trim(side, cx);
+                    }
+                    settled
+                });
+                if settled.unwrap_or(true) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn trim(&mut self, side: usize, cx: &mut Context<Self>) {
+        let talk = &mut self.talks[side];
+        let top = talk.list.logical_scroll_top();
+        let still = top.item_ix == 0 && top.offset_in_item <= px(0.);
+        let end = talk.rows.len().saturating_sub(1);
+        let needed = match talk.list.bounds_for_item(end) {
+            Some(last) if !still && talk.drawn => {
+                talk.slack - (last.bottom() - talk.list.viewport_bounds().bottom())
+            }
+            _ => px(0.),
+        };
+        talk.slack = needed.clamp(px(0.), talk.slack);
+        cx.notify();
+    }
+
+    pub fn reuse(
+        &mut self,
+        side: usize,
+        prompt: Prompt,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.at = side;
+        let key = self.talks[side].key;
+        self.put_back(key, vec![prompt], window, cx);
+        self.focus_composer(side, window, cx);
         self.sync(cx);
     }
 
@@ -3369,11 +3712,13 @@ impl Gray {
             let item = &conv.turns[t].items[i];
             match &item.kind {
                 Kind::User { text, files } => json!({"user": text, "files": files}),
-                Kind::Thinking(text) => json!({"thinking": text, "open": item.open}),
+                Kind::Thinking(text) => {
+                    json!({"thinking": text, "open": conv.turns[t].only_thought() || self.unfolded(side, t, i)})
+                }
                 Kind::Text(text) => json!({"text": text}),
-                Kind::Tool(t) => json!({
-                    "tool": t.title(), "subject": t.subject(), "output": t.output,
-                    "exit": t.exit, "failed": t.failed, "done": t.done, "open": item.open,
+                Kind::Tool(tool) => json!({
+                    "tool": tool.title(), "subject": tool.subject(), "output": tool.output,
+                    "exit": tool.exit, "failed": tool.failed, "done": tool.done, "open": self.unfolded(side, t, i),
                 }),
                 Kind::Notice { text, level } => {
                     json!({"notice": text, "level": format!("{level:?}")})
@@ -3385,7 +3730,6 @@ impl Gray {
         rows.map(|row| match *row {
             Row::Head(t) => json!({"head": conv.turns[t].headline()}),
             Row::Item(t, i) => item(t, i),
-            Row::Foot(t) if self.prefs.headline() => json!({"foot": conv.turns[t].headline()}),
             Row::Foot(_) => json!({"foot": ""}),
             Row::Queued(q) => json!({"queued": conv.queued[q].text}),
         })
@@ -3530,6 +3874,7 @@ impl Conv {
 
     fn release(&mut self) {
         self.engine = None;
+        self.halting = false;
         self.stale = false;
         self.ready = false;
         self.generation = 0;
@@ -3555,7 +3900,7 @@ impl Conv {
     fn unqueue(&mut self, text: &str) -> Vec<PathBuf> {
         let mut files = Vec::new();
         self.queued.retain_mut(|q| {
-            let used = text.contains(&q.text);
+            let used = q.sent && text.contains(&q.text);
             if used {
                 files.append(&mut q.files);
             }

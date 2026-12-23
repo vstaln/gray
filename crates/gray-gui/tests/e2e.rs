@@ -235,7 +235,7 @@ fn a_session_streams_runs_tools_and_resumes_in_a_real_gray() {
     });
     gui.shot("answer");
     assert!(gui.root.join("project/made.txt").exists());
-    assert!(row(&done, "foot", "Worked for"));
+    assert!(row(&done, "head", "Worked for"));
     let session = done["session"].clone();
     assert!(session.is_string());
     gui.wait("the session in the sidebar", |s| {
