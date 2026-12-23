@@ -1992,7 +1992,10 @@ impl Gray {
             "steered" => {
                 let text = text_of(&row, "text");
                 let files = conv.unqueue(&text);
-                conv.turn().push(Kind::User { text, files });
+                match row["items"].as_array().filter(|_| files.is_empty()) {
+                    Some(items) => items.iter().for_each(|i| conv.turn().ask(i)),
+                    None => conv.turn().push(Kind::User { text, files }),
+                }
             }
             "compacted" => conv.turn().push(Kind::Compacted),
             "say" if row["kind"] == "in_turn" => return,
@@ -3404,7 +3407,7 @@ impl Gray {
                 return self.act(act, window, cx);
             }
             let name = line.split_whitespace().next().unwrap_or_default();
-            if self.commands.iter().any(|(known, _)| known == name) {
+            if !name.is_empty() && !name.contains('/') {
                 self.fill("", window, cx);
                 self.run_command(line, window, cx);
                 self.sync(cx);
@@ -4126,10 +4129,21 @@ impl Conv {
             turn.confirmed = true;
             return;
         }
+        let items = row["items"].as_array();
+        let asked = items.and_then(|i| i.first()).map(|i| text_of(i, "text"));
+        let command = self.turns.last_mut().filter(|t| {
+            t.duration.is_none()
+                && matches!(t.items.first().map(|i| &i.kind), Some(Kind::User { text, .. })
+                    if text.starts_with('/') && Some(text) == asked.as_ref())
+        });
+        if let Some(turn) = command {
+            turn.running = true;
+            return;
+        }
         let mut turn = Turn::new(model::now());
         turn.running = true;
         turn.confirmed = true;
-        match row["items"].as_array() {
+        match items {
             Some(items) => items.iter().for_each(|i| turn.ask(i)),
             None => {
                 let text = text_of(row, "prompt");

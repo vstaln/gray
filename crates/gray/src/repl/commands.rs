@@ -563,7 +563,7 @@ pub fn parse_command(line: &str) -> ReplCommand {
     if t.is_empty() {
         return ReplCommand::Empty;
     }
-    if !t.starts_with('/') {
+    if !t.starts_with('/') || crate::composer::transcript::is_command_prompt(t) {
         return ReplCommand::Prompt(t.to_string());
     }
     let (cmd, rest) = match t.split_once(' ') {

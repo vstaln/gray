@@ -242,8 +242,7 @@ async fn run_turn(
     begin_turn_state(turn_id.clone());
 
     let mut start = json!({"turn_id": turn_id, "prompt": text});
-    if req.is_null() {
-        let mut items = Vec::new();
+    if req.is_null() || crate::composer::transcript::is_command_prompt(&text) {
         let mut files = images.clone();
         for path in repl::attachments::extract_inline_image_paths(&text, cwd) {
             if !files.contains(&path) {
@@ -251,10 +250,7 @@ async fn run_turn(
             }
         }
         let files = files.iter().map(|p| p.display().to_string()).collect();
-        let at = gray_core::time::now_millis() as u64;
-        history::push_prompt(&text, files, false, at, &mut items);
-        items.retain(|i| i["kind"] != "notice");
-        start["items"] = json!(items);
+        start["items"] = json!(history::asked(&text, files));
     }
     emit(Event::TurnStart, start);
 

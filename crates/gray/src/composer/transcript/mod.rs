@@ -585,6 +585,7 @@ impl Tui {
         attached: &[std::path::PathBuf],
         trailing_gap: bool,
     ) {
+        let text = typed_part(text);
         if attached.is_empty() && crate::tui::sanitize_user_text(text).trim().is_empty() {
             return;
         }
@@ -618,6 +619,36 @@ fn is_notice_marker(line: &str) -> bool {
         || line.starts_with(SUBAGENT_DONE_MARKER)
 }
 
+const COMMAND_PROMPT_OPEN: &str = "\n<command-prompt>\n";
+
+pub(crate) fn command_prompt(line: &str, prompt: &str) -> String {
+    format!(
+        "{}{COMMAND_PROMPT_OPEN}{prompt}\n</command-prompt>",
+        line.trim()
+    )
+}
+
+pub(crate) const WAKE_MARKER: &str = "[Wake] ";
+
+pub(crate) fn wake_prompt(card: &str, prompt: String) -> String {
+    let head = prompt.trim_start();
+    if is_notice_marker(head) || NUDGE_LINE_PREFIXES.iter().any(|p| head.starts_with(p)) {
+        return prompt;
+    }
+    let mut lines = card.lines().map(str::trim).filter(|l| !l.is_empty());
+    let label: Vec<&str> = lines.by_ref().take(2).collect();
+    format!("{prompt}\n{WAKE_MARKER}{}", label.join(": "))
+}
+
+pub(crate) fn typed_part(text: &str) -> &str {
+    text.split_once(COMMAND_PROMPT_OPEN)
+        .map_or(text, |(typed, _)| typed)
+}
+
+pub(crate) fn is_command_prompt(text: &str) -> bool {
+    text.contains(COMMAND_PROMPT_OPEN)
+}
+
 pub(crate) const BG_JOBS_MARKER: &str = "[Background jobs still running]";
 
 pub(crate) const CONTEXT_UPDATE_MARKER: &str = "[Context update]";
@@ -643,7 +674,7 @@ pub(crate) fn split_synthetic_prompt(text: &str) -> (String, Vec<SyntheticNotice
         let trimmed = line.trim();
         if matches!(
             trimmed,
-            "<kit>" | "<kit-update>" | "<toolbox>" | "<toolbox-update>"
+            "<kit>" | "<kit-update>" | "<toolbox>" | "<toolbox-update>" | "<command-prompt>"
         ) {
             in_kit_tag = true;
             continue;
@@ -651,7 +682,11 @@ pub(crate) fn split_synthetic_prompt(text: &str) -> (String, Vec<SyntheticNotice
         if in_kit_tag {
             if matches!(
                 trimmed,
-                "</kit>" | "</kit-update>" | "</toolbox>" | "</toolbox-update>"
+                "</kit>"
+                    | "</kit-update>"
+                    | "</toolbox>"
+                    | "</toolbox-update>"
+                    | "</command-prompt>"
             ) {
                 in_kit_tag = false;
             }
@@ -665,6 +700,11 @@ pub(crate) fn split_synthetic_prompt(text: &str) -> (String, Vec<SyntheticNotice
             if line.starts_with(SUBAGENT_DONE_MARKER) {
                 report = Some(Vec::new());
             }
+            continue;
+        }
+        if let Some(card) = line.strip_prefix(WAKE_MARKER) {
+            visible.clear();
+            notices.push(SyntheticNotice::Dim(card.trim().to_string()));
             continue;
         }
         if NUDGE_LINE_PREFIXES.iter().any(|p| line.starts_with(p)) {
