@@ -116,7 +116,7 @@ pub struct Tui {
     pub(crate) turn_started: Option<Instant>,
     turn_had_thinking: bool,
 
-    pub(crate) last_retry_detail: Option<String>,
+    pub(crate) outage_shown: bool,
     pub is_task_running: bool,
 
     pub allow_empty_submit: bool,
@@ -391,7 +391,7 @@ impl Tui {
             active_compaction: None,
             turn_started: None,
             turn_had_thinking: false,
-            last_retry_detail: None,
+            outage_shown: false,
             is_task_running: false,
             allow_empty_submit: false,
             modal_open: false,

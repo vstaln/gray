@@ -911,6 +911,12 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
             } else {
                 format!(" {total}")
             };
+            let head_w = Span::raw(icon).width() + Span::raw(g.label()).width();
+            let count = if head_w + count.len() <= rail_w as usize {
+                count
+            } else {
+                String::new()
+            };
             frame.render_widget(
                 Paragraph::new(Line::from(vec![
                     Span::styled(icon, fg(if lit { t.on_selection } else { t.accent })),
