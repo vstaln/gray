@@ -243,7 +243,7 @@ pub(super) fn stream_unfold_step(
                                 };
                                 continue;
                             }
-                            if attempt == 1
+                            if attempt <= 2
                                 && chat_has_reasoning_params(&body)
                                 && should_retry_without_reasoning(
                                     http_status,
