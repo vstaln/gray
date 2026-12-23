@@ -203,6 +203,12 @@ pub enum Act {
     Pick(Kinds),
     Sidebar,
     Pin(String),
+    Tabbed(String),
+    CloseTab(usize),
+    Rename(String),
+    Renamed,
+    Archive(String),
+    Archived,
     Settings,
     Tab(Tab),
     Set(Vec<&'static str>, Option<Value>),
@@ -250,6 +256,13 @@ pub struct Gray {
     keeping: Option<Task<()>>,
     keys: usize,
     pub sessions: Vec<Session>,
+    pub tabs: Vec<usize>,
+    apart: bool,
+    pub archived: BTreeSet<String>,
+    pub show_archived: bool,
+    pub renaming: Option<(String, Entity<InputState>, Subscription)>,
+    pub menu: Option<String>,
+    pub branch: Option<String>,
     listing: bool,
     list_again: bool,
     catalog: Value,
@@ -517,6 +530,13 @@ impl Gray {
             keeping: None,
             keys: 0,
             sessions: Vec::new(),
+            tabs: Vec::new(),
+            apart: false,
+            archived: strings(&saved["archived"]).into_iter().collect(),
+            show_archived: false,
+            renaming: None,
+            menu: None,
+            branch: None,
             listing: false,
             list_again: false,
             catalog: Value::Null,
@@ -568,6 +588,21 @@ impl Gray {
             viewed: None,
             _subs: subs,
         };
+        for tab in saved["tabs"].as_array().into_iter().flatten().take(20) {
+            let (Some(id), Some(cwd)) = (tab["session"].as_str(), tab["folder"].as_str()) else {
+                continue;
+            };
+            this.keys += 1;
+            this.tabs.push(this.keys);
+            this.convs.push(Conv {
+                key: this.keys,
+                cwd: cwd.into(),
+                session: Some(id.into()),
+                loading: true,
+                ..Conv::default()
+            });
+        }
+        this.apart = true;
         this.show_new(0, cwd, window, cx);
         this.reload(window, cx);
         match this.prefs.home() {
@@ -745,11 +780,19 @@ impl Gray {
     pub fn save_window(&self) {
         let dir = crate::data_dir();
         let _ = std::fs::create_dir_all(&dir);
+        let tabs: Vec<Value> = self
+            .tabs
+            .iter()
+            .filter_map(|key| self.known(*key))
+            .filter_map(|c| Some(json!({"session": c.session.as_ref()?, "folder": c.cwd})))
+            .collect();
         let row = json!({
             "sidebar": self.sidebar,
             "width": self.sidebar_width,
             "pane": self.pane_width,
             "pinned": self.pinned,
+            "archived": self.archived,
+            "tabs": tabs,
             "folder": self.conv_at(0).cwd,
             "session": self.conv_at(0).session,
         });
@@ -997,6 +1040,15 @@ impl Gray {
         let act = match id {
             "search" => Act::Pick(Kinds::Everything),
             "new" => Act::New,
+            "close" => Act::CloseTab(self.talks[0].key),
+            "next-tab" | "previous-tab" => {
+                let count = self.tabs.len();
+                let Some(at) = self.tabs.iter().position(|k| *k == self.talks[0].key) else {
+                    return;
+                };
+                let by = if id == "next-tab" { 1 } else { count - 1 };
+                Act::Show(self.tabs[(at + by) % count])
+            }
             "folder" => Act::Pick(Kinds::Folders),
             "model" => Act::Pick(Kinds::Models),
             "effort" if !self.efforts().is_empty() => Act::Pick(Kinds::Efforts),
@@ -1150,15 +1202,33 @@ impl Gray {
             self.changes = None;
             self.stats = (0, 0);
         }
-        self.talks[side].key = key;
+        let before = std::mem::replace(&mut self.talks[side].key, key);
+        let apart = std::mem::take(&mut self.apart);
+        if side == 0 && !self.tabs.contains(&key) {
+            match self.tabs.iter().position(|k| *k == before) {
+                Some(at) if !apart => self.tabs[at] = key,
+                _ => self.tabs.push(key),
+            }
+        }
+        if side == 0 {
+            let idle: Vec<usize> = self
+                .convs
+                .iter()
+                .filter(|c| c.blank() && c.key != key && self.draft(&c.slot()).is_empty())
+                .map(|c| c.key)
+                .collect();
+            self.tabs.retain(|k| !idle.contains(k));
+        }
         let conv = self.conv_mut();
         conv.used = used;
         let slot = conv.slot();
         let draft = self.draft(&slot).to_string();
         let shown = [self.talks[0].key, self.talks[1].key];
         let drafts = &self.drafts;
+        let tabs = &self.tabs;
         self.convs.retain(|c| {
             shown.contains(&c.key)
+                || tabs.contains(&c.key)
                 || c.engine.is_some()
                 || !c.files.is_empty()
                 || c.session.is_some() && drafts.contains_key(&c.slot())
@@ -1440,6 +1510,7 @@ impl Gray {
 
     pub fn refresh_changes(&mut self, cx: &mut Context<Self>) {
         self.load_tree(cx);
+        self.branch = git::branch(&self.conv_at(0).cwd);
         let (key, cwd) = (self.talks[0].key, self.conv_at(0).cwd.clone());
         let task = cx
             .background_executor()
@@ -2238,7 +2309,10 @@ impl Gray {
     }
 
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(picker) = self.picker.take() {
+        if self.renaming.take().is_some() {
+            self.refocus(window, cx);
+            cx.notify();
+        } else if let Some(picker) = self.picker.take() {
             if picker.kind.inline() {
                 let composer = self.talks[self.at].composer.read(cx);
                 let value = composer.value();
@@ -2318,7 +2392,16 @@ impl Gray {
             self.refocus(window, cx);
         }
         self.recording = None;
-        if !matches!(act, Act::Sidebar | Act::Pin(_) | Act::Pick(_)) {
+        if !matches!(
+            act,
+            Act::Sidebar
+                | Act::Pin(_)
+                | Act::Pick(_)
+                | Act::Rename(_)
+                | Act::Renamed
+                | Act::Archive(_)
+                | Act::Archived
+        ) {
             self.drawer = false;
         }
         let key = self.talks[self.at].key;
@@ -2374,6 +2457,7 @@ impl Gray {
                 self.open_blank(1, cwd, window, cx);
             }
             Act::New => {
+                self.apart = true;
                 let cwd = self.conv_at(0).cwd.clone();
                 self.open_blank(0, cwd, window, cx);
             }
@@ -2443,6 +2527,71 @@ impl Gray {
                     self.save_window();
                 }
             }
+            Act::Tabbed(id) => {
+                self.apart = true;
+                return self.act(Act::Open(id), window, cx);
+            }
+            Act::CloseTab(key) => {
+                let Some(at) = self.tabs.iter().position(|k| *k == key) else {
+                    return;
+                };
+                self.tabs.remove(at);
+                if self.talks[0].key == key {
+                    let next = self.tabs.get(at).or(self.tabs.last()).copied();
+                    self.at = 0;
+                    match next {
+                        Some(next) => self.act(Act::Show(next), window, cx),
+                        None => {
+                            self.apart = true;
+                            let cwd = self.conv_at(0).cwd.clone();
+                            self.show_new(0, cwd, window, cx);
+                        }
+                    }
+                }
+                self.save_window();
+            }
+            Act::Rename(id) => {
+                let title = self.sessions.iter().find(|s| s.id == id);
+                let title = title.map(|s| s.title.clone()).unwrap_or_default();
+                let input = cx.new(|cx| InputState::new(window, cx).default_value(title));
+                let heard = cx.subscribe_in(
+                    &input,
+                    window,
+                    |this, _, ev: &InputEvent, window, cx| match ev {
+                        InputEvent::PressEnter { .. } => this.act(Act::Renamed, window, cx),
+                        InputEvent::Blur => this.act(Act::Renamed, window, cx),
+                        _ => {}
+                    },
+                );
+                self.renaming = Some((id, input.clone(), heard));
+                cx.spawn_in(window, async move |_, cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(60))
+                        .await;
+                    let _ = cx.update(|window, cx| {
+                        input.update(cx, |input, cx| {
+                            input.focus(window, cx);
+                            let end = input.value().len();
+                            input.set_selected_range(0..end, cx);
+                        })
+                    });
+                })
+                .detach();
+            }
+            Act::Renamed => {
+                if let Some((id, input, _)) = self.renaming.take() {
+                    let said = input.read(cx).value().to_string();
+                    self.rename(&id, &said, cx);
+                    self.refocus(window, cx);
+                }
+            }
+            Act::Archive(id) => {
+                if !self.archived.remove(&id) {
+                    self.archived.insert(id);
+                }
+                self.save_window();
+            }
+            Act::Archived => self.show_archived = !self.show_archived,
             Act::Pin(id) => {
                 match self.pinned.iter().position(|p| *p == id) {
                     Some(at) => {
@@ -2893,6 +3042,26 @@ impl Gray {
         }
     }
 
+    fn rename(&mut self, id: &str, said: &str, cx: &mut Context<Self>) {
+        let title: String = said.split_whitespace().collect::<Vec<_>>().join(" ");
+        let title: String = title.chars().take(80).collect();
+        let Some(session) = self.sessions.iter_mut().find(|s| s.id == id) else {
+            return;
+        };
+        if title == session.title || id.contains(['/', '\\']) {
+            return;
+        }
+        let path = prefs::gray_home()
+            .join("sessions")
+            .join(format!("{id}.title"));
+        if title.is_empty() {
+            let _ = std::fs::remove_file(path);
+        } else if std::fs::write(path, &title).is_ok() {
+            session.title = title;
+        }
+        self.refresh_sessions(cx);
+    }
+
     pub fn pinned(&self) -> Vec<usize> {
         self.pinned
             .iter()
@@ -2902,7 +3071,10 @@ impl Gray {
 
     pub fn listed(&self) -> Vec<usize> {
         let mut rest: Vec<usize> = (0..self.sessions.len())
-            .filter(|i| !self.pinned.contains(&self.sessions[*i].id))
+            .filter(|i| {
+                let id = &self.sessions[*i].id;
+                !self.pinned.contains(id) && self.archived.contains(id) == self.show_archived
+            })
             .collect();
         if self.prefs.group() == "project" {
             let first: HashMap<&Path, usize> = rest

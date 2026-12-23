@@ -16,6 +16,22 @@ fn git(dir: &Path, args: &[&str]) -> Option<String> {
     ok.then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+pub fn branch(dir: &Path) -> Option<String> {
+    let dot = dir
+        .ancestors()
+        .map(|d| d.join(".git"))
+        .find(|d| d.exists())?;
+    let git = if dot.is_dir() {
+        dot
+    } else {
+        let said = std::fs::read_to_string(&dot).ok()?;
+        dot.parent()?.join(said.strip_prefix("gitdir:")?.trim())
+    };
+    let head = std::fs::read_to_string(git.join("HEAD")).ok()?;
+    let name = head.trim().strip_prefix("ref: refs/heads/")?;
+    Some(name.to_string())
+}
+
 pub fn diff(dir: &Path) -> String {
     let mut text = git(dir, &["diff", "HEAD", "--no-color", "--no-ext-diff"])
         .or_else(|| git(dir, &["diff", "--no-color", "--no-ext-diff"]))
