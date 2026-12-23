@@ -657,6 +657,14 @@ pub(crate) fn dispatch_agent_event(
             labels: tool_labels,
             previews: tool_previews,
         };
+        if matches!(
+            ev,
+            AgentEvent::TextDelta { .. }
+                | AgentEvent::ThinkingDelta { .. }
+                | AgentEvent::ToolCallStart { .. }
+        ) {
+            t.outage_shown = false;
+        }
         match ev {
             AgentEvent::ThinkingDelta { delta } => {
                 t.stream_thinking(delta);
@@ -859,11 +867,8 @@ pub(crate) fn dispatch_agent_event(
                 }));
                 t.note_cache_reconnect();
 
-                if !quota
-                    && !details.is_empty()
-                    && t.last_retry_detail.as_deref() != Some(details.as_str())
-                {
-                    t.last_retry_detail = Some(details.clone());
+                if !quota && !details.is_empty() && !t.outage_shown {
+                    t.outage_shown = true;
                     let details = details.replace('\n', " ");
                     let trunc = crate::repl::format::truncate_chars(&details, 200);
                     t.push_warning(&format!("Request failed, retrying — {trunc}"));

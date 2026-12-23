@@ -171,7 +171,7 @@ impl Tui {
 
         let elapsed = self.turn_started.take().map(|s| s.elapsed());
         let had_thinking = self.turn_had_thinking;
-        self.last_retry_detail = None;
+        self.outage_shown = false;
         self.turn_had_thinking = false;
         if self.thinking {
             self.end_thinking_run(true);
