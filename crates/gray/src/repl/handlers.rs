@@ -114,6 +114,28 @@ fn file_summary(files: &[String]) -> String {
     }
 }
 
+pub(crate) async fn rewind_to(
+    cut: usize,
+    messages: &[Message],
+    files: Option<&[String]>,
+    draft: &str,
+    agent: &mut Option<Agent>,
+    session_state: &Option<SessionState>,
+    pending_history: &mut std::sync::Arc<Vec<Message>>,
+) -> anyhow::Result<crate::snapshot::Undo> {
+    if let Some(state) = session_state {
+        state.store.rewind(&state.session_id, cut).await?;
+    }
+    if let Some(agent) = agent {
+        agent.set_messages(messages[..cut].to_vec());
+    }
+    std::sync::Arc::make_mut(pending_history).truncate(cut);
+    let sid = session_state
+        .as_ref()
+        .map(|s| s.session_id.as_str().to_string());
+    Ok(crate::snapshot::undo(sid.as_deref(), cut, messages, files, draft).await)
+}
+
 pub(crate) async fn handle_undo(
     retry: bool,
     agent: &mut Option<Agent>,
@@ -121,7 +143,7 @@ pub(crate) async fn handle_undo(
     pending_history: &mut std::sync::Arc<Vec<Message>>,
     tui: Option<&crate::composer::SharedTui>,
 ) -> Option<String> {
-    let Some(ag) = agent.as_mut() else {
+    let Some(ag) = agent.as_ref() else {
         say(tui, "nothing to undo (no conversation yet)");
         return None;
     };
@@ -130,23 +152,26 @@ pub(crate) async fn handle_undo(
         say(tui, "nothing to undo (no turn of your own to drop)");
         return None;
     };
-    let kept: Vec<Message> = messages[..cut].to_vec();
-
-    if let Some(state) = session_state
-        && let Err(e) = state.store.rewind(&state.session_id, kept.len()).await
-    {
-        say_err(tui, &format!("undo failed: {e}"));
-        return None;
-    }
-    ag.set_messages(kept.clone());
-    std::sync::Arc::make_mut(pending_history).truncate(kept.len());
-    let sid = session_state
-        .as_ref()
-        .map(|s| s.session_id.as_str().to_string());
     let draft = tui
         .map(|t| t.lock().expect("tui lock").textarea.text().to_string())
         .unwrap_or_default();
-    let undone = crate::snapshot::undo(sid.as_deref(), cut, &messages, &draft).await;
+    let undone = match rewind_to(
+        cut,
+        &messages,
+        None,
+        &draft,
+        agent,
+        session_state,
+        pending_history,
+    )
+    .await
+    {
+        Ok(undone) => undone,
+        Err(e) => {
+            say_err(tui, &format!("undo failed: {e}"));
+            return None;
+        }
+    };
     say(
         tui,
         &format!(

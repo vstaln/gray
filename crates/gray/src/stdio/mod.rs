@@ -2,6 +2,7 @@ pub(crate) mod events;
 mod history;
 pub mod protocol;
 mod requests;
+mod rewind;
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader};
@@ -199,6 +200,13 @@ fn route_incoming(tx: &tokio::sync::mpsc::UnboundedSender<Value>, v: Value) {
             }
             push_queued(text, images, id.clone());
             emit_result(&id, true, json!({"queued": true}));
+        }
+        Some(Request::Rewind) if is_turn_active() => {
+            emit_result(
+                &id,
+                false,
+                json!({"error": "a turn is running; stop it first"}),
+            );
         }
         Some(req @ (Request::Prompt | Request::Command)) if is_turn_active() => {
             let text = if req == Request::Prompt {
@@ -740,6 +748,7 @@ pub async fn run_stdio_mode(
                         requests::resume(&mut sess, config, &cwd, &tui, &v, &id).await;
                         Ok(())
                     }
+                    Some(Request::Rewind) => rewind::rewind(&mut sess, &v, &id).await,
                     Some(Request::Shutdown) => {
                         sess.quit = true;
                         emit_result(&id, true, json!({"bye": true}));
