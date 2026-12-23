@@ -511,6 +511,38 @@ fn truncate_text_to_budget(text: &str, max_tokens: usize) -> String {
     format!("{head}{TRUNCATION_MARKER}{tail}")
 }
 
+fn clip(text: &mut String, most: usize) -> usize {
+    if text.len() <= most + most / 4 {
+        return 0;
+    }
+    let (head, tail) = split_head_tail(text, most);
+    let cut = text.len() - head.len() - tail.len();
+    *text = format!("{head}\n[… {cut} bytes omitted …]\n{tail}");
+    1
+}
+
+fn clip_args(value: &mut serde_json::Value, most: usize) -> usize {
+    match value {
+        serde_json::Value::String(text) => clip(text, most),
+        serde_json::Value::Array(items) => items.iter_mut().map(|v| clip_args(v, most)).sum(),
+        serde_json::Value::Object(map) => map.values_mut().map(|v| clip_args(v, most)).sum(),
+        _ => 0,
+    }
+}
+
+pub(crate) fn clip_long_text(messages: &mut [Message], most: usize) -> usize {
+    messages
+        .iter_mut()
+        .flat_map(|m| &mut m.content)
+        .map(|block| match block {
+            ContentBlock::Text { text } => clip(text, most),
+            ContentBlock::ToolResult { content, .. } => clip(content, most),
+            ContentBlock::ToolUse { args, .. } => clip_args(args, most),
+            _ => 0,
+        })
+        .sum()
+}
+
 pub(crate) fn split_head_tail(s: &str, usable: usize) -> (&str, &str) {
     let right = usable - usable / 2;
     let head_end = s.floor_char_boundary((usable / 2).min(s.len()));
