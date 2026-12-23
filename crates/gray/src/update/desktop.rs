@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-#[derive(Debug, PartialEq)]
+#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) enum Desktop {
     Absent,
     Current,
