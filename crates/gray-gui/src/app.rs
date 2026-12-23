@@ -1880,7 +1880,12 @@ impl Gray {
                     self.unconfigured = true;
                     return;
                 }
-                conv.notice(level, text, row["kind"] == "provider_retry", window, cx);
+                let retry = row["kind"] == "provider_retry";
+                let text = match row["details"].as_str() {
+                    Some(why) if retry && !why.trim().is_empty() => retry_reason(why),
+                    _ => text,
+                };
+                conv.notice(level, text, retry, window, cx);
             }
             "ask" => {
                 let questions = row["questions"].as_array().cloned().unwrap_or_default();
@@ -3989,4 +3994,12 @@ impl Conv {
         }
         turn.push(Kind::Notice { level, text });
     }
+}
+
+fn retry_reason(details: &str) -> String {
+    let why = match details.strip_prefix("quota exhausted: ") {
+        Some(quota) => quota.rsplit_once(": ").map_or(quota, |(_, why)| why),
+        None => details,
+    };
+    why.trim().to_string()
 }
