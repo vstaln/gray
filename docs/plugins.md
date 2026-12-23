@@ -93,7 +93,9 @@ capability, which the user grants at install (`gray plugin capabilities`):
   (`host/notice`, `host/notify`).
 - `host/run`: run an agent turn as the user, with their model, credentials
   and budget; `host/complete` completes text with their model and
-  `host/inject` puts a message in the conversation.
+  `host/inject` puts a message in the conversation. `host/new_session` leaves
+  an idle conversation (its id in `session`) for a new one that starts with
+  `text`; it answers `{"ok": false}` if that conversation is no longer open.
 - `host/sessions`: list running gray sessions (ids, pids, cwd and title).
 - `host/restart`: restart gray on the binary on disk, resuming the
   conversation.

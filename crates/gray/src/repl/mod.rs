@@ -1084,6 +1084,11 @@ pub async fn run_repl_mode(
                 h.abort();
             }
 
+            if let Some(text) = crate::host::take_new_session(sid.as_deref()) {
+                pending_command = Some(ReplCommand::New(Some(text)));
+                continue;
+            }
+
             bg_wake = notice::arm_background_wake(agent.as_ref(), sid.as_deref(), &cwd);
             if let Some((cards, prompt, sends)) =
                 notice::idle_wake(agent.as_ref(), sid.as_deref(), &cwd)

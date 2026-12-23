@@ -402,7 +402,10 @@ fn spawn_reader(
                 && method.starts_with("host/")
             {
                 let mut params = v.get("params").cloned().unwrap_or(Value::Null);
-                if matches!(method, "host/notice" | "host/link_rules" | "host/inject") {
+                if matches!(
+                    method,
+                    "host/notice" | "host/link_rules" | "host/inject" | "host/new_session"
+                ) {
                     if params.is_null() {
                         params = json!({});
                     }

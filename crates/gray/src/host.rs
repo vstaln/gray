@@ -653,6 +653,31 @@ fn inject(params: &serde_json::Value) -> serde_json::Value {
     serde_json::json!({"ok": ok})
 }
 
+static NEW_SESSION: Mutex<Option<(String, String)>> = Mutex::new(None);
+
+fn new_session(params: &serde_json::Value) -> serde_json::Value {
+    let text = str_param(params, "text").trim();
+    let sid = str_param(params, "session");
+    let ok = !text.is_empty()
+        && interactive()
+        && !crate::stdio::is_active()
+        && live_session().as_deref() == Some(sid);
+    if ok {
+        *NEW_SESSION.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((sid.to_string(), text.to_string()));
+        request_wake();
+    }
+    serde_json::json!({"ok": ok})
+}
+
+pub(crate) fn take_new_session(sid: Option<&str>) -> Option<String> {
+    let (from, text) = NEW_SESSION
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()?;
+    (sid == Some(from.as_str())).then_some(text)
+}
+
 fn ghost(params: &serde_json::Value) -> serde_json::Value {
     if !interactive() {
         return serde_json::json!({"ok": false});
@@ -763,6 +788,7 @@ pub fn default_handler(cwd: PathBuf) -> HostHandler {
                     "host/complete" => complete(&params).await,
                     "host/session_title" => session_title(&params),
                     "host/inject" => inject(&params),
+                    "host/new_session" => new_session(&params),
                     "host/ghost" => ghost(&params),
                     "host/link_rules" => link_rules(&params),
                     "host/notify" => {

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+- **Type `@` to pick a file or folder.** The list filters as you type and skips whatever `.gitignore` skips. Enter or Tab puts the path in your message, and an image, PDF, video or audio file is attached instead.
+- **Neon's AI Gateway works with tools.** OpenAI models use its Responses endpoint, and the other models use chat completions.
+- **Plugins can start a new conversation** with `host/new_session`.
+
 ## [0.3.0] - 2026-12-22
 
 ### Changed

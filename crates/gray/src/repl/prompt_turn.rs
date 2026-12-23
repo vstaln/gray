@@ -627,6 +627,7 @@ pub(crate) async fn run_prompt_turn(
     {
         *pending_command = Some(ReplCommand::ProviderLogin(id));
     }
+    let _ = crate::host::take_new_session(None);
     crate::term_signals::turn_end(cwd);
     Ok(())
 }
