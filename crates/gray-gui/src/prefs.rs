@@ -46,13 +46,18 @@ const fn command(
 
 pub const DENSITIES: [(&str, f32); 3] = [("Compact", 0.75), ("Normal", 1.), ("Roomy", 1.3)];
 
-pub const COMMANDS: [Command; 15] = [
+pub const COMMANDS: [Command; 16] = [
     command("inbox", "Inbox", "secondary-i", GIcon::Inbox),
     command("search", "Search", "secondary-k", GIcon::Search),
     command("new", "New session", "secondary-n", GIcon::Plus),
     command("folder", "Open folder", "secondary-o", GIcon::Folder),
     command("model", "Change model", "secondary-shift-m", GIcon::Bot),
-    command("effort", "Change effort", "", GIcon::Effort),
+    command(
+        "effort",
+        "Change effort",
+        "secondary-shift-e",
+        GIcon::Effort,
+    ),
     command("theme", "Change theme", "", GIcon::Theme),
     command("changes", "Toggle changes", "secondary-d", GIcon::Columns),
     command("split", "Split", "secondary-\\", GIcon::Columns),
@@ -60,7 +65,13 @@ pub const COMMANDS: [Command; 15] = [
     command("settings", "Settings", "secondary-,", GIcon::Settings),
     command("next", "Next session", "alt-down", GIcon::ArrowDown),
     command("previous", "Previous session", "alt-up", GIcon::ArrowUp),
-    command("stop", "Stop", "", GIcon::Square),
+    command(
+        "steps",
+        "Toggle steps",
+        "secondary-shift-s",
+        GIcon::SquareTerminal,
+    ),
+    command("stop", "Stop", "secondary-.", GIcon::Square),
     command("quit", "Quit", "secondary-q", GIcon::Close),
 ];
 
@@ -146,6 +157,7 @@ fn defaults() -> Map<String, Value> {
         "code_size": CODE_SIZE,
         "width": "medium",
         "open_steps": false,
+        "notify": true,
         "home": "inbox",
         "sidebar": {"side": "left", "items": ["new", "search"], "group": "date", "icons": true, "files": true},
         "question": "headline",
@@ -157,7 +169,6 @@ fn defaults() -> Map<String, Value> {
     all.as_object().cloned().unwrap_or_default()
 }
 
-        "notify": true,
 fn overlay(base: &mut Map<String, Value>, top: &Map<String, Value>) {
     for (key, value) in top {
         match (base.get_mut(key), value) {

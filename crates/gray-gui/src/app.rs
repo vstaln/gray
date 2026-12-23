@@ -300,6 +300,7 @@ pub struct Gray {
     pub widget: Option<String>,
     stamps: Vec<(PathBuf, Option<SystemTime>)>,
     base_keys: Vec<KeyBinding>,
+    recent: Vec<(String, String)>,
     broken: Vec<String>,
     pub changes: Option<Entity<DiffState>>,
     pub stats: (usize, usize),
@@ -1069,12 +1070,26 @@ impl Gray {
             self.save(&["keys", &id], value, window, cx);
         } else if !bare || function {
             self.bind(&id, key, window, cx);
+            "steps" if !self.home && self.settings.is_none() => {
+                if let Some(row) = self.last_steps() {
+                    self.toggle(self.at, row, cx);
+                }
+                return;
+            }
         }
         true
     }
 
     fn bind(&mut self, id: &str, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) {
         let same = |keys: &str| {
+    fn last_steps(&self) -> Option<Row> {
+        let talk = &self.talks[self.at];
+        let turns = &self.conv().turns;
+        let last = turns.len().checked_sub(1)?;
+        let row = Row::Head(last);
+        (turns[last].has_steps() && talk.rows.contains(&row)).then_some(row)
+    }
+
             prefs::strokes(keys)
                 .is_some_and(|s| s[0].key == key.key && s[0].modifiers == key.modifiers)
         };
@@ -2055,6 +2070,22 @@ impl Gray {
                     .collect(),
                 _ => Vec::new(),
             },
+                if picker.kind == Kinds::Folders
+                    && let Some(path) = typed_folder(query)
+                {
+                    let same = |c: &Choice| matches!(&c.act, Act::Folder(p) if *p == path);
+                    picker.shown.retain(|c| !same(c));
+                    picker.shown.insert(
+                        0,
+                        Choice {
+                            icon: GIcon::Folder,
+                            title: folder_name(&path),
+                            detail: path.display().to_string(),
+                            group: "",
+                            act: Act::Folder(path),
+                        },
+                    );
+                }
             Kinds::Folders => {
                 let mut seen = BTreeSet::new();
                 let mut out = vec![choice(GIcon::FolderOpen, "Browse", "", Act::Browse)];
@@ -2267,6 +2298,7 @@ impl Gray {
         match act {
             Some(act) => {
                 self.act(act, window, cx);
+                        "steps" => self.last_steps().is_some(),
                 true
             }
             None => false,
@@ -2863,6 +2895,20 @@ impl Gray {
         conv.worked = true;
         if !rewrites {
             let mut turn = Turn::new(model::now());
+    fn tell(&self, key: usize, said: String, window: &Window, cx: &App) {
+        if window.is_window_active() || !self.prefs.notify() {
+            return;
+        }
+        if let Some(conv) = self.known(key) {
+            cx.show_system_notification(SystemNotification {
+                tag: key.to_string().into(),
+                title: self.title_of(conv).into(),
+                body: said.into(),
+                actions: Vec::new(),
+            });
+        }
+    }
+
             turn.confirmed = true;
             turn.push(Kind::User {
                 text: format!("/{line}"),
@@ -2895,20 +2941,6 @@ impl Gray {
         &mut self,
         key: usize,
         pressed: &str,
-    fn tell(&self, key: usize, said: String, window: &Window, cx: &App) {
-        if window.is_window_active() || !self.prefs.notify() {
-            return;
-        }
-        if let Some(conv) = self.known(key) {
-            cx.show_system_notification(SystemNotification {
-                tag: key.to_string().into(),
-                title: self.title_of(conv).into(),
-                body: said.into(),
-                actions: Vec::new(),
-            });
-        }
-    }
-
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

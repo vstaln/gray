@@ -134,8 +134,16 @@ name and switches between looks, so a whole look can be shared as one file.
 ### Shortcuts
 
 `keys` maps a command (`inbox`, `search`, `new`, `folder`, `model`, `effort`,
-`theme`, `changes`, `split`, `sidebar`, `settings`, `next`, `previous`, `stop`,
-`quit`) or any slash command to a shortcut, and `null` removes one.
+`theme`, `changes`, `split`, `sidebar`, `settings`, `next`, `previous`, `steps`,
+`stop`, `quit`) or any slash command to a shortcut, and `null` removes one.
+Stop is Ctrl+., Change effort is Ctrl+Shift+E and Ctrl+Shift+S opens or closes
+the steps of the last turn.
+
+### Messages while Gray works
+
+A message sent during a turn waits in the window and goes out when the turn
+ends. Until then it can be edited, removed or, with Send now, added to the
+running turn. Stop puts waiting messages back in the message box.
 
 ### Inbox, sidebar and pane
 

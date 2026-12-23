@@ -54,6 +54,7 @@ impl Gray {
         ink: &Ink,
         cx: &mut Context<Self>,
     ) -> Div {
+        let ring = cx.theme().ring;
         let mut out = h_flex()
             .p(px(3.))
             .gap(px(2.))
@@ -66,6 +67,10 @@ impl Gray {
                     .h(ink.row(28.))
                     .rounded(ink.round)
                     .px(px(12.))
+                    .tab_index(0)
+                    .border_1()
+                    .border_color(transparent_black())
+                    .focus_visible(|s| s.border_color(ring))
                     .text_size(ink.size(13.))
                     .cursor_pointer()
                     .text_color(if on { ink.text } else { ink.mute })
@@ -153,8 +158,13 @@ impl Gray {
         ink: &Ink,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let ring = cx.theme().ring;
         h_flex()
             .id(SharedString::from(format!("{kind:?}")))
+            .tab_index(0)
+            .border_1()
+            .border_color(transparent_black())
+            .focus_visible(|s| s.border_color(ring))
             .h(ink.size(28.))
             .px(px(8.))
             .gap(px(6.))
@@ -325,8 +335,13 @@ impl Gray {
     fn look(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
         let worn = self.prefs.look();
         let name = worn.unwrap_or("None").to_string();
+        let ring = cx.theme().ring;
         let picker = h_flex()
             .id("looks")
+            .tab_index(0)
+            .border_1()
+            .border_color(transparent_black())
+            .focus_visible(|s| s.border_color(ring))
             .h(ink.row(28.))
             .px(px(8.))
             .gap(px(6.))
