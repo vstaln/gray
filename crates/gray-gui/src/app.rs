@@ -83,6 +83,10 @@ fn bind_keys(base: &[KeyBinding], prefs: &Prefs, cx: &mut App) {
     cx.bind_keys(
         ["escape", "tab", "shift-tab"].map(|keys| KeyBinding::new(keys, NoAction, inside)),
     );
+    let menus = base.iter().filter(|b| {
+        matches!(b.predicate().as_deref(), Some(KeyBindingContextPredicate::Identifier(n)) if n == "PopupMenu")
+    });
+    cx.bind_keys(menus.cloned());
 }
 
 pub const RECENT: &str = "*recent";
