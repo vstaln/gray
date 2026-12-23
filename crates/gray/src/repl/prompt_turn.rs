@@ -749,6 +749,18 @@ fn steer_inbox(tui: Option<&crate::composer::SharedTui>, sid: Option<&str>) -> O
         t.end_thinking();
     }
     for d in &delivered {
+        if let Some(card) = crate::composer::transcript::MonitorCard::of(&d.prompt)
+            && (tui.is_some() || crate::stdio::is_active())
+        {
+            match tui {
+                Some(shared) => {
+                    let (header, body) = super::notice::monitor_card_lines(&card);
+                    shared.lock().expect("tui lock").push_tool_box(header, body);
+                }
+                None => crate::stdio::emit_say_in_turn(&d.card),
+            }
+            continue;
+        }
         match (&d.cron, tui, &d.spec) {
             (Some(c), Some(shared), _) => {
                 let mut t = shared.lock().expect("tui lock");

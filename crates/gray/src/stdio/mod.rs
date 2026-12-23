@@ -469,13 +469,23 @@ async fn idle_tick(
     let capped = crate::turn_caps::check_caps(config, sess.totals.turns, sess.totals.cost);
     for card in &cards {
         match card {
-            repl::notice::WakeCard::Job(j) => emit_say(
-                "info",
-                &format!(
+            repl::notice::WakeCard::Job(j) => {
+                let text = format!(
                     "background job {} finished ({}) after {} · log {}",
                     j.id, j.outcome, j.elapsed, j.log
-                ),
-            ),
+                );
+                match capped {
+                    None => emit_say_in_turn(&text),
+                    Some(_) => emit_say("info", &text),
+                }
+            }
+            repl::notice::WakeCard::Monitor(m) => {
+                let text = format!("monitor · {}", m.name);
+                match capped {
+                    None => emit_say_in_turn(&text),
+                    Some(_) => emit_say("info", &text),
+                }
+            }
             repl::notice::WakeCard::Cron(c) => {
                 let text = format!(
                     "cron: {}",

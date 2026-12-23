@@ -48,6 +48,8 @@ pub struct Report {
     pub text: String,
     pub files: Vec<PathBuf>,
     pub failed: bool,
+    pub event: bool,
+    pub summary: String,
     pub took: u64,
 }
 
@@ -328,6 +330,8 @@ impl Turn {
                 text,
                 files,
                 failed: item["failed"] == true,
+                event: item["event"] == true,
+                summary: text_of(item, "summary"),
                 took: item["elapsed_ms"].as_u64().unwrap_or_default(),
             }),
             _ => Kind::User {

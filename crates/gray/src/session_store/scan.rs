@@ -18,6 +18,7 @@ const SYNTHETIC_USER_PREFIXES: &[&str] = &[
     crate::composer::transcript::CONTEXT_UPDATE_MARKER,
     "<system-reminder>",
     crate::composer::transcript::SUBAGENT_DONE_MARKER,
+    crate::composer::transcript::MONITOR_OPEN,
     "[Harness note]",
     "The conversation history before this point was compacted",
 ];
