@@ -181,7 +181,13 @@ fn problem(machine: &str, said: &str, ended: Option<ExitStatus>) -> Problem {
     match ended.and_then(|s| s.code()) {
         Some(255) | None => passing(match last {
             "" => format!("{machine} did not answer."),
-            last => format!("{machine} cannot be reached: {last}"),
+            last => {
+                let why = last.rsplit(": ").next().unwrap_or(last);
+                format!(
+                    "{machine} cannot be reached. {}.",
+                    why.trim_end_matches('.')
+                )
+            }
         }),
         Some(127) => lasting(format!(
             "Gray is not installed on {machine}. Install it there, then try again."

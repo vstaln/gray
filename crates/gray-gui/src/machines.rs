@@ -52,22 +52,32 @@ fn file() -> PathBuf {
 
 impl Machines {
     pub fn load() -> Self {
-        let saved = prefs::read_object(&file()).unwrap_or_default();
-        let names = saved.get("machines").and_then(Value::as_array);
-        let names = names.into_iter().flatten().filter_map(Value::as_str);
+        let mut saved = prefs::read_object(&file()).unwrap_or_default();
+        let list = match saved.remove("machines") {
+            Some(Value::Object(list)) => list,
+            _ => Map::new(),
+        };
+        let machine = |sessions: Value| Machine {
+            sessions: sessions.as_array().cloned().unwrap_or_default(),
+            ..Machine::default()
+        };
         Self {
-            list: names
-                .filter(|name| remote::proper(name))
-                .map(|name| (name.to_string(), Machine::default()))
+            list: list
+                .into_iter()
+                .filter(|(name, _)| remote::proper(name))
+                .map(|(name, sessions)| (name, machine(sessions)))
                 .collect(),
             ..Self::default()
         }
     }
 
     fn save(&self) {
+        let list = self.list.iter();
+        let list: Map<String, Value> = list
+            .map(|(name, m)| (name.clone(), json!(m.sessions)))
+            .collect();
         let mut saved = Map::new();
-        let names: Vec<&String> = self.list.keys().collect();
-        saved.insert("machines".into(), json!(names));
+        saved.insert("machines".into(), list.into());
         let _ = prefs::write_object(&file(), &saved);
     }
 
@@ -326,6 +336,7 @@ impl Gray {
                     return;
                 };
                 machine.asking = false;
+                let mut changed = false;
                 match said {
                     Ok(mut said) => {
                         machine.trouble = None;
@@ -333,6 +344,7 @@ impl Gray {
                         machine.working =
                             open.map(|(id, busy)| (id.clone(), *busy == true)).collect();
                         if let Value::Array(sessions) = said["sessions"].take() {
+                            changed = machine.sessions != sessions;
                             machine.sessions = sessions;
                         }
                     }
@@ -341,6 +353,9 @@ impl Gray {
                         machine.working.clear();
                         machine.skip = RESTED;
                     }
+                }
+                if changed {
+                    this.machines.save();
                 }
                 this.merge_machines();
                 this.sync(cx);
@@ -434,7 +449,13 @@ impl Gray {
 
     pub fn heard_far(&mut self, key: usize, row: &Value, cx: &mut Context<Self>) -> bool {
         let side = self.side_of(key);
-        let Some(conv) = self.by_key(key).filter(|c| remote::far(&c.cwd)) else {
+        let Some((machine, _)) = self.known(key).and_then(|c| remote::split(&c.cwd)) else {
+            return false;
+        };
+        if ["turn_start", "turn_end"].contains(&row["type"].as_str().unwrap_or_default()) {
+            self.ask_machine(machine, cx);
+        }
+        let Some(conv) = self.by_key(key) else {
             return false;
         };
         match row["type"].as_str().unwrap_or_default() {
