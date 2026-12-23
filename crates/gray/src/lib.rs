@@ -28,6 +28,8 @@ pub mod providers;
 pub mod repl;
 pub mod resume;
 mod rotation;
+#[cfg(unix)]
+pub mod serve;
 pub mod session_mailbox;
 pub mod session_send;
 pub mod session_store;
@@ -798,6 +800,13 @@ pub enum Commands {
     Install {
         #[command(subcommand)]
         cmd: InstallCmd,
+    },
+
+    #[cfg(unix)]
+    #[command(about = "Run chats on this machine for a Gray window on another one, over SSH")]
+    Serve {
+        #[command(subcommand)]
+        cmd: Option<serve::ServeCmd>,
     },
 
     #[command(external_subcommand)]
