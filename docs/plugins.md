@@ -252,6 +252,13 @@ also starts by itself after each finished answer, with the answer text in
 `GRAY_TURN_TEXT`; it ends silently on exit 0, and any key press kills it. The plugin needs a CLI entry
 (`cli_argv` in the lock), and actions load at startup.
 
+The desktop app runs the same actions, except `turn_end`. An action with an
+`id` and a `title` gets a button in the message box, drawn from `icon`, the
+text of an SVG whose shape is used and whose colors are ignored. A leading `●`
+in the status draws a steady mark; without it a spinner turns. The app sends
+`stop` on stdin when the user finishes. It cannot report key releases and says
+so with `GRAY_ACTION_PRESS=1`.
+
 ## Settings
 
 A manifest can add rows to `/settings`:
