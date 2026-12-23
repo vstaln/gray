@@ -20,7 +20,7 @@ use crate::plugins;
 use crate::theme::{Ink, ink};
 use crate::views::{self, Place};
 
-pub fn markdown(id: impl Into<ElementId>, text: &str, cx: &App) -> TextView {
+pub fn markdown(id: impl Into<ElementId>, text: &str, cx: &App) -> Div {
     let ink = ink(cx);
     let heads = [19., 17., 15., 14.].map(|size| ink.size(size));
     let code = StyleRefinement::default()
@@ -45,9 +45,36 @@ pub fn markdown(id: impl Into<ElementId>, text: &str, cx: &App) -> TextView {
     })
     .code_block(code)
     .table(StyleRefinement::default().bg(cx.theme().background));
-    TextView::markdown(id, text.to_string())
+    let (mute, small) = (ink.mute, ink.size(12.));
+    let text = TextView::markdown(id, text.to_string())
         .style(style)
-        .selectable(true)
+        .code_block_actions(move |block, _, _| {
+            let code = block.code();
+            h_flex()
+                .gap(px(4.))
+                .text_size(small)
+                .text_color(mute)
+                .children(block.lang())
+                .child(
+                    div()
+                        .invisible()
+                        .group_hover("prose", |s| s.visible())
+                        .child(
+                            Button::new("copy")
+                                .ghost()
+                                .xsmall()
+                                .icon(Icon::new(GIcon::Copy).text_color(mute))
+                                .tooltip("Copy")
+                                .on_click(move |_, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        code.to_string(),
+                                    ))
+                                }),
+                        ),
+                )
+        })
+        .selectable(true);
+    div().group("prose").w_full().min_w_0().child(text)
 }
 
 fn verbatim(id: impl Into<ElementId>, language: &str, text: &str, cx: &App) -> TextView {
