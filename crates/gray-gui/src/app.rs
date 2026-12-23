@@ -19,6 +19,7 @@ use crate::icons::{self, GIcon};
 use crate::model::{self, Kind, Level, Row, Turn, clock, day, text_of};
 use crate::plugins::{self, Field, Plugin};
 use crate::prefs::{self, COMMANDS, Prefs, Shortcut};
+use crate::terminal::Drawer;
 use crate::theme::{self, Skin};
 use crate::views::{self, Place};
 
@@ -41,6 +42,17 @@ fn bind_keys(base: &[KeyBinding], prefs: &Prefs, cx: &mut App) {
             KeyBinding::new("tab", Complete, context),
         ]);
     }
+    let inside = Some("Terminal");
+    let typed = |keys: &str| {
+        Keystroke::parse(keys)
+            .is_ok_and(|k| k.modifiers == Modifiers::control() && k.key.len() == 1)
+    };
+    let own = prefs.shortcuts().into_iter().filter(|s| s.id != "terminal");
+    let own = own.filter_map(|s| s.keys).filter(|keys| typed(keys));
+    cx.bind_keys(own.map(|keys| KeyBinding::new(&keys, NoAction, inside)));
+    cx.bind_keys(
+        ["escape", "tab", "shift-tab"].map(|keys| KeyBinding::new(keys, NoAction, inside)),
+    );
 }
 
 const LIVE_ENGINES: usize = 4;
@@ -145,6 +157,7 @@ pub struct Conv {
     pub cwd: PathBuf,
     pub turns: Vec<Turn>,
     pub queued: Vec<Prompt>,
+    pub drawer: Option<Drawer>,
     engine: Option<Engine>,
     generation: usize,
     ready: bool,
@@ -315,6 +328,7 @@ pub struct Gray {
     pub drawer: bool,
     pub pane: Option<&'static str>,
     pub pane_width: f32,
+    pub drawer_height: f32,
     pub painted: (f32, f32, bool),
     pub veiled: (bool, bool),
     pub root_focus: FocusHandle,
@@ -629,6 +643,7 @@ impl Gray {
             drawer: false,
             pane: None,
             pane_width: saved["pane"].as_f64().map_or(PANE, |w| w.max(300.) as f32),
+            drawer_height: saved["terminal"].as_f64().unwrap_or(260.) as f32,
             painted: (0., 0., false),
             veiled: (false, false),
             root_focus: cx.focus_handle(),
@@ -865,6 +880,7 @@ impl Gray {
             "sidebar": self.sidebar,
             "width": self.sidebar_width,
             "pane": self.pane_width,
+            "terminal": self.drawer_height,
             "pinned": self.pinned,
             "models": self.recent,
             "archived": self.archived,
@@ -1143,6 +1159,9 @@ impl Gray {
                 }
                 return;
             }
+            "terminal" if self.settings.is_none() => {
+                return self.toggle_terminal(window, cx);
+            }
             "quit" => return cx.quit(),
             _ => return,
         };
@@ -1306,7 +1325,11 @@ impl Gray {
                 .convs
                 .iter()
                 .filter(|c| {
-                    c.blank() && c.key != key && c.bare() && self.draft(&c.slot()).is_empty()
+                    c.blank()
+                        && c.key != key
+                        && c.bare()
+                        && c.drawer.is_none()
+                        && self.draft(&c.slot()).is_empty()
                 })
                 .map(|c| c.key)
                 .collect();
@@ -1324,6 +1347,7 @@ impl Gray {
                 || tabs.contains(&c.key)
                 || c.engine.is_some()
                 || !c.bare()
+                || c.drawer.is_some()
                 || c.session.is_some() && drafts.contains_key(&c.slot())
         });
         self.picker = None;
@@ -2712,6 +2736,9 @@ impl Gray {
                     return;
                 };
                 self.tabs.remove(at);
+                if let Some(conv) = self.by_key(key) {
+                    conv.drawer = None;
+                }
                 if self.talks[0].key == key {
                     let next = self.tabs.get(at).or(self.tabs.last()).copied();
                     self.at = 0;
@@ -2840,7 +2867,7 @@ impl Gray {
         self.sync(cx);
     }
 
-    fn fill(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn fill(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.picker.as_ref().is_some_and(|p| p.kind.inline()) {
             self.picker = None;
         }
@@ -3520,6 +3547,7 @@ impl Gray {
             "following": self.talks[0].list.is_following_tail(),
             "ask": conv.ask.as_ref().map(|a| a.question()),
             "draft": self.typed_in(0, cx),
+            "terminals": self.convs.iter().filter(|c| c.drawer.is_some()).count(),
             "files": conv.files,
             "notes": conv.notes.iter().map(|n| n.quoted()).collect::<Vec<_>>(),
             "sessions": self.sessions.iter().map(|s| &s.title).collect::<Vec<_>>(),

@@ -18,6 +18,7 @@ use crate::files::Shown;
 use crate::icons::GIcon;
 use crate::model::{Item, Kind, Level, Row, Tool, ago, text_of};
 use crate::plugins;
+use crate::terminal::TermEdge;
 use crate::theme::{Ink, ink};
 use crate::views::{self, Place};
 
@@ -1750,7 +1751,15 @@ impl Gray {
                     cx.notify();
                 }
             }))
+            .on_drag_move(cx.listener(|this, drag: &DragMoveEvent<TermEdge>, _, cx| {
+                let height = f32::from(drag.bounds.bottom() - drag.event.position.y);
+                let most = f32::from(drag.bounds.size.height) * 0.7;
+                this.drawer_height = height.clamp(80., most.max(80.));
+                cx.notify();
+            }))
+            .on_drop(cx.listener(|this, _: &TermEdge, _, _| this.save_window()))
             .child(self.conversation(side, cx))
+            .children(self.terminal_of(self.conv_at(side), cx))
     }
 
     fn chooser(&self, hidden: bool, cx: &mut Context<Self>) -> AnyElement {
