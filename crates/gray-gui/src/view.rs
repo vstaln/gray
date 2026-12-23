@@ -600,6 +600,9 @@ impl Gray {
         let active = front && shown(0);
         let second = front && self.pane == Some("session") && shown(1);
         let menu_open = self.menu.as_ref() == Some(id);
+        let row = format!("row-{id}");
+        let left = row.clone();
+        let pressed = self.menu.as_ref() == Some(&row);
         let rest = if active {
             ink.pick
         } else if second || menu_open {
@@ -674,9 +677,22 @@ impl Gray {
                 .cursor_pointer()
                 .bg(rest)
                 .when(!active, |s| s.hover(|s| s.bg(ink.hover)))
-                .when(naming.is_none(), |s| {
+                .when(naming.is_none() && !menu_open && !pressed, |s| {
                     s.tooltip(whole(session.title.clone()))
                 })
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, _, _, cx| {
+                        this.menu = Some(row.clone());
+                        cx.notify();
+                    }),
+                )
+                .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                    if !over && this.menu.as_ref() == Some(&left) {
+                        this.menu = None;
+                        cx.notify();
+                    }
+                }))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.act(Act::Open(open.clone()), window, cx)
                 }))
