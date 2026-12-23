@@ -280,7 +280,7 @@ fn tool_def(jobs: bool) -> ToolDef {
         return ToolDef::new(
             "bash",
             format!(
-                "Run a shell command. At `timeout` it is stopped with everything it started. {VIEW}"
+                "Run a shell command. At `timeout` it is stopped with everything it started, so start servers in their own call. {VIEW}"
             ),
             json!({
                 "type": "object",

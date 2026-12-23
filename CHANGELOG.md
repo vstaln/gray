@@ -10,6 +10,8 @@
 ### Fixed
 - **Command output, code and diffs refit when the window is resized.** They kept the line breaks of the width they were first shown at.
 - **Vim mode works before the first message.** Plugins only saw key presses once a conversation had started.
+- **The cache timer clears when the cache expires.** It used to freeze on the last second, and it did not notice when gray had refreshed the cache in the background. It also shows for ACP providers that report zero cached tokens.
+- **`gray --bare` tells the model to start servers in their own command.** A timeout stops everything the stuck command started, and nothing warned the model to keep servers apart.
 
 ## [0.3.0] - 2026-12-22
 
