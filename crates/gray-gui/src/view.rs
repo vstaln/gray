@@ -2548,6 +2548,9 @@ impl Gray {
                 Kinds::Machines if self.search.read(cx).value().is_empty() => {
                     "Type the machine as user@host".into()
                 }
+                Kinds::Stash if self.search.read(cx).value().is_empty() => {
+                    "Nothing is stashed".into()
+                }
                 _ => "Nothing matches".into(),
             };
             return Some(

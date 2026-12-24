@@ -45,6 +45,7 @@ mod remote;
 mod settings;
 mod shell;
 mod slash;
+mod stash;
 mod studio;
 mod subagents;
 mod terminal;
