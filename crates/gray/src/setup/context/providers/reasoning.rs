@@ -68,50 +68,6 @@ pub fn cache_model_reasoning(model_id: &str, reasoning: bool) {
     }
 }
 
-pub(super) static MODEL_EFFORTS: std::sync::OnceLock<
-    std::sync::RwLock<std::collections::HashMap<String, Vec<String>>>,
-> = std::sync::OnceLock::new();
-
-pub(super) fn model_efforts_cell()
--> &'static std::sync::RwLock<std::collections::HashMap<String, Vec<String>>> {
-    MODEL_EFFORTS.get_or_init(|| std::sync::RwLock::new(std::collections::HashMap::new()))
-}
-
-pub(crate) fn cache_model_efforts(model_id: &str, efforts: Vec<String>) {
-    if let Ok(mut g) = model_efforts_cell().write() {
-        g.insert(model_id.to_string(), efforts.clone());
-        let lower = model_id.to_lowercase();
-        if lower != model_id {
-            g.insert(lower, efforts.clone());
-        }
-
-        if let Some((_, suffix)) = model_id.rsplit_once('/') {
-            g.entry(suffix.to_string()).or_insert(efforts.clone());
-            g.entry(suffix.to_lowercase()).or_insert(efforts);
-        }
-    }
-}
-
-pub(super) fn model_efforts(model_id: &str) -> Option<Vec<String>> {
-    let g = model_efforts_cell().read().ok()?;
-    if let Some(v) = g.get(model_id).cloned() {
-        return Some(v);
-    }
-    let lower = model_id.to_lowercase();
-    if let Some(v) = g.get(&lower).cloned() {
-        return Some(v);
-    }
-    if let Some((_, suffix)) = model_id.rsplit_once('/') {
-        if let Some(v) = g.get(suffix).cloned() {
-            return Some(v);
-        }
-        if let Some(v) = g.get(&suffix.to_lowercase()).cloned() {
-            return Some(v);
-        }
-    }
-    None
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ModelMeta {
     pub tool_call: Option<bool>,
@@ -175,7 +131,10 @@ pub fn model_meta(model_id: &str) -> Option<ModelMeta> {
     None
 }
 
-pub fn model_supports_reasoning(model_id: &str) -> Option<bool> {
+pub fn model_supports_reasoning(scope: &str, model_id: &str) -> Option<bool> {
+    if let Some(known) = facts_of(scope, model_id).and_then(|f| f.reasoning) {
+        return Some(known);
+    }
     let g = model_reasoning_cell().read().ok()?;
     if let Some(v) = g.get(model_id).copied() {
         return Some(v);
@@ -195,8 +154,12 @@ pub fn model_supports_reasoning(model_id: &str) -> Option<bool> {
     None
 }
 
-pub fn supported_efforts(model_id: &str) -> Option<Vec<&'static str>> {
-    if let Some(cached) = model_efforts(model_id) {
+fn facts_of(scope: &str, model_id: &str) -> Option<crate::setup::variants::ModelFacts> {
+    crate::setup::variants::model_facts(scope, model_id)
+}
+
+pub fn supported_efforts(scope: &str, model_id: &str) -> Option<Vec<&'static str>> {
+    if let Some(cached) = facts_of(scope, model_id).and_then(|f| f.efforts) {
         let levels = super::super::super::THINKING_LEVELS;
         let want: Vec<&'static str> = cached
             .iter()
@@ -230,11 +193,11 @@ pub fn supported_efforts(model_id: &str) -> Option<Vec<&'static str>> {
     None
 }
 
-pub fn supported_thinking_levels(model_id: &str) -> Vec<(&'static str, &'static str)> {
-    if model_supports_reasoning(model_id) == Some(false) {
+pub fn supported_thinking_levels(scope: &str, model_id: &str) -> Vec<(&'static str, &'static str)> {
+    if model_supports_reasoning(scope, model_id) == Some(false) {
         return vec![("off", "No reasoning")];
     }
-    let Some(want) = supported_efforts(model_id) else {
+    let Some(want) = supported_efforts(scope, model_id) else {
         return super::super::super::plain_thinking_levels().to_vec();
     };
     super::super::super::THINKING_LEVELS
@@ -244,8 +207,8 @@ pub fn supported_thinking_levels(model_id: &str) -> Vec<(&'static str, &'static 
         .collect()
 }
 
-pub fn clamp_thinking_level(model_id: &str, level: &str) -> &'static str {
-    let supported = supported_thinking_levels(model_id);
+pub fn clamp_thinking_level(scope: &str, model_id: &str, level: &str) -> &'static str {
+    let supported = supported_thinking_levels(scope, model_id);
     if let Some((l, _)) = supported.iter().find(|(l, _)| *l == level) {
         return l;
     }

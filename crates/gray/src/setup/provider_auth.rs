@@ -113,9 +113,10 @@ pub(crate) async fn run_plugin_login(
                 match rpc.models(request).await {
                     Ok(catalog) => {
                         let rows = super::context::plugin_catalog_rows(&catalog);
-                        for row in &rows {
-                            row.register();
-                        }
+                        super::variants::register_rows(
+                            &super::catalog::plugin_models_key(&installed.provider_id()),
+                            &rows,
+                        );
                         let _ = progress.send(PluginLoginProgress::Models(rows));
                     }
                     Err(_) => {
@@ -221,9 +222,10 @@ async fn run_external_login(
     match rpc.models(request).await {
         Ok(catalog) => {
             let rows = super::context::plugin_catalog_rows(&catalog);
-            for row in &rows {
-                row.register();
-            }
+            super::variants::register_rows(
+                &super::catalog::plugin_models_key(&installed.provider_id()),
+                &rows,
+            );
             let _ = progress.send(PluginLoginProgress::Models(rows));
         }
         Err(_) => {

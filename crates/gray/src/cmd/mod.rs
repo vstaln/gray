@@ -200,9 +200,12 @@ fn model_result(config: &mut Config, home: &Path, rest: &str) -> Result<CommandR
         .map(|i| i / MAX_SELECT_OPTIONS)
         .unwrap_or(0);
 
+    let scope = crate::setup::variants::models_scope(config);
     let mut shapes = BTreeMap::new();
     for (id, _) in &models {
-        if let Some(shape) = crate::setup::variants::row_shape(id).filter(|s| s.is_composite()) {
+        if let Some(shape) =
+            crate::setup::variants::row_shape(&scope, id).filter(|s| s.is_composite())
+        {
             shapes.insert(id.clone(), (*shape).clone());
         }
     }
@@ -250,11 +253,13 @@ fn model_direct(config: &mut Config, home: &Path, raw: &str) -> Result<CommandRe
         }
     }
     let prev = config.model.clone();
+    let scope = crate::setup::variants::models_scope(config);
     if picks.is_empty() {
         let applied = handlers::apply_model_selection_at(config, id, None, None, Some(&path))
             .map_err(CmdError::args)?;
 
-        let shape = crate::setup::variants::row_shape(&applied.model).filter(|s| s.is_composite());
+        let shape =
+            crate::setup::variants::row_shape(&scope, &applied.model).filter(|s| s.is_composite());
         let parts = shape
             .as_ref()
             .map(|s| opening_parts(prev.as_deref(), config, home, &applied.model, s))
@@ -265,13 +270,16 @@ fn model_direct(config: &mut Config, home: &Path, raw: &str) -> Result<CommandRe
         return Ok(CommandResult::text(model_set_text(&applied, &name)));
     }
 
-    let (id, shape) = match crate::setup::variants::row_shape(id).filter(|s| s.is_composite()) {
+    let (id, shape) = match crate::setup::variants::row_shape(&scope, id)
+        .filter(|s| s.is_composite())
+    {
         Some(shape) => (id.to_string(), shape),
         None => {
             let models = model_list_for(config);
             let canonical =
                 crate::setup::validate_direct_model_id(id, &models).map_err(CmdError::args)?;
-            match crate::setup::variants::row_shape(&canonical).filter(|s| s.is_composite()) {
+            match crate::setup::variants::row_shape(&scope, &canonical).filter(|s| s.is_composite())
+            {
                 Some(shape) => (canonical, shape),
                 None => {
                     return Err(CmdError::args(format!("'{canonical}' has no slots to set")));

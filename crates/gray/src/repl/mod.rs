@@ -339,7 +339,11 @@ pub(crate) fn clamp_thinking_to_model_name(
     if current.is_empty() {
         return None;
     }
-    let clamped = crate::setup::clamp_thinking_level(model, &current);
+    let clamped = crate::setup::clamp_thinking_level(
+        &crate::setup::variants::models_scope(config),
+        model,
+        &current,
+    );
     if clamped == current {
         return None;
     }
@@ -381,7 +385,7 @@ pub(crate) fn push_provider_connected(
     tui: &TuiOpt,
     hide_thinking: Option<&mut bool>,
 ) {
-    crate::setup::set_active_model_provider(&config.base_url);
+    crate::setup::set_active_model_provider(config);
     let clamped = clamp_thinking_to_model(config);
     if let Some(h) = hide_thinking {
         *h = config.reasoning_hidden();
@@ -435,7 +439,14 @@ pub(crate) fn model_receipt_label(config: &Config) -> Option<String> {
                 format!("{composite} · Fast")
             }
             (_, Some(composite)) => composite,
-            (Some(eff), None) if crate::setup::supported_thinking_levels(m).len() > 1 => {
+            (Some(eff), None)
+                if crate::setup::supported_thinking_levels(
+                    &crate::setup::variants::models_scope(config),
+                    m,
+                )
+                .len()
+                    > 1 =>
+            {
                 format!("{m} · {}", crate::setup::effort_chip(eff, config))
             }
             _ => m.clone(),
@@ -611,7 +622,7 @@ pub async fn run_repl_mode(
     crate::setup::set_user_reserve_tokens(config.context_reserve);
     crate::setup::set_user_keep_recent_tokens(config.context_keep);
     crate::compact::init_auto_compact_from_env();
-    crate::setup::set_active_model_provider(&config.base_url);
+    crate::setup::set_active_model_provider(config);
 
     let custom_base = crate::setup::normalize_custom_base_url(&config.base_url)
         != crate::setup::normalize_custom_base_url(crate::config::DEFAULT_BASE_URL);
@@ -653,7 +664,7 @@ pub async fn run_repl_mode(
             );
         }
         print!("\r\n");
-        crate::setup::set_active_model_provider(&config.base_url);
+        crate::setup::set_active_model_provider(config);
 
         crate::setup::set_user_context_window(config.context_window);
         crate::setup::set_user_reserve_tokens(config.context_reserve);
