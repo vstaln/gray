@@ -347,11 +347,11 @@ async fn build_agent_inner(
         .ok()
         .map(|p| crate::setup::catalog::load_saved_config_at(&p))
         .unwrap_or_default();
-    gray_core::tool_out::set_inline_bytes(saved.tool_inline_bytes.unwrap_or(if config.bare {
-        gray_core::tool_out::BARE_INLINE_BYTES
-    } else {
-        gray_core::tool_out::DEFAULT_INLINE_BYTES
-    }));
+    gray_core::tool_out::set_inline_bytes(
+        saved
+            .tool_inline_bytes
+            .unwrap_or(gray_core::tool_out::DEFAULT_INLINE_BYTES),
+    );
     crate::cache::set_cold_confirm_usd(if config.uses_plugin_credentials() {
         0.0
     } else {
