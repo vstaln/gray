@@ -121,7 +121,7 @@ impl Action {
             Action::Exit => &["ctrl+d"],
             Action::Interrupt => &["escape"],
             Action::PasteClipboard => &["ctrl+v", "ctrl+shift+v", "shift+insert", "alt+v"],
-            Action::NewLine => &["shift+enter", "alt+enter", "ctrl+j"],
+            Action::NewLine => &["shift+enter", "alt+enter", "ctrl+j", "ctrl+enter"],
             Action::Submit => &["enter"],
             Action::HistoryPrevious | Action::HistoryNext => &[],
             Action::HistorySearch => &["ctrl+r"],
