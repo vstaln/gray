@@ -167,7 +167,7 @@ impl Gray {
         let dark = worn_dark(cx);
         v_flex()
             .id(SharedString::from(format!("wall-{name}")))
-            .w(px(130.))
+            .w(px(156.))
             .gap(px(6.))
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -185,7 +185,7 @@ impl Gray {
                             div()
                                 .size_full()
                                 .opacity(BRIGHT[usize::from(dark)].max(0.6))
-                                .child(art(&format!("wall {name}"), source)),
+                                .child(art("wall", source)),
                         )
                     }),
             )
@@ -252,6 +252,7 @@ impl Gray {
         let over = cx.theme().primary;
         let mut out = v_flex()
             .id("wallpapers")
+            .on_drag_move(cx.listener(|_, _: &DragMoveEvent<ExternalPaths>, _, cx| cx.notify()))
             .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(over.opacity(0.12)))
             .child(cards)
             .child(row("Picture", buttons, ink));

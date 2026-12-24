@@ -1,5 +1,6 @@
+use std::collections::HashMap;
 use std::process::Command;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock, Mutex};
 
 use image::ImageFormat;
 
@@ -9,6 +10,7 @@ const WIDE: usize = 960;
 const HIGH: usize = 540;
 const SMALLEST: f32 = 2.8;
 const LINES: usize = 6;
+const LESS: usize = 4;
 const SHADES: usize = 4;
 
 type Rgb = [f32; 3];
@@ -362,15 +364,45 @@ pub fn tints(name: &str, colors: Option<[u32; 3]>) -> Option<(u32, u32)> {
     Some((redye(&[0x5b2fd0], to)[0], redye(&[0xff9142], other)[0]))
 }
 
-pub fn draw(name: &str, colors: Option<[u32; 3]>, wide: u32, high: u32) -> Option<Vec<u8>> {
+type Shrunk = Mutex<HashMap<&'static str, Arc<Vec<u8>>>>;
+static SHRUNK: LazyLock<Shrunk> = LazyLock::new(Mutex::default);
+
+fn shrunk(name: &'static str, plate: &Plate) -> Option<Arc<Vec<u8>>> {
+    if let Some(kept) = SHRUNK.lock().ok()?.get(name) {
+        return Some(kept.clone());
+    }
+    let (_, raw) = open(plate.tones)?;
+    let mut out = Vec::with_capacity(raw.len() / (LESS * LESS));
+    for tone in raw.chunks(WIDE * HIGH) {
+        for y in (0..HIGH).step_by(LESS) {
+            for x in (0..WIDE).step_by(LESS) {
+                let block = (y..y + LESS).flat_map(|y| &tone[y * WIDE + x..][..LESS]);
+                let sum: usize = block.map(|v| usize::from(*v)).sum();
+                out.push((sum / (LESS * LESS)) as u8);
+            }
+        }
+    }
+    let out = Arc::new(out);
+    SHRUNK.lock().ok()?.insert(name, out.clone());
+    Some(out)
+}
+
+pub fn draw(name: &'static str, colors: Option<[u32; 3]>, wide: u32, high: u32) -> Option<Vec<u8>> {
     let plate = plate(name)?;
     let cover = (wide as f32 / 1920.).max(high as f32 / 1080.);
     let scale = cover * 2.;
-    let (_, raw) = open(plate.tones)?;
     let size = (4. * cover).max(SMALLEST);
     let left = ((1920. * cover - wide as f32) / 2.).round();
     let top = ((1080. * cover - high as f32) / 2.).round();
     let paint = |ramp: &[u32]| ramp.iter().map(|c| rgb(*c)).collect::<Vec<_>>();
+    let small = size / scale > LESS as f32 * 2.;
+    let less = if small { LESS } else { 1 };
+    let raw = match small {
+        true => shrunk(name, &plate)?,
+        false => Arc::new(open(plate.tones)?.1),
+    };
+    let (across, down) = (WIDE / less, HIGH / less);
+    let grain = scale * less as f32;
     let mut ramps: Ramps = plate
         .ramps
         .iter()
@@ -384,13 +416,13 @@ pub fn draw(name: &str, colors: Option<[u32; 3]>, wide: u32, high: u32) -> Optio
         ramps.push(paint(&redye(&[0x2f6bff], cool)));
     }
     let tones = Tones {
-        layers: smooth(&raw, WIDE, HIGH, size / scale * 0.28)?,
-        wide: WIDE,
-        high: HIGH,
+        layers: smooth(&raw, across, down, size / grain * 0.28)?,
+        wide: across,
+        high: down,
         ink: plate.ink,
         ramps,
     };
-    let mut out = hexes(&tones, size, scale, (left, top), (wide, high));
+    let mut out = hexes(&tones, size, grain, (left, top), (wide, high));
     if let Some(mark) = &plate.mark {
         stamp(mark, scale / 4., left, top, wide as usize, &mut out);
     }

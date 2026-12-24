@@ -11,18 +11,20 @@ use crate::theme::{Ink, Skin, find, hex, ink, px};
 use crate::wallpaper::Source;
 
 const ACROSS: usize = 2;
+const AROUND: usize = 7;
 
 fn bar(color: u32, much: f32) -> Div {
     div().h(px(3.)).w(relative(much)).bg(hex(color))
 }
 
-pub fn art(slot: &str, source: Source) -> AnyElement {
+pub fn art(place: &str, source: Source) -> AnyElement {
     match source {
         Source::Drawing(path) => img(path)
             .size_full()
             .object_fit(ObjectFit::Cover)
             .into_any_element(),
-        source => hexart::picture(hexart::slot(slot), source).into_any_element(),
+        source => hexart::picture(hexart::slot(&format!("{place} {}", source.key())), source)
+            .into_any_element(),
     }
 }
 
@@ -71,7 +73,6 @@ pub fn miniature(skin: &Skin, wall: Option<Source>, high: f32, on: Hsla) -> Div 
         .bg(hex(shade.frame))
         .child(bar(shade.mute, 0.3))
         .child(div().size(px(8.)).bg(hex(shade.accent)));
-    let slot = format!("theme {} {}", skin.id, skin.dark);
     let main = v_flex()
         .relative()
         .flex_1()
@@ -85,7 +86,7 @@ pub fn miniature(skin: &Skin, wall: Option<Source>, high: f32, on: Hsla) -> Div 
                     .absolute()
                     .inset_0()
                     .opacity(if skin.dark { 0.75 } else { 0.35 })
-                    .child(art(&slot, wall)),
+                    .child(art(&format!("theme {high}"), wall)),
             )
             .child(div().absolute().inset_0().bg(linear_gradient(
                 180.,
@@ -294,10 +295,23 @@ impl Gray {
             .px(px(12.))
             .pb(px(12.));
         let mut group = "";
-        for row in rows(&picker.shown) {
+        let rows = rows(&picker.shown);
+        let near = rows.iter().position(|r| r.contains(&picker.at));
+        let view = picker.scroll.bounds();
+        let moved = picker.scroll.offset().y;
+        for (i, row) in rows.into_iter().enumerate() {
             let first = &picker.shown[row[0]];
             let heading = (first.group != group).then_some(first.group);
             group = first.group;
+            let place = picker.scroll.bounds_for_item(i);
+            let away = place.filter(|b| {
+                b.bottom() + moved < view.top() - view.size.height
+                    || b.top() + moved > view.bottom() + view.size.height
+            });
+            if let Some(place) = away.filter(|_| near.is_none_or(|n| n.abs_diff(i) > AROUND)) {
+                list = list.child(div().flex_none().h(place.size.height));
+                continue;
+            }
             let single = row.len() < ACROSS && matches!(first.act, Act::Wear(..));
             let cards: Vec<AnyElement> = row
                 .iter()

@@ -54,6 +54,23 @@ pub enum Source {
     Drawing(PathBuf),
 }
 
+impl Source {
+    pub fn key(&self) -> String {
+        match self {
+            Self::BuiltIn { name, colors, dark } => format!("{name} {colors:?} {dark}"),
+            Self::Picture {
+                bytes,
+                dithered,
+                at,
+            } => match bytes {
+                Bytes::File(path, _) => format!("{} {dithered} {at:?}", path.display()),
+                Bytes::Held(data) => format!("{:p} {dithered} {at:?}", Arc::as_ptr(data)),
+            },
+            Self::Drawing(path) => path.display().to_string(),
+        }
+    }
+}
+
 impl Bytes {
     pub fn read(&self) -> Option<Arc<Vec<u8>>> {
         match self {

@@ -118,10 +118,8 @@ impl Recipe {
                 *slot = picked;
             }
         }
-        let name = gui["name"]
-            .as_str()
-            .map(str::trim)
-            .filter(|n| !n.is_empty());
+        let said = gui["name"].as_str().or_else(|| theme["name"].as_str());
+        let name = said.map(str::trim).filter(|n| !n.is_empty());
         Some(Self {
             name: name.unwrap_or(or).to_string(),
             dark,
