@@ -101,6 +101,10 @@ capability, which the user grants at install (`gray plugin capabilities`):
   `host/inject` puts a message in the conversation. `host/new_session` leaves
   an idle conversation (its id in `session`) for a new one that starts with
   `text`; it answers `{"ok": false}` if that conversation is no longer open.
+- `host/status`: set this plugin's status text (`key`, `text`). An optional
+  `items` list replaces what the plugin shows in `/jobs`: each has `id`,
+  `title` and `started_at` (Unix seconds), and may have `session`,
+  `updated_at`, `detail`, `output` and `stop`, the slash command that ends it.
 - `host/sessions`: list running gray sessions (ids, pids, cwd and title).
 - `host/restart`: restart gray on the binary on disk, resuming the
   conversation. `cwd` (an absolute path) restarts it in that directory.
