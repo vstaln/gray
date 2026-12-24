@@ -84,6 +84,14 @@ pub fn label(path: &Path) -> Option<String> {
     Some(git::branch(path).unwrap_or(record.branch))
 }
 
+fn titled(path: &Path) -> Option<String> {
+    let said = label(path)?;
+    match of(path) {
+        Some(r) if r.root.is_dir() => Some(format!("Worktree · {said}")),
+        _ => Some(said),
+    }
+}
+
 fn run(dir: &Path, args: &[&std::ffi::OsStr]) -> Result<String, String> {
     let out = Command::new("git")
         .arg("-C")
@@ -370,7 +378,7 @@ impl Gray {
         let ink = ink(cx);
         let conv = self.conv_at(side);
         let empty = self.talks[side].rows.is_empty();
-        let branch = label(&conv.cwd).filter(|_| !empty)?;
+        let said = titled(&conv.cwd).filter(|_| !empty)?;
         Some(
             h_flex()
                 .min_w_0()
@@ -379,12 +387,7 @@ impl Gray {
                 .text_size(ink.size(12.))
                 .text_color(ink.mute)
                 .child(Icon::new(GIcon::Branch).size(px(13.)))
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .child(format!("Worktree · {branch}")),
-                ),
+                .child(div().min_w_0().truncate().child(said)),
         )
     }
 
@@ -400,16 +403,11 @@ impl Gray {
                 .rounded(ink.round)
                 .bg(ink.page.opacity(0.6))
         };
-        if let Some(branch) = label(&conv.cwd) {
+        if let Some(said) = titled(&conv.cwd) {
             return Some(
                 chip()
                     .child(Icon::new(GIcon::Branch).size(px(15.)))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .child(format!("Worktree · {branch}")),
-                    )
+                    .child(div().min_w_0().truncate().child(said))
                     .into_any_element(),
             );
         }
