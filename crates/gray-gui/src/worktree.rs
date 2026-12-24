@@ -6,6 +6,7 @@ use std::time::SystemTime;
 
 use gpui_kit::component::notification::{Notification, NotificationType};
 use gpui_kit::component::{Icon, WindowExt, h_flex};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
@@ -232,7 +233,7 @@ impl Gray {
         let after = conv.slot();
         let typed = match side {
             Some(side) => Some(self.typed_in(side, cx)),
-            None => self.drafts.remove(&before),
+            None => Some(self.draft(&before).to_string()),
         };
         self.drafts.remove(&before);
         if let Some(typed) = typed.clone() {

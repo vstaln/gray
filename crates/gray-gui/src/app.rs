@@ -584,7 +584,7 @@ pub fn folder_name(path: &Path) -> String {
     if let Some(name) = machines::named(path) {
         return name;
     }
-    if path == home() {
+    if *path == home() {
         return "Home".into();
     }
     path.file_name().map_or_else(
@@ -5117,7 +5117,7 @@ impl Gray {
             })
             .collect();
         if self.prefs.group() == "project" {
-            let first: HashMap<&Path, usize> = rest
+            let first: HashMap<PathBuf, usize> = rest
                 .iter()
                 .rev()
                 .map(|i| (worktree::project_of(&self.sessions[*i].cwd), *i))
