@@ -4226,6 +4226,7 @@ impl Gray {
                     let sent = (0..conv.queued.len()).collect::<Vec<_>>();
                     conv.recall(&sent, Back::Edit);
                     conv.halting = conv.running;
+                    conv.jumping = false;
                     conv.post("interrupt", json!({"type": "interrupt"}));
                 } else if conv.engine.is_some() {
                     self.lost(key, String::new(), window, cx);
@@ -4456,6 +4457,10 @@ impl Gray {
             self.fill("", window, cx);
             self.relay(key, prompt, window, cx);
         } else if conv.running {
+            if conv.halting && conv.turns.last().is_some_and(|t| t.confirmed) {
+                conv.halting = false;
+                conv.jumping = true;
+            }
             conv.queued.push(prompt);
             conv.pass_all();
             self.fill("", window, cx);

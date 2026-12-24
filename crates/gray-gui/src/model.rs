@@ -178,6 +178,8 @@ pub fn text_of(v: &Value, key: &str) -> String {
     v[key].as_str().unwrap_or_default().to_string()
 }
 
+const CANCELLED: &str = "cancelled by user";
+
 impl Tool {
     fn read(v: &Value) -> Self {
         Self {
@@ -186,7 +188,7 @@ impl Tool {
             args: args_of(&v["args"]),
             output: text_of(v, "output"),
             exit: exit_of(&v["exit"]),
-            failed: v["is_error"].as_bool().unwrap_or(false),
+            failed: v["is_error"] == true && !text_of(v, "output").starts_with(CANCELLED),
             done: false,
             elapsed_ms: v["elapsed_ms"].as_u64(),
             images: pictures_of(&v["images"]),
@@ -207,8 +209,18 @@ impl Tool {
         }
     }
 
+    fn stopped(&self) -> bool {
+        self.done && self.output.starts_with(CANCELLED)
+    }
+
     pub fn said(&self) -> &str {
-        let output = self.output.trim_matches('\n').trim_end();
+        let mut output = self.output.trim_matches('\n').trim_end();
+        if self.stopped() {
+            output = output[CANCELLED.len()..].trim_start_matches('\n');
+            if output.starts_with("exit ") {
+                output = output.split_once('\n').map_or("", |(_, rest)| rest);
+            }
+        }
         let (first, rest) = output.split_once('\n').unwrap_or((output, ""));
         let plain = !first.contains("; skipped:") && !first.contains("(showing first");
         match !self.images.is_empty() && first.starts_with("Shown: ") && plain {
@@ -245,13 +257,16 @@ impl Tool {
     }
 
     pub fn verb(&self) -> Option<Verb> {
-        if self.failed || self.exit.is_some() {
+        if self.failed || self.exit.is_some() || self.stopped() {
             return None;
         }
         self.deeds().map(|d| d[0].0)
     }
 
     pub fn label(&self) -> (String, String) {
+        if self.stopped() {
+            return ("Stopped".into(), first_line(&self.subject()));
+        }
         let deeds = self.deeds().filter(|_| !self.failed && self.exit.is_none());
         match deeds {
             Some(deeds) => {
@@ -440,7 +455,8 @@ impl Turn {
             tool.output = text_of(row, "output");
             tool.images = pictures_of(&row["images"]);
             tool.exit = exit_of(&row["exit"]);
-            tool.failed = row["is_error"].as_bool().unwrap_or(false) || tool.exit.is_some();
+            tool.failed = (row["is_error"] == true || tool.exit.is_some())
+                && !tool.output.starts_with(CANCELLED);
             tool.elapsed_ms = elapsed_ms;
             tool.done = true;
         }
@@ -582,12 +598,11 @@ impl Turn {
     }
 
     pub fn foldable(&self, steps: Steps) -> bool {
-        self.modes(steps).any(|m| m != Fold::Hidden)
+        !self.interrupted && self.modes(steps).any(|m| m != Fold::Hidden)
     }
 
     pub fn opened(&self, steps: Steps) -> bool {
-        let usual =
-            || self.interrupted || self.failed || self.steered() || usual(&self.items, steps);
+        let usual = || self.failed || self.steered() || usual(&self.items, steps);
         self.foldable(steps) && self.open.unwrap_or_else(usual)
     }
 
@@ -692,9 +707,8 @@ impl Turn {
 
     fn rows(&self, t: usize, steps: Steps, out: &mut Vec<Row>) {
         let end = self.work_end();
-        let stopped = self.interrupted || self.failed;
         let foldable = self.foldable(steps);
-        let headed = !self.running && (stopped || foldable);
+        let headed = !self.running && !self.interrupted && (self.failed || foldable);
         let told = self.running || !foldable || self.opened(steps);
         let groups = self.groups(steps);
         let single = !self.running && groups.len() == 1;
@@ -743,7 +757,7 @@ impl Turn {
                 out.push(Row::Item(t, i));
             }
         }
-        if !head || self.running {
+        if !head || self.running || self.interrupted {
             out.push(Row::Head(t));
         }
         if self.answered() || !self.running && self.changed() > 0 {
