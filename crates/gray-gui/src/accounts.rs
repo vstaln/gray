@@ -966,6 +966,28 @@ impl Gray {
                 .when(!error.is_empty(), |s| {
                     s.child(div().text_color(ink.warn).child(error))
                 });
+            if all == 0 && !busy {
+                let act = match provider["add"] == true {
+                    true => Act::Account(Account::Add(id.clone())),
+                    false => Act::Connect(id.clone()),
+                };
+                out = out.child(
+                    h_flex()
+                        .py(ink.gap(8.))
+                        .gap(px(10.))
+                        .border_b(ink.edge)
+                        .border_color(ink.line)
+                        .child(div().flex_1().text_color(ink.mute).child("No accounts yet"))
+                        .child(
+                            Button::new(SharedString::from(format!("accounts-add-{id}")))
+                                .small()
+                                .label("Add")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.act(act.clone(), window, cx)
+                                })),
+                        ),
+                );
+            }
             for account in shown {
                 out = out.child(self.account_row(provider, account, ink, cx));
             }
