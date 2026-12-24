@@ -3,7 +3,9 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use gpui_kit::component::WindowExt;
 use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffLineRange, DiffSide, DiffState};
+use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -11,8 +13,9 @@ use gpui_kit::*;
 use crate::theme::{px, scale};
 use serde_json::json;
 
-use crate::app::{Act, Gray, folder_name};
+use crate::app::{Act, Gray, folder_name, home, reading_dir};
 use crate::icons::GIcon;
+use crate::prefs::gray_home;
 use crate::remote;
 use crate::theme::ink;
 
@@ -244,6 +247,28 @@ impl Gray {
         self.goto = None;
         self.viewed = Some((path, Shown::Nothing("")));
         self.load_tree(cx);
+    }
+
+    pub fn open_rules(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dir = reading_dir(&self.conv().cwd);
+        if remote::far(&dir) {
+            let said = Notification::new().message(remote::NOT_YET);
+            return window.push_notification(said, cx);
+        }
+        let own = dir
+            .ancestors()
+            .filter(|d| *d != gray_home())
+            .flat_map(|d| ["AGENTS.md", "CLAUDE.md"].map(|name| d.join(name)));
+        let found = own
+            .chain([home().join(".claude").join("CLAUDE.md")])
+            .find(|path| path.is_file());
+        match found {
+            Some(path) => self.act(Act::File(path), window, cx),
+            None => {
+                let said = "No AGENTS.md or CLAUDE.md applies to this folder.";
+                window.push_notification(Notification::new().message(said), cx);
+            }
+        }
     }
 
     pub fn tree_view(&self, cx: &mut Context<Self>) -> Div {

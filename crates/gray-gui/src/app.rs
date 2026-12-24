@@ -1653,6 +1653,7 @@ impl Gray {
                 Act::Aside(job, session)
             }
             "undo" if !self.home && self.settings.is_none() => Act::Pick(Kinds::Undo),
+            "project-rules" => return self.open_rules(window, cx),
             "zoom-in" => return self.zoom(10., window, cx),
             "zoom-out" => return self.zoom(-10., window, cx),
             "zoom-reset" => Act::Set(vec!["zoom"], None),
@@ -3453,6 +3454,12 @@ impl Gray {
                 let more = [
                     run(idle, GIcon::Undo, "Retry last message", "retry"),
                     run(idle, GIcon::Rows, "Compact chat", "compact"),
+                    run(
+                        !self.home,
+                        GIcon::FileText,
+                        "Open project rules",
+                        "project-rules",
+                    ),
                     run(said, GIcon::ArrowDown, "Find next", "find-next"),
                     run(said, GIcon::ArrowUp, "Find previous", "find-previous"),
                     run(said, GIcon::ChevronRight, "Next turn", "next-turn"),
