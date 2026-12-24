@@ -294,6 +294,12 @@ button stand out. `badge` is the number beside the sidebar row. When it rises
 while the app is in the background, `notice` is sent as a notification. `seen`
 runs when the page is opened. Every call must finish within 20 seconds.
 
+With `"place": "settings"` the page is drawn inside the plugin's own section
+under Settings, Plugins, and gets no sidebar row. It only runs while that
+section is open. On any page, `"fold": true` on a section with a `title` starts
+it closed, and an action with `"edit": "current text"` opens a text box and adds
+what was typed to the end of `argv`. The box stays open if the command fails.
+
 ## Settings
 
 A manifest can add rows to `/settings`:

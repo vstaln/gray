@@ -57,6 +57,7 @@ pub struct Plugin {
     pub models: bool,
     pub options: Vec<Choices>,
     pub asks: Vec<String>,
+    pub commands: Vec<(String, String)>,
     pub newer: bool,
 }
 
@@ -262,6 +263,15 @@ pub fn list() -> Vec<Plugin> {
                     .collect(),
                 newer: version(&index[name]["version"]) > version(&entry["version"]),
                 name: name.clone(),
+                commands: manifest["commands"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|c| {
+                        let said = &manifest["command_descriptions"][c.as_str()?];
+                        Some((c.as_str()?.into(), said.as_str().unwrap_or_default().into()))
+                    })
+                    .collect(),
                 title: manifest["display_name"]
                     .as_str()
                     .filter(|_| known(name).is_null())

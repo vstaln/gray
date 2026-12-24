@@ -325,6 +325,8 @@ pub enum Act {
     Pane(&'static str),
     Page(String),
     PageDo(String, Vec<String>, bool),
+    PageEdit(String, Vec<String>, String),
+    PageFold(String),
     Draft(String),
     Subagent(String),
     StopSubagents(Vec<String>),
@@ -3810,6 +3812,8 @@ impl Gray {
             }
             Act::Page(id) => self.show_page(id, window, cx),
             Act::PageDo(id, argv, sure) => self.page_do(id, argv, sure, window, cx),
+            Act::PageEdit(id, argv, text) => self.page_edit(id, argv, text, window, cx),
+            Act::PageFold(id) => self.page_fold(id, cx),
             Act::Draft(text) => {
                 self.act(Act::New, window, cx);
                 self.fill(&text, window, cx);

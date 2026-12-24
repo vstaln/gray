@@ -1060,14 +1060,36 @@ impl Gray {
                         .text_color(ink.text),
                 );
             }
+            let pages = match plugin.enabled {
+                true => pages::of(&plugin.name),
+                false => Vec::new(),
+            };
+            for page in pages.iter().filter(|p| p.inside) {
+                out = out.child(self.page_inside(page, ink, cx).pl(px(34.)));
+            }
             let act = |verb| Act::Confirm(Some((verb, plugin.name.clone())));
+            let mut ways = Vec::new();
+            for page in pages.iter().filter(|p| !p.inside) {
+                let act = Act::Page(page.id.clone());
+                ways.push(press(&page.id, "", act, cx).label(page.title.clone()));
+            }
+            for (command, about) in plugin.commands.iter().filter(|_| plugin.enabled) {
+                let act = Act::Draft(format!("{command} "));
+                let way = press(command, "", act, cx).label(command.clone());
+                ways.push(match about.is_empty() {
+                    true => way,
+                    false => way.tooltip(about.clone()),
+                });
+            }
             out = out.child(
                 h_flex()
+                    .flex_wrap()
                     .py(ink.gap(10.))
                     .pl(px(34.))
                     .gap(px(8.))
                     .border_b(ink.edge)
                     .border_color(ink.line)
+                    .children(ways)
                     .when(!plugin.asks.is_empty(), |s| {
                         s.child(press("allow", "Permissions", act("capabilities"), cx))
                     })
