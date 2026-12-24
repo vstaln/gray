@@ -1337,7 +1337,7 @@ impl Gray {
             .px(px(20.))
             .pt(ink.gap(if ix == 0 { 20. } else { gap }))
             .when(ix + 1 == rows.len(), |s| {
-                s.pb(ink.gap(32.) + self.talks[side].slack)
+                s.pb(ink.gap(32.).max(px(crate::fade::HEIGHT + 4.)) + self.talks[side].slack)
             })
             .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                 let here = Some((side, ix));
@@ -3235,6 +3235,7 @@ impl Gray {
                         )
                         .size_full(),
                     )
+                    .child(self.fade_out(cx))
                     .vertical_scrollbar(&list_state)
                     .children(self.find_bar(side, cx))
                     .when(away, |s| {
@@ -3272,6 +3273,7 @@ impl Gray {
                     .flex_none()
                     .justify_center()
                     .px(px(20.))
+                    .pt(px(8.))
                     .pb(px(20.))
                     .child(self.dock(side, cx)),
             )

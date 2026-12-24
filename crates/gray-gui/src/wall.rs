@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use crate::app::{Act, Gray, complain};
 use crate::assets::ART;
+use crate::fade::Behind;
 use crate::hexart::{self, Light};
 use crate::pictures::{self, COLLECTIONS, Collection, Coming, Picture, Shown};
 use crate::settings::row;
@@ -103,12 +104,7 @@ impl Gray {
 
     pub fn backdrop(&self, slot: usize, full: bool, cx: &App) -> Option<Div> {
         let ink = ink(cx);
-        let (paper, source) = self.wall(cx)?;
-        let (bright, faint) = self.strengths(&paper, cx);
-        let drawn = matches!(source, Source::BuiltIn { .. });
-        let asked = if full { bright } else { faint };
-        let light = hexart::light(slot, cx).filter(|_| !(full && drawn));
-        let opacity = readable(asked, light, full, &ink);
+        let (source, opacity) = self.shade(slot, full, cx)?;
         let picture = div().size_full().opacity(opacity).child(match source {
             Source::Drawing(path) => img(path)
                 .size_full()
@@ -117,6 +113,10 @@ impl Gray {
             source => hexart::picture(slot, source).into_any_element(),
         });
         let out = div().absolute().inset_0().child(picture);
+        let out = out.when(slot == 0, |s| {
+            let seen = |bounds, _: &mut Window, cx: &mut App| cx.set_global(Behind(bounds));
+            s.child(canvas(seen, |_, _, _, _| {}).absolute().size_full())
+        });
         Some(out.when(full, |s| {
             s.child(div().absolute().inset_0().bg(linear_gradient(
                 180.,
@@ -124,6 +124,23 @@ impl Gray {
                 linear_color_stop(ink.page.opacity(0.92), 0.95),
             )))
         }))
+    }
+
+    fn shade(&self, slot: usize, full: bool, cx: &App) -> Option<(Source, f32)> {
+        let ink = ink(cx);
+        let (paper, source) = self.wall(cx)?;
+        let (bright, faint) = self.strengths(&paper, cx);
+        let drawn = matches!(source, Source::BuiltIn { .. });
+        let asked = if full { bright } else { faint };
+        let light = hexart::light(slot, cx).filter(|_| !(full && drawn));
+        Some((source, readable(asked, light, full, &ink)))
+    }
+
+    pub fn faint_art(&self, cx: &App) -> Option<(Source, f32)> {
+        self.prefs
+            .art_in_chats()
+            .then(|| self.shade(0, false, cx))
+            .flatten()
     }
 
     pub fn wall_state(&self, cx: &App) -> Value {
