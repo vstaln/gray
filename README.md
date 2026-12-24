@@ -25,6 +25,16 @@ For an offline install, keep `dist/install.ps1` and the zip together and run `.\
 
 To build from source, run `cargo build --release -p gray` in this repo.
 
+**Desktop app, Linux x86_64** (glibc 2.39 or newer, such as Ubuntu 24.04 or Debian 13). This installs the app and the matching `gray` for your user:
+
+```sh
+curl -fLO https://gray.alignment.id/dl/gray-gui-stable-x86_64-linux.tar.gz
+mkdir gray-desktop && tar -xzf gray-gui-stable-x86_64-linux.tar.gz -C gray-desktop
+gray-desktop/install.sh
+```
+
+`gray update` keeps it current, and `~/.local/lib/gray-gui/install.sh --remove` takes it off.
+
 In Gray, type `/models` to pick a provider and model. Use Claude, an OpenAI-compatible endpoint, or a local model through Ollama.
 
 ## Everyday commands
