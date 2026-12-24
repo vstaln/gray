@@ -1044,16 +1044,8 @@ pub async fn run_repl_mode(
     loop {
         crate::host::clear_wake();
         crate::term_signals::idle(&cwd);
-        if interactive
-            && let Some(away_secs) = crate::presence::take_return()
-            && let Some(a) = agent.as_ref()
-        {
-            let hooks = a.hooks().to_vec();
-            tokio::spawn(async move {
-                for h in hooks {
-                    h.user_return(away_secs).await;
-                }
-            });
+        if interactive {
+            crate::presence::announce_return(agent.as_ref());
         }
 
         session::remember_exit_session(session_state.as_ref().map(|s| s.session_id.as_str()));

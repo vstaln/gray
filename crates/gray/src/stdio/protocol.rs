@@ -16,11 +16,12 @@ pub(crate) enum Request {
     Rewind,
     Jobs,
     StopJob,
+    Returned,
     Shutdown,
 }
 
 impl Request {
-    const ALL: [Request; 17] = [
+    const ALL: [Request; 18] = [
         Request::Prompt,
         Request::Command,
         Request::Steer,
@@ -37,6 +38,7 @@ impl Request {
         Request::Rewind,
         Request::Jobs,
         Request::StopJob,
+        Request::Returned,
         Request::Shutdown,
     ];
 
@@ -120,6 +122,11 @@ impl Request {
                 "stop_job",
                 "`job`",
                 "stop one running background job, also during a turn; fails if it is not running",
+            ),
+            Request::Returned => (
+                "returned",
+                "`away_secs`",
+                "the user came back to the window after this long; plugins hear it as `user_return`",
             ),
             Request::Shutdown => (
                 "shutdown",

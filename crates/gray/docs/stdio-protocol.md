@@ -52,6 +52,7 @@ turn, `{"steered": true}` if the running turn consumed them.
 | `rewind` | `text`, `skip?`, `files?` | `/undo` back to a chosen message, dropping it and everything after it; see Rewind |
 | `jobs` | — | running background jobs, also during a turn: `jobs` = `[{id, elapsed_ms, stopping, log, output}]`, where `output` is the end of the log |
 | `stop_job` | `job` | stop one running background job, also during a turn; fails if it is not running |
+| `returned` | `away_secs` | the user came back to the window after this long; plugins hear it as `user_return` |
 | `shutdown` | — | graceful exit: hooks then shell tasks; `quit` is an alias |
 
 ## Events

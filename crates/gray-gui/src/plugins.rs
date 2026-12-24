@@ -20,6 +20,7 @@ pub enum Field {
     Pick,
     Text,
     Number,
+    Timer,
 }
 
 pub struct Choices {
@@ -28,6 +29,25 @@ pub struct Choices {
     pub label: String,
     pub choices: Vec<Value>,
     pub value: Value,
+    pub unit: String,
+}
+
+pub fn amount(value: &Value, unit: &str) -> Option<u32> {
+    let number = value.as_str()?.strip_suffix(unit)?.trim();
+    number.parse().ok().filter(|n| (1..=9999).contains(n))
+}
+
+impl Choices {
+    pub fn off(&self) -> bool {
+        self.field == Field::Timer && self.choices.first() == Some(&self.value)
+    }
+
+    pub fn number(&self) -> Option<u32> {
+        amount(&self.value, &self.unit).or_else(|| {
+            let middle = self.choices.get(self.choices.len() / 2)?;
+            amount(middle, &self.unit)
+        })
+    }
 }
 
 pub struct Plugin {
@@ -166,7 +186,9 @@ fn values(plugin: &str) -> std::path::PathBuf {
 }
 
 fn option(declared: &Value, saved: &Map<String, Value>) -> Option<Choices> {
+    let unit = declared["custom"].as_str().unwrap_or_default().to_string();
     let field = match declared["type"].as_str()? {
+        "choice" if !unit.is_empty() => Field::Timer,
         "bool" | "choice" => Field::Pick,
         "string" | "text" => Field::Text,
         "number" | "integer" => Field::Number,
@@ -183,6 +205,7 @@ fn option(declared: &Value, saved: &Map<String, Value>) -> Option<Choices> {
         Field::Pick => choices.contains(v),
         Field::Text => v.is_string(),
         Field::Number => v.is_number(),
+        Field::Timer => choices.contains(v) || amount(v, &unit).is_some(),
     };
     let value = saved
         .get(&key)
@@ -190,7 +213,7 @@ fn option(declared: &Value, saved: &Map<String, Value>) -> Option<Choices> {
         .or(Some(&declared["default"]).filter(known))
         .cloned();
     let value = match field {
-        Field::Pick => value.or(choices.first().cloned())?,
+        Field::Pick | Field::Timer => value.or(choices.first().cloned())?,
         _ => value.unwrap_or(Value::Null),
     };
     Some(Choices {
@@ -199,6 +222,7 @@ fn option(declared: &Value, saved: &Map<String, Value>) -> Option<Choices> {
         key,
         value,
         choices,
+        unit,
     })
 }
 
