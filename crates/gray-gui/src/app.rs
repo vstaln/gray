@@ -4601,10 +4601,16 @@ impl Gray {
     }
 
     fn tell(&self, key: usize, said: String, window: &Window, cx: &App) {
-        if window.is_window_active() || !self.prefs.notify() {
+        if window.is_window_active() {
             return;
         }
         if let Some(conv) = self.known(key) {
+            if self.prefs.flag(&["sound"], false) {
+                crate::chime::ring(window, cx);
+            }
+            if !self.prefs.notify() {
+                return;
+            }
             cx.show_system_notification(SystemNotification {
                 tag: key.to_string().into(),
                 title: self.title_of(conv).into(),
