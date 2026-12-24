@@ -236,6 +236,22 @@ impl Gray {
             _sub: sub,
         });
         self.sync(cx);
+        let last = self.last_find.clone();
+        if let Some(input) = self.find.as_ref().map(|f| f.input.clone()) {
+            input.update(cx, |input, cx| {
+                input.set_value(last, window, cx);
+                input.select_all(window, cx);
+            });
+        }
+        self.find_typed(cx);
+    }
+
+    pub fn find_move(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let key = self.talks[self.at].key;
+        match self.find.as_ref().is_some_and(|f| f.key == key) {
+            true => self.find_step(by, cx),
+            false => self.find_open(window, cx),
+        }
     }
 
     fn find_drop(&mut self, cx: &mut Context<Self>) {
@@ -272,6 +288,7 @@ impl Gray {
         }
         find.query = query.clone();
         find.known.clear();
+        self.last_find = query.clone();
         cx.set_global(Marks {
             query: match query.trim().is_empty() {
                 true => String::new(),

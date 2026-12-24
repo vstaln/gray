@@ -356,6 +356,8 @@ pub enum Act {
     Pin(String),
     Tabbed(String),
     CloseTab(usize),
+    CloseOtherTabs(usize),
+    Jump(usize),
     Rename(String),
     Renamed,
     Archive(String),
@@ -512,6 +514,7 @@ pub struct Gray {
     told: Vec<String>,
     base_keys: Vec<KeyBinding>,
     closed: Vec<String>,
+    pub last_find: String,
     broken: Vec<String>,
     pub changes: Option<Entity<DiffState>>,
     pub stats: (usize, usize),
@@ -917,6 +920,7 @@ impl Gray {
             told: Vec::new(),
             base_keys,
             closed: Vec::new(),
+            last_find: String::new(),
             broken: Vec::new(),
             changes: None,
             stats: (0, 0),
@@ -1566,6 +1570,22 @@ impl Gray {
             "find" if !self.home && self.settings.is_none() => {
                 return self.find_open(window, cx);
             }
+            "find-next" if !self.home && self.settings.is_none() => {
+                return self.find_move(1, window, cx);
+            }
+            "find-previous" if !self.home && self.settings.is_none() => {
+                return self.find_move(-1, window, cx);
+            }
+            "retry" | "compact" if !self.home && self.settings.is_none() => Act::Slash(id.into()),
+            "next-turn" | "previous-turn" if !self.home && self.settings.is_none() => {
+                let Some(turn) = self.turn_beside(id == "next-turn") else {
+                    return;
+                };
+                Act::Jump(turn)
+            }
+            "steps-all" if !self.home && self.settings.is_none() => {
+                return self.toggle_all_steps(cx);
+            }
             "copy-chat" | "export-chat" | "fork-chat" if !self.home && self.settings.is_none() => {
                 let job = match id {
                     "copy-chat" => Errand::Copy,
@@ -1615,6 +1635,53 @@ impl Gray {
         let last = turns.len().checked_sub(1)?;
         let row = Row::Head(last);
         (turns[last].foldable(self.prefs.steps()) && talk.rows.contains(&row)).then_some(row)
+    }
+
+    fn turn_start(&self, t: usize) -> Option<usize> {
+        let rows = &self.talks[self.at].rows;
+        let first = rows.iter().position(|row| *row == Row::Item(t, 0));
+        first.or_else(|| {
+            rows.iter().position(|row| match row {
+                Row::Head(at) | Row::Foot(at) | Row::Group(at, _) | Row::Item(at, _) => *at == t,
+            })
+        })
+    }
+
+    fn turn_beside(&self, next: bool) -> Option<usize> {
+        let top = self.talks[self.at].list.logical_scroll_top();
+        let mut starts =
+            (0..self.conv().turns.len()).filter_map(|t| self.turn_start(t).map(|ix| (t, ix)));
+        let found = match next {
+            true => starts.find(|(_, ix)| *ix > top.item_ix),
+            false => starts.rfind(|(_, ix)| {
+                *ix < top.item_ix || *ix == top.item_ix && top.offset_in_item > px(0.)
+            }),
+        };
+        found.map(|(t, _)| t)
+    }
+
+    fn toggle_all_steps(&mut self, cx: &mut Context<Self>) {
+        let steps = self.prefs.steps();
+        let side = self.at;
+        let turns = &mut self.conv_mut().turns;
+        let open = turns.iter().filter(|t| t.foldable(steps)).any(|turn| {
+            let folded = !turn.running && !turn.opened(steps);
+            folded || !turn.groups(steps).iter().all(|g| turn.spread(g, steps))
+        });
+        for turn in turns.iter_mut().filter(|t| t.foldable(steps)) {
+            if !turn.running {
+                turn.open = Some(open);
+                if open && turn.only_thought() {
+                    for item in &mut turn.items {
+                        item.open = Some(true);
+                    }
+                }
+            }
+            for group in turn.groups(steps) {
+                turn.items[group[0]].spread = Some(open);
+            }
+        }
+        self.settle(side, cx);
     }
 
     fn record(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -2153,7 +2220,6 @@ impl Gray {
                         if session.is_some() {
                             if let Some(model) =
                                 answers[0]["model"].as_str().filter(|m| !m.is_empty())
-                                && model != conv.model
                             {
                                 conv.model = model.to_string();
                                 conv.provider = text_of(&answers[0], "provider_id");
@@ -2599,6 +2665,7 @@ impl Gray {
                 let interrupted = row["interrupted"].as_bool().unwrap_or(false);
                 let turn = conv.turn();
                 let took = model::now().saturating_sub(turn.started);
+                let took = row["duration_ms"].as_u64().unwrap_or(took);
                 if row["error"] == "no_provider" {
                     turn.push(Kind::Notice {
                         level: Level::Error,
@@ -3268,8 +3335,36 @@ impl Gray {
                         choice(c.icon, c.title, &keys, Act::Run(c.id))
                     });
                 let plugins = choice(GIcon::Plug, "Plugins", "", Act::Tab(Tab::Plugins));
+                let chatting = !self.home && self.settings.is_none();
+                let turns = &self.conv().turns;
+                let said = chatting && !turns.is_empty();
+                let idle = said && !self.conv().running;
+                let folds = chatting && turns.iter().any(|t| t.foldable(self.prefs.steps()));
+                let run = |shown: bool, icon, title, id| {
+                    shown.then(|| choice(icon, title, "", Act::Run(id)))
+                };
+                let others = (self.tabs.len() > 1).then(|| {
+                    let act = Act::CloseOtherTabs(self.talks[0].key);
+                    choice(GIcon::Close, "Close other tabs", "", act)
+                });
+                let more = [
+                    run(idle, GIcon::Undo, "Retry last message", "retry"),
+                    run(idle, GIcon::Rows, "Compact chat", "compact"),
+                    run(said, GIcon::ArrowDown, "Find next", "find-next"),
+                    run(said, GIcon::ArrowUp, "Find previous", "find-previous"),
+                    run(said, GIcon::ChevronRight, "Next turn", "next-turn"),
+                    run(said, GIcon::ChevronLeft, "Previous turn", "previous-turn"),
+                    run(
+                        folds,
+                        GIcon::SquareTerminal,
+                        "Toggle all steps",
+                        "steps-all",
+                    ),
+                    others,
+                ];
                 out.extend(
-                    own.chain([plugins])
+                    own.chain(more.into_iter().flatten())
+                        .chain([plugins])
                         .chain(commands)
                         .map(|c| grouped("Commands", c)),
                 );
@@ -3883,6 +3978,42 @@ impl Gray {
                 }
                 self.save_window();
             }
+            Act::CloseOtherTabs(keep) => {
+                if !self.tabs.contains(&keep) {
+                    return;
+                }
+                let others: Vec<usize> = self.tabs.iter().copied().filter(|k| *k != keep).collect();
+                for other in others {
+                    let session = self.by_key(other).and_then(|conv| {
+                        conv.drawer = None;
+                        conv.session.clone()
+                    });
+                    if let Some(id) = session {
+                        self.closed.retain(|c| *c != id);
+                        self.closed.push(id);
+                    }
+                }
+                self.tabs.retain(|k| *k == keep);
+                if self.talks[0].key != keep {
+                    if let Some(side) = self.side_of(keep) {
+                        self.close_side(side, window, cx);
+                    }
+                    self.at = 0;
+                    self.act(Act::Show(keep), window, cx);
+                }
+                self.save_window();
+            }
+            Act::Jump(turn) => {
+                if let Some(item_ix) = self.turn_start(turn) {
+                    let talk = &mut self.talks[self.at];
+                    talk.place = None;
+                    talk.list.pause_following_tail();
+                    talk.list.scroll_to(ListOffset {
+                        item_ix,
+                        offset_in_item: px(0.),
+                    });
+                }
+            }
             Act::Rename(id) if self.far_away(&id, window, cx) => {}
             Act::Rename(id) => {
                 let title = self.sessions.iter().find(|s| s.id == id);
@@ -4114,6 +4245,13 @@ impl Gray {
     pub fn attach(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
         if self.no_files(paths, window, cx) {
             return;
+        }
+        if let [folder] = paths
+            && folder.is_dir()
+            && self.conv().turns.is_empty()
+            && !self.conv().loading
+        {
+            return self.act(Act::Folder(folder.clone()), window, cx);
         }
         for path in paths {
             let image = path
