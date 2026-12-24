@@ -15,7 +15,7 @@ use gpui_kit::*;
 
 use crate::remote;
 use crate::theme::{px, scale};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::actions;
 use crate::app::{
@@ -484,7 +484,11 @@ impl Gray {
             .px(px(8.))
             .pb(ink.gap(8.))
             .gap(ink.gap(1.));
-        for item in self.prefs.items() {
+        let items = self.prefs.items();
+        for item in items.clone() {
+            let from = pages::find(&item).map(|p| p.plugin);
+            let less: Vec<String> = items.iter().filter(|i| **i != item).cloned().collect();
+            let hide = Act::Set(vec!["sidebar", "items"], Some(json!(less)));
             let row = match views::find(&item, Place::Sidebar) {
                 Some(view) => {
                     let on = self.settings.is_none();
@@ -518,6 +522,15 @@ impl Gray {
                     self.nav(item, GIcon::SquareTerminal, false, act, cx)
                 }
             };
+            let me = cx.weak_entity();
+            let row = row.context_menu(move |menu, _, _| {
+                let menu = match &from {
+                    Some(plugin) => menu.label(format!("From the {plugin} plugin")),
+                    None => menu,
+                };
+                menu.item(choice(&me, "Hide from sidebar", hide.clone()))
+                    .item(choice(&me, "Arrange sidebar", Act::Tab(app::Tab::Layout)))
+            });
             nav = nav.child(row);
         }
         v_flex()
