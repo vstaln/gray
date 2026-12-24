@@ -286,16 +286,15 @@ pub fn welcome_wash(page: Hsla) -> AnyElement {
         .into_any_element()
 }
 
-pub fn welcome_mark(width: f32, gap_bottom: f32, color: Hsla) -> AnyElement {
+pub fn welcome_mark(width: f32, color: Hsla) -> AnyElement {
     let height = width * (139.0 / 160.0);
     div()
         .absolute()
-        .left_0()
-        .right_0()
-        .bottom_full()
+        .inset_0()
         .flex()
+        .items_center()
         .justify_center()
-        .pb(px(gap_bottom))
+        .pb(px(120.))
         .with_animation(
             "welcome-intro",
             Animation::new(Duration::from_millis(TOTAL_MS)),

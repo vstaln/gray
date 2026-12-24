@@ -191,20 +191,16 @@ impl Gray {
                 .child(
                     h_flex()
                         .gap(px(10.))
-                        .child(
-                            div()
-                                .id(("job-name", at))
-                                .min_w_0()
-                                .truncate()
-                                .map(|s| match job.command.is_empty() {
-                                    true => s.child(job.id.clone()),
-                                    false => s
-                                        .font_family(ink.mono.clone())
-                                        .text_size(ink.mono_size)
-                                        .tooltip(view::whole(job.command.clone()))
-                                        .child(job.command.clone()),
-                                }),
-                        )
+                        .child(div().id(("job-name", at)).min_w_0().truncate().map(|s| {
+                            match job.command.is_empty() {
+                                true => s.child(job.id.clone()),
+                                false => s
+                                    .font_family(ink.mono.clone())
+                                    .text_size(ink.mono_size)
+                                    .tooltip(view::whole(job.command.clone()))
+                                    .child(job.command.clone()),
+                            }
+                        }))
                         .child(
                             div()
                                 .flex_none()

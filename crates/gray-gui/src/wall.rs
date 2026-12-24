@@ -120,8 +120,8 @@ impl Gray {
         Some(out.when(full, |s| {
             s.child(div().absolute().inset_0().bg(linear_gradient(
                 180.,
-                linear_color_stop(ink.page.opacity(0.35), 0.0),
-                linear_color_stop(ink.page, 0.75),
+                linear_color_stop(ink.page.opacity(0.15), 0.45),
+                linear_color_stop(ink.page.opacity(0.92), 0.95),
             )))
         }))
     }

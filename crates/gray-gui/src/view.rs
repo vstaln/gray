@@ -2948,31 +2948,24 @@ impl Gray {
             .min_h_0()
             .overflow_hidden()
             .items_center()
-            .justify_center()
+            .justify_end()
             .px(px(20.))
-            .pb(match side {
-                0 if !self.paired() => ink.row(40.),
-                _ => ink.row(40.) + ink.row(52.),
-            })
+            .pb(px(20.))
             .when(side == 0 && !self.uncovered() && !self.paired(), |s| {
                 s.children(self.backdrop(side + 1, true, cx))
             })
+            .when(
+                self.intro_active() && !self.paired() && self.tall >= 480.,
+                |s| {
+                    let width = if self.tall < 600. { 112. } else { 160. };
+                    s.child(crate::intro::welcome_mark(width, ink.text))
+                },
+            )
             .child(
                 v_flex()
                     .relative()
                     .w_full()
-                    .max_w(px(720.))
-                    .when(
-                        self.intro_active() && !self.paired() && self.tall >= 480.,
-                        |s| {
-                            let (width, gap) = if self.tall < 600. {
-                                (112., 32.)
-                            } else {
-                                (160., 48.)
-                            };
-                            s.child(crate::intro::welcome_mark(width, gap, ink.text))
-                        },
-                    )
+                    .max_w(px(self.prefs.width().1))
                     .child(self.whereabouts(side, cx))
                     .child(self.dock(side, cx)),
             )
