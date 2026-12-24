@@ -122,7 +122,7 @@ const EDITING: [&str; 6] = [
     "secondary-shift-z",
 ];
 const REWRITES: [&str; 4] = ["undo", "redo", "retry", "compact"];
-const IMAGES: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
+pub const IMAGES: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 
 pub const COLORS: [&str; 5] = ["accent", "background", "text", "side", "code"];
 pub const SIDEBAR: f32 = 268.;

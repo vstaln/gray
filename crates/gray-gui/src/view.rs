@@ -2343,7 +2343,7 @@ impl Gray {
         let lanes = self.lanes();
         let many = lanes.len() > 1;
         let conv = self.conv_at(side);
-        let clip = self.subagent(conv).is_none() && !remote::far(&conv.cwd);
+        let clip = !remote::far(&conv.cwd);
         let inset = if clip { 40. } else { 8. };
         let room = (self.span(side) - 56.).clamp(200., self.prefs.width().1);
         let width = room.min(if many { 540. } else { 370. });
@@ -2566,7 +2566,7 @@ impl Gray {
             .overflow_hidden()
             .p(px(8.))
             .gap(px(4.))
-            .when(sub.is_none() && !remote::far(&conv.cwd), |s| {
+            .when(!remote::far(&conv.cwd), |s| {
                 s.child(self.icon_button(("attach", side), GIcon::Clip, "Attach", Act::Attach, cx))
             })
             .child(

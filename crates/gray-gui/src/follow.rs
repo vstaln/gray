@@ -88,10 +88,13 @@ fn arrived(conv: &Conv, text: &str) -> bool {
     let items = conv.turns.iter().rev().take(2).flat_map(|t| &t.items);
     items
         .filter_map(|i| match &i.kind {
-            Kind::User { text, .. } => Some(text),
+            Kind::User { text, files } => Some((text, files)),
             _ => None,
         })
-        .any(|said| said.contains(text.trim()))
+        .any(|(said, files)| match text.trim() {
+            "" => !files.is_empty(),
+            text => said.contains(text),
+        })
 }
 
 pub fn keep_place(list: &ListState, old: &[Row], new: &[Row], change: impl FnOnce()) {

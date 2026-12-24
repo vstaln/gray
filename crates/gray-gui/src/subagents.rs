@@ -366,8 +366,6 @@ impl Gray {
             Some(remote::NOT_YET)
         } else if !sub.managed {
             Some("This subagent cannot take messages.")
-        } else if !conv.files.is_empty() {
-            Some("Files cannot be sent to a subagent.")
         } else {
             None
         };
@@ -379,13 +377,21 @@ impl Gray {
         let cwd = place(&conv.cwd);
         let token = self.token();
         self.fill("", window, cx);
-        let mut prompt = Prompt::new(text.clone(), Vec::new());
+        let Some(conv) = self.by_key(key) else {
+            return true;
+        };
+        let files = std::mem::take(&mut conv.files);
+        let mut prompt = Prompt::new(text.clone(), files.clone());
         prompt.relay = Some(Relay::Sending(token));
-        if let Some(conv) = self.by_key(key) {
-            conv.queued.push(prompt);
-        }
+        conv.queued.push(prompt);
         let task = cx.background_executor().spawn(async move {
-            plugins::ask(PLUGIN, &cwd, Some(&owner), &["steer", "--", &run, &text])
+            let files: Vec<_> = files.iter().map(|f| f.to_string_lossy()).collect();
+            let mut words = vec!["steer"];
+            for file in &files {
+                words.extend(["--attach", file]);
+            }
+            words.extend(["--", &run, &text]);
+            plugins::ask(PLUGIN, &cwd, Some(&owner), &words)
         });
         cx.spawn_in(window, async move |this, cx| {
             let sent = task.await;

@@ -1,11 +1,15 @@
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use gpui_kit::http_client::Url;
 use serde_json::Value;
 
+use crate::app::IMAGES;
 use crate::git::Marks;
 use crate::shell::{self, Deeds, Verb};
 use crate::view::first_line;
+
+const LISTED: &str = "Attached files:\n";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Level {
@@ -407,10 +411,14 @@ impl Turn {
                 summary: text_of(item, "summary"),
                 took: item["elapsed_ms"].as_u64().unwrap_or_default(),
             }),
-            _ => Kind::User {
-                text: unmarked(text, files.len()),
-                files,
-            },
+            _ => {
+                let (text, listed) = unlisted(text);
+                let files = if files.is_empty() { listed } else { files };
+                Kind::User {
+                    text: unmarked(text, files.len()),
+                    files,
+                }
+            }
         });
     }
 
@@ -852,6 +860,27 @@ fn pictures_of(v: &Value) -> Vec<Picture> {
         Some(Picture { path, size })
     };
     files_of(v).into_iter().filter_map(sized).collect()
+}
+
+fn unlisted(text: String) -> (String, Vec<PathBuf>) {
+    let Some((said, list)) = text.rsplit_once(LISTED) else {
+        return (text, Vec::new());
+    };
+    if !said.is_empty() && !said.ends_with("\n\n") {
+        return (text, Vec::new());
+    }
+    let picture = |line: &str| {
+        let path = match line.starts_with("file://") {
+            true => Url::parse(line).ok()?.to_file_path().ok()?,
+            false => PathBuf::from(line),
+        };
+        let kind = path.extension()?.to_str()?.to_lowercase();
+        (path.is_absolute() && IMAGES.contains(&kind.as_str())).then_some(path)
+    };
+    match list.lines().map(picture).collect::<Option<Vec<_>>>() {
+        Some(files) if !files.is_empty() => (said.trim_end().to_string(), files),
+        _ => (text, Vec::new()),
+    }
 }
 
 pub fn unmarked(text: String, files: usize) -> String {
