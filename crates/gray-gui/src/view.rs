@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use crate::actions;
 use crate::app::{
     self, Act, Gray, Kinds, NARROW, NO_MODEL, PANE, Prompt, RECENT, SIDEBAR, Side, TIGHT,
-    effort_name, folder_name, sidebar_width,
+    effort_name, folder_name, home, sidebar_width,
 };
 use crate::aside;
 use crate::brands;
@@ -989,7 +989,29 @@ impl Gray {
                     .into_any_element()
             }),
         };
-        let folder = folder_name(&session.cwd);
+        let (model, from) = conv
+            .filter(|c| !c.model.is_empty())
+            .map_or((&*session.model, ""), |c| (&*c.model, &*c.provider));
+        let folder = (model.is_empty() || session.cwd != home()).then(|| folder_name(&session.cwd));
+        let place = match model.is_empty() {
+            true => div().min_w_0().truncate().children(folder),
+            false => {
+                let name = self.model_called(model, from);
+                let name = name.split(" (").next().unwrap_or_default().to_string();
+                let logo = brands::logo(brands::serving(model, &name, from), 12., &ink);
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(5.))
+                    .child(div().flex_none().opacity(0.7).child(logo))
+                    .child(div().min_w_0().truncate().child(name))
+                    .children(folder.map(|folder| {
+                        whole_only(ink.size(18.))
+                            .flex_1()
+                            .child(div().flex_none().pl(px(5.)).child(folder))
+                    }))
+            }
+        };
         let card =
             v_flex()
                 .id(SharedString::from(format!("s-{id}")))
@@ -1055,7 +1077,7 @@ impl Gray {
                         .gap(px(8.))
                         .text_size(ink.size(12.))
                         .text_color(ink.mute)
-                        .child(div().min_w_0().truncate().child(folder))
+                        .child(place)
                         .children(when.map(|when| div().flex_none().child(when))),
                 )
                 .context_menu(menu);

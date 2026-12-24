@@ -64,6 +64,16 @@ pub(super) fn user_summary_text(message: &Message) -> String {
     }
 }
 
+fn read_model(root: &Path, id: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Saved {
+        model: String,
+    }
+    let saved = std::fs::read(root.join(format!("{id}.system.json"))).ok()?;
+    let saved: Saved = serde_json::from_slice(&saved).ok()?;
+    Some(saved.model).filter(|model| !model.is_empty())
+}
+
 pub(super) fn summarize_session_file(
     root: &Path,
     path: &Path,
@@ -165,6 +175,7 @@ pub(super) fn summarize_session_file(
             read_dismissal(root, stem)
         },
         title: read_title(root, stem),
+        model: read_model(root, stem).unwrap_or(header.model),
         origin: header.origin,
     }))
 }
