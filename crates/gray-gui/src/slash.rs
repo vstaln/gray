@@ -19,6 +19,7 @@ pub fn route(line: &str, known: &[(String, String)]) -> Option<Route> {
         "resume" | "sessions" => Route::Window(Act::Pick(Kinds::Everything)),
         "machines" | "machine" | "remote" => Route::Window(Act::Pick(Kinds::Machines)),
         "settings" => Route::Window(Act::Tab(Tab::General)),
+        "accounts" | "account" if bare => Route::Window(Act::Tab(Tab::Accounts)),
         "plugins" if bare => Route::Window(Act::Tab(Tab::Plugins)),
         "quit" | "exit" => Route::Window(Act::Run("quit")),
         "update" | "upgrade" => Route::Window(Act::Run("update")),

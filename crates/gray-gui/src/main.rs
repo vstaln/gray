@@ -1,5 +1,6 @@
 #![recursion_limit = "256"]
 
+mod accounts;
 mod actions;
 mod app;
 mod aside;

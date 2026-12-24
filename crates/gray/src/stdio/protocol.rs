@@ -16,12 +16,14 @@ pub(crate) enum Request {
     Rewind,
     Jobs,
     StopJob,
+    Accounts,
+    Account,
     Returned,
     Shutdown,
 }
 
 impl Request {
-    const ALL: [Request; 18] = [
+    const ALL: [Request; 20] = [
         Request::Prompt,
         Request::Command,
         Request::Steer,
@@ -38,6 +40,8 @@ impl Request {
         Request::Rewind,
         Request::Jobs,
         Request::StopJob,
+        Request::Accounts,
+        Request::Account,
         Request::Returned,
         Request::Shutdown,
     ];
@@ -122,6 +126,16 @@ impl Request {
                 "stop_job",
                 "`job`",
                 "stop one running background job, also during a turn; fails if it is not running",
+            ),
+            Request::Accounts => (
+                "accounts",
+                "`live?`, `provider?`",
+                "the accounts behind each installed provider, also during a turn: `providers` = `[{id, provider, name, strategy, pinned, ambient, add, error?, accounts}]`, where each account has its `label`, `email`, `org`, `plan`, `serving`, `pinned`, `cooling`, `cooling_until`, `signed_out`, `error`, `checked_at` and quota `windows`; without `live` the windows are the last ones seen, with it each provider is asked, which can take 25 s",
+            ),
+            Request::Account => (
+                "account",
+                "`provider`, `action`, `value?`",
+                "change one provider's accounts, also during a turn: `provider` is an `id` from `accounts`; `action` is `use` (pin the account `value`), `auto` (drop the pin), `strategy` (`fill_first` or `least_used`) or `remove`; answers with that provider's `providers` row",
             ),
             Request::Returned => (
                 "returned",

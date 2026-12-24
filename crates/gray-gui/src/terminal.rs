@@ -111,6 +111,7 @@ pub struct Terminal {
     cell: gpui_kit::Size<Pixels>,
     dragging: bool,
     rest: f32,
+    first: Option<String>,
     _heard: Option<Task<()>>,
 }
 
@@ -164,6 +165,7 @@ impl Terminal {
             cell: gpui_kit::Size::default(),
             dragging: false,
             rest: 0.,
+            first: None,
             _heard: None,
         }
     }
@@ -209,6 +211,8 @@ impl Terminal {
         )));
         let term = self.term.clone();
         let (wake, woken) = async_channel::bounded(1);
+        let mut first = self.first.take();
+        let typing = input.clone();
         std::thread::spawn(move || {
             let mut parser: Processor = Processor::new();
             let mut bytes = [0; 16 * 1024];
@@ -217,6 +221,9 @@ impl Terminal {
                     break;
                 }
                 parser.advance(&mut *term.lock(), &bytes[..count]);
+                if let Some(first) = first.take() {
+                    let _ = typing.send(first.into_bytes());
+                }
                 let _ = wake.try_send(());
             }
         });
@@ -258,6 +265,13 @@ impl Terminal {
             if let Some(shell) = &self.shell {
                 let _ = shell.master.resize(size.into());
             }
+        }
+    }
+
+    pub fn type_in(&mut self, text: String) {
+        match &self.shell {
+            Some(_) => self.send(text),
+            None => self.first = Some(text),
         }
     }
 
@@ -823,6 +837,19 @@ pub struct Drawer {
 }
 
 impl Gray {
+    pub fn type_in_terminal(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings = None;
+        if self.home || !self.conv().drawer.as_ref().is_some_and(|d| d.open) {
+            self.toggle_terminal(window, cx);
+        }
+        if let Some(drawer) = &self.conv().drawer {
+            let terminal = drawer.terminal.clone();
+            terminal.update(cx, |terminal, _| terminal.type_in(text));
+            terminal.read(cx).focus.clone().focus(window, cx);
+        }
+        cx.notify();
+    }
+
     pub fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let away = std::mem::take(&mut self.home);
         let conv = self.conv();

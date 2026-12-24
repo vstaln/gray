@@ -11,6 +11,7 @@ use gpui_kit::component::{ActiveTheme, WindowExt};
 use gpui_kit::*;
 use serde_json::{Map, Value, json};
 
+use crate::accounts::{Account, Accounts};
 use crate::actions::{self, Job};
 use crate::aside::{Aside, Errand};
 use crate::basics;
@@ -274,6 +275,7 @@ pub struct Conv {
 pub enum Kinds {
     Everything,
     Models,
+    Accounts,
     Efforts,
     Folders,
     Machines,
@@ -300,6 +302,7 @@ pub enum Tab {
     Layout,
     Appearance,
     Shortcuts,
+    Accounts,
     Plugins,
 }
 
@@ -349,6 +352,7 @@ pub enum Act {
     Archived,
     Settings,
     Tab(Tab),
+    Account(Account),
     Set(Vec<&'static str>, Option<Value>),
     Wear(String, bool),
     Theme(Do),
@@ -442,6 +446,7 @@ pub struct Gray {
     pub machines: Machines,
     pub catalog: Value,
     pub cataloguing: bool,
+    pub accounts: Accounts,
     pub commands: Vec<(String, String)>,
     pub unconfigured: bool,
     pub search: Entity<InputState>,
@@ -560,7 +565,7 @@ fn sentence(about: &str) -> String {
     first.into_iter().flatten().chain(letters).collect()
 }
 
-fn reading_dir(cwd: &Path) -> PathBuf {
+pub fn reading_dir(cwd: &Path) -> PathBuf {
     if cwd.is_dir() || remote::far(cwd) {
         cwd.to_path_buf()
     } else {
@@ -838,6 +843,7 @@ impl Gray {
             machines: Machines::load(),
             catalog: Value::Null,
             cataloguing: false,
+            accounts: Accounts::default(),
             commands: Vec::new(),
             left: None,
             unconfigured: false,
@@ -1489,6 +1495,7 @@ impl Gray {
                 return window.push_notification(Notification::new().message(said), cx);
             }
             "effort" => Act::Pick(Kinds::Efforts),
+            "accounts" => Act::Pick(Kinds::Accounts),
             "theme" => Act::Pick(Kinds::Themes),
             "inbox" => Act::Home,
             "split" => Act::Split(Way::Right),
@@ -2852,7 +2859,11 @@ impl Gray {
             picker.all = all;
         }
         self.filter(cx);
-        if let Some(picker) = self.picker.as_mut().filter(|_| kind == Kinds::Subagents) {
+        if let Some(picker) = self
+            .picker
+            .as_mut()
+            .filter(|_| matches!(kind, Kinds::Subagents | Kinds::Accounts))
+        {
             picker.at = at.min(picker.shown.len().saturating_sub(1));
         }
     }
@@ -3088,6 +3099,7 @@ impl Gray {
                     })
                     .collect()
             }
+            Kinds::Accounts => self.account_choices(),
             Kinds::Undo => self.undo_choices(),
             Kinds::History => self.recall_choices(),
             Kinds::Themes => self.theme_choices(cx),
@@ -3491,9 +3503,13 @@ impl Gray {
         if kind == Kinds::Models || kind == Kinds::Everything {
             self.load_catalog(cx);
         }
+        if kind == Kinds::Accounts {
+            self.load_accounts(cx);
+        }
         self.search.update(cx, |s, cx| {
             let hint = match kind {
                 Kinds::Models => "Model",
+                Kinds::Accounts => "Account",
                 Kinds::Efforts => "Effort",
                 Kinds::Folders => "Folder",
                 Kinds::Branches => "Branch",
@@ -3848,8 +3864,12 @@ impl Gray {
                 };
                 self.refocus(window, cx);
             }
+            Act::Account(what) => self.account(what, window, cx),
             Act::Tab(tab) => {
                 self.settings = Some(tab);
+                if tab == Tab::Accounts {
+                    self.load_accounts(cx);
+                }
                 self.refocus(window, cx);
             }
             Act::Set(at, value) => self.save(&at, value, window, cx),
@@ -4864,6 +4884,7 @@ impl Gray {
             "settings": self.settings.map(|t| format!("{t:?}")),
             "prefs": self.prefs.own,
             "cataloguing": self.cataloguing,
+            "accounts": self.accounts_state(),
             "recording": self.recording,
             "skins": self.skins.iter().map(|s| &s.id).collect::<Vec<_>>(),
             "plugins": self.plugins.iter().map(|p| json!([

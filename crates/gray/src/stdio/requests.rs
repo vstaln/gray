@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 use crate::config::Config;
 use crate::session_store::{JsonlSessionStore, SessionEntry, default_root};
+use crate::setup::accounts;
 
 use super::{
     CURRENT_REQ, LAST_USAGE, Session, emit_result, emit_say, lock, mark_turn_interrupted,
@@ -92,6 +93,29 @@ pub(crate) fn stop_job(v: &Value, id: &Value) {
         false => json!({"error": format!("job {job} is not running")}),
     };
     emit_result(id, stopped, answer);
+}
+
+fn answer_accounts(id: &Value, read: Result<Vec<Value>, String>) {
+    match read {
+        Ok(providers) => emit_result(id, true, json!({"providers": providers})),
+        Err(e) => emit_result(id, false, json!({"error": e})),
+    }
+}
+
+pub(crate) fn accounts(v: Value, id: Value) {
+    std::thread::spawn(move || {
+        let read = accounts::read(v["live"] == true, v["provider"].as_str());
+        answer_accounts(&id, read);
+    });
+}
+
+pub(crate) fn account(v: Value, id: Value) {
+    std::thread::spawn(move || {
+        let provider = v["provider"].as_str().unwrap_or_default();
+        let action = v["action"].as_str().unwrap_or_default();
+        let read = accounts::change(provider, action, v["value"].as_str());
+        answer_accounts(&id, read);
+    });
 }
 
 pub(crate) fn context_window(config: &Config) -> usize {

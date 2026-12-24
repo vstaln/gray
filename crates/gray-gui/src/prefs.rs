@@ -50,7 +50,7 @@ const fn command(
 
 pub const DENSITIES: [(&str, f32); 3] = [("Compact", 0.75), ("Normal", 1.), ("Roomy", 1.3)];
 
-pub const COMMANDS: [Command; 37] = [
+pub const COMMANDS: [Command; 38] = [
     command("inbox", "Activity", "secondary-i", GIcon::Inbox),
     command("search", "Search", "secondary-k", GIcon::Search),
     command("new", "New session", "secondary-n", GIcon::Plus),
@@ -98,6 +98,7 @@ pub const COMMANDS: [Command; 37] = [
     command("export-chat", "Export chat", "", GIcon::FileText),
     command("fork-chat", "Fork chat", "", GIcon::Branch),
     command("jobs", "Background jobs", "", GIcon::Working),
+    command("accounts", "Switch account", "", GIcon::Bot),
     command("usage", "Context used", "", GIcon::Chart),
     command("stop", "Stop", "secondary-.", GIcon::Square),
     command(

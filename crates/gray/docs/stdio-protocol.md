@@ -31,7 +31,8 @@ Requests are `{"type": "…", "id": <any JSON>}`. Every request gets exactly one
 `result`; a line that is not JSON gets an `error` row with code `bad_json`.
 Requests *queued* mid-turn first get `{"queued": true}`, then a second
 `result` when their work completes: `{"turn_id": …}` if they ran as their own
-turn, `{"steered": true}` if the running turn consumed them.
+turn, `{"steered": true}` if the running turn consumed them, or
+`{"unqueued": true}` if `unqueue` took them back.
 
 ## Requests
 
@@ -40,6 +41,7 @@ turn, `{"steered": true}` if the running turn consumed them.
 | `prompt` | `text`, `attachments?` | a turn, like typing in the REPL (`@mentions` resolve the same way) |
 | `command` | `line` | any slash command through the real dispatcher; `/` added if missing; output as `say` |
 | `steer` | `text`, `attachments?` | queue input for the running turn |
+| `unqueue` | `requests` | take queued inputs back by the ids that sent them; `removed` lists the ones not used yet |
 | `interrupt` | — | cancel the running turn, as SIGINT does |
 | `approve` | `ask_id`, `answers` | answer an `ask`; `answers` = `{question_id: [label, …]}`; fails if no such ask is open |
 | `list_commands` | — | builtin registry + plugin commands |
@@ -47,11 +49,13 @@ turn, `{"steered": true}` if the running turn consumed them.
 | `set_model` | `provider?`, `model?`, `effort?` | `/models` semantics, incl. variant suffixes and clamping; at least one field |
 | `status` | — | session/model/context/usage snapshot, `turn_in_flight`, `queued_inputs`, `cache_ttl_ms`, `cache_left_ms`, `statuses` |
 | `list_sessions` | `all?`, `limit?` | saved sessions for this cwd, newest first |
-| `history` | `session?` | a saved session as ordered `items` (`user`, `thinking`, `text`, `tool`, `report`, `notice`, `compacted`, `turn_end` with `interrupted` when the turn was stopped), compacted turns included, with your `context_window?`, `cache_ttl_ms` and `cache_left_ms`; reads the file without opening the session |
+| `history` | `session?` | a saved session as ordered `items` (`user`, `thinking`, `text`, `tool`, `relay`, `report`, `notice`, `compacted`, `turn_end` with `interrupted` when the turn was stopped), compacted turns included, with your `context_window?`, `cache_ttl_ms` and `cache_left_ms`; reads the file without opening the session |
 | `resume` | `session`, `last?`, `all?` | `/resume` through the real handler |
 | `rewind` | `text`, `skip?`, `files?` | `/undo` back to a chosen message, dropping it and everything after it; see Rewind |
 | `jobs` | — | running background jobs, also during a turn: `jobs` = `[{id, elapsed_ms, stopping, log, output}]`, where `output` is the end of the log |
 | `stop_job` | `job` | stop one running background job, also during a turn; fails if it is not running |
+| `accounts` | `live?`, `provider?` | the accounts behind each installed provider, also during a turn: `providers` = `[{id, provider, name, strategy, pinned, ambient, add, error?, accounts}]`, where each account has its `label`, `email`, `org`, `plan`, `serving`, `pinned`, `cooling`, `cooling_until`, `signed_out`, `error`, `checked_at` and quota `windows`; without `live` the windows are the last ones seen, with it each provider is asked, which can take 25 s |
+| `account` | `provider`, `action`, `value?` | change one provider's accounts, also during a turn: `provider` is an `id` from `accounts`; `action` is `use` (pin the account `value`), `auto` (drop the pin), `strategy` (`fill_first` or `least_used`) or `remove`; answers with that provider's `providers` row |
 | `returned` | `away_secs` | the user came back to the window after this long; plugins hear it as `user_return` |
 | `shutdown` | — | graceful exit: hooks then shell tasks; `quit` is an alias |
 

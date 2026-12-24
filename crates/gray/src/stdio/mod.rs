@@ -239,6 +239,8 @@ fn route_incoming(tx: &tokio::sync::mpsc::UnboundedSender<Value>, v: Value) {
         }
         Some(Request::Jobs) => requests::jobs(&id),
         Some(Request::StopJob) => requests::stop_job(&v, &id),
+        Some(Request::Accounts) => requests::accounts(v, id),
+        Some(Request::Account) => requests::account(v, id),
         Some(Request::Rewind) if is_turn_active() => {
             emit_result(
                 &id,
@@ -820,6 +822,14 @@ pub async fn run_stdio_mode(
                     Some(Request::Rewind) => rewind::rewind(&mut sess, &v, &id).await,
                     Some(Request::Jobs) => {
                         requests::jobs(&id);
+                        Ok(())
+                    }
+                    Some(Request::Accounts) => {
+                        requests::accounts(v, id.clone());
+                        Ok(())
+                    }
+                    Some(Request::Account) => {
+                        requests::account(v, id.clone());
                         Ok(())
                     }
                     Some(Request::StopJob) => {

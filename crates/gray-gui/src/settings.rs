@@ -19,11 +19,12 @@ use crate::theme::{Ink, Mode, Skin, hex, ink, titled};
 use crate::view::spinner;
 use crate::views::{self, Place};
 
-const TABS: [(&str, Tab); 5] = [
+const TABS: [(&str, Tab); 6] = [
     ("General", Tab::General),
     ("Layout", Tab::Layout),
     ("Appearance", Tab::Appearance),
     ("Shortcuts", Tab::Shortcuts),
+    ("Accounts", Tab::Accounts),
     ("Plugins", Tab::Plugins),
 ];
 
@@ -65,7 +66,7 @@ fn matches(find: &str, texts: &[&str]) -> bool {
     texts.iter().any(|t| t.to_lowercase().contains(find))
 }
 
-fn nothing(said: &'static str, ink: &Ink) -> Div {
+pub fn nothing(said: &'static str, ink: &Ink) -> Div {
     div().py(ink.gap(28.)).text_color(ink.mute).child(said)
 }
 
@@ -1078,6 +1079,7 @@ impl Gray {
             Tab::Layout => self.layout(&ink, cx),
             Tab::Appearance => self.appearance(&ink, cx),
             Tab::Shortcuts => self.shortcuts(&ink, cx),
+            Tab::Accounts => self.accounts_tab(&ink, cx),
             Tab::Plugins => self.plugins(&ink, cx),
         };
         v_flex()

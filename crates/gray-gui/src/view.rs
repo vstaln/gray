@@ -2019,6 +2019,12 @@ impl Gray {
                 kind if kind.inline() => return None,
                 Kinds::Models if self.cataloguing => "Loading models".to_string(),
                 Kinds::Models if self.search.read(cx).value().trim().is_empty() => NO_MODEL.into(),
+                Kinds::Accounts if self.search.read(cx).value().trim().is_empty() => {
+                    match self.accounts.loading {
+                        true => "Loading accounts".into(),
+                        false => "Every provider has one account".into(),
+                    }
+                }
                 Kinds::Bindable | Kinds::Placeable if self.commands.is_empty() => {
                     "Slash commands appear here once a session has started.".into()
                 }

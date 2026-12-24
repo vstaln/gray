@@ -120,6 +120,7 @@ pub mod ui;
 pub(crate) use ui::centered_modal;
 pub use ui::{BackgroundSnapshot, dim_color, render_dimmed_background};
 
+pub(crate) mod accounts;
 pub(crate) mod composite_rows;
 mod context_modal;
 mod install_manager;
