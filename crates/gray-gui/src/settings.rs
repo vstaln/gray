@@ -13,6 +13,7 @@ use crate::app::{Act, Gray, Kinds, Tab};
 use crate::gallery::miniature;
 use crate::icons::GIcon;
 use crate::model::Fold;
+use crate::pages;
 use crate::plugins::{self, Field};
 use crate::prefs::{CODE_SIZE, DENSITIES, TEXT_SIZE, WIDTHS, ZOOM, label, looks, number};
 use crate::theme::{Ink, Mode, Skin, hex, ink, titled};
@@ -584,7 +585,12 @@ impl Gray {
         let store = |items: Vec<String>| Act::Set(vec!["sidebar", "items"], Some(json!(items)));
         let mut out = v_flex().pt(ink.gap(8.));
         for (i, item) in items.iter().enumerate() {
-            let title = views::find(item, Place::Sidebar).map_or(item.as_str(), |v| v.title);
+            let page = pages::find(item).map(|p| p.title);
+            let title = match (&page, views::find(item, Place::Sidebar)) {
+                (Some(page), _) => page.as_str(),
+                (None, Some(view)) => view.title,
+                (None, None) => item.as_str(),
+            };
             let moved = |to: usize| {
                 let mut items = items.clone();
                 if to < items.len() {
@@ -622,14 +628,16 @@ impl Gray {
                 .child(self.placed(item, title, true, store(less), cx));
             out = out.child(row(title.to_string(), control, ink));
         }
-        for view in views::at(Place::Sidebar) {
-            if items.iter().any(|i| i == view.id) {
+        let views = views::at(Place::Sidebar).map(|v| (v.id.to_string(), v.title.to_string()));
+        let pages = pages::all().into_iter().map(|p| (p.id, p.title));
+        for (id, title) in views.chain(pages) {
+            if items.contains(&id) {
                 continue;
             }
             let mut more = items.clone();
-            more.push(view.id.into());
-            let control = self.placed(view.id, view.title, false, store(more), cx);
-            out = out.child(row(view.title, control, ink).text_color(ink.mute));
+            more.push(id.clone());
+            let control = self.placed(&id, &title, false, store(more), cx);
+            out = out.child(row(title, control, ink).text_color(ink.mute));
         }
         out.child(
             h_flex().py(ink.gap(8.)).ml(px(-8.)).child(

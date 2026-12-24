@@ -308,14 +308,17 @@ impl Gray {
         let themed = themed.unwrap_or_else(|| Wallpaper::new(ART[0]));
         let mut cards = h_flex().flex_wrap().gap(px(12.)).pt(px(12.)).pb(px(8.));
         cards = cards.child(self.wall_card(
-            "The theme's own",
+            &match ART.contains(&themed.picture.as_str()) {
+                true => format!("{}, from the theme", titled(&themed.picture)),
+                false => "The theme's own".into(),
+            },
             None,
             themed.source(&skin.recipe),
-            chosen.is_none(),
+            chosen.is_none() || said.as_deref() == Some(themed.picture.as_str()),
             ink,
             cx,
         ));
-        for name in ART {
+        for name in ART.into_iter().filter(|name| *name != themed.picture) {
             let on = said.as_deref() == Some(name);
             let source = Wallpaper::new(name).source(&skin.recipe);
             cards =

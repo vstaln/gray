@@ -30,6 +30,7 @@ mod machines;
 mod mend;
 mod model;
 mod openvsx;
+mod pages;
 mod palette;
 mod pictures;
 mod plugins;

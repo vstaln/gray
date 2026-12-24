@@ -19,6 +19,13 @@ macro_rules! icons {
                     $(Self::$id => $name,)*
                 }
             }
+
+            pub fn named(name: &str) -> Option<Self> {
+                match name {
+                    $($name => Some(Self::$id),)*
+                    _ => None,
+                }
+            }
         }
 
         const NAMES: &[&str] = &[$($name,)*];

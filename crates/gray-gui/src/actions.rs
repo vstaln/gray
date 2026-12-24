@@ -85,7 +85,7 @@ impl Job {
     }
 }
 
-fn texts(value: &Value) -> Vec<String> {
+pub fn texts(value: &Value) -> Vec<String> {
     let one = value.as_str().into_iter();
     let many = value.as_array().into_iter().flatten();
     one.chain(many.filter_map(Value::as_str))

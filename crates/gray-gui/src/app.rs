@@ -29,6 +29,7 @@ use crate::jobs::Jobs;
 use crate::live::{self, Sight};
 use crate::machines::{self, Machines};
 use crate::model::{self, Fold, Kind, Level, Row, Turn, clock, day, text_of};
+use crate::pages::{self, Pages};
 use crate::plugins::{self, Field, Plugin};
 use crate::prefs::{self, COMMANDS, Prefs, Shortcut, ZOOM};
 use crate::recall::{self, Recall};
@@ -319,6 +320,9 @@ pub enum Act {
     Home,
     Show(usize),
     Pane(&'static str),
+    Page(String),
+    PageDo(String, Vec<String>, bool),
+    Draft(String),
     Subagent(String),
     Unfold(PathBuf),
     File(PathBuf),
@@ -490,6 +494,7 @@ pub struct Gray {
     pub settings_focus: FocusHandle,
     pub recording: Option<String>,
     pub widget: Option<String>,
+    pub pages: Pages,
     pub subagents: Vec<Subagent>,
     pub job: Option<Job>,
     stamps: Vec<(PathBuf, Option<SystemTime>)>,
@@ -641,13 +646,12 @@ impl Gray {
             .collect();
         let (me, main) = (cx.weak_entity(), window.window_handle());
         cx.on_system_notification_response(move |answer, cx| {
-            let Ok(key) = answer.tag.parse() else { return };
             let _ = main.update(cx, |_, window, cx| {
                 window.activate_window();
-                let _ = me.update(cx, |this, cx| {
-                    if this.known(key).is_some() {
-                        this.show(0, key, window, cx);
-                    }
+                let _ = me.update(cx, |this, cx| match answer.tag.parse() {
+                    Ok(key) if this.known(key).is_some() => this.show(0, key, window, cx),
+                    Ok(_) => {}
+                    Err(_) => this.show_page(answer.tag.to_string(), window, cx),
                 });
             });
         });
@@ -894,6 +898,7 @@ impl Gray {
             settings_focus: cx.focus_handle(),
             recording: None,
             widget: None,
+            pages: Pages::default(),
             subagents: Vec::new(),
             job: None,
             stamps: Vec::new(),
@@ -940,6 +945,7 @@ impl Gray {
         this.refresh_sessions(cx);
         this.load_catalog(cx);
         this.watch_widget(cx);
+        this.watch_pages(window, cx);
         this.watch_sessions(cx);
         this.watch_machines(cx);
         this.watch_shown(window, cx);
@@ -1268,6 +1274,7 @@ impl Gray {
         self.plugins = plugins::list();
         self.offers = plugins::offers();
         actions::reload(cx);
+        pages::reload();
         self.fill_fields(window, cx);
         for dark in [true, false] {
             let id = self.prefs.theme(dark);
@@ -1772,7 +1779,7 @@ impl Gray {
         self.find_again(cx);
         let empty = self.inbox().is_empty();
         let typed = !self.typed_in(0, cx).trim().is_empty();
-        self.boxed = empty || self.boxed && typed;
+        self.boxed = self.pages.open.is_none() && (empty || self.boxed && typed);
         self.snapshot(cx);
         cx.notify();
     }
@@ -2016,6 +2023,7 @@ impl Gray {
         }
         self.at = 0;
         self.home = true;
+        self.pages.open = None;
         self.settings = None;
         self.boxed = self.inbox().is_empty();
         self.refocus(window, cx);
@@ -3192,6 +3200,10 @@ impl Gray {
                     )
                 });
                 let mut out: Vec<Choice> = chats.map(|c| grouped("Chats", c)).collect();
+                out.extend(pages::all().into_iter().map(|p| {
+                    let page = choice(p.icon, &p.title, &p.about, Act::Page(p.id));
+                    grouped("Pages", page)
+                }));
                 let own = COMMANDS
                     .iter()
                     .zip(&shortcuts)
@@ -3602,6 +3614,12 @@ impl Gray {
                 self.pane = (!open).then_some(id);
                 self.refresh_changes(cx);
                 self.refocus(window, cx);
+            }
+            Act::Page(id) => self.show_page(id, window, cx),
+            Act::PageDo(id, argv, sure) => self.page_do(id, argv, sure, window, cx),
+            Act::Draft(text) => {
+                self.act(Act::New, window, cx);
+                self.fill(&text, window, cx);
             }
             Act::Unfold(path) => self.unfold(path, cx),
             Act::File(path) => {

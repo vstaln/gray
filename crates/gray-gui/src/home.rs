@@ -94,6 +94,9 @@ impl Gray {
     }
 
     pub fn home_view(&mut self, hidden: bool, room: f32, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(id) = self.pages.open.clone() {
+            return self.page_view(&id, hidden, cx);
+        }
         let ink = ink(cx);
         if self.boxed {
             return v_flex()

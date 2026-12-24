@@ -263,6 +263,37 @@ in the status draws a steady mark; without it a spinner turns. The app sends
 `stop` on stdin when the user finishes. It cannot report key releases and says
 so with `GRAY_ACTION_PRESS=1`.
 
+## Pages
+
+A plugin can add pages to the desktop app. Each one gets a row in the sidebar,
+which can be moved or switched off under Settings, Layout:
+
+```json
+"pages": [
+  {"id": "today", "title": "Today", "description": "Your todos, events and habits",
+   "icon": "check", "argv": ["page", "today"]}
+]
+```
+
+The app runs the plugin's CLI argv followed by `argv`, every 3 seconds while the
+page is open and every minute otherwise, and draws the JSON it prints:
+
+```json
+{"version": 1, "about": "Thursday 24 December", "badge": 2, "notice": "Two things are due",
+ "seen": ["page", "seen"],
+ "actions": [{"label": "Add", "draft": "Add a todo: "}],
+ "sections": [{"title": "Today", "empty": "Nothing planned for today.", "rows": [
+   {"id": "t1", "title": "Call the bank", "detail": "due 15:00", "tone": "warn",
+    "text": "Longer text, as markdown", "on": true, "toggle": ["page", "off", "t1"],
+    "actions": [{"label": "Delete", "argv": ["page", "drop", "t1"], "confirm": "Delete for good"}]}]}]}
+```
+
+An action runs `argv`, starts a new chat with `draft` typed in, or opens the chat
+named by `session`. `confirm` asks for a second click and `primary` makes the
+button stand out. `badge` is the number beside the sidebar row. When it rises
+while the app is in the background, `notice` is sent as a notification. `seen`
+runs when the page is opened. Every call must finish within 20 seconds.
+
 ## Settings
 
 A manifest can add rows to `/settings`:

@@ -34,6 +34,7 @@ use crate::grid::Way;
 use crate::icons::GIcon;
 use crate::lens;
 use crate::model::{self, Item, Kind, Level, Picture, Row, Tool, ago, text_of, took};
+use crate::pages;
 use crate::plugins;
 use crate::shell::Verb;
 use crate::studio::WIDE;
@@ -516,12 +517,28 @@ impl Gray {
                 Some(view) => {
                     let on = self.settings.is_none();
                     let on = match view.id {
-                        "inbox" => on && self.home,
+                        "inbox" => on && self.home && self.pages.open.is_none(),
                         "new" => on && !self.home && self.conv_at(0).blank(),
                         "plugins" => self.settings == Some(app::Tab::Plugins),
                         _ => false,
                     };
                     self.nav(view.title.into(), view.icon, on, view.open(), cx)
+                }
+                None if pages::find(&item).is_some() => {
+                    let Some(page) = pages::find(&item) else {
+                        continue;
+                    };
+                    let on = self.page_open(&item);
+                    let badge = self.page_badge(&item);
+                    self.nav(page.title, page.icon, on, Act::Page(item), cx)
+                        .children(badge.map(|n| {
+                            div()
+                                .ml_auto()
+                                .flex_none()
+                                .text_size(ink.size(12.))
+                                .text_color(ink.mute)
+                                .child(n.to_string())
+                        }))
                 }
                 None => {
                     let act = Act::Slash(item.trim_start_matches('/').into());
@@ -3331,7 +3348,8 @@ impl Render for Gray {
         }
         self.settle_theme(window, cx);
         let bare = self.uncovered();
-        let art = (bare || self.prefs.art_in_chats())
+        let page = self.home && self.settings.is_none() && self.pages.open.is_some();
+        let art = (bare || !page && self.prefs.art_in_chats())
             .then(|| self.backdrop(0, bare, cx))
             .flatten();
         let covered_by_art = art.is_some();

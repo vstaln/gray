@@ -9,6 +9,7 @@ use serde_json::{Map, Value, json};
 
 use crate::icons::GIcon;
 use crate::model::{Fold, Steps};
+use crate::pages;
 use crate::theme::Mode;
 use crate::views::{self, Place};
 use crate::wallpaper::{STRENGTH, Wallpaper};
@@ -203,7 +204,7 @@ fn defaults() -> Map<String, Value> {
         "zoom": 100,
         "notify": true,
         "home": "new",
-        "sidebar": {"side": "left", "items": ["new", "search"], "group": "date", "icons": true, "files": false},
+        "sidebar": {"side": "left", "group": "date", "icons": true, "files": false},
         "question": "bubble",
         "density": "normal",
         "corners": 0,
@@ -455,19 +456,22 @@ impl Prefs {
     }
 
     pub fn items(&self) -> Vec<String> {
-        let standard = defaults();
         let listed = self.at(&["sidebar", "items"]).as_array();
-        let usual = lookup(&standard, &["sidebar", "items"]).and_then(Value::as_array);
+        let usual = [json!("new"), json!("search")];
         let mut out: Vec<String> = Vec::new();
-        for item in listed.or(usual).into_iter().flatten() {
+        for item in listed.map_or(&usual[..], Vec::as_slice) {
             let Some(item) = item.as_str().map(str::trim) else {
                 continue;
             };
             let known = views::find(item, Place::Sidebar).is_some()
+                || pages::find(item).is_some()
                 || item.strip_prefix('/').is_some_and(|c| !c.is_empty());
             if known && !out.iter().any(|o| o == item) {
                 out.push(item.into());
             }
+        }
+        if listed.is_none() {
+            out.extend(pages::all().into_iter().map(|p| p.id));
         }
         out
     }
