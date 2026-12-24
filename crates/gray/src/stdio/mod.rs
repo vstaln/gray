@@ -454,6 +454,7 @@ async fn idle_tick(
 
     let sid = sess.sid();
     crate::host::set_live_session(sid.as_deref());
+    crate::host::set_live_provider(sess.agent.as_ref().map(|a| a.provider_handle()));
     crate::host::set_background_source(sess.agent.as_ref().map(|a| {
         (
             a.executor_handle(),
@@ -823,6 +824,12 @@ pub async fn run_stdio_mode(
                     }
                     Some(Request::StopJob) => {
                         requests::stop_job(&v, &id);
+                        Ok(())
+                    }
+                    Some(Request::Returned) => {
+                        crate::presence::returned(v["away_secs"].as_u64().unwrap_or(0));
+                        crate::presence::announce_return(sess.agent.as_ref());
+                        emit_result(&id, true, json!({}));
                         Ok(())
                     }
                     Some(Request::Shutdown) => {

@@ -454,6 +454,7 @@ pub struct Gray {
     pub settings: Option<Tab>,
     pub optioned: BTreeSet<String>,
     pub offers: Vec<plugins::Offer>,
+    left: Option<Instant>,
     pub shelf: bool,
     pub confirm: Option<(&'static str, String)>,
     pub finder: Entity<InputState>,
@@ -670,7 +671,12 @@ impl Gray {
                 },
             ),
             cx.observe_window_activation(window, |this, window, cx| {
-                if window.is_window_active() {
+                if !window.is_window_active() {
+                    this.left = Some(Instant::now());
+                } else {
+                    if let Some(left) = this.left.take() {
+                        this.came_back(left.elapsed().as_secs());
+                    }
                     this.refresh_sessions(cx);
                     this.refresh_changes(cx);
                     for key in [this.talks[0].key, this.talks[1].key] {
@@ -783,6 +789,7 @@ impl Gray {
             catalog: Value::Null,
             cataloguing: false,
             commands: Vec::new(),
+            left: None,
             unconfigured: false,
             search,
             look_name,
@@ -1233,11 +1240,18 @@ impl Gray {
         for plugin in self.plugins.iter().filter(|p| p.enabled) {
             for option in plugin.options.iter().filter(|o| o.field != Field::Pick) {
                 let text = match &option.value {
+                    _ if option.field == Field::Timer => {
+                        option.number().map(|n| n.to_string()).unwrap_or_default()
+                    }
                     Value::String(s) => s.clone(),
                     Value::Null => String::new(),
                     other => other.to_string(),
                 };
-                wanted.push((plugin.name.clone(), option.key.clone(), option.field, text));
+                let id = (plugin.name.clone(), option.key.clone());
+                if option.off() && self.fields.contains_key(&id) {
+                    continue;
+                }
+                wanted.push((id.0, id.1, option.field, text));
             }
         }
         for (plugin, key, field, text) in wanted {
@@ -1280,7 +1294,24 @@ impl Gray {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let option = self
+            .plugins
+            .iter()
+            .filter(|p| p.name == plugin)
+            .flat_map(|p| &p.options)
+            .find(|o| o.key == key);
         let value = match field {
+            Field::Timer => {
+                let Some(option) = option.filter(|o| !o.off()) else {
+                    return;
+                };
+                let value = json!(format!("{} {}", text.trim(), option.unit));
+                if plugins::amount(&value, &option.unit).is_none() {
+                    complain("Type a whole number from 1 to 9999.".into(), window, cx);
+                    return;
+                }
+                value
+            }
             Field::Number => match serde_json::from_str::<Value>(text.trim()) {
                 Ok(value) if value.is_number() => value,
                 _ => {
@@ -1292,13 +1323,7 @@ impl Gray {
             },
             _ => json!(text),
         };
-        let now = self
-            .plugins
-            .iter()
-            .filter(|p| p.name == plugin)
-            .flat_map(|p| &p.options)
-            .find(|o| o.key == key)
-            .map(|o| &o.value);
+        let now = option.map(|o| &o.value);
         if now == Some(&value) || now == Some(&Value::Null) && text.is_empty() {
             return;
         }
@@ -2009,6 +2034,17 @@ impl Gray {
         });
         self.show(side, key, window, cx);
         self.reread(key, cx);
+    }
+
+    fn came_back(&mut self, away_secs: u64) {
+        for key in [self.talks[0].key, self.talks[1].key] {
+            if let Some(conv) = self.by_key(key).filter(|c| c.ready && !c.running) {
+                conv.post(
+                    "returned",
+                    json!({"type": "returned", "away_secs": away_secs}),
+                );
+            }
+        }
     }
 
     pub fn reread(&mut self, key: usize, cx: &mut Context<Self>) {

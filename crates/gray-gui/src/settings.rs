@@ -13,7 +13,7 @@ use crate::app::{Act, Gray, Kinds, Tab};
 use crate::gallery::miniature;
 use crate::icons::GIcon;
 use crate::model::Fold;
-use crate::plugins;
+use crate::plugins::{self, Field};
 use crate::prefs::{CODE_SIZE, DENSITIES, TEXT_SIZE, WIDTHS, ZOOM, label, looks, number};
 use crate::theme::{Ink, Mode, Skin, hex, ink, titled};
 use crate::view::spinner;
@@ -970,7 +970,53 @@ impl Gray {
                     move |value: Value| Act::Choose(plugin.clone(), key.clone(), value)
                 };
                 let field = (plugin.name.clone(), option.key.clone());
-                let control = if let Some(input) = self.fields.get(&field) {
+                let control = if let Some(input) = self
+                    .fields
+                    .get(&field)
+                    .filter(|_| option.field == Field::Timer)
+                {
+                    let off = option.choices.first().cloned().unwrap_or_default();
+                    let unit = option.unit.clone();
+                    let usual = option.number().unwrap_or(1);
+                    let typed = input.clone();
+                    h_flex()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .w(px(64.))
+                                .rounded(ink.round)
+                                .bg(ink.frame)
+                                .when(option.off(), |s| s.opacity(0.45))
+                                .child(
+                                    Input::new(input)
+                                        .appearance(false)
+                                        .disabled(option.off())
+                                        .aria_label(format!("{}, {unit}", option.label)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .w(px(34.))
+                                .text_color(ink.mute)
+                                .child(option.unit.clone()),
+                        )
+                        .child(
+                            Switch::new(SharedString::from(id))
+                                .checked(!option.off())
+                                .accessibility_label(option.label.clone())
+                                .on_change(cx.listener(move |this, on: &bool, window, cx| {
+                                    let mine =
+                                        json!(format!("{} {unit}", typed.read(cx).value().trim()));
+                                    let value = match (*on, plugins::amount(&mine, &unit)) {
+                                        (false, _) => off.clone(),
+                                        (true, Some(_)) => mine,
+                                        (true, None) => json!(format!("{usual} {unit}")),
+                                    };
+                                    this.act(act(value), window, cx)
+                                })),
+                        )
+                        .into_any_element()
+                } else if let Some(input) = self.fields.get(&field) {
                     div()
                         .w(px(260.))
                         .rounded(ink.round)

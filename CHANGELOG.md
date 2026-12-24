@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added
+- **Plugin timers in the desktop app take any number.** A setting with a time shows a box for it next to its switch.
+
+### Fixed
+- **The recap works in the desktop app.** The window never told plugins that you had come back, so the setting did nothing there.
+
 ## [0.3.0] - 2026-12-24
 
 ### Added
