@@ -14,6 +14,8 @@ use super::{CURRENT_REQ, CURRENT_SESSION, LAST_USAGE, OUT, SEQ, current_turn_id,
 const DETAIL_CAP: usize = 4_000;
 const OUTPUT_CAP: usize = 8_000;
 
+pub(super) const SUMMARY_CAP: usize = 64 * 1024;
+
 pub(crate) fn emit(event: Event, mut row: Value) {
     debug_assert!(event.listed(), "{event:?} missing from Event::ALL");
     let seq = SEQ.fetch_add(1, Ordering::Relaxed) + 1;
@@ -87,7 +89,7 @@ pub(crate) fn emit_ask(ask_id: u64, questions: &[crate::ask::AskQuestion]) {
     );
 }
 
-fn disclose(text: &str, cap: usize) -> String {
+pub(super) fn disclose(text: &str, cap: usize) -> String {
     let redaction = redact_for_disclosure(text);
     let text = if redaction.has_secret() {
         redaction.into_text()
@@ -218,11 +220,19 @@ pub(crate) fn on_agent_event(
             );
         }
         AgentEvent::StepUsage { usage } => {
-            super::note_cached(usage);
+            let miss = super::note_cached(usage, model).map(|miss| {
+                json!({
+                    "tokens": miss.missed_tokens,
+                    "cost_usd": miss.missed_cost,
+                    "label": miss.label(),
+                    "notice": miss.notice(),
+                })
+            });
             emit(
                 Event::Usage,
                 json!({
                     "step": true,
+                    "cache_miss": miss,
                     "usage": usage,
                     "context_window": crate::setup::resolve_model_context_length(model),
                     "cache_ttl_ms": crate::cache::cache_ttl().as_millis() as u64,
@@ -230,6 +240,7 @@ pub(crate) fn on_agent_event(
             );
         }
         AgentEvent::PrefixChanged { cause } => {
+            super::note_prefix_change(cause);
             emit(
                 Event::Notice,
                 json!({"kind": "prefix_changed", "cause": cause}),
@@ -255,13 +266,16 @@ pub(crate) fn on_agent_event(
                 }),
             );
         }
+        AgentEvent::Compacting => emit(Event::Compacting, json!({})),
         AgentEvent::Compacted {
             tokens_before,
             tokens_after,
             messages_before,
             messages_after,
             reason,
+            summary,
         } => {
+            super::forget_cached();
             emit(
                 Event::Compacted,
                 json!({
@@ -270,6 +284,7 @@ pub(crate) fn on_agent_event(
                     "messages_before": messages_before,
                     "messages_after": messages_after,
                     "reason": reason,
+                    "summary": disclose(summary, SUMMARY_CAP),
                 }),
             );
         }

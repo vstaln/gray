@@ -159,6 +159,8 @@ async fn spawn_ctrl_c_policy() {
     }
 }
 
+static HUNG_UP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 #[cfg(unix)]
 async fn spawn_hangup_policy() {
     use tokio::signal::unix::{SignalKind, signal};
@@ -172,6 +174,7 @@ async fn spawn_hangup_policy() {
         _ = hup.recv() => 129,
         _ = term.recv() => 143,
     };
+    HUNG_UP.store(true, std::sync::atomic::Ordering::Relaxed);
     if let Some(t) = TURN_STATE.lock().ok().and_then(|mut g| g.take()) {
         t.cancel();
     }
@@ -1221,6 +1224,7 @@ pub async fn run_repl_mode(
                     {
                         expiry_compact_tried = true;
                         if let Some(keep) = crate::compact::expiry_keep_for(agent) {
+                            let before = crate::stdio::compacting(agent.messages());
                             let compaction_id =
                                 format!("expiry-{}", uuid::Uuid::new_v4().as_simple());
                             if let Some((shared, _)) = tui.as_ref() {
@@ -1272,6 +1276,7 @@ pub async fn run_repl_mode(
                                         &crate::composer::fmt_elapsed_compact(elapsed.as_secs()),
                                         "before cache expiry",
                                     );
+                                    crate::stdio::compacted(before, agent.messages(), "expiry");
                                     session::persist_compaction_tail(
                                         agent,
                                         config,

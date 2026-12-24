@@ -759,6 +759,7 @@ impl Agent {
                     )
                 {
                     let before = (self.estimate_tokens(), self.messages.len());
+                    emit!(AgentEvent::Compacting);
                     match self.try_compact_pre_turn().await {
                         Ok(true) => {
                             let reason = self.ceiling_reason(before.0);
@@ -767,7 +768,8 @@ impl Agent {
                                 self.estimate_tokens(),
                                 before.1,
                                 self.messages.len(),
-                                reason
+                                reason,
+                                crate::agent_compact::last_summary(&self.messages)
                             ));
                             jobs_note_due = true;
                             continue;
@@ -1168,6 +1170,7 @@ impl Agent {
 
                             if e.should_compress() {
                                 let before = (self.estimate_tokens(), self.messages.len());
+                                emit!(AgentEvent::Compacting);
                                 match self.try_compact_budgeted().await {
                                     Ok(true) => {
                                         emit!(AgentEvent::compacted(
@@ -1175,7 +1178,8 @@ impl Agent {
                                             self.estimate_tokens(),
                                             before.1,
                                             self.messages.len(),
-                                            CompactReason::Overflow
+                                            CompactReason::Overflow,
+                                            crate::agent_compact::last_summary(&self.messages)
                                         ));
                                         jobs_note_due = true;
                                         continue 'turn;
@@ -1314,13 +1318,15 @@ impl Agent {
                     self.messages.pop();
                 }
                 let before = (self.estimate_tokens(), self.messages.len());
+                emit!(AgentEvent::Compacting);
                 if let Ok(true) = self.try_compact_budgeted().await {
                     emit!(AgentEvent::compacted(
                         before.0,
                         self.estimate_tokens(),
                         before.1,
                         self.messages.len(),
-                        CompactReason::Overflow
+                        CompactReason::Overflow,
+                        crate::agent_compact::last_summary(&self.messages)
                     ));
                     jobs_note_due = true;
                     if overflow_retry {

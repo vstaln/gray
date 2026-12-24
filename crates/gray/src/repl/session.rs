@@ -864,6 +864,7 @@ pub(crate) fn dispatch_agent_event(
                 messages_before,
                 messages_after,
                 reason,
+                ..
             } => {
                 t.flush_markdown();
                 t.end_thinking();
@@ -1018,6 +1019,7 @@ pub(crate) fn dispatch_agent_event(
                 messages_before,
                 messages_after,
                 reason,
+                ..
             } => {
                 eprintln!(
                     "\n\x1b[2m↻ compacted {} → {} tok ({} → {} messages){}\x1b[0m",
@@ -1195,6 +1197,7 @@ pub(crate) async fn recovery_compact(
     initial_count: &mut usize,
     detail: &str,
 ) -> bool {
+    let before = crate::stdio::compacting(agent.messages());
     let compaction_id = format!("overflow-{}", uuid::Uuid::new_v4().as_simple());
     if let Some(shared) = tui {
         shared
@@ -1217,6 +1220,7 @@ pub(crate) async fn recovery_compact(
                 &crate::composer::fmt_elapsed_compact(elapsed.as_secs()),
                 detail,
             );
+            crate::stdio::compacted(before, agent.messages(), "overflow");
 
             persist_compaction_tail(agent, config, session_state, cwd, tui).await;
             *initial_count = agent.messages().len();

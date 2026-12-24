@@ -40,8 +40,72 @@ pub(crate) static LAST_USAGE: Mutex<Option<Usage>> = Mutex::new(None);
 static CACHED_AT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
 static WARMED: Mutex<Option<gray_core::cache_warm::WarmRefreshed>> = Mutex::new(None);
 
-pub(crate) fn note_cached(usage: &Usage) {
-    *lock(&CACHED_AT) = usage.reports_cache().then(std::time::Instant::now);
+type Tracked = (Option<String>, crate::cache::CacheTracker);
+static TRACKED: Mutex<Option<Tracked>> = Mutex::new(None);
+
+fn tracked<T>(with: impl FnOnce(&mut crate::cache::CacheTracker) -> T) -> T {
+    let session = lock(&CURRENT_SESSION).clone();
+    let mut held = lock(&TRACKED);
+    if held.as_ref().is_none_or(|(of, _)| *of != session) {
+        *held = None;
+    }
+    let (_, tracker) = held.get_or_insert_with(|| (session, Default::default()));
+    with(tracker)
+}
+
+pub(crate) fn note_cached(usage: &Usage, model: &str) -> Option<crate::cache::CacheMiss> {
+    if usage.is_context_only() {
+        return None;
+    }
+    let now = std::time::Instant::now();
+    *lock(&CACHED_AT) = usage.reports_cache().then_some(now);
+    let warmed = lock(&WARMED).as_ref().and_then(|cell| *lock(cell));
+    let rate = crate::setup::get_model_rate(model);
+    tracked(|tracker| {
+        if let Some(at) = warmed {
+            tracker.note_warm(at);
+        }
+        tracker.note(usage, model, rate, now)
+    })
+}
+
+pub(crate) fn note_prefix_change(cause: &str) {
+    tracked(|tracker| tracker.note_prefix_change(cause.to_string()));
+}
+
+pub(crate) fn compacting(messages: &[gray_core::Message]) -> (usize, usize) {
+    if is_active() {
+        events::emit(protocol::Event::Compacting, json!({}));
+    }
+    let tokens = crate::compact::estimate_context_tokens(messages, None);
+    (tokens, messages.len())
+}
+
+pub(crate) fn compacted(
+    before: (usize, usize),
+    messages: &[gray_core::Message],
+    reason: &'static str,
+) {
+    if !is_active() {
+        return;
+    }
+    forget_cached();
+    let summary = gray_core::agent_compact::last_summary(messages);
+    events::emit(
+        protocol::Event::Compacted,
+        json!({
+            "tokens_before": before.0,
+            "tokens_after": crate::compact::estimate_context_tokens(messages, None),
+            "messages_before": before.1,
+            "messages_after": messages.len(),
+            "reason": reason,
+            "summary": events::disclose(&summary, events::SUMMARY_CAP),
+        }),
+    );
+}
+
+pub(crate) fn forget_cached() {
+    tracked(|tracker| tracker.reset());
 }
 
 pub(crate) fn set_warm_source(cell: gray_core::cache_warm::WarmRefreshed) {
@@ -99,11 +163,17 @@ pub(crate) fn is_active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }
 
+fn is_command(text: &str) -> bool {
+    text.starts_with('/')
+        && !crate::composer::transcript::is_command_prompt(text)
+        && !matches!(repl::parse_command(text), repl::ReplCommand::Prompt(_))
+}
+
 pub(crate) fn take_steer() -> Option<String> {
     let item = {
         let mut q = lock(&STEER_QUEUE);
         match q.front() {
-            Some((_, images, _)) if images.is_empty() => q.pop_front(),
+            Some((text, images, _)) if images.is_empty() && !is_command(text) => q.pop_front(),
             _ => None,
         }
     };

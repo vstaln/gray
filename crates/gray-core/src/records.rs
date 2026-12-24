@@ -53,7 +53,7 @@ pub fn is_real_user(m: &Message) -> bool {
             .any(|b| matches!(b, ContentBlock::ToolResult { .. }))
 }
 
-fn text_of(m: &Message) -> String {
+pub(crate) fn text_of(m: &Message) -> String {
     m.content
         .iter()
         .filter_map(|b| match b {

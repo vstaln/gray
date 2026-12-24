@@ -42,6 +42,16 @@ pub fn write_turn_end(root: &Path, id: &SessionId) -> std::io::Result<()> {
     )
 }
 
+pub fn write_turn_cut(root: &Path, id: &SessionId) -> std::io::Result<()> {
+    if !valid_session_id(id.as_str()) {
+        return Err(std::io::Error::other("invalid session id"));
+    }
+    std::fs::write(
+        root.join(format!("{}.ended", id.as_str())),
+        format!("{} cut", gray_core::time::now_millis()),
+    )
+}
+
 #[derive(Clone, Copy)]
 pub struct Interrupt {
     pub at: u64,

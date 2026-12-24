@@ -3,7 +3,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{Icon, h_flex};
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::Value;
@@ -22,6 +22,7 @@ pub const PLUGIN: &str = "subagents";
 const TICK: Duration = Duration::from_secs(1);
 const ACTIVE: Duration = Duration::from_secs(2);
 const TIMES: u32 = 4;
+const SHOWN: usize = 3;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Subagent {
@@ -251,7 +252,45 @@ impl Gray {
             })
             .child(said)
             .child(Icon::new(GIcon::ChevronRight).size(px(12.)));
-        Some(line.into_any_element())
+        let rows = mine.iter().filter(|s| s.running).take(SHOWN).map(|s| {
+            let run = s.run.clone();
+            h_flex()
+                .id(SharedString::from(format!("bone-{side}-{run}")))
+                .h(ink.row(26.))
+                .px(px(14.))
+                .gap(px(12.))
+                .cursor_pointer()
+                .rounded(ink.round)
+                .text_size(ink.size(13.))
+                .text_color(ink.mute)
+                .hover(|s| s.bg(ink.hover).text_color(ink.text))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.at = side;
+                    this.act(Act::Subagent(run.clone()), window, cx)
+                }))
+                .child(
+                    div()
+                        .flex_none()
+                        .max_w(relative(0.5))
+                        .truncate()
+                        .child(s.name.clone()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(view::bone(ink.pick).h(px(8.))),
+                )
+                .child(div().flex_none().child(s.time.clone()))
+        });
+        let rows: Vec<_> = rows.collect();
+        Some(
+            v_flex()
+                .gap(px(2.))
+                .child(line)
+                .children(rows)
+                .into_any_element(),
+        )
     }
 
     pub fn open_subagent(&mut self, run: &str, window: &mut Window, cx: &mut Context<Self>) {

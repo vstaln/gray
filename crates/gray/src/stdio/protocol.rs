@@ -179,6 +179,7 @@ pub(crate) enum Event {
     TurnUsage,
     Statuses,
     Steered,
+    Compacting,
     Compacted,
     Notice,
     Say,
@@ -189,7 +190,7 @@ pub(crate) enum Event {
 }
 
 impl Event {
-    const ALL: [Event; 19] = [
+    const ALL: [Event; 20] = [
         Event::Hello,
         Event::TurnStart,
         Event::Text,
@@ -202,6 +203,7 @@ impl Event {
         Event::TurnUsage,
         Event::Statuses,
         Event::Steered,
+        Event::Compacting,
         Event::Compacted,
         Event::Notice,
         Event::Say,
@@ -244,9 +246,10 @@ impl Event {
                 "`statuses` = `{key: text}`, what plugins put in the status line; sent when one changes",
             ),
             Event::Steered => ("steered", "`text`, `items` (the text as `history` items)"),
+            Event::Compacting => ("compacting", "earlier messages are being summarized"),
             Event::Compacted => (
                 "compacted",
-                "`tokens_before/after`, `messages_before/after`, `reason`",
+                "`tokens_before/after`, `messages_before/after`, `reason`, `summary`",
             ),
             Event::Notice => ("notice", "`kind`, `cause`"),
             Event::Say => (

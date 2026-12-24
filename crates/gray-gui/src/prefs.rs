@@ -8,7 +8,7 @@ use gpui_kit::{Keystroke, SharedString};
 use serde_json::{Map, Value, json};
 
 use crate::icons::GIcon;
-use crate::model::{Fold, Steps};
+use crate::model::{self, Fold, Steps};
 use crate::pages;
 use crate::theme::Mode;
 use crate::views::{self, Place};
@@ -190,6 +190,14 @@ pub fn label(keys: &str) -> String {
         .join(" ")
 }
 
+pub const KINDS: [(&str, &str, u8); 5] = [
+    ("Commands", "commands", model::COMMANDS),
+    ("Files read", "reading", model::READS),
+    ("Searches", "searches", model::SEARCHES),
+    ("Edits", "edits", model::EDITS),
+    ("Other tools", "other_tools", model::OTHERS),
+];
+
 fn defaults() -> Map<String, Value> {
     let all = json!({
         "mode": "system",
@@ -202,8 +210,18 @@ fn defaults() -> Map<String, Value> {
         "width": "medium",
         "thinking": "folded",
         "tools": "folded",
+        "show": {
+            "commands": true,
+            "reading": true,
+            "searches": true,
+            "edits": true,
+            "other_tools": true,
+            "previews": true,
+            "cache_misses": true,
+        },
         "zoom": 100,
         "notify": true,
+        "warn_cold": true,
         "home": "new",
         "sidebar": {"side": "left", "group": "date", "icons": true, "files": false},
         "question": "bubble",
@@ -587,7 +605,15 @@ impl Prefs {
         Steps {
             thinking: mode("thinking"),
             tools: mode("tools"),
+            hidden: KINDS
+                .iter()
+                .filter(|(_, key, _)| !self.shows(key))
+                .fold(0, |all, (_, _, kind)| all | kind),
         }
+    }
+
+    pub fn shows(&self, what: &str) -> bool {
+        self.flag(&["show", what], true)
     }
 
     pub fn shortcuts(&self) -> Vec<Shortcut> {

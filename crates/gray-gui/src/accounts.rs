@@ -685,6 +685,8 @@ impl Gray {
         self.accounts.loading = false;
         let dir = reading_dir(&self.conv().cwd);
         let ask = json!({"type": "account", "provider": id, "action": action, "value": value});
+        let picks = matches!(action, "use" | "auto");
+        let before = self.serving(&id);
         let task = cx
             .background_executor()
             .spawn(async move { query(&dir, &[ask]) });
@@ -692,9 +694,12 @@ impl Gray {
             let said = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.accounts.changing = None;
-                if !this.hear_accounts(said, false)
-                    && let Some(trouble) = this.accounts.trouble.take()
-                {
+                if this.hear_accounts(said, false) {
+                    let after = this.serving(&id);
+                    if picks && after.is_some() && after != before {
+                        this.start_over(&id, window, cx);
+                    }
+                } else if let Some(trouble) = this.accounts.trouble.take() {
                     crate::app::complain(trouble, window, cx);
                 }
                 this.load_accounts(cx);
@@ -704,6 +709,29 @@ impl Gray {
         })
         .detach();
         cx.notify();
+    }
+
+    fn serving(&self, id: &str) -> Option<String> {
+        let provider = self.accounts.list.iter().find(|p| p["id"] == id)?;
+        let mut accounts = rows(&provider["accounts"]);
+        let serving = accounts.find(|a| a["serving"] == true)?;
+        Some(text_of(serving, "label"))
+    }
+
+    fn start_over(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(provider) = self.accounts.list.iter().find(|p| p["id"] == id).cloned() else {
+            return;
+        };
+        let at = self.at;
+        for side in 0..self.talks.len() {
+            let conv = self.conv_at(side);
+            if conv.running || conv.blank() || !serves(&provider, &conv.provider) {
+                continue;
+            }
+            let cwd = conv.cwd.clone();
+            self.open_blank(side, cwd, window, cx);
+        }
+        self.at = at;
     }
 
     pub fn account_choices(&self) -> Vec<Choice> {

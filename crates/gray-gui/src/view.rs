@@ -7,6 +7,7 @@ use gpui_kit::component::diff::{Diff, DiffChangeIndicator};
 use gpui_kit::component::input::{Input, MoveDown, MoveLeft, MoveRight, MoveUp, Textarea};
 use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement;
+use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconNamed, Sizable, h_flex, v_flex};
@@ -33,7 +34,9 @@ use crate::follow::Relay;
 use crate::grid::Way;
 use crate::icons::GIcon;
 use crate::lens;
-use crate::model::{self, Item, Kind, Level, Picture, Row, Tool, ago, text_of, took};
+use crate::model::{
+    self, Item, Kind, Level, Picture, READS, Row, SEARCHES, Tool, ago, text_of, took,
+};
 use crate::pages;
 use crate::plugins;
 use crate::shell::Verb;
@@ -41,6 +44,7 @@ use crate::studio::WIDE;
 use crate::subagents::Subagent;
 use crate::terminal::TermEdge;
 use crate::theme::{Ink, hex, ink};
+use crate::usage::tokens;
 use crate::views::{self, Place};
 
 pub fn markdown(id: impl Into<ElementId>, text: &str, cx: &App) -> Div {
@@ -344,14 +348,44 @@ pub fn first_line(text: &str) -> String {
         .collect()
 }
 
+fn faulted(said: String, ink: &Ink) -> Div {
+    div().flex_none().text_color(ink.del).child(said)
+}
+
+fn ruled(said: &'static str, ink: &Ink) -> AnyElement {
+    let line = || div().flex_1().h(px(1.)).bg(ink.line);
+    h_flex()
+        .w_full()
+        .py(px(8.))
+        .gap(px(12.))
+        .text_size(ink.size(13.))
+        .text_color(ink.mute)
+        .child(line())
+        .child(div().flex_none().child(said))
+        .child(line())
+        .into_any_element()
+}
+
+fn verb_icon(verb: Verb) -> GIcon {
+    match verb {
+        Verb::View => GIcon::File,
+        Verb::List => GIcon::Folder,
+        Verb::Search => GIcon::Search,
+        Verb::Edit | Verb::Write => GIcon::FileText,
+        Verb::Delete => GIcon::Minus,
+        Verb::Fetch => GIcon::ExternalLink,
+        Verb::Commit => GIcon::Check,
+        Verb::Wait => GIcon::Clock,
+        Verb::Run => GIcon::SquareTerminal,
+        Verb::Named(SEARCHES) => GIcon::Search,
+        Verb::Named(READS) => GIcon::ExternalLink,
+        Verb::Named(_) => GIcon::Settings,
+    }
+}
+
 fn tool_icon(tool: &Tool) -> GIcon {
-    match tool.verb() {
-        Some(Verb::View) => return GIcon::File,
-        Some(Verb::List) => return GIcon::Folder,
-        Some(Verb::Search) => return GIcon::Search,
-        Some(Verb::Edit | Verb::Write) => return GIcon::FileText,
-        Some(Verb::Wait) => return GIcon::Clock,
-        None => {}
+    if let Some(verb) = tool.verb() {
+        return verb_icon(verb);
     }
     let name = tool.name.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| name.contains(w));
@@ -377,6 +411,19 @@ pub fn spinner(color: Hsla) -> Spinner {
         .with_size(px(14.))
         .icon(GIcon::Working)
         .color(color)
+}
+
+pub fn bone(color: Hsla) -> Skeleton {
+    Skeleton::new().rounded(px(3.)).bg(color)
+}
+
+fn pulsing(said: String, ink: &Ink) -> AnyElement {
+    div()
+        .relative()
+        .px(px(5.))
+        .child(bone(ink.pick).absolute().inset_0().h_full())
+        .child(div().relative().child(said))
+        .into_any_element()
 }
 
 fn fade(color: Hsla) -> Background {
@@ -908,11 +955,28 @@ impl Gray {
             );
         let conv = self.of_session(id);
         let when = if conv.is_some_and(|c| c.ask.is_some()) {
-            Some("Waiting for you".into())
+            Some("Waiting for you".to_string())
         } else if conv.is_some_and(|c| c.running) || self.open_elsewhere(id) == Some(true) {
             None
         } else {
-            self.busy_subagents(id).or_else(|| Some(ago(session.at)))
+            Some(ago(session.at))
+        };
+        let cut = session.cut && conv.is_none_or(|c| !c.running && c.ask.is_none());
+        let busy = conv
+            .is_none_or(|c| c.ask.is_none())
+            .then(|| self.busy_subagents(id))
+            .flatten();
+        let when = match busy {
+            Some(said) => Some(pulsing(said, &ink)),
+            None => when.map(|when| {
+                h_flex()
+                    .gap(px(6.))
+                    .when(cut, |s| {
+                        s.child(div().text_color(ink.warn).child("Interrupted"))
+                    })
+                    .child(when)
+                    .into_any_element()
+            }),
         };
         let folder = folder_name(&session.cwd);
         let card =
@@ -1282,6 +1346,68 @@ impl Gray {
                     .child(body),
             )
             .into_any_element()
+    }
+
+    fn chill(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let conv = self.conv_at(side);
+        let strip = h_flex()
+            .min_h(ink.row(40.))
+            .flex_none()
+            .flex_wrap()
+            .pl(px(14.))
+            .pr(px(8.))
+            .py(px(4.))
+            .gap(px(8.))
+            .border_b_1()
+            .border_color(ink.line)
+            .text_size(ink.size(14.));
+        if let Some(since) = conv.compacting {
+            let spent = model::now().saturating_sub(since);
+            return Some(
+                strip
+                    .text_color(ink.mute)
+                    .child(spinner(ink.mute))
+                    .child("Compacting context")
+                    .child(div().text_color(ink.mute.opacity(0.7)).child(took(spent)))
+                    .into_any_element(),
+            );
+        }
+        let size = self.cold(side).filter(|_| conv.warned)?;
+        let carries = crate::slash::route("continue", &self.commands).is_some();
+        Some(
+            strip
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(200.))
+                        .text_color(ink.warn)
+                        .child(format!(
+                            "Not cached anymore. Sending bills {size} tokens again."
+                        )),
+                )
+                .when(carries, |s| {
+                    s.child(
+                        Button::new(("carry", side))
+                            .ghost()
+                            .small()
+                            .label("Continue in new chat")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.carry_on(side, window, cx)
+                            })),
+                    )
+                })
+                .child(
+                    Button::new(("anyway", side))
+                        .ghost()
+                        .small()
+                        .label("Send anyway")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.at = side;
+                            this.submit(window, cx)
+                        })),
+                )
+                .into_any_element(),
+        )
     }
 
     fn tray(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1719,11 +1845,60 @@ impl Gray {
                 .line_height(ink.size(27.))
                 .child(markdown(id("text"), text, cx))
                 .into_any_element(),
-            Kind::Compacted => div()
-                .text_size(ink.size(13.))
-                .text_color(ink.mute)
-                .child("Earlier messages summarized")
-                .into_any_element(),
+            Kind::Compacted(shrunk) => {
+                let open = self.unfolded(side, t, i);
+                let opens = !shrunk.summary.is_empty();
+                let line = || div().flex_1().h(px(1.)).bg(ink.line);
+                v_flex()
+                    .py(px(8.))
+                    .child(
+                        h_flex()
+                            .id(id("compacted"))
+                            .group("compacted")
+                            .h(ink.row(26.))
+                            .gap(px(12.))
+                            .text_size(ink.size(13.))
+                            .text_color(ink.mute)
+                            .child(line())
+                            .child(
+                                h_flex()
+                                    .flex_none()
+                                    .gap(px(8.))
+                                    .child(div().text_color(ink.text).child("Context compacted"))
+                                    .when(shrunk.before > 0., |s| {
+                                        s.child(format!(
+                                            "{} to {}",
+                                            tokens(shrunk.before),
+                                            tokens(shrunk.after)
+                                        ))
+                                    })
+                                    .when(opens, |s| {
+                                        s.child(Self::chevron(open, "compacted", ink))
+                                    }),
+                            )
+                            .child(line())
+                            .when(opens, |s| {
+                                s.cursor_pointer().on_click(cx.listener(
+                                    move |this, _, window, cx| {
+                                        this.toggle(side, Row::Item(t, i), cx);
+                                        this.refocus(window, cx)
+                                    },
+                                ))
+                            }),
+                    )
+                    .when(open && opens, |s| {
+                        s.child(
+                            div()
+                                .pt(px(8.))
+                                .text_size(ink.size(14.))
+                                .line_height(ink.size(23.))
+                                .text_color(ink.mute)
+                                .child(markdown(id("summary"), &shrunk.summary, cx)),
+                        )
+                    })
+                    .into_any_element()
+            }
+            Kind::Fresh => ruled("New conversation", ink),
             Kind::Relay {
                 from,
                 name,
@@ -1774,6 +1949,7 @@ impl Gray {
                     glyph,
                     title.into_any_element(),
                     said,
+                    Vec::new(),
                     detail,
                     ink,
                     cx,
@@ -1819,6 +1995,7 @@ impl Gray {
                     glyph,
                     title.into_any_element(),
                     summary,
+                    Vec::new(),
                     detail,
                     ink,
                     cx,
@@ -1902,7 +2079,16 @@ impl Gray {
                     return thought.into_any_element();
                 }
                 let detail = thought.pl(px(24.)).pt(px(4.)).into_any_element();
-                self.step((side, t, i), glyph, title, String::new(), detail, ink, cx)
+                self.step(
+                    (side, t, i),
+                    glyph,
+                    title,
+                    String::new(),
+                    Vec::new(),
+                    detail,
+                    ink,
+                    cx,
+                )
             }
             Kind::Tool(tool) => {
                 let asking = !tool.done && conv.ask.is_some();
@@ -2033,14 +2219,61 @@ impl Gray {
                         )
                     })
                     .into_any_element();
-                let (mut title, about) = tool.label();
-                if let Some(exit) = &tool.exit {
-                    title = format!("{title}, {exit}");
-                } else if tool.failed {
-                    title = format!("{title}, failed");
+                let mut lines = tool.lines(self.prefs.steps().hidden).into_iter();
+                let (_, title, about) = lines.next().unwrap_or_default();
+                let last = lines.len();
+                let more = lines.enumerate().map(|(n, (verb, title, about))| {
+                    let fault = tool.fault().filter(|_| n + 1 == last);
+                    let icon = verb.map_or(GIcon::Settings, verb_icon);
+                    h_flex()
+                        .h(ink.row(26.))
+                        .min_w_0()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .size(px(16.))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(Icon::new(icon).size(px(14.))),
+                        )
+                        .child(div().flex_none().child(title))
+                        .when(!about.is_empty(), |s| {
+                            s.child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_family(ink.mono.clone())
+                                    .text_size(ink.mono_size)
+                                    .child(about),
+                            )
+                        })
+                        .children(fault.map(|f| faulted(f, ink)))
+                        .into_any_element()
+                });
+                let mut under: Vec<AnyElement> = Vec::new();
+                if self.prefs.shows("previews") && !self.unfolded(side, t, i) {
+                    let seen = tool.glimpse();
+                    if !seen.is_empty() {
+                        let seen = seen.into_iter().map(|line| div().truncate().child(line));
+                        under.push(
+                            v_flex()
+                                .ml(px(24.))
+                                .mb(px(6.))
+                                .min_w_0()
+                                .font_family(ink.mono.clone())
+                                .text_size(ink.mono_size)
+                                .line_height(ink.size(19.))
+                                .text_color(ink.mute)
+                                .children(seen)
+                                .into_any_element(),
+                        );
+                    }
                 }
+                under.extend(more);
                 let title = title.into_any_element();
-                let step = self.step((side, t, i), glyph, title, about, detail, ink, cx);
+                let step = self.step((side, t, i), glyph, title, about, under, detail, ink, cx);
                 if tool.images.is_empty() {
                     return step;
                 }
@@ -2090,6 +2323,7 @@ impl Gray {
         glyph: AnyElement,
         title: AnyElement,
         summary: String,
+        under: Vec<AnyElement>,
         detail: AnyElement,
         ink: &Ink,
         cx: &mut Context<Self>,
@@ -2103,6 +2337,10 @@ impl Gray {
             summary
         };
         let lit = self.find_title(side, (t, i), &summary, ink);
+        let fault = match kind {
+            Kind::Tool(tool) if tool.lines(self.prefs.steps().hidden).len() == 1 => tool.fault(),
+            _ => None,
+        };
         v_flex()
             .child(
                 h_flex()
@@ -2142,8 +2380,24 @@ impl Gray {
                                 .child(StyledText::new(summary).with_highlights(lit)),
                         )
                     })
+                    .children(fault.map(|f| faulted(f, ink)))
                     .child(Self::chevron(open, "step", ink)),
             )
+            .when(!under.is_empty(), |s| {
+                s.child(
+                    v_flex()
+                        .id(SharedString::from(format!("under-{t}-{i}")))
+                        .min_w_0()
+                        .cursor_pointer()
+                        .text_color(if open { ink.text } else { ink.mute })
+                        .hover(|s| s.text_color(ink.text))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.toggle(side, Row::Item(t, i), cx);
+                            this.refocus(window, cx)
+                        }))
+                        .children(under),
+                )
+            })
             .when(open, |s| s.child(detail))
             .into_any_element()
     }
@@ -2676,6 +2930,7 @@ impl Gray {
                     .border_color(ink.line)
                     .rounded(ink.round)
                     .bg(ink.code)
+                    .children(self.chill(side, &ink, cx))
                     .children(self.tray(side, &ink, cx))
                     .when(!conv.files.is_empty(), |s| s.child(files))
                     .children(self.notes(side, cx))

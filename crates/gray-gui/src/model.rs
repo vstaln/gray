@@ -34,6 +34,7 @@ pub struct Tool {
     pub done: bool,
     pub elapsed_ms: Option<u64>,
     pub images: Vec<Picture>,
+    deeds: Option<Deeds>,
 }
 
 pub enum Kind {
@@ -48,7 +49,8 @@ pub enum Kind {
         level: Level,
         text: String,
     },
-    Compacted,
+    Compacted(Shrunk),
+    Fresh,
     Report(Report),
     Relay {
         from: String,
@@ -93,12 +95,21 @@ pub enum Fold {
 pub struct Steps {
     pub thinking: Fold,
     pub tools: Fold,
+    pub hidden: u8,
 }
+
+pub const COMMANDS: u8 = 1;
+pub const READS: u8 = 2;
+pub const SEARCHES: u8 = 4;
+pub const EDITS: u8 = 8;
+pub const OTHERS: u8 = 16;
+const GLIMPSE: usize = 3;
 
 impl Steps {
     pub fn of(self, item: &Item) -> Option<Fold> {
-        match item.kind {
+        match &item.kind {
             Kind::Thinking(_) => Some(self.thinking),
+            Kind::Tool(tool) if tool.kinds() & !self.hidden == 0 => Some(Fold::Hidden),
             Kind::Tool(_) => Some(self.tools),
             _ => None,
         }
@@ -117,6 +128,24 @@ pub struct Turn {
     pub open: Option<bool>,
     pub before: Option<Marks>,
     pub changed: Option<usize>,
+    pub compacting: bool,
+}
+
+#[derive(Default)]
+pub struct Shrunk {
+    pub before: f64,
+    pub after: f64,
+    pub summary: String,
+}
+
+impl Shrunk {
+    pub fn read(row: &Value) -> Self {
+        Self {
+            before: row["tokens_before"].as_f64().unwrap_or_default(),
+            after: row["tokens_after"].as_f64().unwrap_or_default(),
+            summary: text_of(row, "summary").trim().to_string(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -186,7 +215,7 @@ const CANCELLED: &str = "cancelled by user";
 
 impl Tool {
     fn read(v: &Value) -> Self {
-        Self {
+        let mut tool = Self {
             id: text_of(v, "id"),
             name: text_of(v, "name"),
             args: args_of(&v["args"]),
@@ -196,7 +225,10 @@ impl Tool {
             done: false,
             elapsed_ms: v["elapsed_ms"].as_u64(),
             images: pictures_of(&v["images"]),
-        }
+            deeds: None,
+        };
+        tool.deeds = tool.done_by();
+        tool
     }
 
     pub fn title(&self) -> String {
@@ -237,7 +269,7 @@ impl Tool {
         self.title() == "Run" && !self.subject().is_empty()
     }
 
-    fn deeds(&self) -> Option<Deeds> {
+    fn done_by(&self) -> Option<Deeds> {
         let subject = self.subject();
         if subject.is_empty() {
             return None;
@@ -248,50 +280,107 @@ impl Tool {
         let name = self.name.rsplit("__").next().unwrap_or(&self.name);
         let line = subject.lines().next().unwrap_or_default().trim();
         let (verb, what) = match name.to_lowercase().as_str() {
-            "edit" | "multiedit" | "multi_edit" | "str_replace" => (Verb::Edit, base(line)),
+            "edit" | "multiedit" | "multi_edit" | "str_replace" | "apply_patch" => {
+                (Verb::Edit, base(line))
+            }
             "write" | "write_file" => (Verb::Write, base(line)),
             "read" | "read_file" | "view" => (Verb::View, base(line)),
             "ls" | "list" => (Verb::List, base(line)),
             "grep" | "glob" | "search" | "web_search" | "websearch" => {
                 (Verb::Search, line.to_string())
             }
+            "web_fetch" | "webfetch" | "fetch" => (Verb::Fetch, line.to_string()),
             _ => return None,
         };
         Some(vec![(verb, vec![what])])
     }
 
     pub fn verb(&self) -> Option<Verb> {
-        if self.failed || self.exit.is_some() || self.stopped() {
+        if self.stopped() {
             return None;
         }
-        self.deeds().map(|d| d[0].0)
+        self.deeds.as_ref().map(|d| d[0].0)
     }
 
-    pub fn label(&self) -> (String, String) {
+    fn kinds(&self) -> u8 {
+        match &self.deeds {
+            Some(deeds) => deeds.iter().fold(0, |all, (verb, _)| all | verb.kind()),
+            None if self.shell() => COMMANDS,
+            None => OTHERS,
+        }
+    }
+
+    pub fn fault(&self) -> Option<String> {
         if self.stopped() {
-            return ("Stopped".into(), first_line(&self.subject()));
+            return None;
         }
-        let deeds = self.deeds().filter(|_| !self.failed && self.exit.is_none());
-        match deeds {
-            Some(deeds) => {
-                let verb = deeds[0].0;
-                let verb = if self.done { verb.past() } else { verb.now() };
-                (verb.into(), shell::summary(&deeds, !self.done))
-            }
-            None => (self.title(), first_line(&self.subject())),
+        let failed = self.failed.then(|| "failed".to_string());
+        self.exit.clone().or(failed)
+    }
+
+    pub fn lines(&self, hidden: u8) -> Vec<(Option<Verb>, String, String)> {
+        if self.stopped() {
+            return vec![(None, "Stopped".into(), first_line(&self.subject()))];
         }
+        let Some(deeds) = &self.deeds else {
+            let about = first_line(&self.subject());
+            return vec![(None, self.title(), about)];
+        };
+        let bad = self.failed || self.exit.is_some();
+        let seen = deeds.iter().filter(|(verb, _)| verb.kind() & hidden == 0);
+        let seen: Vec<_> = match seen.clone().next() {
+            Some(_) => seen.collect(),
+            None => deeds.iter().collect(),
+        };
+        let lines = seen.into_iter().map(|(verb, what)| {
+            let named = matches!(verb, Verb::Named(_));
+            let said = match (self.done, bad) {
+                _ if named => what[0].as_str(),
+                (false, _) => verb.now(),
+                (true, true) => verb.plain(),
+                (true, false) => verb.past(),
+            };
+            let about = shell::listed(&what[named as usize..]);
+            (Some(*verb), said.to_string(), about)
+        });
+        lines.collect()
+    }
+
+    pub fn glimpse(&self) -> Vec<String> {
+        let looked = |verb: Verb| match verb {
+            Verb::View | Verb::Search | Verb::Fetch => true,
+            Verb::Named(kind) => kind != OTHERS,
+            _ => false,
+        };
+        let looks = self.deeds.iter().flatten().all(|(verb, _)| looked(*verb));
+        if !self.done || self.failed || self.exit.is_some() || self.deeds.is_none() || !looks {
+            return Vec::new();
+        }
+        let lines = self
+            .said()
+            .lines()
+            .filter(|l| l.contains(char::is_alphanumeric));
+        lines
+            .take(GLIMPSE)
+            .map(|l| l.replace('\t', "    ").chars().take(200).collect())
+            .collect()
     }
 
     pub fn language(&self) -> &'static str {
-        match self.deeds().as_deref() {
+        match self.deeds.as_deref() {
             Some([(Verb::View, what)]) if what.len() == 1 => shell::language(&what[0]),
             _ => "",
         }
     }
 
     pub fn doing(&self) -> (String, String) {
-        if let Some(deeds) = self.deeds() {
-            return (deeds[0].0.now().into(), shell::summary(&deeds, true));
+        if let Some(deeds) = &self.deeds {
+            let (verb, what) = &deeds[0];
+            let said = match verb {
+                Verb::Named(_) => what[0].clone(),
+                _ => verb.now().into(),
+            };
+            return (said, shell::summary(deeds));
         }
         let subject = self.subject();
         let line = subject.lines().next().unwrap_or_default().trim();
@@ -300,7 +389,7 @@ impl Tool {
         }
         match line {
             "" => ("Working".into(), String::new()),
-            _ => ("Running".into(), shell::gist(line).to_string()),
+            _ => ("Running".into(), line.to_string()),
         }
     }
 
@@ -458,6 +547,7 @@ impl Turn {
         };
         if !row["args"].is_null() {
             tool.args = args_of(&row["args"]);
+            tool.deeds = tool.done_by();
         }
         if done {
             tool.output = text_of(row, "output");
@@ -533,6 +623,9 @@ impl Turn {
     }
 
     pub fn current(&self) -> (String, String) {
+        if self.compacting {
+            return ("Compacting context".into(), String::new());
+        }
         let mut busy = self.items.iter().filter_map(|i| match &i.kind {
             Kind::Tool(tool) if !tool.done => Some(tool),
             _ => None,
@@ -795,6 +888,8 @@ pub struct Tally {
     listed: usize,
     searches: usize,
     edited: usize,
+    fetched: usize,
+    commits: usize,
     others: usize,
     pub failed: usize,
 }
@@ -802,20 +897,26 @@ pub struct Tally {
 impl Tally {
     fn add(&mut self, tool: &Tool) {
         self.failed += tool.failed as usize;
-        let deeds = tool.deeds().filter(|_| !tool.failed);
-        let Some((verb, what)) = deeds.as_ref().and_then(|d| d.first()) else {
-            match tool.title() == "Run" {
+        let Some(deeds) = &tool.deeds else {
+            match tool.shell() {
                 true => self.commands += 1,
                 false => self.others += 1,
             }
             return;
         };
-        match verb {
-            Verb::View => self.read += what.len().max(1),
-            Verb::List => self.listed += what.len().max(1),
-            Verb::Search => self.searches += 1,
-            Verb::Edit | Verb::Write => self.edited += what.len().max(1),
-            Verb::Wait => self.commands += 1,
+        for (verb, what) in deeds {
+            match verb {
+                Verb::View => self.read += what.len(),
+                Verb::List => self.listed += what.len(),
+                Verb::Search => self.searches += what.len(),
+                Verb::Fetch => self.fetched += what.len(),
+                Verb::Edit | Verb::Write | Verb::Delete => self.edited += what.len(),
+                Verb::Commit => self.commits += 1,
+                Verb::Run | Verb::Wait => self.commands += 1,
+                Verb::Named(SEARCHES) => self.searches += 1,
+                Verb::Named(READS) => self.fetched += 1,
+                Verb::Named(_) => self.others += 1,
+            }
         }
     }
 
@@ -825,7 +926,9 @@ impl Tally {
             (self.commands, "command", "commands"),
             (self.read, "file read", "files read"),
             (self.edited, "file edit", "file edits"),
+            (self.commits, "commit", "commits"),
             (self.searches, "search", "searches"),
+            (self.fetched, "page fetched", "pages fetched"),
             (self.listed, "folder listed", "folders listed"),
             (self.others, "other tool", "other tools"),
         ];
@@ -933,7 +1036,7 @@ pub fn from_history(items: &[Value]) -> Vec<Turn> {
                 level: Level::Info,
                 text: text_of(item, "text"),
             }),
-            "compacted" => turn.push(Kind::Compacted),
+            "compacted" => turn.push(Kind::Compacted(Shrunk::read(item))),
             "turn_end" => {
                 turn.duration = item["duration_ms"].as_u64();
                 turn.interrupted = item["interrupted"] == true;

@@ -185,7 +185,9 @@ pub fn render_event_with_context<W: Write>(
             }
             w.flush()
         }
-        AgentEvent::StepUsage { .. } | AgentEvent::PrefixChanged { .. } => Ok(()),
+        AgentEvent::StepUsage { .. }
+        | AgentEvent::PrefixChanged { .. }
+        | AgentEvent::Compacting => Ok(()),
 
         AgentEvent::Compacted {
             tokens_before,
@@ -193,6 +195,7 @@ pub fn render_event_with_context<W: Write>(
             messages_before,
             messages_after,
             reason,
+            ..
         } => {
             meta(
                 w,

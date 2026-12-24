@@ -514,6 +514,7 @@ pub(super) fn push_compaction_card(
                 .expect("tui lock")
                 .push_action("Context compacted", Some(&format!("{elapsed}  {detail}")));
         }
+        None if crate::stdio::is_active() => {}
         None => say(None, &format!("Context compacted  {elapsed}  {detail}\n")),
     }
 }
@@ -562,6 +563,7 @@ pub(crate) async fn handle_compact(
 
     let msg_count = messages.len();
 
+    let before = crate::stdio::compacting(&messages);
     let compaction_id = format!("manual-{}", uuid::Uuid::new_v4().as_simple());
     if let Some(shared) = tui {
         shared
@@ -650,6 +652,8 @@ pub(crate) async fn handle_compact(
                 tui.push_action("Context compacted", Some(&detail));
                 tui.push_compaction_summary(&summary);
                 tui.ensure_gap();
+            } else if crate::stdio::is_active() {
+                crate::stdio::compacted(before, ag.messages(), "asked");
             } else {
                 say(None, &format!("Context compacted  {detail}\n"));
                 say(None, &format!("{summary}\n"));

@@ -29,7 +29,7 @@ use crate::icons::{self, GIcon};
 use crate::jobs::Jobs;
 use crate::live::{self, Sight};
 use crate::machines::{self, Machines};
-use crate::model::{self, Fold, Kind, Level, Row, Turn, clock, day, text_of};
+use crate::model::{self, Fold, Kind, Level, Row, Shrunk, Turn, clock, day, text_of};
 use crate::pages::{self, Pages};
 use crate::plugins::{self, Field, Plugin};
 use crate::prefs::{self, COMMANDS, Prefs, Shortcut, ZOOM};
@@ -153,6 +153,12 @@ pub struct Session {
     pub cwd: PathBuf,
     pub title: String,
     pub at: u64,
+    pub cut: bool,
+}
+
+pub fn cut_off(session: &Value) -> bool {
+    let end = session["last_end"].as_str();
+    end.is_some_and(|end| end != "done") && session["dismissed_at"] != session["last_message_at"]
 }
 
 pub struct Prompt {
@@ -160,6 +166,7 @@ pub struct Prompt {
     pub files: Vec<PathBuf>,
     pub sent: bool,
     pub later: bool,
+    pub command: bool,
     pub relay: Option<Relay>,
     req: Option<u64>,
     back: Option<Back>,
@@ -179,9 +186,17 @@ impl Prompt {
             files,
             sent: false,
             later: false,
+            command: false,
             relay: None,
             req: None,
             back: None,
+        }
+    }
+
+    fn command(line: &str) -> Self {
+        Self {
+            command: true,
+            ..Self::new(format!("/{line}"), Vec::new())
         }
     }
 
@@ -257,6 +272,8 @@ pub struct Conv {
     pub provider: String,
     pub effort: String,
     pub usage: Usage,
+    pub warned: bool,
+    pub compacting: Option<u64>,
     pub statuses: Vec<String>,
     pub wake: Option<String>,
     pub ask: Option<Ask>,
@@ -2088,7 +2105,7 @@ impl Gray {
         self.reread(key, cx);
     }
 
-    fn open_blank(
+    pub fn open_blank(
         &mut self,
         side: usize,
         cwd: PathBuf,
@@ -2344,6 +2361,7 @@ impl Gray {
                                 .next()
                                 .unwrap_or_else(|| "Untitled".into()),
                             at: s["last_message_at"].as_u64().unwrap_or_default(),
+                            cut: cut_off(s),
                         })
                         .collect();
                     this.merge_machines();
@@ -2615,10 +2633,24 @@ impl Gray {
                 self.keep(cx);
             }
         }
+        let tells = self.prefs.shows("cache_misses");
         let Some(conv) = self.by_key(key) else {
             return;
         };
+        if !matches!(
+            kind.as_str(),
+            "statuses" | "notice" | "hello" | "usage" | "result"
+        ) {
+            conv.compacting = None;
+            if let Some(turn) = conv.turns.last_mut() {
+                turn.compacting = false;
+            }
+        }
         match kind.as_str() {
+            "compacting" => match conv.turns.last_mut().filter(|t| t.running) {
+                Some(turn) => turn.compacting = true,
+                None => conv.compacting = Some(model::now()),
+            },
             "turn_start" => {
                 conv.begin(&row);
                 if conv.halting {
@@ -2648,11 +2680,22 @@ impl Gray {
                     None => conv.turn().push(Kind::User { text, files }),
                 }
             }
-            "usage" => conv.usage.step(&row),
+            "usage" => {
+                let model = conv.model.clone();
+                conv.usage.step(&row, &model);
+                if let Some(said) = row["cache_miss"]["notice"].as_str()
+                    && tells
+                {
+                    conv.turn().push(Kind::Notice {
+                        level: Level::Warn,
+                        text: said.to_string(),
+                    });
+                }
+            }
             "statuses" => conv.statuses = said(&row["statuses"]),
             "compacted" => {
                 conv.usage.compacted(&row);
-                conv.turn().push(Kind::Compacted);
+                conv.turn().push(Kind::Compacted(Shrunk::read(&row)));
             }
             "say" if row["kind"] == "in_turn" => return,
             "say" | "error" => {
@@ -2762,14 +2805,22 @@ impl Gray {
                     Some("undo-find") => return self.undo_found(key, &row, window, cx),
                     Some("undo") => return self.undone(key, &row, window, cx),
                     Some("command") => {
+                        conv.compacting = None;
                         let spoke = std::mem::take(&mut conv.spoke);
                         if std::mem::take(&mut conv.rewriting) {
                             conv.post("history", json!({"type": "history"}));
-                        } else if ok && let Some(turn) = conv.turns.last_mut() {
+                        } else if ok
+                            && !conv.running
+                            && let Some(turn) = conv.turns.last_mut()
+                        {
                             slash::close(turn, spoke);
                         }
                         conv.post("status", json!({"type": "status"}));
+                        let idle = !conv.running;
                         self.refresh_changes(cx);
+                        if idle {
+                            self.after_turn(key, true, window, cx);
+                        }
                     }
                     Some("set_model") => {
                         conv.post("status", json!({"type": "status"}));
@@ -2954,6 +3005,9 @@ impl Gray {
             let composer = self.talks[self.at].composer.read(cx);
             (composer.value().to_string(), composer.cursor())
         };
+        if value.trim().is_empty() && self.conv().files.is_empty() {
+            self.conv_mut().warned = false;
+        }
         if !value.is_empty() && self.conv().session.is_none() && !self.conv().loading {
             self.ensure_engine(self.talks[self.at].key, window, cx);
         }
@@ -4387,6 +4441,44 @@ impl Gray {
         taken
     }
 
+    pub fn cold(&self, side: usize) -> Option<String> {
+        let conv = self.conv_at(side);
+        if conv.running || !self.prefs.flag(&["warn_cold"], true) || self.subagent(conv).is_some() {
+            return None;
+        }
+        conv.usage.cold(&conv.model)
+    }
+
+    fn holds_cold(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        let holds = !text.starts_with('/')
+            && !self.conv().warned
+            && !self.held_elsewhere(self.conv().key)
+            && self.cold(self.at).is_some();
+        self.conv_mut().warned = holds;
+        if holds {
+            cx.notify();
+        }
+        holds
+    }
+
+    pub fn carry_on(&mut self, side: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.at = side;
+        let mut line = format!("continue {}", self.typed_in(side, cx).trim());
+        let conv = self.conv_mut();
+        conv.warned = false;
+        for file in std::mem::take(&mut conv.files) {
+            line.push_str(&format!("\n{}", file.display()));
+        }
+        self.fill("", window, cx);
+        self.run_command(&line, window, cx);
+        self.sync(cx);
+        let talk = &mut self.talks[side];
+        talk.slack = px(0.);
+        talk.place = None;
+        talk.list.set_follow_mode(FollowMode::Tail);
+        talk.list.scroll_to_end();
+    }
+
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.finish_job(true, cx) {
             return;
@@ -4409,6 +4501,9 @@ impl Gray {
             return;
         }
         if self.adrift(self.conv().key, window, cx) {
+            return;
+        }
+        if self.holds_cold(&text, cx) {
             return;
         }
         self.recall = None;
@@ -4533,7 +4628,10 @@ impl Gray {
         conv.halting = false;
         if !conv.queued.is_empty() && conv.queued.iter().all(|p| !p.sent) {
             let next = conv.queued.remove(0);
-            self.ask_model(key, next, window, cx);
+            match next.text.strip_prefix('/').filter(|_| next.command) {
+                Some(line) => self.order(key, line, window, cx),
+                None => self.ask_model(key, next, window, cx),
+            }
         }
     }
 
@@ -4543,8 +4641,14 @@ impl Gray {
         if !conv.running || !conv.ready {
             return;
         }
-        conv.pass(q);
-        if conv.queued.get(q).is_some_and(|p| p.sent) {
+        let command = conv.queued.get(q).is_some_and(|p| p.command);
+        if command {
+            let prompt = conv.queued.remove(q);
+            conv.queued.insert(0, prompt);
+        } else {
+            conv.pass(q);
+        }
+        if command || conv.queued.get(q).is_some_and(|p| p.sent) {
             conv.jumping = true;
             conv.post("interrupt", json!({"type": "interrupt"}));
         }
@@ -4640,19 +4744,29 @@ impl Gray {
     fn run_command(&mut self, line: &str, window: &mut Window, cx: &mut Context<Self>) {
         let key = self.talks[self.at].key;
         self.home = false;
+        let line = line.trim();
         let name = line.split_whitespace().next().unwrap_or_default();
         if self.refuse(key, &format!("Run /{name}"), window, cx) {
             return;
         }
-        let rewrites = REWRITES.contains(&name);
         let conv = self.conv_mut();
-        if conv.running {
+        if !conv.running {
+            return self.order(key, line, window, cx);
+        }
+        if REWRITES.contains(&name) && name != "compact" {
             window.push_notification(
                 Notification::new().message("Stop the current turn first."),
                 cx,
             );
             return;
         }
+        conv.queued.push(Prompt::command(line));
+    }
+
+    fn order(&mut self, key: usize, line: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let name = line.split_whitespace().next().unwrap_or_default();
+        let rewrites = REWRITES.contains(&name);
+        let Some(conv) = self.by_key(key) else { return };
         conv.rewriting = rewrites;
         conv.spoke = false;
         conv.worked = true;
@@ -5068,13 +5182,16 @@ impl Gray {
                 }
                 Kind::Text(text) => json!({"text": text}),
                 Kind::Tool(tool) => json!({
-                    "tool": tool.title(), "label": tool.label(), "subject": tool.subject(), "output": tool.output,
+                    "tool": tool.title(), "lines": tool.lines(self.prefs.steps().hidden).into_iter().map(|(_, a, b)| [a, b]).collect::<Vec<_>>(), "glimpse": tool.glimpse(), "fault": tool.fault(), "subject": tool.subject(), "output": tool.output,
                     "exit": tool.exit, "failed": tool.failed, "done": tool.done, "open": self.unfolded(side, t, i),
                 }),
                 Kind::Notice { text, level } => {
                     json!({"notice": text, "level": format!("{level:?}")})
                 }
-                Kind::Compacted => json!("compacted"),
+                Kind::Compacted(s) => {
+                    json!({"compacted": [s.before, s.after], "summary": s.summary.len()})
+                }
+                Kind::Fresh => json!("fresh"),
                 Kind::Relay {
                     from,
                     name,
@@ -5458,6 +5575,15 @@ impl Conv {
             return;
         }
         let turn = self.turn();
+        if level == Level::Info && text.starts_with(FRESH) {
+            turn.push(Kind::Fresh);
+            return;
+        }
+        if matches!(turn.items.last().map(|i| &i.kind), Some(Kind::Fresh))
+            && text.starts_with(['❯', '›', '>'])
+        {
+            return;
+        }
         if retry
             && let Some(Kind::Notice { text: old, .. }) = turn.items.last_mut().map(|i| &mut i.kind)
         {
@@ -5467,6 +5593,8 @@ impl Conv {
         turn.push(Kind::Notice { level, text });
     }
 }
+
+const FRESH: &str = "✓ New conversation started";
 
 fn retry_reason(details: &str) -> String {
     let why = match details.strip_prefix("quota exhausted: ") {
