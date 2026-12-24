@@ -167,15 +167,14 @@ impl Gray {
         let left = left(window);
         let (share, word) = self.count(window);
         h_flex()
-            .h(ink.row(24.))
+            .min_h(ink.row(24.))
             .gap(px(12.))
             .text_size(ink.size(13.))
             .text_color(ink.mute)
             .child(
                 div()
-                    .w(px(140.))
-                    .flex_none()
-                    .truncate()
+                    .w(px(172.))
+                    .min_w(px(96.))
                     .child(text_of(window, "label")),
             )
             .child(self.bar(window, None, ink, cx))
