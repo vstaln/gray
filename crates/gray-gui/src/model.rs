@@ -50,6 +50,7 @@ pub enum Kind {
         text: String,
     },
     Compacted(Shrunk),
+    Goal(GoalNote),
     Fresh,
     Report(Report),
     Relay {
@@ -469,6 +470,79 @@ impl Item {
     }
 }
 
+#[derive(Clone)]
+pub struct GoalNote {
+    pub title: String,
+    pub count: Option<(u32, u32)>,
+    pub id: String,
+}
+
+impl GoalNote {
+    pub fn read(text: &str) -> Option<Self> {
+        let count = |said: &str| {
+            let (done, total) = said.split_once('/')?;
+            Some((done.parse().ok()?, total.parse().ok()?))
+        };
+        let note = |title: &str, count, id: &str| {
+            Some(Self {
+                title: title.trim().into(),
+                count,
+                id: id.into(),
+            })
+        };
+        let text = text.trim();
+        if let Some(said) = text.strip_prefix("goal \u{b7} ") {
+            let (title, last) = said.rsplit_once(" \u{b7} ")?;
+            return note(title, Some(count(last)?), "");
+        }
+        let rest = text.strip_prefix("Goal")?;
+        let (head, body) = match rest.split_once('\n') {
+            Some((head, body)) => (head, Some(body)),
+            None => (rest, None),
+        };
+        let Some(body) = body else {
+            let (meter, title) = head.split_once(": ")?;
+            let meter = match meter {
+                "" => None,
+                said => Some(count(said.strip_prefix(' ')?)?),
+            };
+            return note(title, meter, "");
+        };
+        let (meter, status) = head.split_once("  ").unwrap_or((head, ""));
+        let meter = match meter {
+            "" => None,
+            said => Some(count(said.strip_prefix(' ')?)?),
+        };
+        let id = status.rsplit(' ').next().unwrap_or_default();
+        let rows: Vec<&str> = body.lines().map(str::trim).collect();
+        match rows[..] {
+            [title] if status.is_empty() => note(title, meter, ""),
+            [title, "Drafting the checklist\u{2026}"] if id.starts_with("g-") => {
+                note(title, meter, id)
+            }
+            ["Auto-continue is back on."] if id.starts_with("g-") => note("", meter, id),
+            _ => None,
+        }
+    }
+
+    pub fn repeat(turns: &mut Vec<Turn>, note: &Self) -> bool {
+        let ends = |turn: &Turn| matches!(turn.items.last().map(|i| &i.kind), Some(Kind::Goal(_)));
+        if turns.last().is_some_and(|t| t.items.is_empty())
+            && turns.iter().rev().nth(1).is_some_and(ends)
+        {
+            turns.pop();
+        }
+        let last = turns.last_mut().and_then(|t| t.items.last_mut());
+        match last.map(|i| &mut i.kind) {
+            Some(Kind::Goal(old)) => {
+                *old = note.clone();
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
 impl Turn {
     pub fn new(started: u64) -> Self {
         Self {
@@ -830,7 +904,7 @@ impl Turn {
         let mut head = !headed;
         let mut past = 0;
         for (i, item) in self.items.iter().enumerate() {
-            let user = item.asks();
+            let user = item.asks() || matches!(item.kind, Kind::Goal(_));
             if i < past {
                 continue;
             }
@@ -863,7 +937,7 @@ impl Turn {
                 continue;
             }
             let shown = match &item.kind {
-                Kind::User { .. } | Kind::Report(_) | Kind::Relay { .. } => true,
+                Kind::User { .. } | Kind::Report(_) | Kind::Relay { .. } | Kind::Goal(_) => true,
                 Kind::Notice { level, .. } if *level != Level::Info => true,
                 _ => told || i >= end,
             };
@@ -871,7 +945,8 @@ impl Turn {
                 out.push(Row::Item(t, i));
             }
         }
-        if !head || self.running || self.interrupted {
+        let noted = !self.running && self.items.iter().all(|i| matches!(i.kind, Kind::Goal(_)));
+        if !noted && (!head || self.running || self.interrupted) || self.items.is_empty() {
             out.push(Row::Head(t));
         }
         if self.answered() || !self.running && self.changed() > 0 {
@@ -1045,10 +1120,22 @@ pub fn from_history(items: &[Value]) -> Vec<Turn> {
             }
             "text" => turn.push(Kind::Text(text_of(item, "text").trim().to_string())),
             "tool" => turn.tool(item),
-            "notice" => turn.push(Kind::Notice {
-                level: Level::Info,
-                text: text_of(item, "text"),
-            }),
+            "notice" => {
+                let text = text_of(item, "text");
+                match GoalNote::read(&text) {
+                    Some(note) => {
+                        if !GoalNote::repeat(&mut turns, &note)
+                            && let Some(turn) = turns.last_mut()
+                        {
+                            turn.push(Kind::Goal(note));
+                        }
+                    }
+                    None => turn.push(Kind::Notice {
+                        level: Level::Info,
+                        text,
+                    }),
+                }
+            }
             "compacted" => turn.push(Kind::Compacted(Shrunk::read(item))),
             "turn_end" => {
                 turn.duration = item["duration_ms"].as_u64();

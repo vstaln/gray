@@ -219,7 +219,13 @@ impl Gray {
 
     pub fn status_line(&self, side: usize, on: &Ink) -> Option<AnyElement> {
         let conv = self.conv_at(side);
-        if conv.statuses.is_empty() && conv.wake.is_none() {
+        let statuses: Vec<&str> = conv
+            .statuses
+            .iter()
+            .filter(|(key, _)| !self.stripped(side, key))
+            .map(|(_, text)| text.as_str())
+            .collect();
+        if statuses.is_empty() && conv.wake.is_none() {
             return None;
         }
         Some(
@@ -236,7 +242,7 @@ impl Gray {
                         .min_w_0()
                         .px(px(8.))
                         .truncate()
-                        .child(conv.statuses.join("   ")),
+                        .child(statuses.join("   ")),
                 )
                 .children(conv.wake.clone().map(|w| div().px(px(8.)).child(w)))
                 .into_any_element(),

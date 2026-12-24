@@ -102,10 +102,10 @@ fn bind_keys(base: &[KeyBinding], prefs: &Prefs, cx: &mut App) {
 
 pub const RECENT: &str = "*recent";
 
-fn said(statuses: &Value) -> Vec<String> {
-    let texts = statuses.as_object().into_iter().flat_map(|s| s.values());
+fn said(statuses: &Value) -> Vec<(String, String)> {
+    let texts = statuses.as_object().into_iter().flatten();
     texts
-        .filter_map(|t| Some(t.as_str()?.to_string()))
+        .filter_map(|(k, t)| Some((k.clone(), t.as_str()?.to_string())))
         .collect()
 }
 
@@ -277,7 +277,7 @@ pub struct Conv {
     pub usage: Usage,
     pub warned: bool,
     pub compacting: Option<u64>,
-    pub statuses: Vec<String>,
+    pub statuses: Vec<(String, String)>,
     pub wake: Option<String>,
     pub ask: Option<Ask>,
     pub files: Vec<PathBuf>,
@@ -347,7 +347,9 @@ pub enum Act {
     Pane(&'static str),
     Page(String),
     PageDo(String, Vec<String>, bool),
-    PageEdit(String, Vec<String>, String),
+    PageEdit(String, Vec<String>, String, String),
+    PageSub(String, Vec<String>),
+    PageRun(String, String),
     PageFold(String),
     Draft(String),
     Subagent(String),
@@ -2645,6 +2647,12 @@ impl Gray {
             }
         }
         let tells = self.prefs.shows("cache_misses");
+        if matches!(kind.as_str(), "turn_end" | "tool_result" | "statuses")
+            && let Some(session) = self.known(key).and_then(|c| c.session.clone())
+        {
+            let name = row["name"].as_str().unwrap_or_default();
+            self.pages.touch(&session, &kind, name);
+        }
         let Some(conv) = self.by_key(key) else {
             return;
         };
@@ -3888,7 +3896,9 @@ impl Gray {
             }
             Act::Page(id) => self.show_page(id, window, cx),
             Act::PageDo(id, argv, sure) => self.page_do(id, argv, sure, window, cx),
-            Act::PageEdit(id, argv, text) => self.page_edit(id, argv, text, window, cx),
+            Act::PageEdit(id, argv, text, hint) => self.page_edit(id, argv, text, hint, window, cx),
+            Act::PageSub(id, argv) => self.page_sub(id, argv, window, cx),
+            Act::PageRun(chat, line) => self.page_run_in(chat, line, window, cx),
             Act::PageFold(id) => self.page_fold(id, cx),
             Act::Draft(text) => {
                 self.act(Act::New, window, cx);
@@ -5225,6 +5235,7 @@ impl Gray {
                     json!({"compacted": [s.before, s.after], "summary": s.summary.len()})
                 }
                 Kind::Fresh => json!("fresh"),
+                Kind::Goal(note) => json!({"goal": note.title, "count": note.count}),
                 Kind::Relay {
                     from,
                     name,
@@ -5302,7 +5313,7 @@ impl Gray {
             "effort": conv.effort,
             "efforts": self.efforts(),
             "usage": conv.usage.rows(),
-            "statuses": conv.statuses,
+            "statuses": conv.statuses.iter().map(|(_, t)| t).collect::<Vec<_>>(),
             "wake": conv.wake,
             "jobs": conv.jobs.shown(),
             "trouble": conv.trouble,
@@ -5577,6 +5588,18 @@ impl Conv {
             turn.running = true;
             return;
         }
+        let noted = |t: &&mut Turn| {
+            !t.running
+                && t.duration.is_none()
+                && !t.items.is_empty()
+                && t.items.iter().all(|i| matches!(i.kind, Kind::Goal(_)))
+        };
+        if let Some(turn) = self.turns.last_mut().filter(noted) {
+            turn.running = true;
+            turn.confirmed = true;
+            items.into_iter().flatten().for_each(|i| turn.ask(i));
+            return;
+        }
         let ago = row["ago"].as_u64().unwrap_or_default();
         let mut turn = Turn::new(model::now().saturating_sub(ago));
         turn.running = true;
@@ -5607,6 +5630,23 @@ impl Conv {
         }
         let quiet = self.pending.values().any(|k| *k == "set_model");
         if quiet && level == Level::Info {
+            return;
+        }
+        if let Some(note) = model::GoalNote::read(&text) {
+            if model::GoalNote::repeat(&mut self.turns, &note) {
+                return;
+            }
+            let ended = !self.running
+                && note.id.is_empty()
+                && self
+                    .turns
+                    .last()
+                    .and_then(|t| t.items.last())
+                    .is_some_and(|i| !matches!(i.kind, Kind::User { .. }));
+            if ended {
+                self.turns.push(Turn::new(model::now()));
+            }
+            self.turn().push(Kind::Goal(note));
             return;
         }
         if (self.rewriting || quiet) && !self.running {
