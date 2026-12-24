@@ -237,6 +237,27 @@ fn pieces(text: &str, markdown: bool) -> Vec<&str> {
     out
 }
 
+const CARD: &str = "\u{203b} ";
+
+fn card(id: ElementId, text: &str, ink: &Ink, cx: &App) -> Div {
+    let said = &text[CARD.len()..];
+    let (title, body) = said.split_once('\n').unwrap_or((said, ""));
+    let body: Vec<&str> = body
+        .lines()
+        .map(|l| l.strip_prefix("  ").unwrap_or(l))
+        .collect();
+    v_flex()
+        .gap(ink.gap(4.))
+        .text_size(ink.size(14.))
+        .line_height(ink.size(22.))
+        .child(
+            div()
+                .font_weight(FontWeight::MEDIUM)
+                .child(title.to_string()),
+        )
+        .child(prose(id, &body.join("\n"), ink.mute, cx))
+}
+
 fn verbatim(id: impl Into<ElementId>, language: &str, text: &str, cx: &App) -> Stateful<Div> {
     let ink = ink(cx);
     let longest = text
@@ -1841,6 +1862,12 @@ impl Gray {
                             })),
                     )
                     .into_any_element()
+            }
+            Kind::Notice {
+                level: Level::Info,
+                text,
+            } if text.starts_with(CARD) => {
+                card(id("card").into(), text, ink, cx).into_any_element()
             }
             Kind::Notice { level, text } => div()
                 .text_size(ink.size(14.))
