@@ -24,6 +24,7 @@ const PAUSE: Duration = Duration::from_secs(2);
 const CHUNK: usize = 512 * 1024;
 const LARGEST: u64 = 200_000_000;
 const UNKNOWN: &str = "does not know the request";
+const NOWHERE: &str = " no longer exists";
 
 pub fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
     held.lock().unwrap_or_else(|e| e.into_inner())
@@ -465,7 +466,7 @@ pub fn ask(machine: &str, asked: &Value) -> Result<Value, Problem> {
         true => Ok(answer),
         false => Err(Problem {
             text: match answer["error"].take() {
-                Value::String(text) if text.contains(UNKNOWN) => {
+                Value::String(text) if text.contains(UNKNOWN) || text.starts_with(NOWHERE) => {
                     format!("Gray on {machine} is too old for this. Update it there.")
                 }
                 Value::String(text) => text,
