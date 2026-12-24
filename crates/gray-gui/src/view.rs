@@ -265,7 +265,12 @@ fn card(id: ElementId, text: &str, ink: &Ink, cx: &App) -> Div {
         .child(prose(id, &body.join("\n"), ink.mute, cx))
 }
 
-fn verbatim(id: impl Into<ElementId>, language: &str, text: &str, cx: &App) -> Stateful<Div> {
+pub(crate) fn verbatim(
+    id: impl Into<ElementId>,
+    language: &str,
+    text: &str,
+    cx: &App,
+) -> Stateful<Div> {
     let ink = ink(cx);
     let longest = text
         .lines()
@@ -2342,8 +2347,8 @@ impl Gray {
                                         .on_click(move |_, _, cx| flash::copy(text.clone(), cx)),
                                 ),
                         )
-                    })
-                    .into_any_element();
+                    });
+                let detail = crate::quote::selectable(detail, side, cx).into_any_element();
                 let mut lines = tool.lines(self.prefs.steps().hidden).into_iter();
                 let (_, title, about) = lines.next().unwrap_or_default();
                 let last = lines.len();
@@ -2560,6 +2565,9 @@ impl Gray {
                 Kinds::Password => "Used once to add your SSH key there. It is not saved.".into(),
                 Kinds::Machines if self.search.read(cx).value().is_empty() => {
                     "Type the machine as user@host".into()
+                }
+                Kinds::Stash if self.search.read(cx).value().is_empty() => {
+                    "Nothing is stashed".into()
                 }
                 _ => "Nothing matches".into(),
             };
@@ -3455,7 +3463,7 @@ impl Gray {
         h_flex()
             .pb(px(8.))
             .gap(px(4.))
-            .child(
+            .child(crate::editor::menu(
                 h_flex()
                     .id("folder")
                     .h(ink.row(30.))
@@ -3472,7 +3480,9 @@ impl Gray {
                         this.at = side;
                         this.open_picker(Kinds::Folders, window, cx)
                     })),
-            )
+                conv.cwd.clone(),
+                cx,
+            ))
             .when_some(branch, |s, branch| {
                 s.child(
                     h_flex()
@@ -3718,13 +3728,20 @@ impl Gray {
             .child(
                 self.topbar(Some(title), hidden, cx)
                     .children(file.into_iter().flat_map(|path| {
-                        let shown = if remote::far(&path) { 1 } else { 2 };
+                        let shown = if remote::far(&path) { 1 } else { 3 };
                         [
                             self.icon_button(
                                 "add-file",
                                 GIcon::Clip,
                                 "Add to message",
                                 Act::Add(path.clone()),
+                                cx,
+                            ),
+                            self.icon_button(
+                                "edit-file",
+                                GIcon::Compose,
+                                "Open in editor",
+                                Act::Edit(path.clone()),
                                 cx,
                             ),
                             self.icon_button(

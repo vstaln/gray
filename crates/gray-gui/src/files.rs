@@ -302,7 +302,11 @@ impl Gray {
                     .child(format!("Files in {}", folder_name(&self.tree_of))),
             )
             .child(chevron(open));
-        let out = v_flex().flex_none().w_full().pt(ink.gap(10.)).child(head);
+        let out = v_flex()
+            .flex_none()
+            .w_full()
+            .pt(ink.gap(10.))
+            .child(crate::editor::menu(head, self.tree_of.clone(), cx));
         if !open || self.tree.is_empty() {
             return out;
         }

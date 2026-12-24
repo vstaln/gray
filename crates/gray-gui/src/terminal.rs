@@ -951,7 +951,7 @@ impl Gray {
         cx.notify();
     }
 
-    fn quote(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn quote(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.typed_in(self.at, cx);
         let longest = text
             .split(|c| c != '`')

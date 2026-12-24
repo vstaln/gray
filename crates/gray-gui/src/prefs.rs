@@ -51,7 +51,7 @@ const fn command(
 
 pub const DENSITIES: [(&str, f32); 3] = [("Compact", 0.75), ("Normal", 1.), ("Roomy", 1.3)];
 
-pub const COMMANDS: [Command; 40] = [
+pub const COMMANDS: [Command; 43] = [
     command("main", "General", "", GIcon::Message),
     command("inbox", "Activity", "secondary-i", GIcon::Inbox),
     command("search", "Search", "secondary-k", GIcon::Search),
@@ -65,6 +65,7 @@ pub const COMMANDS: [Command; 40] = [
         GIcon::ChevronLeft,
     ),
     command("folder", "Open folder", "secondary-o", GIcon::Folder),
+    command("editor", "Open folder in editor", "", GIcon::Compose),
     command("model", "Change model", "secondary-shift-m", GIcon::Bot),
     command(
         "effort",
@@ -95,6 +96,8 @@ pub const COMMANDS: [Command; 40] = [
     command("subagents", "Subagents", "", GIcon::Bot),
     command("find", "Find in chat", "secondary-f", GIcon::Search),
     command("history", "Earlier messages", "secondary-r", GIcon::Clock),
+    command("stash", "Stash message", "secondary-s", GIcon::Archive),
+    command("stashed", "Stashed messages", "", GIcon::Archive),
     command("undo", "Undo to a message", "", GIcon::Undo),
     command("copy-chat", "Copy chat", "", GIcon::Copy),
     command("export-chat", "Export chat", "", GIcon::FileText),

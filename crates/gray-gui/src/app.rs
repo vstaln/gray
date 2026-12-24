@@ -320,6 +320,7 @@ pub enum Kinds {
     Subagents,
     Undo,
     History,
+    Stash,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -360,6 +361,7 @@ pub enum Act {
     File(PathBuf),
     Line(PathBuf, usize),
     Reveal(PathBuf),
+    Edit(PathBuf),
     Add(PathBuf),
     Beside(String),
     Below(String),
@@ -422,6 +424,7 @@ pub enum Act {
     Undo(usize, usize),
     Aside(Errand, String),
     Recall(String, Vec<PathBuf>),
+    Unstash(String),
 }
 
 #[derive(Clone)]
@@ -781,7 +784,7 @@ impl Gray {
         let mut subs = vec![
             cx.observe(&finder, |_, _, cx| cx.notify()),
             cx.on_app_quit(|this, _| {
-                this.keep_now();
+                let _ = this.keep_now();
                 let _ = std::fs::remove_dir_all(git::scratch());
                 async {}
             }),
@@ -1200,15 +1203,17 @@ impl Gray {
             cx.background_executor()
                 .timer(Duration::from_millis(300))
                 .await;
-            let _ = this.update(cx, |this, _| this.keep_now());
+            let _ = this.update(cx, |this, _| {
+                let _ = this.keep_now();
+            });
         }));
     }
 
-    fn keep_now(&self) {
+    pub(crate) fn keep_now(&self) -> Result<(), String> {
         let mut row = Map::new();
         row.insert("drafts".into(), Value::Object(self.drafts.clone()));
         row.insert("unread".into(), json!(self.unread));
-        let _ = prefs::write_object(&unsent(), &row);
+        prefs::write_object(&unsent(), &row)
     }
 
     pub fn inbox(&self) -> Inbox {
@@ -1604,6 +1609,7 @@ impl Gray {
                 Act::Show(*key)
             }
             "folder" => Act::Pick(Kinds::Folders),
+            "editor" => Act::Edit(self.conv().cwd.clone()),
             "model" => Act::Pick(Kinds::Models),
             "effort" if self.efforts().is_empty() => {
                 let said = match self.cataloguing {
@@ -1660,6 +1666,12 @@ impl Gray {
             }
             "history" if (!self.home || self.boxed) && self.settings.is_none() => {
                 Act::Pick(Kinds::History)
+            }
+            "stash" if (!self.home || self.boxed) && self.settings.is_none() => {
+                return self.stash(window, cx);
+            }
+            "stashed" if (!self.home || self.boxed) && self.settings.is_none() => {
+                Act::Pick(Kinds::Stash)
             }
             "find" if !self.home && self.settings.is_none() => {
                 return self.find_open(window, cx);
@@ -3238,8 +3250,10 @@ impl Gray {
                             .map(|s| (s, c))
                     })
                     .collect();
-                if matches!(picker.kind, Kinds::Everything | Kinds::History)
-                    && found.iter().any(|(s, _)| *s < LOOSE)
+                if matches!(
+                    picker.kind,
+                    Kinds::Everything | Kinds::History | Kinds::Stash
+                ) && found.iter().any(|(s, _)| *s < LOOSE)
                 {
                     found.retain(|(s, _)| *s < LOOSE);
                 }
@@ -3415,6 +3429,7 @@ impl Gray {
             Kinds::Accounts => self.account_choices(),
             Kinds::Undo => self.undo_choices(),
             Kinds::History => self.recall_choices(),
+            Kinds::Stash => self.stash_choices(),
             Kinds::Themes => self.theme_choices(cx),
             Kinds::Bindable => self
                 .commands
@@ -3885,6 +3900,7 @@ impl Gray {
                 Kinds::Subagents => "Subagent",
                 Kinds::Undo => "Undo to",
                 Kinds::History => "Earlier messages",
+                Kinds::Stash => "Stashed messages",
                 _ => "Search",
             };
             s.set_placeholder(hint.to_string(), window, cx);
@@ -3985,6 +4001,7 @@ impl Gray {
                 complain(remote::NOT_YET.into(), window, cx);
             }
             Act::Reveal(path) => cx.open_with_system(&path),
+            Act::Edit(path) => self.edit(&path, window, cx),
             Act::Add(path) => {
                 self.at = 0;
                 self.attach(&[path], window, cx);
@@ -4404,6 +4421,7 @@ impl Gray {
             }
             Act::Mention(path) => self.mention(&path, window, cx),
             Act::Recall(text, files) => self.bring(text, files, window, cx),
+            Act::Unstash(line) => self.unstash(&line, window, cx),
             Act::Undo(t, i) => self.undo_to(self.at, (t, i), window, cx),
         }
         self.sync(cx);
