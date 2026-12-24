@@ -707,17 +707,14 @@ impl Gray {
             );
         let conv = self.of_session(id);
         let when = if conv.is_some_and(|c| c.ask.is_some()) {
-            "Waiting for you".into()
+            Some("Waiting for you".into())
         } else if conv.is_some_and(|c| c.running) || self.open_elsewhere(id) == Some(true) {
-            "Working".into()
-        } else if let Some(busy) = self.busy_subagents(id) {
-            busy
-        } else if self.open_elsewhere(id).is_some() {
-            format!("Open · {}", ago(session.at))
+            None
         } else {
-            ago(session.at)
+            self.busy_subagents(id).or_else(|| Some(ago(session.at)))
         };
-        let from = format!("{} · {when}", folder_name(&session.cwd));
+        let folder = folder_name(&session.cwd);
+        let from = when.map_or(folder.clone(), |when: String| format!("{folder} · {when}"));
         let card =
             v_flex()
                 .id(SharedString::from(format!("s-{id}")))
