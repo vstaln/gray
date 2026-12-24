@@ -369,7 +369,8 @@ impl Gray {
     pub fn worktree_line(&self, side: usize, cx: &mut Context<Self>) -> Option<Div> {
         let ink = ink(cx);
         let conv = self.conv_at(side);
-        let branch = label(&conv.cwd).filter(|_| !conv.blank())?;
+        let empty = self.talks[side].rows.is_empty();
+        let branch = label(&conv.cwd).filter(|_| !empty)?;
         Some(
             h_flex()
                 .min_w_0()
