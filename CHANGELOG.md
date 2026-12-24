@@ -5,6 +5,11 @@
 ## [0.3.0] - 2026-12-25
 
 ### Added
+- **The desktop app shows which files a reply changed** and can undo them after asking.
+- **Snooze a chat in the desktop app** until later today, tomorrow or next week.
+- **Set a half-written message aside with Ctrl+S** and bring it back later, even after a restart.
+- **Open a project or file in your editor,** and add selected command output to your message.
+- **The desktop app can be downloaded for Linux and macOS.**
 - **Pictures the model looks at show in the chat.** The desktop app draws them under the step that opened them, live and in old chats. Click one to open it.
 - **Antigravity models show the Antigravity logo** beside the message box, and the Claude and Antigravity logos are in their own colors.
 - **Plugin timers in the desktop app take any number.** A setting with a time shows a box for it next to its switch.
