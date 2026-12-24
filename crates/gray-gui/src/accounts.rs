@@ -43,6 +43,9 @@ pub enum Account {
     Remove(String, String),
     Stay,
     Add(String),
+    Hide(String),
+    Reveal,
+    Emails(bool),
     Again(String, String),
 }
 
@@ -100,6 +103,10 @@ fn tightest(account: &Value) -> Option<&Value> {
     rows(&account["windows"]).min_by(|a, b| left(a).total_cmp(&left(b)))
 }
 
+fn key(provider: &Value, account: &Value) -> String {
+    format!("{}/{}", text_of(provider, "id"), text_of(account, "label"))
+}
+
 fn serves(provider: &Value, id: &str) -> bool {
     let known = text_of(provider, "provider");
     let plugin = text_of(provider, "id");
@@ -128,6 +135,10 @@ impl Gray {
             true => (left(window), "left"),
             false => (100. - left(window), "used"),
         }
+    }
+
+    fn hides(&self, key: &str) -> bool {
+        self.prefs.hidden_accounts().iter().any(|k| k == key)
     }
 
     fn bar(&self, window: &Value, wide: Option<f32>, ink: &Ink, cx: &App) -> Div {
@@ -391,6 +402,10 @@ impl Gray {
         let now = accounts.iter().find(|a| a["serving"] == true)?;
         let now = text_of(now, "label");
         let many = accounts.len() > 1;
+        accounts.retain(|a| !self.hides(&key(provider, a)));
+        if self.hides(&id) || accounts.is_empty() {
+            return None;
+        }
         accounts.sort_by_key(|a| a["serving"] != true);
         let busy = self.accounts.changing.is_some();
         let press = |name: &'static str, what: Account, cx: &mut Context<Self>| {
@@ -634,6 +649,19 @@ impl Gray {
                 self.accounts.leaving = None;
                 return cx.notify();
             }
+            Account::Hide(key) => {
+                let mut keys = self.prefs.hidden_accounts();
+                keys.push(key);
+                let act = Act::Set(vec!["accounts", "hidden"], Some(json!(keys)));
+                return self.act(act, window, cx);
+            }
+            Account::Reveal => {
+                return self.act(Act::Set(vec!["accounts", "hidden"], None), window, cx);
+            }
+            Account::Emails(on) => {
+                let act = Act::Set(vec!["accounts", "emails"], Some(json!(on)));
+                return self.act(act, window, cx);
+            }
             Account::Add(id) => {
                 let line = format!("gray {id} account add ");
                 return self.type_in_terminal(line, window, cx);
@@ -737,6 +765,18 @@ impl Gray {
         let pinned = provider["pinned"] == true;
         let order = text_of(provider, "strategy");
         let addable = provider["add"] == true;
+        let emails = self.prefs.emails();
+        let mut hideable = vec![(named(provider), id.clone())];
+        let shown: Vec<&Value> = rows(&provider["accounts"])
+            .filter(|a| !self.hides(&key(provider, a)))
+            .collect();
+        if shown.len() > 1 {
+            hideable.extend(
+                shown
+                    .into_iter()
+                    .map(|a| (text_of(a, "label"), key(provider, a))),
+            );
+        }
         let dots = Icon::new(GIcon::More).size(px(15.)).text_color(ink.mute);
         Button::new(SharedString::from(format!("accounts-{id}")))
             .ghost()
@@ -745,29 +785,38 @@ impl Gray {
             .accessibility_label(format!("{} options", named(provider)))
             .tooltip(format!("{} options", named(provider)))
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                let item = |name: &'static str, act: Account| {
+                let item = |name: SharedString, act: Account| {
                     let me = me.clone();
                     PopupMenuItem::new(name).on_click(move |_, window, cx| {
                         let act = Act::Account(act.clone());
                         let _ = me.update(cx, |this, cx| this.act(act, window, cx));
                     })
                 };
-                let by = |name, to: &'static str| {
-                    item(name, Account::Order(id.clone(), to)).checked(order == to)
+                let by = |name: &'static str, to: &'static str| {
+                    item(name.into(), Account::Order(id.clone(), to)).checked(order == to)
                 };
                 let menu = menu
-                    .item(item("Switch automatically", Account::Auto(id.clone())).checked(!pinned))
+                    .item(
+                        item("Switch automatically".into(), Account::Auto(id.clone()))
+                            .checked(!pinned),
+                    )
                     .when(!order.is_empty(), |menu| {
                         menu.separator()
                             .item(by("Use in order", "fill_first"))
                             .item(by("Use least used first", "least_used"))
                     });
-                match addable {
-                    true => menu
-                        .separator()
-                        .item(item("Add account", Account::Add(id.clone()))),
-                    false => menu,
-                }
+                let menu = menu.when(addable, |menu| {
+                    menu.separator()
+                        .item(item("Add account".into(), Account::Add(id.clone())))
+                });
+                let menu = hideable.iter().fold(menu.separator(), |menu, (name, key)| {
+                    menu.item(item(
+                        format!("Hide {name}").into(),
+                        Account::Hide(key.clone()),
+                    ))
+                });
+                menu.separator()
+                    .item(item("Show emails".into(), Account::Emails(!emails)).checked(emails))
             })
     }
 
@@ -791,7 +840,11 @@ impl Gray {
                 }))
         };
         let leaving = self.accounts.leaving == Some((id.clone(), label.clone()));
-        let who = [text_of(account, "email"), text_of(account, "plan")];
+        let email = match self.prefs.emails() {
+            true => text_of(account, "email"),
+            false => String::new(),
+        };
+        let who = [email, text_of(account, "plan")];
         let who: Vec<String> = who.into_iter().filter(|s| !s.is_empty()).collect();
         let head = h_flex()
             .min_h(ink.row(34.))
@@ -851,8 +904,18 @@ impl Gray {
 
     pub fn accounts_tab(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
         let mut out = v_flex().pt(ink.gap(8.));
+        let mut hidden = 0;
         for provider in &self.accounts.list {
             let id = text_of(provider, "id");
+            let shown: Vec<&Value> = rows(&provider["accounts"])
+                .filter(|a| !self.hides(&key(provider, a)))
+                .collect();
+            let all = rows(&provider["accounts"]).count();
+            if self.hides(&id) || all > 0 && shown.is_empty() {
+                hidden += all.max(1);
+                continue;
+            }
+            hidden += all - shown.len();
             let name = named(provider);
             let busy = self.accounts.loading || self.accounts.changing.as_ref() == Some(&id);
             let error = text_of(provider, "error");
@@ -876,9 +939,23 @@ impl Gray {
                 .when(!error.is_empty(), |s| {
                     s.child(div().text_color(ink.warn).child(error))
                 });
-            for account in rows(&provider["accounts"]) {
+            for account in shown {
                 out = out.child(self.account_row(provider, account, ink, cx));
             }
+        }
+        if hidden > 0 {
+            out = out.child(
+                h_flex().pt(ink.gap(24.)).child(
+                    Button::new("accounts-reveal")
+                        .ghost()
+                        .small()
+                        .text_color(ink.mute)
+                        .label(format!("Show {hidden} hidden"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.act(Act::Account(Account::Reveal), window, cx)
+                        })),
+                ),
+            );
         }
         if let Some(trouble) = &self.accounts.trouble {
             return out.child(

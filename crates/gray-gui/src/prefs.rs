@@ -223,6 +223,7 @@ fn defaults() -> Map<String, Value> {
             "resets": false,
             "limits": {},
         },
+        "accounts": {"emails": true},
     });
     all.as_object().cloned().unwrap_or_default()
 }
@@ -422,6 +423,18 @@ impl Prefs {
 
     pub fn plain(&self) -> bool {
         self.word(&["style"], &["gray", "plain"]) == "plain"
+    }
+
+    pub fn hidden_accounts(&self) -> Vec<String> {
+        let keys = self.at(&["accounts", "hidden"]).as_array();
+        keys.into_iter()
+            .flatten()
+            .filter_map(|k| k.as_str().map(Into::into))
+            .collect()
+    }
+
+    pub fn emails(&self) -> bool {
+        self.flag(&["accounts", "emails"], true)
     }
 
     pub fn dithered(&self) -> bool {
