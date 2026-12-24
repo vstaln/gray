@@ -2001,6 +2001,12 @@ impl Gray {
                     cx,
                 )
             }
+            Kind::Notice { text, .. } if crate::limits::parse(text).is_some() => {
+                match crate::limits::parse(text) {
+                    Some(limit) => self.limit_card(side, t, i, &limit, ink, cx),
+                    None => div().into_any_element(),
+                }
+            }
             Kind::Notice { level, text } if text.starts_with(HEADS_UP) => {
                 let color = match level {
                     Level::Info => ink.warn,

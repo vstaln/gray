@@ -25,6 +25,7 @@ mod icons;
 mod intro;
 mod jobs;
 mod lens;
+mod limits;
 mod link;
 mod live;
 mod machines;

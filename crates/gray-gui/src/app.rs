@@ -502,6 +502,7 @@ pub struct Gray {
     pub sidebar_width: f32,
     pub drawer: bool,
     pub pane: Option<&'static str>,
+    minute: u64,
     pub pane_width: f32,
     pub drawer_height: f32,
     pub painted: (f32, f32, bool),
@@ -879,6 +880,7 @@ impl Gray {
             intro_started: crate::basics::on("intro", true).then(Instant::now),
             intro_done: !crate::basics::on("intro", true),
             boxed: true,
+            minute: 0,
             resume: None,
             drafts,
             places: HashMap::new(),
@@ -1019,12 +1021,15 @@ impl Gray {
                         this.tell_torn(window, cx);
                     }
                     let mut moved = false;
+                    let minute = model::now() / 60_000;
+                    let turned = std::mem::replace(&mut this.minute, minute) != minute;
                     this.wakes.read();
                     for conv in &mut this.convs {
                         let wake = conv.session.as_ref().and_then(|id| this.wakes.next(id));
                         moved |= wake != conv.wake;
                         conv.wake = wake;
                         moved |= conv.running || conv.usage.ticked();
+                        moved |= turned && crate::limits::counting(&conv.turns);
                         if conv.ready && conv.engine.is_some() && conv.usage.lapsed() {
                             conv.post("status", json!({"type": "status"}));
                         }
@@ -2290,6 +2295,7 @@ impl Gray {
                                     }
                                     conv.usage.saved(&answers[0]);
                                     let mut turns = model::from_history(items);
+                                    crate::limits::restore(conv.session.as_deref(), &mut turns);
                                     if working == Some(true) {
                                         follow::resume(&mut turns, items);
                                     }
@@ -2832,6 +2838,7 @@ impl Gray {
                     Some("history") if ok && !conv.running => {
                         if let Some(items) = row["items"].as_array() {
                             let mut turns = model::from_history(items);
+                            crate::limits::restore(conv.session.as_deref(), &mut turns);
                             if turns.len() == conv.turns.len() {
                                 for (new, old) in turns.iter_mut().zip(&conv.turns) {
                                     new.open = old.open;
@@ -5574,6 +5581,10 @@ impl Conv {
             window.push_notification(Notification::new().message(text), cx);
             return;
         }
+        if level == Level::Info && crate::limits::carried_on(&mut self.turns, &text) {
+            crate::limits::remember(self.session.as_deref(), &self.turns);
+            return;
+        }
         let turn = self.turn();
         if level == Level::Info && text.starts_with(FRESH) {
             turn.push(Kind::Fresh);
@@ -5591,6 +5602,7 @@ impl Conv {
             return;
         }
         turn.push(Kind::Notice { level, text });
+        crate::limits::remember(self.session.as_deref(), &self.turns);
     }
 }
 
