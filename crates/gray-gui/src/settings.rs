@@ -40,7 +40,7 @@ pub fn row(title: impl Into<SharedString>, control: impl IntoElement, ink: &Ink)
         .gap_y(ink.gap(6.))
         .border_b(ink.edge)
         .border_color(ink.line)
-        .child(div().flex_1().min_w(px(120.)).child(title.into()))
+        .child(div().flex_1().min_w(px(96.)).child(title.into()))
         .child(div().max_w_full().child(control))
 }
 
