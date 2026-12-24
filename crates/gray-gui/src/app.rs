@@ -421,6 +421,7 @@ pub struct Gray {
     pub archived: BTreeSet<String>,
     pub show_archived: bool,
     pub detail: Option<usize>,
+    pub lens: Option<crate::lens::Lens>,
     pub renaming: Option<(String, Entity<InputState>, Subscription)>,
     pub menu: Option<String>,
     pub carrying: bool,
@@ -796,6 +797,7 @@ impl Gray {
             show_archived: false,
             detail: None,
             renaming: None,
+            lens: None,
             menu: None,
             carrying: false,
             branch: None,
@@ -3366,6 +3368,9 @@ impl Gray {
     }
 
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.put_down(window, cx) {
+            return;
+        }
         if self.undo_dismiss(window, cx) {
             return;
         }

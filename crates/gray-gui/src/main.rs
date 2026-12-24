@@ -20,6 +20,7 @@ mod hexart;
 mod home;
 mod icons;
 mod jobs;
+mod lens;
 mod link;
 mod live;
 mod machines;

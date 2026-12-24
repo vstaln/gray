@@ -31,6 +31,7 @@ use crate::find;
 use crate::flash;
 use crate::follow::Relay;
 use crate::icons::GIcon;
+use crate::lens;
 use crate::model::{Item, Kind, Level, Picture, Row, Tool, ago, text_of, took};
 use crate::plugins;
 use crate::shell::Verb;
@@ -1233,7 +1234,7 @@ impl Gray {
     fn asked(
         &self,
         text: &str,
-        files: &[PathBuf],
+        shown: Option<Div>,
         tools: Option<Div>,
         lit: Vec<(Range<usize>, HighlightStyle)>,
         ink: &Ink,
@@ -1248,8 +1249,8 @@ impl Gray {
             .group("asked")
             .w_full()
             .gap(px(8.))
-            .when(!files.is_empty(), |s| {
-                s.child(pictures(files).when(!headline, |s| s.justify_end()))
+            .when_some(shown, |s, shown| {
+                s.child(shown.when(!headline, |s| s.justify_end()))
             })
             .child(
                 h_flex()
@@ -1521,7 +1522,9 @@ impl Gray {
                 let prompt = Prompt::new(text.clone(), files.clone());
                 let tools = self.reuses(side, (t, i), prompt, ink, cx);
                 let lit = self.find_lit(side, (t, i), text, ink);
-                self.asked(text, files, Some(tools), lit, ink)
+                let shown = (!files.is_empty())
+                    .then(|| self.sent(format!("sent-{side}-{t}-{i}"), files, ink, cx));
+                self.asked(text, shown, Some(tools), lit, ink)
                     .into_any_element()
             }
             Kind::Text(text) => div()
@@ -1557,7 +1560,10 @@ impl Gray {
                     .text_size(ink.size(15.))
                     .line_height(ink.size(24.))
                     .child(markdown(id("relay"), text, cx))
-                    .when(!files.is_empty(), |s| s.child(pictures(files)))
+                    .when(!files.is_empty(), |s| {
+                        let name = format!("told-{side}-{t}-{i}");
+                        s.child(self.sent(name, files, ink, cx))
+                    })
                     .when_some(source, |s, source| {
                         s.child(
                             h_flex().child(
@@ -1792,39 +1798,28 @@ impl Gray {
         ink: &Ink,
         cx: &mut Context<Self>,
     ) -> Div {
-        let (wide, tall) = match images.len() {
+        let room = match images.len() {
             1 => (440., 280.),
             _ => (210., 150.),
         };
-        let mut out = h_flex()
-            .flex_wrap()
-            .items_start()
-            .gap(px(8.))
-            .pl(px(24.))
-            .pt(px(4.))
-            .pb(px(8.));
-        for (n, Picture { path, size }) in images.iter().enumerate() {
-            let fit = (wide / size.0).min(tall / size.1).min(1.);
-            let act = Act::Reveal(path.clone());
-            out = out.child(
-                div()
-                    .id(SharedString::from(format!("seen-{side}-{t}-{i}-{n}")))
-                    .cursor_pointer()
-                    .hover(|s| s.opacity(0.85))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.act(act.clone(), window, cx);
-                        this.refocus(window, cx)
-                    }))
-                    .child(
-                        img(path.clone())
-                            .w(px(size.0 * fit))
-                            .h(px(size.1 * fit))
-                            .object_fit(ObjectFit::Contain)
-                            .rounded(ink.round),
-                    ),
-            );
-        }
-        out
+        self.thumbnails(
+            format!("seen-{side}-{t}-{i}"),
+            images.to_vec(),
+            room,
+            ink,
+            cx,
+        )
+        .pl(px(24.))
+        .pt(px(4.))
+        .pb(px(8.))
+    }
+
+    fn sent(&self, name: String, files: &[PathBuf], ink: &Ink, cx: &mut Context<Self>) -> Div {
+        let room = match files.len() {
+            1 => (440., 320.),
+            _ => (260., 200.),
+        };
+        self.thumbnails(name, lens::sized(files), room, ink, cx)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2257,9 +2252,20 @@ impl Gray {
                     .group("file")
                     .relative()
                     .child(
-                        img(remote::picture(path).unwrap_or_default())
-                            .size(px(56.))
-                            .object_fit(ObjectFit::Cover),
+                        div()
+                            .id(("held", i))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                let all = lens::sized(&this.conv_at(side).files);
+                                if i < all.len() {
+                                    this.magnify(all, i, window, cx);
+                                }
+                            }))
+                            .child(
+                                img(remote::picture(path).unwrap_or_default())
+                                    .size(px(56.))
+                                    .object_fit(ObjectFit::Cover),
+                            ),
                     )
                     .child(
                         div()
@@ -3152,17 +3158,6 @@ fn printed(text: &str, ink: &Ink) -> Div {
         )
 }
 
-fn pictures(files: &[PathBuf]) -> Div {
-    let mut out = h_flex().flex_wrap().gap(px(8.));
-    for path in files {
-        let Some(path) = remote::picture(path) else {
-            continue;
-        };
-        out = out.child(img(path).max_w(px(220.)).max_h(px(160.)));
-    }
-    out
-}
-
 fn headlined(text: &str, words: StyledText, ink: &Ink) -> Div {
     let short = text.chars().count() <= 200 && text.lines().count() <= 3;
     div()
@@ -3370,6 +3365,7 @@ impl Render for Gray {
             .children(studio)
             .children(self.overlay(cx))
             .children(self.undo_view(cx))
+            .children(self.lens_view(window, cx))
             .child(flash::view(cx))
     }
 }
