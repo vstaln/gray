@@ -2103,7 +2103,7 @@ impl Gray {
         self.reread(key, cx);
     }
 
-    fn open_blank(
+    pub fn open_blank(
         &mut self,
         side: usize,
         cwd: PathBuf,
@@ -2631,6 +2631,7 @@ impl Gray {
                 self.keep(cx);
             }
         }
+        let tells = self.prefs.shows("cache_misses");
         let Some(conv) = self.by_key(key) else {
             return;
         };
@@ -2664,7 +2665,17 @@ impl Gray {
                     None => conv.turn().push(Kind::User { text, files }),
                 }
             }
-            "usage" => conv.usage.step(&row),
+            "usage" => {
+                conv.usage.step(&row);
+                if let Some(said) = row["cache_miss"]["notice"].as_str()
+                    && tells
+                {
+                    conv.turn().push(Kind::Notice {
+                        level: Level::Warn,
+                        text: said.to_string(),
+                    });
+                }
+            }
             "statuses" => conv.statuses = said(&row["statuses"]),
             "compacted" => {
                 conv.usage.compacted(&row);
@@ -5110,7 +5121,7 @@ impl Gray {
                 }
                 Kind::Text(text) => json!({"text": text}),
                 Kind::Tool(tool) => json!({
-                    "tool": tool.title(), "label": tool.label(), "subject": tool.subject(), "output": tool.output,
+                    "tool": tool.title(), "lines": tool.lines(self.prefs.steps().hidden).into_iter().map(|(_, a, b)| [a, b]).collect::<Vec<_>>(), "glimpse": tool.glimpse(), "subject": tool.subject(), "output": tool.output,
                     "exit": tool.exit, "failed": tool.failed, "done": tool.done, "open": self.unfolded(side, t, i),
                 }),
                 Kind::Notice { text, level } => {

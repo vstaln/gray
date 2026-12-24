@@ -345,14 +345,24 @@ pub fn first_line(text: &str) -> String {
         .collect()
 }
 
+fn verb_icon(verb: Verb) -> GIcon {
+    match verb {
+        Verb::View => GIcon::File,
+        Verb::List => GIcon::Folder,
+        Verb::Search => GIcon::Search,
+        Verb::Edit | Verb::Write => GIcon::FileText,
+        Verb::Delete => GIcon::Minus,
+        Verb::Fetch => GIcon::ExternalLink,
+        Verb::Commit => GIcon::Check,
+        Verb::Start => GIcon::Bot,
+        Verb::Wait => GIcon::Clock,
+        Verb::Run => GIcon::SquareTerminal,
+    }
+}
+
 fn tool_icon(tool: &Tool) -> GIcon {
-    match tool.verb() {
-        Some(Verb::View) => return GIcon::File,
-        Some(Verb::List) => return GIcon::Folder,
-        Some(Verb::Search) => return GIcon::Search,
-        Some(Verb::Edit | Verb::Write) => return GIcon::FileText,
-        Some(Verb::Wait) => return GIcon::Clock,
-        None => {}
+    if let Some(verb) = tool.verb() {
+        return verb_icon(verb);
     }
     let name = tool.name.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| name.contains(w));
@@ -1805,6 +1815,7 @@ impl Gray {
                     glyph,
                     title.into_any_element(),
                     said,
+                    Vec::new(),
                     detail,
                     ink,
                     cx,
@@ -1850,6 +1861,7 @@ impl Gray {
                     glyph,
                     title.into_any_element(),
                     summary,
+                    Vec::new(),
                     detail,
                     ink,
                     cx,
@@ -1933,7 +1945,16 @@ impl Gray {
                     return thought.into_any_element();
                 }
                 let detail = thought.pl(px(24.)).pt(px(4.)).into_any_element();
-                self.step((side, t, i), glyph, title, String::new(), detail, ink, cx)
+                self.step(
+                    (side, t, i),
+                    glyph,
+                    title,
+                    String::new(),
+                    Vec::new(),
+                    detail,
+                    ink,
+                    cx,
+                )
             }
             Kind::Tool(tool) => {
                 let asking = !tool.done && conv.ask.is_some();
@@ -2064,14 +2085,59 @@ impl Gray {
                         )
                     })
                     .into_any_element();
-                let (mut title, about) = tool.label();
-                if let Some(exit) = &tool.exit {
-                    title = format!("{title}, {exit}");
-                } else if tool.failed {
-                    title = format!("{title}, failed");
+                let mut lines = tool.lines(self.prefs.steps().hidden).into_iter();
+                let (_, title, about) = lines.next().unwrap_or_default();
+                let more = lines.map(|(verb, title, about)| {
+                    let icon = verb.map_or(GIcon::Settings, verb_icon);
+                    h_flex()
+                        .h(ink.row(26.))
+                        .min_w_0()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .size(px(16.))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(Icon::new(icon).size(px(14.))),
+                        )
+                        .child(div().flex_none().child(title))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .font_family(ink.mono.clone())
+                                .text_size(ink.mono_size)
+                                .child(about),
+                        )
+                        .into_any_element()
+                });
+                let mut under: Vec<AnyElement> = Vec::new();
+                if self.prefs.shows("previews") && !self.unfolded(side, t, i) {
+                    let seen = tool.glimpse();
+                    if !seen.is_empty() {
+                        let seen = seen.into_iter().map(|line| div().truncate().child(line));
+                        under.push(
+                            v_flex()
+                                .ml(px(24.))
+                                .mb(px(6.))
+                                .pl(px(10.))
+                                .border_l_1()
+                                .border_color(ink.line)
+                                .min_w_0()
+                                .font_family(ink.mono.clone())
+                                .text_size(ink.mono_size)
+                                .line_height(ink.size(19.))
+                                .text_color(ink.mute)
+                                .children(seen)
+                                .into_any_element(),
+                        );
+                    }
                 }
+                under.extend(more);
                 let title = title.into_any_element();
-                let step = self.step((side, t, i), glyph, title, about, detail, ink, cx);
+                let step = self.step((side, t, i), glyph, title, about, under, detail, ink, cx);
                 if tool.images.is_empty() {
                     return step;
                 }
@@ -2115,12 +2181,14 @@ impl Gray {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     fn step(
         &self,
         (side, t, i): (usize, usize, usize),
         glyph: AnyElement,
         title: AnyElement,
         summary: String,
+        under: Vec<AnyElement>,
         detail: AnyElement,
         ink: &Ink,
         cx: &mut Context<Self>,
@@ -2175,6 +2243,21 @@ impl Gray {
                     })
                     .child(Self::chevron(open, "step", ink)),
             )
+            .when(!under.is_empty(), |s| {
+                s.child(
+                    v_flex()
+                        .id(SharedString::from(format!("under-{t}-{i}")))
+                        .min_w_0()
+                        .cursor_pointer()
+                        .text_color(if open { ink.text } else { ink.mute })
+                        .hover(|s| s.text_color(ink.text))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.toggle(side, Row::Item(t, i), cx);
+                            this.refocus(window, cx)
+                        }))
+                        .children(under),
+                )
+            })
             .when(open, |s| s.child(detail))
             .into_any_element()
     }

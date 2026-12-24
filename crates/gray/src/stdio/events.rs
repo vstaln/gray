@@ -218,11 +218,19 @@ pub(crate) fn on_agent_event(
             );
         }
         AgentEvent::StepUsage { usage } => {
-            super::note_cached(usage);
+            let miss = super::note_cached(usage, model).map(|miss| {
+                json!({
+                    "tokens": miss.missed_tokens,
+                    "cost_usd": miss.missed_cost,
+                    "label": miss.label(),
+                    "notice": miss.notice(),
+                })
+            });
             emit(
                 Event::Usage,
                 json!({
                     "step": true,
+                    "cache_miss": miss,
                     "usage": usage,
                     "context_window": crate::setup::resolve_model_context_length(model),
                     "cache_ttl_ms": crate::cache::cache_ttl().as_millis() as u64,
@@ -230,6 +238,7 @@ pub(crate) fn on_agent_event(
             );
         }
         AgentEvent::PrefixChanged { cause } => {
+            super::note_prefix_change(cause);
             emit(
                 Event::Notice,
                 json!({"kind": "prefix_changed", "cause": cause}),
@@ -262,6 +271,7 @@ pub(crate) fn on_agent_event(
             messages_after,
             reason,
         } => {
+            super::forget_cached();
             emit(
                 Event::Compacted,
                 json!({

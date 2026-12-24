@@ -40,8 +40,41 @@ pub(crate) static LAST_USAGE: Mutex<Option<Usage>> = Mutex::new(None);
 static CACHED_AT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
 static WARMED: Mutex<Option<gray_core::cache_warm::WarmRefreshed>> = Mutex::new(None);
 
-pub(crate) fn note_cached(usage: &Usage) {
-    *lock(&CACHED_AT) = usage.reports_cache().then(std::time::Instant::now);
+type Tracked = (Option<String>, crate::cache::CacheTracker);
+static TRACKED: Mutex<Option<Tracked>> = Mutex::new(None);
+
+fn tracked<T>(with: impl FnOnce(&mut crate::cache::CacheTracker) -> T) -> T {
+    let session = lock(&CURRENT_SESSION).clone();
+    let mut held = lock(&TRACKED);
+    if held.as_ref().is_none_or(|(of, _)| *of != session) {
+        *held = None;
+    }
+    let (_, tracker) = held.get_or_insert_with(|| (session, Default::default()));
+    with(tracker)
+}
+
+pub(crate) fn note_cached(usage: &Usage, model: &str) -> Option<crate::cache::CacheMiss> {
+    if usage.is_context_only() {
+        return None;
+    }
+    let now = std::time::Instant::now();
+    *lock(&CACHED_AT) = usage.reports_cache().then_some(now);
+    let warmed = lock(&WARMED).as_ref().and_then(|cell| *lock(cell));
+    let rate = crate::setup::get_model_rate(model);
+    tracked(|tracker| {
+        if let Some(at) = warmed {
+            tracker.note_warm(at);
+        }
+        tracker.note(usage, model, rate, now)
+    })
+}
+
+pub(crate) fn note_prefix_change(cause: &str) {
+    tracked(|tracker| tracker.note_prefix_change(cause.to_string()));
+}
+
+pub(crate) fn forget_cached() {
+    tracked(|tracker| tracker.reset());
 }
 
 pub(crate) fn set_warm_source(cell: gray_core::cache_warm::WarmRefreshed) {

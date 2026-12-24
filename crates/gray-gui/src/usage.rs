@@ -12,6 +12,9 @@ use crate::theme::{Ink, ink, px};
 
 #[derive(Clone, Copy, Default)]
 pub struct Usage {
+    misses: usize,
+    missed: f64,
+    rebilled: f64,
     used: f64,
     window: f64,
     cached: Option<f64>,
@@ -117,6 +120,11 @@ impl Usage {
             self.used = used;
         }
         self.look(usage);
+        if let Some(tokens) = row["cache_miss"]["tokens"].as_f64() {
+            self.misses += 1;
+            self.missed += tokens;
+            self.rebilled += row["cache_miss"]["cost_usd"].as_f64().unwrap_or_default();
+        }
         self.until = self
             .cached
             .filter(|_| !self.keeps.is_zero())
@@ -157,6 +165,14 @@ impl Usage {
             ("Full", format!("{:.0}%", self.full() * 100.)),
         ];
         rows.extend(self.cached.map(|c| ("From cache", format!("{c:.1}%"))));
+        if self.misses > 0 {
+            rows.push(("Cache misses", self.misses.to_string()));
+            let cost = match self.rebilled >= 0.01 {
+                true => format!(" (~{})", dollars(self.rebilled)),
+                false => String::new(),
+            };
+            rows.push(("Sent again", format!("{}{cost}", tokens(self.missed))));
+        }
         rows.extend(self.left().map(|s| ("Cache expires in", span(s))));
         rows.extend(self.cost.map(|c| ("Cost", dollars(c))));
         rows
@@ -224,6 +240,12 @@ impl Gray {
                     .gap(px(14.))
                     .child(div().text_color(color).child(context))
                     .children(usage.cached.map(|c| format!("{c:.1}% cache")))
+                    .children((usage.misses > 0).then(|| {
+                        let many = if usage.misses == 1 { "miss" } else { "misses" };
+                        div()
+                            .text_color(on.warn)
+                            .child(format!("{} {many}", usage.misses))
+                    }))
                     .children(timer),
             );
         Some(
