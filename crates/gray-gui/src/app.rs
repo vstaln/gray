@@ -503,6 +503,8 @@ pub struct Gray {
     pub drawer: bool,
     pub pane: Option<&'static str>,
     minute: u64,
+    pub stopping: HashMap<String, Option<String>>,
+    pub stop_asked: Option<Instant>,
     pub jobs_side: usize,
     pub pane_width: f32,
     pub drawer_height: f32,
@@ -882,6 +884,8 @@ impl Gray {
             intro_done: !crate::basics::on("intro", true),
             boxed: true,
             minute: 0,
+            stopping: HashMap::new(),
+            stop_asked: None,
             jobs_side: 0,
             resume: None,
             drafts,
@@ -1748,7 +1752,7 @@ impl Gray {
 
     fn record(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(id) = self.recording.clone() else {
-            return false;
+            return self.stop_picked(key, cx);
         };
         let held = key.modifiers;
         let bare = !held.control && !held.alt && !held.platform;
@@ -3084,8 +3088,13 @@ impl Gray {
         }
         let all = self.choices(kind, cx);
         let at = self.picker.as_ref().map_or(0, |p| p.at);
+        let mut kept = None;
         if let Some(picker) = &mut self.picker {
             picker.all = all;
+            if kind == Kinds::Subagents {
+                let held = picker.shown.get(picker.at).map(|c| c.title.clone());
+                kept = Some((held, picker.scroll.offset()));
+            }
         }
         self.filter(cx);
         if let Some(picker) = self
@@ -3094,6 +3103,13 @@ impl Gray {
             .filter(|_| matches!(kind, Kinds::Subagents | Kinds::Accounts))
         {
             picker.at = at.min(picker.shown.len().saturating_sub(1));
+            if let Some((held, offset)) = kept {
+                let same = |c: &Choice| held.as_deref() == Some(c.title.as_str());
+                if let Some(found) = picker.shown.iter().position(same) {
+                    picker.at = found;
+                }
+                picker.scroll.set_offset(offset);
+            }
         }
     }
 
@@ -3822,6 +3838,9 @@ impl Gray {
     }
 
     pub fn act(&mut self, act: Act, window: &mut Window, cx: &mut Context<Self>) {
+        if let Act::StopSubagents(runs) = act {
+            return self.stop_subagents(runs, cx);
+        }
         let mut split = self.split.take();
         if let Some(picker) = self.picker.take() {
             if picker.kind == Kinds::Slash {
@@ -3939,7 +3958,6 @@ impl Gray {
             }
             Act::Leave(side) => self.close_side(side, window, cx),
             Act::Subagent(run) => self.open_subagent(&run, window, cx),
-            Act::StopSubagents(runs) => self.stop_subagents(runs, window, cx),
             Act::Main => {
                 if let Some(id) = self
                     .main
@@ -4300,6 +4318,7 @@ impl Gray {
                     self.conv_mut().trouble = None;
                 }
             }
+            Act::StopSubagents(_) => {}
             Act::StopJob(id) => {
                 self.at = self.jobs_side;
                 self.conv_mut().stop_job(&id);

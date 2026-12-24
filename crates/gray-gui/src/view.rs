@@ -38,6 +38,7 @@ use crate::model::{
     self, Item, Kind, Level, Picture, READS, Report, Row, SEARCHES, Tool, ago, text_of, took,
 };
 use crate::pages;
+use crate::prefs;
 use crate::plugins;
 use crate::shell::Verb;
 use crate::studio::WIDE;
@@ -2483,7 +2484,8 @@ impl Gray {
             .when(filled, |s| s.flex_1().min_h_0())
             .overflow_y_scroll()
             .track_scroll(&picker.scroll)
-            .p(px(8.));
+            .p(px(8.))
+            .when(agents, |s| s.mt(px(8.)).pt(px(0.)));
         let trouble = match picker.kind {
             Kinds::Connect => self.join_said(),
             kind => self.machines.trouble(kind),
@@ -2514,6 +2516,37 @@ impl Gray {
                 }
                 _ => None,
             };
+            let run = match &choice.act {
+                Act::Subagent(run) if choice.group == "Working" => Some(run.clone()),
+                _ => None,
+            };
+            let asked = run.as_ref().and_then(|run| self.stopping.get(run));
+            let refused = asked.and_then(Clone::clone);
+            let stop = run.map(|run| {
+                let going = matches!(asked, Some(None));
+                let keys = prefs::label("secondary-backspace");
+                let button = Button::new(("stop-one", i))
+                    .outline()
+                    .small()
+                    .rounded(ink.round)
+                    .label(if going { "Stopping" } else { "Stop" })
+                    .disabled(going)
+                    .tooltip(format!("Stop only this one ({keys})"))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.act(Act::StopSubagents(vec![run.clone()]), window, cx)
+                    }));
+                div()
+                    .flex_none()
+                    .w(ink.row(84.))
+                    .flex()
+                    .justify_end()
+                    .when(i != picker.at && asked.is_none(), |s| {
+                        s.invisible().group_hover("choice", |s| s.visible())
+                    })
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(button)
+            });
             let heading = (choice.group != group).then_some(choice.group);
             group = choice.group;
             body = body.child(
@@ -2533,6 +2566,7 @@ impl Gray {
                     .child(
                         h_flex()
                             .id(("choice", i))
+                            .group("choice")
                             .when(!agents, |s| s.h(ink.row(34.)))
                             .when(agents, |s| s.min_h(ink.row(34.)).py(ink.gap(6.)))
                             .px(px(10.))
@@ -2566,7 +2600,13 @@ impl Gray {
                                                 .text_ellipsis()
                                                 .child(said)
                                         }),
-                                    ),
+                                    )
+                                    .children(refused.map(|why| {
+                                        div()
+                                            .text_size(ink.size(12.))
+                                            .text_color(ink.del)
+                                            .child(why)
+                                    })),
                             )
                             .when(!laned, |s| {
                                 s.child(
@@ -2582,11 +2622,41 @@ impl Gray {
                             .when(models && choice.icon == GIcon::Check, |s| {
                                 s.child(Icon::new(GIcon::Check).size(px(14.)))
                             })
-                            .children(state),
+                            .children(state)
+                            .children(stop),
                     ),
             );
         }
         Some(body.into_any_element())
+    }
+
+    fn search_row(&self, kind: Kinds, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        let input = Input::new(&self.search)
+            .appearance(false)
+            .text_size(ink.size(14.));
+        let running = match kind {
+            Kinds::Subagents => self.stoppable().len(),
+            _ => 0,
+        };
+        let asking = self
+            .stop_asked
+            .is_some_and(|at| at.elapsed() < crate::subagents::ASKS);
+        h_flex()
+            .gap(px(8.))
+            .child(div().flex_1().min_w_0().child(input))
+            .when(running > 1, |s| {
+                let mark = if asking { "?" } else { "" };
+                s.child(
+                    Button::new("stop-all")
+                        .ghost()
+                        .small()
+                        .flex_none()
+                        .rounded(ink.round)
+                        .when(asking, |b| b.text_color(ink.del))
+                        .label(format!("Stop all {running}{mark}"))
+                        .on_click(cx.listener(|this, _, _, cx| this.stop_all(cx))),
+                )
+            })
     }
 
     fn chip(
@@ -3641,11 +3711,7 @@ impl Gray {
                                         .pt(px(8.))
                                         .border_b(ink.edge)
                                         .border_color(ink.line)
-                                        .child(
-                                            Input::new(&self.search)
-                                                .appearance(false)
-                                                .text_size(ink.size(14.)),
-                                        ),
+                                        .child(self.search_row(picker.kind, &ink, cx)),
                                 )
                                 .children(self.choices_list(cx)),
                         ),
