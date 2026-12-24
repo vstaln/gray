@@ -53,7 +53,7 @@ turn, `{"steered": true}` if the running turn consumed them, or
 | `list_sessions` | `all?`, `limit?` | saved sessions for this cwd, newest first |
 | `history` | `session?` | a saved session as ordered `items` (`user`, `thinking`, `text`, `tool`, `relay`, `report`, `notice`, `compacted`, `turn_end` with `interrupted` when the turn was stopped), compacted turns included, with your `context_window?`, `cache_ttl_ms` and `cache_left_ms`; reads the file without opening the session |
 | `resume` | `session`, `last?`, `all?` | `/resume` through the real handler |
-| `rewind` | `text`, `skip?`, `files?` | `/undo` back to a chosen message, dropping it and everything after it; see Rewind |
+| `rewind` | `text`, `skip?`, `files?`, `ask?` | `/undo` back to a chosen message, dropping it and everything after it; see Rewind |
 | `jobs` | — | running background jobs, also during a turn: `jobs` = `[{id, command, elapsed_ms, stopping, log, output}]`, where `command` is the shell line without setup steps and `output` is the end of the log |
 | `stop_job` | `job` | stop one running background job, also during a turn; fails if it is not running |
 | `accounts` | `live?`, `provider?` | the accounts behind each installed provider, also during a turn: `providers` = `[{id, provider, name, strategy, pinned, ambient, add, error?, accounts}]`, where each account has its `label`, `email`, `org`, `plan`, `serving`, `pinned`, `cooling`, `cooling_until`, `signed_out`, `error`, `checked_at` and quota `windows`; without `live` the windows are the last ones seen, with it each provider is asked, which can take 25 s |
@@ -108,7 +108,8 @@ Without `files`, a rewind that could restore files changes nothing and answers
 dropped turns, relative to the top of the git worktree, with `edited` true when
 one was also changed outside those turns. Name them to the user, then send the
 request again with `files` set to the paths to restore, or `[]` to rewind the
-conversation only. When there is nothing to restore, the first request rewinds.
+conversation only. When there is nothing to restore, the first request rewinds,
+unless it has `ask: true`, which answers with an empty list instead.
 
 A rewind answers `{"rewound": true, "text", "restored", "restore_error"}`, and
 `/redo` brings back the messages and the files it replaced, until the next

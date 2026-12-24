@@ -15,6 +15,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::remote;
+use crate::snooze;
 use crate::theme::{px, scale};
 use crate::worktree;
 use serde_json::{Value, json};
@@ -791,6 +792,7 @@ impl Gray {
         let me = cx.weak_entity();
         let group = self.prefs.group();
         let archived = self.show_archived;
+        let snoozed = self.show_snoozed;
         h_flex()
             .flex_none()
             .h(ink.row(36.))
@@ -802,6 +804,7 @@ impl Gray {
                     .min_w_0()
                     .font_weight(FontWeight::MEDIUM)
                     .map(|s| match (archived, self.roams()) {
+                        _ if snoozed => s.child("Snoozed"),
                         (true, _) => s.child("Archived"),
                         (false, true) => s.ml(px(-6.)).child(self.place_menu(&ink, cx)),
                         (false, false) => s.child("Chats"),
@@ -823,6 +826,7 @@ impl Gray {
                             .item(by("By folder", "project"))
                             .item(by("One list", "none"))
                             .item(choice(&me, "Show archived", Act::Archived).checked(archived))
+                            .item(choice(&me, "Show snoozed", Act::Snoozed).checked(snoozed))
                     }),
             )
     }
@@ -867,11 +871,12 @@ impl Gray {
         let id = id.to_string();
         let pinned = self.pinned.contains(&id);
         let archived = self.archived.contains(&id);
+        let asleep = self.snoozed.contains_key(&id);
         let here = |s: &&app::Session| s.id == id;
         let tree = self.sessions.iter().find(here);
         let tree = tree.and_then(|s| worktree::of(&s.cwd));
         let tree = tree.is_some_and(|w| w.root.is_dir());
-        move |menu, _, _| {
+        move |menu, window, cx| {
             let item = |name, icon: GIcon, act: fn(String) -> Act| {
                 choice(&me, name, act(id.clone())).icon(icon)
             };
@@ -884,6 +889,9 @@ impl Gray {
                     Act::Pin,
                 ))
                 .item(item("Rename", GIcon::Compose, Act::Rename))
+                .when(!archived, |menu| {
+                    snooze::items(menu, &me, &id, asleep, window, cx)
+                })
                 .item(item(
                     if archived { "Unarchive" } else { "Archive" },
                     GIcon::Archive,
@@ -1808,12 +1816,13 @@ impl Gray {
         let conv = self.conv_at(side);
         let last = t + 1 == conv.turns.len();
         let again = last && !conv.running && self.subagent(conv).is_none();
-        h_flex()
+        let card = self.edited_card(side, t, ink, cx);
+        let line = h_flex()
             .min_h(ink.size(24.))
             .flex_wrap()
             .gap_x(px(12.))
             .text_color(ink.mute)
-            .when(changed > 0, |s| {
+            .when(changed > 0 && turn.edited.files.is_empty(), |s| {
                 let files = if changed == 1 { "file" } else { "files" };
                 s.child(
                     h_flex()
@@ -1864,7 +1873,11 @@ impl Gray {
                             this.act(Act::Slash("retry".into()), window, cx)
                         })),
                 )
-            })
+            });
+        v_flex()
+            .gap(px(8.))
+            .children(card)
+            .child(line)
             .into_any_element()
     }
 

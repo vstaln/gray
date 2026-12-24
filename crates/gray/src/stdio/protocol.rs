@@ -128,7 +128,7 @@ impl Request {
             ),
             Request::Rewind => (
                 "rewind",
-                "`text`, `skip?`, `files?`",
+                "`text`, `skip?`, `files?`, `ask?`",
                 "`/undo` back to a chosen message, dropping it and everything after it; see Rewind",
             ),
             Request::Jobs => (
@@ -346,7 +346,8 @@ Without `files`, a rewind that could restore files changes nothing and answers
 dropped turns, relative to the top of the git worktree, with `edited` true when
 one was also changed outside those turns. Name them to the user, then send the
 request again with `files` set to the paths to restore, or `[]` to rewind the
-conversation only. When there is nothing to restore, the first request rewinds.
+conversation only. When there is nothing to restore, the first request rewinds,
+unless it has `ask: true`, which answers with an empty list instead.
 
 A rewind answers `{"rewound": true, "text", "restored", "restore_error"}`, and
 `/redo` brings back the messages and the files it replaced, until the next

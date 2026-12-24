@@ -118,6 +118,12 @@ impl Steps {
 }
 
 #[derive(Default)]
+pub struct Edited {
+    pub files: Vec<(String, usize, usize)>,
+    pub all: bool,
+}
+
+#[derive(Default)]
 pub struct Turn {
     pub items: Vec<Item>,
     pub started: u64,
@@ -129,6 +135,7 @@ pub struct Turn {
     pub open: Option<bool>,
     pub before: Option<Marks>,
     pub changed: Option<usize>,
+    pub edited: Edited,
     pub compacting: bool,
 }
 
@@ -756,6 +763,13 @@ impl Turn {
 
     pub fn has_steps(&self) -> bool {
         self.items.iter().any(Item::is_work)
+    }
+
+    pub fn called(&self) -> impl Iterator<Item = String> + '_ {
+        self.items.iter().filter_map(|i| match &i.kind {
+            Kind::Tool(tool) => Some(tool.args.to_string()),
+            _ => None,
+        })
     }
 
     pub fn changed(&self) -> usize {
