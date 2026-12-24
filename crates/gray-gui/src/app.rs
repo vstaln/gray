@@ -408,6 +408,9 @@ impl Picker {
 
 pub struct Gray {
     pub play_intro: bool,
+    pub show_welcome_mark: bool,
+    pub intro_started: Option<Instant>,
+    pub intro_done: bool,
     pub convs: Vec<Conv>,
     pub pointed: Option<(usize, usize)>,
     pub talks: [Talk; SLOTS],
@@ -604,6 +607,21 @@ fn score(query: &str, text: &str) -> Option<usize> {
 }
 
 impl Gray {
+    pub fn intro_active(&self) -> bool {
+        if !self.play_intro || self.intro_done {
+            return false;
+        }
+        self.intro_started
+            .is_some_and(|started| started.elapsed() < crate::intro::INTRO_DURATION)
+    }
+
+    pub fn skip_intro(&mut self, cx: &mut Context<Self>) {
+        if !self.intro_done {
+            self.intro_done = true;
+            cx.notify();
+        }
+    }
+
     pub fn new(folder: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let saved: Value = std::fs::read(crate::data_dir().join("window.json"))
             .ok()
@@ -793,6 +811,9 @@ impl Gray {
             at: 0,
             home: false,
             play_intro: crate::basics::on("intro", true),
+            show_welcome_mark: crate::basics::on("welcome_mark", true),
+            intro_started: crate::basics::on("intro", true).then(Instant::now),
+            intro_done: !crate::basics::on("intro", true),
             boxed: true,
             resume: None,
             drafts,
@@ -3841,6 +3862,11 @@ impl Gray {
                     complain(e, window, cx);
                 } else if key == "intro" {
                     self.play_intro = on;
+                    if !on {
+                        self.intro_done = true;
+                    }
+                } else if key == "welcome_mark" {
+                    self.show_welcome_mark = on;
                 }
             }
             Act::Look(name) => {

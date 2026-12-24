@@ -4,13 +4,15 @@ use std::time::Duration;
 use gpui_kit::*;
 use serde::Deserialize;
 
-use crate::theme::{Ink, px};
+use crate::theme::px;
 
-const DRAW_MS: u64 = 1200;
-const LASTS: Duration = Duration::from_millis(DRAW_MS);
-const MARK_FADE_MS: f32 = 300.0;
-const TITLE_FADE_START_MS: f32 = 600.0;
-const TITLE_FADE_END_MS: f32 = 1100.0;
+const TOTAL_MS: u64 = 1200;
+const WASH_MS: u64 = 500;
+const DRAW_START_MS: f32 = 150.0;
+const DRAW_END_MS: f32 = 1050.0;
+const SETTLE_END_MS: f32 = 1200.0;
+
+pub const INTRO_DURATION: Duration = Duration::from_millis(TOTAL_MS + 150);
 
 #[derive(Deserialize)]
 struct Stroke {
@@ -144,51 +146,58 @@ fn disc(center: [f32; 2], radius: f32) -> Vec<[f32; 2]> {
         .collect()
 }
 
-fn mark(at: f32, plain: Hsla, bright: Hsla) -> impl IntoElement {
+fn mark(at: f32, color: Hsla) -> Canvas<()> {
     canvas(
-        |_, _, _| {},
+        |_, _, _| (),
         move |bounds, _, window, _| {
+            let ms = at * SETTLE_END_MS;
+            if at < 1.0 && ms < DRAW_START_MS {
+                return;
+            }
             let pens = &*PENS;
-            let (x0, x1) = pens
-                .hull
-                .iter()
-                .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| {
-                    (lo.min(p[0]), hi.max(p[0]))
-                });
-            let (y0, y1) = pens
-                .hull
-                .iter()
-                .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| {
-                    (lo.min(p[1]), hi.max(p[1]))
-                });
-            let (mw, mh) = (x1 - x0, y1 - y0);
-            let scale = (f32::from(bounds.size.width) / mw).min(f32::from(bounds.size.height) / mh);
-            let origin = bounds.center() - point(px(mw * scale / 2.0), px(mh * scale / 2.0));
+            let (mut min_x, mut max_x) = (f32::INFINITY, f32::NEG_INFINITY);
+            let (mut min_y, mut max_y) = (f32::INFINITY, f32::NEG_INFINITY);
+            for &[x, y] in &pens.hull {
+                min_x = min_x.min(x);
+                max_x = max_x.max(x);
+                min_y = min_y.min(y);
+                max_y = max_y.max(y);
+            }
+            let pw = (max_x - min_x).max(1.0);
+            let ph = (max_y - min_y).max(1.0);
+            let bw = f32::from(bounds.size.width);
+            let bh = f32::from(bounds.size.height);
+            let scale = (bw / pw).min(bh / ph);
+            let ox = f32::from(bounds.origin.x) + (bw - pw * scale) * 0.5;
+            let oy = f32::from(bounds.origin.y) + (bh - ph * scale) * 0.5;
+            let origin = point(px(ox), px(oy));
+            let x0 = min_x;
+            let y0 = min_y;
 
-            let first = pens
-                .strokes
-                .iter()
-                .map(|s| s.start)
-                .fold(f32::INFINITY, f32::min);
-            let progress = intro_progress(at);
-            let time = first + progress * (pens.end - first);
-            let mark_alpha = if at >= 1.0 {
-                1.0
+            let (complete, time, stroke_alpha) = if at >= 1.0 {
+                (true, pens.end, 1.0)
+            } else if ms >= DRAW_END_MS {
+                let settle = ((ms - DRAW_END_MS) / (SETTLE_END_MS - DRAW_END_MS)).clamp(0.0, 1.0);
+                (true, pens.end, 0.9 + 0.1 * ease_out_cubic(settle))
             } else {
-                ease_out_cubic((at * DRAW_MS as f32) / MARK_FADE_MS)
+                let draw_t = ((ms - DRAW_START_MS) / (DRAW_END_MS - DRAW_START_MS)).clamp(0.0, 1.0);
+                (
+                    false,
+                    intro_progress(draw_t) * pens.end,
+                    0.78 + 0.12 * draw_t,
+                )
             };
-            let settled = ease_out_cubic((at - 0.65) / 0.35);
-            let stroke_color = plain
-                .blend(bright.opacity(0.7 + 0.3 * settled))
-                .opacity(mark_alpha);
-            let half = pens.band / 2.0;
 
-            let mut tips: Vec<[f32; 2]> = Vec::new();
+            let stroke_color = color.opacity(stroke_alpha);
+            let half = pens.band * 0.5;
+            let mut tips = Vec::new();
+
             for s in &pens.strokes {
-                if time <= s.start {
-                    continue;
-                }
-                let frac = if time >= s.start + s.dur {
+                let frac = if complete {
+                    1.0
+                } else if time <= s.start {
+                    0.0
+                } else if time >= s.start + s.dur {
                     1.0
                 } else {
                     cubic_bezier(((time - s.start) / s.dur).clamp(0.0, 1.0), s.ease)
@@ -197,7 +206,7 @@ fn mark(at: f32, plain: Hsla, bright: Hsla) -> impl IntoElement {
                     continue;
                 }
                 let path = drawn(&s.path, frac);
-                if frac < 1.0 {
+                if !complete && frac < 1.0 {
                     if let Some(&tip) = path.last() {
                         tips.push(tip);
                     }
@@ -227,9 +236,9 @@ fn mark(at: f32, plain: Hsla, bright: Hsla) -> impl IntoElement {
                         window,
                     );
                 }
-                for &joint in path.iter().skip(1).take(path.len().saturating_sub(2)) {
+                for &pt in &path {
                     paint_poly(
-                        disc(joint, half),
+                        disc(pt, half),
                         &pens.hull,
                         origin,
                         x0,
@@ -243,23 +252,13 @@ fn mark(at: f32, plain: Hsla, bright: Hsla) -> impl IntoElement {
 
             for tip in tips {
                 paint_poly(
-                    disc(tip, half * 1.5),
+                    disc(tip, half * 1.45),
                     &pens.hull,
                     origin,
                     x0,
                     y0,
                     scale,
-                    bright.opacity(0.35 * mark_alpha),
-                    window,
-                );
-                paint_poly(
-                    disc(tip, half * 1.05),
-                    &pens.hull,
-                    origin,
-                    x0,
-                    y0,
-                    scale,
-                    bright.opacity(0.95 * mark_alpha),
+                    color,
                     window,
                 );
             }
@@ -268,55 +267,36 @@ fn mark(at: f32, plain: Hsla, bright: Hsla) -> impl IntoElement {
     .size_full()
 }
 
-fn brand_line(at: f32, mute: Hsla, text: Hsla, title_size: Pixels) -> Div {
-    let title_alpha = if at >= 1.0 {
-        1.0
-    } else {
-        let ms = at * DRAW_MS as f32;
-        ease_out_cubic((ms - TITLE_FADE_START_MS) / (TITLE_FADE_END_MS - TITLE_FADE_START_MS))
-    };
-    let version = env!("CARGO_PKG_VERSION");
+pub fn welcome_wash(page: Hsla) -> AnyElement {
     div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(8.))
-        .opacity(title_alpha)
-        .text_size(title_size)
-        .child(
-            div()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(text)
-                .child("Gray"),
+        .absolute()
+        .inset_0()
+        .with_animation(
+            "welcome-wash",
+            Animation::new(Duration::from_millis(WASH_MS)),
+            move |s, at| s.bg(page.opacity(0.7 * (1.0 - ease_out_cubic(at)))),
         )
-        .child(div().text_color(mute).child("\u{25c6}"))
-        .child(div().text_color(mute).child(version))
+        .into_any_element()
 }
 
-fn welcome_frame(at: f32, mute: Hsla, text: Hsla, title_size: Pixels) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(12.))
-        .pb(px(24.))
-        .child(div().w(px(92.)).h(px(80.)).child(mark(at, mute, text)))
-        .child(brand_line(at, mute, text, title_size))
-}
-
-pub fn welcome_header(key: usize, animate: bool, ink: &Ink) -> AnyElement {
-    let mute = ink.mute;
-    let text = ink.text;
-    let title_size = ink.size(16.);
+pub fn welcome_mark(width: f32, gap_bottom: f32, animate: bool, color: Hsla) -> AnyElement {
+    let height = width * (139.0 / 160.0);
+    let box_div = move |at: f32| {
+        div()
+            .flex()
+            .justify_center()
+            .pb(px(gap_bottom))
+            .child(div().w(px(width)).h(px(height)).child(mark(at, color)))
+    };
     if animate {
         div()
             .with_animation(
-                ("welcome-intro", key),
-                Animation::new(LASTS),
-                move |s, at| s.child(welcome_frame(at, mute, text, title_size)),
+                "welcome-intro",
+                Animation::new(Duration::from_millis(TOTAL_MS)),
+                move |s, at| s.child(box_div(at)),
             )
             .into_any_element()
     } else {
-        welcome_frame(1.0, mute, text, title_size).into_any_element()
+        box_div(1.0).into_any_element()
     }
 }

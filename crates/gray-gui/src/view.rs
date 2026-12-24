@@ -2776,11 +2776,22 @@ impl Gray {
                 v_flex()
                     .w_full()
                     .max_w(px(720.))
-                    .child(crate::intro::welcome_header(
-                        self.conv_at(side).key,
-                        self.play_intro,
-                        &ink,
-                    ))
+                    .when(
+                        self.show_welcome_mark && !self.paired() && self.tall >= 440.,
+                        |s| {
+                            let (width, gap) = if self.tall < 600. {
+                                (112., 32.)
+                            } else {
+                                (160., 48.)
+                            };
+                            s.child(crate::intro::welcome_mark(
+                                width,
+                                gap,
+                                self.intro_active(),
+                                ink.text,
+                            ))
+                        },
+                    )
                     .child(self.whereabouts(side, cx))
                     .child(self.dock(side, cx)),
             )
@@ -3259,6 +3270,8 @@ impl Render for Gray {
                     window.focus_next(cx);
                 }
             }))
+            .capture_key_down(cx.listener(|this, _, _, cx| this.skip_intro(cx)))
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.skip_intro(cx)))
             .capture_action(cx.listener(Self::copying))
             .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
                 if this.move_pick(-1, cx)
@@ -3334,6 +3347,9 @@ impl Render for Gray {
                             .overflow_hidden()
                             .when(art.is_some(), |s| s.rounded(ink.round).bg(ink.page))
                             .children(art)
+                            .when(covered_by_art && bare && self.intro_active(), |s| {
+                                s.child(crate::intro::welcome_wash(ink.page))
+                            })
                             .child(strip)
                             .child(
                                 div()
