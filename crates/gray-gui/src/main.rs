@@ -40,6 +40,7 @@ mod parcel;
 mod pictures;
 mod plugins;
 mod prefs;
+mod quote;
 mod recall;
 mod recipe;
 mod remote;

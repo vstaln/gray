@@ -146,7 +146,8 @@ impl Gray {
 
     pub fn jobs_pane(&self, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
         let shown = self.grid.slots().any(|s| s == self.jobs_side);
-        let jobs = &self.conv_at(if shown { self.jobs_side } else { 0 }).jobs;
+        let side = if shown { self.jobs_side } else { 0 };
+        let jobs = &self.conv_at(side).jobs;
         if jobs.list.is_empty() {
             let said = match jobs.refused {
                 true => "This version of Gray cannot list background jobs",
@@ -184,14 +185,12 @@ impl Gray {
                 .p(px(12.))
                 .bg(ink.code)
                 .rounded(ink.round)
-                .font_family(ink.mono.clone())
-                .text_size(ink.mono_size)
-                .line_height(ink.mono_size * 1.6)
                 .text_color(ink.mute)
-                .child(match job.output.is_empty() {
-                    true => "No output yet".to_string(),
-                    false => job.output.clone(),
+                .map(|s| match job.output.is_empty() {
+                    true => s.child("No output yet"),
+                    false => s.child(view::verbatim(("job-text", at), "", &job.output, cx)),
                 });
+            let output = crate::quote::selectable(output, side, cx);
             v_flex()
                 .gap(ink.gap(8.))
                 .when(single, |s| s.flex_1().min_h_0())

@@ -264,7 +264,12 @@ fn card(id: ElementId, text: &str, ink: &Ink, cx: &App) -> Div {
         .child(prose(id, &body.join("\n"), ink.mute, cx))
 }
 
-fn verbatim(id: impl Into<ElementId>, language: &str, text: &str, cx: &App) -> Stateful<Div> {
+pub(crate) fn verbatim(
+    id: impl Into<ElementId>,
+    language: &str,
+    text: &str,
+    cx: &App,
+) -> Stateful<Div> {
     let ink = ink(cx);
     let longest = text
         .lines()
@@ -2329,8 +2334,8 @@ impl Gray {
                                         .on_click(move |_, _, cx| flash::copy(text.clone(), cx)),
                                 ),
                         )
-                    })
-                    .into_any_element();
+                    });
+                let detail = crate::quote::selectable(detail, side, cx).into_any_element();
                 let mut lines = tool.lines(self.prefs.steps().hidden).into_iter();
                 let (_, title, about) = lines.next().unwrap_or_default();
                 let last = lines.len();
