@@ -201,6 +201,46 @@ pub(crate) async fn dispatch_command(
             .await;
             Flow::Continue
         }
+        ReplCommand::Machines(machine) => {
+            let shared = tui.as_ref().map(|(s, _)| s);
+            let picked = match (machine, shared) {
+                (Some(machine), _) => Ok(Some(machine)),
+                (None, Some(shared)) => {
+                    with_modal_sync(Some(shared), || crate::machines::pick(shared))
+                }
+                (None, None) => {
+                    crate::machines::list();
+                    Ok(None)
+                }
+            };
+            let done = picked.and_then(|machine| match machine {
+                Some(machine) => {
+                    if let Some(shared) = shared {
+                        shared.lock().expect("tui lock").set_modal_open(true);
+                    }
+                    let done = super::maintenance::with_terminal(shared, || {
+                        let done = crate::machines::open(&machine);
+                        let _ = crossterm::execute!(
+                            std::io::stdout(),
+                            crossterm::event::EnableBracketedPaste
+                        );
+                        done
+                    });
+                    if let Some(shared) = shared {
+                        shared.lock().expect("tui lock").set_modal_open(false);
+                    }
+                    if done.is_ok() {
+                        say(shared, &format!("Back on this computer, from {machine}"));
+                    }
+                    done
+                }
+                None => Ok(()),
+            });
+            if let Err(e) = done {
+                super::say_err(shared, &format!("{e:#}"));
+            }
+            Flow::Continue
+        }
         ReplCommand::New(initial_prompt) => {
             shutdown_hooks(agent.as_ref()).await;
             *pending_history = std::sync::Arc::new(Vec::new());

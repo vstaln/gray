@@ -46,6 +46,13 @@ pub(crate) const REGISTRY: &[CmdDef] = &[
         surface: CmdSurface::Text,
     },
     CmdDef {
+        name: "machines",
+        desc: "open the sessions on another computer",
+        aliases: &["machine", "remote"],
+        scope: CmdScope::Global,
+        surface: CmdSurface::Local,
+    },
+    CmdDef {
         name: "new",
         desc: "new conversation",
         aliases: &["clear", "reset"],
@@ -314,6 +321,13 @@ pub(crate) fn complete_command_args(
         "context" => complete_context_args(arg_text),
         "plugin" | "plugins" => complete_plugin_args(cmd, arg_text, cwd),
         "sessions" | "resume" => complete_resume_args(cmd, arg_text),
+        "machines" | "machine" | "remote" => {
+            let known = crate::machines::known().into_iter();
+            known
+                .filter(|(name, _)| name.contains(arg_text.trim()))
+                .map(|(name, _)| (format!("{cmd} {name}"), "open its sessions".to_string()))
+                .collect()
+        }
         "agentsmd" | "sys" => complete_agentsmd_args(cmd, arg_text),
         "models" => complete_model_args(cmd, arg_text),
         _ => Vec::new(),
@@ -460,6 +474,8 @@ pub enum ReplCommand {
 
     Resume(ResumeArgs),
 
+    Machines(Option<String>),
+
     Compact(Option<String>),
 
     Undo,
@@ -590,6 +606,7 @@ pub fn parse_command(line: &str) -> ReplCommand {
             "reset" => ReplCommand::Sys(SysAction::Reset),
             _ => ReplCommand::Unknown(t.to_string()),
         },
+        Some("machines") => ReplCommand::Machines(opt(rest)),
         Some("new") => ReplCommand::New(opt(rest)),
         Some("compact") => ReplCommand::Compact(opt(rest)),
         Some("undo") => ReplCommand::Undo,

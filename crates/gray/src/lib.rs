@@ -13,6 +13,7 @@ pub mod keymap;
 pub mod kit_cli;
 pub mod logging;
 pub(crate) mod logo;
+pub mod machines;
 pub(crate) mod mascot;
 pub(crate) mod oneshot;
 pub mod plugin_cli;
@@ -746,6 +747,15 @@ pub enum Commands {
             help = "Forwarded to the installed gateway plugin"
         )]
         args: Vec<String>,
+    },
+
+    #[command(about = "Open the sessions on another computer over SSH, or list your machines")]
+    Machines {
+        #[arg(
+            value_name = "MACHINE",
+            help = "A name from ~/.ssh/config, or user@host"
+        )]
+        machine: Option<String>,
     },
 
     #[command(about = "Trust a directory's .gray/prompts")]

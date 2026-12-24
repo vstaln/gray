@@ -298,6 +298,13 @@ async fn run() -> anyhow::Result<()> {
             gray::Commands::Read { .. } => {
                 unreachable!("read dispatch happens before configuration")
             }
+            gray::Commands::Machines { machine } => {
+                match machine {
+                    Some(machine) => gray::machines::open(&machine)?,
+                    None => gray::machines::list(),
+                }
+                return Ok(());
+            }
             gray::Commands::Trust { dir, revoke } => {
                 return gray::project_trust::run_cli(dir, revoke);
             }
