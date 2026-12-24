@@ -1,0 +1,579 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::notification::Notification;
+use gpui_kit::component::{Sizable, WindowExt, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+use serde_json::{Map, Value, json};
+
+use crate::app::{Act, Choice, Conv, Gray, Kinds, Session, complain, folder_name};
+use crate::follow;
+use crate::icons::GIcon;
+use crate::model::{self, Kind, text_of};
+use crate::prefs;
+use crate::remote;
+use crate::settings::{row, section};
+use crate::theme::Ink;
+
+const EVERY: Duration = Duration::from_secs(10);
+const RESTED: usize = 6;
+
+#[derive(Default)]
+struct Machine {
+    sessions: Vec<Value>,
+    working: HashMap<String, bool>,
+    trouble: Option<String>,
+    asking: bool,
+    skip: usize,
+}
+
+struct Roam {
+    machine: String,
+    path: String,
+    folders: Option<Result<Vec<String>, String>>,
+}
+
+type Catalog = (Value, Vec<(String, String)>);
+
+#[derive(Default)]
+pub struct Machines {
+    list: BTreeMap<String, Machine>,
+    roam: Option<Roam>,
+    pub catalog_of: Option<String>,
+    catalogs: HashMap<Option<String>, Catalog>,
+}
+
+fn file() -> PathBuf {
+    crate::data_dir().join("machines.json")
+}
+
+impl Machines {
+    pub fn load() -> Self {
+        let mut saved = prefs::read_object(&file()).unwrap_or_default();
+        let list = match saved.remove("machines") {
+            Some(Value::Object(list)) => list,
+            _ => Map::new(),
+        };
+        let machine = |sessions: Value| Machine {
+            sessions: sessions.as_array().cloned().unwrap_or_default(),
+            ..Machine::default()
+        };
+        Self {
+            list: list
+                .into_iter()
+                .filter(|(name, _)| remote::proper(name))
+                .map(|(name, sessions)| (name, machine(sessions)))
+                .collect(),
+            ..Self::default()
+        }
+    }
+
+    fn save(&self) {
+        let list = self.list.iter();
+        let list: Map<String, Value> = list
+            .map(|(name, m)| (name.clone(), json!(m.sessions)))
+            .collect();
+        let mut saved = Map::new();
+        saved.insert("machines".into(), list.into());
+        let _ = prefs::write_object(&file(), &saved);
+    }
+
+    pub fn working(&self, id: &str) -> Option<bool> {
+        self.list.values().find_map(|m| m.working.get(id).copied())
+    }
+
+    pub fn told(&self) -> String {
+        match &self.roam {
+            Some(roam) => match &roam.folders {
+                Some(Err(why)) => why.clone(),
+                Some(Ok(_)) => "Nothing matches".into(),
+                None => format!("Connecting to {}", roam.machine),
+            },
+            None => String::new(),
+        }
+    }
+}
+
+pub fn shown(cwd: &Path) -> String {
+    match remote::split(cwd) {
+        Some((machine, path)) => format!("{machine}:{}", path.display()),
+        None => cwd.display().to_string(),
+    }
+}
+
+pub fn named(cwd: &Path) -> Option<String> {
+    let (machine, path) = remote::split(cwd)?;
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+    Some(format!("{} on {machine}", name.unwrap_or("/".into())))
+}
+
+fn title(session: &Value) -> String {
+    ["title", "first_user_text", "last_user_text"]
+        .iter()
+        .filter_map(|k| session[*k].as_str()?.lines().find(|l| !l.trim().is_empty()))
+        .map(|l| l.trim().to_string())
+        .next()
+        .unwrap_or_else(|| "Untitled".into())
+}
+
+fn choice(icon: GIcon, title: String, detail: String, act: Act) -> Choice {
+    Choice {
+        icon,
+        title,
+        detail,
+        group: "",
+        act,
+    }
+}
+
+impl Gray {
+    pub fn machine_folders(&self) -> Vec<Choice> {
+        let browse = |name: &String| {
+            let act = Act::Machine(name.clone());
+            choice(
+                GIcon::FolderOpen,
+                format!("Browse {name}"),
+                String::new(),
+                act,
+            )
+        };
+        let more = choice(
+            GIcon::Plus,
+            "Add a machine".into(),
+            String::new(),
+            Act::Pick(Kinds::Machines),
+        );
+        self.machines
+            .list
+            .keys()
+            .map(browse)
+            .chain([more])
+            .collect()
+    }
+
+    pub fn machine_choices(&self) -> Vec<Choice> {
+        remote::configured()
+            .into_iter()
+            .map(|name| {
+                let icon = match self.machines.list.contains_key(&name) {
+                    true => GIcon::Check,
+                    false => GIcon::SquareTerminal,
+                };
+                choice(icon, name.clone(), String::new(), Act::Machine(name))
+            })
+            .collect()
+    }
+
+    pub fn roam_choices(&self) -> Vec<Choice> {
+        let Some(roam) = &self.machines.roam else {
+            return Vec::new();
+        };
+        let Some(Ok(folders)) = &roam.folders else {
+            return Vec::new();
+        };
+        let here = remote::join(&roam.machine, &roam.path);
+        let go = |path: &Path| Act::Roam(roam.machine.clone(), path.display().to_string());
+        let path = Path::new(&roam.path);
+        let open = format!("Open {}", folder_name(&here));
+        let mut out = vec![choice(
+            GIcon::Check,
+            open,
+            roam.path.clone(),
+            Act::Folder(here),
+        )];
+        out.extend(path.parent().map(|up| {
+            choice(
+                GIcon::ArrowUp,
+                "Up".into(),
+                up.display().to_string(),
+                go(up),
+            )
+        }));
+        out.extend(folders.iter().map(|name| {
+            choice(
+                GIcon::Folder,
+                name.clone(),
+                String::new(),
+                go(&path.join(name)),
+            )
+        }));
+        out
+    }
+
+    pub fn typed_machine(&mut self, query: &str) {
+        let query = query.trim();
+        let roaming = self.machines.roam.as_ref().map(|r| r.machine.clone());
+        let Some(picker) = &mut self.picker else {
+            return;
+        };
+        let found = match picker.kind {
+            Kinds::Machines if remote::proper(query) => choice(
+                GIcon::Plus,
+                format!("Connect to {query}"),
+                String::new(),
+                Act::Machine(query.into()),
+            ),
+            Kinds::Roam if query.starts_with(['/', '~']) => {
+                let Some(machine) = roaming else { return };
+                choice(
+                    GIcon::Folder,
+                    format!("Go to {query}"),
+                    String::new(),
+                    Act::Roam(machine, query.into()),
+                )
+            }
+            _ => return,
+        };
+        let same = |c: &Choice| matches!((&c.act, &found.act), (Act::Machine(a), Act::Machine(b)) if a == b);
+        if !picker.shown.iter().any(same) {
+            picker.shown.push(found);
+        }
+    }
+
+    pub fn roam(
+        &mut self,
+        machine: String,
+        path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.machines.roam = Some(Roam {
+            machine: machine.clone(),
+            path: path.clone(),
+            folders: None,
+        });
+        self.open_picker(Kinds::Roam, window, cx);
+        let asked = json!({"op": "folders", "path": path});
+        let name = machine.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { remote::ask(&name, &asked) });
+        cx.spawn(async move |this, cx| {
+            let said = task.await;
+            let _ = this.update(cx, |this, cx| {
+                let new = said.is_ok() && !this.machines.list.contains_key(&machine);
+                if new {
+                    this.machines
+                        .list
+                        .insert(machine.clone(), Machine::default());
+                    this.machines.save();
+                    this.ask_machine(machine.clone(), cx);
+                }
+                let same = |r: &&mut Roam| r.machine == machine && r.path == path;
+                let Some(roam) = this.machines.roam.as_mut().filter(same) else {
+                    return;
+                };
+                match said {
+                    Ok(said) => {
+                        let names = said["folders"].as_array().into_iter().flatten();
+                        let names = names.filter_map(|n| Some(n.as_str()?.to_string()));
+                        roam.folders = Some(Ok(names.collect()));
+                        roam.path = text_of(&said, "path");
+                    }
+                    Err(problem) => roam.folders = Some(Err(problem.text)),
+                }
+                this.refill(Kinds::Roam, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn forget_machine(&mut self, machine: &str, cx: &mut Context<Self>) {
+        self.machines.list.remove(machine);
+        self.machines.save();
+        let name = machine.to_string();
+        cx.background_executor()
+            .spawn(async move { remote::forget(&name) })
+            .detach();
+        self.sessions
+            .retain(|s| remote::split(&s.cwd).is_none_or(|(m, _)| m != machine));
+        self.sync(cx);
+    }
+
+    pub fn watch_machines(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                let there = this.update(cx, |this, cx| {
+                    let names: Vec<String> = this
+                        .machines
+                        .list
+                        .iter_mut()
+                        .filter_map(|(name, m)| {
+                            m.skip = m.skip.saturating_sub(1);
+                            (m.skip == 0).then(|| name.clone())
+                        })
+                        .collect();
+                    for name in names {
+                        this.ask_machine(name, cx);
+                    }
+                });
+                if there.is_err() {
+                    break;
+                }
+                cx.background_executor().timer(EVERY).await;
+            }
+        })
+        .detach();
+    }
+
+    fn ask_machine(&mut self, name: String, cx: &mut Context<Self>) {
+        let Some(machine) = self.machines.list.get_mut(&name).filter(|m| !m.asking) else {
+            return;
+        };
+        machine.asking = true;
+        let asked = name.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { remote::ask(&asked, &json!({"op": "sessions", "limit": 200})) });
+        cx.spawn(async move |this, cx| {
+            let said = task.await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(machine) = this.machines.list.get_mut(&name) else {
+                    return;
+                };
+                machine.asking = false;
+                let mut changed = false;
+                match said {
+                    Ok(mut said) => {
+                        machine.trouble = None;
+                        let open = said["open"].as_object().into_iter().flatten();
+                        machine.working =
+                            open.map(|(id, busy)| (id.clone(), *busy == true)).collect();
+                        if let Value::Array(sessions) = said["sessions"].take() {
+                            changed = machine.sessions != sessions;
+                            machine.sessions = sessions;
+                        }
+                    }
+                    Err(problem) => {
+                        machine.trouble = Some(problem.text);
+                        machine.working.clear();
+                        machine.skip = RESTED;
+                    }
+                }
+                if changed {
+                    this.machines.save();
+                }
+                this.merge_machines();
+                this.sync(cx);
+            });
+        })
+        .detach();
+    }
+
+    pub fn merge_machines(&mut self) {
+        self.sessions.retain(|s| !remote::far(&s.cwd));
+        let mut known: HashSet<String> = self.sessions.iter().map(|s| s.id.clone()).collect();
+        for (name, machine) in &self.machines.list {
+            for session in &machine.sessions {
+                let id = text_of(session, "id");
+                if known.insert(id.clone()) {
+                    self.sessions.push(Session {
+                        id,
+                        cwd: remote::join(name, &text_of(session, "cwd")),
+                        title: title(session),
+                        at: session["last_message_at"].as_u64().unwrap_or_default(),
+                    });
+                }
+            }
+        }
+        self.sessions.sort_by_key(|s| std::cmp::Reverse(s.at));
+    }
+
+    pub fn swap_catalog(&mut self, cx: &mut Context<Self>) {
+        let machine = remote::split(&self.conv().cwd).map(|(m, _)| m);
+        if machine == self.machines.catalog_of {
+            return;
+        }
+        let old = std::mem::replace(&mut self.machines.catalog_of, machine.clone());
+        let now = self.machines.catalogs.remove(&machine);
+        let fresh = now.is_none();
+        let (catalog, commands) = now.unwrap_or_default();
+        let before = (
+            std::mem::replace(&mut self.catalog, catalog),
+            std::mem::replace(&mut self.commands, commands),
+        );
+        self.machines.catalogs.insert(old, before);
+        if fresh {
+            self.load_catalog(cx);
+        }
+    }
+
+    pub fn join_chat(&self, key: usize, cx: &mut Context<Self>) {
+        let me = cx.weak_entity();
+        cx.defer(move |cx| {
+            let Some(main) = cx.windows().into_iter().next() else {
+                return;
+            };
+            let _ = main.update(cx, |_, window, cx| {
+                let _ = me.update(cx, |this, cx| {
+                    if !this.ensure_engine(key, window, cx)
+                        && let Some(conv) = this.by_key(key)
+                    {
+                        conv.loading = false;
+                    }
+                    this.sync(cx);
+                });
+            });
+        });
+    }
+
+    pub fn adrift(&self, key: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(conv) = self.known(key).filter(|c| c.away.is_some()) else {
+            return false;
+        };
+        conv.hurry();
+        let machine = remote::split(&conv.cwd).map(|(m, _)| m).unwrap_or_default();
+        let said = format!("Not connected to {machine}. Try again when it is back.");
+        window.push_notification(Notification::new().message(said), cx);
+        true
+    }
+
+    pub fn no_files(&self, paths: &[PathBuf], window: &mut Window, cx: &mut App) -> bool {
+        let Some((machine, _)) = remote::split(&self.conv().cwd) else {
+            return false;
+        };
+        let refused = !paths.iter().all(|path| remote::far(path));
+        if refused {
+            complain(
+                format!("Files on this computer cannot be sent to {machine} yet."),
+                window,
+                cx,
+            );
+        }
+        refused
+    }
+
+    pub fn far_away(&self, id: &str, window: &mut Window, cx: &mut App) -> bool {
+        let session = self.sessions.iter().find(|s| s.id == id);
+        let away = session.is_some_and(|s| remote::far(&s.cwd));
+        if away {
+            complain(remote::NOT_YET.into(), window, cx);
+        }
+        away
+    }
+
+    pub fn heard_far(&mut self, key: usize, row: &Value, cx: &mut Context<Self>) -> bool {
+        let side = self.side_of(key);
+        let Some((machine, _)) = self.known(key).and_then(|c| remote::split(&c.cwd)) else {
+            return false;
+        };
+        if ["turn_start", "turn_end"].contains(&row["type"].as_str().unwrap_or_default()) {
+            self.ask_machine(machine, cx);
+        }
+        let Some(conv) = self.by_key(key) else {
+            return false;
+        };
+        match row["type"].as_str().unwrap_or_default() {
+            "snapshot" => {
+                let first = std::mem::take(&mut conv.loading);
+                conv.recount(row);
+                conv.welcome(&row["hello"]);
+                self.sync(cx);
+                if let Some(side) = side.filter(|_| first) {
+                    self.arrive(side, cx);
+                }
+                true
+            }
+            "hello" => {
+                conv.welcome(row);
+                true
+            }
+            "answered" => {
+                conv.ask.take_if(|ask| ask.id == row["ask_id"]);
+                true
+            }
+            "turn_start" => {
+                conv.ask = None;
+                if row["elsewhere"] == true {
+                    conv.wait_behind();
+                }
+                false
+            }
+            "turn_end" => {
+                if let (Some(took), Some(turn)) = (row["took"].as_u64(), conv.turns.last_mut()) {
+                    turn.started = model::now().saturating_sub(took);
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
+    pub fn machine_rows(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        let rows = self.machines.list.iter().map(|(name, machine)| {
+            let gone = name.clone();
+            let remove = Button::new(SharedString::from(format!("forget-{name}")))
+                .ghost()
+                .small()
+                .label("Remove")
+                .on_click(cx.listener(move |this, _, _, cx| this.forget_machine(&gone, cx)));
+            v_flex()
+                .child(row(name.clone(), remove, ink))
+                .when_some(machine.trouble.clone(), |s, trouble| {
+                    s.child(div().py(ink.gap(6.)).text_color(ink.del).child(trouble))
+                })
+        });
+        let rows: Vec<Div> = rows.collect();
+        let add = Button::new("add-machine")
+            .ghost()
+            .small()
+            .label("Add a machine")
+            .on_click(
+                cx.listener(|this, _, window, cx| this.act(Act::Pick(Kinds::Machines), window, cx)),
+            );
+        v_flex()
+            .child(section("Other machines", ink))
+            .children(rows)
+            .child(h_flex().py(ink.gap(8.)).child(add))
+    }
+}
+
+impl Conv {
+    fn recount(&mut self, row: &Value) {
+        let waiting = self.turns.pop_if(|t| t.running && !t.confirmed);
+        let items = row["items"].as_array().cloned().unwrap_or_default();
+        let running = row["running"] == true;
+        let mut turns = model::from_history(&items);
+        if running {
+            follow::resume(&mut turns, &items);
+        }
+        for (new, old) in turns.iter_mut().zip(&self.turns) {
+            new.open = old.open;
+            new.changed = old.changed;
+            for (a, b) in new.items.iter_mut().zip(&old.items) {
+                a.open = b.open;
+            }
+        }
+        let asked = |t: &model::Turn| {
+            t.items.iter().find_map(|i| match &i.kind {
+                Kind::User { text, .. } => Some(text.trim().to_string()),
+                _ => None,
+            })
+        };
+        let taken = !self.owes("prompt")
+            && waiting.as_ref().and_then(asked) == turns.last().and_then(asked);
+        let waiting = waiting.filter(|_| !taken);
+        if let Some(end) = items.iter().rfind(|i| i["usage"].is_object()) {
+            self.usage.look(&end["usage"]);
+        }
+        self.running = running || waiting.is_some();
+        self.turns = turns;
+        self.turns.extend(waiting);
+        self.ask = None;
+    }
+
+    fn wait_behind(&mut self) {
+        let Some(turn) = self.turns.pop_if(|t| t.running && !t.confirmed) else {
+            return;
+        };
+        for item in turn.items {
+            if let Kind::User { text, files } = item.kind {
+                self.sent_already(text, files);
+            }
+        }
+    }
+}

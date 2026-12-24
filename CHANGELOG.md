@@ -6,6 +6,8 @@
 - **Pictures the model looks at show in the chat.** The desktop app draws them under the step that opened them, live and in old chats. Click one to open it.
 - **Antigravity models show the Antigravity logo** beside the message box, and the Claude and Antigravity logos are in their own colors.
 - **Plugin timers in the desktop app take any number.** A setting with a time shows a box for it next to its switch.
+- **The desktop app can run chats on another machine over SSH.** Choose the folder button, then "Add a machine". A turn keeps running there when the connection drops or the window closes, and the window catches up when it is back. The other machine needs this version of gray.
+- **`gray serve` keeps those chats running.** The desktop app starts it over SSH when it is needed, it opens no network port, and it ends by itself when nothing is running.
 
 ### Changed
 - **Steps in the desktop app fold into one line that says what was done**, like `2 thoughts, 5 commands, 3 files read`. It opens in place, so the chat no longer jumps, and finished replies show the same counts. Tools are now folded by default; Settings can still list them.

@@ -13,6 +13,7 @@ use serde_json::json;
 
 use crate::app::{Act, Gray, folder_name};
 use crate::icons::GIcon;
+use crate::remote;
 use crate::theme::ink;
 
 const LIMIT: u64 = 2_000_000;
@@ -114,6 +115,56 @@ fn read(path: &Path) -> Result<String, Shown> {
     }
 }
 
+fn far_walk(cwd: &Path, open: &BTreeSet<PathBuf>) -> Vec<Node> {
+    let open: Vec<&Path> = open
+        .iter()
+        .filter_map(|p| p.strip_prefix(cwd).ok())
+        .collect();
+    let Some(Ok(said)) = remote::look(cwd, "files", json!({"open": open})) else {
+        return Vec::new();
+    };
+    let nodes = said["files"].as_array().into_iter().flatten();
+    nodes
+        .filter_map(|node| {
+            Some(Node {
+                path: cwd.join(node["path"].as_str()?),
+                name: node["name"].as_str()?.to_string(),
+                depth: node["depth"].as_u64()? as usize,
+                folder: node["folder"] == true,
+            })
+        })
+        .collect()
+}
+
+fn far_read(cwd: &Path, path: &Path) -> Result<String, Shown> {
+    let gone = Shown::Nothing("This file is gone");
+    let Some((_, inner)) = remote::split(path) else {
+        return Err(gone);
+    };
+    let said = match remote::look(cwd, "read", json!({"path": inner})) {
+        Some(Ok(said)) => said,
+        _ => return Err(Shown::Nothing("The machine did not answer")),
+    };
+    if let Some(data) = said["picture"].as_str() {
+        return Err(match remote::keep_picture(path, data) {
+            Some(()) => Shown::Picture,
+            None => Shown::Nothing("This picture cannot be shown"),
+        });
+    }
+    if let Some(text) = said["text"].as_str() {
+        return Ok(text.to_string());
+    }
+    Err(match said["nothing"].as_str() {
+        Some("This file is empty") => Shown::Nothing("This file is empty"),
+        Some("This file is not text") => Shown::Nothing("This file is not text"),
+        Some("This file is too large to show here") => {
+            Shown::Nothing("This file is too large to show here")
+        }
+        Some("This file cannot be read") => Shown::Nothing("This file cannot be read"),
+        _ => gone,
+    })
+}
+
 impl Gray {
     pub fn load_tree(&mut self, cx: &mut Context<Self>) {
         let cwd = self.conv_at(0).cwd.clone();
@@ -125,8 +176,17 @@ impl Gray {
         let viewed = self.viewed.as_ref().map(|(path, _)| path.clone());
         let task = cx.background_executor().spawn(async move {
             let mut out = Vec::new();
-            walk(&cwd, &open, 0, &mut out);
-            (cwd, open, out, viewed.map(|path| (read(&path), path)))
+            let shown = match remote::far(&cwd) {
+                true => {
+                    out = far_walk(&cwd, &open);
+                    viewed.map(|path| (far_read(&cwd, &path), path))
+                }
+                false => {
+                    walk(&cwd, &open, 0, &mut out);
+                    viewed.map(|path| (read(&path), path))
+                }
+            };
+            (cwd, open, out, shown)
         });
         cx.spawn(async move |this, cx| {
             let (cwd, open, tree, viewed) = task.await;

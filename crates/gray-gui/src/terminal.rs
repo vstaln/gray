@@ -19,6 +19,7 @@ use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_s
 
 use crate::app::{Conv, Gray};
 use crate::icons::GIcon;
+use crate::remote;
 use crate::theme::{ink, px};
 
 const PAD: f32 = 12.;
@@ -169,8 +170,19 @@ impl Terminal {
 
     fn start(&mut self, cx: &mut Context<Self>) -> Result<(), Box<dyn std::error::Error>> {
         let pair = native_pty_system().openpty(self.size.into())?;
-        let mut command = CommandBuilder::new_default_prog();
-        command.cwd(&self.cwd);
+        let mut command = match remote::shell(&self.cwd) {
+            Some(args) => {
+                let mut ssh = CommandBuilder::new("ssh");
+                ssh.args(args);
+                ssh.cwd(crate::app::home());
+                ssh
+            }
+            None => {
+                let mut shell = CommandBuilder::new_default_prog();
+                shell.cwd(&self.cwd);
+                shell
+            }
+        };
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
         let mut reader = pair.master.try_clone_reader()?;

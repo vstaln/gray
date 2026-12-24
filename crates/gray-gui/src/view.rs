@@ -13,6 +13,7 @@ use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconNamed, Sizable, h_
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::remote;
 use crate::theme::{px, scale};
 use serde_json::Value;
 
@@ -616,6 +617,9 @@ impl Gray {
         let id = id.to_string();
         let pinned = self.pinned.contains(&id);
         let archived = self.archived.contains(&id);
+        let here = |s: &&app::Session| s.id == id;
+        let far = self.sessions.iter().find(here);
+        let far = far.is_some_and(|s| remote::far(&s.cwd));
         move |menu, _, _| {
             let item = |name, icon: GIcon, act: fn(String) -> Act| {
                 choice(&me, name, act(id.clone())).icon(icon)
@@ -627,13 +631,15 @@ impl Gray {
                     GIcon::Pin,
                     Act::Pin,
                 ))
-                .item(item("Rename", GIcon::Compose, Act::Rename))
+                .when(!far, |menu| {
+                    menu.item(item("Rename", GIcon::Compose, Act::Rename))
+                })
                 .item(item(
                     if archived { "Unarchive" } else { "Archive" },
                     GIcon::Archive,
                     Act::Archive,
                 ))
-                .map(|menu| aside::items(menu, &me, &id))
+                .when(!far, |menu| aside::items(menu, &me, &id))
         }
     }
 
@@ -1855,6 +1861,10 @@ impl Gray {
                 Kinds::Undo | Kinds::History if self.search.read(cx).value().is_empty() => {
                     "No messages yet".into()
                 }
+                Kinds::Roam => self.machines.told(),
+                Kinds::Machines if self.search.read(cx).value().is_empty() => {
+                    "Type the machine as user@host".into()
+                }
                 _ => "Nothing matches".into(),
             };
             return Some(
@@ -2164,7 +2174,11 @@ impl Gray {
                     .id(("file", i))
                     .group("file")
                     .relative()
-                    .child(img(path.clone()).size(px(56.)).object_fit(ObjectFit::Cover))
+                    .child(
+                        img(remote::picture(path).unwrap_or_default())
+                            .size(px(56.))
+                            .object_fit(ObjectFit::Cover),
+                    )
                     .child(
                         div()
                             .absolute()
@@ -2187,7 +2201,7 @@ impl Gray {
         let bar = h_flex()
             .p(px(8.))
             .gap(px(4.))
-            .when(sub.is_none(), |s| {
+            .when(sub.is_none() && !remote::far(&conv.cwd), |s| {
                 s.child(self.icon_button("attach", GIcon::Clip, "Attach", Act::Attach, cx))
             })
             .child(
@@ -2504,6 +2518,7 @@ impl Gray {
             .when_some(conv.trouble.clone(), |s, trouble| {
                 s.child(line(ink.del, trouble))
             })
+            .when_some(conv.away.clone(), |s, away| s.child(line(ink.warn, away)))
             .when(setup, |s| s.child(line(ink.warn, NO_MODEL.into())))
             .when(
                 side == 0 && !conv.blank() && self.pane != Some("widget"),
@@ -2601,6 +2616,7 @@ impl Gray {
     fn whereabouts(&self, side: usize, cx: &mut Context<Self>) -> Div {
         let ink = ink(cx);
         let conv = self.conv_at(side);
+        let far = remote::far(&conv.cwd);
         h_flex()
             .pb(px(8.))
             .gap(px(4.))
@@ -2630,17 +2646,21 @@ impl Gray {
                         .px(px(10.))
                         .gap(px(7.))
                         .min_w_0()
-                        .cursor_pointer()
-                        .hover(|s| s.bg(ink.hover))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.at = 0;
-                            this.open_picker(Kinds::Branches, window, cx)
-                        }))
+                        .when(!far, |s| {
+                            s.cursor_pointer()
+                                .hover(|s| s.bg(ink.hover))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.at = 0;
+                                    this.open_picker(Kinds::Branches, window, cx)
+                                }))
+                        })
                         .bg(ink.page.opacity(0.6))
                         .rounded(ink.round)
                         .child(Icon::new(GIcon::Branch).size(px(15.)))
                         .child(div().min_w_0().truncate().child(branch))
-                        .child(Icon::new(GIcon::ChevronDown).size(px(12.))),
+                        .when(!far, |s| {
+                            s.child(Icon::new(GIcon::ChevronDown).size(px(12.)))
+                        }),
                 )
             })
     }
@@ -2820,7 +2840,7 @@ impl Gray {
                             .min_h_0()
                             .p(px(20.))
                             .child(
-                                img(path.clone())
+                                img(remote::picture(path).unwrap_or_default())
                                     .size_full()
                                     .object_fit(ObjectFit::ScaleDown),
                             )
@@ -2845,6 +2865,7 @@ impl Gray {
             .child(
                 self.topbar(Some(title), hidden, cx)
                     .children(file.into_iter().flat_map(|path| {
+                        let shown = if remote::far(&path) { 1 } else { 2 };
                         [
                             self.icon_button(
                                 "add-file",
@@ -2861,6 +2882,8 @@ impl Gray {
                                 cx,
                             ),
                         ]
+                        .into_iter()
+                        .take(shown)
                     }))
                     .child(self.icon_button("close-pane", GIcon::Close, "Close", Act::Unpane, cx)),
             )
@@ -3037,7 +3060,10 @@ fn printed(text: &str, ink: &Ink) -> Div {
 fn pictures(files: &[PathBuf]) -> Div {
     let mut out = h_flex().flex_wrap().gap(px(8.));
     for path in files {
-        out = out.child(img(path.clone()).max_w(px(220.)).max_h(px(160.)));
+        let Some(path) = remote::picture(path) else {
+            continue;
+        };
+        out = out.child(img(path).max_w(px(220.)).max_h(px(160.)));
     }
     out
 }

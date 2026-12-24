@@ -8,15 +8,20 @@ use std::time::{Duration, Instant};
 use async_channel::{Receiver, Sender, unbounded};
 use serde_json::{Value, json};
 
+use crate::link::Link;
+use crate::remote;
+
 pub enum EngineMsg {
     Row(Value),
     Died(String),
+    Link(Option<String>),
 }
 
 pub struct Engine {
     stdin: Option<ChildStdin>,
     child: Option<Child>,
     next_req: u64,
+    link: Option<Link>,
 }
 
 pub fn binary() -> String {
@@ -64,6 +69,12 @@ pub fn query_with_plugins(cwd: &Path, requests: &[Value]) -> Answers {
 }
 
 fn ask(cwd: &Path, args: &[&str], requests: &[Value]) -> Answers {
+    let far = json!({"plugins": args.is_empty(), "requests": requests});
+    if let Some(said) = remote::look(cwd, "query", far) {
+        let mut said = said.map_err(|p| p.text)?;
+        let answers = said["answers"].as_array().cloned().unwrap_or_default();
+        return Ok((said["hello"].take(), answers));
+    }
     let mut child = command(cwd, args)
         .stderr(Stdio::null())
         .spawn()
@@ -103,6 +114,15 @@ fn ask(cwd: &Path, args: &[&str], requests: &[Value]) -> Answers {
 
 impl Engine {
     pub fn spawn(cwd: &Path, session: Option<&str>) -> Result<(Self, Receiver<EngineMsg>), String> {
+        if let Some((link, rx)) = Link::open(cwd, session) {
+            let engine = Self {
+                stdin: None,
+                child: None,
+                next_req: 1,
+                link: Some(link),
+            };
+            return Ok((engine, rx));
+        }
         let args: Vec<&str> = session.map(|s| vec!["--session", s]).unwrap_or_default();
         let mut child = command(cwd, &args)
             .stderr(Stdio::piped())
@@ -133,6 +153,7 @@ impl Engine {
                 stdin: child.stdin.take(),
                 child: Some(child),
                 next_req: 1,
+                link: None,
             },
             rx,
         ))
@@ -142,15 +163,28 @@ impl Engine {
         let id = self.next_req;
         self.next_req += 1;
         row["id"] = json!(id);
+        if let Some(link) = &self.link {
+            link.send(row);
+            return id;
+        }
         if let Some(stdin) = &mut self.stdin {
             let _ = writeln!(stdin, "{row}").and_then(|_| stdin.flush());
         }
         id
     }
+
+    pub fn hurry(&self) {
+        if let Some(link) = &self.link {
+            link.hurry();
+        }
+    }
 }
 
 impl Drop for Engine {
     fn drop(&mut self) {
+        if self.link.is_some() {
+            return;
+        }
         self.request(json!({"type": "shutdown"}));
         self.stdin = None;
         let Some(mut child) = self.child.take() else {

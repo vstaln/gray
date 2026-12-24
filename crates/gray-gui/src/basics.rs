@@ -124,5 +124,6 @@ impl Gray {
             .children(rows(&ENGINE))
             .child(section("Terminal", ink))
             .children(rows(&TERMINAL))
+            .child(self.machine_rows(ink, cx))
     }
 }

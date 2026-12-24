@@ -1,5 +1,5 @@
 pub(crate) mod events;
-mod history;
+pub(crate) mod history;
 pub mod protocol;
 mod requests;
 mod rewind;

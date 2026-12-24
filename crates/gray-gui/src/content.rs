@@ -44,6 +44,9 @@ struct Hit {
 
 fn find(cwd: &Path, query: &str, running: &Mutex<Running>) -> Vec<Hit> {
     let mut found: Vec<Hit> = Vec::new();
+    if crate::remote::far(cwd) {
+        return found;
+    }
     let mut grep = Command::new("git");
     grep.arg("-C").arg(cwd).arg("grep");
     match git::top(cwd) {

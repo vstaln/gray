@@ -25,10 +25,12 @@ use crate::git;
 use crate::icons::{self, GIcon};
 use crate::jobs::Jobs;
 use crate::live::{self, Sight};
+use crate::machines::{self, Machines};
 use crate::model::{self, Fold, Kind, Level, Row, Turn, clock, day, text_of};
 use crate::plugins::{self, Field, Plugin};
 use crate::prefs::{self, COMMANDS, Prefs, Shortcut, ZOOM};
 use crate::recall::{self, Recall};
+use crate::remote;
 use crate::slash::{self, Route};
 use crate::studio::{Do, Question, Studio};
 use crate::subagents::Subagent;
@@ -263,6 +265,7 @@ pub struct Conv {
     reading: usize,
     misread: bool,
     rest: Option<Instant>,
+    pub away: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -271,6 +274,8 @@ pub enum Kinds {
     Models,
     Efforts,
     Folders,
+    Machines,
+    Roam,
     Branches,
     Slash,
     Files,
@@ -321,6 +326,8 @@ pub enum Act {
     Folder(PathBuf),
     Branch(String, bool),
     Browse,
+    Machine(String),
+    Roam(String, String),
     Model(String, String),
     Effort(String),
     Pick(Kinds),
@@ -417,7 +424,8 @@ pub struct Gray {
     pub branch: Option<String>,
     listing: bool,
     list_again: bool,
-    catalog: Value,
+    pub machines: Machines,
+    pub catalog: Value,
     pub cataloguing: bool,
     pub commands: Vec<(String, String)>,
     pub unconfigured: bool,
@@ -508,6 +516,9 @@ pub fn home() -> PathBuf {
 }
 
 pub fn folder_name(path: &Path) -> String {
+    if let Some(name) = machines::named(path) {
+        return name;
+    }
     if path == home() {
         return "Home".into();
     }
@@ -534,7 +545,7 @@ fn sentence(about: &str) -> String {
 }
 
 fn reading_dir(cwd: &Path) -> PathBuf {
-    if cwd.is_dir() {
+    if cwd.is_dir() || remote::far(cwd) {
         cwd.to_path_buf()
     } else {
         home()
@@ -616,7 +627,7 @@ impl Gray {
             .filter(|f| f.is_dir())
             .or(launched)
             .or_else(|| saved["folder"].as_str().map(PathBuf::from))
-            .filter(|f| f.is_dir())
+            .filter(|f| f.is_dir() || remote::far(f))
             .unwrap_or_else(home);
         let talks = [(); 2].map(|_| {
             let list = ListState::new(0, ListAlignment::Top, px(600.));
@@ -786,6 +797,7 @@ impl Gray {
             branch: None,
             listing: false,
             list_again: false,
+            machines: Machines::load(),
             catalog: Value::Null,
             cataloguing: false,
             commands: Vec::new(),
@@ -882,6 +894,7 @@ impl Gray {
         this.load_catalog(cx);
         this.watch_widget(cx);
         this.watch_sessions(cx);
+        this.watch_machines(cx);
         this.watch_shown(window, cx);
         this.watch_subagents(window, cx);
         cx.spawn_in(window, async move |this, cx| {
@@ -966,7 +979,8 @@ impl Gray {
 
     pub fn open_elsewhere(&self, id: &str) -> Option<bool> {
         let mine = self.of_session(id).is_some_and(|c| c.engine.is_some());
-        self.live.get(id).copied().filter(|_| !mine)
+        let live = self.live.get(id).copied();
+        live.or_else(|| self.machines.working(id)).filter(|_| !mine)
     }
 
     pub fn working_elsewhere(&self, side: usize) -> bool {
@@ -1657,6 +1671,7 @@ impl Gray {
     }
 
     pub fn sync(&mut self, cx: &mut Context<Self>) {
+        self.swap_catalog(cx);
         let steps = self.prefs.steps();
         for side in 0..self.talks.len() {
             let rows = match self.known(self.talks[side].key) {
@@ -1714,7 +1729,7 @@ impl Gray {
         };
     }
 
-    fn arrive(&mut self, side: usize, cx: &mut Context<Self>) {
+    pub fn arrive(&mut self, side: usize, cx: &mut Context<Self>) {
         let talk = &self.talks[side];
         let key = talk.key;
         let place = self
@@ -2053,6 +2068,9 @@ impl Gray {
         let Some(conv) = self.by_key(key).filter(|c| c.engine.is_none()) else {
             return;
         };
+        if remote::far(&conv.cwd) && conv.session.is_some() {
+            return self.join_chat(key, cx);
+        }
         conv.reading = reading;
         let (dir, session) = (reading_dir(&conv.cwd), conv.session.clone());
         let sight = session.as_deref().map(live::sight);
@@ -2085,7 +2103,8 @@ impl Gray {
                 match answer {
                     Ok((hello, answers)) => {
                         conv.greet(&hello);
-                        unconfigured = hello["unconfigured"].as_bool();
+                        let here = !remote::far(&conv.cwd);
+                        unconfigured = hello["unconfigured"].as_bool().filter(|_| here);
                         if first || std::mem::take(&mut conv.misread) {
                             conv.trouble = None;
                         }
@@ -2169,7 +2188,7 @@ impl Gray {
                             at: s["last_message_at"].as_u64().unwrap_or_default(),
                         })
                         .collect();
-                    this.sessions.sort_by_key(|s| std::cmp::Reverse(s.at));
+                    this.merge_machines();
                     if let Some(wanted) = &mut this.resume {
                         let known = |id: &String| this.sessions.iter().any(|s| s.id == *id);
                         let newest = this.sessions.first().map(|s| s.id.clone());
@@ -2185,7 +2204,8 @@ impl Gray {
         .detach();
     }
 
-    fn load_catalog(&mut self, cx: &mut Context<Self>) {
+    pub fn load_catalog(&mut self, cx: &mut Context<Self>) {
+        let machine = self.machines.catalog_of.clone();
         let dir = reading_dir(&self.conv().cwd);
         self.cataloguing = true;
         let task = cx.background_executor().spawn(async move {
@@ -2196,6 +2216,9 @@ impl Gray {
             let (models, commands) = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.cataloguing = false;
+                if this.machines.catalog_of != machine {
+                    return;
+                }
                 if let Ok((_, answers)) = commands {
                     const HIDDEN: [&str; 6] =
                         ["new", "sessions", "update", "reload", "agentsmd", "help"];
@@ -2349,7 +2372,18 @@ impl Gray {
                 };
                 return self.lost(key, reason, window, cx);
             }
+            EngineMsg::Link(away) => {
+                conv.loading &= away.is_none();
+                conv.away = away;
+                return;
+            }
             EngineMsg::Row(row) => row,
+        };
+        if self.heard_far(key, &row, cx) {
+            return;
+        }
+        let Some(conv) = self.by_key(key) else {
+            return;
         };
         let kind = row["type"].as_str().unwrap_or_default().to_string();
         let id = row["session_id"].as_str();
@@ -2632,13 +2666,19 @@ impl Gray {
     }
 
     fn lost(&mut self, key: usize, reason: String, window: &mut Window, cx: &mut Context<Self>) {
-        let taken = reason.contains(follow::TAKEN);
+        let far = self.known(key).is_some_and(|c| remote::far(&c.cwd));
+        let taken = !far && reason.contains(follow::TAKEN);
+        let reason = match far && reason.contains(follow::TAKEN) {
+            true => "This chat is open in another Gray on that machine. Close it there, then open it here again.".into(),
+            false => reason,
+        };
         if !taken && !reason.is_empty() && self.known(key).is_some_and(|c| c.running) {
             self.tell(key, "Failed".into(), window, cx);
         }
         let Some(conv) = self.by_key(key) else { return };
         conv.release();
         conv.running = false;
+        conv.loading = false;
         conv.ask = None;
         self.undo.take_if(|u| u.key == key);
         let Some(conv) = self.by_key(key) else { return };
@@ -2903,6 +2943,7 @@ impl Gray {
         if query.trim().is_empty() {
             self.start_gallery();
         }
+        self.typed_machine(query);
         self.sync(cx);
     }
 
@@ -2948,15 +2989,19 @@ impl Gray {
                 _ => Vec::new(),
             },
             Kinds::Subagents => self.subagent_choices(),
+            Kinds::Machines => self.machine_choices(),
+            Kinds::Roam => self.roam_choices(),
             Kinds::Folders => {
                 let mut seen = BTreeSet::new();
                 let mut out = vec![choice(GIcon::FolderOpen, "Browse", "", Act::Browse)];
+                out.extend(self.machine_folders());
                 for session in &self.sessions {
-                    if session.cwd.is_dir() && seen.insert(&session.cwd) {
+                    let there = session.cwd.is_dir() || remote::far(&session.cwd);
+                    if there && seen.insert(&session.cwd) {
                         out.push(choice(
                             GIcon::Folder,
                             &folder_name(&session.cwd),
-                            &session.cwd.display().to_string(),
+                            &machines::shown(&session.cwd),
                             Act::Folder(session.cwd.clone()),
                         ));
                     }
@@ -3421,6 +3466,8 @@ impl Gray {
                 Kinds::Efforts => "Effort",
                 Kinds::Folders => "Folder",
                 Kinds::Branches => "Branch",
+                Kinds::Machines => "Machine, or user@host",
+                Kinds::Roam => "Folder on the machine",
                 Kinds::TextFonts | Kinds::CodeFonts => "Font",
                 Kinds::Themes => "Theme",
                 Kinds::Bindable | Kinds::Placeable => "Command",
@@ -3491,6 +3538,7 @@ impl Gray {
                 self.talks[1].key = 0;
                 self.at = 0;
                 self.pane = Some("file");
+                let path = remote::placed(&self.conv_at(0).cwd, path);
                 self.view_file(path, cx);
                 self.refocus(window, cx);
             }
@@ -3498,6 +3546,7 @@ impl Gray {
                 self.act(Act::File(path), window, cx);
                 self.goto = Some(line);
             }
+            Act::Reveal(path) if remote::far(&path) => {}
             Act::Reveal(path) => cx.open_with_system(&path),
             Act::Add(path) => {
                 self.at = 0;
@@ -3610,6 +3659,8 @@ impl Gray {
                 self.reread(key, cx);
             }
             Act::Browse => self.browse(true, window, cx),
+            Act::Machine(name) => return self.roam(name, String::new(), window, cx),
+            Act::Roam(name, path) => return self.roam(name, path, window, cx),
             Act::Attach => self.browse(false, window, cx),
             Act::Model(..) if self.refuse(key, "Change the model", window, cx) => {}
             Act::Effort(_) if self.refuse(key, "Change the effort", window, cx) => {}
@@ -3671,6 +3722,7 @@ impl Gray {
                 }
                 self.save_window();
             }
+            Act::Rename(id) if self.far_away(&id, window, cx) => {}
             Act::Rename(id) => {
                 let title = self.sessions.iter().find(|s| s.id == id);
                 let title = title.map(|s| s.title.clone()).unwrap_or_default();
@@ -3884,6 +3936,9 @@ impl Gray {
     }
 
     pub fn attach(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
+        if self.no_files(paths, window, cx) {
+            return;
+        }
         for path in paths {
             let image = path
                 .extension()
@@ -3968,6 +4023,9 @@ impl Gray {
             .trim()
             .to_string();
         if text.is_empty() && self.conv().bare() || self.conv().loading {
+            return;
+        }
+        if self.adrift(self.conv().key, window, cx) {
             return;
         }
         self.recall = None;
@@ -4670,6 +4728,7 @@ impl Gray {
             "statuses": conv.statuses,
             "jobs": conv.jobs.shown(),
             "trouble": conv.trouble,
+            "away": conv.away,
             "unconfigured": self.unconfigured,
             "rows": shown[0],
             "following": self.talks[0].list.is_following_tail(),
@@ -4786,6 +4845,7 @@ impl Conv {
         self.ready = false;
         self.generation = 0;
         self.aside = None;
+        self.away = None;
         self.outbox.clear();
         self.pending.clear();
         self.jobs = Jobs::default();
@@ -4810,6 +4870,40 @@ impl Conv {
 
     pub fn live(&self) -> bool {
         self.engine.is_some()
+    }
+
+    pub fn hurry(&self) {
+        if let Some(engine) = &self.engine {
+            engine.hurry();
+        }
+    }
+
+    pub fn owes(&self, kind: &str) -> bool {
+        self.outbox.iter().any(|(k, _)| *k == kind)
+    }
+
+    pub fn sent_already(&mut self, text: String, files: Vec<PathBuf>) {
+        let req = self.pending.iter().find(|(_, k)| **k == "prompt");
+        let mut prompt = Prompt::new(text, files);
+        prompt.req = req.map(|(id, _)| *id);
+        prompt.sent = true;
+        self.queued.insert(0, prompt);
+    }
+
+    pub fn welcome(&mut self, hello: &Value) {
+        if hello.is_object() {
+            self.greet(hello);
+        }
+        self.ready = true;
+        let machine = remote::split(&self.cwd).map(|(m, _)| m).unwrap_or_default();
+        self.trouble = (hello["unconfigured"] == true).then(|| {
+            format!(
+                "No model is connected on {machine}. Run gray there in a terminal and type /models."
+            )
+        });
+        for (kind, row) in std::mem::take(&mut self.outbox) {
+            self.post(kind, row);
+        }
     }
 
     pub fn post(&mut self, kind: &'static str, row: Value) -> Option<u64> {
@@ -4900,7 +4994,8 @@ impl Conv {
             turn.running = true;
             return;
         }
-        let mut turn = Turn::new(model::now());
+        let ago = row["ago"].as_u64().unwrap_or_default();
+        let mut turn = Turn::new(model::now().saturating_sub(ago));
         turn.running = true;
         turn.confirmed = true;
         match items {
