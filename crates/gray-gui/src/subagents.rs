@@ -454,7 +454,7 @@ impl Gray {
                         this.stopping.insert(run, Some(said));
                     }
                     if let Some(machine) = far {
-                        this.ask_subagents(&machine, cx);
+                        this.ask_subagents(machine, cx);
                     }
                     this.refill(Kinds::Subagents, cx);
                     this.sync(cx);
