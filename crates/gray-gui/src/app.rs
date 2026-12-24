@@ -360,6 +360,7 @@ pub enum Act {
     File(PathBuf),
     Line(PathBuf, usize),
     Reveal(PathBuf),
+    Edit(PathBuf),
     Add(PathBuf),
     Beside(String),
     Below(String),
@@ -1599,6 +1600,7 @@ impl Gray {
                 Act::Show(*key)
             }
             "folder" => Act::Pick(Kinds::Folders),
+            "editor" => Act::Edit(self.conv().cwd.clone()),
             "model" => Act::Pick(Kinds::Models),
             "effort" if self.efforts().is_empty() => {
                 let said = match self.cataloguing {
@@ -3981,6 +3983,7 @@ impl Gray {
                 complain(remote::NOT_YET.into(), window, cx);
             }
             Act::Reveal(path) => cx.open_with_system(&path),
+            Act::Edit(path) => self.edit(&path, window, cx),
             Act::Add(path) => {
                 self.at = 0;
                 self.attach(&[path], window, cx);

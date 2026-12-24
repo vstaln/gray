@@ -3445,7 +3445,7 @@ impl Gray {
         h_flex()
             .pb(px(8.))
             .gap(px(4.))
-            .child(
+            .child(crate::editor::menu(
                 h_flex()
                     .id("folder")
                     .h(ink.row(30.))
@@ -3462,7 +3462,9 @@ impl Gray {
                         this.at = side;
                         this.open_picker(Kinds::Folders, window, cx)
                     })),
-            )
+                conv.cwd.clone(),
+                cx,
+            ))
             .when_some(branch, |s, branch| {
                 s.child(
                     h_flex()
@@ -3708,13 +3710,20 @@ impl Gray {
             .child(
                 self.topbar(Some(title), hidden, cx)
                     .children(file.into_iter().flat_map(|path| {
-                        let shown = if remote::far(&path) { 1 } else { 2 };
+                        let shown = if remote::far(&path) { 1 } else { 3 };
                         [
                             self.icon_button(
                                 "add-file",
                                 GIcon::Clip,
                                 "Add to message",
                                 Act::Add(path.clone()),
+                                cx,
+                            ),
+                            self.icon_button(
+                                "edit-file",
+                                GIcon::Compose,
+                                "Open in editor",
+                                Act::Edit(path.clone()),
                                 cx,
                             ),
                             self.icon_button(

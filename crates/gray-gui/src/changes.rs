@@ -12,7 +12,7 @@ use gpui_kit::component::{Disableable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use crate::app::{Gray, complain};
+use crate::app::{Act, Gray, complain};
 use crate::git::{self, Desk, Lost};
 use crate::icons::GIcon;
 use crate::theme::{ink, px};
@@ -429,12 +429,27 @@ impl Gray {
         cx: &mut Context<Self>,
     ) -> impl Fn(&DiffFile, &mut Window, &mut App) -> Div + 'static + use<> {
         let me = cx.weak_entity();
-        let (far, turn) = (remote::far(&self.conv_at(0).cwd), self.review.turn);
+        let cwd = &self.conv_at(0).cwd;
+        let top = cwd.ancestors().find(|d| d.join(".git").exists());
+        let top = top.unwrap_or(cwd).to_path_buf();
+        let (far, turn) = (remote::far(cwd), self.review.turn);
         let desk = self.desk();
         let (busy, asking) = (self.review.busy, self.review.asking.is_some());
         let working = desk.as_ref().is_some_and(|d| self.busy_here(&d.top));
         move |file, _, _| {
-            let row = h_flex().flex_none().gap(px(2.));
+            let row = h_flex().flex_none().gap(px(2.)).when(!far, |s| {
+                let (me, path) = (me.clone(), top.join(file.path().as_ref()));
+                s.child(
+                    Button::new("edit")
+                        .ghost()
+                        .xsmall()
+                        .label("Open in editor")
+                        .on_click(move |_, window, cx| {
+                            let act = Act::Edit(path.clone());
+                            let _ = me.update(cx, |this, cx| this.act(act, window, cx));
+                        }),
+                )
+            });
             let paths = touched(file);
             let entries = desk.iter().flat_map(|d| d.entries.iter());
             let entries: Vec<_> = entries.filter(|(p, _)| paths.contains(p)).collect();
