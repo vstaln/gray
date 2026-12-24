@@ -16,6 +16,7 @@ use gpui_kit::*;
 
 use crate::remote;
 use crate::theme::{px, scale};
+use crate::worktree;
 use serde_json::{Value, json};
 
 use crate::actions;
@@ -856,6 +857,8 @@ impl Gray {
         let archived = self.archived.contains(&id);
         let here = |s: &&app::Session| s.id == id;
         let far = self.sessions.iter().find(here);
+        let tree = far.and_then(|s| worktree::of(&s.cwd));
+        let tree = tree.is_some_and(|w| w.root.is_dir());
         let far = far.is_some_and(|s| remote::far(&s.cwd));
         move |menu, _, _| {
             let item = |name, icon: GIcon, act: fn(String) -> Act| {
@@ -878,6 +881,9 @@ impl Gray {
                     Act::Archive,
                 ))
                 .when(!far, |menu| aside::items(menu, &me, &id))
+                .when(tree, |menu| {
+                    menu.item(item("Remove worktree", GIcon::Branch, Act::RemoveWorktree))
+                })
         }
     }
 
@@ -978,7 +984,10 @@ impl Gray {
                     .into_any_element()
             }),
         };
-        let folder = folder_name(&session.cwd);
+        let mut folder = folder_name(&session.cwd);
+        if let Some(branch) = worktree::label(&session.cwd) {
+            folder = format!("{folder} · {branch}");
+        }
         let card =
             v_flex()
                 .id(SharedString::from(format!("s-{id}")))
@@ -3253,6 +3262,8 @@ impl Gray {
         let ink = ink(cx);
         let conv = self.conv_at(side);
         let far = remote::far(&conv.cwd);
+        let branch = self.branch.clone().filter(|_| side == 0);
+        let branch = branch.filter(|_| worktree::of(&conv.cwd).is_none());
         h_flex()
             .pb(px(8.))
             .gap(px(4.))
@@ -3274,7 +3285,7 @@ impl Gray {
                         this.open_picker(Kinds::Folders, window, cx)
                     })),
             )
-            .when_some(self.branch.clone().filter(|_| side == 0), |s, branch| {
+            .when_some(branch, |s, branch| {
                 s.child(
                     h_flex()
                         .id("branch")
@@ -3299,6 +3310,7 @@ impl Gray {
                         }),
                 )
             })
+            .children(self.worktree_choice(side, cx))
     }
 
     pub fn welcome(&self, side: usize, cx: &mut Context<Self>) -> Div {
@@ -3409,6 +3421,24 @@ impl Gray {
                     .font_weight(FontWeight::MEDIUM)
                     .when(self.at != side, |s| s.text_color(ink.mute))
                     .child(self.title_of(conv)),
+            )
+            .children(
+                worktree::label(&conv.cwd)
+                    .filter(|_| !conv.blank())
+                    .map(|branch| {
+                        h_flex()
+                            .min_w_0()
+                            .gap(px(5.))
+                            .text_size(ink.size(13.))
+                            .text_color(ink.mute)
+                            .child(Icon::new(GIcon::Branch).size(px(13.)))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(format!("Worktree · {branch}")),
+                            )
+                    }),
             )
             .children(ended.map(|said| {
                 div()
