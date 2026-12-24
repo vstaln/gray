@@ -3908,6 +3908,7 @@ impl Gray {
                 self.goto = Some(line);
             }
             Act::Reveal(path) if remote::far(&path) => {
+                self.put_down(window, cx);
                 complain(remote::NOT_YET.into(), window, cx);
             }
             Act::Reveal(path) => cx.open_with_system(&path),
