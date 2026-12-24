@@ -6,7 +6,7 @@ use gpui_kit::*;
 use crate::app::{Act, Gray, Kinds};
 use crate::icons::GIcon;
 use crate::theme::{ink, px, scale};
-use crate::view::{Carried, lift};
+use crate::view::{Carried, lift, pane_width};
 
 pub const SLOTS: usize = 8;
 const PICK: usize = SLOTS;
@@ -439,6 +439,23 @@ impl Gray {
         self.painted = (0., 0., false);
     }
 
+    pub fn span(&self, slot: usize) -> f32 {
+        let (room, _, paned) = self.painted;
+        if self.home {
+            return room;
+        }
+        let room = match paned {
+            true => room - pane_width(self.pane_width, room),
+            false => room,
+        };
+        let lanes = &self.grid.lanes;
+        if room < WIDTH * lanes.len() as f32 {
+            return room;
+        }
+        let at = self.grid.find(slot).and_then(|(l, _)| lanes.get(l));
+        at.map_or(room, |lane| room * lane.share)
+    }
+
     pub fn grid_view(&mut self, room: f32, cx: &mut Context<Self>) -> AnyElement {
         let ink = ink(cx);
         let mut grid = self.grid.clone();
@@ -486,11 +503,11 @@ impl Gray {
                         let title = self.chat_title(slot, &ink);
                         let close = Act::Leave(slot);
                         self.topbar(Some(title), false, cx)
-                            .id("bar")
+                            .id(("bar", slot))
                             .on_drag(held, lift(cx.weak_entity()))
                             .when(self.grid.many(), |s| {
                                 s.child(self.icon_button(
-                                    "close-chat",
+                                    ("close-chat", slot),
                                     GIcon::Close,
                                     "Close",
                                     close,

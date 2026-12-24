@@ -778,8 +778,8 @@ pub fn paint(skin: &Skin, prefs: &Prefs, window: &mut Window, cx: &mut App) {
     t.list_active_border = gpui_kit::transparent_black();
     t.selection = accent.opacity(0.28);
     t.button_primary = accent;
-    t.button_primary_hover = accent;
-    t.button_primary_active = accent;
+    t.button_primary_hover = hex(mix(shade.accent, shade.page, 0.12));
+    t.button_primary_active = hex(mix(shade.accent, shade.page, 0.24));
     t.button_primary_foreground = t.primary_foreground;
     t.table = page;
     t.table_even = if lines { page } else { hex(shade.code) };

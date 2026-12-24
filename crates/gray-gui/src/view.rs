@@ -1,6 +1,5 @@
 use std::ops::Range;
 use std::path::PathBuf;
-use std::time::Duration;
 
 use gpui_kit::base::TextViewStyle;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -359,36 +358,6 @@ pub fn spinner(color: Hsla) -> Spinner {
         .color(color)
 }
 
-pub fn shimmer(text: String, ink: &Ink) -> AnyElement {
-    let (base, bright) = (ink.mute, ink.text);
-    let count = text.chars().count() as f32;
-    div()
-        .with_animation(
-            "shimmer",
-            Animation::new(Duration::from_secs(2)).repeat(),
-            move |s, delta| {
-                let at = delta * (count + 20.) - 10.;
-                let lit = text
-                    .char_indices()
-                    .enumerate()
-                    .filter_map(|(i, (from, c))| {
-                        let far = (i as f32 - at).abs() / 5.;
-                        let glow = 0.45 * (1. + (std::f32::consts::PI * far).cos());
-                        (far < 1.).then(|| {
-                            let style = HighlightStyle {
-                                color: Some(base.blend(bright.opacity(glow))),
-                                ..HighlightStyle::default()
-                            };
-                            (from..from + c.len_utf8(), style)
-                        })
-                    });
-                let words = StyledText::new(text.clone()).with_highlights(lit.collect::<Vec<_>>());
-                s.text_color(base).child(words)
-            },
-        )
-        .into_any_element()
-}
-
 fn fade(color: Hsla) -> Background {
     linear_gradient(
         90.,
@@ -666,9 +635,7 @@ impl Gray {
         if conv.is_some_and(|c| c.ask.is_some()) {
             Some(word("Waiting", ink.warn))
         } else if conv.is_some_and(|c| c.running) || self.open_elsewhere(session) == Some(true) {
-            let word = shimmer("Working".into(), ink);
-            let word = div().flex_none().text_size(ink.size(12.)).child(word);
-            Some(word.into_any_element())
+            Some(word("Working", ink.mute))
         } else if self.unread.contains(session) {
             let mark = div().size(px(7.)).flex_none().bg(ink.text);
             Some(mark.into_any_element())
@@ -861,7 +828,10 @@ impl Gray {
                 .child(Input::new(input).appearance(false).small().p_0()),
             None => {
                 let title = match self.working(id) {
-                    true => shimmer(session.title.clone(), &ink),
+                    true => div()
+                        .text_color(ink.mute)
+                        .child(session.title.clone())
+                        .into_any_element(),
                     false => session.title.clone().into_any_element(),
                 };
                 faded(title, rest, over, "session")
@@ -906,7 +876,6 @@ impl Gray {
             self.busy_subagents(id).or_else(|| Some(ago(session.at)))
         };
         let folder = folder_name(&session.cwd);
-        let from = when.map_or(folder.clone(), |when: String| format!("{folder} · {when}"));
         let card =
             v_flex()
                 .id(SharedString::from(format!("s-{id}")))
@@ -966,12 +935,14 @@ impl Gray {
                         .when(naming.is_none(), |s| s.child(dots)),
                 )
                 .child(
-                    div()
+                    h_flex()
                         .w_full()
-                        .truncate()
+                        .justify_between()
+                        .gap(px(8.))
                         .text_size(ink.size(12.))
                         .text_color(ink.mute)
-                        .child(from),
+                        .child(div().min_w_0().truncate().child(folder))
+                        .children(when.map(|when| div().flex_none().child(when))),
                 )
                 .context_menu(menu);
         div().w_full().px(px(8.)).pb(ink.gap(1.)).child(card)
@@ -979,7 +950,7 @@ impl Gray {
 
     pub fn icon_button(
         &self,
-        id: &'static str,
+        id: impl Into<ElementId>,
         icon: GIcon,
         about: &'static str,
         act: Act,
@@ -1020,7 +991,7 @@ impl Gray {
                 .child(self.icon_button(
                     "new-top",
                     GIcon::Compose,
-                    "New session",
+                    "New chat",
                     Act::New,
                     cx,
                 ))
@@ -1048,7 +1019,14 @@ impl Gray {
     fn strip(&self, hidden: bool, over_art: bool, cx: &mut Context<Self>) -> Div {
         let ink = ink(cx);
         let front = self.settings.is_none() && !self.home;
-        let mut tabs = h_flex().min_w_0().h_full();
+        let blank = ink.side.opacity(if over_art { 0. } else { 1. });
+        let mut tabs = h_flex()
+            .id("tabs")
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_x_scroll()
+            .bg(blank);
         for key in &self.tabs {
             let key = *key;
             let Some(conv) = self.convs.iter().find(|c| c.key == key) else {
@@ -1140,8 +1118,12 @@ impl Gray {
                 None => tab.into_any_element(),
             });
         }
-        let blank = ink.side.opacity(if over_art { 0. } else { 1. });
-        let square = |button: Button| button.h_full().w(ink.row(40.)).bg(blank);
+        let seat = if over_art {
+            ink.page.opacity(0.6)
+        } else {
+            blank
+        };
+        let square = |button: Button| button.flex_none().h_full().w(ink.row(40.)).bg(seat);
         h_flex()
             .relative()
             .flex_none()
@@ -1179,7 +1161,6 @@ impl Gray {
                     cx,
                 )))
             })
-            .child(div().relative().flex_1().h_full().bg(blank))
     }
 
     fn row(&mut self, side: usize, ix: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -1259,17 +1240,12 @@ impl Gray {
             return None;
         }
         let rows = conv.queued.iter().enumerate().map(|(q, prompt)| {
-            let mut said = first_line(&prompt.text);
-            if !prompt.files.is_empty() {
-                let files = match prompt.files.len() {
-                    1 => "1 file".to_string(),
-                    n => format!("{n} files"),
-                };
-                said = match said.is_empty() {
-                    true => files,
-                    false => format!("{said} · {files}"),
-                };
-            }
+            let said = first_line(&prompt.text);
+            let files = match prompt.files.len() {
+                0 => None,
+                1 => Some("1 file".to_string()),
+                n => Some(format!("{n} files")),
+            };
             let ours = prompt.relay.is_none();
             let turns = ours && prompt.steers() && conv.running;
             let when = match &prompt.relay {
@@ -1295,7 +1271,20 @@ impl Gray {
                 .pr(px(8.))
                 .gap(px(8.))
                 .text_size(ink.size(14.))
-                .child(div().min_w_0().flex_1().truncate().child(said))
+                .child(
+                    h_flex()
+                        .min_w_0()
+                        .flex_1()
+                        .gap(px(8.))
+                        .when(!said.is_empty(), |s| {
+                            s.child(div().min_w_0().truncate().child(said))
+                        })
+                        .children(
+                            files.map(|files| {
+                                div().flex_none().text_color(ink.mute).child(files)
+                            }),
+                        ),
+                )
                 .when(!prompt.passing(), |s| {
                     s.child(
                         h_flex()
@@ -1432,6 +1421,15 @@ impl Gray {
         .size(px(13.))
     }
 
+    fn chevron(open: bool, group: &'static str, ink: &Ink) -> Div {
+        let bright = ink.text;
+        div()
+            .flex_none()
+            .text_color(ink.mute)
+            .group_hover(group, move |s| s.text_color(bright))
+            .child(Self::fold(open))
+    }
+
     fn head(&self, side: usize, t: usize, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
         let conv = self.conv_at(side);
         let turn = &conv.turns[t];
@@ -1455,10 +1453,7 @@ impl Gray {
                 false => ink.mute,
             })
             .when(turn.running && !waiting, |s| s.child(spinner(ink.mute)))
-            .child(div().flex_none().child(match turn.running && !waiting {
-                true => shimmer(said, ink),
-                false => said.into_any_element(),
-            }))
+            .child(div().flex_none().child(said))
             .when(!subject.is_empty(), |s| {
                 s.child(
                     div()
@@ -1475,7 +1470,7 @@ impl Gray {
                     div()
                         .flex_none()
                         .text_color(ink.mute.opacity(0.7))
-                        .child(format!("·  {}", took(spent))),
+                        .child(took(spent)),
                 )
             })
             .when(!turn.running && turn.foldable(steps), |s| {
@@ -1486,18 +1481,11 @@ impl Gray {
                     false => tally.said(),
                 };
                 s.when(!said.is_empty(), |s| {
-                    s.child(div().min_w_0().truncate().child(format!("·  {said}")))
+                    s.child(div().min_w_0().truncate().child(said))
                 })
                 .cursor_pointer()
                 .hover(|s| s.text_color(ink.text))
-                .child(
-                    div()
-                        .flex_none()
-                        .when(!open, |s| {
-                            s.invisible().group_hover("head", |s| s.visible())
-                        })
-                        .child(Self::fold(open)),
-                )
+                .child(Self::chevron(open, "head", ink))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.toggle(side, Row::Head(t), cx);
                     this.refocus(window, cx)
@@ -1589,7 +1577,9 @@ impl Gray {
                     on == t && !item.asks()
                 }
             });
-        let last = t + 1 == self.conv_at(side).turns.len();
+        let conv = self.conv_at(side);
+        let last = t + 1 == conv.turns.len();
+        let again = last && !conv.running && self.subagent(conv).is_none();
         h_flex()
             .min_h(ink.size(24.))
             .flex_wrap()
@@ -1629,6 +1619,24 @@ impl Gray {
                         ),
                 )
             })
+            .when(again, |s| {
+                s.child(
+                    Button::new(("retry", t))
+                        .ghost()
+                        .xsmall()
+                        .child(
+                            div()
+                                .text_size(ink.size(12.))
+                                .text_color(ink.mute)
+                                .child("Retry"),
+                        )
+                        .tooltip("Run this turn again")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.at = side;
+                            this.act(Act::Slash("retry".into()), window, cx)
+                        })),
+                )
+            })
             .into_any_element()
     }
 
@@ -1664,7 +1672,7 @@ impl Gray {
             Kind::Compacted => div()
                 .text_size(ink.size(13.))
                 .text_color(ink.mute)
-                .child("Context compacted")
+                .child("Earlier messages summarized")
                 .into_any_element(),
             Kind::Relay {
                 from,
@@ -1784,10 +1792,7 @@ impl Gray {
                 } else {
                     Icon::new(GIcon::Effort).size(px(14.)).into_any_element()
                 };
-                let title = match live {
-                    true => shimmer("Thinking".into(), ink),
-                    false => "Thought".into_any_element(),
-                };
+                let title = if live { "Thinking" } else { "Thought" }.into_any_element();
                 let thought = div()
                     .text_size(ink.size(14.))
                     .line_height(ink.size(22.))
@@ -1838,8 +1843,17 @@ impl Gray {
                 let asks = !(asked.trim().is_empty() || titled && !output.is_empty());
                 let language = if shell { "bash" } else { "" };
                 let lines = input.lines().count() + output.lines().count();
+                let copied = self
+                    .unfolded(side, t, i)
+                    .then(|| match output.is_empty() {
+                        true => input.clone(),
+                        false => output.to_string(),
+                    })
+                    .filter(|text| !text.is_empty());
                 let detail = div()
                     .id(id("detail"))
+                    .group("card")
+                    .relative()
                     .my(px(4.))
                     .border(ink.edge)
                     .border_color(ink.line)
@@ -1897,6 +1911,26 @@ impl Gray {
                                 }),
                         )
                     })
+                    .when_some(copied, |s, text| {
+                        s.child(
+                            div()
+                                .absolute()
+                                .top(px(6.))
+                                .right(px(6.))
+                                .rounded(ink.round)
+                                .bg(ink.code)
+                                .invisible()
+                                .group_hover("card", |s| s.visible())
+                                .child(
+                                    Button::new(id("copy-card"))
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(Icon::new(GIcon::Copy).text_color(ink.mute))
+                                        .tooltip("Copy")
+                                        .on_click(move |_, _, cx| flash::copy(text.clone(), cx)),
+                                ),
+                        )
+                    })
                     .into_any_element();
                 let (mut title, about) = tool.label();
                 if let Some(exit) = &tool.exit {
@@ -1904,10 +1938,7 @@ impl Gray {
                 } else if tool.failed {
                     title = format!("{title}, failed");
                 }
-                let title = match tool.done || asking {
-                    true => title.into_any_element(),
-                    false => shimmer(title, ink),
-                };
+                let title = title.into_any_element();
                 let step = self.step((side, t, i), glyph, title, about, detail, ink, cx);
                 if tool.images.is_empty() {
                     return step;
@@ -1971,14 +2002,6 @@ impl Gray {
             summary
         };
         let lit = self.find_title(side, (t, i), &summary, ink);
-        let slot = || {
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-        };
         v_flex()
             .child(
                 h_flex()
@@ -1996,23 +2019,18 @@ impl Gray {
                     }))
                     .child(
                         div()
-                            .relative()
                             .size(px(16.))
                             .flex_none()
-                            .child(slot().group_hover("step", |s| s.invisible()).child(glyph))
-                            .child(
-                                slot()
-                                    .invisible()
-                                    .group_hover("step", |s| s.visible())
-                                    .child(Self::fold(open)),
-                            ),
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(glyph),
                     )
                     .child(div().flex_none().child(title))
                     .when(!summary.is_empty(), |s| {
                         s.child(
                             div()
                                 .min_w_0()
-                                .flex_1()
                                 .truncate()
                                 .map(|s| match spoken {
                                     true => s.text_color(ink.mute),
@@ -2022,7 +2040,8 @@ impl Gray {
                                 })
                                 .child(StyledText::new(summary).with_highlights(lit)),
                         )
-                    }),
+                    })
+                    .child(Self::chevron(open, "step", ink)),
             )
             .when(open, |s| s.child(detail))
             .into_any_element()
@@ -2053,7 +2072,7 @@ impl Gray {
                     }
                 }
                 Kinds::Bindable | Kinds::Placeable if self.commands.is_empty() => {
-                    "Slash commands appear here once a session has started.".into()
+                    "Start a chat to use slash commands".into()
                 }
                 _ if picker.seek.is_some() => return None,
                 Kinds::Undo | Kinds::History if self.search.read(cx).value().is_empty() => {
@@ -2177,7 +2196,7 @@ impl Gray {
 
     fn chip(
         &self,
-        id: &'static str,
+        id: (&'static str, usize),
         logo: Option<AnyElement>,
         label: String,
         kind: Kinds,
@@ -2187,6 +2206,7 @@ impl Gray {
         div()
             .id(id)
             .h(ink.row(28.))
+            .flex_shrink_1()
             .min_w_0()
             .max_w(px(220.))
             .px(px(8.))
@@ -2210,6 +2230,13 @@ impl Gray {
         let laned = self.search.read(cx).value().trim().is_empty();
         let lanes = self.lanes();
         let many = lanes.len() > 1;
+        let conv = self.conv_at(side);
+        let clip = self.subagent(conv).is_none() && !remote::far(&conv.cwd);
+        let inset = if clip { 40. } else { 8. };
+        let room = (self.span(side) - 56.).clamp(200., self.prefs.width().1);
+        let width = room.min(if many { 540. } else { 370. });
+        let shift = (width + inset - room).clamp(0., inset);
+        let snug = many && width < 400.;
         let column = lanes.into_iter().enumerate().map(|(i, (id, name))| {
             let here = laned && id == picker.lane;
             let logo = match id.as_str() {
@@ -2218,9 +2245,11 @@ impl Gray {
                 _ => brands::logo(brands::provider(&id, &name), 15., ink),
             };
             let gone = self.removable(&id).then(|| (cx.weak_entity(), id.clone()));
-            let row = lane_row(("lane", i), here, logo, name, ink).on_click(
-                cx.listener(move |this, _, window, cx| this.show_lane(id.clone(), window, cx)),
-            );
+            let row = lane_row(("lane", i), here, logo, name.clone(), ink)
+                .when(snug, |s| s.tooltip(whole(name)))
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.show_lane(id.clone(), window, cx)),
+                );
             match gone {
                 Some((me, id)) => row
                     .context_menu(move |menu, _, _| {
@@ -2230,11 +2259,13 @@ impl Gray {
                 None => row.into_any_element(),
             }
         });
-        let column = lanes_column(ink).children(column);
+        let column = lanes_column(ink)
+            .when(snug, |s| s.w(px(52.)))
+            .children(column);
         let panel = h_flex()
             .items_start()
             .occlude()
-            .w(px(if many { 540. } else { 370. }))
+            .w(px(width))
             .h(px(380.))
             .border(ink.edge)
             .border_color(ink.line)
@@ -2265,7 +2296,7 @@ impl Gray {
             div()
                 .absolute()
                 .top(px(-8.))
-                .left_0()
+                .left(px(-shift))
                 .child(deferred(menu).with_priority(1))
                 .into_any_element(),
         )
@@ -2381,12 +2412,12 @@ impl Gray {
         for (i, path) in conv.files.iter().enumerate() {
             files = files.child(
                 div()
-                    .id(("file", i))
+                    .id(SharedString::from(format!("file-{side}-{i}")))
                     .group("file")
                     .relative()
                     .child(
                         div()
-                            .id(("held", i))
+                            .id(SharedString::from(format!("held-{side}-{i}")))
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 let all = lens::sized(&this.conv_at(side).files);
@@ -2408,7 +2439,7 @@ impl Gray {
                             .invisible()
                             .group_hover("file", |s| s.visible())
                             .child(
-                                Button::new(("drop", i))
+                                Button::new(SharedString::from(format!("drop-{side}-{i}")))
                                     .xsmall()
                                     .icon(GIcon::Close)
                                     .tooltip("Remove")
@@ -2420,10 +2451,11 @@ impl Gray {
             );
         }
         let bar = h_flex()
+            .overflow_hidden()
             .p(px(8.))
             .gap(px(4.))
             .when(sub.is_none() && !remote::far(&conv.cwd), |s| {
-                s.child(self.icon_button("attach", GIcon::Clip, "Attach", Act::Attach, cx))
+                s.child(self.icon_button(("attach", side), GIcon::Clip, "Attach", Act::Attach, cx))
             })
             .child(
                 div()
@@ -2433,13 +2465,13 @@ impl Gray {
                         let name = self.model_name(conv);
                         let brand = brands::serving(&conv.model, &name, &conv.provider);
                         let logo = brands::logo(brand, 14., &ink);
-                        s.child(self.chip("model", Some(logo), name, Kinds::Models, &ink, cx))
+                        s.child(self.chip(("model", side), Some(logo), name, Kinds::Models, &ink, cx))
                     })
                     .when(
                         sub.is_none() && conv.model.is_empty() && self.has_offers(),
                         |s| {
                             let name = "Connect a model".to_string();
-                            s.child(self.chip("model", None, name, Kinds::Models, &ink, cx))
+                            s.child(self.chip(("model", side), None, name, Kinds::Models, &ink, cx))
                         },
                     )
                     .children(self.model_menu(side, &ink, cx)),
@@ -2450,8 +2482,9 @@ impl Gray {
                     s.child(
                         div()
                             .relative()
+                            .min_w_0()
                             .child(self.chip(
-                                "effort",
+                                ("effort", side),
                                 None,
                                 effort_name(&conv.effort),
                                 Kinds::Efforts,
@@ -2485,7 +2518,8 @@ impl Gray {
                 } else {
                     (GIcon::ArrowUp, "Send")
                 };
-                Button::new(if stop { "stop" } else { "send" })
+                Button::new((if stop { "stop" } else { "send" }, side))
+                    .flex_none()
                     .size(px(32.))
                     .p_0()
                     .border_0()
@@ -2810,7 +2844,7 @@ impl Gray {
                                 .justify_center()
                                 .child(
                                     self.icon_button(
-                                        "latest",
+                                        ("latest", side),
                                         GIcon::ArrowDown,
                                         "Latest",
                                         Act::Stop,
@@ -3289,7 +3323,7 @@ pub fn choice(me: &WeakEntity<Gray>, name: &'static str, act: Act) -> PopupMenuI
     })
 }
 
-fn pane_width(width: f32, room: f32) -> f32 {
+pub fn pane_width(width: f32, room: f32) -> f32 {
     width.clamp(300., (room - 380.).max(300.))
 }
 
@@ -3448,6 +3482,10 @@ impl Render for Gray {
                     cx.stop_propagation();
                 }
             }))
+            .drag_over::<ExternalPaths>({
+                let mark = ink.pick;
+                move |s, _, _, _| s.border_2().border_color(mark)
+            })
             .on_drop(cx.listener(
                 |this, paths: &ExternalPaths, window, cx| match this.settings {
                     Some(app::Tab::Appearance) => this.hang(paths.paths(), window, cx),
