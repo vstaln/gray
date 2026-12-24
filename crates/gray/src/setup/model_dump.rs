@@ -34,9 +34,9 @@ fn bounded<T: Send + 'static>(d: Duration, f: impl FnOnce() -> T + Send + 'stati
     rx.recv_timeout(d).ok()
 }
 
-type Detected = std::collections::BTreeMap<String, super::catalog::Detected>;
+pub(super) type Detected = std::collections::BTreeMap<String, super::catalog::Detected>;
 
-fn rail_ctx(
+pub(super) fn rail_ctx(
     config: &Config,
 ) -> (
     Vec<PaneProvider>,
@@ -231,6 +231,7 @@ fn build_model_catalog(config: &Config, mode: DumpModels) -> Value {
                 "active": provider_is_active(p, config),
                 "connected": p.connected,
                 "detected": p.detected,
+                "removable": p.removable,
                 "models": ordered_rows(
                     p,
                     config,
@@ -247,6 +248,7 @@ fn build_model_catalog(config: &Config, mode: DumpModels) -> Value {
             .find(|p| provider_is_active(p, config))
             .map(|p| p.item.id.clone()),
         "providers": providers,
+        "offers": super::offers::list(&rail),
     })
 }
 

@@ -25,6 +25,7 @@ use crate::app::{
 };
 use crate::aside;
 use crate::brands;
+use crate::connect::OFFERS;
 use crate::dither::gauge;
 use crate::files::Shown;
 use crate::find;
@@ -2059,6 +2060,7 @@ impl Gray {
                     "No messages yet".into()
                 }
                 Kinds::Roam => self.machines.told(),
+                Kinds::Connect => self.join_said()?,
                 Kinds::Password => "Used once to add your SSH key there. It is not saved.".into(),
                 Kinds::Machines if self.search.read(cx).value().is_empty() => {
                     "Type the machine as user@host".into()
@@ -2082,7 +2084,10 @@ impl Gray {
             .overflow_y_scroll()
             .track_scroll(&picker.scroll)
             .p(px(8.));
-        let trouble = self.machines.trouble(picker.kind);
+        let trouble = match picker.kind {
+            Kinds::Connect => self.join_said(),
+            kind => self.machines.trouble(kind),
+        };
         body = body.children(trouble.map(|why| {
             div()
                 .flex_none()
@@ -2103,6 +2108,9 @@ impl Gray {
                 Act::Model(from, id) if models => {
                     let brand = brands::model(id, &choice.title, from);
                     Some(brands::logo(brand, 15., &ink))
+                }
+                Act::Connect(id) if models => {
+                    Some(brands::logo(brands::provider(id, &choice.title), 15., &ink))
                 }
                 _ => None,
             };
@@ -2204,13 +2212,23 @@ impl Gray {
         let many = lanes.len() > 1;
         let column = lanes.into_iter().enumerate().map(|(i, (id, name))| {
             let here = laned && id == picker.lane;
-            let logo = match id == RECENT {
-                true => brands::mark(GIcon::Clock.path(), 15., ink).into_any_element(),
-                false => brands::logo(brands::provider(&id, &name), 15., ink),
+            let logo = match id.as_str() {
+                RECENT => brands::mark(GIcon::Clock.path(), 15., ink).into_any_element(),
+                OFFERS => brands::mark(GIcon::Plus.path(), 15., ink).into_any_element(),
+                _ => brands::logo(brands::provider(&id, &name), 15., ink),
             };
-            lane_row(("lane", i), here, logo, name, ink).on_click(
+            let gone = self.removable(&id).then(|| (cx.weak_entity(), id.clone()));
+            let row = lane_row(("lane", i), here, logo, name, ink).on_click(
                 cx.listener(move |this, _, window, cx| this.show_lane(id.clone(), window, cx)),
-            )
+            );
+            match gone {
+                Some((me, id)) => row
+                    .context_menu(move |menu, _, _| {
+                        menu.item(choice(&me, "Disconnect", Act::Disconnect(id.clone())))
+                    })
+                    .into_any_element(),
+                None => row.into_any_element(),
+            }
         });
         let column = lanes_column(ink).children(column);
         let panel = h_flex()
@@ -2417,6 +2435,13 @@ impl Gray {
                         let logo = brands::logo(brand, 14., &ink);
                         s.child(self.chip("model", Some(logo), name, Kinds::Models, &ink, cx))
                     })
+                    .when(
+                        sub.is_none() && conv.model.is_empty() && self.has_offers(),
+                        |s| {
+                            let name = "Connect a model".to_string();
+                            s.child(self.chip("model", None, name, Kinds::Models, &ink, cx))
+                        },
+                    )
                     .children(self.model_menu(side, &ink, cx)),
             )
             .when(

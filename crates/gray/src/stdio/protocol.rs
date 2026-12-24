@@ -8,6 +8,8 @@ pub(crate) enum Request {
     Approve,
     ListCommands,
     ListModels,
+    Connect,
+    Disconnect,
     SetModel,
     Status,
     ListSessions,
@@ -23,7 +25,7 @@ pub(crate) enum Request {
 }
 
 impl Request {
-    const ALL: [Request; 20] = [
+    const ALL: [Request; 22] = [
         Request::Prompt,
         Request::Command,
         Request::Steer,
@@ -32,6 +34,8 @@ impl Request {
         Request::Approve,
         Request::ListCommands,
         Request::ListModels,
+        Request::Connect,
+        Request::Disconnect,
         Request::SetModel,
         Request::Status,
         Request::ListSessions,
@@ -86,6 +90,16 @@ impl Request {
                 "list_models",
                 "`live?`",
                 "the catalog schema of `gray --dump-models`, with this session's effort levels",
+            ),
+            Request::Connect => (
+                "connect",
+                "`provider` or `base_url`, `key?`",
+                "connect a provider from the catalog's `offers`, or a server at `base_url`, without switching to it; answers with the connected `provider`, or with `needs`: `key` (ask again with one) or `terminal` (`run` = the sign-in command to run in a terminal); a browser sign-in can take 5 minutes",
+            ),
+            Request::Disconnect => (
+                "disconnect",
+                "`provider`",
+                "forget a connected provider's key or sign-in",
             ),
             Request::SetModel => (
                 "set_model",

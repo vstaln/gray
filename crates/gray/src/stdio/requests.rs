@@ -234,6 +234,13 @@ pub(crate) async fn list_models(config: &Config, v: &Value, id: &Value) {
     }
 }
 
+pub(crate) fn connected(id: &Value, said: Result<Value, String>) {
+    match said {
+        Ok(answer) => emit_result(id, true, answer),
+        Err(e) => emit_result(id, false, json!({"error": e})),
+    }
+}
+
 pub(crate) async fn set_model(
     sess: &mut Session,
     config: &mut Config,

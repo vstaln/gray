@@ -116,7 +116,7 @@ pub(crate) struct PaneProvider {
     pub(crate) list_key: String,
     pub(crate) connected: bool,
     native_connected: bool,
-    removable: bool,
+    pub(crate) removable: bool,
     pub(crate) installed: Option<InstalledProvider>,
     pub(crate) detected: bool,
     pub(crate) install: Option<String>,

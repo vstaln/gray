@@ -8,6 +8,7 @@ mod assets;
 mod basics;
 mod brands;
 mod changes;
+mod connect;
 mod content;
 mod dither;
 mod engine;

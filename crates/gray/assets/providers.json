@@ -1477,6 +1477,12 @@
    ],
    "key_url": "https://openrouter.ai/keys"
   },
+  "opencode": {
+   "vars": [
+    "OPENCODE_API_KEY"
+   ],
+   "key_url": "https://opencode.ai/auth"
+  },
   "deepseek": {
    "vars": [
     "DEEPSEEK_API_KEY"

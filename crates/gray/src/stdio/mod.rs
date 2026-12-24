@@ -809,6 +809,16 @@ pub async fn run_stdio_mode(
                         requests::list_models(config, &v, &id).await;
                         Ok(())
                     }
+                    Some(Request::Connect) => {
+                        requests::connected(&id, crate::setup::offers::connect(config, &v).await);
+                        Ok(())
+                    }
+                    Some(Request::Disconnect) => {
+                        let gone = v["provider"].as_str().unwrap_or_default();
+                        let said = crate::setup::offers::disconnect(config, gone).await;
+                        requests::connected(&id, said);
+                        Ok(())
+                    }
                     Some(Request::SetModel) => {
                         requests::set_model(&mut sess, config, &cwd, &tui, &v, &id).await;
                         Ok(())

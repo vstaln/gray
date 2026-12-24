@@ -722,8 +722,9 @@ impl ConnectItem {
                 ConnectAuth::ApiKey => auth.contains_key(&self.id),
                 ConnectAuth::None => is_custom_id(&self.id),
             })
-            || (normalize_custom_base_url(&config.base_url)
-                == normalize_custom_base_url(&self.base_url)
+            || (!matches!(self.auth, ConnectAuth::Plugin { .. })
+                && normalize_custom_base_url(&config.base_url)
+                    == normalize_custom_base_url(&self.base_url)
                 && (config.api_key.as_ref().is_some_and(|key| !key.is_empty()) || self.no_auth))
     }
 }

@@ -129,6 +129,7 @@ mod logins;
 mod model_dump;
 mod model_modal;
 mod model_panes;
+pub(crate) mod offers;
 mod plugins_modal;
 pub(crate) mod presets;
 pub(crate) mod theme_modal;

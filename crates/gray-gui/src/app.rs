@@ -16,6 +16,7 @@ use crate::actions::{self, Job};
 use crate::aside::{Aside, Errand};
 use crate::basics;
 use crate::changes::{self, Note, Review};
+use crate::connect::{Joining, OFFERS};
 use crate::content::Seek;
 use crate::engine::{Engine, EngineMsg, query, query_with_plugins};
 use crate::files::{Node, Shown};
@@ -282,6 +283,7 @@ pub enum Kinds {
     Machines,
     Password,
     Roam,
+    Connect,
     Branches,
     Slash,
     Files,
@@ -344,6 +346,10 @@ pub enum Act {
     Roam(String, String),
     Mend(String, Cure),
     Model(String, String),
+    Connect(String),
+    Join(String),
+    Disconnect(String),
+    Link(String),
     Effort(String),
     Pick(Kinds),
     Sidebar,
@@ -452,6 +458,9 @@ pub struct Gray {
     pub catalog: Value,
     pub cataloguing: bool,
     pub accounts: Accounts,
+    pub joining: Option<Joining>,
+    pub signing: Option<String>,
+    pub wanted_lane: Option<String>,
     pub commands: Vec<(String, String)>,
     pub unconfigured: bool,
     pub search: Entity<InputState>,
@@ -522,8 +531,7 @@ pub struct Gray {
     _subs: Vec<Subscription>,
 }
 
-pub const NO_MODEL: &str =
-    "No model is connected. Run gray in a terminal and type /models to connect one.";
+pub const NO_MODEL: &str = "No model is connected. Open the model menu to connect one.";
 
 fn unsent() -> PathBuf {
     crate::data_dir().join("unsent.json")
@@ -850,6 +858,9 @@ impl Gray {
             catalog: Value::Null,
             cataloguing: false,
             accounts: Accounts::default(),
+            joining: None,
+            signing: None,
+            wanted_lane: None,
             commands: Vec::new(),
             left: None,
             unconfigured: false,
@@ -2252,9 +2263,14 @@ impl Gray {
         let machine = self.machines.catalog_of.clone();
         let dir = reading_dir(&self.conv().cwd);
         self.cataloguing = true;
+        let signing = self.signing.clone();
         let task = cx.background_executor().spawn(async move {
             let commands = query_with_plugins(&dir, &[json!({"type": "list_commands"})]);
-            (query(&dir, &[json!({"type": "list_models"})]), commands)
+            let mut asks = vec![json!({"type": "list_models"})];
+            if let Some(id) = signing {
+                asks.insert(0, json!({"type": "connect", "provider": id}));
+            }
+            (query(&dir, &asks), commands)
         });
         cx.spawn(async move |this, cx| {
             let (models, commands) = task.await;
@@ -2276,7 +2292,21 @@ impl Gray {
                         .collect();
                 }
                 if let Ok((_, mut answers)) = models {
-                    this.catalog = answers[0]["catalog"].take();
+                    if answers.len() > 1
+                        && answers[0]["ok"] == true
+                        && answers[0]["needs"].is_null()
+                    {
+                        this.signing = None;
+                        this.wanted_lane = answers[0]["provider"].as_str().map(str::to_string);
+                    }
+                    if let Some(answer) = answers.last_mut() {
+                        this.catalog = answer["catalog"].take();
+                    }
+                    if let Some(lane) = this.wanted_lane.take()
+                        && let Some(picker) = &mut this.picker
+                    {
+                        picker.lane = lane;
+                    }
                 }
                 if let Some(kind) = this.picker.as_ref().map(|p| p.kind) {
                     let all = this.choices(kind, cx);
@@ -2629,6 +2659,10 @@ impl Gray {
                     }
                     Some("set_model") => {
                         conv.post("status", json!({"type": "status"}));
+                        if ok {
+                            conv.trouble = None;
+                            self.unconfigured = false;
+                        }
                     }
                     Some("history") if ok && !conv.running => {
                         if let Some(items) = row["items"].as_array() {
@@ -2914,6 +2948,7 @@ impl Gray {
             if query.trim().is_empty() && picker.kind == Kinds::Models {
                 let lane = |c: &Choice| match &c.act {
                     Act::Model(provider, _) => provider.clone(),
+                    Act::Connect(_) => OFFERS.to_string(),
                     _ => String::new(),
                 };
                 let recent = picker.lane == RECENT && !recents.is_empty();
@@ -2929,7 +2964,14 @@ impl Gray {
                     recents.iter().filter_map(named).collect()
                 } else {
                     let mine = picker.all.iter().filter(|c| lane(c) == picker.lane);
-                    mine.cloned().collect()
+                    let bare = |c: &Choice| Choice {
+                        detail: match c.act {
+                            Act::Connect(_) => String::new(),
+                            _ => c.detail.clone(),
+                        },
+                        ..c.clone()
+                    };
+                    mine.map(bare).collect()
                 };
                 let used = picker.shown.iter().position(|c| c.icon == GIcon::Check);
                 picker.at = used.unwrap_or_default();
@@ -3000,6 +3042,7 @@ impl Gray {
             self.start_gallery();
         }
         self.typed_machine(query);
+        self.typed_join(query);
         self.sync(cx);
     }
 
@@ -3048,6 +3091,7 @@ impl Gray {
             Kinds::Machines => self.machine_choices(),
             Kinds::Roam => self.roam_choices(),
             Kinds::Password => Vec::new(),
+            Kinds::Connect => self.join_choices(),
             Kinds::Folders => self.folder_choices(),
             Kinds::Branches => {
                 let now = self.branch.as_deref();
@@ -3087,6 +3131,7 @@ impl Gray {
                             choice(icon, title, &name, Act::Model(provider.clone(), id.clone()))
                         })
                     })
+                    .chain(self.offer_choices())
                     .collect()
             }
             Kinds::Efforts => self
@@ -3235,12 +3280,15 @@ impl Gray {
         }
     }
 
-    fn providers(&self) -> impl Iterator<Item = &Value> {
+    pub fn providers(&self) -> impl Iterator<Item = &Value> {
         self.catalog["providers"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|p| p["connected"] == true || p["detected"] == true || p["kind"] == "free")
+            .filter(|p| {
+                let some = p["models"].as_array().is_some_and(|m| !m.is_empty());
+                p["connected"] == true || (p["kind"] == "free" && some)
+            })
     }
 
     fn origin(&self, conv: &Conv) -> String {
@@ -3265,7 +3313,9 @@ impl Gray {
             .providers()
             .filter(|p| p["models"].as_array().is_some_and(|m| !m.is_empty()))
             .map(|p| (text_of(p, "id"), lane_name(p)));
-        recent.into_iter().chain(named).collect()
+        let offers = self.has_offers();
+        let offers = offers.then(|| (OFFERS.to_string(), "Not connected".to_string()));
+        recent.into_iter().chain(named).chain(offers).collect()
     }
 
     fn recents(&self) -> Vec<(String, String)> {
@@ -3532,8 +3582,11 @@ impl Gray {
         if kind == Kinds::Accounts {
             self.load_accounts(cx);
         }
+        let join_hint = self.join_hint();
+        let secret = kind == Kinds::Connect && self.join_secret();
         self.search.update(cx, |s, cx| {
             let hint = match kind {
+                Kinds::Connect => join_hint.as_str(),
                 Kinds::Models => "Model",
                 Kinds::Accounts => "Account",
                 Kinds::Efforts => "Effort",
@@ -3552,9 +3605,9 @@ impl Gray {
                 Kinds::History => "Earlier messages",
                 _ => "Search",
             };
-            s.set_placeholder(hint, window, cx);
+            s.set_placeholder(hint.to_string(), window, cx);
             s.set_value("", window, cx);
-            s.set_masked(kind == Kinds::Password, window, cx);
+            s.set_masked(kind == Kinds::Password || secret, window, cx);
             s.focus(window, cx);
         });
         match kind {
@@ -3765,6 +3818,10 @@ impl Gray {
             Act::Machine(name) => return self.roam(name, String::new(), window, cx),
             Act::Roam(name, path) => return self.roam(name, path, window, cx),
             Act::Mend(name, cure) => return self.mend(name, cure, window, cx),
+            Act::Connect(id) => return self.connect(id, window, cx),
+            Act::Join(typed) => return self.join(typed, window, cx),
+            Act::Disconnect(id) => return self.disconnect(id, window, cx),
+            Act::Link(url) => cx.open_url(&url),
             Act::Attach => self.browse(false, window, cx),
             Act::Model(..) if self.refuse(key, "Change the model", window, cx) => {}
             Act::Effort(_) if self.refuse(key, "Change the effort", window, cx) => {}
@@ -5052,9 +5109,7 @@ impl Conv {
         self.ready = true;
         let machine = remote::split(&self.cwd).map(|(m, _)| m).unwrap_or_default();
         self.trouble = (hello["unconfigured"] == true).then(|| {
-            format!(
-                "No model is connected on {machine}. Run gray there in a terminal and type /models."
-            )
+            format!("No model is connected on {machine}. Open the model menu to connect one.")
         });
         for (kind, row) in std::mem::take(&mut self.outbox) {
             self.post(kind, row);

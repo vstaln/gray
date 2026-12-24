@@ -46,6 +46,8 @@ turn, `{"steered": true}` if the running turn consumed them, or
 | `approve` | `ask_id`, `answers` | answer an `ask`; `answers` = `{question_id: [label, …]}`; fails if no such ask is open |
 | `list_commands` | — | builtin registry + plugin commands |
 | `list_models` | `live?` | the catalog schema of `gray --dump-models`, with this session's effort levels |
+| `connect` | `provider` or `base_url`, `key?` | connect a provider from the catalog's `offers`, or a server at `base_url`, without switching to it; answers with the connected `provider`, or with `needs`: `key` (ask again with one) or `terminal` (`run` = the sign-in command to run in a terminal); a browser sign-in can take 5 minutes |
+| `disconnect` | `provider` | forget a connected provider's key or sign-in |
 | `set_model` | `provider?`, `model?`, `effort?` | `/models` semantics, incl. variant suffixes and clamping; at least one field |
 | `status` | — | session/model/context/usage snapshot, `turn_in_flight`, `queued_inputs`, `cache_ttl_ms`, `cache_left_ms`, `statuses` |
 | `list_sessions` | `all?`, `limit?` | saved sessions for this cwd, newest first |
