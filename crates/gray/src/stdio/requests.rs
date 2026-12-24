@@ -307,7 +307,12 @@ pub(crate) async fn list_sessions(v: &Value, id: &Value) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub(crate) async fn history(sess: &Session, v: &Value, id: &Value) -> anyhow::Result<()> {
+pub(crate) async fn history(
+    sess: &Session,
+    config: &Config,
+    v: &Value,
+    id: &Value,
+) -> anyhow::Result<()> {
     let target = v
         .get("session")
         .and_then(Value::as_str)
@@ -317,11 +322,45 @@ pub(crate) async fn history(sess: &Session, v: &Value, id: &Value) -> anyhow::Re
         anyhow::bail!("history needs session");
     };
     let root = default_root().ok_or_else(|| anyhow::anyhow!("session store unavailable"))?;
-    let entries = JsonlSessionStore::new(root)
-        .read_transcript(&crate::session_store::SessionId::new(&target))
+    let (model, entries) = JsonlSessionStore::new(root)
+        .read_transcript_with_model(&crate::session_store::SessionId::new(&target))
         .await?;
     let items = super::history::items(&entries);
-    emit_result(id, true, json!({"session": target, "items": items}));
+    let mut payload = json!({"session": target, "items": items});
+    if let Some(model) = model {
+        let (provider_id, effort) = if config.model.as_deref() == Some(model.as_str()) {
+            (
+                (!config.provider_id.is_empty()).then(|| config.provider_id.clone()),
+                config.thinking_effort.clone(),
+            )
+        } else {
+            let suffix = format!("|{model}");
+            let saved = crate::setup::catalog::saved_config_locked();
+            let mut found: Option<(Option<String>, String)> = None;
+            for (k, effort) in &saved.effort_memory {
+                if let Some(scope) = k.strip_suffix(&suffix) {
+                    let provider = scope.strip_prefix("plugin:").map(str::to_string);
+                    let better = found.is_none()
+                        || (provider.is_some() && found.as_ref().is_some_and(|(p, _)| p.is_none()));
+                    if better {
+                        found = Some((provider, effort.clone()));
+                    }
+                }
+            }
+            match found {
+                Some((provider, effort)) => (provider, Some(effort)),
+                None => (None, None),
+            }
+        };
+        payload["model"] = json!(model);
+        if let Some(provider_id) = provider_id {
+            payload["provider_id"] = json!(provider_id);
+        }
+        if let Some(effort) = effort {
+            payload["effort"] = json!(effort);
+        }
+    }
+    emit_result(id, true, payload);
     Ok(())
 }
 

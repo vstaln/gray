@@ -812,7 +812,7 @@ pub async fn run_stdio_mode(
                         Ok(())
                     }
                     Some(Request::ListSessions) => requests::list_sessions(&v, &id).await,
-                    Some(Request::History) => requests::history(&sess, &v, &id).await,
+                    Some(Request::History) => requests::history(&sess, config, &v, &id).await,
                     Some(Request::Resume) => {
                         requests::resume(&mut sess, config, &cwd, &tui, &v, &id).await;
                         Ok(())

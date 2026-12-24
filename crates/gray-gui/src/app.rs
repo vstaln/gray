@@ -2109,6 +2109,14 @@ impl Gray {
                             conv.trouble = None;
                         }
                         if session.is_some() {
+                            if let Some(model) =
+                                answers[0]["model"].as_str().filter(|m| !m.is_empty())
+                                && model != conv.model
+                            {
+                                conv.model = model.to_string();
+                                conv.provider = text_of(&answers[0], "provider_id");
+                                conv.effort = text_of(&answers[0], "effort");
+                            }
                             match answers[0]["items"].as_array() {
                                 Some(items) => {
                                     if let Some(end) =
@@ -3278,7 +3286,10 @@ impl Gray {
     }
 
     pub fn model_name(&self, conv: &Conv) -> String {
+        let matching = |p: &&Value| conv.provider.is_empty() || p["id"] == conv.provider.as_str();
         self.providers()
+            .filter(matching)
+            .chain(self.providers())
             .flat_map(|p| p["models"].as_array().into_iter().flatten())
             .find(|m| m["id"] == conv.model.as_str())
             .and_then(|m| m["name"].as_str())

@@ -462,20 +462,31 @@ impl JsonlSessionStore {
     }
 
     pub(crate) async fn read_transcript(&self, id: &SessionId) -> Result<Vec<SessionEntry>> {
+        Ok(self.read_transcript_with_model(id).await?.1)
+    }
+
+    pub(crate) async fn read_transcript_with_model(
+        &self,
+        id: &SessionId,
+    ) -> Result<(Option<String>, Vec<SessionEntry>)> {
         let path = self.session_path(id)?;
         let Some((content, _)) = Self::read_session_text(&path).await? else {
             return Err(SessionError::NotFound(id.clone()));
         };
-        let mut entries: Vec<SessionEntry> = content
-            .lines()
-            .skip(1)
+        let mut lines = content.lines();
+        let model = lines
+            .next()
+            .and_then(|line| serde_json::from_str::<Header>(line).ok())
+            .map(|h| h.model.trim().to_string())
+            .filter(|m| !m.is_empty());
+        let mut entries: Vec<SessionEntry> = lines
             .filter_map(|line| serde_json::from_str(line).ok())
             .collect();
         let media_dir = self.media_dir(id);
         for entry in &mut entries {
             load_media(&media_dir, &mut entry.message.content);
         }
-        Ok(entries)
+        Ok((model, entries))
     }
 
     async fn load_locked(&self, id: &SessionId, for_rewind: bool) -> Result<SessionSnapshot> {
