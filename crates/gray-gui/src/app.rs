@@ -407,7 +407,7 @@ impl Picker {
 }
 
 pub struct Gray {
-    pub intro: crate::intro::Intro,
+    pub play_intro: bool,
     pub convs: Vec<Conv>,
     pub pointed: Option<(usize, usize)>,
     pub talks: [Talk; SLOTS],
@@ -792,7 +792,7 @@ impl Gray {
             pointed: None,
             at: 0,
             home: false,
-            intro: crate::intro::Intro::load(),
+            play_intro: crate::basics::on("intro", true),
             boxed: true,
             resume: None,
             drafts,
@@ -3839,6 +3839,8 @@ impl Gray {
             Act::Basic(key, on) => {
                 if let Err(e) = basics::save(key, on) {
                     complain(e, window, cx);
+                } else if key == "intro" {
+                    self.play_intro = on;
                 }
             }
             Act::Look(name) => {
