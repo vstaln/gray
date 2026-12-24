@@ -3423,24 +3423,6 @@ impl Gray {
                     .when(self.at != side, |s| s.text_color(ink.mute))
                     .child(self.title_of(conv)),
             )
-            .children(
-                worktree::label(&conv.cwd)
-                    .filter(|_| !conv.blank())
-                    .map(|branch| {
-                        h_flex()
-                            .min_w_0()
-                            .gap(px(5.))
-                            .text_size(ink.size(13.))
-                            .text_color(ink.mute)
-                            .child(Icon::new(GIcon::Branch).size(px(13.)))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .child(format!("Worktree · {branch}")),
-                            )
-                    }),
-            )
             .children(ended.map(|said| {
                 div()
                     .min_w_0()

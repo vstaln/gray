@@ -4,6 +4,7 @@ use std::process::Command;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::SystemTime;
 
+use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::notification::{Notification, NotificationType};
 use gpui_kit::component::{Icon, WindowExt, h_flex};
 use gpui_kit::prelude::FluentBuilder;
@@ -299,31 +300,38 @@ impl Gray {
             .spawn(async move { run(&root, &["status".as_ref(), "--porcelain".as_ref()]) });
         cx.spawn_in(window, async move |this, cx| {
             let changed = task.await.is_ok_and(|said| !said.trim().is_empty());
-            if changed {
-                let detail = format!(
-                    "Its uncommitted changes will be lost. The branch {} is kept.",
-                    record.branch
-                );
-                let Ok(answer) = cx.update(|window, cx| {
-                    window.prompt(
-                        PromptLevel::Warning,
-                        "Remove a worktree with uncommitted changes?",
-                        Some(&detail),
-                        &["Cancel", "Remove worktree"],
-                        cx,
-                    )
-                }) else {
-                    return;
-                };
-                if answer.await != Ok(1) {
-                    return;
-                }
-            }
             let _ = this.update_in(cx, |this, window, cx| {
-                this.drop_worktree(record, changed, window, cx)
+                if changed {
+                    this.confirm_removal(record, window, cx);
+                } else {
+                    this.drop_worktree(record, false, window, cx);
+                }
             });
         })
         .detach();
+    }
+
+    fn confirm_removal(&mut self, record: Record, window: &mut Window, cx: &mut Context<Self>) {
+        let me = cx.weak_entity();
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let (me, record) = (me.clone(), record.clone());
+            let detail = format!(
+                "Its uncommitted changes will be lost. The branch {} is kept.",
+                record.branch
+            );
+            alert
+                .confirm()
+                .title("Remove a worktree with uncommitted changes?")
+                .description(detail)
+                .ok_text("Remove worktree")
+                .ok_variant(ButtonVariant::Danger)
+                .on_ok(move |_, window, cx| {
+                    let _ = me.update(cx, |this, cx| {
+                        this.drop_worktree(record.clone(), true, window, cx)
+                    });
+                    true
+                })
+        });
     }
 
     fn busy_in(&mut self, root: &Path) -> bool {
