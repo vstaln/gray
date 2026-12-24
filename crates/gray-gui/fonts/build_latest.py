@@ -14,6 +14,21 @@ FILL = {
     "Serif": {w: f"drawn/fill/GraySerif-{w}.ttf" for w in WEIGHTS},
     "Mono": {"Regular": "CommitMono-400.ttf", "Bold": "CommitMono-700.ttf"},
 }
+TIGHT, ROOM, ROOMY = 120, 24, 12
+
+
+def space(font):
+    table, metrics = font["glyf"], font["hmtx"]
+    for code, name in font.getBestCmap().items():
+        glyph = table[name]
+        if unicodedata.category(chr(code))[0] != "L" or not glyph.numberOfContours:
+            continue
+        glyph.recalcBounds(table)
+        advance = metrics[name][0]
+        left, right = (ROOM if side < TIGHT else ROOMY for side in (glyph.xMin, advance - glyph.xMax))
+        glyph.coordinates.translate((left, 0))
+        glyph.recalcBounds(table)
+        metrics[name] = (advance + left + right, glyph.xMin)
 
 
 def outline(path, transform):
@@ -133,6 +148,8 @@ for kind, fills in FILL.items():
         weight, grow = WEIGHTS[style]
         font = TTFont(HERE / "drawn" / f"Gray{kind}-Regular.ttf")
         other = TTFont(HERE / source)
+        if kind == "Sans":
+            space(font)
         if grow:
             thicken(font, grow, kind == "Mono")
         fill(font, other, kind == "Mono")
