@@ -74,6 +74,10 @@ pub(crate) fn jobs(id: &Value) {
         .map(|job| {
             json!({
                 "id": job.id,
+                "command": gray_tools::shell::label::core_command(
+                    gray_tools::shell::label::headline(&job.command),
+                )
+                .command,
                 "elapsed_ms": job.elapsed.as_millis() as u64,
                 "stopping": job.stopping,
                 "log": job.log.display().to_string(),

@@ -10,12 +10,14 @@ use serde_json::{Value, json};
 use crate::app::{Act, Conv, Gray};
 use crate::model::text_of;
 use crate::theme::{Ink, px};
+use crate::view;
 
 const EVERY: Duration = Duration::from_secs(1);
 const LINES: usize = 200;
 
 struct Job {
     id: String,
+    command: String,
     elapsed: u64,
     stopping: bool,
     output: String,
@@ -34,6 +36,7 @@ fn job(row: &Value) -> Job {
     let lines: Vec<&str> = output.trim_end().lines().collect();
     Job {
         id: text_of(row, "id"),
+        command: text_of(row, "command"),
         elapsed: row["elapsed_ms"].as_u64().unwrap_or_default() / 1000,
         stopping: row["stopping"] == true,
         output: lines[lines.len().saturating_sub(LINES)..].join("\n"),
@@ -188,7 +191,20 @@ impl Gray {
                 .child(
                     h_flex()
                         .gap(px(10.))
-                        .child(div().min_w_0().truncate().child(job.id.clone()))
+                        .child(
+                            div()
+                                .id(("job-name", at))
+                                .min_w_0()
+                                .truncate()
+                                .map(|s| match job.command.is_empty() {
+                                    true => s.child(job.id.clone()),
+                                    false => s
+                                        .font_family(ink.mono.clone())
+                                        .text_size(ink.mono_size)
+                                        .tooltip(view::whole(job.command.clone()))
+                                        .child(job.command.clone()),
+                                }),
+                        )
                         .child(
                             div()
                                 .flex_none()

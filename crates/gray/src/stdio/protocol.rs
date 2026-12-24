@@ -134,7 +134,7 @@ impl Request {
             Request::Jobs => (
                 "jobs",
                 "—",
-                "running background jobs, also during a turn: `jobs` = `[{id, elapsed_ms, stopping, log, output}]`, where `output` is the end of the log",
+                "running background jobs, also during a turn: `jobs` = `[{id, command, elapsed_ms, stopping, log, output}]`, where `command` is the shell line without setup steps and `output` is the end of the log",
             ),
             Request::StopJob => (
                 "stop_job",
