@@ -75,6 +75,7 @@ static ALIASES: &[(&str, &str)] = &[
     ("timeout_secs", "timeout"),
     ("timeout_seconds", "timeout"),
     ("timeoutSec", "timeout"),
+    ("timeoutSeconds", "timeout"),
     ("duration", "seconds"),
     ("secs", "seconds"),
 ];
