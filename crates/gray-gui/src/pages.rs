@@ -778,19 +778,32 @@ impl Gray {
             detail = format!("{detail}, in \u{201c}{}\u{201d}", found.title);
         }
         let checked = said["checked"].as_bool();
-        let tick =
-            checked.map(|checked| {
-                let argv = actions::texts(&said["toggle"]);
-                let fixed = argv.is_empty();
-                let act = Act::PageDo(page.into(), argv, true);
+        let tick = checked.map(|checked| {
+            let argv = actions::texts(&said["toggle"]);
+            let fixed = argv.is_empty();
+            let act = Act::PageDo(page.into(), argv, true);
+            let empty = div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_4()
+                .border_1()
+                .rounded(px(4.))
+                .border_color(ink.mute);
+            let tick =
                 Checkbox::new(SharedString::from(format!("{at}-tick")))
                     .checked(checked)
                     .disabled(fixed)
                     .accessibility_label(title.clone())
                     .on_change(cx.listener(move |this, _: &bool, window, cx| {
                         this.act(act.clone(), window, cx)
-                    }))
-            });
+                    }));
+            div()
+                .relative()
+                .flex_none()
+                .child(tick)
+                .when(!checked, |s| s.child(empty))
+        });
         let open = actions::texts(&said["open"]);
         let opens = (!open.is_empty()).then(|| Act::PageSub(page.into(), open));
         let ring = cx.theme().ring;
