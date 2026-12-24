@@ -2052,6 +2052,14 @@ impl Gray {
             } if text.starts_with(CARD) => {
                 card(id("card").into(), text, ink, cx).into_any_element()
             }
+            Kind::Notice { text, .. } if text == model::RESET || text.starts_with(model::RESUMED) => {
+                div()
+                    .text_size(ink.size(13.))
+                    .line_height(ink.size(20.))
+                    .text_color(ink.mute)
+                    .child(text.clone())
+                    .into_any_element()
+            }
             Kind::Notice { level, text } => div()
                 .text_size(ink.size(14.))
                 .line_height(ink.size(22.))

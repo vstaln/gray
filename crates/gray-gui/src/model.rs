@@ -481,7 +481,22 @@ impl Turn {
         self.items.push(Item::new(kind));
     }
 
+    pub fn woke(&mut self, prompt: &str) -> bool {
+        let mut lines = prompt.lines().rev();
+        let Some(said) = lines.find_map(|l| l.strip_prefix("[Wake] ").and_then(woken)) else {
+            return false;
+        };
+        self.push(Kind::Notice {
+            level: Level::Info,
+            text: said,
+        });
+        true
+    }
+
     pub fn ask(&mut self, item: &Value) {
+        if item["kind"] == "user" && self.woke(&text_of(item, "text")) {
+            return;
+        }
         let files = files_of(&item["attachments"]);
         let text = text_of(item, "text");
         self.push(match item["kind"].as_str() {
@@ -1001,6 +1016,20 @@ pub fn unmarked(text: String, files: usize) -> String {
     out
 }
 
+pub const RESET: &str = "Limit reset, continuing";
+pub const RESUMED: &str = "Continued by the ";
+
+fn woken(label: &str) -> Option<String> {
+    let label = label.trim();
+    let slug = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_';
+    match label {
+        "" => None,
+        "essentials" => Some(RESET.into()),
+        name if name.chars().all(slug) => Some(format!("{RESUMED}{name} plugin")),
+        _ => None,
+    }
+}
+
 pub fn from_history(items: &[Value]) -> Vec<Turn> {
     let mut turns: Vec<Turn> = Vec::new();
     let mut closed = true;
@@ -1032,10 +1061,13 @@ pub fn from_history(items: &[Value]) -> Vec<Turn> {
             }
             "text" => turn.push(Kind::Text(text_of(item, "text").trim().to_string())),
             "tool" => turn.tool(item),
-            "notice" => turn.push(Kind::Notice {
-                level: Level::Info,
-                text: text_of(item, "text"),
-            }),
+            "notice" => {
+                let text = text_of(item, "text");
+                turn.push(Kind::Notice {
+                    level: Level::Info,
+                    text: woken(&text).unwrap_or(text),
+                });
+            }
             "compacted" => turn.push(Kind::Compacted(Shrunk::read(item))),
             "turn_end" => {
                 turn.duration = item["duration_ms"].as_u64();

@@ -5550,11 +5550,16 @@ impl Conv {
         turn.running = true;
         turn.confirmed = true;
         match items {
+            Some(items) if items.is_empty() => {
+                turn.woke(&text_of(row, "prompt"));
+            }
             Some(items) => items.iter().for_each(|i| turn.ask(i)),
             None => {
                 let text = text_of(row, "prompt");
                 let files = self.unqueue(&text);
-                turn.push(Kind::User { text, files });
+                if !turn.woke(&text) {
+                    turn.push(Kind::User { text, files });
+                }
             }
         }
         self.turns.push(turn);
