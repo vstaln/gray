@@ -1057,6 +1057,7 @@ impl Gray {
             .map(|s| s.title.clone())
             .filter(|t| t != "Untitled");
         listed
+            .or_else(|| live::title(conv.session.as_deref()?))
             .or_else(|| {
                 conv.turns
                     .iter()
@@ -1963,6 +1964,7 @@ impl Gray {
             .iter()
             .find(|s| s.id == id)
             .map(|s| s.cwd.clone())
+            .or_else(|| live::folder(id))
         else {
             return;
         };
@@ -4297,9 +4299,8 @@ impl Gray {
 
     pub fn unfolded(&self, side: usize, t: usize, i: usize) -> bool {
         let item = &self.conv_at(side).turns[t].items[i];
-        let thought = matches!(item.kind, Kind::Thinking(_));
-        let usual = matches!(item.kind, Kind::Report(_))
-            || thought && self.prefs.steps().thinking == Fold::Open;
+        let usual = matches!(&item.kind, Kind::Report(r) if !r.event)
+            || self.prefs.steps().of(item) == Some(Fold::Open);
         item.open.unwrap_or(usual)
     }
 
@@ -4541,8 +4542,13 @@ impl Gray {
                     json!({"notice": text, "level": format!("{level:?}")})
                 }
                 Kind::Compacted => json!("compacted"),
-                Kind::Relay { from, text, files } => json!({
-                    "relay": from, "text": text, "files": files,
+                Kind::Relay {
+                    from,
+                    name,
+                    text,
+                    files,
+                } => json!({
+                    "relay": from, "name": name, "text": text, "files": files,
                 }),
                 Kind::Report(r) => json!({
                     "report": r.name, "text": r.text, "files": r.files, "failed": r.failed,

@@ -40,6 +40,7 @@ pub enum Kind {
     Report(Report),
     Relay {
         from: String,
+        name: Option<String>,
         text: String,
         files: Vec<PathBuf>,
     },
@@ -50,6 +51,8 @@ pub struct Report {
     pub text: String,
     pub files: Vec<PathBuf>,
     pub failed: bool,
+    pub event: bool,
+    pub summary: String,
     pub took: u64,
 }
 
@@ -63,6 +66,7 @@ pub struct Item {
 pub enum Fold {
     Hidden,
     Folded,
+    Listed,
     Open,
 }
 
@@ -339,6 +343,7 @@ impl Turn {
         self.push(match item["kind"].as_str() {
             Some("relay") => Kind::Relay {
                 from: text_of(item, "from"),
+                name: crate::live::name(&text_of(item, "from")),
                 text,
                 files,
             },
@@ -347,6 +352,8 @@ impl Turn {
                 text,
                 files,
                 failed: item["failed"] == true,
+                event: item["event"] == true,
+                summary: text_of(item, "summary"),
                 took: item["elapsed_ms"].as_u64().unwrap_or_default(),
             }),
             _ => Kind::User {
@@ -547,7 +554,8 @@ impl Turn {
         let stopped = self.interrupted || self.failed;
         let foldable = self.foldable(steps);
         let headed = !self.running && (stopped || foldable);
-        let part = || self.modes(steps).any(|m| m == Fold::Open);
+        let listed = |m| matches!(m, Fold::Listed | Fold::Open);
+        let part = || self.modes(steps).any(listed);
         let told = self.running || stopped || !foldable || self.open.unwrap_or_else(part);
         let mut head = !headed;
         for (i, item) in self.items.iter().enumerate() {
@@ -559,7 +567,7 @@ impl Turn {
             let failed = matches!(&item.kind, Kind::Tool(tool) if tool.failed);
             let shown = match (steps.of(item), &item.kind) {
                 (Some(Fold::Hidden), _) => failed,
-                (Some(mode), _) => self.open.unwrap_or(mode == Fold::Open),
+                (Some(mode), _) => self.open.unwrap_or(listed(mode)),
                 (_, Kind::User { .. } | Kind::Report(_) | Kind::Relay { .. }) => true,
                 (_, Kind::Notice { level, .. }) if *level != Level::Info => true,
                 _ => told || i >= end,

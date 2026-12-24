@@ -44,6 +44,27 @@ fn holder(id: &str) -> Value {
         .unwrap_or_default()
 }
 
+pub fn title(id: &str) -> Option<String> {
+    let title = std::fs::read_to_string(sessions().join(format!("{id}.title"))).ok()?;
+    Some(title.trim().to_string()).filter(|t| !t.is_empty())
+}
+
+pub fn name(id: &str) -> Option<String> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-';
+    if !id.chars().all(plain) || !sessions().join(format!("{id}.jsonl")).exists() {
+        return None;
+    }
+    title(id).or_else(|| Some("Another chat".into()))
+}
+
+pub fn folder(id: &str) -> Option<PathBuf> {
+    let file = std::fs::File::open(sessions().join(format!("{id}.jsonl"))).ok()?;
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(file), &mut line).ok()?;
+    let header: Value = serde_json::from_str(&line).ok()?;
+    Some(header["cwd"].as_str()?.into())
+}
+
 pub fn held(id: &str) -> bool {
     locked(&sessions().join(format!("{id}.open")))
 }

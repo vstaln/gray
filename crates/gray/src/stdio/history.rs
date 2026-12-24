@@ -181,6 +181,27 @@ fn push_prompt(
             SyntheticNotice::Dim(line) => {
                 out.push(json!({"kind": "notice", "text": line, "at": at}));
             }
+            SyntheticNotice::Job(job) => out.push(json!({
+                "kind": "report",
+                "event": true,
+                "name": format!("Background job {}, {}", job.id, job.elapsed),
+                "text": format!("{}\n{}", job.outcome, job.log),
+                "summary": job.outcome,
+                "failed": !matches!(job.outcome.as_str(), "exit 0" | "done"),
+                "at": at,
+            })),
+            SyntheticNotice::Monitor(card) => out.push(json!({
+                "kind": "report",
+                "event": true,
+                "name": card.name,
+                "text": match &card.ended {
+                    Some(ended) => format!("{}\n{ended}", card.body).trim().to_string(),
+                    None => card.body.clone(),
+                },
+                "summary": card.ended.clone().unwrap_or_else(|| card.gist()),
+                "failed": card.failed(),
+                "at": at,
+            })),
             SyntheticNotice::Subagent(card) => out.push(json!({
                 "kind": "report",
                 "name": card.name.strip_prefix("subagent/").unwrap_or(&card.name),
