@@ -1,5 +1,6 @@
 use std::ops::Range;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::diff::{Diff, DiffChangeIndicator};
@@ -266,6 +267,36 @@ pub fn spinner(color: Hsla) -> Spinner {
         .color(color)
 }
 
+pub fn shimmer(text: String, ink: &Ink) -> AnyElement {
+    let (base, bright) = (ink.mute, ink.text);
+    let count = text.chars().count() as f32;
+    div()
+        .with_animation(
+            "shimmer",
+            Animation::new(Duration::from_secs(2)).repeat(),
+            move |s, delta| {
+                let at = delta * (count + 20.) - 10.;
+                let lit = text
+                    .char_indices()
+                    .enumerate()
+                    .filter_map(|(i, (from, c))| {
+                        let far = (i as f32 - at).abs() / 5.;
+                        let glow = 0.45 * (1. + (std::f32::consts::PI * far).cos());
+                        (far < 1.).then(|| {
+                            let style = HighlightStyle {
+                                color: Some(base.blend(bright.opacity(glow))),
+                                ..HighlightStyle::default()
+                            };
+                            (from..from + c.len_utf8(), style)
+                        })
+                    });
+                let words = StyledText::new(text.clone()).with_highlights(lit.collect::<Vec<_>>());
+                s.text_color(base).child(words)
+            },
+        )
+        .into_any_element()
+}
+
 fn fade(color: Hsla) -> Background {
     linear_gradient(
         90.,
@@ -274,7 +305,7 @@ fn fade(color: Hsla) -> Background {
     )
 }
 
-fn faded(text: String, rest: Hsla, hover: Hsla, group: &'static str) -> Div {
+fn faded(text: AnyElement, rest: Hsla, hover: Hsla, group: &'static str) -> Div {
     div()
         .relative()
         .flex_1()
@@ -494,7 +525,9 @@ impl Gray {
         if conv.is_some_and(|c| c.ask.is_some()) {
             Some(word("Waiting", ink.warn))
         } else if conv.is_some_and(|c| c.running) || self.open_elsewhere(session) == Some(true) {
-            Some(word("Working", ink.mute))
+            let word = shimmer("Working".into(), ink);
+            let word = div().flex_none().text_size(ink.size(12.)).child(word);
+            Some(word.into_any_element())
         } else if self.unread.contains(session) {
             let mark = div().size(px(7.)).flex_none().bg(ink.text);
             Some(mark.into_any_element())
@@ -587,6 +620,12 @@ impl Gray {
         Icon::new(GIcon::More).size(px(14.)).text_color(ink.mute)
     }
 
+    fn working(&self, session: &str) -> bool {
+        let conv = self.of_session(session);
+        !conv.is_some_and(|c| c.ask.is_some())
+            && (conv.is_some_and(|c| c.running) || self.open_elsewhere(session) == Some(true))
+    }
+
     fn mark(&self, session: &str, ink: &Ink) -> Option<AnyElement> {
         let conv = self.of_session(session);
         let dot = |color| {
@@ -673,7 +712,13 @@ impl Gray {
                 .bg(ink.page)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(Input::new(input).appearance(false).small().p_0()),
-            None => faded(session.title.clone(), rest, over, "session"),
+            None => {
+                let title = match self.working(id) {
+                    true => shimmer(session.title.clone(), &ink),
+                    false => session.title.clone().into_any_element(),
+                };
+                faded(title, rest, over, "session")
+            }
         };
         let menu = self.session_menu(id, cx);
         let me = cx.weak_entity();
@@ -901,7 +946,7 @@ impl Gray {
                 .on_drop(cx.listener(move |this, carried: &Carried, window, cx| {
                     this.slot_tab(carried, key, window, cx)
                 }))
-                .child(faded(title.clone(), rest, over, "tab"))
+                .child(faded(title.clone().into_any_element(), rest, over, "tab"))
                 .when(self.menu.as_ref() != Some(&held), |s| {
                     s.tooltip(whole(title))
                 })
@@ -1288,7 +1333,10 @@ impl Gray {
                 false => ink.mute,
             })
             .when(turn.running && !waiting, |s| s.child(spinner(ink.mute)))
-            .child(div().flex_none().child(said))
+            .child(div().flex_none().child(match turn.running && !waiting {
+                true => shimmer(said, ink),
+                false => said.into_any_element(),
+            }))
             .when(!subject.is_empty(), |s| {
                 s.child(
                     div()
@@ -1527,7 +1575,15 @@ impl Gray {
                     .into_any_element();
                 let glyph = Icon::new(GIcon::Message).size(px(14.)).into_any_element();
                 let said = first_line(text);
-                self.step((side, t, i), glyph, title, said, detail, ink, cx)
+                self.step(
+                    (side, t, i),
+                    glyph,
+                    title.into_any_element(),
+                    said,
+                    detail,
+                    ink,
+                    cx,
+                )
             }
             Kind::Report(report) => {
                 let color = if report.failed { ink.del } else { ink.mute };
@@ -1558,7 +1614,15 @@ impl Gray {
                     .into_any_element();
                 let glyph = glyph.into_any_element();
                 let summary = report.summary.clone();
-                self.step((side, t, i), glyph, title, summary, detail, ink, cx)
+                self.step(
+                    (side, t, i),
+                    glyph,
+                    title.into_any_element(),
+                    summary,
+                    detail,
+                    ink,
+                    cx,
+                )
             }
             Kind::Notice { level, text } => div()
                 .text_size(ink.size(14.))
@@ -1584,7 +1648,10 @@ impl Gray {
                 } else {
                     Icon::new(GIcon::Effort).size(px(14.)).into_any_element()
                 };
-                let title = if live { "Thinking" } else { "Thought" };
+                let title = match live {
+                    true => shimmer("Thinking".into(), ink),
+                    false => "Thought".into_any_element(),
+                };
                 let thought = div()
                     .text_size(ink.size(14.))
                     .line_height(ink.size(22.))
@@ -1593,7 +1660,6 @@ impl Gray {
                     return thought.into_any_element();
                 }
                 let detail = thought.pl(px(24.)).pt(px(4.)).into_any_element();
-                let title = title.into();
                 self.step((side, t, i), glyph, title, String::new(), detail, ink, cx)
             }
             Kind::Tool(tool) => {
@@ -1702,6 +1768,10 @@ impl Gray {
                 } else if tool.failed {
                     title = format!("{title}, failed");
                 }
+                let title = match tool.done || asking {
+                    true => title.into_any_element(),
+                    false => shimmer(title, ink),
+                };
                 let step = self.step((side, t, i), glyph, title, about, detail, ink, cx);
                 if tool.images.is_empty() {
                     return step;
@@ -1761,7 +1831,7 @@ impl Gray {
         &self,
         (side, t, i): (usize, usize, usize),
         glyph: AnyElement,
-        title: String,
+        title: AnyElement,
         summary: String,
         detail: AnyElement,
         ink: &Ink,
