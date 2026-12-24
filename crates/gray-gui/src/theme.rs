@@ -7,8 +7,9 @@ use gpui_kit::*;
 use serde_json::{Map, Value, json};
 
 use crate::app::Act;
-use crate::prefs::{CODE_SIZE, Prefs, TEXT_SIZE, gray_home, theme_key};
+use crate::prefs::{CODE_SIZE, Prefs, TEXT_SIZE, gray_home};
 use crate::recipe::Recipe;
+use crate::wallpaper::Wallpaper;
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Seed {
@@ -156,10 +157,7 @@ impl Skin {
     }
 
     pub fn wear(&self) -> Act {
-        match &self.recipe.pair {
-            Some(_) => Act::Wear(self.id.clone(), self.dark),
-            None => Act::Set(vec![theme_key(self.dark)], Some(json!(self.id))),
-        }
+        Act::Wear(self.id.clone(), self.dark)
     }
 }
 
@@ -339,15 +337,17 @@ pub fn find<'a>(skins: &'a [Skin], id: &str, dark: bool) -> Option<&'a Skin> {
         .find(|s| s.dark == dark && (same(&s.id, id) || same(&s.name, id)))
 }
 
-pub fn skins(prefs: &Prefs) -> Vec<Skin> {
+pub fn skins(prefs: &Prefs, had: &[Skin]) -> (Vec<Skin>, Vec<String>) {
     let mut out = Vec::new();
     for (name, dark, light) in SEEDS {
         for (dark, colors) in [(true, dark), (false, light)] {
-            let recipe = Recipe::new(name.into(), dark, seeded(dark, colors));
+            let mut recipe = Recipe::new(name.into(), dark, seeded(dark, colors));
+            recipe.wallpaper = Some(Wallpaper::new(hung(name)));
             out.push(Skin::grown(name.into(), false, recipe));
         }
     }
     let files = std::fs::read_dir(gray_home().join("themes"));
+    let mut torn = Vec::new();
     let mut own: Vec<Skin> = files
         .into_iter()
         .flatten()
@@ -355,8 +355,17 @@ pub fn skins(prefs: &Prefs) -> Vec<Skin> {
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|e| e == "json"))
         .filter_map(|p| {
-            let theme: Value = serde_json::from_slice(&std::fs::read(&p).ok()?).ok()?;
             let id = p.file_stem()?.to_string_lossy().to_string();
+            let theme = match serde_json::from_slice::<Value>(&std::fs::read(&p).ok()?) {
+                Ok(theme) => theme,
+                Err(e) => {
+                    torn.push(match e.line() {
+                        0 | 1 => format!("{id}.json is not finished or has a mistake."),
+                        line => format!("{id}.json has a mistake on line {line}."),
+                    });
+                    return had.iter().find(|s| s.own && s.id == id).cloned();
+                }
+            };
             let recipe = Recipe::read(&theme, &titled(&id))?;
             Some(Skin::grown(id, true, recipe))
         })
@@ -376,7 +385,21 @@ pub fn skins(prefs: &Prefs) -> Vec<Skin> {
             skin.shade = skin.recipe.shade();
         }
     }
-    out
+    (out, torn)
+}
+
+fn hung(theme: &str) -> &'static str {
+    match theme {
+        "Catppuccin" | "GitHub" => "saturn",
+        "Nord" | "One" => "glitch",
+        "Solarized" | "Kanagawa" => "horizon",
+        "Rosé Pine" | "Dracula" => "victory",
+        _ => "athena",
+    }
+}
+
+pub fn worn_dark(cx: &App) -> bool {
+    cx.theme().mode.is_dark()
 }
 
 pub fn built_in(name: &str) -> bool {
@@ -804,6 +827,10 @@ impl Ink {
     pub fn gap(&self, at_default: f32) -> Pixels {
         px(at_default * self.density)
     }
+}
+
+pub fn painted(cx: &App) -> bool {
+    cx.has_global::<Worn>()
 }
 
 pub fn ink(cx: &App) -> Ink {

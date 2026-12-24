@@ -114,6 +114,10 @@ the main ones; these are all of them:
 - Changes: `add`, `del`
 - Code: `key`, `str`, `func`, `kind`, `num`
 
+The theme picker (Ctrl+K, then "theme") draws every theme as a small window in
+its own colors. The arrow keys or the pointer try a theme on the whole window,
+Enter keeps it and Escape puts back what you had. Typing filters.
+
 ### Your own themes
 
 Settings > Appearance and the theme picker (Ctrl+K, then "theme") both offer New
@@ -125,7 +129,8 @@ had. Editing a built-in theme makes a copy. A text color below 4.5 to 1 against
 its background gets a warning and a Fix button.
 
 Themes are saved in `~/.gray/themes` and work in the terminal too. Colors that
-only the window uses are kept under `_gui`, which the terminal ignores.
+only the window uses are kept under `_gui`, which the terminal ignores. Export
+puts a theme and its picture in one file, and Import takes both out again.
 
 Import also reads VS Code color themes, from a file or pasted, with comments and
 trailing commas. The code colors come along. Give it a dark and a light theme
@@ -136,6 +141,72 @@ points at another file with `include` cannot be imported by itself.
 shows it in the window, with its license, and nothing is kept until you save it.
 Import also opens a `.vsix` file. An extension is read in memory: only its
 description and the color themes it names are used, and nothing in it is run.
+
+### Writing a theme by hand
+
+This is a whole theme. Saved as `~/.gray/themes/amber-crt.json`, it is worn once
+`"mode": "dark"` and `"dark_theme": "amber-crt"` are in
+`~/.gray/gui/settings.json`. Change those two keys and leave the rest of that
+file as it is. No restart is needed.
+
+```json
+{
+  "name": "Amber CRT",
+  "colors": {
+    "surface_bg": "#140d02",
+    "text_body": "#ffc766",
+    "accent": "#ffb000",
+    "success": "#c8d13a",
+    "error": "#ff6a3d",
+    "hue_magenta": "#ffb000",
+    "hue_green": "#d9a441",
+    "hue_blue": "#ffd58a",
+    "hue_yellow": "#e08a1e",
+    "hue_orange": "#fff0c2"
+  },
+  "wallpaper": { "picture": "horizon", "strength": 60 }
+}
+```
+
+The window reads these names in `colors` and works out every other color from
+them. A color that is left out comes from Gray's own theme, and one too faint to
+read is strengthened.
+
+| Name | What it colors |
+| --- | --- |
+| `surface_bg` | the page; a dark one makes a dark theme, a light one a light theme |
+| `text_body` | text |
+| `accent` | links, switches and the main button |
+| `success`, `error`, `warning` | added, removed, and warnings |
+| `hue_magenta` | keywords in code |
+| `hue_green` | strings |
+| `hue_blue` | functions |
+| `hue_yellow` | types |
+| `hue_orange` | numbers |
+
+To set one of the worked-out colors yourself, name it under `_gui`, with the
+names listed under Colors: `"_gui": { "colors": { "side": "#0a0601" } }`. A light
+theme is a second file, named by `light_theme`.
+
+An edit to the theme in use shows within about a second. While a file is half
+written or has a mistake, the window keeps the last version that worked and says
+which file it is. For an older look, `"text_font": "Gray Mono"`, `"corners": 0`
+and `"lines": true` in `settings.json` go well with a theme like this one.
+
+### Wallpapers
+
+`wallpaper` in a theme is the picture behind the message box. It is a name, or an
+object with these keys:
+
+| Key | Values | Default |
+| --- | --- | --- |
+| `picture` | `athena`, `saturn`, `glitch`, `horizon`, `victory`, `none`, or an image file in `~/.gray/themes` such as `nightfall.jpg` (PNG, JPEG, WebP, GIF or BMP) | |
+| `drawn` | `plain`, or `dithered` like Gray's own art; for image files | `plain` |
+| `strength` | 5 to 100 | 75 in a dark theme, 35 in a light one |
+| `position` | the part that stays in view: `center`, `top`, `bottom`, `left`, `right`, `top left`, `top right`, `bottom left`, `bottom right` | `center` |
+
+The built-in art takes its colors from the theme. A picture is dimmed further
+when text on it would be hard to read, whatever its strength.
 
 ### Icons
 
@@ -268,7 +339,11 @@ is appended per turn.
 
 ## Background
 
-`art` is the picture behind the message box on an empty chat. It is `athena`, `saturn`, `glitch`, `horizon`, `victory` or `none`, or the path of your own picture, such as `"art": "~/Pictures/wave.png"`.
+`art` is the picture behind the message box. Left out, it is the wallpaper of the theme. Your own choice stays when you change themes: `athena`, `saturn`, `glitch`, `horizon`, `victory` or `none`, or the path of a picture, such as `"art": "~/Pictures/wave.png"`.
+
+`art_drawn`, `art_strength` and `art_position` say how it is shown, with the values that `drawn`, `strength` and `position` have in a theme.
+
+Settings > Appearance shows them all. Choose a picture there, or drop one on the page; a copy is kept in `~/.gray/gui/wallpapers`. "Make a theme from it" takes a dark and a light theme from the colors of the picture and opens them for you to change and save.
 
 `art_in_chats` keeps the same picture behind an open chat: `dimmed` or `off`.
 

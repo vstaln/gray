@@ -1,14 +1,21 @@
+use std::collections::HashMap;
 use std::process::Command;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock, Mutex};
 
-use image::{Frame, ImageFormat, RgbaImage};
+use image::ImageFormat;
+
+use super::dye::redye;
 
 const WIDE: usize = 960;
 const HIGH: usize = 540;
 const SMALLEST: f32 = 2.8;
 const LINES: usize = 6;
+const LESS: usize = 4;
+const SHADES: usize = 4;
 
 type Rgb = [f32; 3];
+type Ramps = Vec<Vec<Rgb>>;
+type Inks = fn(&[f32], f32, f32, &Ramps) -> Rgb;
 
 struct Mark {
     file: &'static [u8],
@@ -18,13 +25,17 @@ struct Mark {
 
 struct Plate {
     tones: &'static [u8],
-    ink: fn(&[f32], f32, f32) -> Rgb,
+    ink: Inks,
+    ramps: Vec<(&'static [u32], usize)>,
     mark: Option<Mark>,
 }
 
 struct Tones {
     layers: Vec<Vec<f32>>,
-    ink: fn(&[f32], f32, f32) -> Rgb,
+    wide: usize,
+    high: usize,
+    ink: Inks,
+    ramps: Ramps,
 }
 
 struct Cells {
@@ -62,37 +73,43 @@ fn step(tone: f32, least: f32, steps: usize) -> usize {
     ((tone.clamp(0., 1.) * steps as f32 + least * 0.999) as usize).min(steps)
 }
 
-fn athena(tones: &[f32], least: f32, _: f32) -> Rgb {
-    let [a, b, c] = [(0, ORANGE), (1, VIOLET), (2, CYAN)]
-        .map(|(layer, ramp)| rgb(ramp[step(tones[layer], least, 5)]));
+fn athena(tones: &[f32], least: f32, _: f32, ramps: &Ramps) -> Rgb {
+    let [a, b, c] = [0, 1, 2].map(|i| ramps[i][step(tones[i], least, 5)]);
     [0, 1, 2].map(|i| 1. - (1. - a[i]) * (1. - b[i]) * (1. - c[i]))
 }
 
-fn glitch(tones: &[f32], least: f32, _: f32) -> Rgb {
+fn glitch(tones: &[f32], least: f32, _: f32, ramps: &Ramps) -> Rgb {
     if tones[6] > least {
-        return [3, 4, 5].map(|layer| f32::from(u8::from(tones[layer] > least)));
+        let lit = [3, 4, 5].map(|layer| tones[layer] > least);
+        return match (lit, ramps.get(1..3)) {
+            ([true, true, true], _) | ([false, false, false], _) | (_, None) => {
+                lit.map(|on| f32::from(u8::from(on)))
+            }
+            ([true, _, _], Some([warm, _])) => warm[0],
+            (_, Some([_, cool])) => cool[0],
+            _ => [0.; 3],
+        };
     }
-    [0, 1, 2].map(|i| rgb(STEEL[step(tones[i], least, 3)])[i])
+    [0, 1, 2].map(|i| ramps[0][step(tones[i], least, 3)][i])
 }
 
-fn horizon(tones: &[f32], least: f32, other: f32) -> Rgb {
-    let ramp = if tones[1] > other { TEAL } else { RED };
-    rgb(ramp[step(tones[0], least, 5)])
+fn horizon(tones: &[f32], least: f32, other: f32, ramps: &Ramps) -> Rgb {
+    ramps[usize::from(tones[1] > other)][step(tones[0], least, 5)]
 }
 
-fn saturn(tones: &[f32], least: f32, other: f32) -> Rgb {
+fn saturn(tones: &[f32], least: f32, other: f32, ramps: &Ramps) -> Rgb {
     if tones[3] > other {
-        rgb(BLUE[3])
+        ramps[0][3]
     } else if tones[0] > 0.8 && tones[1] > 0.8 {
         [1.; 3]
     } else if tones[2] > other {
-        rgb(GOLD[step(tones[0], least, 4)])
+        ramps[1][step(tones[0], least, 4)]
     } else {
-        rgb(BLUE[step(tones[1], least, 4)])
+        ramps[0][step(tones[1], least, 4)]
     }
 }
 
-fn victory(tones: &[f32], least: f32, _: f32) -> Rgb {
+fn victory(tones: &[f32], least: f32, _: f32, ramps: &Ramps) -> Rgb {
     let [mut pink, mut green] = [0, 1].map(|layer| step(tones[layer], least, 4));
     if (1..4).contains(&pink.min(green)) {
         if pink >= green {
@@ -101,8 +118,12 @@ fn victory(tones: &[f32], least: f32, _: f32) -> Rgb {
             pink -= 1;
         }
     }
-    let (a, b) = (rgb(MAGENTA[pink]), rgb(GREEN[green]));
+    let (a, b) = (ramps[0][pink], ramps[1][green]);
     [0, 1, 2].map(|i| (a[i] + b[i]).min(1.))
+}
+
+fn photo(tones: &[f32], least: f32, _: f32, _: &Ramps) -> Rgb {
+    [0, 1, 2].map(|i| step(tones[i], least, SHADES) as f32 / SHADES as f32)
 }
 
 fn plate(name: &str) -> Option<Plate> {
@@ -111,22 +132,24 @@ fn plate(name: &str) -> Option<Plate> {
             include_bytes!(concat!("../../assets/art/", $file, ".webp"))
         };
     }
-    let (tones, ink, mark): (&[u8], fn(&[f32], f32, f32) -> Rgb, _) = match name {
+    let (tones, ink, ramps, mark): (&[u8], Inks, Vec<(&[u32], usize)>, _) = match name {
         "athena" => (
             art!("athena"),
             athena,
+            vec![(&ORANGE, 1), (&VIOLET, 0), (&CYAN, 2)],
             Some(Mark {
                 file: art!("athena-mark"),
                 left: 3540.,
                 top: 1800.,
             }),
         ),
-        "glitch" => (art!("glitch"), glitch, None),
-        "horizon" => (art!("horizon"), horizon, None),
-        "saturn" => (art!("saturn"), saturn, None),
+        "glitch" => (art!("glitch"), glitch, vec![(&STEEL, 0)], None),
+        "horizon" => (art!("horizon"), horizon, vec![(&RED, 0), (&TEAL, 1)], None),
+        "saturn" => (art!("saturn"), saturn, vec![(&BLUE, 0), (&GOLD, 1)], None),
         "victory" => (
             art!("victory"),
             victory,
+            vec![(&MAGENTA, 0), (&GREEN, 1)],
             Some(Mark {
                 file: art!("victory-mark"),
                 left: 150.,
@@ -135,7 +158,12 @@ fn plate(name: &str) -> Option<Plate> {
         ),
         _ => return None,
     };
-    Some(Plate { tones, ink, mark })
+    Some(Plate {
+        tones,
+        ink,
+        ramps,
+        mark,
+    })
 }
 
 fn rank(mut q: i32, mut r: i32) -> (f32, f32) {
@@ -159,18 +187,19 @@ fn rank(mut q: i32, mut r: i32) -> (f32, f32) {
     (read([0, 1, 2, 3, 4]), read([1, 0, 3, 2, 4]))
 }
 
-fn soften(tone: &[u8], sigma: f32) -> Vec<f32> {
+fn soften(tone: &[u8], wide: usize, sigma: f32) -> Vec<f32> {
     let reach = (4. * sigma + 0.5) as usize;
     let mut kernel: Vec<f32> = (0..=2 * reach)
         .map(|i| (-0.5 * ((i as f32 - reach as f32) / sigma).powi(2)).exp())
         .collect();
     let sum: f32 = kernel.iter().sum();
     kernel.iter_mut().for_each(|k| *k /= sum);
-    let mut across = vec![0.; WIDE * HIGH];
-    let mut line = vec![0.; WIDE + 2 * reach];
-    for (from, to) in tone.chunks(WIDE).zip(across.chunks_mut(WIDE)) {
+    let high = tone.len() / wide;
+    let mut across = vec![0.; tone.len()];
+    let mut line = vec![0.; wide + 2 * reach];
+    for (from, to) in tone.chunks(wide).zip(across.chunks_mut(wide)) {
         for (i, v) in line.iter_mut().enumerate() {
-            *v = f32::from(from[i.saturating_sub(reach).min(WIDE - 1)]) / 255.;
+            *v = f32::from(from[i.saturating_sub(reach).min(wide - 1)]) / 255.;
         }
         for (i, k) in kernel.iter().enumerate() {
             for (v, a) in to.iter_mut().zip(&line[i..]) {
@@ -178,10 +207,10 @@ fn soften(tone: &[u8], sigma: f32) -> Vec<f32> {
             }
         }
     }
-    let mut out = vec![0.; WIDE * HIGH];
-    for (y, to) in out.chunks_mut(WIDE).enumerate() {
+    let mut out = vec![0.; tone.len()];
+    for (y, to) in out.chunks_mut(wide).enumerate() {
         for (i, k) in kernel.iter().enumerate() {
-            let from = (y + i).saturating_sub(reach).min(HIGH - 1) * WIDE;
+            let from = (y + i).saturating_sub(reach).min(high - 1) * wide;
             for (v, a) in to.iter_mut().zip(&across[from..]) {
                 *v += a * k;
             }
@@ -190,13 +219,13 @@ fn soften(tone: &[u8], sigma: f32) -> Vec<f32> {
     out
 }
 
-fn sample(tone: &[f32], x: f32, y: f32) -> f32 {
-    let x = x.clamp(0., (WIDE - 1) as f32);
-    let y = y.clamp(0., (HIGH - 1) as f32);
+fn sample(tone: &[f32], wide: usize, high: usize, x: f32, y: f32) -> f32 {
+    let x = x.clamp(0., (wide - 1) as f32);
+    let y = y.clamp(0., (high - 1) as f32);
     let (left, top) = (x as usize, y as usize);
-    let (right, under) = ((left + 1).min(WIDE - 1), (top + 1).min(HIGH - 1));
+    let (right, under) = ((left + 1).min(wide - 1), (top + 1).min(high - 1));
     let (fx, fy) = (x - left as f32, y - top as f32);
-    let along = |y: usize| tone[y * WIDE + left] * (1. - fx) + tone[y * WIDE + right] * fx;
+    let along = |y: usize| tone[y * wide + left] * (1. - fx) + tone[y * wide + right] * fx;
     along(top) * (1. - fy) + along(under) * fy
 }
 
@@ -211,10 +240,10 @@ impl Cells {
             .map(|q| {
                 let x = self.size * (q as f32 + lean) / scale - 0.5;
                 for (tone, layer) in here.iter_mut().zip(&tones.layers) {
-                    *tone = sample(layer, x, y);
+                    *tone = sample(layer, tones.wide, tones.high, x, y);
                 }
                 let (least, other) = rank(q, row);
-                (tones.ink)(&here, least, other)
+                (tones.ink)(&here, least, other, &tones.ramps)
             })
             .collect();
         (from, inks)
@@ -310,28 +339,123 @@ fn stamp(mark: &Mark, scale: f32, left: f32, top: f32, wide: usize, out: &mut [u
     Some(())
 }
 
-pub fn draw(name: &str, wide: u32, high: u32) -> Option<Frame> {
-    let plate = plate(name)?;
-    let striped = *STRIPED;
-    let (w, h) = (wide as usize, high as usize);
-    let cover = (wide as f32 / 1920.).max(high as f32 / 1080.);
-    let scale = cover * 2.;
-    let (_, raw) = open(plate.tones)?;
-    let size = (4. * cover).max(SMALLEST);
-    let sigma = size / scale * 0.28;
-    let layers: Option<Vec<_>> = std::thread::scope(|scope| {
+fn smooth(raw: &[u8], wide: usize, high: usize, sigma: f32) -> Option<Vec<Vec<f32>>> {
+    std::thread::scope(|scope| {
         let jobs: Vec<_> = raw
-            .chunks(WIDE * HIGH)
-            .map(|tone| scope.spawn(move || soften(tone, sigma)))
+            .chunks(wide * high)
+            .map(|tone| scope.spawn(move || soften(tone, wide, sigma)))
             .collect();
         jobs.into_iter().map(|job| job.join().ok()).collect()
-    });
-    let tones = Tones {
-        layers: layers?,
-        ink: plate.ink,
+    })
+}
+
+pub fn tints(name: &str, colors: Option<[u32; 3]>) -> Option<(u32, u32)> {
+    let (main, second) = match name {
+        "athena" => (0x5b2fd0, 0xff9142),
+        "saturn" => (0x2348e0, 0xffa51f),
+        "glitch" => (0x3a4a78, 0xdfe8ff),
+        "horizon" => (0x0f7a86, 0xff3b45),
+        "victory" => (0xb52bb0, 0x35e07a),
+        _ => return None,
     };
+    let Some([to, other, _]) = colors else {
+        return Some((main, second));
+    };
+    Some((redye(&[0x5b2fd0], to)[0], redye(&[0xff9142], other)[0]))
+}
+
+type Shrunk = Mutex<HashMap<&'static str, Arc<Vec<u8>>>>;
+static SHRUNK: LazyLock<Shrunk> = LazyLock::new(Mutex::default);
+
+fn shrunk(name: &'static str, plate: &Plate) -> Option<Arc<Vec<u8>>> {
+    if let Some(kept) = SHRUNK.lock().ok()?.get(name) {
+        return Some(kept.clone());
+    }
+    let (_, raw) = open(plate.tones)?;
+    let mut out = Vec::with_capacity(raw.len() / (LESS * LESS));
+    for tone in raw.chunks(WIDE * HIGH) {
+        for y in (0..HIGH).step_by(LESS) {
+            for x in (0..WIDE).step_by(LESS) {
+                let block = (y..y + LESS).flat_map(|y| &tone[y * WIDE + x..][..LESS]);
+                let sum: usize = block.map(|v| usize::from(*v)).sum();
+                out.push((sum / (LESS * LESS)) as u8);
+            }
+        }
+    }
+    let out = Arc::new(out);
+    SHRUNK.lock().ok()?.insert(name, out.clone());
+    Some(out)
+}
+
+pub fn draw(name: &'static str, colors: Option<[u32; 3]>, wide: u32, high: u32) -> Option<Vec<u8>> {
+    let plate = plate(name)?;
+    let cover = (wide as f32 / 1920.).max(high as f32 / 1080.);
+    let scale = cover * 2.;
+    let size = (4. * cover).max(SMALLEST);
     let left = ((1920. * cover - wide as f32) / 2.).round();
     let top = ((1080. * cover - high as f32) / 2.).round();
+    let paint = |ramp: &[u32]| ramp.iter().map(|c| rgb(*c)).collect::<Vec<_>>();
+    let small = size / scale > LESS as f32 * 2.;
+    let less = if small { LESS } else { 1 };
+    let raw = match small {
+        true => shrunk(name, &plate)?,
+        false => Arc::new(open(plate.tones)?.1),
+    };
+    let (across, down) = (WIDE / less, HIGH / less);
+    let grain = scale * less as f32;
+    let mut ramps: Ramps = plate
+        .ramps
+        .iter()
+        .map(|(ramp, to)| match colors {
+            Some(colors) => paint(&redye(ramp, colors[*to])),
+            None => paint(ramp),
+        })
+        .collect();
+    if let (Some([_, warm, cool]), "glitch") = (colors, name) {
+        ramps.push(paint(&redye(&[0xff4a3d], warm)));
+        ramps.push(paint(&redye(&[0x2f6bff], cool)));
+    }
+    let tones = Tones {
+        layers: smooth(&raw, across, down, size / grain * 0.28)?,
+        wide: across,
+        high: down,
+        ink: plate.ink,
+        ramps,
+    };
+    let mut out = hexes(&tones, size, grain, (left, top), (wide, high));
+    if let Some(mark) = &plate.mark {
+        stamp(mark, scale / 4., left, top, wide as usize, &mut out);
+    }
+    Some(out)
+}
+
+pub fn grid(wide: u32, high: u32) -> (f32, u32, u32) {
+    let size = (4. * (wide as f32 / 1920.).max(high as f32 / 1080.)).max(SMALLEST);
+    let across = |long: u32| ((long as f32 * 2. / size).round() as u32).max(2);
+    (size, across(wide), across(high))
+}
+
+pub fn dither(raw: &[u8], wide: u32, high: u32) -> Option<Vec<u8>> {
+    let (size, across, down) = grid(wide, high);
+    let tones = Tones {
+        layers: smooth(raw, across as usize, down as usize, 0.56)?,
+        wide: across as usize,
+        high: down as usize,
+        ink: photo,
+        ramps: Vec::new(),
+    };
+    Some(hexes(&tones, size, size / 2., (0., 0.), (wide, high)))
+}
+
+fn hexes(
+    tones: &Tones,
+    size: f32,
+    scale: f32,
+    (left, top): (f32, f32),
+    (wide, high): (u32, u32),
+) -> Vec<u8> {
+    let striped = *STRIPED;
+    let (w, h) = (wide as usize, high as usize);
     let mut cells = Cells {
         size,
         left,
@@ -344,7 +468,7 @@ pub fn draw(name: &str, wide: u32, high: u32) -> Option<Frame> {
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
     let rows: Vec<i32> = (cells.first..=last).collect();
     cells.rows = std::thread::scope(|scope| {
-        let (cells, tones) = (&cells, &tones);
+        let cells = &cells;
         let jobs: Vec<_> = rows
             .chunks(rows.len().div_ceil(workers))
             .map(|part| {
@@ -382,8 +506,5 @@ pub fn draw(name: &str, wide: u32, high: u32) -> Option<Frame> {
             });
         }
     });
-    if let Some(mark) = &plate.mark {
-        stamp(mark, scale / 4., left, top, w, &mut out);
-    }
-    RgbaImage::from_raw(wide, high, out).map(Frame::new)
+    out
 }

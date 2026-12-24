@@ -17,11 +17,12 @@ use crate::icons::GIcon;
 use crate::prefs::{colors_key, theme_key, write_object};
 use crate::recipe::{self, Recipe, faint, free_name, slug, tones};
 use crate::theme::{self, Ink, Skin, built_in, find, hex, ink, is_dark, px, rgb_of, scale};
+use crate::wallpaper::sweep;
 use crate::{openvsx, vscode};
 use shop::{Shop, origin};
 
 pub const WIDE: f32 = 348.;
-const LARGEST: u64 = 4 * 1024 * 1024;
+const LARGEST: u64 = 24 * 1024 * 1024;
 
 const GROUPS: [(&str, &[(&str, &str)]); 5] = [
     (
@@ -497,6 +498,9 @@ impl Studio {
         let mut wear = Vec::new();
         for (i, recipe) in recipes.iter_mut().enumerate() {
             recipe.name = name.clone();
+            if let Some(Err(e)) = recipe.wallpaper.as_mut().map(|w| w.keep(&slug(&name))) {
+                return self.fail(e, cx);
+            }
             if ids.len() == 2 {
                 recipe.pair = Some(ids[1 - i].clone());
             }
@@ -552,6 +556,17 @@ impl Studio {
         self.settle(window, cx);
     }
 
+    pub fn offer(
+        &mut self,
+        title: &'static str,
+        found: Vec<Recipe>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.take(found, window, cx);
+        self.title = title;
+    }
+
     fn import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.pasted.read(cx).value().to_string();
         let text = text.trim();
@@ -594,7 +609,11 @@ impl Studio {
                 let bytes = read_all(&path, LARGEST)?;
                 let stem = path.file_stem().unwrap_or_default().to_string_lossy();
                 let text = String::from_utf8_lossy(&bytes);
-                found.extend(understand(&theme::titled(&stem), &text)?);
+                let mut inside = understand(&theme::titled(&stem), &text)?;
+                for paper in inside.iter_mut().filter_map(|r| r.wallpaper.as_mut()) {
+                    paper.found_near(&path);
+                }
+                found.extend(inside);
             }
             Ok::<_, String>(found)
         });
@@ -1139,7 +1158,10 @@ fn relink(id: &str, to: Option<&str>) {
 
 impl Gray {
     pub fn preview(&self, cx: &App) -> Option<Skin> {
-        let recipe = self.studio.as_ref()?.0.read(cx).recipe()?;
+        let Some((studio, _)) = &self.studio else {
+            return self.tried();
+        };
+        let recipe = studio.read(cx).recipe()?;
         Some(Skin::grown(String::new(), true, recipe.clone()))
     }
 
@@ -1149,6 +1171,7 @@ impl Gray {
                 Act::Set(at, _) => {
                     matches!(at.first(), Some(&("mode" | "dark_theme" | "light_theme")))
                 }
+                Act::Pick(crate::app::Kinds::Themes) => true,
                 Act::Wear(..) | Act::Look(_) | Act::Clear | Act::Uncolor => true,
                 Act::Theme(what) => !matches!(what, Do::Never),
                 _ => false,
@@ -1165,7 +1188,18 @@ impl Gray {
         if let Some(pair) = pair.filter(|p| find(&self.skins, p, !dark).is_some()) {
             worn.push((!dark, pair));
         }
+        self.follow_mode(dark, window, cx);
         self.put_on(worn, None, window, cx);
+    }
+
+    fn follow_mode(&mut self, dark: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if is_dark(self.prefs.mode(), window) == dark {
+            return;
+        }
+        let mode = json!(if dark { "dark" } else { "light" });
+        if let Err(e) = self.prefs.clone().set(&["mode"], Some(mode)) {
+            complain(e, window, cx);
+        }
     }
 
     fn put_on(
@@ -1239,13 +1273,7 @@ impl Gray {
             Said::Saved { wear, gone } => {
                 this.studio = None;
                 this.refocus(window, cx);
-                let dark = wear[0].0;
-                if is_dark(this.prefs.mode(), window) != dark {
-                    let mode = json!(if dark { "dark" } else { "light" });
-                    if let Err(e) = this.prefs.clone().set(&["mode"], Some(mode)) {
-                        complain(e, window, cx);
-                    }
-                }
+                this.follow_mode(wear[0].0, window, cx);
                 let cleared = gone.clone().unwrap_or_default();
                 this.put_on(wear.clone(), Some(&cleared), window, cx);
             }
@@ -1259,8 +1287,13 @@ impl Gray {
         if let Some(pair) = find(&self.skins, id, dark).and_then(|s| s.recipe.pair.clone()) {
             relink(&pair, None);
         }
+        let worn = find(&self.skins, id, dark);
+        let picture = worn.and_then(|s| Some(s.recipe.wallpaper.as_ref()?.picture.clone()));
         if let Err(e) = std::fs::remove_file(recipe::place(id)) {
             return complain(format!("The theme could not be deleted: {e}."), window, cx);
+        }
+        if let Some(picture) = picture {
+            sweep(id, &picture);
         }
         let mut prefs = self.prefs.clone();
         let cleared = prefs
@@ -1274,30 +1307,44 @@ impl Gray {
 
     fn export(&mut self, skin: &Skin, window: &mut Window, cx: &mut Context<Self>) {
         let base = skin.own.then(|| recipe::load(&skin.id).ok()).flatten();
-        let theme = skin.recipe.write(base.as_ref());
+        let mut recipe = skin.recipe.clone();
+        recipe.wallpaper = self.worn_wallpaper(skin);
         let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from);
         let picked = cx.prompt_for_new_path(&home, Some(&format!("{}.json", slug(&skin.name))));
         cx.spawn_in(window, async move |this, cx| {
             let picked = picked.await;
-            let _ = this.update_in(cx, |this, window, cx| match picked {
-                Ok(Ok(Some(path))) if path.exists() => {
-                    this.asking = Some(Question::Replace(path, theme));
-                    cx.notify();
+            let packed = cx.background_spawn(async move {
+                if let Some(paper) = &mut recipe.wallpaper {
+                    paper.embed()?;
                 }
-                Ok(Ok(Some(path))) => {
-                    if let Err(e) = write_object(&path, &theme) {
-                        complain(e, window, cx);
+                Ok::<_, String>(recipe.write(base.as_ref()))
+            });
+            let theme = packed.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let theme = match theme {
+                    Ok(theme) => theme,
+                    Err(e) => return complain(e, window, cx),
+                };
+                match picked {
+                    Ok(Ok(Some(path))) if path.exists() => {
+                        this.asking = Some(Question::Replace(path, theme));
+                        cx.notify();
                     }
-                }
-                Ok(Err(_)) => complain(
-                    format!(
-                        "The file chooser could not be opened. Your own themes are in {}.",
-                        crate::prefs::gray_home().join("themes").display()
+                    Ok(Ok(Some(path))) => {
+                        if let Err(e) = write_object(&path, &theme) {
+                            complain(e, window, cx);
+                        }
+                    }
+                    Ok(Err(_)) => complain(
+                        format!(
+                            "The file chooser could not be opened. Your own themes are in {}.",
+                            crate::prefs::gray_home().join("themes").display()
+                        ),
+                        window,
+                        cx,
                     ),
-                    window,
-                    cx,
-                ),
-                _ => {}
+                    _ => {}
+                }
             });
         })
         .detach();

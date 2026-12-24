@@ -8,6 +8,7 @@ use crate::theme::{
     self, DERIVED, SEEDED, Seed, Shade, contrast, derive, lab, luminance, mix, parse, reach,
     translate, unlab,
 };
+use crate::wallpaper::Wallpaper;
 
 pub const LEAST: f32 = 4.5;
 
@@ -34,6 +35,7 @@ pub struct Recipe {
     pub pins: BTreeMap<String, u32>,
     pub pair: Option<String>,
     pub about: Map<String, Value>,
+    pub wallpaper: Option<Wallpaper>,
 }
 
 fn text(color: u32) -> Value {
@@ -49,6 +51,7 @@ impl Recipe {
             pins: BTreeMap::new(),
             pair: None,
             about: Map::new(),
+            wallpaper: None,
         }
     }
 
@@ -115,10 +118,8 @@ impl Recipe {
                 *slot = picked;
             }
         }
-        let name = gui["name"]
-            .as_str()
-            .map(str::trim)
-            .filter(|n| !n.is_empty());
+        let said = gui["name"].as_str().or_else(|| theme["name"].as_str());
+        let name = said.map(str::trim).filter(|n| !n.is_empty());
         Some(Self {
             name: name.unwrap_or(or).to_string(),
             dark,
@@ -126,6 +127,7 @@ impl Recipe {
             pins,
             pair: gui["pair"].as_str().map(Into::into),
             about: gui["about"].as_object().cloned().unwrap_or_default(),
+            wallpaper: Wallpaper::read(&theme["wallpaper"]),
         })
     }
 
@@ -152,6 +154,10 @@ impl Recipe {
             "_mode".into(),
             json!(if self.dark { "dark" } else { "light" }),
         );
+        match &self.wallpaper {
+            Some(wallpaper) => out.insert("wallpaper".into(), wallpaper.write()),
+            None => out.remove("wallpaper"),
+        };
         out.remove("_gui");
         let shown = translate(&Value::Object(out.clone())).map(|t| t.1);
         let mut made = Map::new();
@@ -271,7 +277,7 @@ pub fn dark_page(color: u32) -> bool {
     luminance(color) < 0.2
 }
 
-fn polar(color: u32) -> [f32; 3] {
+pub fn polar(color: u32) -> [f32; 3] {
     let [l, a, b] = lab(color);
     [l, a.hypot(b), b.atan2(a)]
 }
@@ -305,7 +311,7 @@ fn widest(l: f32, h: f32, most: f32) -> f32 {
     low
 }
 
-fn fit(l: f32, c: f32, h: f32) -> u32 {
+pub fn fit(l: f32, c: f32, h: f32) -> u32 {
     let c = widest(l, h, c);
     unlab([l, c * h.cos(), c * h.sin()])
 }
