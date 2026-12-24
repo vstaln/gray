@@ -56,6 +56,7 @@ mod views;
 mod vscode;
 mod wall;
 mod wallpaper;
+mod worktree;
 
 use gpui_kit::*;
 use std::path::PathBuf;

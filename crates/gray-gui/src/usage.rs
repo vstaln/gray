@@ -9,6 +9,7 @@ use crate::app::Gray;
 use crate::brands;
 use crate::icons::GIcon;
 use crate::theme::{Ink, ink, px};
+use crate::view::whole_only;
 
 const HUGE: f64 = 80_000.;
 
@@ -201,12 +202,24 @@ impl Usage {
 }
 
 impl Gray {
-    pub fn status_line(&self, side: usize, on: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub fn figures(&self, side: usize, on: &Ink, cx: &mut Context<Self>) -> Div {
+        let limits = self.limits_chip(side, on, cx).map(|chip| {
+            whole_only(on.row(28.))
+                .flex_1()
+                .justify_end()
+                .child(h_flex().flex_none().h_full().child(chip))
+        });
+        h_flex()
+            .flex_1()
+            .min_w_0()
+            .justify_end()
+            .children(limits)
+            .children(self.usage(side, on, cx))
+    }
+
+    pub fn status_line(&self, side: usize, on: &Ink) -> Option<AnyElement> {
         let conv = self.conv_at(side);
-        let figures = self.usage(side, on, cx);
-        let limits = self.limits_chip(side, on, cx);
-        if figures.is_none() && limits.is_none() && conv.statuses.is_empty() && conv.wake.is_none()
-        {
+        if conv.statuses.is_empty() && conv.wake.is_none() {
             return None;
         }
         Some(
@@ -225,8 +238,6 @@ impl Gray {
                         .truncate()
                         .child(conv.statuses.join("   ")),
                 )
-                .children(limits)
-                .children(figures)
                 .children(conv.wake.clone().map(|w| div().px(px(8.)).child(w)))
                 .into_any_element(),
         )
@@ -244,30 +255,38 @@ impl Gray {
             on.mute
         };
         let context = format!("{} / {}", tokens(usage.used), tokens(usage.window));
+        let figure = || h_flex().flex_none().h_full().px(px(7.)).text_color(on.mute);
         let timer = usage.left().map(|left| {
-            h_flex()
+            figure()
                 .gap(px(5.))
                 .child(brands::mark(GIcon::Clock.path(), 12., on).text_color(on.mute))
                 .child(span(left))
         });
-        let figure = Button::new(("usage", side))
+        let trigger = Button::new(("usage", side))
             .ghost()
             .small()
             .rounded(on.round)
             .text_size(on.size(12.))
             .text_color(on.mute)
+            .flex_shrink_1()
+            .min_w_0()
+            .px(px(1.))
             .child(
-                h_flex()
-                    .gap(px(14.))
-                    .child(div().text_color(color).child(context))
-                    .children(usage.cached.map(|c| format!("{c:.1}% cache")))
+                whole_only(on.row(24.))
+                    .justify_end()
+                    .child(figure().text_color(color).child(context))
+                    .children(
+                        usage
+                            .cached
+                            .map(|c| figure().child(format!("{c:.1}% cache"))),
+                    )
                     .children((usage.misses > 0).then(|| {
                         let many = if usage.misses == 1 {
                             "cache miss"
                         } else {
                             "cache misses"
                         };
-                        div()
+                        figure()
                             .text_color(on.warn)
                             .child(format!("{} {many}", usage.misses))
                     }))
@@ -277,7 +296,8 @@ impl Gray {
             Popover::new(("usage-detail", side))
                 .anchor(Anchor::BottomRight)
                 .rounded(on.round)
-                .trigger(figure)
+                .trigger(trigger)
+                .trigger_style(StyleRefinement::default().flex().min_w_0())
                 .open(self.detail == Some(side))
                 .on_open_change(cx.listener(move |this, open: &bool, window, cx| {
                     this.detail = open.then_some(side);

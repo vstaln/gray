@@ -25,7 +25,14 @@ pub struct Engine {
 }
 
 pub fn binary() -> String {
-    std::env::var("GRAY_GUI_GRAY_BIN").unwrap_or_else(|_| "gray".into())
+    if let Ok(chosen) = std::env::var("GRAY_GUI_GRAY_BIN") {
+        return chosen;
+    }
+    let beside = std::env::current_exe()
+        .ok()
+        .map(|exe| exe.with_file_name(format!("gray{}", std::env::consts::EXE_SUFFIX)))
+        .filter(|gray| gray.is_file());
+    beside.map_or_else(|| "gray".into(), |gray| gray.to_string_lossy().into_owned())
 }
 
 fn command(cwd: &Path, args: &[&str]) -> Command {

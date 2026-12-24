@@ -16,12 +16,13 @@ use gpui_kit::*;
 
 use crate::remote;
 use crate::theme::{px, scale};
+use crate::worktree;
 use serde_json::{Value, json};
 
 use crate::actions;
 use crate::app::{
     self, Act, Gray, Kinds, NARROW, NO_MODEL, PANE, Prompt, RECENT, SIDEBAR, Side, TIGHT,
-    effort_name, folder_name, sidebar_width,
+    effort_name, folder_name, home, sidebar_width,
 };
 use crate::aside;
 use crate::brands;
@@ -455,6 +456,17 @@ fn faded(text: AnyElement, rest: Hsla, hover: Hsla, group: &'static str) -> Div 
         )
 }
 
+pub fn whole_only(high: Pixels) -> Div {
+    h_flex()
+        .min_w_0()
+        .h(high)
+        .flex_wrap()
+        .content_start()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .child(div().w_0().h_full())
+}
+
 pub fn whole(title: String) -> impl Fn(&mut Window, &mut App) -> AnyView {
     move |window, cx| {
         let title = title.clone();
@@ -857,6 +869,8 @@ impl Gray {
         let archived = self.archived.contains(&id);
         let here = |s: &&app::Session| s.id == id;
         let far = self.sessions.iter().find(here);
+        let tree = far.and_then(|s| worktree::of(&s.cwd));
+        let tree = tree.is_some_and(|w| w.root.is_dir());
         let far = far.is_some_and(|s| remote::far(&s.cwd));
         move |menu, _, _| {
             let item = |name, icon: GIcon, act: fn(String) -> Act| {
@@ -879,6 +893,9 @@ impl Gray {
                     Act::Archive,
                 ))
                 .when(!far, |menu| aside::items(menu, &me, &id))
+                .when(tree, |menu| {
+                    menu.item(item("Remove worktree", GIcon::Branch, Act::RemoveWorktree))
+                })
         }
     }
 
@@ -979,7 +996,35 @@ impl Gray {
                     .into_any_element()
             }),
         };
-        let folder = folder_name(&session.cwd);
+        let (model, from) = conv
+            .filter(|c| !c.model.is_empty())
+            .map_or((&*session.model, ""), |c| (&*c.model, &*c.provider));
+        let folder = (model.is_empty() || session.cwd != home()).then(|| {
+            let folder = folder_name(&session.cwd);
+            match worktree::label(&session.cwd) {
+                Some(branch) => format!("{folder} · {branch}"),
+                None => folder,
+            }
+        });
+        let place = match model.is_empty() {
+            true => div().min_w_0().truncate().children(folder),
+            false => {
+                let name = self.model_called(model, from);
+                let name = name.split(" (").next().unwrap_or_default().to_string();
+                let logo = brands::logo(brands::serving(model, &name, from), 12., &ink);
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(5.))
+                    .child(div().flex_none().opacity(0.7).child(logo))
+                    .child(div().min_w_0().truncate().child(name))
+                    .children(folder.map(|folder| {
+                        whole_only(ink.size(18.))
+                            .flex_1()
+                            .child(div().flex_none().pl(px(5.)).child(folder))
+                    }))
+            }
+        };
         let card =
             v_flex()
                 .id(SharedString::from(format!("s-{id}")))
@@ -1045,7 +1090,7 @@ impl Gray {
                         .gap(px(8.))
                         .text_size(ink.size(12.))
                         .text_color(ink.mute)
-                        .child(div().min_w_0().truncate().child(folder))
+                        .child(place)
                         .children(when.map(|when| div().flex_none().child(when))),
                 )
                 .context_menu(menu);
@@ -2891,9 +2936,12 @@ impl Gray {
                                 }
                             }))
                             .child(
-                                img(remote::picture(path).unwrap_or_default())
-                                    .size(px(56.))
-                                    .object_fit(ObjectFit::Cover),
+                                div().size(px(56.)).overflow_hidden().child(
+                                    img(remote::picture(path).unwrap_or_default())
+                                        .size_full()
+                                        .aspect_square()
+                                        .object_fit(ObjectFit::Cover),
+                                ),
                             ),
                     )
                     .child(
@@ -2967,7 +3015,7 @@ impl Gray {
                     )
                 },
             )
-            .child(div().flex_1())
+            .child(self.figures(side, &ink, cx))
             .children(actions::all().into_iter().filter_map(|action| {
                 let title = action.title.clone()?;
                 Some(
@@ -3049,7 +3097,7 @@ impl Gray {
                     )
                     .child(bar),
             )
-            .children(self.status_line(side, &ink, cx))
+            .children(self.status_line(side, &ink))
             .when(inline, |s| {
                 s.child(
                     div()
@@ -3267,6 +3315,7 @@ impl Gray {
                     }))
                 },
             )
+            .children(self.worktree_line(side, cx))
             .children(self.subagent_line(side, cx))
             .children(self.jobs_line(side, &ink, cx))
             .child(asking.unwrap_or_else(|| self.composer(side, cx)))
@@ -3354,6 +3403,8 @@ impl Gray {
         let ink = ink(cx);
         let conv = self.conv_at(side);
         let far = remote::far(&conv.cwd);
+        let branch = self.branch.clone().filter(|_| side == 0);
+        let branch = branch.filter(|_| worktree::of(&conv.cwd).is_none());
         h_flex()
             .pb(px(8.))
             .gap(px(4.))
@@ -3375,7 +3426,7 @@ impl Gray {
                         this.open_picker(Kinds::Folders, window, cx)
                     })),
             )
-            .when_some(self.branch.clone().filter(|_| side == 0), |s, branch| {
+            .when_some(branch, |s, branch| {
                 s.child(
                     h_flex()
                         .id("branch")
@@ -3400,6 +3451,7 @@ impl Gray {
                         }),
                 )
             })
+            .children(self.worktree_choice(side, cx))
     }
 
     pub fn welcome(&self, side: usize, cx: &mut Context<Self>) -> Div {
@@ -3642,6 +3694,7 @@ impl Gray {
                     .child(self.icon_button("close-pane", GIcon::Close, "Close", Act::Unpane, cx)),
             )
             .child(body)
+            .children(self.commit_bar(id, window, cx))
             .into_any_element()
     }
 

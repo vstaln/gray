@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{Value, json};
 
@@ -74,6 +74,8 @@ pub(crate) fn items(entries: &[SessionEntry], interrupts: &[Interrupt]) -> Vec<V
     let mut last = 0;
     let mut out: Vec<Value> = Vec::new();
     let mut tools: HashMap<String, usize> = HashMap::new();
+    let mut results: Vec<(usize, &str)> = Vec::new();
+    let mut answered: HashSet<usize> = HashSet::new();
     let mut prior_images: HashMap<String, String> = HashMap::new();
     let mut boundary = 0;
     let mut since = 0;
@@ -153,15 +155,14 @@ pub(crate) fn items(entries: &[SessionEntry], interrupts: &[Interrupt]) -> Vec<V
                     let Some(at) = tools.get(id).copied() else {
                         continue;
                     };
-                    let item = &mut out[at];
-                    if item.get("output").is_some() {
+                    if !answered.insert(at) {
                         continue;
                     }
                     viewed = Some(at);
-                    let name = item["name"].as_str().unwrap_or("tool").to_string();
-                    let (output, exit) = tool_result_view(&name, Some(&item["args"]), content);
-                    item["output"] = json!(output);
-                    item["exit"] = json!(exit);
+                    results.push((at, content));
+                    let item = &mut out[at];
+                    item["output"] = Value::Null;
+                    item["exit"] = Value::Null;
                     item["is_error"] = json!(is_error);
                     item["elapsed_ms"] = json!(elapsed_ms);
                 }
@@ -194,6 +195,15 @@ pub(crate) fn items(entries: &[SessionEntry], interrupts: &[Interrupt]) -> Vec<V
     }
     for stop in stops {
         push_interrupt(stop, last, &mut out);
+    }
+    let shown = crate::util::spread(&results, |(at, content)| {
+        let item = &out[*at];
+        let name = item["name"].as_str().unwrap_or("tool");
+        tool_result_view(name, Some(&item["args"]), content)
+    });
+    for ((at, _), (output, exit)) in results.iter().zip(shown) {
+        out[*at]["output"] = json!(output);
+        out[*at]["exit"] = json!(exit);
     }
     out
 }

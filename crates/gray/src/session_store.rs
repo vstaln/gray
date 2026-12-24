@@ -121,6 +121,9 @@ pub struct SessionSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
 
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub model: String,
+
     pub id: SessionId,
 
     pub started_at: u64,
@@ -624,6 +627,8 @@ mod origin;
 pub use origin::*;
 mod scan;
 pub(crate) use scan::*;
+mod summary_cache;
+use summary_cache::*;
 mod persist;
 mod title;
 pub(crate) use title::read_title;

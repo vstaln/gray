@@ -106,24 +106,26 @@ impl BashTool {
             .unwrap_or_else(|| ctx.cwd.clone())
     }
 
-    fn adopt_reported_cwd(&self, ctx: &ToolContext, report: &Path) {
+    fn reported_cwd(&self, ctx: &ToolContext, report: &Path, persist: bool) -> Option<PathBuf> {
         let reported = std::fs::read_to_string(report)
             .ok()
-            .map(|text| PathBuf::from(text.trim()));
-        if let Some(dir) = reported.filter(|p| p.is_dir()) {
+            .map(PathBuf::from)
+            .filter(|p| p.is_dir());
+        let _ = std::fs::remove_file(report);
+        if persist && let Some(dir) = &reported {
             self.cwd
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .insert(session_key(ctx), (ctx.cwd.clone(), dir));
+                .insert(session_key(ctx), (ctx.cwd.clone(), dir.clone()));
         }
-        let _ = std::fs::remove_file(report);
+        reported
     }
 }
 
 impl BashTool {
     fn claim_trailing_image(
         &self,
-        ctx: &ToolContext,
+        cwd: &Path,
         tail: &str,
         always: bool,
         earlier: ToolOutput,
@@ -147,8 +149,7 @@ impl BashTool {
                 .push_str(&format!("\n[not run: `{}` ({why})]", tail.trim()));
             return out;
         }
-        let cwd = self.session_cwd(ctx);
-        match image_paths(tail).and_then(|paths| claim_images(&paths, &cwd)) {
+        match image_paths(tail).and_then(|paths| claim_images(&paths, cwd)) {
             Some(mut shown) => {
                 if earlier.content.trim() != "no output" {
                     shown.content.push_str("\n\n");
@@ -201,7 +202,12 @@ impl Tool for BashTool {
         if ctx.cancel.is_cancelled() {
             return fail("command not started: cancelled".into());
         }
-        let cwd = self.session_cwd(ctx);
+        let detach = jobs_enabled();
+        let cwd = if detach {
+            self.session_cwd(ctx)
+        } else {
+            ctx.cwd.clone()
+        };
         if let Some(out) = image_command(&command, &cwd) {
             return out;
         }
@@ -213,7 +219,6 @@ impl Tool for BashTool {
             None => (command, None),
         };
 
-        let detach = jobs_enabled();
         let default = if detach {
             DEFAULT_TIMEOUT_SECS
         } else {
@@ -264,10 +269,15 @@ impl Tool for BashTool {
         )
         .await;
 
-        self.adopt_reported_cwd(ctx, &cwd_report);
-
+        let persist = detach && !gray_core::parallel::in_batch();
+        let final_cwd = self.reported_cwd(ctx, &cwd_report, persist);
         if let Some((tail, always)) = image_tail {
-            return self.claim_trailing_image(ctx, &tail, always, out);
+            return self.claim_trailing_image(
+                final_cwd.as_deref().unwrap_or(&cwd),
+                &tail,
+                always,
+                out,
+            );
         }
         out
     }
@@ -280,10 +290,11 @@ fn tool_def(jobs: bool) -> ToolDef {
         return ToolDef::new(
             "bash",
             format!(
-                "Run a shell command. At `timeout` it is stopped with everything it started, so start servers in their own call. {VIEW}"
+                "Run a shell command. Calls in one reply run concurrently. Each starts in the original directory. At `timeout` it is stopped with everything it started, so start servers in their own call. {VIEW}"
             ),
             json!({
                 "type": "object",
+                "required": ["command"],
                 "properties": {
                     "command": {"type": "string"},
                     "timeout": {"type": "integer", "description": format!("Seconds (default {BARE_TIMEOUT_SECS}, max {MAX_TIMEOUT_SECS})")}
@@ -296,11 +307,12 @@ fn tool_def(jobs: bool) -> ToolDef {
     ToolDef::new(
         "bash",
         format!(
-            "Run a shell command. Calls in one turn run concurrently. \
+            "Run a shell command. Calls in one reply run concurrently from the same directory. Only a single call persists `cd`. \
              A command still running at `timeout` moves to the background; end your turn and you are woken when it finishes. {VIEW}"
         ),
         json!({
             "type": "object",
+            "required": ["command"],
             "properties": {
                 "command": {"type": "string"},
                 "timeout": {"type": "integer", "description": format!("Seconds before backgrounding (default {default}, max {MAX_TIMEOUT_SECS})")}
