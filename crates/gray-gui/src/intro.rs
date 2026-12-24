@@ -11,7 +11,6 @@ const WASH_MS: u64 = 500;
 const DRAW_START_MS: f32 = 150.0;
 const DRAW_END_MS: f32 = 1050.0;
 const SETTLE_END_MS: f32 = 1200.0;
-const FADE_START_MS: f32 = 1700.0;
 
 pub const INTRO_DURATION: Duration = Duration::from_millis(TOTAL_MS + 600);
 
@@ -288,25 +287,32 @@ pub fn welcome_wash(page: Hsla) -> AnyElement {
         .into_any_element()
 }
 
-pub fn welcome_mark(width: f32, color: Hsla) -> AnyElement {
+pub fn welcome_mark(width: f32, color: Hsla, halo: Hsla, chat: Option<usize>) -> AnyElement {
     let height = width * (139.0 / 160.0);
-    div()
-        .absolute()
-        .inset_0()
+    let plate = div()
+        .flex_none()
+        .size(px(width * 1.3))
         .flex()
         .items_center()
         .justify_center()
-        .pb(px(120.))
-        .with_animation(
-            "welcome-intro",
-            Animation::new(Duration::from_millis(TOTAL_MS)),
-            move |s, at| {
-                let ms = at * TOTAL_MS as f32;
-                let gone = (ms - FADE_START_MS) / (TOTAL_MS as f32 - FADE_START_MS);
-                let color = color.opacity(1.0 - ease_out_cubic(gone));
-                let drawing = mark((ms / SETTLE_END_MS).min(1.0), color);
-                s.child(div().w(px(width)).h(px(height)).child(drawing))
-            },
-        )
-        .into_any_element()
+        .rounded_full()
+        .bg(halo.opacity(0.55))
+        .shadow(vec![BoxShadow {
+            color: halo.opacity(0.55),
+            offset: point(gpui_kit::px(0.), gpui_kit::px(0.)),
+            blur_radius: px(width * 0.3),
+            spread_radius: px(width * 0.05),
+            inset: false,
+        }]);
+    let sized = div().w(px(width)).h(px(height));
+    match chat {
+        Some(chat) => plate
+            .child(sized.with_animation(
+                ("welcome-mark", chat),
+                Animation::new(Duration::from_millis(SETTLE_END_MS as u64)),
+                move |s, at| s.child(mark(at, color)),
+            ))
+            .into_any_element(),
+        None => plate.child(sized.child(mark(1.0, color))).into_any_element(),
+    }
 }

@@ -3315,12 +3315,20 @@ impl Gray {
             .when(side == 0 && !self.uncovered() && !self.paired(), |s| {
                 s.children(self.backdrop(side + 1, true, cx))
             })
-            .when(
-                self.intro_active() && !self.paired() && self.tall >= 480.,
-                |s| {
-                    let width = if self.tall < 600. { 112. } else { 160. };
-                    s.child(crate::intro::welcome_mark(width, ink.text))
-                },
+            .child(
+                div()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(!self.paired() && self.tall >= 480., |s| {
+                        let width = if self.tall < 600. { 112. } else { 160. };
+                        let chat = self.play_intro.then(|| self.conv_at(side).key);
+                        s.child(crate::intro::welcome_mark(width, ink.text, ink.page, chat))
+                    }),
             )
             .child(
                 v_flex()
