@@ -125,9 +125,7 @@ impl Tui {
     }
 
     pub(super) fn reflow_on_resize_inner(&mut self, new_cols: u16) {
-        self.begin_sync();
         self.reflow_unsynced(new_cols);
-        self.end_sync();
     }
 
     pub(super) fn reflow_unsynced(&mut self, new_cols: u16) {
@@ -218,7 +216,9 @@ impl Tui {
         }
         self.end_insert_batch();
 
-        let _ = self.draw();
+        if self.batch_depth == 0 {
+            let _ = self.draw();
+        }
     }
 
     pub(crate) fn retract_slash_echo(&mut self, cmd: &str) -> bool {

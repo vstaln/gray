@@ -1111,12 +1111,22 @@ impl Gray {
                     }),
                 );
             let me = cx.weak_entity();
-            tabs = tabs.child(match conv.session.clone() {
-                Some(id) => tab
-                    .context_menu(move |menu, _, _| aside::items(menu, &me, &id))
-                    .into_any_element(),
-                None => tab.into_any_element(),
-            });
+            let session_id = conv.session.clone();
+            let has_others = self.tabs.len() > 1;
+            let has_closed = !self.closed.is_empty();
+            tabs = tabs.child(tab.context_menu(move |menu, _, _| {
+                let mut menu = menu.item(choice(&me, "Close", Act::CloseTab(key)));
+                if has_others {
+                    menu = menu.item(choice(&me, "Close others", Act::CloseOtherTabs(key)));
+                }
+                if has_closed {
+                    menu = menu.item(choice(&me, "Reopen closed tab", Act::Run("reopen".into())));
+                }
+                if let Some(id) = session_id.as_deref() {
+                    menu = aside::items(menu.separator(), &me, id);
+                }
+                menu
+            }));
         }
         let seat = if over_art {
             ink.page.opacity(0.6)
