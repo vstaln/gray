@@ -188,10 +188,10 @@ pub(crate) fn draw_pager(
     }
 
     let footer = match (pages.len() > 1, refreshable) {
-        (true, true) => " ←/→ page · ↑↓ scroll · r refresh · esc close",
-        (true, false) => " ←/→ page · ↑↓ scroll · esc close",
-        (false, true) => " ↑↓ scroll · r refresh · esc close",
-        (false, false) => " ↑↓ scroll · esc close",
+        (true, true) => " ←/→ page  ↑↓ scroll  r refresh  esc close",
+        (true, false) => " ←/→ page  ↑↓ scroll  esc close",
+        (false, true) => " ↑↓ scroll  r refresh  esc close",
+        (false, false) => " ↑↓ scroll  esc close",
     };
     put(
         inner.height.saturating_sub(1),

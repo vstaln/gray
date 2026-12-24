@@ -8,9 +8,9 @@ pub(crate) fn format_thought_line(
 ) -> String {
     let mut line = format!("✻ {verb} {elapsed}");
     if let Some(c) = out_tokens {
-        line.push_str(&format!(" · {} tokens", crate::repl::fmt_usage(c)));
+        line.push_str(&format!("  {} tokens", crate::repl::fmt_usage(c)));
         if let Some(t) = tps {
-            line.push_str(&format!(" · {t} tps"));
+            line.push_str(&format!("  {t} tps"));
         }
     }
     line
@@ -81,7 +81,7 @@ pub(crate) fn live_pill_suffix(turn_output_accum: usize, streamed_bytes: u64) ->
     if total == 0 {
         String::new()
     } else {
-        format!(" · {} tokens", crate::repl::fmt_usage(total))
+        format!("  {} tokens", crate::repl::fmt_usage(total))
     }
 }
 
@@ -97,7 +97,7 @@ pub(crate) fn live_tps_suffix(
 ) -> String {
     let out = live_turn_output_tokens(turn_output_accum, streamed_bytes);
     crate::repl::turn_tokens_per_second(out, stream_ms)
-        .map(|t| format!(" · {t} tps"))
+        .map(|t| format!("  {t} tps"))
         .unwrap_or_default()
 }
 

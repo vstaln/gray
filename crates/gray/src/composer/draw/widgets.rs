@@ -536,7 +536,7 @@ pub(crate) fn notice_strip(notes: &str, w: usize) -> (Line<'static>, Vec<StripHi
     let t = crate::theme::theme();
     let muted = Style::default().fg(t.text_muted);
     let body = Style::default().fg(t.text_body);
-    let sep = "  \u{b7}  ";
+    let sep = "  ";
     let tail = "/qol";
     let segs: Vec<(usize, &str)> = notes
         .lines()

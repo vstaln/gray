@@ -415,7 +415,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
             uncached.map(|t| {
                 (
                     format!(
-                        "~{} uncached \u{b7} /continue to start fresh",
+                        "~{} uncached  /continue to start fresh",
                         crate::setup::format_context_length(t)
                     ),
                     crate::theme::theme().hue_orange,
@@ -548,13 +548,24 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
                 && crate::host::background_source()
                     .is_some_and(|(exec, _)| exec.has_foreground_command());
             let keys = if can_background {
-                "esc to interrupt \u{b7} ctrl+b to background"
+                "esc to interrupt  ctrl+b to background"
             } else {
                 "esc to interrupt"
             };
-            let suffix = format!(" {elapsed_str}{pill_tok_suffix}{tps_suffix} \u{b7} {keys}");
+            let room = (area.width as usize)
+                .saturating_sub(spans.iter().map(|s| display_width(&s.content)).sum());
+            let candidates = [
+                format!(" {elapsed_str}{pill_tok_suffix}{tps_suffix}  {keys}"),
+                format!(" {elapsed_str}{pill_tok_suffix}  {keys}"),
+                format!(" {elapsed_str}  {keys}"),
+                format!("  {keys}"),
+            ];
+            let suffix = candidates.into_iter().find(|c| display_width(c) <= room);
+            if suffix.is_none() {
+                spans.clear();
+            }
             spans.push(Span::styled(
-                suffix,
+                suffix.unwrap_or_else(|| format!(" {keys}")),
                 Style::default().fg(crate::theme::theme().tool_dim),
             ));
             let y = status_y + seam_h + tail_h + u16::from(thinking_gap);
@@ -1118,6 +1129,9 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
                 if seg_width(&left_segs) + seg_width(&right_segs) + 5 <= w {
                     break;
                 }
+            }
+            if seg_width(&right_segs) + 2 > w {
+                right_segs = crate::statusline::clip(right_segs, w.saturating_sub(2));
             }
             let left_segs =
                 crate::statusline::clip(left_segs, w.saturating_sub(seg_width(&right_segs) + 5));

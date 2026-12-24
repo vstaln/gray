@@ -348,7 +348,7 @@ pub fn format_core_error(e: &CoreError, base_url: &str) -> String {
                 || short.contains("status 404")
             {
                 format!(
-                    "✗ Bad request (not retryable):\n  {short}\n  Model may not be supported on {base_url}. Run /models to pick a valid model or provider."
+                    "✗ Bad request:\n  {short}\n  Model may not be supported on {base_url}. Run /models to pick a valid model or provider."
                 )
             } else if lower.contains("auth")
                 || short.contains(" 401")
@@ -356,19 +356,17 @@ pub fn format_core_error(e: &CoreError, base_url: &str) -> String {
                 || lower.contains("unauthorized")
             {
                 format!(
-                    "✗ Auth failed (not retryable):\n  {short}\n  Check API key or run /models to reconfigure provider."
+                    "✗ Auth failed:\n  {short}\n  Check API key or run /models to reconfigure provider."
                 )
             } else if lower.contains("rate limit")
                 || lower.contains("too many requests")
                 || short.contains(" 429")
             {
                 format!(
-                    "✗ Rate limited (retryable):\n  {short}\n  Try again later or switch model via /models."
+                    "✗ Rate limited:\n  {short}\n  Try again later or switch model via /models."
                 )
             } else if lower.contains("bad request") || short.contains(" 400") {
-                format!(
-                    "✗ Bad request (not retryable):\n  {short}\n  Check model/provider settings via /models."
-                )
+                format!("✗ Bad request:\n  {short}\n  Check model/provider settings via /models.")
             } else if lower.contains("server error")
                 || lower.contains("status 5")
                 || lower.contains("500 internal server error")
@@ -377,7 +375,7 @@ pub fn format_core_error(e: &CoreError, base_url: &str) -> String {
                 || lower.contains("504")
             {
                 format!(
-                    "✗ Provider server error (retryable):\n  {short}\n  Try again later or run /models to switch to another model."
+                    "✗ Provider server error:\n  {short}\n  Try again later or run /models to switch to another model."
                 )
             } else {
                 format!(
@@ -386,7 +384,7 @@ pub fn format_core_error(e: &CoreError, base_url: &str) -> String {
             }
         }
         CoreError::Auth(_) => format!(
-            "✗ Auth failed (not retryable):\n  {short}\n  Run /models to sign in again or update your API key."
+            "✗ Auth failed:\n  {short}\n  Run /models to sign in again or update your API key."
         ),
         CoreError::Quota {
             resets_in: Some(d), ..
@@ -395,21 +393,21 @@ pub fn format_core_error(e: &CoreError, base_url: &str) -> String {
             d.as_secs().div_ceil(60).max(1)
         ),
         CoreError::Quota { .. } => format!("✗ Usage limit reached · {short}"),
-        CoreError::RateLimited(_) => format!(
-            "✗ Rate limited (retryable):\n  {short}\n  Try again later or switch model via /models."
-        ),
-        CoreError::BadRequest(_) => format!(
-            "✗ Bad request (not retryable):\n  {short}\n  Check model/provider settings via /models."
-        ),
-        CoreError::ContextOverflow(_) => format!(
-            "✗ Context exhausted (not retryable):\n  {short}\n  Start /new or run /compact."
-        ),
+        CoreError::RateLimited(_) => {
+            format!("✗ Rate limited:\n  {short}\n  Try again later or switch model via /models.")
+        }
+        CoreError::BadRequest(_) => {
+            format!("✗ Bad request:\n  {short}\n  Check model/provider settings via /models.")
+        }
+        CoreError::ContextOverflow(_) => {
+            format!("✗ Context exhausted:\n  {short}\n  Start /new or run /compact.")
+        }
         CoreError::ServerError(_) => format!(
-            "✗ Provider server error (retryable):\n  {short}\n  Try again later or run /models to switch to another model."
+            "✗ Provider server error:\n  {short}\n  Try again later or run /models to switch to another model."
         ),
-        CoreError::Stream(_) => format!(
-            "✗ Stream broken (retryable):\n  {short}\n  Retrying the turn usually succeeds."
-        ),
+        CoreError::Stream(_) => {
+            format!("✗ Stream broken:\n  {short}\n  Retrying the turn usually succeeds.")
+        }
         CoreError::BudgetExhausted(_) => format!("✗ Budget reached: {short}"),
         CoreError::Cancelled => "■ Cancelled.".to_string(),
         _ => format!(

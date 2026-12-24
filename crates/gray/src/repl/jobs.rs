@@ -165,10 +165,10 @@ pub(crate) fn footer_label(jobs: usize, wakes: &[Wake], now: i64) -> Option<Stri
         let when = in_or_now(next.at - now);
         parts.push(match wakes.len() {
             1 => format!("wake {when}"),
-            n => format!("{n} wakes \u{b7} next {when}"),
+            n => format!("{n} wakes  next {when}"),
         });
     }
-    (!parts.is_empty()).then(|| parts.join(" \u{b7} "))
+    (!parts.is_empty()).then(|| parts.join("  "))
 }
 
 const JOB_COMMAND_CHARS: usize = 72;
@@ -182,8 +182,8 @@ fn job_row(job: &BackgroundJob) -> String {
     if shown.len() < full.trim_end().len() {
         shown.push('\u{2026}');
     }
-    let state = if job.stopping { "stopping \u{b7} " } else { "" };
-    format!("{shown} \u{b7} {state}{}", age(job.elapsed.as_secs()))
+    let state = if job.stopping { "stopping  " } else { "" };
+    format!("{shown}  {state}{}", age(job.elapsed.as_secs()))
 }
 
 fn wake_row(wake: &Wake, now: i64) -> String {
@@ -199,11 +199,11 @@ fn watch_row(watch: &Watch, now: i64) -> String {
     let running = until((now - watch.started_at).max(1));
     match watch.updated_at {
         Some(at) => format!(
-            "{} \u{b7} {running} \u{b7} updated {} ago",
+            "{}  {running}  updated {} ago",
             watch.title,
             until((now - at).max(1))
         ),
-        None => format!("{} \u{b7} {running} \u{b7} no updates yet", watch.title),
+        None => format!("{}  {running}  no updates yet", watch.title),
     }
 }
 

@@ -54,7 +54,7 @@ pub(crate) fn spec_card_lines(
         ));
     }
     if let Some(status) = spec.status.as_deref().filter(|s| !s.is_empty()) {
-        spans.push(Span::styled(format!(" \u{b7} {status}"), dim));
+        spans.push(Span::styled(format!("  {status}"), dim));
     }
     let mark_w = spec
         .rows
@@ -109,7 +109,7 @@ pub(crate) fn spec_card_plain(spec: &gray_core::agent::CardSpec) -> String {
         head.push_str(&format!(" {done}/{total}"));
     }
     if let Some(status) = spec.status.as_deref().filter(|s| !s.is_empty()) {
-        head.push_str(&format!(" \u{b7} {status}"));
+        head.push_str(&format!("  {status}"));
     }
     let mut out = format!("{head}\n");
     for row in &spec.rows {
@@ -219,7 +219,7 @@ pub(crate) fn job_card_lines(
     let ok = card.outcome == "exit 0" || card.outcome == "done";
     let dim = Style::default().fg(th.tool_dim);
     let mut spans = card_header_spans("Background job ", card.id.clone(), !ok);
-    spans.push(Span::styled(" \u{b7} ", dim));
+    spans.push(Span::styled("  ", dim));
     spans.push(if ok {
         Span::styled(card.outcome.clone(), dim)
     } else {
@@ -230,7 +230,7 @@ pub(crate) fn job_card_lines(
                 .add_modifier(Modifier::BOLD),
         )
     });
-    spans.push(Span::styled(format!(" \u{b7} {}", card.elapsed), dim));
+    spans.push(Span::styled(format!("  {}", card.elapsed), dim));
     let log = match std::env::var("HOME") {
         Ok(home) if !home.is_empty() => card
             .log
@@ -257,7 +257,7 @@ pub(crate) fn monitor_card_lines(
     let failed = card.failed();
     let mut spans = card_header_spans("Monitor ", card.name.clone(), failed);
     let dim = Style::default().fg(th.tool_dim);
-    spans.push(Span::styled(" \u{b7} ", dim));
+    spans.push(Span::styled("  ", dim));
     spans.push(Span::styled(
         card.summary().to_string(),
         match failed {
@@ -316,7 +316,7 @@ pub(crate) fn cron_card_lines(
     };
     let dim = Style::default().fg(th.tool_dim);
     if card.failed {
-        spans.push(Span::styled(" \u{b7} ", dim));
+        spans.push(Span::styled("  ", dim));
         spans.push(Span::styled(
             "failed",
             Style::default()
@@ -324,14 +324,11 @@ pub(crate) fn cron_card_lines(
                 .add_modifier(Modifier::BOLD),
         ));
     } else if !card.reminder {
-        spans.push(Span::styled(" \u{b7} done", dim));
+        spans.push(Span::styled("  done", dim));
     }
     if card.elapsed_ms > 0 {
         spans.push(Span::styled(
-            format!(
-                " \u{b7} {}",
-                super::format::fmt_duration_ms(card.elapsed_ms)
-            ),
+            format!("  {}", super::format::fmt_duration_ms(card.elapsed_ms)),
             dim,
         ));
     }
