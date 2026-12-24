@@ -8,7 +8,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
-use crate::app::{Act, Choice, Gray, Kinds, Tab, reading_dir};
+use crate::app::{Act, Choice, Gray, Kinds, Tab, plainly, reading_dir};
 use crate::brands;
 use crate::dither;
 use crate::engine::query;
@@ -208,15 +208,14 @@ impl Gray {
         let left = left(window);
         let (share, word) = self.count(window);
         h_flex()
-            .h(ink.row(24.))
+            .min_h(ink.row(24.))
             .gap(px(12.))
             .text_size(ink.size(13.))
             .text_color(ink.mute)
             .child(
                 div()
-                    .w(px(140.))
-                    .flex_none()
-                    .truncate()
+                    .w(px(172.))
+                    .min_w(px(96.))
                     .child(text_of(window, "label")),
             )
             .child(self.bar(window, None, ink, cx))
@@ -926,7 +925,7 @@ impl Gray {
                     .truncate()
                     .text_size(ink.size(13.))
                     .text_color(ink.mute)
-                    .child(who.join(" · ")),
+                    .child(who.join(", ")),
             );
         let head = match leaving {
             true => head
@@ -954,7 +953,7 @@ impl Gray {
                         .text_color(ink.mute),
                 ),
         };
-        let error = text_of(account, "error");
+        let error = plainly(text_of(account, "error"));
         v_flex()
             .py(ink.gap(8.))
             .border_b(ink.edge)
@@ -987,7 +986,7 @@ impl Gray {
             hidden += all - shown.len();
             let name = named(provider);
             let busy = self.accounts.loading || self.accounts.changing.as_ref() == Some(&id);
-            let error = text_of(provider, "error");
+            let error = plainly(text_of(provider, "error"));
             out = out
                 .child(
                     h_flex()
@@ -1008,6 +1007,28 @@ impl Gray {
                 .when(!error.is_empty(), |s| {
                     s.child(div().text_color(ink.warn).child(error))
                 });
+            if all == 0 && !busy {
+                let act = match provider["add"] == true {
+                    true => Act::Account(Account::Add(id.clone())),
+                    false => Act::Connect(text_of(provider, "provider")),
+                };
+                out = out.child(
+                    h_flex()
+                        .py(ink.gap(8.))
+                        .gap(px(10.))
+                        .border_b(ink.edge)
+                        .border_color(ink.line)
+                        .child(div().flex_1().text_color(ink.mute).child("No accounts yet"))
+                        .child(
+                            Button::new(SharedString::from(format!("accounts-add-{id}")))
+                                .small()
+                                .label("Add")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.act(act.clone(), window, cx)
+                                })),
+                        ),
+                );
+            }
             for account in shown {
                 out = out.child(self.account_row(provider, account, ink, cx));
             }

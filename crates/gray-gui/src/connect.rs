@@ -1,7 +1,7 @@
 use gpui_kit::*;
 use serde_json::{Value, json};
 
-use crate::app::{Act, Choice, Gray, Kinds, reading_dir};
+use crate::app::{Act, Choice, Gray, Kinds, plainly, reading_dir};
 use crate::engine::query;
 use crate::icons::GIcon;
 use crate::model::text_of;
@@ -223,11 +223,11 @@ impl Gray {
         let row = match said {
             Ok(row) if row["ok"] == true => row,
             Ok(row) => {
-                j.wrong = Some(text_of(&row, "error"));
+                j.wrong = Some(plainly(text_of(&row, "error")));
                 return self.ask_join(window, cx);
             }
             Err(e) => {
-                j.wrong = Some(e);
+                j.wrong = Some(plainly(e));
                 return self.ask_join(window, cx);
             }
         };

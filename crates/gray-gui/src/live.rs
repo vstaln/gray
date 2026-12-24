@@ -65,7 +65,7 @@ impl Wakes {
         };
         Some(match due.len() {
             1 => format!("wake {when}"),
-            n => format!("{n} wakes · next {when}"),
+            n => format!("{n} wakes, next {when}"),
         })
     }
 }

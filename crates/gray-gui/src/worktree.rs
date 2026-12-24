@@ -80,7 +80,7 @@ pub fn project_of(path: &Path) -> PathBuf {
 pub fn label(path: &Path) -> Option<String> {
     let record = of(path)?;
     if !record.root.is_dir() {
-        return Some(format!("Worktree removed · {}", record.branch));
+        return Some(format!("Removed worktree {}", record.branch));
     }
     Some(git::branch(path).unwrap_or(record.branch))
 }
@@ -88,7 +88,7 @@ pub fn label(path: &Path) -> Option<String> {
 fn titled(path: &Path) -> Option<String> {
     let said = label(path)?;
     match of(path) {
-        Some(r) if r.root.is_dir() => Some(format!("Worktree · {said}")),
+        Some(r) if r.root.is_dir() => Some(format!("Worktree {said}")),
         _ => Some(said),
     }
 }

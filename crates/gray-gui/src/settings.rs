@@ -394,7 +394,7 @@ impl Gray {
             )
             .child(
                 Button::new("save-look")
-                    .label("Save")
+                    .label("Save look")
                     .disabled(!typed)
                     .on_click(
                         cx.listener(|this, _, window, cx| this.act(Act::SaveLook, window, cx)),
@@ -451,7 +451,7 @@ impl Gray {
     }
 
     fn layout(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
-        let homes: Vec<(&str, &str)> = [("New session", "new"), ("Last session", "last")].into();
+        let homes: Vec<(&str, &str)> = [("New chat", "new"), ("Last chat", "last")].into();
         let widths = WIDTHS.map(|(name, _)| (name, name));
         let sizes = DENSITIES.map(|(name, _)| (name, name));
         let lower =
@@ -572,7 +572,7 @@ impl Gray {
                 ink,
             ))
             .child(row(
-                "Group sessions by",
+                "Group chats by",
                 self.options(
                     vec!["sidebar", "group"],
                     self.prefs.group(),
@@ -859,6 +859,8 @@ impl Gray {
                 tiles = tiles.child(
                     h_flex()
                         .w(relative(0.5))
+                        .min_w(px(300.))
+                        .flex_grow(1.)
                         .min_h(ink.row(60.))
                         .px(px(12.))
                         .gap(px(14.))
@@ -883,15 +885,7 @@ impl Gray {
                 out = out.child(section(title, ink)).child(tiles);
             }
         }
-        out.when(!any, |s| {
-            s.child(nothing(
-                match self.plugins.is_empty() {
-                    true => "No plugins installed",
-                    false => "No plugins found",
-                },
-                ink,
-            ))
-        })
+        out.when(!any, |s| s.child(nothing("No plugins found", ink)))
     }
 
     fn plugins(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
@@ -1123,7 +1117,11 @@ impl Gray {
                     .child(press("remove", "Remove", act("remove"), cx)),
             );
         }
-        out.when(!any, |s| s.child(nothing("No plugins found", ink)))
+        let none = match self.plugins.is_empty() {
+            true => "No plugins installed",
+            false => "No plugins found",
+        };
+        out.when(!any, |s| s.child(nothing(none, ink)))
     }
 
     pub fn settings(&self, hidden: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -1146,10 +1144,13 @@ impl Gray {
             .size_full()
             .child(
                 self.topbar(
-                    Some(h_flex().child(self.segments("tab".into(), tabs, &ink, cx).flex_nowrap())),
+                    Some(h_flex().child(self.segments("tab".into(), tabs, &ink, cx))),
                     hidden,
                     cx,
                 )
+                .h_auto()
+                .min_h(ink.row(52.))
+                .py(px(8.))
                 .child(self.icon_button(
                     "close-settings",
                     GIcon::Close,

@@ -351,6 +351,7 @@ pub enum Act {
     PageSub(String, Vec<String>),
     PageRun(String, String),
     PageFold(String),
+    PageAgain(String),
     Draft(String),
     Subagent(String),
     StopSubagents(Vec<String>),
@@ -572,6 +573,15 @@ pub const NO_MODEL: &str = "No model is connected. Open the model menu to connec
 
 fn unsent() -> PathBuf {
     crate::data_dir().join("unsent.json")
+}
+
+pub fn plainly(error: String) -> String {
+    let lower = error.to_lowercase();
+    let refused = ["401", "403", "cf-ray", "unauthorized"];
+    match refused.iter().any(|w| lower.contains(w)) {
+        true => "The sign-in was not accepted. Check the key or sign in again.".into(),
+        false => error,
+    }
 }
 
 pub fn complain(message: String, window: &mut Window, cx: &mut App) {
@@ -1243,7 +1253,7 @@ impl Gray {
                         _ => None,
                     })
             })
-            .unwrap_or_else(|| "New session".into())
+            .unwrap_or_else(|| "New chat".into())
     }
 
     pub fn when(&self, conv: &Conv) -> String {
@@ -1884,8 +1894,7 @@ impl Gray {
         }
         if self.convs.iter().any(|c| c.stale && c.worked) {
             window.push_notification(
-                Notification::new()
-                    .message("Sessions already in use change after you restart Gray."),
+                Notification::new().message("Chats already in use change after you restart Gray."),
                 cx,
             );
         }
@@ -2612,7 +2621,7 @@ impl Gray {
                 let reason = conv
                     .trouble
                     .take()
-                    .unwrap_or_else(|| "This session could not be opened".into());
+                    .unwrap_or_else(|| "This chat could not be opened".into());
                 return self.lost(key, reason, window, cx);
             }
             conv.greet(&row);
@@ -3290,11 +3299,11 @@ impl Gray {
                         "Change model",
                         Act::Pick(Kinds::Models),
                     ),
-                    choice(GIcon::Plus, "/new", "New session", Act::New),
+                    choice(GIcon::Plus, "/new", "New chat", Act::New),
                     choice(
                         GIcon::Inbox,
                         "/resume",
-                        "Open a session",
+                        "Open a chat",
                         Act::Pick(Kinds::Everything),
                     ),
                 ])
@@ -3428,7 +3437,7 @@ impl Gray {
                     .collect()
             }
             Kinds::Split => {
-                let mut out = vec![choice(GIcon::Plus, "New session", "", Act::BesideNew)];
+                let mut out = vec![choice(GIcon::Plus, "New chat", "", Act::BesideNew)];
                 let grouped = |group, mut c: Choice| {
                     c.group = group;
                     c
@@ -3449,7 +3458,7 @@ impl Gray {
                 out.extend(beside.map(|s| {
                     let act = Act::Beside(s.id.clone());
                     let project = folder_name(&s.cwd);
-                    grouped("Sessions", choice(GIcon::FileText, &s.title, &project, act))
+                    grouped("Chats", choice(GIcon::FileText, &s.title, &project, act))
                 }));
                 out
             }
@@ -3854,7 +3863,7 @@ impl Gray {
                 Kinds::Themes => "Theme",
                 Kinds::Bindable | Kinds::Placeable => "Command",
                 Kinds::Looks => "Look",
-                Kinds::Split => "Session or panel",
+                Kinds::Split => "Chat or panel",
                 Kinds::Subagents => "Subagent",
                 Kinds::Undo => "Undo to",
                 Kinds::History => "Earlier messages",
@@ -3936,6 +3945,7 @@ impl Gray {
             Act::PageSub(id, argv) => self.page_sub(id, argv, window, cx),
             Act::PageRun(chat, line) => self.page_run_in(chat, line, window, cx),
             Act::PageFold(id) => self.page_fold(id, cx),
+            Act::PageAgain(id) => self.page_again(id, cx),
             Act::Draft(text) => {
                 self.act(Act::New, window, cx);
                 self.fill(&text, window, cx);
@@ -5207,7 +5217,7 @@ impl Gray {
             } else {
                 match group {
                     "project" => folder_name(&self.sessions[i].cwd),
-                    "none" => "Sessions".into(),
+                    "none" => "Chats".into(),
                     _ => day(self.sessions[i].at).to_string(),
                 }
             };
