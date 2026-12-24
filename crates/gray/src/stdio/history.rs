@@ -33,7 +33,24 @@ pub(crate) fn items(entries: &[SessionEntry]) -> Vec<Value> {
         }
         let at = entry.timestamp;
         let msg = &entry.message;
+        let mut viewed: Option<usize> = None;
         for block in &msg.content {
+            let picture = match block {
+                ContentBlock::Image { media_type, data } if viewed.is_some() => {
+                    gray_core::paths::materialize_media(media_type, data)
+                }
+                ContentBlock::Text { text } if viewed.is_some() && is_media_stub_text(text) => {
+                    media_stub_saved_path(text)
+                }
+                _ => None,
+            };
+            if let Some((i, path)) = viewed.zip(picture) {
+                match out[i]["images"].as_array_mut() {
+                    Some(images) => images.push(json!(path)),
+                    None => out[i]["images"] = json!([path]),
+                }
+                continue;
+            }
             match block {
                 ContentBlock::ToolUse { id, name, args, .. } if !tools.contains_key(id) => {
                     let (name, args) = tool_call_view(name, args);
@@ -48,12 +65,15 @@ pub(crate) fn items(entries: &[SessionEntry]) -> Vec<Value> {
                     is_error,
                     elapsed_ms,
                 } => {
-                    let Some(item) = tools.get(id).and_then(|i| out.get_mut(*i)) else {
+                    viewed = None;
+                    let Some(at) = tools.get(id).copied() else {
                         continue;
                     };
+                    let item = &mut out[at];
                     if item.get("output").is_some() {
                         continue;
                     }
+                    viewed = Some(at);
                     let name = item["name"].as_str().unwrap_or("tool").to_string();
                     let (output, exit) = tool_result_view(&name, Some(&item["args"]), content);
                     item["output"] = json!(output);

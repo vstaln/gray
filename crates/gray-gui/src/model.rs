@@ -14,6 +14,11 @@ pub enum Level {
     Error,
 }
 
+pub struct Picture {
+    pub path: PathBuf,
+    pub size: (f32, f32),
+}
+
 pub struct Tool {
     pub id: String,
     pub name: String,
@@ -22,6 +27,7 @@ pub struct Tool {
     pub exit: Option<String>,
     pub failed: bool,
     pub done: bool,
+    pub images: Vec<Picture>,
 }
 
 pub enum Kind {
@@ -172,6 +178,7 @@ impl Tool {
             exit: exit_of(&v["exit"]),
             failed: v["is_error"].as_bool().unwrap_or(false),
             done: false,
+            images: pictures_of(&v["images"]),
         }
     }
 
@@ -186,6 +193,16 @@ impl Tool {
         match chars.next() {
             Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
             None => "Tool".into(),
+        }
+    }
+
+    pub fn said(&self) -> &str {
+        let output = self.output.trim_matches('\n').trim_end();
+        let (first, rest) = output.split_once('\n').unwrap_or((output, ""));
+        let plain = !first.contains("; skipped:") && !first.contains("(showing first");
+        match !self.images.is_empty() && first.starts_with("Shown: ") && plain {
+            true => rest.trim_start_matches('\n'),
+            false => output,
         }
     }
 
@@ -401,6 +418,7 @@ impl Turn {
         }
         if done {
             tool.output = text_of(row, "output");
+            tool.images = pictures_of(&row["images"]);
             tool.exit = exit_of(&row["exit"]);
             tool.failed = row["is_error"].as_bool().unwrap_or(false) || tool.exit.is_some();
             tool.done = true;
@@ -599,6 +617,15 @@ pub fn files_of(v: &Value) -> Vec<PathBuf> {
         .flatten()
         .filter_map(|p| p.as_str().map(PathBuf::from))
         .collect()
+}
+
+fn pictures_of(v: &Value) -> Vec<Picture> {
+    let sized = |path: PathBuf| {
+        let (w, h) = image::image_dimensions(&path).ok()?;
+        let size = (w.max(1) as f32, h.max(1) as f32);
+        Some(Picture { path, size })
+    };
+    files_of(v).into_iter().filter_map(sized).collect()
 }
 
 pub fn unmarked(text: String, files: usize) -> String {

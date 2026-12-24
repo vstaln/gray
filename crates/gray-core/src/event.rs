@@ -228,6 +228,8 @@ pub enum AgentEvent {
         is_error: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         elapsed_ms: Option<u64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<std::path::PathBuf>,
     },
 
     StepUsage {
@@ -326,6 +328,7 @@ impl AgentEvent {
             output: output.into(),
             is_error,
             elapsed_ms: None,
+            images: Vec::new(),
         }
     }
 
@@ -335,6 +338,11 @@ impl AgentEvent {
             output: output.content.clone(),
             is_error: output.is_error,
             elapsed_ms: output.elapsed_ms,
+            images: output
+                .images
+                .iter()
+                .filter_map(|i| crate::paths::materialize_media(&i.media_type, &i.data))
+                .collect(),
         }
     }
 

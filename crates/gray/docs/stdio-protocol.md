@@ -68,7 +68,7 @@ Turn-local events carry `turn_id` + `req`; ambient ones carry `req: null`.
 | `tool_start` | `id`, `name` |
 | `tool_progress` | `id`, `name`, `args_so_far` |
 | `tool_call` | `id`, `name`, `args` |
-| `tool_result` | `id`, `name`, `args`, `output`, `exit?`, `is_error` (output ~8K, secrets redacted) |
+| `tool_result` | `id`, `name`, `args`, `output`, `exit?`, `is_error`, `images` (output ~8K, secrets redacted; `images` = paths of the pictures the tool returned) |
 | `usage` | `step: true`, `usage`, `context_window`, `cache_ttl_ms` |
 | `turn_usage` | `usage`, `stop_reason` |
 | `statuses` | `statuses` = `{key: text}`, what plugins put in the status line; sent when one changes |

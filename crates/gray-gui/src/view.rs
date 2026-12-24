@@ -29,7 +29,7 @@ use crate::find;
 use crate::flash;
 use crate::follow::Relay;
 use crate::icons::GIcon;
-use crate::model::{Item, Kind, Level, Row, Tool, ago, text_of, took};
+use crate::model::{Item, Kind, Level, Picture, Row, Tool, ago, text_of, took};
 use crate::plugins;
 use crate::shell::Verb;
 use crate::studio::WIDE;
@@ -1533,7 +1533,7 @@ impl Gray {
                         .join("\n"),
                     _ => subject.clone(),
                 };
-                let output = tool.output.trim_matches('\n').trim_end();
+                let output = tool.said();
                 let whole = conv.turns[t].items[i].whole;
                 let (asked, said) = (opening(&input), ending(output));
                 let clipped = asked.len() < input.len() || said.len() < output.len();
@@ -1613,9 +1613,58 @@ impl Gray {
                 } else if tool.failed {
                     title = format!("{title}, failed");
                 }
-                self.step((side, t, i), glyph, title, about, detail, ink, cx)
+                let step = self.step((side, t, i), glyph, title, about, detail, ink, cx);
+                if tool.images.is_empty() {
+                    return step;
+                }
+                v_flex()
+                    .child(step)
+                    .child(self.pictures((side, t, i), &tool.images, ink, cx))
+                    .into_any_element()
             }
         }
+    }
+
+    fn pictures(
+        &self,
+        (side, t, i): (usize, usize, usize),
+        images: &[Picture],
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let (wide, tall) = match images.len() {
+            1 => (440., 280.),
+            _ => (210., 150.),
+        };
+        let mut out = h_flex()
+            .flex_wrap()
+            .items_start()
+            .gap(px(8.))
+            .pl(px(24.))
+            .pt(px(4.))
+            .pb(px(8.));
+        for (n, Picture { path, size }) in images.iter().enumerate() {
+            let fit = (wide / size.0).min(tall / size.1).min(1.);
+            let act = Act::Reveal(path.clone());
+            out = out.child(
+                div()
+                    .id(SharedString::from(format!("seen-{side}-{t}-{i}-{n}")))
+                    .cursor_pointer()
+                    .hover(|s| s.opacity(0.85))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.act(act.clone(), window, cx);
+                        this.refocus(window, cx)
+                    }))
+                    .child(
+                        img(path.clone())
+                            .w(px(size.0 * fit))
+                            .h(px(size.1 * fit))
+                            .object_fit(ObjectFit::Contain)
+                            .rounded(ink.round),
+                    ),
+            );
+        }
+        out
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1816,7 +1865,7 @@ impl Gray {
     fn chip(
         &self,
         id: &'static str,
-        logo: Option<Svg>,
+        logo: Option<AnyElement>,
         label: String,
         kind: Kinds,
         ink: &Ink,
@@ -1851,7 +1900,7 @@ impl Gray {
         let column = lanes.into_iter().enumerate().map(|(i, (id, name))| {
             let here = laned && id == picker.lane;
             let logo = match id == RECENT {
-                true => brands::mark(GIcon::Clock.path(), 15., ink),
+                true => brands::mark(GIcon::Clock.path(), 15., ink).into_any_element(),
                 false => brands::logo(brands::provider(&id, &name), 15., ink),
             };
             h_flex()
@@ -2061,7 +2110,7 @@ impl Gray {
                     .min_w_0()
                     .when(sub.is_none() && !conv.model.is_empty(), |s| {
                         let name = self.model_name(conv);
-                        let brand = brands::model(&conv.model, &name, &conv.provider);
+                        let brand = brands::serving(&conv.model, &name, &conv.provider);
                         let logo = brands::logo(brand, 14., &ink);
                         s.child(self.chip("model", Some(logo), name, Kinds::Models, &ink, cx))
                     })

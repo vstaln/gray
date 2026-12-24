@@ -204,7 +204,7 @@ impl Event {
             Event::ToolCall => ("tool_call", "`id`, `name`, `args`"),
             Event::ToolResult => (
                 "tool_result",
-                "`id`, `name`, `args`, `output`, `exit?`, `is_error` (output ~8K, secrets redacted)",
+                "`id`, `name`, `args`, `output`, `exit?`, `is_error`, `images` (output ~8K, secrets redacted; `images` = paths of the pictures the tool returned)",
             ),
             Event::Usage => (
                 "usage",

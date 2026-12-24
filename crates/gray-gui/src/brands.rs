@@ -10,6 +10,9 @@ macro_rules! drawings {
         pub fn drawing(name: &str) -> Option<&'static [u8]> {
             match name {
                 $($name => Some(include_bytes!(concat!("../assets/brands/", $name, ".svg"))),)*
+                "antigravity-color" => {
+                    Some(include_bytes!("../assets/brands/antigravity-color.png"))
+                }
                 _ => plugins::drawing(name).map(str::as_bytes),
             }
         }
@@ -114,13 +117,29 @@ pub fn model(id: &str, name: &str, from: &str) -> Option<&'static str> {
         .or_else(|| provider(from, ""))
 }
 
-pub fn logo(brand: Option<&str>, size: f32, ink: &Ink) -> Svg {
+pub fn serving(id: &str, name: &str, from: &str) -> Option<&'static str> {
+    provider(from, name)
+        .filter(|p| *p == "antigravity")
+        .or_else(|| model(id, name, from))
+}
+
+pub fn logo(brand: Option<&str>, size: f32, ink: &Ink) -> AnyElement {
+    if brand == Some("antigravity") {
+        return img("brands/antigravity-color")
+            .flex_none()
+            .size(px(size))
+            .into_any_element();
+    }
     let path = match brand {
         Some("gray") => "icons/gray-logo.svg".into(),
         Some(name) => format!("brands/{name}").into(),
         None => GIcon::Bot.path(),
     };
-    mark(path, size, ink)
+    let drawn = mark(path, size, ink);
+    match brand {
+        Some("claude") => drawn.text_color(rgb(0xd97757)).into_any_element(),
+        _ => drawn.into_any_element(),
+    }
 }
 
 pub fn mark(path: SharedString, size: f32, ink: &Ink) -> Svg {

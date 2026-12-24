@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### Added
+- **Pictures the model looks at show in the chat.** The desktop app draws them under the step that opened them, live and in old chats. Click one to open it.
+- **Antigravity models show the Antigravity logo** beside the message box, and the Claude and Antigravity logos are in their own colors.
 - **Plugin timers in the desktop app take any number.** A setting with a time shows a box for it next to its switch.
 
 ### Changed

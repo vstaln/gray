@@ -762,6 +762,7 @@ pub(crate) fn dispatch_agent_event(
                 output,
                 is_error,
                 elapsed_ms,
+                ..
             } => {
                 let (name, args, started) = pending_tools
                     .remove(id)

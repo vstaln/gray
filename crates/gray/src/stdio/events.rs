@@ -181,6 +181,7 @@ pub(crate) fn on_agent_event(
             id,
             output,
             is_error,
+            images,
             ..
         } => {
             let (name, args) = pending_tools
@@ -211,6 +212,7 @@ pub(crate) fn on_agent_event(
                     "output": output,
                     "exit": exit,
                     "is_error": is_error,
+                    "images": images,
                 }),
             );
         }
