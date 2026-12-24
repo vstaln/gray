@@ -315,12 +315,6 @@ impl Gray {
                         .truncate()
                         .child(s.name.clone()),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(view::bone(ink.pick).h(px(8.))),
-                )
                 .child(div().flex_none().child(s.time.clone()))
         });
         let rows: Vec<_> = rows.collect();
