@@ -2743,10 +2743,10 @@ impl Gray {
             .justify_center()
             .px(px(20.))
             .pb(match side {
-                0 => ink.row(40.),
+                0 if !self.paired() => ink.row(40.),
                 _ => ink.row(40.) + ink.row(52.),
             })
-            .when(side == 0 && !self.uncovered(), |s| {
+            .when(side == 0 && !self.uncovered() && !self.paired(), |s| {
                 s.children(self.backdrop(side + 1, true, cx))
             })
             .child(
@@ -2816,6 +2816,36 @@ impl Gray {
             .into_any_element()
     }
 
+    fn paired(&self) -> bool {
+        self.pane == Some("session")
+            || self.picker.as_ref().is_some_and(|p| p.kind == Kinds::Split)
+    }
+
+    fn chat_title(&self, side: usize, ink: &Ink) -> Div {
+        let conv = self.conv_at(side);
+        let ended = self.subagent(conv).and_then(Subagent::ended);
+        h_flex()
+            .min_w_0()
+            .gap(px(8.))
+            .child(
+                div()
+                    .min_w_0()
+                    .when(ended.is_some(), |s| s.flex_none().max_w(relative(0.6)))
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .when(self.at != side, |s| s.text_color(ink.mute))
+                    .child(self.title_of(conv)),
+            )
+            .children(ended.map(|said| {
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(ink.size(13.))
+                    .text_color(ink.mute)
+                    .child(said)
+            }))
+    }
+
     fn pane(
         &mut self,
         id: &'static str,
@@ -2850,29 +2880,7 @@ impl Gray {
             .map(|(path, _)| path.clone());
         let (title, body) = match id {
             "session" => (
-                h_flex()
-                    .min_w_0()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .flex_none()
-                            .max_w(relative(0.6))
-                            .truncate()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(self.title_of(self.conv_at(1))),
-                    )
-                    .children(
-                        self.subagent(self.conv_at(1))
-                            .and_then(Subagent::ended)
-                            .map(|said| {
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(ink.size(13.))
-                                    .text_color(ink.mute)
-                                    .child(said)
-                            }),
-                    ),
+                self.chat_title(1, &ink),
                 { self.side_of_stage(1, cx).into_any_element() },
             ),
             "widget" => {
@@ -3049,10 +3057,15 @@ impl Gray {
         }
         let right = self.prefs.pane_right();
         let split = choosing || open.is_some();
+        let paired = self.paired();
         let main = v_flex()
             .flex_1()
             .min_w_0()
             .h_full()
+            .when(paired, |s| {
+                let title = self.chat_title(0, &ink);
+                s.child(self.topbar(Some(title), false, cx))
+            })
             .child(self.side_of_stage(0, cx));
         if !split {
             return main.into_any_element();
@@ -3067,7 +3080,7 @@ impl Gray {
             .flex_none()
             .w(px(pane_width(self.pane_width, room)))
             .h_full()
-            .bg(ink.code.blend(ink.page.opacity(0.5)))
+            .when(!paired, |s| s.bg(ink.code.blend(ink.page.opacity(0.5))))
             .when(right, |s| s.border_l(ink.edge))
             .when(!right, |s| s.border_r(ink.edge))
             .border_color(ink.line)
