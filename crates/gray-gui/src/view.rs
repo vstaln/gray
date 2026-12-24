@@ -454,6 +454,17 @@ fn faded(text: AnyElement, rest: Hsla, hover: Hsla, group: &'static str) -> Div 
         )
 }
 
+pub fn whole_only(high: Pixels) -> Div {
+    h_flex()
+        .min_w_0()
+        .h(high)
+        .flex_wrap()
+        .content_start()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .child(div().w_0().h_full())
+}
+
 pub fn whole(title: String) -> impl Fn(&mut Window, &mut App) -> AnyView {
     move |window, cx| {
         let title = title.clone();
@@ -2868,7 +2879,7 @@ impl Gray {
                     )
                 },
             )
-            .child(div().flex_1())
+            .child(self.figures(side, &ink, cx))
             .children(actions::all().into_iter().filter_map(|action| {
                 let title = action.title.clone()?;
                 Some(
@@ -2950,7 +2961,7 @@ impl Gray {
                     )
                     .child(bar),
             )
-            .children(self.status_line(side, &ink, cx))
+            .children(self.status_line(side, &ink))
             .when(inline, |s| {
                 s.child(
                     div()
