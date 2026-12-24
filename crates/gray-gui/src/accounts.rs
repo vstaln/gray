@@ -969,7 +969,7 @@ impl Gray {
             if all == 0 && !busy {
                 let act = match provider["add"] == true {
                     true => Act::Account(Account::Add(id.clone())),
-                    false => Act::Connect(id.clone()),
+                    false => Act::Connect(text_of(provider, "provider")),
                 };
                 out = out.child(
                     h_flex()
