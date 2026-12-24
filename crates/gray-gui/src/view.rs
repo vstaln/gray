@@ -716,6 +716,7 @@ impl Gray {
                     .size(px(22.))
                     .p_0()
                     .child(Self::dots(&ink))
+                    .tooltip("View options")
                     .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                         let by = |name: &'static str, to: &'static str| {
                             let act = Act::Set(vec!["sidebar", "group"], Some(to.into()));
@@ -857,6 +858,7 @@ impl Gray {
                     .size(px(22.))
                     .p_0()
                     .child(Self::dots(&ink))
+                    .tooltip("More")
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .dropdown_menu_with_anchor(Anchor::TopRight, menu.clone())
                     .on_open_change(move |open, _, cx| {
@@ -1096,6 +1098,7 @@ impl Gray {
                         .invisible()
                         .group_hover("tab", |s| s.visible())
                         .child(Icon::new(GIcon::Close).size(px(13.)))
+                        .tooltip("Close tab")
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             this.act(Act::CloseTab(key), window, cx)

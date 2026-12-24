@@ -530,6 +530,7 @@ impl Gray {
             .small()
             .child(dots)
             .accessibility_label(format!("{} options", named(provider)))
+            .tooltip(format!("{} options", named(provider)))
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                 let item = |name: &'static str, act: Account| {
                     let me = me.clone();
