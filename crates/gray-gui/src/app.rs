@@ -951,9 +951,8 @@ impl Gray {
         this.apart = true;
         this.show_new(0, cwd, window, cx);
         this.reload(window, cx);
-        match this.prefs.home() {
-            "last" => this.resume = Some(saved["session"].as_str().map(String::from)),
-            _ => {}
+        if this.prefs.home() == "last" {
+            this.resume = Some(saved["session"].as_str().map(String::from));
         }
         this.refresh_sessions(cx);
         this.load_catalog(cx);

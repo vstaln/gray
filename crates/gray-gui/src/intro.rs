@@ -113,6 +113,7 @@ fn clip_to_hull(mut poly: Vec<[f32; 2]>, hull: &[[f32; 2]]) -> Vec<[f32; 2]> {
     poly
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_poly(
     poly: Vec<[f32; 2]>,
     hull: &[[f32; 2]],
@@ -213,10 +214,11 @@ fn mark(at: f32, color: Hsla) -> Canvas<()> {
                     continue;
                 }
                 let path = drawn(&s.path, frac);
-                if !complete && frac < 1.0 {
-                    if let Some(&tip) = path.last() {
-                        tips.push(tip);
-                    }
+                if !complete
+                    && frac < 1.0
+                    && let Some(&tip) = path.last()
+                {
+                    tips.push(tip);
                 }
                 for w in path.windows(2) {
                     let (ax, ay) = (w[0][0], w[0][1]);

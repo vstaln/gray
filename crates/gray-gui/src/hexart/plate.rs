@@ -15,6 +15,7 @@ const SHADES: usize = 4;
 
 type Rgb = [f32; 3];
 type Ramps = Vec<Vec<Rgb>>;
+type Dyes = Vec<(&'static [u32], usize)>;
 type Inks = fn(&[f32], f32, f32, &Ramps) -> Rgb;
 
 struct Mark {
@@ -26,7 +27,7 @@ struct Mark {
 struct Plate {
     tones: &'static [u8],
     ink: Inks,
-    ramps: Vec<(&'static [u32], usize)>,
+    ramps: Dyes,
     mark: Option<Mark>,
 }
 
@@ -132,7 +133,7 @@ fn plate(name: &str) -> Option<Plate> {
             include_bytes!(concat!("../../assets/art/", $file, ".webp"))
         };
     }
-    let (tones, ink, ramps, mark): (&[u8], Inks, Vec<(&[u32], usize)>, _) = match name {
+    let (tones, ink, ramps, mark): (&[u8], Inks, Dyes, _) = match name {
         "athena" => (
             art!("athena"),
             athena,

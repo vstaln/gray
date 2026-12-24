@@ -1123,7 +1123,7 @@ impl Gray {
                     menu = menu.item(choice(&me, "Close others", Act::CloseOtherTabs(key)));
                 }
                 if has_closed {
-                    menu = menu.item(choice(&me, "Reopen closed tab", Act::Run("reopen".into())));
+                    menu = menu.item(choice(&me, "Reopen closed tab", Act::Run("reopen")));
                 }
                 if let Some(id) = session_id.as_deref() {
                     menu = aside::items(menu.separator(), &me, id);
@@ -1293,9 +1293,7 @@ impl Gray {
                             s.child(div().min_w_0().truncate().child(said))
                         })
                         .children(
-                            files.map(|files| {
-                                div().flex_none().text_color(ink.mute).child(files)
-                            }),
+                            files.map(|files| div().flex_none().text_color(ink.mute).child(files)),
                         ),
                 )
                 .when(!prompt.passing(), |s| {
@@ -2478,7 +2476,14 @@ impl Gray {
                         let name = self.model_name(conv);
                         let brand = brands::serving(&conv.model, &name, &conv.provider);
                         let logo = brands::logo(brand, 14., &ink);
-                        s.child(self.chip(("model", side), Some(logo), name, Kinds::Models, &ink, cx))
+                        s.child(self.chip(
+                            ("model", side),
+                            Some(logo),
+                            name,
+                            Kinds::Models,
+                            &ink,
+                            cx,
+                        ))
                     })
                     .when(
                         sub.is_none() && conv.model.is_empty() && self.has_offers(),
