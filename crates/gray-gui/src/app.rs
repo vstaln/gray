@@ -37,6 +37,7 @@ use crate::prefs::{self, COMMANDS, Prefs, Shortcut, ZOOM};
 use crate::recall::{self, Recall};
 use crate::remote::{self, Cure};
 use crate::slash::{self, Route};
+use crate::snooze;
 use crate::studio::{Do, Question, Studio};
 use crate::subagents::Subagent;
 use crate::terminal::Drawer;
@@ -391,6 +392,8 @@ pub enum Act {
     Renamed,
     Archive(String),
     Archived,
+    Snooze(String, Option<u64>),
+    Snoozed,
     RemoveWorktree(String),
     Settings,
     Tab(Tab),
@@ -478,6 +481,8 @@ pub struct Gray {
     making: Option<usize>,
     pub archived: BTreeSet<String>,
     pub show_archived: bool,
+    pub snoozed: snooze::Naps,
+    pub show_snoozed: bool,
     pub detail: Option<usize>,
     pub limits: Option<usize>,
     pub lens: Option<crate::lens::Lens>,
@@ -920,6 +925,8 @@ impl Gray {
             making: None,
             archived: strings(&saved["archived"]).into_iter().collect(),
             show_archived: false,
+            snoozed: snooze::read(&saved["snoozed"]),
+            show_snoozed: false,
             detail: None,
             limits: None,
             renaming: None,
@@ -1049,6 +1056,7 @@ impl Gray {
                     let minute = model::now() / 60_000;
                     let turned = std::mem::replace(&mut this.minute, minute) != minute;
                     this.wakes.read();
+                    moved |= this.wake_snoozed(cx);
                     for conv in &mut this.convs {
                         let wake = conv.session.as_ref().and_then(|id| this.wakes.next(id));
                         moved |= wake != conv.wake;
@@ -1187,7 +1195,7 @@ impl Gray {
             .unwrap_or_default()
     }
 
-    fn keep(&mut self, cx: &mut Context<Self>) {
+    pub fn keep(&mut self, cx: &mut Context<Self>) {
         self.keeping = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(300))
@@ -1282,6 +1290,7 @@ impl Gray {
             "pinned": self.pinned,
             "models": self.recent,
             "archived": self.archived,
+            "snoozed": snooze::written(&self.snoozed),
             "tabs": tabs,
             "folder": self.conv_at(0).cwd,
             "session": self.conv_at(0).session,
@@ -4271,7 +4280,15 @@ impl Gray {
                 self.save_window();
             }
             Act::RemoveWorktree(id) => self.remove_worktree(&id, window, cx),
-            Act::Archived => self.show_archived = !self.show_archived,
+            Act::Archived => {
+                self.show_archived = !self.show_archived;
+                self.show_snoozed = false;
+            }
+            Act::Snooze(id, until) => self.snooze(id, until, cx),
+            Act::Snoozed => {
+                self.show_snoozed = !self.show_snoozed;
+                self.show_archived = false;
+            }
             Act::Place(place) => {
                 self.machines.show(place);
                 self.settings = None;
@@ -5182,6 +5199,7 @@ impl Gray {
     pub fn pinned(&self) -> Vec<usize> {
         self.pinned
             .iter()
+            .filter(|id| !self.show_snoozed && !self.snoozed.contains_key(*id))
             .filter_map(|id| self.sessions.iter().position(|s| s.id == *id))
             .filter(|i| self.machines.shows(&self.sessions[*i].cwd))
             .collect()
@@ -5196,9 +5214,12 @@ impl Gray {
                     && (self.main.as_ref() != Some(id)
                         || !self.prefs.items().iter().any(|i| i == "main"))
                     && self.archived.contains(id) == self.show_archived
+                    && self.snoozed.contains_key(id) == self.show_snoozed
             })
             .collect();
-        if self.prefs.group() == "project" {
+        if self.show_snoozed {
+            rest.sort_by_key(|i| self.snoozed.get(&self.sessions[*i].id).map(|n| n.until));
+        } else if self.prefs.group() == "project" {
             let first: HashMap<PathBuf, usize> = rest
                 .iter()
                 .rev()
@@ -5223,6 +5244,8 @@ impl Gray {
         for (at, i) in listed.into_iter().enumerate() {
             let label = if at < pinned {
                 "Pinned".into()
+            } else if let Some(nap) = self.snoozed.get(&self.sessions[i].id) {
+                snooze::until(nap.until)
             } else {
                 match group {
                     "project" => folder_name(&self.sessions[i].cwd),
@@ -5238,9 +5261,10 @@ impl Gray {
         }
         if side.is_empty() {
             let why = self.machines.empty().unwrap_or_else(|| {
-                let none = match self.show_archived {
-                    true => "No archived chats",
-                    false => "No chats yet",
+                let none = match (self.show_archived, self.show_snoozed) {
+                    (true, _) => "No archived chats",
+                    (_, true) => "No snoozed chats",
+                    _ => "No chats yet",
                 };
                 none.into()
             });

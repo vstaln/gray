@@ -46,6 +46,7 @@ mod remote;
 mod settings;
 mod shell;
 mod slash;
+mod snooze;
 mod studio;
 mod subagents;
 mod terminal;
