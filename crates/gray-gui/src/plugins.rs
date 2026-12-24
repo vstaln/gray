@@ -121,6 +121,7 @@ pub fn offers() -> Vec<Offer> {
         Some(all) => all
             .iter()
             .filter(|(_, e)| e["superseded_by"].as_array().is_none_or(|s| s.is_empty()))
+            .filter(|(name, _)| known(name)["listed"] != false)
             .map(|(name, _)| name.clone())
             .collect(),
         None => CATALOG["plugins"]
