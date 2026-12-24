@@ -137,10 +137,10 @@ fn between(from: &DiffLinePosition, to: &DiffLinePosition) -> DiffLineRange {
 impl Gray {
     pub fn refresh_changes(&mut self, cx: &mut Context<Self>) {
         self.load_tree(cx);
-        let conv = self.conv_at(0);
-        let (key, cwd, turn) = (conv.key, conv.cwd.clone(), self.review.turn);
         self.review.asked += 1;
         let round = self.review.asked;
+        let conv = self.conv_at(0);
+        let (key, cwd, turn) = (conv.key, conv.cwd.clone(), self.review.turn);
         let tree = conv.tree.clone();
         self.branch = git::branch(&cwd);
         let task = cx.background_executor().spawn(async move {
@@ -340,7 +340,7 @@ impl Gray {
             let end = DiffLinePosition::new(range.path().clone(), range.end_side(), range.end());
             DiffAnnotation::line("note", end)
         });
-        let asking = self.question(cx);
+        let asking = self.discard_question(cx);
         let asked = asking.as_ref().map(|(at, _)| at.clone());
         let place = place
             .into_iter()
@@ -505,7 +505,7 @@ impl Gray {
             entries.any(on)
         };
         let said = match (paths.len() == 1 && any(|e| e.new), any(|e| e.staged)) {
-            (true, _) => format!("Delete {name}? This file is new."),
+            (true, _) => format!("Delete the new file {name}?"),
             (_, true) => format!("Discard all changes to {name}, including staged ones?"),
             _ => format!("Discard all changes to {name}?"),
         };
@@ -514,12 +514,12 @@ impl Gray {
             seals: desk.seals(paths),
             name,
             at,
-            said,
+            said: format!("{said} You can undo this until Gray closes."),
         });
         cx.notify();
     }
 
-    fn question(
+    fn discard_question(
         &self,
         cx: &mut Context<Self>,
     ) -> Option<(
