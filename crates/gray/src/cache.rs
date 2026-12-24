@@ -90,7 +90,7 @@ impl CacheMiss {
         }
         let label = self.label();
         let tokens = crate::setup::format_context_length(self.missed_tokens);
-        let mut notice = format!("{label}: {tokens} tokens re-billed");
+        let mut notice = format!("{label}: {tokens} tokens billed again");
         if self.missed_cost >= 0.01 {
             notice.push_str(&format!(
                 " (~{})",

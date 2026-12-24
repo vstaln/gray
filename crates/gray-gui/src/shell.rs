@@ -1,7 +1,7 @@
 use std::iter::Peekable;
 use std::str::Chars;
 
-use crate::model::{COMMANDS, EDITS, READS, SEARCHES, base};
+use crate::model::{COMMANDS, EDITS, OTHERS, READS, SEARCHES, base};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Verb {
@@ -13,9 +13,9 @@ pub enum Verb {
     Delete,
     Fetch,
     Commit,
-    Start,
     Run,
     Wait,
+    Named(u8),
 }
 
 impl Verb {
@@ -29,9 +29,9 @@ impl Verb {
             Verb::Delete => ["Delete", "Deleting", "Deleted"],
             Verb::Fetch => ["Fetch", "Fetching", "Fetched"],
             Verb::Commit => ["Commit", "Committing", "Committed"],
-            Verb::Start => ["Start", "Starting", "Started"],
             Verb::Run => ["Run", "Running", "Ran"],
             Verb::Wait => ["Wait", "Waiting", "Waited"],
+            Verb::Named(_) => ["Use", "Using", "Used"],
         }
     }
 
@@ -40,7 +40,8 @@ impl Verb {
             Verb::View | Verb::List | Verb::Fetch => READS,
             Verb::Search => SEARCHES,
             Verb::Edit | Verb::Write | Verb::Delete | Verb::Commit => EDITS,
-            Verb::Run | Verb::Start | Verb::Wait => COMMANDS,
+            Verb::Run | Verb::Wait => COMMANDS,
+            Verb::Named(kind) => kind,
         }
     }
 
@@ -425,30 +426,63 @@ fn git(words: &[String]) -> Option<(Verb, Vec<String>)> {
     }
 }
 
-fn kit(words: &[String]) -> Option<(Verb, Vec<String>)> {
-    let (tool, rest) = words.split_first()?;
-    let given = |flags: &[&str]| flagged(rest, flags);
-    let asked = |flags: &[&str]| given(flags).map(|q| short(&q, 60));
-    let spoken = tool.replace('_', " ");
-    let one = |verb, what: String| Some((verb, vec![what]));
-    match tool.as_str() {
-        _ if rest.iter().any(|w| w == "--help") => one(Verb::View, format!("help for {spoken}")),
-        "web_search" | "recall" | "ctx_search" | "skills_search" => {
-            match asked(&["--query", "--queries"]) {
-                Some(query) => one(Verb::Search, query),
-                None => one(Verb::View, "a past chat".into()),
-            }
-        }
-        "web_fetch" | "browser_fetch" | "browser_shot" | "browser_pdf" => {
-            one(Verb::Fetch, address(&given(&["--url"])?))
-        }
-        "subagent_spawn" => one(
-            Verb::Start,
-            asked(&["--name"]).map_or("subagents".into(), |n| format!("subagent {n}")),
-        ),
-        "comms_status" => None,
-        _ => one(Verb::Run, spoken),
+fn title(tool: &str) -> String {
+    let spoken = tool.replace(['_', '-'], " ");
+    let mut chars = spoken.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => spoken,
     }
+}
+
+fn kit(words: &[String]) -> Option<(Verb, Vec<String>)> {
+    const TOLD: [&str; 16] = [
+        "--query",
+        "--queries",
+        "--url",
+        "--name",
+        "--to",
+        "--target",
+        "--room",
+        "--agent",
+        "--key",
+        "--sql",
+        "--command",
+        "--title",
+        "--id",
+        "--text",
+        "--prompt",
+        "--op",
+    ];
+    let tool = match words.first() {
+        Some(tool) if !tool.starts_with('-') => tool.as_str(),
+        _ => return Some((Verb::Named(OTHERS), vec!["Kit list".into()])),
+    };
+    let rest = &words[1..];
+    let inner = rest.first().filter(|w| !w.starts_with('-'));
+    let (name, told) = match inner {
+        Some(_) if tool == "search" => ("Kit search".into(), Some(rest.join(" "))),
+        Some(inner) => {
+            let own = inner.strip_prefix(&format!("{tool}_")).unwrap_or(inner);
+            (title(&format!("{tool} {own}")), None)
+        }
+        None => (title(tool), None),
+    };
+    let kind = match tool {
+        "web_search" | "recall" | "ctx_search" | "skills_search" | "search" => SEARCHES,
+        "web_fetch" | "browser_fetch" | "browser_shot" | "browser_pdf" => READS,
+        _ => OTHERS,
+    };
+    let told = match rest.iter().any(|w| w == "--help") {
+        true => Some("help".into()),
+        false => told.or_else(|| TOLD.iter().find_map(|flag| flagged(rest, &[*flag]))),
+    };
+    let told = told.map(|t| match t.contains("://") {
+        true => address(&t),
+        false => short(&t, 60),
+    });
+    let what = std::iter::once(name).chain(told.filter(|t| !t.is_empty()));
+    Some((Verb::Named(kind), what.collect()))
 }
 
 fn deed(part: &Part) -> Option<(Verb, Vec<String>)> {
@@ -583,6 +617,11 @@ fn deed(part: &Part) -> Option<(Verb, Vec<String>)> {
         }
         "git" => git(words),
         "kit" => kit(words),
+        "gray-comms" => {
+            let act = words.first().filter(|w| !w.starts_with('-'));
+            let name = act.map_or("Comms".into(), |w| title(&format!("comms {w}")));
+            some(Verb::Named(OTHERS), vec![name])
+        }
         _ if program.starts_with(|c: char| c.is_alphanumeric() || c == '_')
             && !program.contains(['=', '{', '}', '*', '"', '\'', ',']) =>
         {
@@ -598,9 +637,10 @@ pub fn deeds(command: &str) -> Option<Deeds> {
         let Some((verb, what)) = deed(&part) else {
             continue;
         };
+        let named = matches!(verb, Verb::Named(_));
         let at = out
             .iter()
-            .position(|(v, _)| *v == verb)
+            .position(|(v, w)| *v == verb && (!named || *w == what))
             .unwrap_or(out.len());
         if at == out.len() {
             out.push((verb, Vec::new()));
@@ -628,12 +668,15 @@ pub fn listed(what: &[String]) -> String {
 pub fn summary(deeds: &Deeds) -> String {
     let mut out = String::new();
     for (i, (verb, what)) in deeds.iter().enumerate() {
-        if i > 0 {
-            out.push_str(&format!(", {} ", verb.now().to_lowercase()));
+        let named = matches!(verb, Verb::Named(_));
+        match i {
+            0 if named => out.push_str(&what[1..].join(" ")),
+            0 => out.push_str(&listed(what)),
+            _ if named => out.push_str(&format!(", {}", what.join(" "))),
+            _ => out.push_str(&format!(", {} {}", verb.now().to_lowercase(), listed(what))),
         }
-        out.push_str(&listed(what));
     }
-    out
+    out.trim_start_matches(", ").to_string()
 }
 
 pub fn language(name: &str) -> &'static str {

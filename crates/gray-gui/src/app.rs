@@ -5121,13 +5121,14 @@ impl Gray {
                 }
                 Kind::Text(text) => json!({"text": text}),
                 Kind::Tool(tool) => json!({
-                    "tool": tool.title(), "lines": tool.lines(self.prefs.steps().hidden).into_iter().map(|(_, a, b)| [a, b]).collect::<Vec<_>>(), "glimpse": tool.glimpse(), "subject": tool.subject(), "output": tool.output,
+                    "tool": tool.title(), "lines": tool.lines(self.prefs.steps().hidden).into_iter().map(|(_, a, b)| [a, b]).collect::<Vec<_>>(), "glimpse": tool.glimpse(), "fault": tool.fault(), "subject": tool.subject(), "output": tool.output,
                     "exit": tool.exit, "failed": tool.failed, "done": tool.done, "open": self.unfolded(side, t, i),
                 }),
                 Kind::Notice { text, level } => {
                     json!({"notice": text, "level": format!("{level:?}")})
                 }
                 Kind::Compacted => json!("compacted"),
+                Kind::Fresh => json!("fresh"),
                 Kind::Relay {
                     from,
                     name,
@@ -5511,6 +5512,15 @@ impl Conv {
             return;
         }
         let turn = self.turn();
+        if level == Level::Info && text.starts_with(FRESH) {
+            turn.push(Kind::Fresh);
+            return;
+        }
+        if matches!(turn.items.last().map(|i| &i.kind), Some(Kind::Fresh))
+            && text.starts_with(['❯', '›', '>'])
+        {
+            return;
+        }
         if retry
             && let Some(Kind::Notice { text: old, .. }) = turn.items.last_mut().map(|i| &mut i.kind)
         {
@@ -5520,6 +5530,8 @@ impl Conv {
         turn.push(Kind::Notice { level, text });
     }
 }
+
+const FRESH: &str = "✓ New conversation started";
 
 fn retry_reason(details: &str) -> String {
     let why = match details.strip_prefix("quota exhausted: ") {

@@ -171,7 +171,7 @@ impl Usage {
                 true => format!(" (~{})", dollars(self.rebilled)),
                 false => String::new(),
             };
-            rows.push(("Sent again", format!("{}{cost}", tokens(self.missed))));
+            rows.push(("Billed again", format!("{}{cost}", tokens(self.missed))));
         }
         rows.extend(self.left().map(|s| ("Cache expires in", span(s))));
         rows.extend(self.cost.map(|c| ("Cost", dollars(c))));
@@ -241,7 +241,11 @@ impl Gray {
                     .child(div().text_color(color).child(context))
                     .children(usage.cached.map(|c| format!("{c:.1}% cache")))
                     .children((usage.misses > 0).then(|| {
-                        let many = if usage.misses == 1 { "miss" } else { "misses" };
+                        let many = if usage.misses == 1 {
+                            "cache miss"
+                        } else {
+                            "cache misses"
+                        };
                         div()
                             .text_color(on.warn)
                             .child(format!("{} {many}", usage.misses))

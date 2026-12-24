@@ -34,7 +34,9 @@ use crate::follow::Relay;
 use crate::grid::Way;
 use crate::icons::GIcon;
 use crate::lens;
-use crate::model::{self, Item, Kind, Level, Picture, Row, Tool, ago, text_of, took};
+use crate::model::{
+    self, Item, Kind, Level, Picture, READS, Row, SEARCHES, Tool, ago, text_of, took,
+};
 use crate::pages;
 use crate::plugins;
 use crate::shell::Verb;
@@ -345,6 +347,24 @@ pub fn first_line(text: &str) -> String {
         .collect()
 }
 
+fn faulted(said: String, ink: &Ink) -> Div {
+    div().flex_none().text_color(ink.del).child(said)
+}
+
+fn ruled(said: &'static str, ink: &Ink) -> AnyElement {
+    let line = || div().flex_1().h(px(1.)).bg(ink.line);
+    h_flex()
+        .w_full()
+        .py(px(8.))
+        .gap(px(12.))
+        .text_size(ink.size(13.))
+        .text_color(ink.mute)
+        .child(line())
+        .child(div().flex_none().child(said))
+        .child(line())
+        .into_any_element()
+}
+
 fn verb_icon(verb: Verb) -> GIcon {
     match verb {
         Verb::View => GIcon::File,
@@ -354,9 +374,11 @@ fn verb_icon(verb: Verb) -> GIcon {
         Verb::Delete => GIcon::Minus,
         Verb::Fetch => GIcon::ExternalLink,
         Verb::Commit => GIcon::Check,
-        Verb::Start => GIcon::Bot,
         Verb::Wait => GIcon::Clock,
         Verb::Run => GIcon::SquareTerminal,
+        Verb::Named(SEARCHES) => GIcon::Search,
+        Verb::Named(READS) => GIcon::ExternalLink,
+        Verb::Named(_) => GIcon::Settings,
     }
 }
 
@@ -932,16 +954,13 @@ impl Gray {
             );
         let conv = self.of_session(id);
         let when = if conv.is_some_and(|c| c.ask.is_some()) {
-            Some("Waiting for you".into())
+            Some("Waiting for you".to_string())
         } else if conv.is_some_and(|c| c.running) || self.open_elsewhere(id) == Some(true) {
             None
         } else {
-            Some(match session.cut {
-                true => format!("Interrupted · {}", ago(session.at)),
-                false => ago(session.at),
-            })
+            Some(ago(session.at))
         };
-        let cut = when.as_ref().is_some_and(|w| w.starts_with("Interrupted"));
+        let cut = session.cut && conv.is_none_or(|c| !c.running && c.ask.is_none());
         let busy = conv
             .is_none_or(|c| c.ask.is_none())
             .then(|| self.busy_subagents(id))
@@ -949,8 +968,11 @@ impl Gray {
         let when = match busy {
             Some(said) => Some(pulsing(said, &ink)),
             None => when.map(|when| {
-                div()
-                    .when(cut, |s| s.text_color(ink.warn))
+                h_flex()
+                    .gap(px(6.))
+                    .when(cut, |s| {
+                        s.child(div().text_color(ink.warn).child("Interrupted"))
+                    })
                     .child(when)
                     .into_any_element()
             }),
@@ -1760,11 +1782,8 @@ impl Gray {
                 .line_height(ink.size(27.))
                 .child(markdown(id("text"), text, cx))
                 .into_any_element(),
-            Kind::Compacted => div()
-                .text_size(ink.size(13.))
-                .text_color(ink.mute)
-                .child("Earlier messages summarized")
-                .into_any_element(),
+            Kind::Compacted => ruled("Earlier messages summarized", ink),
+            Kind::Fresh => ruled("New conversation", ink),
             Kind::Relay {
                 from,
                 name,
@@ -2087,7 +2106,9 @@ impl Gray {
                     .into_any_element();
                 let mut lines = tool.lines(self.prefs.steps().hidden).into_iter();
                 let (_, title, about) = lines.next().unwrap_or_default();
-                let more = lines.map(|(verb, title, about)| {
+                let last = lines.len();
+                let more = lines.enumerate().map(|(n, (verb, title, about))| {
+                    let fault = tool.fault().filter(|_| n + 1 == last);
                     let icon = verb.map_or(GIcon::Settings, verb_icon);
                     h_flex()
                         .h(ink.row(26.))
@@ -2103,14 +2124,17 @@ impl Gray {
                                 .child(Icon::new(icon).size(px(14.))),
                         )
                         .child(div().flex_none().child(title))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .font_family(ink.mono.clone())
-                                .text_size(ink.mono_size)
-                                .child(about),
-                        )
+                        .when(!about.is_empty(), |s| {
+                            s.child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_family(ink.mono.clone())
+                                    .text_size(ink.mono_size)
+                                    .child(about),
+                            )
+                        })
+                        .children(fault.map(|f| faulted(f, ink)))
                         .into_any_element()
                 });
                 let mut under: Vec<AnyElement> = Vec::new();
@@ -2122,9 +2146,6 @@ impl Gray {
                             v_flex()
                                 .ml(px(24.))
                                 .mb(px(6.))
-                                .pl(px(10.))
-                                .border_l_1()
-                                .border_color(ink.line)
                                 .min_w_0()
                                 .font_family(ink.mono.clone())
                                 .text_size(ink.mono_size)
@@ -2181,7 +2202,6 @@ impl Gray {
     }
 
     #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
     fn step(
         &self,
         (side, t, i): (usize, usize, usize),
@@ -2202,6 +2222,10 @@ impl Gray {
             summary
         };
         let lit = self.find_title(side, (t, i), &summary, ink);
+        let fault = match kind {
+            Kind::Tool(tool) if tool.lines(self.prefs.steps().hidden).len() == 1 => tool.fault(),
+            _ => None,
+        };
         v_flex()
             .child(
                 h_flex()
@@ -2241,6 +2265,7 @@ impl Gray {
                                 .child(StyledText::new(summary).with_highlights(lit)),
                         )
                     })
+                    .children(fault.map(|f| faulted(f, ink)))
                     .child(Self::chevron(open, "step", ink)),
             )
             .when(!under.is_empty(), |s| {

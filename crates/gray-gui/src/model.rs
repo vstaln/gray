@@ -50,6 +50,7 @@ pub enum Kind {
         text: String,
     },
     Compacted,
+    Fresh,
     Report(Report),
     Relay {
         from: String,
@@ -291,18 +292,21 @@ impl Tool {
         }
     }
 
+    pub fn fault(&self) -> Option<String> {
+        if self.stopped() {
+            return None;
+        }
+        let failed = self.failed.then(|| "failed".to_string());
+        self.exit.clone().or(failed)
+    }
+
     pub fn lines(&self, hidden: u8) -> Vec<(Option<Verb>, String, String)> {
-        let how = match (&self.exit, self.failed) {
-            (Some(exit), _) => format!(" · {exit}"),
-            (None, true) => " · failed".into(),
-            _ => String::new(),
-        };
         if self.stopped() {
             return vec![(None, "Stopped".into(), first_line(&self.subject()))];
         }
         let Some(deeds) = &self.deeds else {
             let about = first_line(&self.subject());
-            return vec![(None, self.title(), format!("{about}{how}"))];
+            return vec![(None, self.title(), about)];
         };
         let bad = self.failed || self.exit.is_some();
         let seen = deeds.iter().filter(|(verb, _)| verb.kind() & hidden == 0);
@@ -310,24 +314,26 @@ impl Tool {
             Some(_) => seen.collect(),
             None => deeds.iter().collect(),
         };
-        let last = seen.len() - 1;
-        let lines = seen.into_iter().enumerate().map(|(i, (verb, what))| {
+        let lines = seen.into_iter().map(|(verb, what)| {
+            let named = matches!(verb, Verb::Named(_));
             let said = match (self.done, bad) {
+                _ if named => what[0].as_str(),
                 (false, _) => verb.now(),
                 (true, true) => verb.plain(),
                 (true, false) => verb.past(),
             };
-            let mut about = shell::listed(what);
-            if i == last {
-                about.push_str(&how);
-            }
+            let about = shell::listed(&what[named as usize..]);
             (Some(*verb), said.to_string(), about)
         });
         lines.collect()
     }
 
     pub fn glimpse(&self) -> Vec<String> {
-        let looked = |verb: Verb| matches!(verb, Verb::View | Verb::Search | Verb::Fetch);
+        let looked = |verb: Verb| match verb {
+            Verb::View | Verb::Search | Verb::Fetch => true,
+            Verb::Named(kind) => kind != OTHERS,
+            _ => false,
+        };
         let looks = self.deeds.iter().flatten().all(|(verb, _)| looked(*verb));
         if !self.done || self.failed || self.exit.is_some() || self.deeds.is_none() || !looks {
             return Vec::new();
@@ -351,7 +357,12 @@ impl Tool {
 
     pub fn doing(&self) -> (String, String) {
         if let Some(deeds) = &self.deeds {
-            return (deeds[0].0.now().into(), shell::summary(deeds));
+            let (verb, what) = &deeds[0];
+            let said = match verb {
+                Verb::Named(_) => what[0].clone(),
+                _ => verb.now().into(),
+            };
+            return (said, shell::summary(deeds));
         }
         let subject = self.subject();
         let line = subject.lines().next().unwrap_or_default().trim();
@@ -880,7 +891,10 @@ impl Tally {
                 Verb::Fetch => self.fetched += what.len(),
                 Verb::Edit | Verb::Write | Verb::Delete => self.edited += what.len(),
                 Verb::Commit => self.commits += 1,
-                Verb::Run | Verb::Start | Verb::Wait => self.commands += 1,
+                Verb::Run | Verb::Wait => self.commands += 1,
+                Verb::Named(SEARCHES) => self.searches += 1,
+                Verb::Named(READS) => self.fetched += 1,
+                Verb::Named(_) => self.others += 1,
             }
         }
     }
