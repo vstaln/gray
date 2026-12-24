@@ -25,7 +25,7 @@ use crate::app::{
 };
 use crate::aside;
 use crate::brands;
-use crate::dither::{dither, gauge};
+use crate::dither::gauge;
 use crate::files::Shown;
 use crate::find;
 use crate::flash;
@@ -1024,13 +1024,6 @@ impl Gray {
         }
         let blank = ink.side.opacity(if over_art { 0. } else { 1. });
         let square = |button: Button| button.h_full().w(ink.row(40.)).bg(blank);
-        let field = (self.prefs.dithered() && !over_art).then(|| {
-            let (body, spark) = match self.tints(cx) {
-                Some((body, spark)) => (hex(body), hex(spark)),
-                None => (cx.theme().primary, ink.text),
-            };
-            dither(body, spark, self.convs.iter().any(|c| c.running))
-        });
         h_flex()
             .relative()
             .flex_none()
@@ -1068,7 +1061,7 @@ impl Gray {
                     cx,
                 )))
             })
-            .child(div().relative().flex_1().h_full().children(field))
+            .child(div().relative().flex_1().h_full().bg(blank))
     }
 
     fn row(&mut self, side: usize, ix: usize, cx: &mut Context<Self>) -> AnyElement {
