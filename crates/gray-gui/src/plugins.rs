@@ -164,7 +164,7 @@ pub fn power(id: &str) -> &str {
         "host.say" => "Post messages in the chat and send notifications",
         "host.links" => "Turn text in the chat into links",
         "host.restart" => "Restart Gray",
-        "host.sessions" => "See which sessions are running",
+        "host.sessions" => "See which chats are running",
         "session.read" => "Read the chat",
         "session.write" => "Name the chat",
         "composer.ghost" => "Suggest text while you type",

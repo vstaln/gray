@@ -84,7 +84,7 @@ impl Gray {
         let Some(machine) = here else {
             return false;
         };
-        let left: Vec<PathBuf> = conv.files.iter().cloned().collect();
+        let left: Vec<PathBuf> = conv.files.to_vec();
         for path in left.into_iter().filter(|path| !remote::far(path)) {
             self.post_file(key, machine.clone(), path, window, cx);
         }

@@ -16,7 +16,7 @@ use crate::app::{Act, Gray, Tab, complain, home};
 use crate::icons::GIcon;
 use crate::prefs::{gray_home, read_object};
 use crate::theme::{Ink, ink, px};
-use crate::view::markdown;
+use crate::view::{markdown, spinner};
 use crate::{actions, plugins};
 
 const OPEN: Duration = Duration::from_secs(3);
@@ -325,8 +325,10 @@ impl Gray {
             };
             for page in &pages {
                 let key = (page.id.clone(), session.clone());
-                if !self.pages.strips.contains_key(&key) {
-                    self.pages.strips.insert(key, Value::Null);
+                if let std::collections::btree_map::Entry::Vacant(slot) =
+                    self.pages.strips.entry(key.clone())
+                {
+                    slot.insert(Value::Null);
                 } else if !self.pages.stale.remove(&key) {
                     continue;
                 }
@@ -664,6 +666,47 @@ impl Gray {
         self.page_do(page, argv, true, window, cx);
     }
 
+    pub fn page_again(&mut self, id: String, cx: &mut Context<Self>) {
+        self.pages.said.remove(&id);
+        self.pages.asked.remove(&id);
+        cx.notify();
+    }
+
+    fn page_loading(&self, page: &Page, ink: &Ink) -> Div {
+        h_flex()
+            .py(ink.gap(10.))
+            .gap(px(8.))
+            .text_color(ink.mute)
+            .child(spinner(ink.mute))
+            .child(format!("Loading {}", page.title))
+    }
+
+    fn page_failed(&self, page: &Page, why: &str, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        let plugin = &page.plugin;
+        let why = if why.ends_with("did not answer") {
+            format!("The {plugin} plugin did not answer.")
+        } else if why.ends_with("needs a newer Gray") {
+            "It needs a newer version of Gray.".into()
+        } else {
+            format!("The {plugin} plugin reported an error.")
+        };
+        let act = Act::PageAgain(page.id.clone());
+        v_flex()
+            .py(ink.gap(10.))
+            .gap(ink.gap(8.))
+            .items_start()
+            .child(format!("{} could not be loaded.", page.title))
+            .child(div().text_color(ink.mute).child(why))
+            .child(
+                Button::new(SharedString::from(format!("again-{}", page.id)))
+                    .small()
+                    .label("Try again")
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)),
+                    ),
+            )
+    }
+
     pub fn page_fold(&mut self, id: String, cx: &mut Context<Self>) {
         if !self.pages.unfolded.remove(&id) {
             self.pages.unfolded.insert(id);
@@ -995,10 +1038,9 @@ impl Gray {
 
     pub fn page_inside(&self, page: &Page, ink: &Ink, cx: &mut Context<Self>) -> Div {
         let id = page.id.as_str();
-        let quiet = |text: String, color| div().py(ink.gap(10.)).text_color(color).child(text);
         let said = match self.pages.said.get(id) {
-            None => return quiet("Loading…".into(), ink.mute),
-            Some(Err(e)) => return quiet(e.clone(), ink.warn),
+            None => return self.page_loading(page, ink),
+            Some(Err(e)) => return self.page_failed(page, e, ink, cx),
             Some(Ok(said)) => said,
         };
         let mut out = v_flex().child(self.page_sections(id, said, ink, cx));
@@ -1072,9 +1114,11 @@ impl Gray {
                 .child(text)
         };
         match said {
-            None if page.is_some() => column = column.child(quiet("Loading…".into(), ink.mute)),
-            None => {}
-            Some(Err(e)) => column = column.child(quiet(e.clone(), ink.warn)),
+            None => column = column.children(page.as_ref().map(|p| self.page_loading(p, &ink))),
+            Some(Err(e)) => {
+                let e = e.clone();
+                column = column.children(page.as_ref().map(|p| self.page_failed(p, &e, &ink, cx)))
+            }
             Some(Ok(said)) => {
                 if let Some(about) = said["about"].as_str() {
                     let mut about = about.to_string();

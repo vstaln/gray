@@ -50,15 +50,6 @@ fn move_out(
     Ok(())
 }
 
-pub(super) fn reference_media(msg: &Message) -> Cow<'_, Message> {
-    if !msg.content.iter().any(is_large_media) {
-        return Cow::Borrowed(msg);
-    }
-    let mut out = msg.clone();
-    let _ = move_out(&mut out.content, &mut |_, _| Ok(()));
-    Cow::Owned(out)
-}
-
 pub(super) fn store_media<'a>(dir: &Path, msg: &'a Message) -> std::io::Result<Cow<'a, Message>> {
     use std::io::Write as _;
     if !msg.content.iter().any(is_large_media) {

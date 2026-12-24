@@ -2,29 +2,25 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
 ### Added
 - **Pictures the model looks at show in the chat.** The desktop app draws them under the step that opened them, live and in old chats. Click one to open it.
 - **Antigravity models show the Antigravity logo** beside the message box, and the Claude and Antigravity logos are in their own colors.
 - **Plugin timers in the desktop app take any number.** A setting with a time shows a box for it next to its switch.
 - **The desktop app can run chats on another machine over SSH.** Choose the folder button, then "Add a machine". A turn keeps running there when the connection drops or the window closes, and the window catches up when it is back. The other machine needs this version of gray.
 - **`gray serve` keeps those chats running.** The desktop app starts it over SSH when it is needed, it opens no network port, and it ends by itself when nothing is running.
-
-### Changed
-- **Steps in the desktop app fold into one line that says what was done**, like `2 thoughts, 5 commands, 3 files read`. It opens in place, so the chat no longer jumps, and finished replies show the same counts. Tools are now folded by default; Settings can still list them.
-- **Running commands are easier to read.** A script is titled by the command it runs instead of the file it writes first, and a command that only writes a file reads `Wrote notes.md`. Live output sits behind a thin line in a lighter gray, and long times read `18m 40s` instead of `1120.8s`. The speed is hidden while a command runs, because the model is not writing then.
-
-### Fixed
-- **The recap works in the desktop app.** The window never told plugins that you had come back, so the setting did nothing there.
-
-## [0.3.0] - 2026-12-24
-
-### Added
+- **A desktop app.** Chats with tabs and split panes, subagents, goals, routines, a Changes pane for staging and committing, and chats that work in their own Git worktree.
+- **Chats on another machine can be renamed, copied, exported, forked and given attachments,** and their subagents can be watched, messaged and stopped.
 - **Plugins can fill an `@` list in the input box** with the `input/mention` hook. The essentials plugin uses it to pick files and folders.
 - **Neon's AI Gateway works with tools.** OpenAI models use its Responses endpoint, and the other models use chat completions.
 - **Plugins can start a new conversation** with `host/new_session`.
 - **`gray -p --trajectory FILE` records the run** as an ATIF 1.7 file, the format Harbor and the Harness Leaderboard read. The file is replaced after every tool call, so a run that is killed keeps its steps.
 
 ### Changed
+- **Steps in the desktop app fold into one line that says what was done**, like `2 thoughts, 5 commands, 3 files read`. It opens in place, so the chat no longer jumps, and finished replies show the same counts. Tools are now folded by default; Settings can still list them.
+- **Running commands are easier to read.** A script is titled by the command it runs instead of the file it writes first, and a command that only writes a file reads `Wrote notes.md`. Live output sits behind a thin line in a lighter gray, and long times read `18m 40s` instead of `1120.8s`. The speed is hidden while a command runs, because the model is not writing then.
+- **Long chat lists and large chats open much faster.** Saved chat summaries are kept between runs instead of being read again from every file.
 - **Ctrl+B moves running commands to the background.** The turn carries on at once, and you hear when the command ends. `/jobs` now shows the command itself, opens its live output with enter and stops it with `u`.
 - **`gray --bare` stops a command after 300 seconds unless it asks for longer.** There was no limit before, so one stuck command could hang a whole run.
 - **Shortened output keeps more of the beginning.** One third now comes from the start and two thirds from the end, instead of one tenth and nine tenths, so first errors stay visible.
@@ -40,6 +36,7 @@
 - **The voice waveform is mirrored and has twice the detail.** It fades at both ends and glows brighter the louder you speak. With text already in the input box, it gets its own row below the text instead of being squeezed against the edge.
 
 ### Fixed
+- **The recap works in the desktop app.** The window never told plugins that you had come back, so the setting did nothing there.
 - **Parallel Bash commands no longer race to set the next working directory.** A single command still remembers `cd`. In `--bare`, every command starts in the original directory.
 - **Restoring or deleting project rules updates the conversation.** Gray used to ignore a restored rule if it had appeared anywhere earlier in the chat.
 - **`gray --bare -p` returns a quota error to the caller instead of waiting for a reset.** Temporary rate limits still retry.

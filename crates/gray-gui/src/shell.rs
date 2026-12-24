@@ -207,9 +207,7 @@ fn parts(command: &str) -> Option<Vec<Part>> {
             }
             '<' => {
                 part.words.extend(word.take());
-                if chars.next_if_eq(&'<').is_none() {
-                    target(&mut chars)?;
-                } else if chars.next_if_eq(&'<').is_some() {
+                if chars.next_if_eq(&'<').is_none() || chars.next_if_eq(&'<').is_some() {
                     target(&mut chars)?;
                 } else {
                     chars.next_if_eq(&'-');
@@ -421,7 +419,7 @@ fn git(words: &[String]) -> Option<(Verb, Vec<String>)> {
         }
         _ => Some((
             Verb::Run,
-            vec![call("git", &[&[sub.clone()], rest].concat())],
+            vec![call("git", &[std::slice::from_ref(sub), rest].concat())],
         )),
     }
 }
