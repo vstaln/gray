@@ -726,16 +726,8 @@ impl MonitorCard {
         })
     }
 
-    pub fn gist(&self) -> String {
-        let last = self.body.lines().rfind(|l| !l.trim().is_empty());
-        let line = last.unwrap_or_default().trim();
-        let stamp = |c: char| c.is_ascii_digit() || "-:.,/TZ+[] ".contains(c);
-        let told = line.trim_start_matches(stamp);
-        let cut = line.len() - told.len();
-        match cut >= 8 && line[..cut].contains(':') && !told.is_empty() {
-            true => told.to_string(),
-            false => line.to_string(),
-        }
+    pub fn summary(&self) -> &str {
+        self.ended.as_deref().unwrap_or("new update")
     }
 
     pub fn failed(&self) -> bool {

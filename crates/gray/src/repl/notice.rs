@@ -256,31 +256,24 @@ pub(crate) fn monitor_card_lines(
     let th = crate::theme::theme();
     let failed = card.failed();
     let mut spans = card_header_spans("Monitor ", card.name.clone(), failed);
-    if let Some(ended) = &card.ended {
-        let dim = Style::default().fg(th.tool_dim);
-        spans.push(Span::styled(" \u{b7} ", dim));
-        spans.push(Span::styled(
-            ended.clone(),
-            match failed {
-                true => Style::default()
-                    .fg(th.error_soft)
-                    .add_modifier(Modifier::BOLD),
-                false => dim,
-            },
-        ));
-    }
-    let gist = card.gist();
-    let body = match (failed, gist.is_empty()) {
-        (true, _) => card
+    let dim = Style::default().fg(th.tool_dim);
+    spans.push(Span::styled(" \u{b7} ", dim));
+    spans.push(Span::styled(
+        card.summary().to_string(),
+        match failed {
+            true => Style::default()
+                .fg(th.error_soft)
+                .add_modifier(Modifier::BOLD),
+            false => dim,
+        },
+    ));
+    let body = match failed {
+        true => card
             .body
             .lines()
             .map(|l| Line::from(format!("  {l}")))
             .collect(),
-        (false, true) => Vec::new(),
-        (false, false) => vec![Line::from(Span::styled(
-            format!("  {}", super::format::truncate_chars(&gist, 160)),
-            Style::default().fg(th.tool_dim),
-        ))],
+        false => Vec::new(),
     };
     (Line::from(spans), body)
 }

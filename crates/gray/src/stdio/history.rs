@@ -198,7 +198,7 @@ fn push_prompt(
                     Some(ended) => format!("{}\n{ended}", card.body).trim().to_string(),
                     None => card.body.clone(),
                 },
-                "summary": card.ended.clone().unwrap_or_else(|| card.gist()),
+                "summary": card.summary(),
                 "failed": card.failed(),
                 "at": at,
             })),
