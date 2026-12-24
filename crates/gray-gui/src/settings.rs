@@ -35,12 +35,13 @@ pub fn row(title: impl Into<SharedString>, control: impl IntoElement, ink: &Ink)
     h_flex()
         .min_h(ink.row(44.))
         .py(ink.gap(4.))
-        .gap(px(16.))
-        .justify_between()
+        .flex_wrap()
+        .gap_x(px(16.))
+        .gap_y(ink.gap(6.))
         .border_b(ink.edge)
         .border_color(ink.line)
-        .child(div().min_w_0().child(title.into()))
-        .child(div().flex_none().child(control))
+        .child(div().flex_1().min_w(px(96.)).child(title.into()))
+        .child(div().max_w_full().child(control))
 }
 
 pub fn section(title: &'static str, ink: &Ink) -> Div {
@@ -85,6 +86,7 @@ impl Gray {
     ) -> Div {
         let ring = cx.theme().ring;
         let mut out = h_flex()
+            .flex_wrap()
             .p(px(3.))
             .gap(px(2.))
             .rounded(ink.round)
@@ -1144,7 +1146,7 @@ impl Gray {
             .size_full()
             .child(
                 self.topbar(
-                    Some(h_flex().child(self.segments("tab".into(), tabs, &ink, cx))),
+                    Some(h_flex().child(self.segments("tab".into(), tabs, &ink, cx).flex_nowrap())),
                     hidden,
                     cx,
                 )
