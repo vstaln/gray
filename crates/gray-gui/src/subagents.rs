@@ -99,7 +99,7 @@ impl Subagent {
         };
         let parts = [state, &self.time, &self.model];
         let parts: Vec<&str> = parts.into_iter().filter(|p| !p.is_empty()).collect();
-        parts.join(" · ")
+        parts.join(", ")
     }
 
     pub fn ended(&self) -> Option<String> {
@@ -115,7 +115,7 @@ impl Subagent {
         let doing = doing.lines().next().unwrap_or_default();
         let parts = [self.state(), &self.time, doing];
         let parts: Vec<&str> = parts.into_iter().filter(|p| !p.is_empty()).collect();
-        parts.join(" · ")
+        parts.join(", ")
     }
 }
 

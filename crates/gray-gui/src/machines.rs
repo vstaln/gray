@@ -350,7 +350,7 @@ impl Gray {
                 menu = menu.separator();
                 for name in &names {
                     menu = menu.item(item(
-                        format!("New session on {name}"),
+                        format!("New chat on {name}"),
                         Act::Machine(name.clone()),
                     ));
                 }
@@ -908,7 +908,7 @@ impl Gray {
             let start = Button::new(SharedString::from(format!("start-{name}")))
                 .ghost()
                 .small()
-                .label("New session")
+                .label("New chat")
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.act(Act::Machine(new.clone()), window, cx)
                 }));

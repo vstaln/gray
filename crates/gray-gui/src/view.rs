@@ -998,7 +998,7 @@ impl Gray {
         let folder = (model.is_empty() || session.cwd != home()).then(|| {
             let folder = folder_name(&session.cwd);
             match worktree::label(&session.cwd) {
-                Some(branch) => format!("{folder} · {branch}"),
+                Some(branch) => format!("{folder}, {branch}"),
                 None => folder,
             }
         });
@@ -1304,7 +1304,7 @@ impl Gray {
             .child(square(self.icon_button(
                 "new-tab",
                 GIcon::Plus,
-                "New session",
+                "New chat",
                 Act::New,
                 cx,
             )))

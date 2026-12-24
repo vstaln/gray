@@ -884,7 +884,7 @@ impl Gray {
                     .truncate()
                     .text_size(ink.size(13.))
                     .text_color(ink.mute)
-                    .child(who.join(" · ")),
+                    .child(who.join(", ")),
             );
         let head = match leaving {
             true => head

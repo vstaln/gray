@@ -451,7 +451,7 @@ impl Gray {
     }
 
     fn layout(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
-        let homes: Vec<(&str, &str)> = [("New session", "new"), ("Last session", "last")].into();
+        let homes: Vec<(&str, &str)> = [("New chat", "new"), ("Last chat", "last")].into();
         let widths = WIDTHS.map(|(name, _)| (name, name));
         let sizes = DENSITIES.map(|(name, _)| (name, name));
         let lower =
@@ -572,7 +572,7 @@ impl Gray {
                 ink,
             ))
             .child(row(
-                "Group sessions by",
+                "Group chats by",
                 self.options(
                     vec!["sidebar", "group"],
                     self.prefs.group(),

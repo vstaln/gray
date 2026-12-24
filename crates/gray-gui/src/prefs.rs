@@ -55,7 +55,7 @@ pub const COMMANDS: [Command; 40] = [
     command("main", "General", "", GIcon::Message),
     command("inbox", "Activity", "secondary-i", GIcon::Inbox),
     command("search", "Search", "secondary-k", GIcon::Search),
-    command("new", "New session", "secondary-n", GIcon::Plus),
+    command("new", "New chat", "secondary-n", GIcon::Plus),
     command("close", "Close tab", "secondary-w", GIcon::Close),
     command("next-tab", "Next tab", "ctrl-tab", GIcon::ChevronRight),
     command(
@@ -84,8 +84,8 @@ pub const COMMANDS: [Command; 40] = [
     command("split-down", "Split down", "secondary-alt-\\", GIcon::Rows),
     command("sidebar", "Toggle sidebar", "secondary-b", GIcon::PanelLeft),
     command("settings", "Settings", "secondary-,", GIcon::Settings),
-    command("next", "Next session", "alt-down", GIcon::ArrowDown),
-    command("previous", "Previous session", "alt-up", GIcon::ArrowUp),
+    command("next", "Next chat", "alt-down", GIcon::ArrowDown),
+    command("previous", "Previous chat", "alt-up", GIcon::ArrowUp),
     command(
         "steps",
         "Toggle steps",
