@@ -187,18 +187,18 @@ pub(crate) fn draw_pager(
         put(2 + i as u16, line.clone());
     }
 
-    let footer = match (pages.len() > 1, refreshable) {
-        (true, true) => " ←/→ page  ↑↓ scroll  r refresh  esc close",
-        (true, false) => " ←/→ page  ↑↓ scroll  esc close",
-        (false, true) => " ↑↓ scroll  r refresh  esc close",
-        (false, false) => " ↑↓ scroll  esc close",
-    };
+    let mut keys = Vec::new();
+    if pages.len() > 1 {
+        keys.push(("←/→", "page", true));
+    }
+    keys.push(("↑↓", "scroll", true));
+    if refreshable {
+        keys.push(("r", "refresh", true));
+    }
+    keys.push(("esc", "close", true));
     put(
         inner.height.saturating_sub(1),
-        Line::from(Span::styled(
-            footer,
-            Style::default().fg(text_dim).bg(box_bg),
-        )),
+        crate::repl::picker::key_hints(keys, &["↑↓"], inner.width as usize),
     );
 }
 
