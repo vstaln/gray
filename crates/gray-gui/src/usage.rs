@@ -61,10 +61,20 @@ impl Usage {
         self.limits(status);
         self.look(&status["last_turn_usage"]);
         if status["totals"].is_object() {
-            let left = status["cache_left_ms"].as_u64();
-            self.until = left.map(|left| Instant::now() + Duration::from_millis(left));
+            self.expire(status);
             let cost = status["totals"]["cost_usd"].as_f64();
             self.cost = cost.filter(|c| *c > 0.).or(self.cost);
+        }
+    }
+
+    pub fn saved(&mut self, history: &Value) {
+        self.limits(history);
+        self.expire(history);
+    }
+
+    fn expire(&mut self, row: &Value) {
+        if let Some(left) = row["cache_left_ms"].as_u64() {
+            self.until = Some(Instant::now() + Duration::from_millis(left));
         }
     }
 
@@ -133,7 +143,7 @@ impl Gray {
     pub fn status_line(&self, side: usize, on: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
         let conv = self.conv_at(side);
         let figures = self.usage(side, on, cx);
-        if figures.is_none() && conv.statuses.is_empty() {
+        if figures.is_none() && conv.statuses.is_empty() && conv.wake.is_none() {
             return None;
         }
         Some(
@@ -153,6 +163,7 @@ impl Gray {
                         .child(conv.statuses.join("   ")),
                 )
                 .children(figures)
+                .children(conv.wake.clone().map(|w| div().px(px(8.)).child(w)))
                 .into_any_element(),
         )
     }

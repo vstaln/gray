@@ -25,6 +25,61 @@ pub enum Fate {
     Gone,
 }
 
+#[derive(Default)]
+pub struct Wakes {
+    changed: Option<SystemTime>,
+    due: HashMap<String, Vec<i64>>,
+}
+
+impl Wakes {
+    pub fn read(&mut self) {
+        let path = gray_home().join("cron").join("jobs.json");
+        let changed = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+        if changed == self.changed {
+            return;
+        }
+        self.changed = changed;
+        self.due.clear();
+        let jobs = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Vec<Value>>(&bytes).ok());
+        for job in jobs.into_iter().flatten() {
+            let on =
+                job["enabled"] != false && matches!(job["state"].as_str(), None | Some("active"));
+            let here = job["deliver"] == "origin" && job["origin"]["platform"] == "repl";
+            let chat = job["origin"]["chat"].as_str().filter(|_| on && here);
+            if let Some((chat, at)) = chat.zip(job["next_run_at"].as_i64()) {
+                self.due.entry(chat.into()).or_default().push(at);
+            }
+        }
+    }
+
+    pub fn next(&self, id: &str) -> Option<String> {
+        let due = self.due.get(id)?;
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .ok()?;
+        let when = match due.iter().min()? - now.as_secs() as i64 {
+            ..=0 => "now".to_string(),
+            left => format!("in {}", until(left)),
+        };
+        Some(match due.len() {
+            1 => format!("wake {when}"),
+            n => format!("{n} wakes · next {when}"),
+        })
+    }
+}
+
+fn until(secs: i64) -> String {
+    let (days, hours) = (secs / 86_400, secs % 86_400 / 3600);
+    match secs {
+        ..60 => format!("{secs}s"),
+        60..3600 => format!("{}m", (secs + 59) / 60),
+        3600..86_400 => format!("{hours}h {}m", secs % 3600 / 60).replace("h 0m", "h"),
+        _ => format!("{days}d {hours}h").replace("d 0h", "d"),
+    }
+}
+
 fn sessions() -> PathBuf {
     gray_home().join("sessions")
 }

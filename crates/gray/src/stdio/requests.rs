@@ -3,7 +3,7 @@ use std::sync::atomic::Ordering;
 use serde_json::{Value, json};
 
 use crate::config::Config;
-use crate::session_store::{JsonlSessionStore, default_root};
+use crate::session_store::{JsonlSessionStore, SessionEntry, default_root};
 
 use super::{
     CURRENT_REQ, LAST_USAGE, Session, emit_result, emit_say, lock, mark_turn_interrupted,
@@ -307,6 +307,30 @@ pub(crate) async fn list_sessions(v: &Value, id: &Value) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn saved_limits(config: &Config, entries: &[SessionEntry]) -> Value {
+    let saved = crate::setup::saved_config_path()
+        .map(|path| crate::setup::load_saved_config_at(&path))
+        .unwrap_or_default();
+    let ttl = crate::setup::gray_home()
+        .ok()
+        .and_then(|home| crate::providers::resolve_provider_connection(config, &home))
+        .and_then(|p| p.provider.transport.request.cache_ttl_secs)
+        .map_or_else(crate::cache::cache_ttl, std::time::Duration::from_secs)
+        .as_millis() as u64;
+    let left = entries
+        .iter()
+        .rev()
+        .find_map(|e| Some((e.timestamp, e.usage?)))
+        .filter(|(_, usage)| usage.reports_cache())
+        .and_then(|(at, _)| (at + ttl).checked_sub(gray_core::time::now_millis()))
+        .filter(|left| *left > 0);
+    json!({
+        "context_window": config.context_window.or(saved.context_window),
+        "cache_ttl_ms": ttl,
+        "cache_left_ms": left,
+    })
+}
+
 pub(crate) async fn history(
     sess: &Session,
     config: &Config,
@@ -326,7 +350,9 @@ pub(crate) async fn history(
         .read_transcript_with_model(&crate::session_store::SessionId::new(&target))
         .await?;
     let items = super::history::items(&entries);
-    let mut payload = json!({"session": target, "items": items});
+    let mut payload = saved_limits(config, &entries);
+    payload["session"] = json!(target);
+    payload["items"] = json!(items);
     if let Some(model) = model {
         let (provider_id, effort) = if config.model.as_deref() == Some(model.as_str()) {
             (

@@ -101,7 +101,7 @@ impl Request {
             Request::History => (
                 "history",
                 "`session?`",
-                "a saved session as ordered `items` (`user`, `thinking`, `text`, `tool`, `relay`, `report`, `notice`, `compacted`, `turn_end`), compacted turns included; reads the file without opening the session",
+                "a saved session as ordered `items` (`user`, `thinking`, `text`, `tool`, `relay`, `report`, `notice`, `compacted`, `turn_end`), compacted turns included, with your `context_window?`, `cache_ttl_ms` and `cache_left_ms`; reads the file without opening the session",
             ),
             Request::Resume => (
                 "resume",

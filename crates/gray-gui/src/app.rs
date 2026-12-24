@@ -254,6 +254,7 @@ pub struct Conv {
     pub effort: String,
     pub usage: Usage,
     pub statuses: Vec<String>,
+    pub wake: Option<String>,
     pub ask: Option<Ask>,
     pub files: Vec<PathBuf>,
     pub notes: Vec<Note>,
@@ -474,6 +475,7 @@ pub struct Gray {
     pub subagents: Vec<Subagent>,
     pub job: Option<Job>,
     stamps: Vec<(PathBuf, Option<SystemTime>)>,
+    wakes: live::Wakes,
     pub trying: Option<(String, bool)>,
     torn: Vec<String>,
     told: Vec<String>,
@@ -853,6 +855,7 @@ impl Gray {
             subagents: Vec::new(),
             job: None,
             stamps: Vec::new(),
+            wakes: live::Wakes::default(),
             trying: None,
             torn: Vec::new(),
             told: Vec::new(),
@@ -909,7 +912,11 @@ impl Gray {
                         this.tell_torn(window, cx);
                     }
                     let mut moved = false;
+                    this.wakes.read();
                     for conv in &mut this.convs {
+                        let wake = conv.session.as_ref().and_then(|id| this.wakes.next(id));
+                        moved |= wake != conv.wake;
+                        conv.wake = wake;
                         moved |= conv.running || conv.usage.ticked();
                         if conv.ready && conv.engine.is_some() && conv.usage.lapsed() {
                             conv.post("status", json!({"type": "status"}));
@@ -2126,6 +2133,7 @@ impl Gray {
                                     {
                                         conv.usage.look(&end["usage"]);
                                     }
+                                    conv.usage.saved(&answers[0]);
                                     let mut turns = model::from_history(items);
                                     if working == Some(true) {
                                         follow::resume(&mut turns, items);
@@ -4765,6 +4773,7 @@ impl Gray {
             "efforts": self.efforts(),
             "usage": conv.usage.rows(),
             "statuses": conv.statuses,
+            "wake": conv.wake,
             "jobs": conv.jobs.shown(),
             "trouble": conv.trouble,
             "away": conv.away,
