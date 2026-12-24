@@ -867,10 +867,9 @@ impl Gray {
         let pinned = self.pinned.contains(&id);
         let archived = self.archived.contains(&id);
         let here = |s: &&app::Session| s.id == id;
-        let far = self.sessions.iter().find(here);
-        let tree = far.and_then(|s| worktree::of(&s.cwd));
+        let tree = self.sessions.iter().find(here);
+        let tree = tree.and_then(|s| worktree::of(&s.cwd));
         let tree = tree.is_some_and(|w| w.root.is_dir());
-        let far = far.is_some_and(|s| remote::far(&s.cwd));
         move |menu, _, _| {
             let item = |name, icon: GIcon, act: fn(String) -> Act| {
                 choice(&me, name, act(id.clone())).icon(icon)
@@ -883,15 +882,13 @@ impl Gray {
                     GIcon::Pin,
                     Act::Pin,
                 ))
-                .when(!far, |menu| {
-                    menu.item(item("Rename", GIcon::Compose, Act::Rename))
-                })
+                .item(item("Rename", GIcon::Compose, Act::Rename))
                 .item(item(
                     if archived { "Unarchive" } else { "Archive" },
                     GIcon::Archive,
                     Act::Archive,
                 ))
-                .when(!far, |menu| aside::items(menu, &me, &id))
+                .map(|menu| aside::items(menu, &me, &id))
                 .when(tree, |menu| {
                     menu.item(item("Remove worktree", GIcon::Branch, Act::RemoveWorktree))
                 })
@@ -2641,9 +2638,7 @@ impl Gray {
         let laned = self.search.read(cx).value().trim().is_empty();
         let lanes = self.lanes();
         let many = lanes.len() > 1;
-        let conv = self.conv_at(side);
-        let clip = !remote::far(&conv.cwd);
-        let inset = if clip { 40. } else { 8. };
+        let inset = 40.;
         let room = (self.span(side) - 56.).clamp(200., self.prefs.width().1);
         let width = room.min(if many { 540. } else { 370. });
         let shift = (width + inset - room).clamp(0., inset);
@@ -2868,9 +2863,7 @@ impl Gray {
             .overflow_hidden()
             .p(px(8.))
             .gap(px(4.))
-            .when(!remote::far(&conv.cwd), |s| {
-                s.child(self.icon_button(("attach", side), GIcon::Clip, "Attach", Act::Attach, cx))
-            })
+            .child(self.icon_button(("attach", side), GIcon::Clip, "Attach", Act::Attach, cx))
             .child(
                 div()
                     .relative()

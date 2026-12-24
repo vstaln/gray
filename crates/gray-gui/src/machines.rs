@@ -10,14 +10,16 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::{Map, Value, json};
 
-use crate::app::{Act, Choice, Conv, Gray, Kinds, Session, complain, cut_off, folder_name};
-use crate::follow;
+use crate::app::{Act, Choice, Conv, Gray, Kinds, Prompt, Session, complain, cut_off, folder_name};
+use crate::follow::{self, Relay};
 use crate::icons::GIcon;
 use crate::mend;
 use crate::model::{self, Kind, text_of};
+use crate::parcel::Parcels;
 use crate::prefs;
 use crate::remote::{self, Cure};
 use crate::settings::{row, section};
+use crate::subagents::Subagent;
 use crate::theme::Ink;
 use crate::view::{lane_row, lanes_column};
 
@@ -31,6 +33,8 @@ struct Machine {
     working: HashMap<String, bool>,
     trouble: Option<String>,
     asking: bool,
+    again: bool,
+    stamp: Value,
     up: bool,
     skip: usize,
 }
@@ -53,6 +57,7 @@ pub struct Machines {
     catalogs: HashMap<Option<String>, Catalog>,
     place: Option<String>,
     at: String,
+    pub parcels: Parcels,
 }
 
 fn file() -> PathBuf {
@@ -590,6 +595,8 @@ impl Gray {
             .detach();
         self.sessions
             .retain(|s| remote::split(&s.cwd).is_none_or(|(m, _)| m != machine));
+        self.subagents
+            .retain(|s| s.machine.as_deref() != Some(machine));
         self.sync(cx);
     }
 
@@ -620,9 +627,13 @@ impl Gray {
     }
 
     fn ask_machine(&mut self, name: String, cx: &mut Context<Self>) {
-        let Some(machine) = self.machines.list.get_mut(&name).filter(|m| !m.asking) else {
+        let Some(machine) = self.machines.list.get_mut(&name) else {
             return;
         };
+        if machine.asking {
+            machine.again = true;
+            return;
+        }
         machine.asking = true;
         let asked = name.clone();
         let task = cx
@@ -635,7 +646,9 @@ impl Gray {
                     return;
                 };
                 machine.asking = false;
+                let again = std::mem::take(&mut machine.again);
                 machine.up = said.is_ok();
+                let up = machine.up;
                 let mut changed = false;
                 match said {
                     Ok(mut said) => {
@@ -660,6 +673,11 @@ impl Gray {
                 this.merge_machines();
                 if changed {
                     this.refill(Kinds::Folders, cx);
+                }
+                if again {
+                    this.ask_machine(name, cx);
+                } else if up {
+                    this.ask_subagents(name, cx);
                 }
                 this.sync(cx);
             });
@@ -737,28 +755,91 @@ impl Gray {
         true
     }
 
-    pub fn no_files(&self, paths: &[PathBuf], window: &mut Window, cx: &mut App) -> bool {
-        let Some((machine, _)) = remote::split(&self.conv().cwd) else {
+    pub fn rename_far(
+        &mut self,
+        id: &str,
+        said: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(session) = self.sessions.iter_mut().find(|s| s.id == id) else {
             return false;
         };
-        let refused = !paths.iter().all(|path| remote::far(path));
-        if refused {
-            complain(
-                format!("Files on this computer cannot be sent to {machine} yet."),
-                window,
-                cx,
-            );
+        let Some((name, _)) = remote::split(&session.cwd) else {
+            return false;
+        };
+        let title: String = said.split_whitespace().collect::<Vec<_>>().join(" ");
+        let title: String = title.chars().take(80).collect();
+        if title == session.title {
+            return true;
         }
-        refused
+        if !title.is_empty() {
+            session.title = title.clone();
+        }
+        let machine = self.machines.list.get_mut(&name);
+        let saved = machine.and_then(|m| m.sessions.iter_mut().find(|s| s["id"] == id));
+        if let Some(saved) = saved {
+            saved["title"] = json!(Some(&title).filter(|t| !t.is_empty()));
+        }
+        let (to, asked) = (
+            name.clone(),
+            json!({"op": "rename", "session": id, "title": title}),
+        );
+        let task = cx
+            .background_executor()
+            .spawn(async move { remote::ask(&to, &asked) });
+        cx.spawn_in(window, async move |this, cx| {
+            let done = task.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Err(problem) = done {
+                    complain(problem.text, window, cx);
+                }
+                this.ask_machine(name, cx);
+            });
+        })
+        .detach();
+        true
     }
 
-    pub fn far_away(&self, id: &str, window: &mut Window, cx: &mut App) -> bool {
-        let session = self.sessions.iter().find(|s| s.id == id);
-        let away = session.is_some_and(|s| remote::far(&s.cwd));
-        if away {
-            complain(remote::NOT_YET.into(), window, cx);
+    pub fn forked_far(&mut self, fork: &str, title: &str, cwd: &Path, cx: &mut Context<Self>) {
+        let Some((name, path)) = remote::split(cwd) else {
+            return;
+        };
+        if let Some(machine) = self.machines.list.get_mut(&name) {
+            machine.sessions.push(json!({
+                "id": fork, "cwd": path, "title": format!("{title} (fork)"),
+                "last_message_at": model::now(),
+            }));
         }
-        away
+        self.ask_machine(name, cx);
+    }
+
+    pub fn ask_subagents(&mut self, name: String, cx: &mut Context<Self>) {
+        let there = |cwd: &Path| remote::split(cwd).is_some_and(|(m, _)| m == name);
+        if !self.convs.iter().any(|c| there(&c.cwd)) {
+            return;
+        }
+        let far = |s: &&Subagent| s.machine.as_ref() == Some(&name);
+        let busy = self.subagents.iter().filter(far).any(|s| s.running);
+        let Some(machine) = self.machines.list.get(&name) else {
+            return;
+        };
+        let asked = json!({"op": "subagents", "stamp": machine.stamp, "busy": busy});
+        let to = name.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { remote::ask(&to, &asked) });
+        cx.spawn(async move |this, cx| {
+            let Ok(said) = task.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                let Some(machine) = this.machines.list.get_mut(&name) else {
+                    return;
+                };
+                machine.stamp = said["stamp"].clone();
+                this.heard_subagents(&name, &said["entries"], cx);
+            });
+        })
+        .detach();
     }
 
     pub fn heard_far(&mut self, key: usize, row: &Value, cx: &mut Context<Self>) -> bool {
@@ -769,6 +850,7 @@ impl Gray {
         if ["turn_start", "turn_end"].contains(&row["type"].as_str().unwrap_or_default()) {
             self.ask_machine(machine, cx);
         }
+        let watched = self.known(key).is_some_and(|c| self.subagent(c).is_some());
         let Some(conv) = self.by_key(key) else {
             return false;
         };
@@ -776,7 +858,12 @@ impl Gray {
             "snapshot" => {
                 let first = std::mem::take(&mut conv.loading);
                 conv.recount(row);
+                conv.settle();
+                let trouble = conv.trouble.clone();
                 conv.welcome(&row["hello"]);
+                if watched {
+                    conv.trouble = trouble;
+                }
                 self.sync(cx);
                 if let Some(side) = side.filter(|_| first) {
                     self.arrive(side, cx);
@@ -890,6 +977,17 @@ impl Conv {
         self.turns = turns;
         self.turns.extend(waiting);
         self.ask = None;
+    }
+
+    fn settle(&mut self) {
+        let done = |p: &Prompt| match p.relay {
+            Some(Relay::Sent(at)) => {
+                follow::arrived(self, &p.text) || model::now().saturating_sub(at) > follow::LINGER
+            }
+            _ => false,
+        };
+        let mut done = self.queued.iter().map(done).collect::<Vec<_>>().into_iter();
+        self.queued.retain(|_| !done.next().unwrap_or(false));
     }
 
     fn wait_behind(&mut self) {

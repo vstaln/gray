@@ -31,6 +31,7 @@ use crate::live::{self, Sight};
 use crate::machines::{self, Machines};
 use crate::model::{self, Fold, Kind, Level, Row, Shrunk, Turn, clock, day, text_of};
 use crate::pages::{self, Pages};
+use crate::parcel;
 use crate::plugins::{self, Field, Plugin};
 use crate::prefs::{self, COMMANDS, Prefs, Shortcut, ZOOM};
 use crate::recall::{self, Recall};
@@ -2224,6 +2225,9 @@ impl Gray {
 
     fn came_back(&mut self, away_secs: u64) {
         for key in self.talks.each_ref().map(|t| t.key) {
+            if self.known(key).is_some_and(|c| self.subagent(c).is_some()) {
+                continue;
+            }
             if let Some(conv) = self.by_key(key).filter(|c| c.ready && !c.running) {
                 conv.post(
                     "returned",
@@ -2922,6 +2926,9 @@ impl Gray {
     }
 
     fn lost(&mut self, key: usize, reason: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.rejoins(key, &reason, cx) {
+            return;
+        }
         let far = self.known(key).is_some_and(|c| remote::far(&c.cwd));
         let taken = !far && reason.contains(follow::TAKEN);
         let reason = match far && reason.contains(follow::TAKEN) {
@@ -3900,7 +3907,9 @@ impl Gray {
                 self.act(Act::File(path), window, cx);
                 self.goto = Some(line);
             }
-            Act::Reveal(path) if remote::far(&path) => {}
+            Act::Reveal(path) if remote::far(&path) => {
+                complain(remote::NOT_YET.into(), window, cx);
+            }
             Act::Reveal(path) => cx.open_with_system(&path),
             Act::Add(path) => {
                 self.at = 0;
@@ -4151,7 +4160,6 @@ impl Gray {
                     });
                 }
             }
-            Act::Rename(id) if self.far_away(&id, window, cx) => {}
             Act::Rename(id) => {
                 let title = self.sessions.iter().find(|s| s.id == id);
                 let title = title.map(|s| s.title.clone()).unwrap_or_default();
@@ -4183,7 +4191,9 @@ impl Gray {
             Act::Renamed => {
                 if let Some((id, input, _)) = self.renaming.take() {
                     let said = input.read(cx).value().to_string();
-                    self.rename(&id, &said, cx);
+                    if !self.rename_far(&id, &said, window, cx) {
+                        self.rename(&id, &said, cx);
+                    }
                     self.refocus(window, cx);
                 }
             }
@@ -4382,7 +4392,7 @@ impl Gray {
     }
 
     pub fn attach(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
-        if self.no_files(paths, window, cx) {
+        if self.send_files(paths, window, cx) {
             return;
         }
         if let [folder] = paths
@@ -4393,10 +4403,7 @@ impl Gray {
             return self.act(Act::Folder(folder.clone()), window, cx);
         }
         for path in paths {
-            let image = path
-                .extension()
-                .is_some_and(|e| IMAGES.contains(&e.to_string_lossy().to_lowercase().as_str()));
-            if image {
+            if parcel::picture(path) {
                 let files = &mut self.conv_mut().files;
                 if !files.contains(path) {
                     files.push(path.clone());
@@ -4479,10 +4486,14 @@ impl Gray {
 
     pub fn carry_on(&mut self, side: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.at = side;
+        if self.awaits_files(false, window, cx) {
+            return;
+        }
         let mut line = format!("continue {}", self.typed_in(side, cx).trim());
         let conv = self.conv_mut();
         conv.warned = false;
         for file in std::mem::take(&mut conv.files) {
+            let file = remote::split(&file).map_or(file, |(_, path)| path);
             line.push_str(&format!("\n{}", file.display()));
         }
         self.fill("", window, cx);
@@ -4519,7 +4530,7 @@ impl Gray {
         if self.adrift(self.conv().key, window, cx) {
             return;
         }
-        if self.holds_cold(&text, cx) {
+        if self.awaits_files(true, window, cx) || self.holds_cold(&text, cx) {
             return;
         }
         if self.isolating(&text, window, cx) {
@@ -5438,6 +5449,12 @@ impl Conv {
 
     pub fn live(&self) -> bool {
         self.engine.is_some()
+    }
+
+    pub fn again(&self) {
+        if let Some(engine) = &self.engine {
+            engine.again();
+        }
     }
 
     pub fn hurry(&self) {

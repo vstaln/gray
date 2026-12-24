@@ -4,7 +4,7 @@ use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
-use crate::app::{Act, Gray, Session, complain};
+use crate::app::{Act, Conv, Gray, Session, complain, home};
 use crate::engine::{Engine, EngineMsg};
 use crate::flash;
 use crate::icons::GIcon;
@@ -140,6 +140,34 @@ async fn alone(cwd: PathBuf, id: String, job: Errand) -> Result<Done, String> {
     Err(FAILED.into())
 }
 
+fn apart(machine: &str, id: &str, job: Errand) -> Result<Done, String> {
+    let op = match job {
+        Errand::Fork => "fork",
+        _ => "export",
+    };
+    let asked = json!({"op": op, "session": id});
+    let said = remote::ask_once(machine, asked).map_err(|p| p.text)?;
+    if job == Errand::Fork {
+        return Ok(Done::Forked(text_of(&said, "session")));
+    }
+    let text = text_of(&said, "markdown");
+    if text.is_empty() {
+        return Err("There is nothing in this chat yet.".into());
+    }
+    if job == Errand::Copy {
+        return Ok(Done::Copied(text));
+    }
+    let downloads = home().join("Downloads");
+    let dir = if downloads.is_dir() {
+        downloads
+    } else {
+        home()
+    };
+    let file = dir.join(format!("gray-{id}.md"));
+    std::fs::write(&file, text).map_err(|e| format!("The chat could not be saved: {e}"))?;
+    Ok(Done::Exported(file.display().to_string()))
+}
+
 pub fn items(menu: PopupMenu, me: &WeakEntity<Gray>, id: &str) -> PopupMenu {
     let item = |name, icon: GIcon, job| choice(me, name, Act::Aside(job, id.into())).icon(icon);
     menu.item(item("Copy chat", GIcon::Copy, Errand::Copy))
@@ -149,12 +177,6 @@ pub fn items(menu: PopupMenu, me: &WeakEntity<Gray>, id: &str) -> PopupMenu {
 
 impl Gray {
     pub fn aside(&mut self, id: String, job: Errand, window: &mut Window, cx: &mut Context<Self>) {
-        if self
-            .source_of(&id)
-            .is_some_and(|(cwd, _)| remote::far(&cwd))
-        {
-            return complain(remote::NOT_YET.into(), window, cx);
-        }
         if let Some(conv) = self.of_session(&id) {
             if conv.running {
                 return complain("Wait until this chat has finished.".into(), window, cx);
@@ -163,7 +185,8 @@ impl Gray {
                 return;
             }
             let key = conv.key;
-            if let Some(conv) = self.by_key(key).filter(|c| c.live()) {
+            let near = |c: &&mut Conv| c.live() && !remote::far(&c.cwd);
+            if let Some(conv) = self.by_key(key).filter(near) {
                 let (aside, rows) = Aside::new(job, &id, true);
                 conv.aside = Some(aside);
                 for row in rows {
@@ -172,10 +195,18 @@ impl Gray {
                 return;
             }
         }
-        let Some((cwd, _)) = self.source_of(&id).filter(|(cwd, _)| cwd.is_dir()) else {
+        let source = self.source_of(&id);
+        let there = |(cwd, _): &(PathBuf, String)| cwd.is_dir() || remote::far(cwd);
+        let Some((cwd, _)) = source.filter(there) else {
             return complain("The folder of this chat is gone.".into(), window, cx);
         };
-        let task = cx.background_executor().spawn(alone(cwd, id.clone(), job));
+        let of = id.clone();
+        let task = cx.background_executor().spawn(async move {
+            match remote::split(&cwd) {
+                Some((machine, _)) => apart(&machine, &of, job),
+                None => alone(cwd, of, job).await,
+            }
+        });
         cx.spawn_in(window, async move |this, cx| {
             let done = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -235,6 +266,7 @@ impl Gray {
             Ok(Done::Exported(to)) => flash::show(format!("Exported to {to}"), cx),
             Ok(Done::Forked(fork)) => {
                 if let Some((cwd, title)) = self.source_of(id) {
+                    self.forked_far(&fork, &title, &cwd, cx);
                     self.sessions.insert(
                         0,
                         Session {

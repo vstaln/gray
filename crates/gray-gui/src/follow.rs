@@ -13,7 +13,7 @@ use crate::model::{self, Kind, Row, Turn};
 use crate::{engine, prefs};
 
 const EVERY: Duration = Duration::from_millis(700);
-const LINGER: u64 = 20_000;
+pub const LINGER: u64 = 20_000;
 const FROM: &str = "Gray window";
 const MISSING: &str = "install plugin gateway";
 pub const TAKEN: &str = "already open in another process";
@@ -84,7 +84,7 @@ pub fn resume(turns: &mut [Turn], items: &[Value]) {
     }
 }
 
-fn arrived(conv: &Conv, text: &str) -> bool {
+pub fn arrived(conv: &Conv, text: &str) -> bool {
     let items = conv.turns.iter().rev().take(2).flat_map(|t| &t.items);
     items
         .filter_map(|i| match &i.kind {

@@ -33,6 +33,7 @@ mod model;
 mod openvsx;
 mod pages;
 mod palette;
+mod parcel;
 mod pictures;
 mod plugins;
 mod prefs;
