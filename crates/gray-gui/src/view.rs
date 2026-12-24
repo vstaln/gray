@@ -2803,9 +2803,12 @@ impl Gray {
                                 }
                             }))
                             .child(
-                                img(remote::picture(path).unwrap_or_default())
-                                    .size(px(56.))
-                                    .object_fit(ObjectFit::Cover),
+                                div().size(px(56.)).overflow_hidden().child(
+                                    img(remote::picture(path).unwrap_or_default())
+                                        .size_full()
+                                        .aspect_square()
+                                        .object_fit(ObjectFit::Cover),
+                                ),
                             ),
                     )
                     .child(
