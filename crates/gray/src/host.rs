@@ -519,6 +519,14 @@ fn status(params: &serde_json::Value) -> serde_json::Value {
     if key.is_empty() {
         return serde_json::json!({"error": "host/status: missing key"});
     }
+    if let Some(items) = params.get("items") {
+        match serde_json::from_value(items.clone()) {
+            Ok(items) => {
+                crate::repl::jobs::set_watches(&format!("{}:{key}", plugin_of(params)), items)
+            }
+            Err(e) => return serde_json::json!({"error": format!("host/status: items: {e}")}),
+        }
+    }
     crate::statusline::set_status(key, str_param(params, "text").trim());
     request_wake();
     serde_json::json!({"ok": true})

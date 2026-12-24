@@ -59,6 +59,7 @@ fn run_turn_local_command(ctx: &TurnLocalCommands, text: &str) {
                 tui,
                 &home,
                 ctx.executor.clone(),
+                &ctx.hooks,
                 super::jobs::session_ctx(&ctx.cwd, ctx.session_id.as_deref()),
             ),
             Err(e) => super::say_err(tui, &format!("jobs dashboard failed: {e}")),
@@ -198,6 +199,11 @@ fn run_turn_local_command(ctx: &TurnLocalCommands, text: &str) {
                     }
                     CommandOutcome::Picker(spec) => {
                         super::say_lines(tui, super::picker::spec_lines(&spec))
+                    }
+                    CommandOutcome::HostPicker { kind, arg, .. }
+                        if kind == "slash" && is_turn_local_command(&arg, &ctx.hooks) =>
+                    {
+                        run_turn_local_command(ctx, &arg);
                     }
                     CommandOutcome::HostPicker { kind, .. } if kind == "theme" => {
                         super::dispatch::theme_picker(&ctx.tui)

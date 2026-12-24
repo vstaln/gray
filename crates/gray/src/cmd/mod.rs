@@ -592,6 +592,7 @@ fn jobs_result(home: &Path, rest: &str) -> Result<CommandResult, CmdError> {
             let wakes = crate::repl::jobs::load_wakes(home, sid.as_deref());
             Ok(CommandResult::text(crate::repl::jobs::dashboard(
                 &[],
+                &[],
                 &wakes,
                 gray_core::time::now_secs() as i64,
             )))
