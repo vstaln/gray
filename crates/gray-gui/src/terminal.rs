@@ -10,14 +10,17 @@ use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{Config, Term, TermMode, viewport_to_point};
-use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Processor, Rgb};
+use alacritty_terminal::vte::ansi::{
+    ClearMode, Color, CursorShape, Handler, NamedColor, Processor, Rgb,
+};
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
-use crate::app::{Conv, Gray};
+use crate::app::{Conv, Gray, Run};
 use crate::icons::GIcon;
 use crate::remote;
 use crate::theme::{ink, px};
@@ -384,6 +387,23 @@ impl Terminal {
         );
     }
 
+    fn clear(&mut self, cx: &mut Context<Self>) {
+        {
+            let mut term = self.term.lock();
+            if !term.mode().contains(TermMode::ALT_SCREEN) {
+                let above = term.grid().cursor.point.line.0.max(0) as usize;
+                if above > 0 {
+                    term.scroll_up(above);
+                    term.move_up(above);
+                }
+                term.clear_screen(ClearMode::Saved);
+            }
+            term.selection = None;
+            term.scroll_display(Scroll::Bottom);
+        }
+        cx.notify();
+    }
+
     fn key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let pressed = &event.keystroke;
         let held = pressed.modifiers;
@@ -401,6 +421,10 @@ impl Terminal {
             }
             "v" if own => {
                 self.paste(cx);
+                return cx.stop_propagation();
+            }
+            "k" if own => {
+                self.clear(cx);
                 return cx.stop_propagation();
             }
             "insert" if held.shift => {
@@ -752,6 +776,7 @@ impl Render for Terminal {
         let cell = size_of(width, (ink.mono_size * 1.5).round());
         let (sized, drawn) = (cx.entity(), cx.entity());
         let quote = !self.dragging && self.selected().is_some();
+        let me = cx.weak_entity();
         div()
             .id("terminal")
             .key_context("Terminal")
@@ -761,6 +786,14 @@ impl Render for Terminal {
             .p(px(PAD))
             .cursor_text()
             .on_key_down(cx.listener(|this, event, _, cx| this.key(event, cx)))
+            .capture_action(cx.listener(|this, run: &Run, window, cx| {
+                let held = window.modifiers();
+                if cfg!(target_os = "macos") && run.0 == "search" && held.platform && !held.control
+                {
+                    this.clear(cx);
+                    cx.stop_propagation();
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event, window, cx| this.press(event, window, cx)),
@@ -826,6 +859,34 @@ impl Render for Terminal {
                                 })),
                         ),
                 )
+            })
+            .context_menu(move |mut menu, _, cx| {
+                if me
+                    .upgrade()
+                    .is_some_and(|t| t.read(cx).selected().is_some())
+                {
+                    let me = me.clone();
+                    menu = menu.item(PopupMenuItem::new("Copy").on_click(move |_, _, cx| {
+                        let _ = me.update(cx, |this, cx| {
+                            if let Some(text) = this.selected() {
+                                crate::flash::copy(text, cx);
+                            }
+                        });
+                    }));
+                }
+                let (paste, clear) = (me.clone(), me.clone());
+                menu.item(PopupMenuItem::new("Paste").on_click(move |_, window, cx| {
+                    let _ = paste.update(cx, |this, cx| {
+                        this.focus.focus(window, cx);
+                        this.paste(cx);
+                    });
+                }))
+                .item(PopupMenuItem::new("Clear").on_click(move |_, window, cx| {
+                    let _ = clear.update(cx, |this, cx| {
+                        this.focus.focus(window, cx);
+                        this.clear(cx);
+                    });
+                }))
             })
     }
 }

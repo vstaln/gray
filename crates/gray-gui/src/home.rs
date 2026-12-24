@@ -1,4 +1,4 @@
-use gpui_kit::component::{Icon, v_flex};
+use gpui_kit::component::{ActiveTheme, Icon, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -44,6 +44,10 @@ impl Gray {
             .pl(px(16.))
             .py(ink.gap(16.))
             .rounded(ink.round)
+            .tab_index(0)
+            .border_1()
+            .border_color(transparent_black())
+            .focus(|s| s.border_color(cx.theme().ring))
             .cursor_pointer()
             .hover(|s| s.bg(ink.code))
             .on_click(cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)))

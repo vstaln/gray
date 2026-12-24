@@ -439,6 +439,15 @@ impl Gray {
         self.painted = (0., 0., false);
     }
 
+    fn cramped(&self, grid: &Grid, room: f32) -> bool {
+        let narrow = grid.lanes.len() > 1 && room < WIDTH * grid.lanes.len() as f32;
+        let short = grid
+            .lanes
+            .iter()
+            .any(|lane| lane.cells.len() > 1 && self.tall < HEIGHT * lane.cells.len() as f32);
+        narrow || short
+    }
+
     pub fn span(&self, slot: usize) -> f32 {
         let (room, _, paned) = self.painted;
         if self.home {
@@ -448,10 +457,10 @@ impl Gray {
             true => room - pane_width(self.pane_width, room),
             false => room,
         };
-        let lanes = &self.grid.lanes;
-        if room < WIDTH * lanes.len() as f32 {
+        if self.cramped(&self.grid, room) {
             return room;
         }
+        let lanes = &self.grid.lanes;
         let at = self.grid.find(slot).and_then(|(l, _)| lanes.get(l));
         at.map_or(room, |lane| room * lane.share)
     }
@@ -464,7 +473,7 @@ impl Gray {
             grid.add(from, PICK, way);
         }
         let titled = grid.many();
-        if grid.lanes.len() > 1 && room < WIDTH * grid.lanes.len() as f32 {
+        if self.cramped(&grid, room) {
             grid = Grid::of(if self.choosing() { PICK } else { self.at });
         }
         let mut lanes = Vec::new();

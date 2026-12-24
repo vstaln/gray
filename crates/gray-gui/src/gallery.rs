@@ -1,5 +1,5 @@
 use gpui_kit::component::input::Input;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -243,6 +243,10 @@ impl Gray {
         let act = choice.act.clone();
         let base = div()
             .id(("theme", at))
+            .tab_index(0)
+            .border_1()
+            .border_color(transparent_black())
+            .focus(|s| s.border_color(cx.theme().ring))
             .cursor_pointer()
             .on_mouse_move(cx.listener(move |this, _, _, cx| this.point(at, cx)))
             .on_click(cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)));
