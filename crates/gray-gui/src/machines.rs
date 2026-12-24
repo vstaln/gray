@@ -149,13 +149,6 @@ impl Machines {
     }
 }
 
-pub fn shown(cwd: &Path) -> String {
-    match remote::split(cwd) {
-        Some((machine, path)) => format!("{machine}:{}", path.display()),
-        None => cwd.display().to_string(),
-    }
-}
-
 pub fn named(cwd: &Path) -> Option<String> {
     let (machine, path) = remote::split(cwd)?;
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned());

@@ -82,7 +82,11 @@ fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, cx: &App) -> Div {
         .bg(ink.page)
         .rounded(ink.round)
         .border(ink.edge);
-    let mut cell = StyleRefinement::default();
+    let head = StyleRefinement::default()
+        .bg(ink.page)
+        .text_color(ink.mute)
+        .text_size(ink.size(12.5));
+    let mut cell = StyleRefinement::default().py(ink.gap(5.));
     if ink.edge.is_zero() {
         cell = cell.border_color(transparent_black());
     }
@@ -93,16 +97,21 @@ fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, cx: &App) -> Div {
             StyleRefinement::default().text_size(size)
         })
         .with_code_block(code)
-        .with_table(table)
+        .with_table_head(head)
         .with_table_cell(cell);
+    let text_size = ink.size(14.);
     let (mute, small) = (ink.mute, ink.size(12.));
     let id = id.into();
     let views = pieces(text, true)
         .into_iter()
         .enumerate()
         .map(|(n, piece)| {
+            let table = match table_width(piece, text_size, cx) {
+                Some(width) => table.clone().max_w(width),
+                None => table.clone(),
+            };
             find::text(&id, n, piece.to_string(), cx)
-                .style(style.clone())
+                .style(style.clone().with_table(table))
                 .code_block_actions(move |block, _, _| {
                     let code = block.code();
                     h_flex()
@@ -136,6 +145,64 @@ fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, cx: &App) -> Div {
             .gap(rems(1.))
             .children(views),
     )
+}
+
+fn cells(row: &str) -> Vec<String> {
+    let row = row.trim();
+    let row = row.strip_prefix('|').unwrap_or(row);
+    let row = row.strip_suffix('|').unwrap_or(row);
+    let mut out = vec![String::new()];
+    let mut letters = row.chars().peekable();
+    while let Some(c) = letters.next() {
+        match c {
+            '\\' if letters.peek() == Some(&'|') => {
+                letters.next();
+                out.last_mut().unwrap().push('|');
+            }
+            '|' => out.push(String::new()),
+            '*' | '`' => {}
+            ']' if letters.peek() == Some(&'(') => {
+                letters.by_ref().find(|c| *c == ')');
+            }
+            _ => out.last_mut().unwrap().push(c),
+        }
+    }
+    out
+}
+
+fn table_width(text: &str, size: Pixels, cx: &App) -> Option<Pixels> {
+    let ruled = |line: &str| {
+        line.contains('|') && line.contains('-') && line.trim().chars().all(|c| "|:- ".contains(c))
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    let system = cx.text_system();
+    let face = system.resolve_font(&font(cx.theme().font_family.clone()));
+    let wide = |cell: &String| -> f32 {
+        let letter = |c: char| match system.advance(face, size, c) {
+            Ok(step) if f32::from(step.width) > 0. => f32::from(step.width),
+            _ => f32::from(size) * 1.4,
+        };
+        cell.trim().chars().map(letter).sum()
+    };
+    let mut widest: Option<f32> = None;
+    for at in (1..lines.len()).filter(|at| ruled(lines[*at]) && lines[at - 1].contains('|')) {
+        let rows = lines[at + 1..].iter().take_while(|l| l.contains('|'));
+        let mut columns: Vec<f32> = Vec::new();
+        for row in [&lines[at - 1]].into_iter().chain(rows) {
+            for (i, cell) in cells(row).iter().enumerate() {
+                if i == columns.len() {
+                    columns.push(0.);
+                }
+                columns[i] = columns[i].max(wide(cell));
+            }
+        }
+        let room = columns
+            .iter()
+            .map(|w| w * 1.06 + f32::from(px(48.)))
+            .sum::<f32>();
+        widest = Some(widest.unwrap_or_default().max(room));
+    }
+    widest.map(gpui_kit::px)
 }
 
 const PIECE: usize = 3500;
