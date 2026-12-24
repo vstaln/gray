@@ -73,6 +73,37 @@ pub(crate) fn note_prefix_change(cause: &str) {
     tracked(|tracker| tracker.note_prefix_change(cause.to_string()));
 }
 
+pub(crate) fn compacting(messages: &[gray_core::Message]) -> (usize, usize) {
+    if is_active() {
+        events::emit(protocol::Event::Compacting, json!({}));
+    }
+    let tokens = crate::compact::estimate_context_tokens(messages, None);
+    (tokens, messages.len())
+}
+
+pub(crate) fn compacted(
+    before: (usize, usize),
+    messages: &[gray_core::Message],
+    reason: &'static str,
+) {
+    if !is_active() {
+        return;
+    }
+    forget_cached();
+    let summary = gray_core::agent_compact::last_summary(messages);
+    events::emit(
+        protocol::Event::Compacted,
+        json!({
+            "tokens_before": before.0,
+            "tokens_after": crate::compact::estimate_context_tokens(messages, None),
+            "messages_before": before.1,
+            "messages_after": messages.len(),
+            "reason": reason,
+            "summary": events::disclose(&summary, events::SUMMARY_CAP),
+        }),
+    );
+}
+
 pub(crate) fn forget_cached() {
     tracked(|tracker| tracker.reset());
 }

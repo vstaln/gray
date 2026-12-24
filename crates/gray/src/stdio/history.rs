@@ -76,13 +76,37 @@ pub(crate) fn items(entries: &[SessionEntry], interrupts: &[Interrupt]) -> Vec<V
     let mut tools: HashMap<String, usize> = HashMap::new();
     let mut prior_images: HashMap<String, String> = HashMap::new();
     let mut boundary = 0;
-    for entry in entries {
+    let mut since = 0;
+    for (index, entry) in entries.iter().enumerate() {
         if entry.compaction_boundary {
             boundary = entry.timestamp;
-            out.push(json!({"kind": "compacted", "at": entry.timestamp}));
+            let kept: Vec<&SessionEntry> = entries[index + 1..]
+                .iter()
+                .take_while(|e| !e.compaction_boundary)
+                .collect();
+            let summary = kept
+                .iter()
+                .find_map(|e| gray_core::agent_compact::summary_in(&e.message));
+            let weigh = |e: &SessionEntry| crate::compact::estimate_tokens(&e.message);
+            let after: usize = kept
+                .iter()
+                .filter(|e| {
+                    e.timestamp <= boundary
+                        || gray_core::agent_compact::summary_in(&e.message).is_some()
+                })
+                .map(|e| weigh(e))
+                .sum();
+            out.push(json!({
+                "kind": "compacted",
+                "tokens_before": entries[since..index].iter().map(weigh).sum::<usize>(),
+                "tokens_after": after,
+                "summary": summary.map(|s| super::events::disclose(&s, super::events::SUMMARY_CAP)),
+                "at": entry.timestamp,
+            }));
+            since = index + 1;
             continue;
         }
-        if entry.timestamp < boundary {
+        if entry.timestamp <= boundary {
             continue;
         }
         let at = entry.timestamp;

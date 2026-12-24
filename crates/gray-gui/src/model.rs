@@ -49,7 +49,7 @@ pub enum Kind {
         level: Level,
         text: String,
     },
-    Compacted,
+    Compacted(Shrunk),
     Fresh,
     Report(Report),
     Relay {
@@ -128,6 +128,24 @@ pub struct Turn {
     pub open: Option<bool>,
     pub before: Option<Marks>,
     pub changed: Option<usize>,
+    pub compacting: bool,
+}
+
+#[derive(Default)]
+pub struct Shrunk {
+    pub before: f64,
+    pub after: f64,
+    pub summary: String,
+}
+
+impl Shrunk {
+    pub fn read(row: &Value) -> Self {
+        Self {
+            before: row["tokens_before"].as_f64().unwrap_or_default(),
+            after: row["tokens_after"].as_f64().unwrap_or_default(),
+            summary: text_of(row, "summary").trim().to_string(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -605,6 +623,9 @@ impl Turn {
     }
 
     pub fn current(&self) -> (String, String) {
+        if self.compacting {
+            return ("Compacting context".into(), String::new());
+        }
         let mut busy = self.items.iter().filter_map(|i| match &i.kind {
             Kind::Tool(tool) if !tool.done => Some(tool),
             _ => None,
@@ -1015,7 +1036,7 @@ pub fn from_history(items: &[Value]) -> Vec<Turn> {
                 level: Level::Info,
                 text: text_of(item, "text"),
             }),
-            "compacted" => turn.push(Kind::Compacted),
+            "compacted" => turn.push(Kind::Compacted(Shrunk::read(item))),
             "turn_end" => {
                 turn.duration = item["duration_ms"].as_u64();
                 turn.interrupted = item["interrupted"] == true;

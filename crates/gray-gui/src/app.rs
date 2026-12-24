@@ -29,7 +29,7 @@ use crate::icons::{self, GIcon};
 use crate::jobs::Jobs;
 use crate::live::{self, Sight};
 use crate::machines::{self, Machines};
-use crate::model::{self, Fold, Kind, Level, Row, Turn, clock, day, text_of};
+use crate::model::{self, Fold, Kind, Level, Row, Shrunk, Turn, clock, day, text_of};
 use crate::pages::{self, Pages};
 use crate::plugins::{self, Field, Plugin};
 use crate::prefs::{self, COMMANDS, Prefs, Shortcut, ZOOM};
@@ -272,6 +272,8 @@ pub struct Conv {
     pub provider: String,
     pub effort: String,
     pub usage: Usage,
+    pub warned: bool,
+    pub compacting: Option<u64>,
     pub statuses: Vec<String>,
     pub wake: Option<String>,
     pub ask: Option<Ask>,
@@ -2635,7 +2637,20 @@ impl Gray {
         let Some(conv) = self.by_key(key) else {
             return;
         };
+        if !matches!(
+            kind.as_str(),
+            "statuses" | "notice" | "hello" | "usage" | "result"
+        ) {
+            conv.compacting = None;
+            if let Some(turn) = conv.turns.last_mut() {
+                turn.compacting = false;
+            }
+        }
         match kind.as_str() {
+            "compacting" => match conv.turns.last_mut().filter(|t| t.running) {
+                Some(turn) => turn.compacting = true,
+                None => conv.compacting = Some(model::now()),
+            },
             "turn_start" => {
                 conv.begin(&row);
                 if conv.halting {
@@ -2666,7 +2681,8 @@ impl Gray {
                 }
             }
             "usage" => {
-                conv.usage.step(&row);
+                let model = conv.model.clone();
+                conv.usage.step(&row, &model);
                 if let Some(said) = row["cache_miss"]["notice"].as_str()
                     && tells
                 {
@@ -2679,7 +2695,7 @@ impl Gray {
             "statuses" => conv.statuses = said(&row["statuses"]),
             "compacted" => {
                 conv.usage.compacted(&row);
-                conv.turn().push(Kind::Compacted);
+                conv.turn().push(Kind::Compacted(Shrunk::read(&row)));
             }
             "say" if row["kind"] == "in_turn" => return,
             "say" | "error" => {
@@ -2789,6 +2805,7 @@ impl Gray {
                     Some("undo-find") => return self.undo_found(key, &row, window, cx),
                     Some("undo") => return self.undone(key, &row, window, cx),
                     Some("command") => {
+                        conv.compacting = None;
                         let spoke = std::mem::take(&mut conv.spoke);
                         if std::mem::take(&mut conv.rewriting) {
                             conv.post("history", json!({"type": "history"}));
@@ -2988,6 +3005,9 @@ impl Gray {
             let composer = self.talks[self.at].composer.read(cx);
             (composer.value().to_string(), composer.cursor())
         };
+        if value.trim().is_empty() && self.conv().files.is_empty() {
+            self.conv_mut().warned = false;
+        }
         if !value.is_empty() && self.conv().session.is_none() && !self.conv().loading {
             self.ensure_engine(self.talks[self.at].key, window, cx);
         }
@@ -4421,6 +4441,44 @@ impl Gray {
         taken
     }
 
+    pub fn cold(&self, side: usize) -> Option<String> {
+        let conv = self.conv_at(side);
+        if conv.running || !self.prefs.flag(&["warn_cold"], true) || self.subagent(conv).is_some() {
+            return None;
+        }
+        conv.usage.cold(&conv.model)
+    }
+
+    fn holds_cold(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        let holds = !text.starts_with('/')
+            && !self.conv().warned
+            && !self.held_elsewhere(self.conv().key)
+            && self.cold(self.at).is_some();
+        self.conv_mut().warned = holds;
+        if holds {
+            cx.notify();
+        }
+        holds
+    }
+
+    pub fn carry_on(&mut self, side: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.at = side;
+        let mut line = format!("continue {}", self.typed_in(side, cx).trim());
+        let conv = self.conv_mut();
+        conv.warned = false;
+        for file in std::mem::take(&mut conv.files) {
+            line.push_str(&format!("\n{}", file.display()));
+        }
+        self.fill("", window, cx);
+        self.run_command(&line, window, cx);
+        self.sync(cx);
+        let talk = &mut self.talks[side];
+        talk.slack = px(0.);
+        talk.place = None;
+        talk.list.set_follow_mode(FollowMode::Tail);
+        talk.list.scroll_to_end();
+    }
+
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.finish_job(true, cx) {
             return;
@@ -4443,6 +4501,9 @@ impl Gray {
             return;
         }
         if self.adrift(self.conv().key, window, cx) {
+            return;
+        }
+        if self.holds_cold(&text, cx) {
             return;
         }
         self.recall = None;
@@ -5127,7 +5188,9 @@ impl Gray {
                 Kind::Notice { text, level } => {
                     json!({"notice": text, "level": format!("{level:?}")})
                 }
-                Kind::Compacted => json!("compacted"),
+                Kind::Compacted(s) => {
+                    json!({"compacted": [s.before, s.after], "summary": s.summary.len()})
+                }
                 Kind::Fresh => json!("fresh"),
                 Kind::Relay {
                     from,

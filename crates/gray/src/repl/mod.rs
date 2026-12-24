@@ -1224,6 +1224,7 @@ pub async fn run_repl_mode(
                     {
                         expiry_compact_tried = true;
                         if let Some(keep) = crate::compact::expiry_keep_for(agent) {
+                            let before = crate::stdio::compacting(agent.messages());
                             let compaction_id =
                                 format!("expiry-{}", uuid::Uuid::new_v4().as_simple());
                             if let Some((shared, _)) = tui.as_ref() {
@@ -1275,6 +1276,7 @@ pub async fn run_repl_mode(
                                         &crate::composer::fmt_elapsed_compact(elapsed.as_secs()),
                                         "before cache expiry",
                                     );
+                                    crate::stdio::compacted(before, agent.messages(), "expiry");
                                     session::persist_compaction_tail(
                                         agent,
                                         config,

@@ -10,8 +10,19 @@ use crate::brands;
 use crate::icons::GIcon;
 use crate::theme::{Ink, ink, px};
 
+const HUGE: f64 = 80_000.;
+
+fn named(model: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::hash::DefaultHasher::new();
+    model.hash(&mut hasher);
+    hasher.finish()
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct Usage {
+    warm_for: u64,
+    lapsed: bool,
     misses: usize,
     missed: f64,
     rebilled: f64,
@@ -24,7 +35,7 @@ pub struct Usage {
     shown: Option<u64>,
 }
 
-fn tokens(count: f64) -> String {
+pub fn tokens(count: f64) -> String {
     let short = |n: f64, unit: &str| match (n * 10.).round() / 10. {
         n if n.fract() == 0. => format!("{n:.0}{unit}"),
         n => format!("{n:.1}{unit}"),
@@ -75,6 +86,7 @@ impl Usage {
         self.limits(history);
         self.fill(history);
         self.expire(history);
+        self.lapsed = history["cache_left_ms"].is_null();
     }
 
     pub fn fill(&mut self, row: &Value) {
@@ -106,8 +118,10 @@ impl Usage {
         self.cached = told.then(|| read / used * 100.);
     }
 
-    pub fn step(&mut self, row: &Value) {
+    pub fn step(&mut self, row: &Value, model: &str) {
         self.limits(row);
+        self.warm_for = named(model);
+        self.lapsed = false;
         let usage = &row["usage"];
         let count = |key: &str| usage[key].as_f64().unwrap_or_default();
         let sent = count("input_tokens") + count("output_tokens");
@@ -137,6 +151,13 @@ impl Usage {
 
     pub fn full(&self) -> f64 {
         self.used / self.window
+    }
+
+    pub fn cold(&self, model: &str) -> Option<String> {
+        let moved = self.warm_for != 0 && self.warm_for != named(model);
+        let kept = self.cached.is_some() || self.lapsed;
+        let cold = kept && (moved || self.left().is_none());
+        (cold && self.used >= HUGE).then(|| tokens(self.used))
     }
 
     fn left(&self) -> Option<u64> {

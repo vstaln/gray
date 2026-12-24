@@ -44,6 +44,7 @@ use crate::studio::WIDE;
 use crate::subagents::Subagent;
 use crate::terminal::TermEdge;
 use crate::theme::{Ink, hex, ink};
+use crate::usage::tokens;
 use crate::views::{self, Place};
 
 pub fn markdown(id: impl Into<ElementId>, text: &str, cx: &App) -> Div {
@@ -1347,6 +1348,68 @@ impl Gray {
             .into_any_element()
     }
 
+    fn chill(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let conv = self.conv_at(side);
+        let strip = h_flex()
+            .min_h(ink.row(40.))
+            .flex_none()
+            .flex_wrap()
+            .pl(px(14.))
+            .pr(px(8.))
+            .py(px(4.))
+            .gap(px(8.))
+            .border_b_1()
+            .border_color(ink.line)
+            .text_size(ink.size(14.));
+        if let Some(since) = conv.compacting {
+            let spent = model::now().saturating_sub(since);
+            return Some(
+                strip
+                    .text_color(ink.mute)
+                    .child(spinner(ink.mute))
+                    .child("Compacting context")
+                    .child(div().text_color(ink.mute.opacity(0.7)).child(took(spent)))
+                    .into_any_element(),
+            );
+        }
+        let size = self.cold(side).filter(|_| conv.warned)?;
+        let carries = crate::slash::route("continue", &self.commands).is_some();
+        Some(
+            strip
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(200.))
+                        .text_color(ink.warn)
+                        .child(format!(
+                            "Not cached anymore. Sending bills {size} tokens again."
+                        )),
+                )
+                .when(carries, |s| {
+                    s.child(
+                        Button::new(("carry", side))
+                            .ghost()
+                            .small()
+                            .label("Continue in new chat")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.carry_on(side, window, cx)
+                            })),
+                    )
+                })
+                .child(
+                    Button::new(("anyway", side))
+                        .ghost()
+                        .small()
+                        .label("Send anyway")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.at = side;
+                            this.submit(window, cx)
+                        })),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn tray(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
         let conv = self.conv_at(side);
         if conv.queued.is_empty() {
@@ -1782,7 +1845,59 @@ impl Gray {
                 .line_height(ink.size(27.))
                 .child(markdown(id("text"), text, cx))
                 .into_any_element(),
-            Kind::Compacted => ruled("Earlier messages summarized", ink),
+            Kind::Compacted(shrunk) => {
+                let open = self.unfolded(side, t, i);
+                let opens = !shrunk.summary.is_empty();
+                let line = || div().flex_1().h(px(1.)).bg(ink.line);
+                v_flex()
+                    .py(px(8.))
+                    .child(
+                        h_flex()
+                            .id(id("compacted"))
+                            .group("compacted")
+                            .h(ink.row(26.))
+                            .gap(px(12.))
+                            .text_size(ink.size(13.))
+                            .text_color(ink.mute)
+                            .child(line())
+                            .child(
+                                h_flex()
+                                    .flex_none()
+                                    .gap(px(8.))
+                                    .child(div().text_color(ink.text).child("Context compacted"))
+                                    .when(shrunk.before > 0., |s| {
+                                        s.child(format!(
+                                            "{} to {}",
+                                            tokens(shrunk.before),
+                                            tokens(shrunk.after)
+                                        ))
+                                    })
+                                    .when(opens, |s| {
+                                        s.child(Self::chevron(open, "compacted", ink))
+                                    }),
+                            )
+                            .child(line())
+                            .when(opens, |s| {
+                                s.cursor_pointer().on_click(cx.listener(
+                                    move |this, _, window, cx| {
+                                        this.toggle(side, Row::Item(t, i), cx);
+                                        this.refocus(window, cx)
+                                    },
+                                ))
+                            }),
+                    )
+                    .when(open && opens, |s| {
+                        s.child(
+                            div()
+                                .pt(px(8.))
+                                .text_size(ink.size(14.))
+                                .line_height(ink.size(23.))
+                                .text_color(ink.mute)
+                                .child(markdown(id("summary"), &shrunk.summary, cx)),
+                        )
+                    })
+                    .into_any_element()
+            }
             Kind::Fresh => ruled("New conversation", ink),
             Kind::Relay {
                 from,
@@ -2815,6 +2930,7 @@ impl Gray {
                     .border_color(ink.line)
                     .rounded(ink.round)
                     .bg(ink.code)
+                    .children(self.chill(side, &ink, cx))
                     .children(self.tray(side, &ink, cx))
                     .when(!conv.files.is_empty(), |s| s.child(files))
                     .children(self.notes(side, cx))

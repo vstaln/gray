@@ -1,5 +1,5 @@
 pub mod agent;
-mod agent_compact;
+pub mod agent_compact;
 mod agent_loop;
 mod agent_tools;
 mod background_compact;

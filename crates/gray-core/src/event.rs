@@ -257,6 +257,8 @@ pub enum AgentEvent {
         usage: Usage,
     },
 
+    Compacting,
+
     Compacted {
         tokens_before: usize,
         tokens_after: usize,
@@ -265,6 +267,9 @@ pub enum AgentEvent {
 
         #[serde(default)]
         reason: CompactReason,
+
+        #[serde(default)]
+        summary: String,
     },
 }
 
@@ -356,6 +361,7 @@ impl AgentEvent {
         messages_before: usize,
         messages_after: usize,
         reason: CompactReason,
+        summary: String,
     ) -> Self {
         Self::Compacted {
             tokens_before,
@@ -363,6 +369,7 @@ impl AgentEvent {
             messages_before,
             messages_after,
             reason,
+            summary,
         }
     }
 

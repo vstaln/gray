@@ -26,6 +26,20 @@ pub fn summary_message(summary: &str) -> Message {
     ))
 }
 
+pub fn summary_in(message: &Message) -> Option<String> {
+    let text = crate::records::text_of(message);
+    let (_, rest) = text
+        .strip_prefix(SUMMARY_ENVELOPE_PREFIX)?
+        .split_once("<summary>\n")?;
+    let end = rest.rfind("\n</summary>").unwrap_or(rest.len());
+    Some(rest[..end].to_string())
+}
+
+pub fn last_summary(messages: &[Message]) -> String {
+    let mut found = messages.iter().rev().filter_map(summary_in);
+    found.next().unwrap_or_default()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MediaPressure {
     Clear,

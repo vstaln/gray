@@ -513,6 +513,16 @@ impl Gray {
                 self.switch("Notifications", vec!["notify"], self.prefs.notify(), cx),
                 ink,
             ))
+            .child(row(
+                "Warn before sending a large chat again",
+                self.switch(
+                    "Warn before sending a large chat again",
+                    vec!["warn_cold"],
+                    self.prefs.flag(&["warn_cold"], true),
+                    cx,
+                ),
+                ink,
+            ))
             .child(section("Conversation", ink))
             .child(row(
                 "Your messages",
