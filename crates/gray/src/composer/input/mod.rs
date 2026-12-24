@@ -289,7 +289,7 @@ pub(crate) fn clear_draft(tui: &mut Tui) {
             pending_pastes: std::mem::take(&mut tui.pending_pastes),
             attachments: std::mem::take(&mut tui.attachments),
         });
-        tui.set_hint("draft cleared — ctrl-y to yank back");
+        tui.set_hint("draft cleared — ctrl+y to yank back");
     }
     tui.textarea.set_text("");
     tui.attachments.clear();
@@ -325,7 +325,7 @@ fn arm_quit(tui: &mut Tui, arm: &mut QuitArm, ev: &crossterm::event::KeyEvent) {
         _ => None,
     };
     let label = crate::keymap::Chord::from_event(ev)
-        .map(|c| c.display().replace('+', "-"))
+        .map(|c| c.display())
         .unwrap_or_else(|| "same key".to_string());
     let hint = format!("{label} again to quit");
     tui.set_hint_for(&hint, QUIT_ARM_WINDOW);
@@ -972,7 +972,7 @@ fn needs_cold_confirm(tui: &mut Tui, text: &str) -> bool {
         return false;
     }
     tui.cold_confirm_armed = Some(text.to_string());
-    let line = format!("{} · /continue for a fresh chat", resend.confirm_line());
+    let line = format!("{}, or /continue for a fresh chat", resend.confirm_line());
     if !tail_line_is(tui, &line) {
         tui.push_dim(line);
     }

@@ -287,7 +287,7 @@ impl Gray {
                     .when(show("bar"), |s| {
                         s.child(self.bar(window, Some(44.), on, cx))
                     })
-                    .child(said.join(" · ")),
+                    .child(said.join(", ")),
             );
         Some(
             Popover::new(("limits-detail", side))

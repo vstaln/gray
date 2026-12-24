@@ -46,6 +46,7 @@ use crate::update;
 use crate::usage::Usage;
 use crate::view::Carried;
 use crate::views::{self, Place};
+use crate::worktree;
 
 actions!(gray, [Dismiss, Complete]);
 
@@ -153,6 +154,7 @@ pub struct Session {
     pub id: String,
     pub cwd: PathBuf,
     pub title: String,
+    pub model: String,
     pub at: u64,
     pub cut: bool,
 }
@@ -289,6 +291,8 @@ pub struct Conv {
     misread: bool,
     rest: Option<Instant>,
     pub away: Option<String>,
+    pub isolate: bool,
+    pub creating: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -384,6 +388,7 @@ pub enum Act {
     Renamed,
     Archive(String),
     Archived,
+    RemoveWorktree(String),
     Settings,
     Tab(Tab),
     Account(Account),
@@ -457,7 +462,7 @@ pub struct Gray {
     pub home: bool,
     pub boxed: bool,
     resume: Option<Option<String>>,
-    drafts: Map<String, Value>,
+    pub(crate) drafts: Map<String, Value>,
     places: HashMap<String, (Row, Pixels)>,
     pub unread: BTreeSet<String>,
     pub live: HashMap<String, bool>,
@@ -577,10 +582,11 @@ pub fn home() -> PathBuf {
 }
 
 pub fn folder_name(path: &Path) -> String {
+    let path = &worktree::project_of(path);
     if let Some(name) = machines::named(path) {
         return name;
     }
-    if path == home() {
+    if *path == home() {
         return "Home".into();
     }
     path.file_name().map_or_else(
@@ -1139,7 +1145,7 @@ impl Gray {
         self.redraft(slot, text, cx);
     }
 
-    fn redraft(&mut self, slot: String, text: String, cx: &mut Context<Self>) {
+    pub(crate) fn redraft(&mut self, slot: String, text: String, cx: &mut Context<Self>) {
         if self.draft(&slot) == text {
             return;
         }
@@ -1151,7 +1157,7 @@ impl Gray {
         self.keep(cx);
     }
 
-    fn draft(&self, slot: &str) -> &str {
+    pub(crate) fn draft(&self, slot: &str) -> &str {
         self.drafts
             .get(slot)
             .and_then(Value::as_str)
@@ -1202,7 +1208,7 @@ impl Gray {
 
     pub fn title_of(&self, conv: &Conv) -> String {
         if self.making == Some(conv.key) || conv.session.is_some() && conv.session == self.main {
-            return "Main chat".into();
+            return "General".into();
         }
         if let Some(sub) = self.subagent(conv) {
             return sub.name.clone();
@@ -2113,7 +2119,7 @@ impl Gray {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let cwd = reading_dir(&cwd);
+        let cwd = reading_dir(&worktree::project_of(&cwd));
         let blank = self
             .convs
             .iter()
@@ -2364,6 +2370,7 @@ impl Gray {
                                 .map(|l| l.trim().to_string())
                                 .next()
                                 .unwrap_or_else(|| "Untitled".into()),
+                            model: text_of(s, "model"),
                             at: s["last_message_at"].as_u64().unwrap_or_default(),
                             cut: cut_off(s),
                         })
@@ -3267,7 +3274,11 @@ impl Gray {
             Kinds::Roam => self.roam_choices(),
             Kinds::Password => Vec::new(),
             Kinds::Connect => self.join_choices(),
-            Kinds::Folders => self.folder_choices(),
+            Kinds::Folders => {
+                let mut out = self.folder_choices();
+                out.retain(|c| !matches!(&c.act, Act::Folder(p) if worktree::of(p).is_some()));
+                out
+            }
             Kinds::Branches => {
                 let now = self.branch.as_deref();
                 let mut out: Vec<Choice> = git::branches(&self.conv_at(0).cwd)
@@ -3588,15 +3599,19 @@ impl Gray {
     }
 
     pub fn model_name(&self, conv: &Conv) -> String {
-        let matching = |p: &&Value| conv.provider.is_empty() || p["id"] == conv.provider.as_str();
+        self.model_called(&conv.model, &conv.provider)
+    }
+
+    pub fn model_called(&self, model: &str, provider: &str) -> String {
+        let matching = |p: &&Value| provider.is_empty() || p["id"] == provider;
         self.providers()
             .filter(matching)
             .chain(self.providers())
             .flat_map(|p| p["models"].as_array().into_iter().flatten())
-            .find(|m| m["id"] == conv.model.as_str())
+            .find(|m| m["id"] == model)
             .and_then(|m| m["name"].as_str())
             .filter(|n| !n.is_empty())
-            .unwrap_or(conv.model.rsplit('/').next().unwrap_or_default())
+            .unwrap_or(model.rsplit('/').next().unwrap_or_default())
             .to_string()
     }
 
@@ -4191,6 +4206,7 @@ impl Gray {
                 flash::show(if back { "Restored" } else { "Archived" }, cx);
                 self.save_window();
             }
+            Act::RemoveWorktree(id) => self.remove_worktree(&id, window, cx),
             Act::Archived => self.show_archived = !self.show_archived,
             Act::Place(place) => {
                 self.machines.show(place);
@@ -4515,6 +4531,9 @@ impl Gray {
             return;
         }
         if self.awaits_files(true, window, cx) || self.holds_cold(&text, cx) {
+            return;
+        }
+        if self.isolating(&text, window, cx) {
             return;
         }
         self.recall = None;
@@ -5115,12 +5134,15 @@ impl Gray {
             })
             .collect();
         if self.prefs.group() == "project" {
-            let first: HashMap<&Path, usize> = rest
+            let first: HashMap<PathBuf, usize> = rest
                 .iter()
                 .rev()
-                .map(|i| (self.sessions[*i].cwd.as_path(), *i))
+                .map(|i| (worktree::project_of(&self.sessions[*i].cwd), *i))
                 .collect();
-            rest.sort_by_key(|i| first.get(self.sessions[*i].cwd.as_path()).copied());
+            rest.sort_by_key(|i| {
+                let project = worktree::project_of(&self.sessions[*i].cwd);
+                first.get(&project).copied()
+            });
         }
         let mut out = self.pinned();
         out.append(&mut rest);
@@ -5375,7 +5397,7 @@ impl Conv {
         self.reading == 0 && self.rest.is_none_or(|until| Instant::now() >= until)
     }
 
-    fn slot(&self) -> String {
+    pub(crate) fn slot(&self) -> String {
         match &self.session {
             Some(id) if !self.blank() => id.clone(),
             _ => {

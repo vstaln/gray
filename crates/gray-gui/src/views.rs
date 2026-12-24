@@ -30,7 +30,7 @@ const fn view(
 }
 
 pub const VIEWS: [View; 8] = [
-    view("main", "Main chat", GIcon::Message, &[Place::Sidebar]),
+    view("main", "General", GIcon::Message, &[Place::Sidebar]),
     view(
         "inbox",
         "Activity",

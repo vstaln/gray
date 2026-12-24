@@ -696,6 +696,7 @@ impl Gray {
                         id,
                         cwd: remote::join(name, &text_of(session, "cwd")),
                         title: title(session),
+                        model: text_of(session, "model"),
                         at: session["last_message_at"].as_u64().unwrap_or_default(),
                         cut: cut_off(session),
                     });

@@ -15,7 +15,7 @@ use crate::{engine, prefs};
 const EVERY: Duration = Duration::from_millis(700);
 pub const LINGER: u64 = 20_000;
 const FROM: &str = "Gray window";
-const MISSING: &str = "provided by the gateway plugin";
+const MISSING: &str = "install plugin gateway";
 pub const TAKEN: &str = "already open in another process";
 
 #[derive(Clone, PartialEq, Eq, Debug)]
