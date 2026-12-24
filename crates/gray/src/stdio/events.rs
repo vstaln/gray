@@ -182,7 +182,7 @@ pub(crate) fn on_agent_event(
             output,
             is_error,
             images,
-            ..
+            elapsed_ms,
         } => {
             let (name, args) = pending_tools
                 .remove(id)
@@ -213,6 +213,7 @@ pub(crate) fn on_agent_event(
                     "exit": exit,
                     "is_error": is_error,
                     "images": images,
+                    "elapsed_ms": elapsed_ms,
                 }),
             );
         }

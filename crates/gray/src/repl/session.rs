@@ -4,6 +4,8 @@ static EXIT_SESSION: StdMutex<Option<String>> = StdMutex::new(None);
 
 static RESUME_TRAILER: StdMutex<Option<String>> = StdMutex::new(None);
 
+static ACTIVE_EFFORT: StdMutex<Option<String>> = StdMutex::new(None);
+
 pub(crate) fn wire_prefix_fingerprint(agent: &mut gray_core::Agent, state: &super::SessionState) {
     let path = state
         .store
@@ -28,16 +30,26 @@ pub(crate) fn freeze_system_prompt(agent: &mut gray_core::Agent, state: &super::
         .join(format!("{}.system.json", state.session_id.as_str()));
     let model = agent.provider_handle().model_id().to_string();
     let fresh = agent.system_prompt().to_string();
-    let frozen = std::fs::read_to_string(&path)
+    let effort = serde_json::json!(
+        ACTIVE_EFFORT
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    );
+    let saved = std::fs::read_to_string(&path)
         .ok()
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
         .filter(|saved| saved["model"].as_str() == Some(model.as_str()))
-        .and_then(|saved| saved["system"].as_str().map(str::to_string));
-    let Some(frozen) = frozen else {
-        let saved = serde_json::json!({ "model": model, "system": fresh });
+        .unwrap_or_default();
+    let frozen = saved["system"].as_str().map(str::to_string);
+    if frozen.is_none() || saved["effort"] != effort {
+        let system = frozen.as_deref().unwrap_or(&fresh);
+        let saved = serde_json::json!({ "model": model, "effort": effort, "system": system });
         if let Err(e) = std::fs::write(&path, saved.to_string()) {
             log::warn!(target: "gray_repl", "could not save the session system prompt: {e}");
         }
+    }
+    let Some(frozen) = frozen else {
         return;
     };
     if frozen == fresh {
@@ -539,6 +551,7 @@ pub(crate) async fn ensure_session_state(
         crate::stdio::set_session(sid);
     }
     remember_exit_session(session_state.as_ref().map(|s| s.session_id.as_str()));
+    *ACTIVE_EFFORT.lock().unwrap_or_else(|e| e.into_inner()) = config.thinking_effort.clone();
 }
 
 #[derive(Debug, Default)]

@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
+use clap::Parser as _;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
@@ -12,6 +13,8 @@ use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, watch};
 
 use super::{Hub, line, lock};
+use crate::Cli;
+use crate::config::Config;
 use crate::session_store::{JsonlSessionStore, SessionId, default_root};
 
 const MOST_ROWS: usize = 50_000;
@@ -134,7 +137,13 @@ impl State {
             false => row,
         };
         let Some(hello) = &mut self.hello else { return };
-        for key in ["model", "effort", "provider_id", "base_url"] {
+        for key in [
+            "model",
+            "effort",
+            "provider_id",
+            "base_url",
+            "context_window",
+        ] {
             if let Some(value) = from.get(key) {
                 hello[key] = value.clone();
             }
@@ -486,14 +495,18 @@ impl Chat {
             Some(turn) => (turn.at, turn.n - 1),
             None => (now, last),
         };
-        let items = async {
+        let saved = async {
             let root = default_root().context("there is no place for saved chats")?;
             let id = SessionId::new(session.as_deref().unwrap_or_default());
             let interrupts = crate::session_store::read_interrupts(&root, &id);
             let entries = JsonlSessionStore::new(root).read_transcript(&id).await?;
             let mut items = crate::stdio::history::items(&entries, &interrupts);
             items.retain(|i| i["at"].as_u64().unwrap_or_default() < cut);
-            anyhow::Ok((items, crate::stdio::history::context_used(&entries)))
+            let config = Config::resolve(&Cli::try_parse_from(["gray"])?)?;
+            let mut row = crate::stdio::history::saved_limits(&config, &entries);
+            row["context_used"] = json!(crate::stdio::history::context_used(&entries));
+            row["items"] = json!(items);
+            anyhow::Ok(row)
         };
         let hello = async {
             match hello {
@@ -505,18 +518,20 @@ impl Chat {
                 }
             }
         };
-        let (items, hello) = tokio::join!(items, hello);
-        let (items, used) = items?;
-        let row = json!({
-            "protocol": 2,
-            "type": "snapshot",
-            "session_id": session,
-            "hello": hello,
-            "items": items,
-            "context_used": used,
-            "running": turn.is_some() && !kept,
-            "asks": asks,
-        });
+        let (saved, mut hello) = tokio::join!(saved, hello);
+        let mut row = saved?;
+        let window = &mut row["context_window"];
+        match window.is_null() {
+            true => *window = hello["context_window"].clone(),
+            false if hello.is_object() => hello["context_window"] = window.clone(),
+            false => {}
+        }
+        row["protocol"] = json!(2);
+        row["type"] = json!("snapshot");
+        row["session_id"] = json!(session);
+        row["hello"] = hello;
+        row["running"] = json!(turn.is_some() && !kept);
+        row["asks"] = json!(asks);
         Ok((json!({"n": n, "row": row}), n))
     }
 }

@@ -28,6 +28,7 @@ pub struct Tool {
     pub exit: Option<String>,
     pub failed: bool,
     pub done: bool,
+    pub elapsed_ms: Option<u64>,
     pub images: Vec<Picture>,
 }
 
@@ -181,6 +182,7 @@ impl Tool {
             exit: exit_of(&v["exit"]),
             failed: v["is_error"].as_bool().unwrap_or(false),
             done: false,
+            elapsed_ms: v["elapsed_ms"].as_u64(),
             images: pictures_of(&v["images"]),
         }
     }
@@ -402,6 +404,7 @@ impl Turn {
 
     pub fn tool(&mut self, row: &Value) {
         let incoming = Tool::read(row);
+        let elapsed_ms = incoming.elapsed_ms;
         let done = row["type"] == "tool_result" || row["kind"] == "tool";
         let known = self.items.iter_mut().rev().find_map(|i| match &mut i.kind {
             Kind::Tool(t) if t.id == incoming.id && !t.done => Some(t),
@@ -425,6 +428,7 @@ impl Turn {
             tool.images = pictures_of(&row["images"]);
             tool.exit = exit_of(&row["exit"]);
             tool.failed = row["is_error"].as_bool().unwrap_or(false) || tool.exit.is_some();
+            tool.elapsed_ms = elapsed_ms;
             tool.done = true;
         }
     }

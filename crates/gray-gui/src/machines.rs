@@ -867,6 +867,8 @@ impl Conv {
             new.changed = old.changed;
             for (a, b) in new.items.iter_mut().zip(&old.items) {
                 a.open = b.open;
+                a.spread = b.spread;
+                a.whole = b.whole;
             }
         }
         let asked = |t: &model::Turn| {
@@ -881,7 +883,7 @@ impl Conv {
         if let Some(end) = items.iter().rfind(|i| i["usage"].is_object()) {
             self.usage.look(&end["usage"]);
         }
-        self.usage.fill(row);
+        self.usage.saved(row);
         self.running = running || waiting.is_some();
         self.turns = turns;
         self.turns.extend(waiting);

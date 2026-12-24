@@ -3,7 +3,7 @@ use std::sync::atomic::Ordering;
 use serde_json::{Value, json};
 
 use crate::config::Config;
-use crate::session_store::{JsonlSessionStore, SessionEntry, default_root};
+use crate::session_store::{JsonlSessionStore, default_root};
 use crate::setup::accounts;
 
 use super::{
@@ -339,30 +339,6 @@ pub(crate) async fn list_sessions(v: &Value, id: &Value) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn saved_limits(config: &Config, entries: &[SessionEntry]) -> Value {
-    let saved = crate::setup::saved_config_path()
-        .map(|path| crate::setup::load_saved_config_at(&path))
-        .unwrap_or_default();
-    let ttl = crate::setup::gray_home()
-        .ok()
-        .and_then(|home| crate::providers::resolve_provider_connection(config, &home))
-        .and_then(|p| p.provider.transport.request.cache_ttl_secs)
-        .map_or_else(crate::cache::cache_ttl, std::time::Duration::from_secs)
-        .as_millis() as u64;
-    let left = entries
-        .iter()
-        .rev()
-        .find_map(|e| Some((e.timestamp, e.usage?)))
-        .filter(|(_, usage)| usage.reports_cache())
-        .and_then(|(at, _)| (at + ttl).checked_sub(gray_core::time::now_millis()))
-        .filter(|left| *left > 0);
-    json!({
-        "context_window": config.context_window.or(saved.context_window),
-        "cache_ttl_ms": ttl,
-        "cache_left_ms": left,
-    })
-}
-
 pub(crate) async fn history(
     sess: &Session,
     config: &Config,
@@ -380,17 +356,22 @@ pub(crate) async fn history(
     let root = default_root().ok_or_else(|| anyhow::anyhow!("session store unavailable"))?;
     let sid = crate::session_store::SessionId::new(&target);
     let interrupts = crate::session_store::read_interrupts(&root, &sid);
-    let current = std::fs::read(root.join(format!("{target}.system.json")))
+    let frozen = std::fs::read(root.join(format!("{target}.system.json")))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .and_then(|saved| saved["model"].as_str().map(str::to_string))
-        .filter(|model| !model.is_empty());
+        .unwrap_or_default();
+    let kept = |key: &str| {
+        let value = frozen[key].as_str().filter(|value| !value.is_empty());
+        value.map(str::to_string)
+    };
+    let current = kept("model");
+    let chosen = kept("effort").filter(|_| current.is_some());
     let (first, entries) = JsonlSessionStore::new(root)
         .read_transcript_with_model(&sid)
         .await?;
     let model = current.or(first);
     let items = super::history::items(&entries, &interrupts);
-    let mut payload = saved_limits(config, &entries);
+    let mut payload = super::history::saved_limits(config, &entries);
     payload["context_used"] = json!(super::history::context_used(&entries));
     payload["session"] = json!(target);
     payload["items"] = json!(items);
@@ -423,7 +404,7 @@ pub(crate) async fn history(
         if let Some(provider_id) = provider_id {
             payload["provider_id"] = json!(provider_id);
         }
-        if let Some(effort) = effort {
+        if let Some(effort) = chosen.or(effort) {
             payload["effort"] = json!(effort);
         }
     }

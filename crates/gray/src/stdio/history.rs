@@ -6,6 +6,7 @@ use super::events::tool_result_view;
 use crate::composer::transcript::{
     SyntheticNotice, is_media_stub_text, media_stub_saved_path, split_synthetic_prompt,
 };
+use crate::config::Config;
 use crate::session_store::{Interrupt, SessionEntry, is_synthetic_user_text};
 use gray_core::{ContentBlock, Role};
 
@@ -34,6 +35,30 @@ fn push_interrupt(stop: &Interrupt, last: u64, out: &mut Vec<Value>) {
         })),
         None => {}
     }
+}
+
+pub(crate) fn saved_limits(config: &Config, entries: &[SessionEntry]) -> Value {
+    let saved = crate::setup::saved_config_path()
+        .map(|path| crate::setup::load_saved_config_at(&path))
+        .unwrap_or_default();
+    let ttl = crate::setup::gray_home()
+        .ok()
+        .and_then(|home| crate::providers::resolve_provider_connection(config, &home))
+        .and_then(|p| p.provider.transport.request.cache_ttl_secs)
+        .map_or_else(crate::cache::cache_ttl, std::time::Duration::from_secs)
+        .as_millis() as u64;
+    let left = entries
+        .iter()
+        .rev()
+        .find_map(|e| Some((e.timestamp, e.usage?)))
+        .filter(|(_, usage)| usage.reports_cache())
+        .and_then(|(at, _)| (at + ttl).checked_sub(gray_core::time::now_millis()))
+        .filter(|left| *left > 0);
+    json!({
+        "context_window": config.context_window.or(saved.context_window),
+        "cache_ttl_ms": ttl,
+        "cache_left_ms": left,
+    })
 }
 
 pub(crate) fn context_used(entries: &[SessionEntry]) -> usize {
