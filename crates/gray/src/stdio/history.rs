@@ -21,6 +21,7 @@ pub(crate) fn tool_call_view(name: &str, args: &Value) -> (String, Value) {
 pub(crate) fn items(entries: &[SessionEntry]) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::new();
     let mut tools: HashMap<String, usize> = HashMap::new();
+    let mut prior_images: HashMap<String, String> = HashMap::new();
     let mut boundary = 0;
     for entry in entries {
         if entry.compaction_boundary {
@@ -97,7 +98,7 @@ pub(crate) fn items(entries: &[SessionEntry]) -> Vec<Value> {
             }
         }
         if msg.role == Role::User {
-            push_user(msg, at, &mut out);
+            push_user(msg, at, &mut prior_images, &mut out);
         }
         if let Some(ms) = entry.duration_ms {
             out.push(
@@ -110,12 +111,34 @@ pub(crate) fn items(entries: &[SessionEntry]) -> Vec<Value> {
 
 pub(super) fn user_text(msg: &gray_core::Message) -> Option<String> {
     let mut out = Vec::new();
-    push_user(msg, 0, &mut out);
+    let mut prior_images = HashMap::new();
+    push_user(msg, 0, &mut prior_images, &mut out);
     let user = out.iter().find(|item| item["kind"] == "user")?;
     user["text"].as_str().map(str::to_string)
 }
 
-fn push_user(msg: &gray_core::Message, at: u64, out: &mut Vec<Value>) {
+fn resolve_marker_image(label: &str, prior_images: &HashMap<String, String>) -> Option<String> {
+    if let Some(path) = prior_images.get(label) {
+        return Some(path.clone());
+    }
+    if label.is_empty()
+        || label == "."
+        || label == ".."
+        || label.contains('/')
+        || label.contains('\\')
+    {
+        return None;
+    }
+    let candidate = gray_core::paths::attachments_dir()?.join(label);
+    candidate.is_file().then(|| candidate.display().to_string())
+}
+
+fn push_user(
+    msg: &gray_core::Message,
+    at: u64,
+    prior_images: &mut HashMap<String, String>,
+    out: &mut Vec<Value>,
+) {
     let from_tool = msg
         .content
         .iter()
@@ -144,6 +167,23 @@ fn push_user(msg: &gray_core::Message, at: u64, out: &mut Vec<Value>) {
                 }
             }
             _ => {}
+        }
+    }
+    if !from_tool {
+        let labels: Vec<String> = crate::repl::attachments::attachment_markers(&text)
+            .into_iter()
+            .filter(|(range, _)| text[range.clone()].starts_with("[image: "))
+            .map(|(_, label)| label)
+            .collect();
+        for (label, path) in labels.iter().zip(attachments.iter()) {
+            prior_images.insert(label.clone(), path.clone());
+        }
+        if attachments.len() < labels.len() {
+            for label in &labels[attachments.len()..] {
+                if let Some(path) = resolve_marker_image(label, prior_images) {
+                    attachments.push(path);
+                }
+            }
         }
     }
     push_prompt(&text, attachments, msg.injected, at, out);
