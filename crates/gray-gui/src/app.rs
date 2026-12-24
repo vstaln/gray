@@ -4948,7 +4948,14 @@ impl Gray {
             }
             side.push(Side::Session(i));
         }
-        if let Some(why) = self.machines.empty().filter(|_| side.is_empty()) {
+        if side.is_empty() {
+            let why = self.machines.empty().unwrap_or_else(|| {
+                let none = match self.show_archived {
+                    true => "No archived chats",
+                    false => "No chats yet",
+                };
+                none.into()
+            });
             side.push(Side::Label(why));
         }
         let alike =

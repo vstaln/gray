@@ -1158,7 +1158,7 @@ impl Gray {
             .child(square(self.icon_button(
                 "new-tab",
                 GIcon::Plus,
-                "New chat",
+                "New session",
                 Act::New,
                 cx,
             )))
