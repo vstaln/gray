@@ -698,7 +698,7 @@ impl JsonlSessionStore {
                 return Vec::new();
             };
             let cwd = cwd.map(|c| c.canonicalize().unwrap_or(c));
-            let cache = SummaryCache::open(&root);
+            let cache = SummaryCache::none();
             let mut best: Vec<SessionSummary> = Vec::new();
             for (modified, path) in files {
                 let modified_ms = modified
@@ -720,7 +720,6 @@ impl JsonlSessionStore {
                     best.truncate(limit);
                 }
             }
-            cache.save(&root);
             best
         })
         .await
@@ -730,7 +729,7 @@ impl JsonlSessionStore {
     pub async fn summaries_of(&self, ids: Vec<SessionId>) -> Vec<SessionSummary> {
         let root = self.root_dir.clone();
         tokio::task::spawn_blocking(move || {
-            let cache = SummaryCache::open(&root);
+            let cache = SummaryCache::none();
             ids.iter()
                 .filter_map(|id| {
                     let path = root.join(format!("{}.jsonl", id.as_str()));

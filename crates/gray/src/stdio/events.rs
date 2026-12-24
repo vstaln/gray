@@ -89,14 +89,23 @@ pub(crate) fn emit_ask(ask_id: u64, questions: &[crate::ask::AskQuestion]) {
     );
 }
 
+fn whole_lines(text: &str, bytes: usize) -> &str {
+    let past = text.as_bytes().get(bytes..).unwrap_or_default();
+    let end = past.iter().position(|b| *b == b'\n');
+    end.map_or(text, |at| &text[..bytes + at])
+}
+
 pub(super) fn disclose(text: &str, cap: usize) -> String {
+    let whole = text.len();
+    let text = whole_lines(text, cap * 4);
+    let cut = text.len() < whole;
     let redaction = redact_for_disclosure(text);
     let text = if redaction.has_secret() {
         redaction.into_text()
     } else {
         text.to_string()
     };
-    if text.chars().count() > cap {
+    if cut || text.chars().count() > cap {
         let kept: String = text.chars().take(cap).collect();
         format!("{kept}…[truncated]")
     } else {

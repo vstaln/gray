@@ -1,12 +1,14 @@
+use super::title::opener_tag;
 use super::*;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const VERSION: &str = "gray-session-summaries 1";
+const VERSION: &str = "gray-session-summaries 2";
 const NAME: &str = "session-summaries";
 const TEXT_CHARS: usize = 4000;
+const HELPER_TEXT_CHARS: usize = 400;
 const WORTH_SAVING: usize = 64;
 const STALE: Duration = Duration::from_secs(600);
 
@@ -24,8 +26,14 @@ pub(super) struct SummaryCore {
 
 impl SummaryCore {
     pub(super) fn capped(mut self) -> Self {
+        let helper = self.first.as_deref().and_then(opener_tag).is_some();
+        let most = if helper {
+            HELPER_TEXT_CHARS
+        } else {
+            TEXT_CHARS
+        };
         for text in [&mut self.first, &mut self.last].into_iter().flatten() {
-            if let Some((at, _)) = text.char_indices().nth(TEXT_CHARS) {
+            if let Some((at, _)) = text.char_indices().nth(most) {
                 text.truncate(at);
             }
         }
@@ -49,6 +57,16 @@ pub(super) fn stamp(meta: &std::fs::Metadata) -> Option<Stamp> {
 }
 
 impl SummaryCache {
+    pub(super) fn none() -> Self {
+        Self {
+            dir: None,
+            text: String::new(),
+            rows: HashMap::new(),
+            fresh: Mutex::default(),
+            old: false,
+        }
+    }
+
     pub(super) fn open(root: &Path) -> Self {
         let dir = root.parent().map(|home| home.join("cache"));
         let path = dir.as_ref().map(|dir| dir.join(NAME));
