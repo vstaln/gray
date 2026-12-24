@@ -46,6 +46,7 @@ import id.alignment.gray.ui.corner
 import id.alignment.gray.ui.nav
 import id.alignment.gray.ui.shade
 import id.alignment.gray.ui.type
+import id.alignment.gray.wire.Link
 import id.alignment.gray.wire.Trouble
 import id.alignment.gray.wire.Wire
 import id.alignment.gray.wire.here
@@ -62,6 +63,9 @@ fun Welcome(seat: Seat, modifier: Modifier = Modifier) = Column(modifier.fillMax
         if (seat.wire.ready && !seat.wire.looking) seat.twig()
     }
     Gem(Modifier.weight(1f).fillMaxWidth())
+    (seat.wire.link as? Link.Trying)?.why?.takeIf { seat.wire.here }?.let {
+        Words("$it Trying again.", Modifier.padding(18.dp, 6.dp), type.small, shade.warn)
+    }
     Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
         val cwd = seat.cwd
         val wire = seat.wire

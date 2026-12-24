@@ -81,7 +81,7 @@ fun ModelChip(seat: Seat, modifier: Modifier = Modifier) {
         else -> "Connect a model"
     }
     Chip(name, modifier.semantics { contentDescription = "Model, $name" }) {
-        if (!seat.refused("Change the model")) seat.page = Page.Models
+        if (!seat.refused("Change the model")) seat.page = if (stock.catalog != null && stock.providers.isEmpty()) Page.Join else Page.Models
     }
 }
 
@@ -216,8 +216,8 @@ fun ColumnScope.ModelSheet(seat: Seat, onClose: () -> Unit) {
         return
     }
     val none = if (providers.isEmpty()) "No model is connected. Open the model menu to connect one." else "Nothing matches"
-    Picks("Model", rows, "Loading models", none, onSearch = { search = it }) {
-        if (catalog != null && search.isBlank()) LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 8.dp)) {
+    Picks("Search models", rows, "Loading models", none, onSearch = { search = it }) {
+        if (catalog != null && search.isBlank() && (providers.isNotEmpty() || stock.recent.isNotEmpty())) LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 8.dp)) {
             if (stock.recent.isNotEmpty()) item(RECENT) { Chip(RECENT, on = lane == RECENT) { seat.lane = RECENT } }
             items(providers, { it.text("id").orEmpty() }) { provider ->
                 val id = provider.text("id")
@@ -261,7 +261,7 @@ fun ColumnScope.JoinSheet(seat: Seat, onClose: () -> Unit) {
         "Gray needs a model to answer. Sign in or paste an API key. Your message stays in the box.",
         Modifier.padding(18.dp, 0.dp, 18.dp, 10.dp), color = shade.mute,
     )
-    Picks("Provider", remember(stock.catalog) { stock.joins { joining = it } }, "Loading providers")
+    Picks("Search providers", remember(stock.catalog) { stock.joins { joining = it } }, "Loading providers")
 }
 
 @Composable

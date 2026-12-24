@@ -413,7 +413,7 @@ class Chat(val wire: Wire, private val scope: CoroutineScope, session: String?, 
 
     private fun unsent(ran: Ran): String {
         val line = ran.last() ?: return "the gateway plugin did not answer"
-        return if ("provided by the gateway plugin" in line) "the gateway plugin is not installed" else line
+        return if ("install plugin gateway" in line) "the gateway plugin is not installed" else line
     }
 
     private fun instead(row: JsonObject) = when (row.text("type")) {
@@ -623,11 +623,6 @@ class Chat(val wire: Wire, private val scope: CoroutineScope, session: String?, 
         hello = JsonObject(hello.orEmpty() + row)
         if ("unconfigured" in row) unconfigured = row.yes("unconfigured")
         state(row)
-        val last = row.obj("last_turn_usage")
-        val window = row["context_window"]
-        if (last != null || window != null) usage = JsonObject(
-            usage.orEmpty() + listOfNotNull(last?.let { "usage" to it }, window?.let { "context_window" to it }),
-        )
     }
 
     private fun state(row: JsonObject) {
@@ -900,6 +895,8 @@ class Chat(val wire: Wire, private val scope: CoroutineScope, session: String?, 
             sent != null && !(sent.seen && fresh.any { it is Item.User && it.text == (item as Item.User).text })
         }
         fill(fresh, from)
+        val limits = row.filterKeys { it == "context_used" || it == "context_window" }
+        if (limits.isNotEmpty()) usage = JsonObject(limits)
         row.obj("hello")?.let(::greet)
         if (held == null) {
             running = row.yes("running") || agent?.yes("running") == true
@@ -959,11 +956,15 @@ class Chat(val wire: Wire, private val scope: CoroutineScope, session: String?, 
                 tool(row, true)
                 if (row.text("name") == "bash") seeJobs()
             }
-            "usage", "turn_usage" -> usage = JsonObject(usage.orEmpty() + row)
+            "usage" -> usage = JsonObject(usage.orEmpty() - "context_used" + row)
             "statuses" -> state(row)
             "ask" -> { still(); wonder(row) }
             "answered" -> items.removeAll { it is Item.Ask && it.id == (row["ask_id"] as? JsonPrimitive)?.contentOrNull }
-            "compacted" -> { still(); items += Item.Note(key(), "Context compacted", "divider") }
+            "compacted" -> {
+                still()
+                row["tokens_after"]?.let { usage = JsonObject(usage.orEmpty() - "usage" + ("context_used" to it)) }
+                items += Item.Note(key(), "Context compacted", "divider")
+            }
             "say" -> if (row.text("kind") != "in_turn") note(row, row.text("text").orEmpty())
             "error" -> note(row, row.text("message").orEmpty())
             "turn_end" -> {
@@ -999,10 +1000,10 @@ class Chat(val wire: Wire, private val scope: CoroutineScope, session: String?, 
             o="sessions/${'$'}s.open"; who=free
             if [ -e "${'$'}o" ]; then
               pid=${'$'}(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "${'$'}o")
-              if command -v flock >/dev/null; then flock -n "${'$'}o" true || who=held
+              if command -v flock >/dev/null; then flock -n 9 9<"${'$'}o" || who=held
               elif kill -0 "${'$'}pid" 2>/dev/null; then who=held; fi
               if [ ${'$'}who = held ]; then
-                up=${'$'}(ps -o ppid= -p "${'$'}pid" | tr -d ' ')
+                up=${'$'}(ps -o ppid= -p "${'$'}pid" | tr -d ' \n')
                 case " ${'$'}(ps -o args= -p "${'$'}up") " in
                   *" serve "*) who=ours ;;
                   *) case " ${'$'}(ps -o args= -p "${'$'}pid") " in *" --stdio "*) who=window ;; *) who=terminal ;; esac ;;

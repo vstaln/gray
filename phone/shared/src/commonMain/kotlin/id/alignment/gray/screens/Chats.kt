@@ -252,7 +252,7 @@ fun connection(wire: Wire) = when (wire.link) {
     is Link.Ready -> null
     is Link.Refused -> "Disconnected"
     is Link.Off -> if (wire.nowhere) "No computer yet" else if (wire.here) "Not running" else "Connecting"
-    else -> if (wire.here) "Starting" else "Connecting"
+    is Link.Trying -> if (!wire.here) "Connecting" else if ((wire.link as Link.Trying).why == null) "Starting" else "Not running yet"
 }
 
 fun ago(at: Long?): String? {

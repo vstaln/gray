@@ -60,15 +60,23 @@ data class Meter(
         val used = usage?.number("input_tokens")?.takeIf { it > 0 } ?: return this
         val read = maxOf(usage.number("cache_read_input_tokens") ?: 0.0, usage.number("cached_tokens") ?: 0.0)
         val told = usage.yes("cache_reported") || read + (usage.number("cache_write_input_tokens") ?: 0.0) > 0
-        return copy(used = used, cached = if (told) read / used * 100 else null)
+        return copy(cached = if (told) read / used * 100 else null)
     }
 
-    fun read(status: JsonObject): Meter = limits(status).look(status.obj("last_turn_usage")).let { now ->
+    private fun fill(row: JsonObject) = copy(used = row.number("context_used") ?: used)
+
+    private fun sent(usage: JsonObject?): Meter {
+        val sent = (usage?.number("input_tokens") ?: 0.0) + (usage?.number("output_tokens") ?: 0.0)
+        val now = if (sent > 0) sent else usage?.number("total_tokens") ?: 0.0
+        return if (now > 0) copy(used = now) else this
+    }
+
+    fun read(status: JsonObject): Meter = limits(status).look(status.obj("last_turn_usage")).fill(status).let { now ->
         val cost = status.obj("totals")?.number("cost_usd")?.takeIf { it > 0 }
         now.copy(cost = cost ?: now.cost, until = status.long("cache_left_ms")?.let { clock() + it } ?: now.until)
     }
 
-    fun step(row: JsonObject): Meter = limits(row).look(row.obj("usage")).let { now ->
+    fun step(row: JsonObject): Meter = limits(row).fill(row).sent(row.obj("usage")).look(row.obj("usage")).let { now ->
         now.copy(until = if (now.cached != null && now.keeps > 0) clock() + now.keeps else null)
     }
 
