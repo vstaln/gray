@@ -196,7 +196,7 @@ fn defaults() -> Map<String, Value> {
         "code_size": CODE_SIZE,
         "width": "medium",
         "thinking": "folded",
-        "tools": "listed",
+        "tools": "folded",
         "zoom": 100,
         "notify": true,
         "home": "new",

@@ -4351,6 +4351,14 @@ impl Gray {
         match row {
             Row::Head(t) => {
                 let turn = &mut self.conv_mut().turns[t];
+                if turn.running {
+                    let groups = turn.groups(steps);
+                    let open = !groups.iter().all(|g| turn.spread(g, steps));
+                    for group in groups {
+                        turn.items[group[0]].spread = Some(open);
+                    }
+                    return self.settle(side, cx);
+                }
                 let open = !turn.opened(steps);
                 turn.open = Some(open);
                 if open && turn.only_thought() {
@@ -4358,6 +4366,15 @@ impl Gray {
                         item.open = Some(true);
                     }
                 }
+            }
+            Row::Group(t, i) => {
+                let turn = &mut self.conv_mut().turns[t];
+                let groups = turn.groups(steps);
+                let Some(group) = groups.iter().find(|g| g[0] == i) else {
+                    return;
+                };
+                let open = !turn.spread(group, steps);
+                turn.items[i].spread = Some(open);
             }
             Row::Item(t, i) => {
                 let open = !self.unfolded(side, t, i);
@@ -4600,6 +4617,7 @@ impl Gray {
         let rows = self.talks[side].rows.iter();
         rows.map(|row| match *row {
             Row::Head(t) => json!({"head": conv.turns[t].headline()}),
+            Row::Group(t, i) => json!({"group": conv.turns[t].tally(&conv.turns[t].group(i, self.prefs.steps())).said()}),
             Row::Item(t, i) => item(t, i),
             Row::Foot(_) => json!({"foot": ""}),
         })

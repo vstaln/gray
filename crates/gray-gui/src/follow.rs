@@ -94,23 +94,14 @@ fn arrived(conv: &Conv, text: &str) -> bool {
         .any(|said| said.contains(text.trim()))
 }
 
-fn anchor(rows: &[Row], row: Row) -> Option<usize> {
-    let turn = match row {
-        Row::Head(t) | Row::Item(t, _) | Row::Foot(t) => t,
-    };
-    let of = |r: &Row| matches!(r, Row::Head(t) | Row::Item(t, _) if *t == turn);
-    rows.iter()
-        .position(|r| *r == row)
-        .or_else(|| rows.iter().position(of))
-}
-
 pub fn keep_place(list: &ListState, old: &[Row], new: &[Row], change: impl FnOnce()) {
     let top = list.logical_scroll_top();
-    let read = old.get(top.item_ix).copied();
+    let read = old.get(..=top.item_ix).unwrap_or_default().to_vec();
     let reading = !list.is_following_tail();
     change();
-    if let Some(ix) = read.filter(|_| reading).and_then(|r| anchor(new, r)) {
-        let same = read == new.get(ix).copied();
+    let still = |row: &Row| new.iter().position(|r| r == row);
+    if let Some(ix) = read.iter().rev().find_map(still).filter(|_| reading) {
+        let same = read.last() == new.get(ix);
         list.scroll_to(ListOffset {
             item_ix: ix,
             offset_in_item: if same { top.offset_in_item } else { px(0.) },

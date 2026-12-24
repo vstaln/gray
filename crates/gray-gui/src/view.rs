@@ -1028,6 +1028,7 @@ impl Gray {
                     Kind::User { .. } | Kind::Text(_) | Kind::Notice { .. }
                 )
             }),
+            Row::Group(..) => true,
             _ => false,
         };
         let user = |row: Row| match row {
@@ -1041,8 +1042,16 @@ impl Gray {
             _ if step(row) && matches!(previous, Some(Row::Head(_))) => 6.,
             _ => 16.,
         };
+        let grouped = step(row)
+            && rows[..=ix]
+                .iter()
+                .rev()
+                .take_while(|r| step(**r))
+                .skip(1)
+                .any(|r| matches!(r, Row::Group(..)));
         let body = match row {
             Row::Head(t) => self.head(side, t, &ink, cx),
+            Row::Group(t, i) => self.group(side, t, i, &ink, cx),
             Row::Item(t, i) => self.item(side, t, i, &ink, cx),
             Row::Foot(t) => self.foot(side, t, &ink, cx),
         };
@@ -1068,6 +1077,7 @@ impl Gray {
                     .w_full()
                     .max_w(px(self.prefs.width().1))
                     .min_w_0()
+                    .when(grouped, |s| s.pl(px(24.)))
                     .child(body),
             )
             .into_any_element()
@@ -1286,23 +1296,99 @@ impl Gray {
                         .child(subject),
                 )
             })
-            .when(turn.foldable(steps), |s| {
-                s.cursor_pointer()
-                    .hover(|s| s.text_color(ink.text))
-                    .child(
-                        div()
-                            .flex_none()
-                            .when(!open, |s| {
-                                s.invisible().group_hover("head", |s| s.visible())
-                            })
-                            .child(Self::fold(open)),
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.toggle(side, Row::Head(t), cx);
-                        this.refocus(window, cx)
-                    }))
+            .when(!turn.running && turn.foldable(steps), |s| {
+                let groups = turn.groups(steps);
+                let tally = turn.tally(&groups.concat());
+                let said = match turn.only_thought() {
+                    true => String::new(),
+                    false => tally.said(),
+                };
+                s.when(!said.is_empty(), |s| {
+                    s.child(div().min_w_0().truncate().child(format!("·  {said}")))
+                })
+                .cursor_pointer()
+                .hover(|s| s.text_color(ink.text))
+                .child(
+                    div()
+                        .flex_none()
+                        .when(!open, |s| {
+                            s.invisible().group_hover("head", |s| s.visible())
+                        })
+                        .child(Self::fold(open)),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.toggle(side, Row::Head(t), cx);
+                    this.refocus(window, cx)
+                }))
             });
         h_flex().w_full().min_w_0().child(line).into_any_element()
+    }
+
+    fn group(
+        &self,
+        side: usize,
+        t: usize,
+        i: usize,
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let turn = &self.conv_at(side).turns[t];
+        let steps = self.prefs.steps();
+        let group = turn.group(i, steps);
+        if group.is_empty() {
+            return div().into_any_element();
+        }
+        let open = turn.spread(&group, steps);
+        let tally = turn.tally(&group);
+        let said = match tally.said() {
+            said if said.is_empty() => "Working".to_string(),
+            said => said,
+        };
+        let images: Vec<Picture> = group
+            .iter()
+            .filter_map(|i| match &turn.items[*i].kind {
+                Kind::Tool(tool) => Some(&tool.images),
+                _ => None,
+            })
+            .flatten()
+            .cloned()
+            .collect();
+        let line = h_flex()
+            .id(SharedString::from(format!("group-{t}-{i}")))
+            .h(ink.row(26.))
+            .min_w_0()
+            .gap(px(8.))
+            .cursor_pointer()
+            .text_color(if open { ink.text } else { ink.mute })
+            .hover(|s| s.text_color(ink.text))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.toggle(side, Row::Group(t, i), cx);
+                this.refocus(window, cx)
+            }))
+            .child(
+                div()
+                    .size(px(16.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Self::fold(open)),
+            )
+            .child(div().min_w_0().truncate().child(said))
+            .when(tally.failed > 0, |s| {
+                s.child(
+                    div()
+                        .flex_none()
+                        .text_color(ink.del)
+                        .child(format!("{} failed", tally.failed)),
+                )
+            });
+        v_flex()
+            .child(line)
+            .when(!open && !images.is_empty(), |s| {
+                s.child(self.pictures((side, t, i), &images, ink, cx))
+            })
+            .into_any_element()
     }
 
     fn foot(&self, side: usize, t: usize, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
@@ -1315,7 +1401,7 @@ impl Gray {
             .filter(|p| p.0 == side)
             .and_then(|p| rows.get(p.1))
             .is_some_and(|row| match *row {
-                Row::Head(on) | Row::Foot(on) => on == t,
+                Row::Head(on) | Row::Foot(on) | Row::Group(on, _) => on == t,
                 Row::Item(on, i) => {
                     let item = &self.conv_at(side).turns[on].items[i];
                     on == t && !item.asks()
@@ -1500,7 +1586,7 @@ impl Gray {
                     .text_size(ink.size(14.))
                     .line_height(ink.size(22.))
                     .child(prose(id("think"), text, ink.mute, cx));
-                if conv.turns[t].only_thought() {
+                if conv.turns[t].only_thought() && !conv.turns[t].running {
                     return thought.into_any_element();
                 }
                 let detail = thought.pl(px(24.)).pt(px(4.)).into_any_element();

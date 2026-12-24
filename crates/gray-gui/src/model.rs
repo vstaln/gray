@@ -14,6 +14,7 @@ pub enum Level {
     Error,
 }
 
+#[derive(Clone)]
 pub struct Picture {
     pub path: PathBuf,
     pub size: (f32, f32),
@@ -66,6 +67,7 @@ pub struct Item {
     pub kind: Kind,
     pub open: Option<bool>,
     pub whole: bool,
+    pub spread: Option<bool>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -109,6 +111,7 @@ pub struct Turn {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Row {
     Head(usize),
+    Group(usize, usize),
     Item(usize, usize),
     Foot(usize),
 }
@@ -327,6 +330,7 @@ impl Item {
             kind,
             open: None,
             whole: false,
+            spread: None,
         }
     }
 
@@ -559,7 +563,7 @@ impl Turn {
     }
 
     pub fn opened(&self, steps: Steps) -> bool {
-        let usual = || self.modes(steps).all(|m| m != Fold::Folded);
+        let usual = || self.interrupted || self.failed || usual(&self.items, steps);
         self.foldable(steps) && self.open.unwrap_or_else(usual)
     }
 
@@ -567,14 +571,66 @@ impl Turn {
         self.items.iter().filter_map(move |i| steps.of(i))
     }
 
+    pub fn groups(&self, steps: Steps) -> Vec<Vec<usize>> {
+        let mut out: Vec<Vec<usize>> = Vec::new();
+        let mut next = true;
+        for (i, item) in self.items.iter().enumerate() {
+            let Some(mode) = steps.of(item) else {
+                next = true;
+                continue;
+            };
+            if mode == Fold::Hidden && !matches!(&item.kind, Kind::Tool(tool) if tool.failed) {
+                continue;
+            }
+            match out.last_mut().filter(|_| !next) {
+                Some(group) => group.push(i),
+                None => out.push(vec![i]),
+            }
+            next = false;
+        }
+        out
+    }
+
+    pub fn spread(&self, group: &[usize], steps: Steps) -> bool {
+        let items = || group.iter().map(|i| &self.items[*i]);
+        self.items[group[0]]
+            .spread
+            .unwrap_or_else(|| items().any(|i| i.open == Some(true)) || usual(items(), steps))
+    }
+
+    pub fn group(&self, i: usize, steps: Steps) -> Vec<usize> {
+        let groups = self.groups(steps).into_iter();
+        groups.into_iter().find(|g| g[0] == i).unwrap_or_default()
+    }
+
+    pub fn finished(&self, i: usize) -> bool {
+        match &self.items[i].kind {
+            Kind::Tool(tool) => tool.done,
+            _ => !self.running || i + 1 < self.items.len(),
+        }
+    }
+
+    pub fn tally(&self, group: &[usize]) -> Tally {
+        let mut tally = Tally::default();
+        for i in group.iter().filter(|i| self.finished(**i)) {
+            match &self.items[*i].kind {
+                Kind::Thinking(_) => tally.thoughts += 1,
+                Kind::Tool(tool) => tally.add(tool),
+                _ => {}
+            }
+        }
+        tally
+    }
+
     fn rows(&self, t: usize, steps: Steps, out: &mut Vec<Row>) {
         let end = self.work_end();
         let stopped = self.interrupted || self.failed;
         let foldable = self.foldable(steps);
         let headed = !self.running && (stopped || foldable);
-        let listed = |m| matches!(m, Fold::Listed | Fold::Open);
-        let part = || self.modes(steps).any(listed);
-        let told = self.running || stopped || !foldable || self.open.unwrap_or_else(part);
+        let told = self.running || !foldable || self.opened(steps);
+        let groups = self.groups(steps);
+        let single = !self.running && groups.len() == 1;
+        let mut groups = groups.into_iter().peekable();
         let mut head = !headed;
         for (i, item) in self.items.iter().enumerate() {
             let user = item.asks();
@@ -582,12 +638,24 @@ impl Turn {
                 out.push(Row::Head(t));
                 head = true;
             }
-            let failed = matches!(&item.kind, Kind::Tool(tool) if tool.failed);
-            let shown = match (steps.of(item), &item.kind) {
-                (Some(Fold::Hidden), _) => failed,
-                (Some(mode), _) => self.open.unwrap_or(listed(mode)),
-                (_, Kind::User { .. } | Kind::Report(_) | Kind::Relay { .. }) => true,
-                (_, Kind::Notice { level, .. }) if *level != Level::Info => true,
+            if steps.of(item).is_some() {
+                let Some(group) = groups.next_if(|g| g[0] == i).filter(|_| told) else {
+                    continue;
+                };
+                let open = single || self.spread(&group, steps);
+                let mut shown = group;
+                shown.retain(|i| open || self.finished(*i));
+                if shown.len() > 1 && !single {
+                    out.push(Row::Group(t, i));
+                }
+                if open || shown.len() == 1 {
+                    out.extend(shown.into_iter().map(|i| Row::Item(t, i)));
+                }
+                continue;
+            }
+            let shown = match &item.kind {
+                Kind::User { .. } | Kind::Report(_) | Kind::Relay { .. } => true,
+                Kind::Notice { level, .. } if *level != Level::Info => true,
                 _ => told || i >= end,
             };
             if shown {
@@ -600,6 +668,68 @@ impl Turn {
         if self.answered() || !self.running && self.changed() > 0 {
             out.push(Row::Foot(t));
         }
+    }
+}
+
+fn usual<'a>(items: impl IntoIterator<Item = &'a Item>, steps: Steps) -> bool {
+    let listed = |mode| matches!(mode, Fold::Listed | Fold::Open);
+    let (mut thoughts, mut tools) = (false, false);
+    for item in items {
+        thoughts |= matches!(item.kind, Kind::Thinking(_));
+        tools |= matches!(item.kind, Kind::Tool(_));
+    }
+    match tools && steps.tools != Fold::Hidden {
+        true => listed(steps.tools),
+        false => thoughts && listed(steps.thinking),
+    }
+}
+
+#[derive(Default)]
+pub struct Tally {
+    thoughts: usize,
+    commands: usize,
+    read: usize,
+    listed: usize,
+    searches: usize,
+    edited: usize,
+    others: usize,
+    pub failed: usize,
+}
+
+impl Tally {
+    fn add(&mut self, tool: &Tool) {
+        self.failed += tool.failed as usize;
+        let deeds = tool.deeds().filter(|_| !tool.failed);
+        let Some((verb, what)) = deeds.as_ref().and_then(|d| d.first()) else {
+            match tool.title() == "Run" {
+                true => self.commands += 1,
+                false => self.others += 1,
+            }
+            return;
+        };
+        match verb {
+            Verb::View => self.read += what.len().max(1),
+            Verb::List => self.listed += what.len().max(1),
+            Verb::Search => self.searches += 1,
+            Verb::Edit | Verb::Write => self.edited += what.len().max(1),
+        }
+    }
+
+    pub fn said(&self) -> String {
+        let parts = [
+            (self.thoughts, "thought", "thoughts"),
+            (self.commands, "command", "commands"),
+            (self.read, "file read", "files read"),
+            (self.edited, "file edit", "file edits"),
+            (self.searches, "search", "searches"),
+            (self.listed, "folder listed", "folders listed"),
+            (self.others, "other tool", "other tools"),
+        ];
+        let parts = parts.iter().filter(|(n, ..)| *n > 0);
+        let parts: Vec<String> = parts
+            .map(|(n, one, many)| format!("{n} {}", if *n == 1 { one } else { many }))
+            .collect();
+        parts.join(", ")
     }
 }
 

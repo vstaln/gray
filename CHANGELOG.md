@@ -8,6 +8,7 @@
 - **Plugin timers in the desktop app take any number.** A setting with a time shows a box for it next to its switch.
 
 ### Changed
+- **Steps in the desktop app fold into one line that says what was done**, like `2 thoughts, 5 commands, 3 files read`. It opens in place, so the chat no longer jumps, and finished replies show the same counts. Tools are now folded by default; Settings can still list them.
 - **Running commands are easier to read.** A script is titled by the command it runs instead of the file it writes first, and a command that only writes a file reads `Wrote notes.md`. Live output sits behind a thin line in a lighter gray, and long times read `18m 40s` instead of `1120.8s`. The speed is hidden while a command runs, because the model is not writing then.
 
 ### Fixed

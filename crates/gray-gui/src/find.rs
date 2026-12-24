@@ -283,7 +283,7 @@ impl Gray {
         let talk = &self.talks[find.side];
         let top = talk.list.logical_scroll_top().item_ix;
         let from = talk.rows.iter().skip(top).find_map(|row| match row {
-            Row::Item(t, i) => Some((*t, *i)),
+            Row::Item(t, i) | Row::Group(t, i) => Some((*t, *i)),
             Row::Head(t) => Some((*t, 0)),
             _ => None,
         });
@@ -342,6 +342,7 @@ impl Gray {
     }
 
     fn find_go(&mut self, at: usize, cx: &mut Context<Self>) {
+        let steps = self.prefs.steps();
         let Some(find) = &mut self.find else { return };
         find.at = at;
         find.reveal = true;
@@ -369,6 +370,10 @@ impl Gray {
             turn.open = Some(true);
             turn.items[i].open = Some(true);
             turn.items[i].whole = true;
+            let groups = turn.groups(steps);
+            if let Some(group) = groups.iter().find(|g| g.contains(&i)) {
+                turn.items[group[0]].spread = None;
+            }
         } else if let Some((t, i)) = here {
             let row = Row::Item(t, i);
             self.sync(cx);
