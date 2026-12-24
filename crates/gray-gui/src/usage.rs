@@ -280,16 +280,6 @@ impl Gray {
                             .cached
                             .map(|c| figure().child(format!("{c:.1}% cache"))),
                     )
-                    .children((usage.misses > 0).then(|| {
-                        let many = if usage.misses == 1 {
-                            "cache miss"
-                        } else {
-                            "cache misses"
-                        };
-                        figure()
-                            .text_color(on.warn)
-                            .child(format!("{} {many}", usage.misses))
-                    }))
                     .children(timer),
             );
         Some(
