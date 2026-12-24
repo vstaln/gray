@@ -270,6 +270,7 @@ pub struct Conv {
     halting: bool,
     jumping: bool,
     fresh: bool,
+    emptied: bool,
     twin: bool,
     pub loading: bool,
     pub model: String,
@@ -874,6 +875,7 @@ impl Gray {
             })
         }));
         let kept = prefs::read_object(&unsent()).unwrap_or_default();
+        let emptied = &kept.get("emptied").cloned().unwrap_or_default();
         let mut drafts = Map::new();
         for (slot, text) in kept
             .get("drafts")
@@ -884,7 +886,8 @@ impl Gray {
             let Some(text) = text.as_str().filter(|t| !t.is_empty()) else {
                 continue;
             };
-            let slot = match slot.strip_prefix("new2:") {
+            let gone = emptied[slot.as_str()].as_str();
+            let slot = match slot.strip_prefix("new2:").or(gone) {
                 Some(cwd) => format!("new:{cwd}"),
                 None => slot.clone(),
             };
@@ -1208,6 +1211,13 @@ impl Gray {
         let mut row = Map::new();
         row.insert("drafts".into(), Value::Object(self.drafts.clone()));
         row.insert("unread".into(), json!(self.unread));
+        let emptied: Map<String, Value> = self
+            .convs
+            .iter()
+            .filter(|c| c.emptied && c.turns.is_empty())
+            .filter_map(|c| Some((c.session.clone()?, json!(c.cwd))))
+            .collect();
+        row.insert("emptied".into(), Value::Object(emptied));
         let _ = prefs::write_object(&unsent(), &row);
     }
 
@@ -2895,7 +2905,11 @@ impl Gray {
                                     }
                                 }
                             }
+                            let emptied = conv.emptied;
                             conv.turns = turns;
+                            if emptied {
+                                self.keep(cx);
+                            }
                         }
                     }
                     Some("status") if ok => {
@@ -3023,6 +3037,7 @@ impl Gray {
     pub fn reread_after_undo(&mut self, key: usize) {
         if let Some(conv) = self.by_key(key) {
             conv.worked = true;
+            conv.emptied = true;
             conv.post("history", json!({"type": "history"}));
             conv.post("status", json!({"type": "status"}));
         }
@@ -4880,6 +4895,7 @@ impl Gray {
         let rewrites = REWRITES.contains(&name);
         let Some(conv) = self.by_key(key) else { return };
         conv.rewriting = rewrites;
+        conv.emptied |= rewrites && !conv.turns.is_empty();
         conv.spoke = false;
         conv.worked = true;
         if !rewrites {
@@ -5480,7 +5496,7 @@ impl Conv {
     }
 
     pub fn blank(&self) -> bool {
-        self.fresh && self.turns.is_empty()
+        self.fresh && !self.emptied && self.turns.is_empty()
     }
 
     pub fn rested(&self) -> bool {
