@@ -2133,6 +2133,8 @@ impl Gray {
                                         new.changed = old.changed;
                                         for (a, b) in new.items.iter_mut().zip(&old.items) {
                                             a.open = b.open;
+                                            a.spread = b.spread;
+                                            a.whole = b.whole;
                                         }
                                     }
                                     conv.turns = turns;
@@ -2599,7 +2601,13 @@ impl Gray {
                             let mut turns = model::from_history(items);
                             if turns.len() == conv.turns.len() {
                                 for (new, old) in turns.iter_mut().zip(&conv.turns) {
+                                    new.open = old.open;
                                     new.changed = old.changed;
+                                    for (a, b) in new.items.iter_mut().zip(&old.items) {
+                                        a.open = b.open;
+                                        a.spread = b.spread;
+                                        a.whole = b.whole;
+                                    }
                                 }
                             }
                             conv.turns = turns;
@@ -4417,7 +4425,8 @@ impl Gray {
     pub fn toggle(&mut self, side: usize, row: Row, cx: &mut Context<Self>) {
         self.at = side;
         let steps = self.prefs.steps();
-        match row {
+        let last = self.conv().turns.len().saturating_sub(1);
+        let follow_end = match row {
             Row::Head(t) => {
                 let turn = &mut self.conv_mut().turns[t];
                 if turn.running {
@@ -4426,14 +4435,16 @@ impl Gray {
                     for group in groups {
                         turn.items[group[0]].spread = Some(open);
                     }
-                    return self.settle(side, cx);
-                }
-                let open = !turn.opened(steps);
-                turn.open = Some(open);
-                if open && turn.only_thought() {
-                    for item in &mut turn.items {
-                        item.open = Some(true);
+                    open && t == last
+                } else {
+                    let open = !turn.opened(steps);
+                    turn.open = Some(open);
+                    if open && turn.only_thought() {
+                        for item in &mut turn.items {
+                            item.open = Some(true);
+                        }
                     }
+                    open && t == last
                 }
             }
             Row::Group(t, i) => {
@@ -4444,14 +4455,25 @@ impl Gray {
                 };
                 let open = !turn.spread(group, steps);
                 turn.items[i].spread = Some(open);
+                open && t == last
             }
             Row::Item(t, i) => {
                 let open = !self.unfolded(side, t, i);
                 self.conv_mut().turns[t].items[i].open = Some(open);
+                false
             }
             _ => return,
+        };
+        if follow_end {
+            let talk = &mut self.talks[side];
+            talk.place = None;
+            talk.slack = px(0.);
+            talk.list.set_follow_mode(FollowMode::Tail);
+            self.sync(cx);
+            self.talks[side].list.scroll_to_end();
+        } else {
+            self.settle(side, cx);
         }
-        self.settle(side, cx);
     }
 
     pub fn toggle_whole(&mut self, side: usize, t: usize, i: usize, cx: &mut Context<Self>) {
