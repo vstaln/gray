@@ -2219,6 +2219,9 @@ impl Gray {
 
     fn came_back(&mut self, away_secs: u64) {
         for key in self.talks.each_ref().map(|t| t.key) {
+            if self.known(key).is_some_and(|c| self.subagent(c).is_some()) {
+                continue;
+            }
             if let Some(conv) = self.by_key(key).filter(|c| c.ready && !c.running) {
                 conv.post(
                     "returned",
