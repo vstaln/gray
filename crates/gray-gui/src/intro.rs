@@ -128,7 +128,13 @@ fn paint_poly(
     }
     let pts: Vec<Point<Pixels>> = clipped
         .into_iter()
-        .map(|[x, y]| origin + point(px((x - x0) * scale), px((y - y0) * scale)))
+        .map(|[x, y]| {
+            origin
+                + point(
+                    gpui_kit::px((x - x0) * scale),
+                    gpui_kit::px((y - y0) * scale),
+                )
+        })
         .collect();
     let mut path = PathBuilder::fill();
     path.add_polygon(&pts, true);
@@ -170,7 +176,7 @@ fn mark(at: f32, color: Hsla) -> Canvas<()> {
             let scale = (bw / pw).min(bh / ph);
             let ox = f32::from(bounds.origin.x) + (bw - pw * scale) * 0.5;
             let oy = f32::from(bounds.origin.y) + (bh - ph * scale) * 0.5;
-            let origin = point(px(ox), px(oy));
+            let origin = point(gpui_kit::px(ox), gpui_kit::px(oy));
             let x0 = min_x;
             let y0 = min_y;
 
@@ -283,6 +289,7 @@ pub fn welcome_mark(width: f32, gap_bottom: f32, animate: bool, color: Hsla) -> 
     let height = width * (139.0 / 160.0);
     let box_div = move |at: f32| {
         div()
+            .w_full()
             .flex()
             .justify_center()
             .pb(px(gap_bottom))
@@ -290,6 +297,7 @@ pub fn welcome_mark(width: f32, gap_bottom: f32, animate: bool, color: Hsla) -> 
     };
     if animate {
         div()
+            .w_full()
             .with_animation(
                 "welcome-intro",
                 Animation::new(Duration::from_millis(TOTAL_MS)),
