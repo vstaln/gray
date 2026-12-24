@@ -23,6 +23,16 @@ pub fn replace_file(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()>
     tmp.persist(path).map(|_| ()).map_err(|e| e.error)
 }
 
+pub(crate) fn swap_json(path: &Path, value: &impl serde::Serialize) -> anyhow::Result<()> {
+    use std::io::Write as _;
+    let body = serde_json::to_vec(value)?;
+    std::fs::create_dir_all(parent_dir(path))?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent_dir(path))?;
+    tmp.write_all(&body)?;
+    tmp.persist(path)?;
+    Ok(())
+}
+
 pub fn write_private(dir: &Path, name: &str, body: &str) -> anyhow::Result<()> {
     if !dir.is_dir() {
         let mut builder = std::fs::DirBuilder::new();

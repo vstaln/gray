@@ -67,7 +67,7 @@ fn main() {
             std::env::current_dir().ok()
         }
     });
-    let store = store::Store::open(&data_dir()).expect("open gray data directory");
+    let store = store::Store::open(&data_dir()).expect("open Gray data directory");
     gpui_kit::application()
         .with_assets(assets::GrayAssets)
         .run(move |cx| {
@@ -97,7 +97,7 @@ fn main() {
                         include_bytes!("../fonts/AncizarSerif-Var.ttf") as &[u8]
                     ),
                 ])
-                .expect("load gray fonts");
+                .expect("load Gray fonts");
             app::apply_brand(cx);
             let bounds = Bounds::new(point(px(0.), px(0.)), size(px(1440.), px(900.)));
             let opts = WindowOptions {

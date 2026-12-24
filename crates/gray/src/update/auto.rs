@@ -55,7 +55,7 @@ pub(crate) fn status_text() -> String {
                     .unwrap_or(0)
             };
             s.push_str(&format!(
-                "\nlast run: {ts} — gray: {gray}; plugins: {} updated, {} rebuilt, {} failed",
+                "\nlast run: {ts} — Gray: {gray}; plugins: {} updated, {} rebuilt, {} failed",
                 num("updated"),
                 num("rebuilt"),
                 num("failed")
@@ -105,10 +105,10 @@ impl Outcome {
     pub(crate) fn notice(&self) -> Option<String> {
         let mut parts = Vec::new();
         if let SelfOutcome::Failed(e) = &self.gray {
-            parts.push(format!("gray update failed: {e} — run `gray update`"));
+            parts.push(format!("Gray update failed: {e} — run `gray update`"));
         }
         if let SelfOutcome::Installed(v) = &self.gray {
-            parts.push(format!("gray {v} installed — /restart to load it"));
+            parts.push(format!("Gray {v} installed — /restart to load it"));
         }
         let n = self.plugins_updated + self.plugins_rebuilt;
         if n > 0 {
@@ -251,6 +251,6 @@ pub(crate) fn last_failure_notice() -> Option<String> {
     let stamp = stamp_path().and_then(|path| read_stamp(&path))?;
     let error = stamp.get("gray")?.as_str()?.strip_prefix("failed: ")?;
     Some(format!(
-        "auto-update: gray update failed: {error} — run `gray update`"
+        "auto-update: Gray update failed: {error} — run `gray update`"
     ))
 }

@@ -339,7 +339,11 @@ pub(crate) fn clamp_thinking_to_model_name(
     if current.is_empty() {
         return None;
     }
-    let clamped = crate::setup::clamp_thinking_level(model, &current);
+    let clamped = crate::setup::clamp_thinking_level(
+        &crate::setup::variants::models_scope(config),
+        model,
+        &current,
+    );
     if clamped == current {
         return None;
     }
@@ -381,7 +385,7 @@ pub(crate) fn push_provider_connected(
     tui: &TuiOpt,
     hide_thinking: Option<&mut bool>,
 ) {
-    crate::setup::set_active_model_provider(&config.base_url);
+    crate::setup::set_active_model_provider(config);
     let clamped = clamp_thinking_to_model(config);
     if let Some(h) = hide_thinking {
         *h = config.reasoning_hidden();
@@ -435,7 +439,14 @@ pub(crate) fn model_receipt_label(config: &Config) -> Option<String> {
                 format!("{composite} · Fast")
             }
             (_, Some(composite)) => composite,
-            (Some(eff), None) if crate::setup::supported_thinking_levels(m).len() > 1 => {
+            (Some(eff), None)
+                if crate::setup::supported_thinking_levels(
+                    &crate::setup::variants::models_scope(config),
+                    m,
+                )
+                .len()
+                    > 1 =>
+            {
                 format!("{m} · {}", crate::setup::effort_chip(eff, config))
             }
             _ => m.clone(),
@@ -611,7 +622,7 @@ pub async fn run_repl_mode(
     crate::setup::set_user_reserve_tokens(config.context_reserve);
     crate::setup::set_user_keep_recent_tokens(config.context_keep);
     crate::compact::init_auto_compact_from_env();
-    crate::setup::set_active_model_provider(&config.base_url);
+    crate::setup::set_active_model_provider(config);
 
     let custom_base = crate::setup::normalize_custom_base_url(&config.base_url)
         != crate::setup::normalize_custom_base_url(crate::config::DEFAULT_BASE_URL);
@@ -653,7 +664,7 @@ pub async fn run_repl_mode(
             );
         }
         print!("\r\n");
-        crate::setup::set_active_model_provider(&config.base_url);
+        crate::setup::set_active_model_provider(config);
 
         crate::setup::set_user_context_window(config.context_window);
         crate::setup::set_user_reserve_tokens(config.context_reserve);
@@ -911,7 +922,7 @@ pub async fn run_repl_mode(
                             && exe_notified != w.disk_id()
                         {
                             exe_notified = w.disk_id();
-                            let notice = "gray was updated — /restart to load it".to_string();
+                            let notice = "Gray was updated — /restart to load it".to_string();
                             if t.is_home() {
                                 t.set_home_update(Some(notice));
                             } else {
@@ -1062,8 +1073,8 @@ pub async fn run_repl_mode(
             say_block(tui.as_ref().map(|(s, _)| s), block);
         }
 
-        if let Some(resume) = crate::host::take_restart_request() {
-            maintenance::restart_with(&tui, resume).await;
+        if let Some(restart) = crate::host::take_restart_request() {
+            maintenance::restart_with(&tui, restart.resume, restart.cwd.as_deref()).await;
         }
 
         if interactive && pending_command.is_none() {
@@ -1082,6 +1093,11 @@ pub async fn run_repl_mode(
             }
             if let Some(h) = ttl_wake.take() {
                 h.abort();
+            }
+
+            if let Some(text) = crate::host::take_new_session(sid.as_deref()) {
+                pending_command = Some(ReplCommand::New(Some(text)));
+                continue;
             }
 
             bg_wake = notice::arm_background_wake(agent.as_ref(), sid.as_deref(), &cwd);
@@ -1189,7 +1205,7 @@ pub async fn run_repl_mode(
             if let Some(agent) = agent.as_mut() {
                 let remaining = tui
                     .as_ref()
-                    .and_then(|(s, _)| s.lock().ok().and_then(|t| t.cache_remaining()));
+                    .and_then(|(s, _)| s.lock().ok().and_then(|mut t| t.cache_remaining()));
                 match remaining {
                     Some(r) if r > EXPIRY_LEAD => {
                         expiry_compact_tried = false;

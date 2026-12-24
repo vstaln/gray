@@ -1,41 +1,5 @@
 use super::*;
 
-pub(super) static MODEL_PRICE_CLIFFS: std::sync::OnceLock<
-    std::sync::RwLock<std::collections::HashMap<String, u32>>,
-> = std::sync::OnceLock::new();
-
-pub(super) fn price_cliff_map() -> &'static std::sync::RwLock<std::collections::HashMap<String, u32>>
-{
-    MODEL_PRICE_CLIFFS.get_or_init(Default::default)
-}
-
-pub fn cache_model_price_cliff(model_id: &str, cliff: Option<u32>) {
-    if let Ok(mut m) = price_cliff_map().write() {
-        match cliff {
-            Some(c) => {
-                m.insert(model_id.to_string(), c);
-            }
-            None => {
-                m.remove(model_id);
-            }
-        }
-    }
-}
-
-pub fn get_cached_model_price_cliff(model_id: &str) -> Option<u32> {
-    let g = price_cliff_map().read().ok()?;
-    if let Some(v) = g.get(model_id).copied() {
-        return Some(v);
-    }
-    let lower = model_id.to_lowercase();
-    if let Some(v) = g.get(&lower).copied() {
-        return Some(v);
-    }
-    model_id
-        .rsplit_once('/')
-        .and_then(|(_, suffix)| g.get(suffix).copied())
-}
-
 pub(super) static MODEL_CONTEXT_CACHE: std::sync::OnceLock<
     std::sync::RwLock<std::collections::HashMap<String, usize>>,
 > = std::sync::OnceLock::new();

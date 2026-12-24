@@ -226,6 +226,8 @@ pub enum AgentEvent {
         output: String,
         #[serde(default)]
         is_error: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        elapsed_ms: Option<u64>,
     },
 
     StepUsage {
@@ -323,6 +325,16 @@ impl AgentEvent {
             id: id.into(),
             output: output.into(),
             is_error,
+            elapsed_ms: None,
+        }
+    }
+
+    pub fn tool_output(id: impl Into<String>, output: &crate::agent::ToolOutput) -> Self {
+        Self::ToolResult {
+            id: id.into(),
+            output: output.content.clone(),
+            is_error: output.is_error,
+            elapsed_ms: output.elapsed_ms,
         }
     }
 

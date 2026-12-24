@@ -36,6 +36,80 @@ pub(crate) fn shimmer_spans(text: &str, elapsed: Duration) -> Vec<Span<'static>>
         .collect()
 }
 
+fn wave_glow(th: &crate::theme::UiTheme) -> Color {
+    fn luminance(c: Color) -> Option<f32> {
+        let Color::Rgb(r, g, b) = c else {
+            return None;
+        };
+        let lin = |v: u8| (v as f32 / 255.0).powf(2.2);
+        Some(0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b))
+    }
+    match (luminance(th.accent), luminance(th.input_bg)) {
+        (Some(a), Some(bg)) if (a.max(bg) + 0.05) / (a.min(bg) + 0.05) < 3.0 => th.text_bright,
+        _ => th.accent,
+    }
+}
+
+pub(crate) fn action_line(
+    banner: &crate::composer::action::ActionBanner,
+    w: usize,
+) -> Line<'static> {
+    use crate::composer::action::ActionBanner;
+    const BARS: std::ops::RangeInclusive<char> = '\u{2581}'..='\u{2588}';
+    const LEFT: [u32; 4] = [0x04, 0x06, 0x07, 0x47];
+    const RIGHT: [u32; 4] = [0x20, 0x30, 0x38, 0xb8];
+    let th = crate::theme::theme();
+    let (text, hint, elapsed) = match banner {
+        ActionBanner::Error(e) => {
+            return Line::from(Span::styled(
+                e.chars().take(w).collect::<String>(),
+                Style::default().fg(th.error),
+            ));
+        }
+        ActionBanner::Running {
+            text,
+            hint,
+            elapsed,
+        } => (text, hint, *elapsed),
+    };
+    let label = text.trim_end_matches(|c| BARS.contains(&c));
+    let levels: Vec<usize> = text[label.len()..]
+        .chars()
+        .map(|c| (c as u32 - *BARS.start() as u32) as usize)
+        .collect();
+    let bars: Vec<(usize, usize)> = levels
+        .rchunks(2)
+        .rev()
+        .map(|c| (c[0], c[c.len() - 1]))
+        .collect();
+    let label: String = label.chars().take(w).collect();
+    let label_w = display_width(&label);
+    let hint_w = display_width(hint);
+    let hint_fits = label_w + bars.len().min(8) + hint_w + 2 <= w;
+    let room = w.saturating_sub(label_w + if hint_fits { hint_w + 2 } else { 0 });
+    let bars = &bars[bars.len().saturating_sub(room)..];
+
+    let mut spans = if bars.is_empty() {
+        shimmer_spans(&label, elapsed)
+    } else {
+        vec![Span::styled(label, Style::default().fg(th.text_soft))]
+    };
+    let glow = wave_glow(&th);
+    for (i, (l, r)) in bars.iter().enumerate() {
+        let old = ((i as f32 + 0.5) / bars.len() as f32 * 2.0).min(1.0);
+        let new = ((bars.len() - i) as f32 / 3.0).min(1.0);
+        let loud = (*l.max(r) as f32 / 4.0).min(1.0);
+        let color = crate::tui::blend_color(th.text_faint, glow, loud * old * new);
+        let dots = char::from_u32(0x2800 + LEFT[l / 2] + RIGHT[r / 2]).unwrap_or(' ');
+        spans.push(Span::styled(dots.to_string(), Style::default().fg(color)));
+    }
+    if hint_fits {
+        spans.push(Span::raw(" ".repeat(w - label_w - bars.len() - hint_w)));
+        spans.push(Span::styled(hint.clone(), Style::default().fg(th.text_dim)));
+    }
+    Line::from(spans)
+}
+
 pub(crate) struct InputBox {
     pub(crate) lines: Vec<Line<'static>>,
 
@@ -47,6 +121,15 @@ pub(crate) struct InputBox {
     pub(crate) width: usize,
     pub(crate) cur_row: usize,
     pub(crate) cur_col: usize,
+}
+
+impl InputBox {
+    pub(crate) fn add_action_row(&mut self) {
+        let end = self.lead_h + self.band_h;
+        self.lines
+            .splice(end..end, [Line::from(""), Line::from("")]);
+        self.band_h += 2;
+    }
 }
 
 pub(crate) type InputCell = (char, Style);
@@ -97,7 +180,7 @@ pub(crate) fn wrap_line(chars: &[char], content_w: usize, cursor: Option<usize>)
     let at = cursor.map(|c| {
         let row = rows
             .iter()
-            .position(|&(_, end)| c <= end)
+            .position(|&(_, end)| c < end)
             .unwrap_or(rows.len() - 1);
         let (s, e) = rows[row];
         (
@@ -252,7 +335,14 @@ pub(crate) fn build_input_box(
                     m < markers.len() && byte_i > markers[m].0.start && byte_i < markers[m].0.end;
                 vis_of_char.push(cells.len());
                 if !in_marker {
-                    cells.push((ch, draft_style));
+                    if ch == '\t' {
+                        let count = 4usize.saturating_sub(cells.len() % 4).max(1);
+                        for _ in 0..count {
+                            cells.push((' ', draft_style));
+                        }
+                    } else {
+                        cells.push((ch, draft_style));
+                    }
                 }
             }
             vis_of_char.push(cells.len());
@@ -525,8 +615,13 @@ pub(crate) fn tail_starts_blank(tail: &[Line<'static>]) -> bool {
     tail.first().is_some_and(row_is_blank)
 }
 
-pub(crate) fn status_dock_h(has_status: bool, needs_seam: bool, thinking_gap: bool) -> u16 {
-    u16::from(needs_seam) + 2 * u16::from(has_status) + u16::from(thinking_gap)
+pub(crate) fn status_dock_h(
+    has_status: bool,
+    needs_seam: bool,
+    thinking_gap: bool,
+    hint_h: u16,
+) -> u16 {
+    u16::from(needs_seam) + 2 * u16::from(has_status) + u16::from(thinking_gap) + hint_h
 }
 
 pub(crate) fn needs_seam(transcript: &[Line<'static>]) -> bool {

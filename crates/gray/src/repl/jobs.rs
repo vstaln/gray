@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use gray_core::agent::{BackgroundJob, ToolContext, ToolExecutor};
+use gray_core::agent::{BackgroundJob, PluginHooks, ToolContext, ToolExecutor};
 
 use crate::setup::{ManagerItem, ManagerSpec, run_install_manager};
 
@@ -12,6 +12,67 @@ pub(crate) struct Wake {
     pub id: String,
     pub name: String,
     pub at: i64,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub(crate) struct Watch {
+    id: String,
+    title: String,
+    #[serde(default)]
+    session: String,
+    started_at: i64,
+    #[serde(default)]
+    updated_at: Option<i64>,
+    #[serde(default)]
+    detail: String,
+    #[serde(default)]
+    output: String,
+    #[serde(default)]
+    stop: String,
+}
+
+static WATCHES: Mutex<std::collections::BTreeMap<String, Vec<Watch>>> =
+    Mutex::new(std::collections::BTreeMap::new());
+
+pub(crate) fn set_watches(owner: &str, watches: Vec<Watch>) {
+    let mut all = WATCHES.lock().unwrap_or_else(|e| e.into_inner());
+    if watches.is_empty() {
+        all.remove(owner);
+    } else {
+        all.insert(owner.to_string(), watches);
+    }
+}
+
+fn session_watches(sid: Option<&str>) -> Vec<Watch> {
+    let all = WATCHES.lock().unwrap_or_else(|e| e.into_inner());
+    all.values()
+        .flatten()
+        .filter(|w| w.session.is_empty() || Some(w.session.as_str()) == sid)
+        .cloned()
+        .collect()
+}
+
+fn stop_watch(hooks: &[Arc<dyn PluginHooks>], id: &str, sid: Option<&str>) -> anyhow::Result<()> {
+    let watch = session_watches(sid)
+        .into_iter()
+        .find(|w| w.id == id)
+        .ok_or_else(|| anyhow::anyhow!("{id} has already ended"))?;
+    let (name, argv, raw) = super::split_plugin_command(&watch.stop)
+        .ok_or_else(|| anyhow::anyhow!("{} cannot be stopped from here", watch.title))?;
+    tokio::task::block_in_place(|| {
+        tokio::runtime::Handle::current().block_on(super::run_plugin_command(
+            hooks,
+            &name,
+            argv,
+            Some(raw),
+        ))
+    })
+    .ok_or_else(|| anyhow::anyhow!("{name} did not answer"))?;
+    let mut all = WATCHES.lock().unwrap_or_else(|e| e.into_inner());
+    for watches in all.values_mut() {
+        watches.retain(|w| w.id != id);
+    }
+    Ok(())
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -110,13 +171,19 @@ pub(crate) fn footer_label(jobs: usize, wakes: &[Wake], now: i64) -> Option<Stri
     (!parts.is_empty()).then(|| parts.join(" \u{b7} "))
 }
 
+const JOB_COMMAND_CHARS: usize = 72;
+
 fn job_row(job: &BackgroundJob) -> String {
-    let state = if job.stopping { "stopping" } else { "running" };
-    format!(
-        "job {} \u{2014} {state} {}",
-        job.id,
-        age(job.elapsed.as_secs())
-    )
+    let full =
+        gray_tools::shell::label::core_command(gray_tools::shell::label::headline(&job.command))
+            .command;
+    let first = full.lines().next().unwrap_or_default();
+    let mut shown: String = first.chars().take(JOB_COMMAND_CHARS).collect();
+    if shown.len() < full.trim_end().len() {
+        shown.push('\u{2026}');
+    }
+    let state = if job.stopping { "stopping \u{b7} " } else { "" };
+    format!("{shown} \u{b7} {state}{}", age(job.elapsed.as_secs()))
 }
 
 fn wake_row(wake: &Wake, now: i64) -> String {
@@ -128,28 +195,60 @@ fn wake_row(wake: &Wake, now: i64) -> String {
     )
 }
 
-pub(crate) fn items(jobs: &[BackgroundJob], wakes: &[Wake], now: i64) -> Vec<ManagerItem> {
+fn watch_row(watch: &Watch, now: i64) -> String {
+    let running = until((now - watch.started_at).max(1));
+    match watch.updated_at {
+        Some(at) => format!(
+            "{} \u{b7} {running} \u{b7} updated {} ago",
+            watch.title,
+            until((now - at).max(1))
+        ),
+        None => format!("{} \u{b7} {running} \u{b7} no updates yet", watch.title),
+    }
+}
+
+pub(crate) fn items(
+    jobs: &[BackgroundJob],
+    watches: &[Watch],
+    wakes: &[Wake],
+    now: i64,
+) -> Vec<ManagerItem> {
     let job_items = jobs.iter().map(|j| ManagerItem {
         name: format!("job:{}", j.id),
         row: job_row(j),
         lit: !j.stopping,
         read_only: j.stopping,
+        open: true,
+    });
+    let watch_items = watches.iter().map(|w| ManagerItem {
+        name: format!("watch:{}", w.id),
+        row: watch_row(w, now),
+        lit: true,
+        read_only: w.stop.is_empty(),
+        open: true,
     });
     let wake_items = wakes.iter().map(|w| ManagerItem {
         name: format!("wake:{}", w.id),
         row: wake_row(w, now),
         lit: true,
         read_only: false,
+        open: false,
     });
-    job_items.chain(wake_items).collect()
+    job_items.chain(watch_items).chain(wake_items).collect()
 }
 
-pub(crate) fn dashboard(jobs: &[BackgroundJob], wakes: &[Wake], now: i64) -> String {
-    if jobs.is_empty() && wakes.is_empty() {
+pub(crate) fn dashboard(
+    jobs: &[BackgroundJob],
+    watches: &[Watch],
+    wakes: &[Wake],
+    now: i64,
+) -> String {
+    if jobs.is_empty() && watches.is_empty() && wakes.is_empty() {
         return JOBS_SPEC.empty_hint.to_string();
     }
     jobs.iter()
         .map(job_row)
+        .chain(watches.iter().map(|w| watch_row(w, now)))
         .chain(wakes.iter().map(|w| wake_row(w, now)))
         .collect::<Vec<_>>()
         .join("\n")
@@ -157,7 +256,7 @@ pub(crate) fn dashboard(jobs: &[BackgroundJob], wakes: &[Wake], now: i64) -> Str
 
 const JOBS_SPEC: ManagerSpec = ManagerSpec {
     title: "Background",
-    empty_hint: "nothing pending \u{2014} no background jobs or scheduled wakes",
+    empty_hint: "Nothing is running in the background.",
     error_verb: "stop failed",
     action: "stop",
 };
@@ -369,22 +468,25 @@ pub(crate) fn show(
     shared: Option<&crate::composer::SharedTui>,
     home: &Path,
     exec: Option<Arc<dyn ToolExecutor>>,
+    hooks: &[Arc<dyn PluginHooks>],
     ctx: ToolContext,
 ) {
     let jobs = exec
         .as_ref()
         .map(|e| e.background_jobs(&ctx))
         .unwrap_or_default();
+    let watches = session_watches(ctx.session_id.as_deref());
     let wakes = load_wakes(home, ctx.session_id.as_deref());
-    let Some(tui) = shared.filter(|_| !(jobs.is_empty() && wakes.is_empty())) else {
+    let idle = jobs.is_empty() && watches.is_empty() && wakes.is_empty();
+    let Some(tui) = shared.filter(|_| !idle) else {
         super::say(
             shared,
-            &dashboard(&jobs, &wakes, gray_core::time::now_secs() as i64),
+            &dashboard(&jobs, &watches, &wakes, gray_core::time::now_secs() as i64),
         );
         return;
     };
     let bg = tui.lock().expect("tui lock").snapshot();
-    match super::with_modal_sync(shared, || run_jobs_modal(Some(&bg), home, exec, ctx)) {
+    match super::with_modal_sync(shared, || run_jobs_modal(Some(&bg), home, exec, hooks, ctx)) {
         Ok(true) => super::say(shared, "background work updated"),
         Ok(false) => {}
         Err(e) => super::say_err(shared, &format!("jobs picker failed: {e}")),
@@ -395,22 +497,115 @@ pub(crate) fn run_jobs_modal(
     bg: Option<&crate::setup::BackgroundSnapshot>,
     home: &Path,
     exec: Option<Arc<dyn ToolExecutor>>,
+    hooks: &[Arc<dyn PluginHooks>],
     ctx: ToolContext,
 ) -> anyhow::Result<bool> {
     let sid = ctx.session_id.clone();
-    run_install_manager(
-        bg,
-        &JOBS_SPEC,
-        || {
-            let wakes = load_wakes(home, sid.as_deref());
-            let jobs = exec
-                .as_ref()
-                .map(|e| e.background_jobs(&ctx))
-                .unwrap_or_default();
-            items(&jobs, &wakes, gray_core::time::now_secs() as i64)
-        },
-        |name| remove(exec.as_deref(), &ctx, home, name),
-    )
+    let list = || {
+        exec.as_ref()
+            .map(|e| e.background_jobs(&ctx))
+            .unwrap_or_default()
+    };
+    let mut changed = false;
+    let mut selected: Option<String> = None;
+    loop {
+        let (stopped, open) = run_install_manager(
+            bg,
+            &JOBS_SPEC,
+            || {
+                let wakes = load_wakes(home, sid.as_deref());
+                items(
+                    &list(),
+                    &session_watches(sid.as_deref()),
+                    &wakes,
+                    gray_core::time::now_secs() as i64,
+                )
+            },
+            |name| match name.strip_prefix("watch:") {
+                Some(id) => stop_watch(hooks, id, sid.as_deref()),
+                None => remove(exec.as_deref(), &ctx, home, name),
+            },
+            selected.as_deref(),
+        )?;
+        changed |= stopped;
+        let Some(name) = open else {
+            return Ok(changed);
+        };
+        let snapshot = bg
+            .cloned()
+            .unwrap_or_else(crate::setup::BackgroundSnapshot::default_initial);
+        if let Some(watch) = session_watches(sid.as_deref())
+            .into_iter()
+            .find(|w| name.strip_prefix("watch:") == Some(w.id.as_str()))
+        {
+            let mut pages = || {
+                let live = session_watches(sid.as_deref())
+                    .into_iter()
+                    .find(|w| w.id == watch.id);
+                let shown = live.as_ref().unwrap_or(&watch);
+                vec![text_page(&shown.title, &shown.detail, &shown.output)]
+            };
+            super::pager::run_pager(pages(), Some(&mut pages), &snapshot, true)?;
+        }
+        if let Some(job) = list()
+            .into_iter()
+            .find(|j| name.strip_prefix("job:") == Some(j.id.as_str()))
+        {
+            let mut pages = || vec![output_page(&job)];
+            super::pager::run_pager(pages(), Some(&mut pages), &snapshot, true)?;
+        }
+        selected = Some(name);
+    }
+}
+
+const OUTPUT_TAIL_BYTES: u64 = 64 * 1024;
+
+fn output_page(job: &BackgroundJob) -> super::pager::PagerPage {
+    use std::io::{Seek, SeekFrom};
+
+    let mut bytes = Vec::new();
+    let read = std::fs::File::open(&job.log).and_then(|mut file| {
+        let start = file.metadata()?.len().saturating_sub(OUTPUT_TAIL_BYTES);
+        file.seek(SeekFrom::Start(start))?;
+        file.take(OUTPUT_TAIL_BYTES).read_to_end(&mut bytes)
+    });
+    let output = match read {
+        Ok(_) => crate::tui::strip_ansi(&String::from_utf8_lossy(&bytes)),
+        Err(e) => format!("could not read {}: {e}", job.log.display()),
+    };
+    text_page(&job.id, &job.command, &output)
+}
+
+fn text_page(tab: &str, command: &str, output: &str) -> super::pager::PagerPage {
+    use ratatui::style::Style;
+    use ratatui::text::{Line, Span};
+
+    let theme = crate::theme::theme();
+    let width = crossterm::terminal::size()
+        .map_or(84, |(cols, _)| usize::from(cols.saturating_sub(6)))
+        .clamp(20, 84);
+    let styled = |text: &str, color| {
+        crate::composer::transcript::wrap_styled_line(
+            Line::from(Span::styled(
+                text.replace('\t', "    "),
+                Style::default().fg(color),
+            )),
+            width,
+        )
+    };
+    let lines = command
+        .lines()
+        .flat_map(|line| styled(line, theme.text_dim))
+        .chain([Line::default()])
+        .chain(output.lines().flat_map(|line| {
+            let shown = line.trim_end_matches('\r').rsplit('\r').next();
+            styled(shown.unwrap_or_default(), theme.text_body)
+        }))
+        .collect();
+    super::pager::PagerPage {
+        tab: tab.to_string(),
+        lines,
+    }
 }
 
 pub(crate) fn spawn_footer_poller() {

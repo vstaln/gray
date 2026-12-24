@@ -101,12 +101,10 @@ fn on_stroke(path: &[[f32; 2]], half: f32, x: f32, y: f32) -> bool {
 
 fn cell_aspect() -> f32 {
     let px = crossterm::terminal::window_size().ok().and_then(|size| {
-        (size.width > 0 && size.height > 0 && size.columns > 0 && size.rows > 0).then(|| {
-            (
-                size.width as f32 / size.columns as f32,
-                size.height as f32 / size.rows as f32,
-            )
-        })
+        (size.width > 0 && size.height > 0 && size.columns > 0 && size.rows > 0).then_some((
+            size.width as f32 / size.columns as f32,
+            size.height as f32 / size.rows as f32,
+        ))
     });
     match px {
         Some((w, h)) if w > 0.0 && h > 0.0 => (h / w).clamp(1.4, 3.0),

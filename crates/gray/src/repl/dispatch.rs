@@ -318,7 +318,11 @@ pub(crate) async fn dispatch_command(
             let ctx = super::jobs::session_ctx(cwd, sid);
             let home = crate::setup::gray_home()?;
             let exec = agent.as_ref().map(|a| a.executor_handle());
-            super::jobs::show(tui_shared, &home, exec, ctx);
+            let hooks = agent
+                .as_ref()
+                .map(|a| a.hooks().to_vec())
+                .unwrap_or_default();
+            super::jobs::show(tui_shared, &home, exec, &hooks, ctx);
             Flow::Continue
         }
 
@@ -681,7 +685,7 @@ pub(crate) async fn dispatch_command(
                                 let r = {
                                     let refresh = refresh.as_deref_mut();
                                     with_modal_sync(tui_shared, move || {
-                                        super::pager::run_pager(pages, refresh, &bg)
+                                        super::pager::run_pager(pages, refresh, &bg, false)
                                     })
                                 };
                                 if r.is_err() {

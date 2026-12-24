@@ -163,7 +163,7 @@ impl GrayApp {
                         .child(
                             div()
                                 .text_xs()
-                                .child("Run gray in a terminal, or send a turn here"),
+                                .child("Run Gray in a terminal, or send a turn here"),
                         ),
                 )
             })

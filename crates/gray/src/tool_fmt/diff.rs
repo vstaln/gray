@@ -150,7 +150,63 @@ pub(crate) fn highlight_line_spans(
     spans
 }
 
-pub(crate) fn wrap_styled_spans(
+fn gutter_spans(line: &Line<'_>) -> Option<usize> {
+    let text = |i: usize| line.spans.get(i).map_or("", |s| s.content.as_ref());
+    let is_number = |t: &str| {
+        let t = t.trim();
+        !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit())
+    };
+    if text(0) != "  " {
+        None
+    } else if text(1).strip_suffix(" | ").is_some_and(is_number) {
+        Some(2)
+    } else if is_number(text(1)) && text(2) == "| " {
+        Some(4)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn wrap_body_line(line: Line<'static>, max_w: usize) -> Vec<Line<'static>> {
+    let Some(gutter_len) = gutter_spans(&line).filter(|_| line.width() > max_w) else {
+        return crate::composer::transcript::rows::wrap_styled_line(line, max_w);
+    };
+    let style = line.style;
+    let mut gutter = line.spans;
+    let content = gutter.split_off(gutter_len);
+    let gutter_w: usize = gutter.iter().map(|s| s.width()).sum();
+    let content_w = max_w.saturating_sub(gutter_w).max(10);
+    let indent = content
+        .iter()
+        .flat_map(|s| s.content.chars())
+        .take_while(|c| *c == ' ')
+        .count()
+        .min(content_w / 2);
+    let mut hang: Vec<Span<'static>> = gutter
+        .iter()
+        .map(|s| {
+            let blank: String = s
+                .content
+                .chars()
+                .map(|c| if c == '|' { c } else { ' ' })
+                .collect();
+            Span::styled(blank, s.style)
+        })
+        .collect();
+    if indent > 0 {
+        hang.push(Span::styled(" ".repeat(indent), gutter[0].style));
+    }
+    wrap_styled_spans(content, content_w, indent)
+        .into_iter()
+        .enumerate()
+        .map(|(row, chunk)| {
+            let lead = if row == 0 { &gutter } else { &hang };
+            Line::from([lead.clone(), chunk].concat()).style(style)
+        })
+        .collect()
+}
+
+fn wrap_styled_spans(
     spans: Vec<Span<'static>>,
     max_w: usize,
     cont_indent_len: usize,
@@ -212,13 +268,15 @@ pub(crate) fn wrap_styled_spans(
                 cur_w += word_w;
             } else if is_space && cur_line.is_empty() {
                 continue;
-            } else if word_w > avail {
-                if cur_w > 0 {
+            } else if word_w > avail.min(get_avail(false)) {
+                let only_indent =
+                    cur_w <= max_w / 2 && cur_line.iter().all(|s| s.content.trim().is_empty());
+                if cur_w > 0 && !only_indent {
                     result.push(std::mem::take(&mut cur_line));
                     is_first_line = false;
                     cur_w = 0;
                 }
-                let line_cap = get_avail(is_first_line).max(1);
+                let line_cap = get_avail(is_first_line).saturating_sub(cur_w).max(1);
                 let mut chunks: Vec<String> = Vec::new();
                 let mut chunk = String::new();
                 for c in word.chars() {
@@ -323,12 +381,6 @@ pub fn render_diff_hunks(
         }
     }
     let gutter_width = max_num.to_string().len().max(3);
-    let term_w = crossterm::terminal::size()
-        .map(|(w, _)| w as usize)
-        .unwrap_or(120)
-        .max(60);
-    let overhead = 2 + gutter_width + 5 + 2;
-    let content_w = term_w.saturating_sub(overhead).max(20);
 
     for (i, hunk) in hunks.iter().enumerate() {
         if i > 0 && !lines.is_empty() {
@@ -417,13 +469,8 @@ pub fn render_diff_hunks(
             let num_str = format!("{:>width$} ", num, width = gutter_width);
             let pipe_str = "| ";
             let sign_str = format!("{sign} ");
-            let cont_num_str = format!("{:>width$} ", "", width = gutter_width);
-            let cont_sign_str = "  ";
 
             let expanded = expand_tabs(&line.text);
-            let indent_count = expanded.chars().take_while(|c| *c == ' ').count();
-            let cont_indent_len = indent_count.min(content_w / 2);
-            let cont_indent_str = " ".repeat(cont_indent_len);
 
             let row_spans = match line.tag {
                 DiffTag::Delete => {
@@ -441,31 +488,18 @@ pub fn render_diff_hunks(
                 }
             };
 
-            let wrapped_rows = wrap_styled_spans(row_spans, content_w, cont_indent_len);
-            for (ci, chunk_spans) in wrapped_rows.into_iter().enumerate() {
-                let mut spans = Vec::new();
-                spans.push(Span::styled("  ", prefix_style));
-                if ci == 0 {
-                    spans.push(Span::styled(num_str.clone(), gutter_num_style));
-                    spans.push(Span::styled(pipe_str, gutter_pipe_style));
-                    spans.push(Span::styled(sign_str.clone(), gutter_sign_style));
-                } else {
-                    spans.push(Span::styled(cont_num_str.clone(), gutter_num_style));
-                    spans.push(Span::styled(pipe_str, gutter_pipe_style));
-                    spans.push(Span::styled(cont_sign_str, gutter_num_style));
-                    if cont_indent_len > 0 {
-                        spans.push(Span::styled(cont_indent_str.clone(), prefix_style));
-                    }
-                }
-                spans.extend(chunk_spans);
-                let base_line = Line::from(spans);
-                let line_obj = if let Some(bg) = bg_color {
-                    base_line.style(Style::default().bg(bg))
-                } else {
-                    base_line
-                };
-                lines.push(line_obj);
-            }
+            let mut spans = vec![
+                Span::styled("  ", prefix_style),
+                Span::styled(num_str, gutter_num_style),
+                Span::styled(pipe_str, gutter_pipe_style),
+                Span::styled(sign_str, gutter_sign_style),
+            ];
+            spans.extend(row_spans);
+            let base_line = Line::from(spans);
+            lines.push(match bg_color {
+                Some(bg) => base_line.style(Style::default().bg(bg)),
+                None => base_line,
+            });
         }
     }
 

@@ -145,14 +145,17 @@ pub(crate) async fn handle_resume(
     tui: Option<&crate::composer::SharedTui>,
     hide_thinking: &mut bool,
 ) {
-    if args.target.is_none() {
-        let at_home = tui.is_some_and(|s| s.lock().expect("tui lock").is_home());
-        if !at_home
-            && !resume_trailer_fresh(session_state)
-            && let Some(line) = current_session_line(session_state)
-        {
-            say(tui, &line);
-        }
+    let at_home = tui.is_some_and(|s| s.lock().expect("tui lock").is_home());
+    let mut leaving_line =
+        if args.target.is_none() && !at_home && !resume_trailer_fresh(session_state) {
+            current_session_line(session_state)
+        } else {
+            None
+        };
+    if tui.is_none()
+        && let Some(line) = leaving_line.take()
+    {
+        say(None, &line);
     }
     let bg = tui.as_ref().map(|s| s.lock().expect("tui lock").snapshot());
 
@@ -338,6 +341,11 @@ pub(crate) async fn handle_resume(
             }
             match build_agent(&build_config, cwd, Some(sid.as_str())).await {
                 Ok(built) => {
+                    if session_state.as_ref().is_some_and(|s| s.session_id != sid)
+                        && let Some(line) = leaving_line
+                    {
+                        say(tui, &line);
+                    }
                     *totals = SessionTotals::from_entries(&entries, model);
                     let shared_history = std::sync::Arc::new(
                         entries
@@ -657,6 +665,14 @@ pub(crate) fn dispatch_agent_event(
             labels: tool_labels,
             previews: tool_previews,
         };
+        if matches!(
+            ev,
+            AgentEvent::TextDelta { .. }
+                | AgentEvent::ThinkingDelta { .. }
+                | AgentEvent::ToolCallStart { .. }
+        ) {
+            t.outage_shown = false;
+        }
         match ev {
             AgentEvent::ThinkingDelta { delta } => {
                 t.stream_thinking(delta);
@@ -710,6 +726,7 @@ pub(crate) fn dispatch_agent_event(
                 });
             }
             AgentEvent::ToolCallEnd { id, args } => {
+                t.flush_markdown();
                 t.end_thinking();
                 let now = std::time::Instant::now();
                 let name = pending_tools
@@ -743,7 +760,7 @@ pub(crate) fn dispatch_agent_event(
                 id,
                 output,
                 is_error,
-                ..
+                elapsed_ms,
             } => {
                 let (name, args, started) = pending_tools
                     .remove(id)
@@ -794,10 +811,12 @@ pub(crate) fn dispatch_agent_event(
                         if *is_error {
                             header.truncate(1);
                         }
-                        if let Some(started) = started
+                        if let Some(elapsed) = elapsed_ms
+                            .map(std::time::Duration::from_millis)
+                            .or_else(|| started.map(|s| s.elapsed()))
                             && !crate::tool_fmt::is_background_bash(&name, args.as_ref())
                         {
-                            crate::tool_fmt::append_tool_duration(&mut header, started.elapsed());
+                            crate::tool_fmt::append_tool_duration(&mut header, elapsed);
                         }
                         crate::tool_fmt::append_bash_exit(&mut header, &name, output);
                         t.push_tool_box_lines(header, lines, links);
@@ -857,12 +876,10 @@ pub(crate) fn dispatch_agent_event(
                 }));
                 t.note_cache_reconnect();
 
-                if !quota
-                    && !details.is_empty()
-                    && t.last_retry_detail.as_deref() != Some(details.as_str())
-                {
-                    t.last_retry_detail = Some(details.clone());
-                    let trunc = crate::repl::format::truncate_chars(details, 200);
+                if !quota && !details.is_empty() && !t.outage_shown {
+                    t.outage_shown = true;
+                    let details = details.replace('\n', " ");
+                    let trunc = crate::repl::format::truncate_chars(&details, 200);
                     t.push_warning(&format!("Request failed, retrying — {trunc}"));
                 }
             }

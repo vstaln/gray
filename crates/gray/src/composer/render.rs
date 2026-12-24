@@ -26,6 +26,8 @@ impl Tui {
             self.markdown_renderer
                 .push_and_render(&linked, Some(gray_markdown::get_syntect()));
         }
+        let start = std::mem::take(&mut self.committed_markdown_bytes);
+        let source = self.markdown_renderer.source()[start..].to_string();
         let output = std::mem::replace(
             &mut self.markdown_renderer,
             gray_markdown::StreamingMarkdownRenderer::new(
@@ -42,7 +44,7 @@ impl Tui {
                 output.lines[self.committed_markdown_lines..].to_vec();
             let offset = self.committed_markdown_lines;
 
-            self.push_styled_lines_with_hyperlinks(remaining_lines, &output.hyperlinks, offset);
+            self.push_markdown_lines(remaining_lines, &output.hyperlinks, offset, &source);
         }
         self.committed_markdown_lines = 0;
     }
@@ -177,8 +179,18 @@ impl Tui {
                     );
                     self.emit_tool_box_rows(lines, images);
                 }
-                TranscriptEntry::StyledLines { lines, hyperlinks } => {
-                    self.emit_styled(lines.clone(), hyperlinks.clone());
+                TranscriptEntry::StyledLines {
+                    lines,
+                    hyperlinks,
+                    table_source,
+                } => {
+                    let (lines, hyperlinks) = match table_source {
+                        Some(source) => {
+                            crate::composer::transcript::redraw_tables(source, lines, w)
+                        }
+                        None => (lines.clone(), hyperlinks.clone()),
+                    };
+                    self.emit_styled(lines, hyperlinks);
                 }
                 TranscriptEntry::ThinkingRun(text) => {
                     let rows = crate::composer::transcript::thinking_run_rows(

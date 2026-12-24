@@ -127,7 +127,7 @@ fn pump_stdout(
         if v["protocol"] != 2 {
             dead.store(true, Ordering::SeqCst);
             let _ = tx.send(EngineMsg::Died(format!(
-                "gray speaks protocol {}, this build understands 2; update gray or the IDE",
+                "Gray speaks protocol {}, this build understands 2; update Gray or the IDE",
                 v["protocol"]
             )));
             return;

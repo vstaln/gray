@@ -131,7 +131,11 @@ fn for_event(ev: &KeyEvent) -> Option<PluginAction> {
 }
 
 pub(crate) enum ActionBanner {
-    Running { text: String, hint: String },
+    Running {
+        text: String,
+        hint: String,
+        elapsed: Duration,
+    },
     Error(String),
 }
 
@@ -330,7 +334,12 @@ impl ActionState {
     pub(crate) fn banner(&self) -> Option<ActionBanner> {
         match self {
             ActionState::Idle => None,
-            ActionState::Running { busy, status, .. } => {
+            ActionState::Running {
+                busy,
+                status,
+                started,
+                ..
+            } => {
                 let s = status.lock().expect("status lock");
                 let line = if s.is_empty() {
                     busy.as_str()
@@ -344,8 +353,12 @@ impl ActionState {
                     .collect::<Vec<_>>()
                     .join(" \u{b7} ");
                 Some(ActionBanner::Running {
-                    text: text.trim_end().to_string(),
+                    text: text
+                        .trim_start_matches(['\u{25cf}', '\u{25d6}', ' '])
+                        .trim_end()
+                        .to_string(),
                     hint,
+                    elapsed: started.elapsed(),
                 })
             }
             ActionState::Error(e) => Some(ActionBanner::Error(e.clone())),
@@ -426,8 +439,24 @@ impl Tui {
 
     pub(crate) fn action_tick(&mut self) -> ActionTick {
         let running = self.action_running();
+        let first = matches!(
+            self.action,
+            ActionState::Running {
+                inserted: false,
+                ..
+            }
+        );
         let (text, submit) = self.action.poll();
         if let Some(text) = text {
+            let before = self.textarea.text()[..self.textarea.cursor()]
+                .chars()
+                .next_back();
+            if first
+                && before.is_some_and(|c| c.is_alphanumeric() || ".,!?;:)".contains(c))
+                && text.starts_with(char::is_alphanumeric)
+            {
+                self.textarea.insert_str(" ");
+            }
             self.textarea.insert_str(&text);
             self.history_idx = None;
             self.sel = 0;

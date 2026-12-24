@@ -1133,7 +1133,7 @@ fn terminate_holder(pid: u32) -> Result<(), String> {
                 let is_gray = exe.rsplit('/').next().unwrap_or(&exe).starts_with("gray");
                 if !is_gray {
                     return Err(format!(
-                        "pid {pid} doesn't look like a gray process ({exe}) — refusing to signal it"
+                        "pid {pid} doesn't look like a Gray process ({exe}) — refusing to signal it"
                     ));
                 }
             }

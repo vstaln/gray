@@ -116,7 +116,7 @@ pub struct Tui {
     pub(crate) turn_started: Option<Instant>,
     turn_had_thinking: bool,
 
-    pub(crate) last_retry_detail: Option<String>,
+    pub(crate) outage_shown: bool,
     pub is_task_running: bool,
 
     pub allow_empty_submit: bool,
@@ -167,12 +167,15 @@ pub struct Tui {
 
     pub(crate) cache: crate::cache::CacheTracker,
 
+    pub(crate) cache_was_warm: bool,
+
     pub(crate) warm_refreshed: Option<gray_core::cache_warm::WarmRefreshed>,
 
     pub(crate) cold_confirm_armed: Option<String>,
 
     markdown_renderer: gray_markdown::StreamingMarkdownRenderer,
     committed_markdown_lines: usize,
+    committed_markdown_bytes: usize,
     reveal_buf: String,
     reveal_pacing: bool,
     feeding_markdown: bool,
@@ -266,6 +269,7 @@ pub enum TranscriptEntry {
     StyledLines {
         lines: Vec<Line<'static>>,
         hyperlinks: Vec<HyperlinkTarget>,
+        table_source: Option<String>,
     },
 
     ThinkingRun(String),
@@ -387,7 +391,7 @@ impl Tui {
             active_compaction: None,
             turn_started: None,
             turn_had_thinking: false,
-            last_retry_detail: None,
+            outage_shown: false,
             is_task_running: false,
             allow_empty_submit: false,
             modal_open: false,
@@ -422,6 +426,7 @@ impl Tui {
             latest_usage: None,
             cumulative_usage: None,
             cache: crate::cache::CacheTracker::default(),
+            cache_was_warm: false,
             warm_refreshed: None,
             cold_confirm_armed: None,
             markdown_renderer: gray_markdown::StreamingMarkdownRenderer::new(
@@ -429,6 +434,7 @@ impl Tui {
                 true,
             ),
             committed_markdown_lines: 0,
+            committed_markdown_bytes: 0,
             reveal_buf: String::new(),
             reveal_pacing: false,
             feeding_markdown: false,

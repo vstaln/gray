@@ -485,7 +485,7 @@ pub async fn run_stdio_mode(
     crate::setup::set_user_context_window(config.context_window);
     crate::setup::set_user_reserve_tokens(config.context_reserve);
     crate::setup::set_user_keep_recent_tokens(config.context_keep);
-    crate::setup::set_active_model_provider(&config.base_url);
+    crate::setup::set_active_model_provider(config);
 
     if !config.bare {
         tokio::spawn(crate::setup::fetch_openrouter_catalog());

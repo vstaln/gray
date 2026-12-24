@@ -172,6 +172,16 @@ impl Tui {
         hyperlinks: &[HyperlinkTarget],
         line_offset: usize,
     ) {
+        self.push_markdown_lines(lines, hyperlinks, line_offset, "");
+    }
+
+    pub(crate) fn push_markdown_lines(
+        &mut self,
+        lines: Vec<Line<'static>>,
+        hyperlinks: &[HyperlinkTarget],
+        line_offset: usize,
+        source: &str,
+    ) {
         if lines.is_empty() {
             return;
         }
@@ -182,6 +192,7 @@ impl Tui {
             .push(crate::composer::TranscriptEntry::StyledLines {
                 lines: lines.clone(),
                 hyperlinks: rebased.clone(),
+                table_source: has_table(source).then(|| source.to_string()),
             });
         self.emit_styled(lines, rebased);
         cap_history_entries(&mut self.history_entries);
@@ -237,7 +248,7 @@ impl Tui {
         if lines.is_empty() {
             return;
         }
-        self.push_styled_lines_with_hyperlinks(lines, &hyperlinks, 0);
+        self.push_markdown_lines(lines, &hyperlinks, 0, summary);
     }
 
     pub fn push_action(&mut self, text: &str, detail: Option<&str>) {
@@ -618,10 +629,11 @@ impl Tui {
                                             Some(gray_markdown::get_syntect()),
                                             Some(tw),
                                         );
-                                    self.push_styled_lines_with_hyperlinks(
+                                    self.push_markdown_lines(
                                         output.lines,
                                         &output.hyperlinks,
                                         0,
+                                        &clean,
                                     );
                                 }
                             }
@@ -810,6 +822,37 @@ pub(crate) fn error_lines(msg: &str) -> Vec<Line<'static>> {
             Line::from(Span::styled(l.to_string(), style))
         })
         .collect()
+}
+
+fn has_table(source: &str) -> bool {
+    source.lines().any(|line| {
+        line.contains('|')
+            && line.contains('-')
+            && line
+                .chars()
+                .all(|c| matches!(c, '|' | '-' | ':' | '>') || c.is_whitespace())
+    })
+}
+
+pub(crate) fn redraw_tables(
+    source: &str,
+    drawn: &[Line<'static>],
+    width: usize,
+) -> (Vec<Line<'static>>, Vec<HyperlinkTarget>) {
+    let blank = |line: &&Line<'static>| line.spans.iter().all(|s| s.content.trim().is_empty());
+    let above = drawn.iter().take_while(blank).count();
+    let below = drawn.iter().rev().take_while(blank).count();
+    let (body, mut links) = render_markdown_lines(source, Some(width));
+    let skipped = body.iter().take_while(blank).count();
+    let kept = body.len() - body.iter().rev().take_while(blank).count();
+    for link in &mut links {
+        link.line_index = (link.line_index + above).saturating_sub(skipped);
+    }
+    let lines = std::iter::repeat_n(Line::default(), above)
+        .chain(body.into_iter().take(kept).skip(skipped))
+        .chain(std::iter::repeat_n(Line::default(), below))
+        .collect();
+    (lines, links)
 }
 
 pub(crate) fn render_markdown_lines(
