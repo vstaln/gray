@@ -586,10 +586,14 @@ pub fn put(machine: &str, path: &Path) -> Result<PathBuf, String> {
         }
         let data = encode(&bytes);
         let row = json!({"op": "put", "key": key, "name": name, "at": at, "data": data});
-        let said = ask(machine, &row).or_else(|problem| match problem.lasting {
-            true => Err(problem),
-            false => ask(machine, &row),
-        });
+        let mut said = ask(machine, &row);
+        for _ in 0..TRIES {
+            if said.as_ref().map_or_else(|p| p.lasting, |_| true) {
+                break;
+            }
+            thread::sleep(PAUSE);
+            said = ask(machine, &row);
+        }
         there = text_of(&said.map_err(|problem| problem.text)?, "path");
         at += bytes.len();
         if bytes.len() < CHUNK {
