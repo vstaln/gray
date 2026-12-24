@@ -23,7 +23,7 @@ const fn basic(key: &'static str, title: &'static str, usual: bool) -> Basic {
     Basic { key, title, usual }
 }
 
-const ENGINE: [Basic; 6] = [
+const ENGINE: [Basic; 5] = [
     basic(
         "commit_attribution",
         "Add a Co-Authored-By line to commits",
@@ -37,7 +37,6 @@ const ENGINE: [Basic; 6] = [
         true,
     ),
     basic("intro", "Play the intro", true),
-    basic("welcome_mark", "Show welcome mark", true),
 ];
 
 const TERMINAL: [Basic; 2] = [

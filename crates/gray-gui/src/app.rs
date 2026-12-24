@@ -422,7 +422,6 @@ impl Picker {
 
 pub struct Gray {
     pub play_intro: bool,
-    pub show_welcome_mark: bool,
     pub intro_started: Option<Instant>,
     pub intro_done: bool,
     pub convs: Vec<Conv>,
@@ -829,7 +828,6 @@ impl Gray {
             at: 0,
             home: false,
             play_intro: crate::basics::on("intro", true),
-            show_welcome_mark: crate::basics::on("welcome_mark", true),
             intro_started: crate::basics::on("intro", true).then(Instant::now),
             intro_done: !crate::basics::on("intro", true),
             boxed: true,
@@ -3972,8 +3970,6 @@ impl Gray {
                     if !on {
                         self.intro_done = true;
                     }
-                } else if key == "welcome_mark" {
-                    self.show_welcome_mark = on;
                 }
             }
             Act::Look(name) => {

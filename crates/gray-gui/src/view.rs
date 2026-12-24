@@ -2912,22 +2912,18 @@ impl Gray {
             })
             .child(
                 v_flex()
+                    .relative()
                     .w_full()
                     .max_w(px(720.))
                     .when(
-                        self.show_welcome_mark && !self.paired() && self.tall >= 440.,
+                        self.intro_active() && !self.paired() && self.tall >= 480.,
                         |s| {
                             let (width, gap) = if self.tall < 600. {
                                 (112., 32.)
                             } else {
                                 (160., 48.)
                             };
-                            s.child(crate::intro::welcome_mark(
-                                width,
-                                gap,
-                                self.intro_active(),
-                                ink.text,
-                            ))
+                            s.child(crate::intro::welcome_mark(width, gap, ink.text))
                         },
                     )
                     .child(self.whereabouts(side, cx))
