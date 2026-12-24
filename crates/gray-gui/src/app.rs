@@ -152,6 +152,7 @@ pub struct Session {
     pub id: String,
     pub cwd: PathBuf,
     pub title: String,
+    pub model: String,
     pub at: u64,
     pub cut: bool,
 }
@@ -2360,6 +2361,7 @@ impl Gray {
                                 .map(|l| l.trim().to_string())
                                 .next()
                                 .unwrap_or_else(|| "Untitled".into()),
+                            model: text_of(s, "model"),
                             at: s["last_message_at"].as_u64().unwrap_or_default(),
                             cut: cut_off(s),
                         })
@@ -3581,15 +3583,19 @@ impl Gray {
     }
 
     pub fn model_name(&self, conv: &Conv) -> String {
-        let matching = |p: &&Value| conv.provider.is_empty() || p["id"] == conv.provider.as_str();
+        self.model_called(&conv.model, &conv.provider)
+    }
+
+    pub fn model_called(&self, model: &str, provider: &str) -> String {
+        let matching = |p: &&Value| provider.is_empty() || p["id"] == provider;
         self.providers()
             .filter(matching)
             .chain(self.providers())
             .flat_map(|p| p["models"].as_array().into_iter().flatten())
-            .find(|m| m["id"] == conv.model.as_str())
+            .find(|m| m["id"] == model)
             .and_then(|m| m["name"].as_str())
             .filter(|n| !n.is_empty())
-            .unwrap_or(conv.model.rsplit('/').next().unwrap_or_default())
+            .unwrap_or(model.rsplit('/').next().unwrap_or_default())
             .to_string()
     }
 

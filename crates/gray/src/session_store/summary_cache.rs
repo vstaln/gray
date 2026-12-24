@@ -18,6 +18,7 @@ pub(super) struct SummaryCore {
     pub(super) first: Option<String>,
     pub(super) last: Option<String>,
     pub(super) end: SessionEnd,
+    pub(super) model: String,
     pub(super) origin: Option<String>,
 }
 
