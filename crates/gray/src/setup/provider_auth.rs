@@ -273,6 +273,30 @@ fn activate_plugin_connection_at(
     save_saved_config_at(path, &saved)
 }
 
+pub(crate) fn save_provider(config: &Config, saved: &mut SavedConfig) {
+    let plugin = config.credential_source == "plugin";
+    let same = match plugin {
+        true => saved.auth_ref == config.auth_ref,
+        false => {
+            saved.credential_source != "plugin"
+                && saved
+                    .base_url
+                    .as_deref()
+                    .unwrap_or(crate::config::DEFAULT_BASE_URL)
+                    == config.base_url
+        }
+    };
+    if saved.provider_id == config.provider_id && same {
+        return;
+    }
+    saved.base_url = Some(config.base_url.clone());
+    saved.api_key = config.api_key.clone().filter(|_| !plugin);
+    saved.auth_mode = saved.api_key.is_some().then(|| AUTH_MODE_API_KEY.into());
+    saved.provider_id = config.provider_id.clone();
+    saved.credential_source = config.credential_source.clone();
+    saved.auth_ref = config.auth_ref.clone();
+}
+
 fn clear_plugin_identity(config: &mut Config, saved: &mut SavedConfig) {
     config.provider_id.clear();
     config.credential_source.clear();

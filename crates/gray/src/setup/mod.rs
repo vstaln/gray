@@ -154,6 +154,7 @@ pub(crate) use model_panes::{PanesOutcome, run_model_panes};
 pub(crate) use plugins_modal::run_plugins_manager;
 pub(crate) use provider_auth::{
     PluginLoginProgress, adopt_connection_effort, apply_connection_effort, run_plugin_login,
+    save_provider,
 };
 pub use provider_auth::{
     activate_plugin_connection, adopt_saved_key, connect_saved_key, select_api_key_connection,

@@ -567,6 +567,7 @@ pub(crate) fn apply_model_selection_at(
     }
     let clamped = super::clamp_thinking_to_model(config);
     if let Some(saved) = saved.as_mut() {
+        crate::setup::save_provider(config, saved);
         saved.model = Some(m.clone());
     }
     if let (Some(path), Some(saved)) = (saved_path, saved.as_ref()) {
