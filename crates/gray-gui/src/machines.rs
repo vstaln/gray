@@ -648,6 +648,7 @@ impl Gray {
                 machine.asking = false;
                 let again = std::mem::take(&mut machine.again);
                 machine.up = said.is_ok();
+                let up = machine.up;
                 let mut changed = false;
                 match said {
                     Ok(mut said) => {
@@ -673,9 +674,10 @@ impl Gray {
                 if changed {
                     this.refill(Kinds::Folders, cx);
                 }
-                match again {
-                    true => this.ask_machine(name, cx),
-                    false => this.ask_subagents(name, cx),
+                if again {
+                    this.ask_machine(name, cx);
+                } else if up {
+                    this.ask_subagents(name, cx);
                 }
                 this.sync(cx);
             });

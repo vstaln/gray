@@ -5421,6 +5421,12 @@ impl Conv {
         self.engine.is_some()
     }
 
+    pub fn again(&self) {
+        if let Some(engine) = &self.engine {
+            engine.again();
+        }
+    }
+
     pub fn hurry(&self) {
         if let Some(engine) = &self.engine {
             engine.hurry();

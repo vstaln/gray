@@ -2591,7 +2591,6 @@ impl Gray {
         let laned = self.search.read(cx).value().trim().is_empty();
         let lanes = self.lanes();
         let many = lanes.len() > 1;
-        let conv = self.conv_at(side);
         let inset = 40.;
         let room = (self.span(side) - 56.).clamp(200., self.prefs.width().1);
         let width = room.min(if many { 540. } else { 370. });

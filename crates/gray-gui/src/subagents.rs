@@ -218,8 +218,8 @@ impl Gray {
             let now = mine(&found);
             let sent = conv.queued.iter().any(|p| p.relay.is_some());
             let moving = now.as_ref().is_some_and(|s| s.running || sent) || now != mine(&old);
-            if moving && let Some(engine) = &conv.engine {
-                engine.again();
+            if moving {
+                conv.again();
             }
         }
         all.extend(found);
