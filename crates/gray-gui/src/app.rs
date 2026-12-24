@@ -503,6 +503,7 @@ pub struct Gray {
     pub drawer: bool,
     pub pane: Option<&'static str>,
     minute: u64,
+    pub jobs_side: usize,
     pub pane_width: f32,
     pub drawer_height: f32,
     pub painted: (f32, f32, bool),
@@ -881,6 +882,7 @@ impl Gray {
             intro_done: !crate::basics::on("intro", true),
             boxed: true,
             minute: 0,
+            jobs_side: 0,
             resume: None,
             drafts,
             places: HashMap::new(),
@@ -3864,7 +3866,11 @@ impl Gray {
                 None => {}
             },
             Act::Pane(id) => {
-                let open = !self.home && self.settings.is_none() && self.pane == Some(id);
+                let mut open = !self.home && self.settings.is_none() && self.pane == Some(id);
+                if id == "jobs" {
+                    open &= self.jobs_side == self.at;
+                    self.jobs_side = self.at;
+                }
                 self.home = false;
                 self.settings = None;
                 self.pane = (!open).then_some(id);
@@ -4295,7 +4301,7 @@ impl Gray {
                 }
             }
             Act::StopJob(id) => {
-                self.at = 0;
+                self.at = self.jobs_side;
                 self.conv_mut().stop_job(&id);
             }
             Act::Slash(name) => {

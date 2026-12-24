@@ -35,7 +35,7 @@ use crate::grid::Way;
 use crate::icons::GIcon;
 use crate::lens;
 use crate::model::{
-    self, Item, Kind, Level, Picture, READS, Row, SEARCHES, Tool, ago, text_of, took,
+    self, Item, Kind, Level, Picture, READS, Report, Row, SEARCHES, Tool, ago, text_of, took,
 };
 use crate::pages;
 use crate::plugins;
@@ -1300,8 +1300,17 @@ impl Gray {
             Row::Item(t, i) => conv.turns[t].items[i].asks(),
             _ => false,
         };
+        let listed = match row {
+            Row::Item(t, i) if conv.turns[t].reported(i) => match previous {
+                Some(Row::Group(..)) => true,
+                Some(Row::Item(u, j)) => u == t && j + 1 == i && conv.turns[t].reported(j),
+                _ => false,
+            },
+            _ => false,
+        };
         let gap = match row {
             Row::Foot(_) => 8.,
+            _ if listed => 4.,
             _ if user(row) => 40.,
             _ if step(row) && previous.is_some_and(step) => 4.,
             _ if step(row) && matches!(previous, Some(Row::Head(_))) => 6.,
@@ -1966,9 +1975,15 @@ impl Gray {
                     false => (GIcon::Bot, format!("Subagent {}", report.name)),
                 };
                 let glyph = Icon::new(icon).size(px(14.)).text_color(color);
+                let turn = &conv.turns[t];
                 if report.stopped() {
-                    title.push_str(", stopped");
-                } else if report.failed && !report.event {
+                    if !turn.all_like(i, Report::stopped) {
+                        title.push_str(", stopped");
+                    }
+                } else if report.failed
+                    && !report.event
+                    && !turn.all_like(i, |r| r.failed && !r.stopped())
+                {
                     title.push_str(", failed");
                 }
                 if report.took > 0 {

@@ -760,6 +760,19 @@ impl Turn {
         there(i) && (there(i + 1) || i > 0 && there(i - 1))
     }
 
+    pub fn all_like(&self, i: usize, like: impl Fn(&Report) -> bool) -> bool {
+        if !self.reported(i) {
+            return false;
+        }
+        let before = (0..=i).rev();
+        let first = before
+            .take_while(|j| self.items[*j].report().is_some())
+            .last()
+            .unwrap_or(i);
+        let mut run = self.reports(first).into_iter();
+        run.all(|j| self.items[j].report().is_some_and(&like))
+    }
+
     pub fn reports_said(&self, group: &[usize]) -> String {
         let all = || group.iter().filter_map(|i| self.items[*i].report());
         let stopped = all().filter(|r| r.stopped()).count();
