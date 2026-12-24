@@ -624,6 +624,8 @@ mod origin;
 pub use origin::*;
 mod scan;
 pub(crate) use scan::*;
+mod summary_cache;
+use summary_cache::*;
 mod persist;
 mod title;
 pub(crate) use title::read_title;
