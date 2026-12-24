@@ -367,19 +367,7 @@ pub(crate) async fn dispatch_command(
             Flow::Continue
         }
         ReplCommand::Theme(arg) => {
-            let shared = tui.as_ref().map(|(s, _)| s);
-            match (arg, shared) {
-                (None, Some(shared))
-                    if crate::theme::themes_dir().is_ok_and(|dir| {
-                        crate::theme::list_themes_in(&dir)
-                            .iter()
-                            .any(|name| !crate::theme::is_builtin_name(name))
-                    }) =>
-                {
-                    theme_picker(shared)
-                }
-                (arg, shared) => apply_theme(shared, arg.as_deref().unwrap_or_default()),
-            }
+            run_theme(tui.as_ref().map(|(s, _)| s), arg);
             Flow::Continue
         }
         ReplCommand::Fork => {
@@ -966,6 +954,14 @@ fn export_conversation(
         say(tui, "nothing to export (no conversation yet)");
         return;
     }
+    if path.as_deref() == Some(std::path::Path::new("clip")) {
+        if crate::composer::input::write_system_clipboard_text(&markdown) {
+            say(tui, "copied conversation to clipboard");
+        } else {
+            say_err(tui, "export failed: no clipboard tool available");
+        }
+        return;
+    }
     let path = path.unwrap_or_else(|| {
         let id = session_state
             .map(|s| crate::resume::short_id(&s.session_id))
@@ -1195,6 +1191,21 @@ pub(crate) fn theme_picker(shared: &crate::composer::SharedTui) {
         Ok(Some(name)) => apply_theme(tui_shared, &name),
         Ok(None) => {}
         Err(e) => say(tui_shared, &format!("theme picker: {e}")),
+    }
+}
+
+pub(super) fn run_theme(tui_shared: Option<&crate::composer::SharedTui>, arg: Option<String>) {
+    match (arg, tui_shared) {
+        (None, Some(shared))
+            if crate::theme::themes_dir().is_ok_and(|dir| {
+                crate::theme::list_themes_in(&dir)
+                    .iter()
+                    .any(|name| !crate::theme::is_builtin_name(name))
+            }) =>
+        {
+            theme_picker(shared)
+        }
+        (arg, shared) => apply_theme(shared, arg.as_deref().unwrap_or_default()),
     }
 }
 

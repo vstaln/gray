@@ -43,6 +43,7 @@ pub(crate) fn is_turn_local_command(
         | super::ReplCommand::Help
         | super::ReplCommand::Settings
         | super::ReplCommand::Copy(_)
+        | super::ReplCommand::Theme(_)
         | super::ReplCommand::Model(_)
         | super::ReplCommand::ModelPanes(_) => true,
 
@@ -84,6 +85,9 @@ fn run_turn_local_command(ctx: &TurnLocalCommands, text: &str) {
         }
         super::ReplCommand::Settings => {
             crate::settings::run_settings_picker(tui, &ctx.cwd);
+        }
+        super::ReplCommand::Theme(arg) => {
+            super::dispatch::run_theme(tui, arg);
         }
         super::ReplCommand::Model(id) => {
             let mut next = lock_tui(&ctx.model).config.clone();
