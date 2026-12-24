@@ -859,6 +859,8 @@ impl Gray {
                 tiles = tiles.child(
                     h_flex()
                         .w(relative(0.5))
+                        .min_w(px(300.))
+                        .flex_grow(1.)
                         .min_h(ink.row(60.))
                         .px(px(12.))
                         .gap(px(14.))
