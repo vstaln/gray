@@ -29,7 +29,7 @@ const fn view(
     }
 }
 
-pub const VIEWS: [View; 8] = [
+pub const VIEWS: [View; 7] = [
     view(
         "inbox",
         "Activity",
@@ -42,7 +42,6 @@ pub const VIEWS: [View; 8] = [
     view("plugins", "Plugins", GIcon::Plug, &[Place::Sidebar]),
     view("changes", "Changes", GIcon::Columns, &[Place::Pane]),
     view("widget", "Plugin widget", GIcon::Chart, &[Place::Pane]),
-    view("session", "Session", GIcon::FileText, &[Place::Pane]),
 ];
 
 pub fn at(place: Place) -> impl Iterator<Item = &'static View> {

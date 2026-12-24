@@ -229,7 +229,7 @@ name and switches between looks, so a whole look can be shared as one file.
 ### Shortcuts
 
 `keys` maps a command (`inbox`, `search`, `new`, `folder`, `model`, `effort`,
-`theme`, `changes`, `terminal`, `split`, `sidebar`, `settings`, `next`, `previous`, `steps`,
+`theme`, `changes`, `terminal`, `split`, `split-down`, `sidebar`, `settings`, `next`, `previous`, `steps`,
 `find`, `history`, `undo`, `copy-chat`, `export-chat`, `fork-chat`, `stop`, `quit`) or any slash command to a shortcut, and `null` removes one.
 Stop is Ctrl+., Change effort is Ctrl+Shift+E and Ctrl+Shift+S opens or closes
 the steps of the last turn.
@@ -292,8 +292,14 @@ left out.
 
 Hover a session in the sidebar to pin it to the top. The edges of the sidebar
 and the pane can be dragged, and their widths are remembered. The pane holds
-the changes, the plugin widget or a second session; Split (Ctrl+\) asks which.
-In a window narrower than 1100 px the pane covers the conversation.
+the changes, a file or the plugin widget. In a window narrower than 1100 px it
+covers the conversation.
+
+Up to eight chats can be open at once. Drag a tab or a session onto any edge of
+a chat to put it there, or onto its middle to replace it. Split right
+(Ctrl+\) and Split down (Ctrl+Alt+\) ask what to open. Drag the line between
+two chats to resize them, double-click it to make them even, and drag a chat by
+its title bar to move it.
 
 Unsent drafts and unread marks survive a restart; they are kept in
 `~/.gray/gui/unsent.json`.

@@ -16,6 +16,7 @@ mod flash;
 mod follow;
 mod gallery;
 mod git;
+mod grid;
 mod hexart;
 mod home;
 mod icons;

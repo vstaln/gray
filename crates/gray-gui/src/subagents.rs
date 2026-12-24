@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use crate::app::{Act, Choice, Conv, Gray, Kinds, Prompt};
 use crate::follow::{self, Relay};
+use crate::grid::Way;
 use crate::icons::GIcon;
 use crate::model::{self, text_of};
 use crate::prefs::gray_home;
@@ -119,9 +120,12 @@ impl Gray {
         self.subagents.iter().find(|s| s.session == id)
     }
 
-    pub fn stray_subagent(&self) -> bool {
-        let owner = self.subagent(self.conv_at(1)).map(|s| &s.owner);
-        owner.is_some() && owner != self.conv_at(0).session.as_ref()
+    pub fn stray_subagents(&self) -> Vec<usize> {
+        let stray = |side: &usize| {
+            let owner = self.subagent(self.conv_at(*side)).map(|s| &s.owner);
+            *side != 0 && owner.is_some_and(|id| self.session_side(id).is_none())
+        };
+        self.grid.slots().filter(stray).collect()
     }
 
     pub fn busy_subagents(&self, session: &str) -> Option<String> {
@@ -218,10 +222,16 @@ impl Gray {
             window.push_notification(Notification::new().message(said), cx);
             return;
         }
-        let (session, cwd) = (found.session.clone(), self.conv_at(0).cwd.clone());
-        self.pane = Some("session");
+        let (session, cwd) = (found.session.clone(), self.conv().cwd.clone());
         self.home = false;
-        self.show_saved(1, &session, cwd, window, cx);
+        let old = |s: &usize| *s != 0 && self.subagent(self.conv_at(*s)).is_some();
+        let side = self
+            .session_side(&session)
+            .or_else(|| self.grid.slots().find(old))
+            .or_else(|| self.widen(self.at, Way::Right, window, cx));
+        if let Some(side) = side {
+            self.show_saved(side, &session, cwd, window, cx);
+        }
     }
 
     pub fn stop_subagent(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {

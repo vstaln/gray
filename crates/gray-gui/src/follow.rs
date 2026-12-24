@@ -244,7 +244,7 @@ impl Gray {
     }
 
     fn followed(&self) -> Vec<(usize, String, Vec<String>)> {
-        let shown = [self.talks[0].key, self.talks[1].key];
+        let shown = self.talks.each_ref().map(|t| t.key);
         let relaying = |c: &Conv| c.queued.iter().any(|p| p.relay.is_some());
         self.convs
             .iter()

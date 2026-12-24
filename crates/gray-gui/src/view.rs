@@ -30,6 +30,7 @@ use crate::files::Shown;
 use crate::find;
 use crate::flash;
 use crate::follow::Relay;
+use crate::grid::Way;
 use crate::icons::GIcon;
 use crate::lens;
 use crate::model::{Item, Kind, Level, Picture, Row, Tool, ago, text_of, took};
@@ -386,7 +387,7 @@ impl Render for Ghost {
     }
 }
 
-fn lift(
+pub fn lift(
     me: WeakEntity<Gray>,
 ) -> impl Fn(&Carried, Point<Pixels>, &mut Window, &mut App) -> Entity<Ghost> {
     move |carried, _, _, cx| {
@@ -687,6 +688,7 @@ impl Gray {
             };
             menu.item(item("Open in new tab", GIcon::Plus, Act::Tabbed))
                 .item(item("Open beside", GIcon::Columns, Act::Beside))
+                .item(item("Open below", GIcon::Rows, Act::Below))
                 .item(item(
                     if pinned { "Unpin" } else { "Pin" },
                     GIcon::Pin,
@@ -712,7 +714,7 @@ impl Gray {
         let shown = |side: usize| self.conv_at(side).session.as_ref() == Some(id);
         let front = self.settings.is_none() && !self.home;
         let active = front && shown(0);
-        let second = front && self.pane == Some("session") && shown(1);
+        let second = front && self.grid.slots().any(shown);
         let menu_open = self.menu.as_ref() == Some(id);
         let row = format!("row-{id}");
         let left = row.clone();
@@ -915,7 +917,7 @@ impl Gray {
         }
         self.settings.is_none()
             && self.pane.is_none()
-            && !self.picker.as_ref().is_some_and(|p| p.kind == Kinds::Split)
+            && !self.paired()
             && !self.conv_at(0).loading
             && self.talks[0].rows.is_empty()
     }
@@ -1052,34 +1054,16 @@ impl Gray {
                 Act::New,
                 cx,
             )))
+            .when(front, |s| {
+                s.child(square(self.icon_button(
+                    "split",
+                    GIcon::Columns,
+                    "Split",
+                    Act::Split(Way::Right),
+                    cx,
+                )))
+            })
             .child(div().relative().flex_1().h_full().children(field))
-    }
-
-    fn landing(&self, tight: bool, cx: &mut Context<Self>) -> Option<Div> {
-        if !self.carrying || !cx.has_active_drag() {
-            return None;
-        }
-        let glow = cx.theme().primary.opacity(0.18);
-        let zone = |side: usize, cx: &mut Context<Self>| {
-            div()
-                .id(("landing", side))
-                .flex_1()
-                .h_full()
-                .drag_over::<Carried>(move |s, _, _, _| s.bg(glow))
-                .on_drop(cx.listener(move |this, carried: &Carried, window, cx| {
-                    this.land(carried, side, window, cx)
-                }))
-        };
-        let near = zone(0, cx);
-        let all = div().absolute().inset_0().flex();
-        if tight {
-            return Some(all.child(near));
-        }
-        let far = zone(1, cx);
-        Some(match self.prefs.pane_right() {
-            true => all.child(near).child(far),
-            false => all.child(far).child(near),
-        })
     }
 
     fn row(&mut self, side: usize, ix: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -1984,7 +1968,7 @@ impl Gray {
         for (i, choice) in picker.shown.iter().enumerate() {
             let act = choice.act.clone();
             let state = match &choice.act {
-                Act::Beside(id) | Act::Open(id) => self.state(id, &ink),
+                Act::Beside(id) | Act::Below(id) | Act::Open(id) => self.state(id, &ink),
                 _ => None,
             };
             let logo = match &choice.act {
@@ -2799,7 +2783,7 @@ impl Gray {
             )
     }
 
-    fn side_of_stage(&mut self, side: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub fn side_of_stage(&mut self, side: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         div()
             .id(("side", side))
             .flex_1()
@@ -2812,18 +2796,23 @@ impl Gray {
                     cx.notify();
                 }
             }))
-            .on_drag_move(cx.listener(|this, drag: &DragMoveEvent<TermEdge>, _, cx| {
-                let height = f32::from(drag.bounds.bottom() - drag.event.position.y) / scale();
-                let most = f32::from(drag.bounds.size.height) / scale() * 0.7;
-                this.drawer_height = height.clamp(80., most.max(80.));
-                cx.notify();
-            }))
+            .on_drag_move(
+                cx.listener(move |this, drag: &DragMoveEvent<TermEdge>, _, cx| {
+                    if this.at != side {
+                        return;
+                    }
+                    let height = f32::from(drag.bounds.bottom() - drag.event.position.y) / scale();
+                    let most = f32::from(drag.bounds.size.height) / scale() * 0.7;
+                    this.drawer_height = height.clamp(80., most.max(80.));
+                    cx.notify();
+                }),
+            )
             .on_drop(cx.listener(|this, _: &TermEdge, _, _| this.save_window()))
             .child(self.conversation(side, cx))
             .children(self.terminal_of(self.conv_at(side), cx))
     }
 
-    fn chooser(&self, hidden: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub fn chooser(&self, hidden: bool, cx: &mut Context<Self>) -> AnyElement {
         let ink = ink(cx);
         let title = div()
             .font_weight(FontWeight::MEDIUM)
@@ -2857,11 +2846,7 @@ impl Gray {
             .into_any_element()
     }
 
-    fn paired(&self) -> bool {
-        self.pane == Some("session") || self.picker.as_ref().is_some_and(|p| p.kind == Kinds::Split)
-    }
-
-    fn chat_title(&self, side: usize, ink: &Ink) -> Div {
+    pub fn chat_title(&self, side: usize, ink: &Ink) -> Div {
         let conv = self.conv_at(side);
         let ended = self.subagent(conv).and_then(Subagent::ended);
         h_flex()
@@ -2919,9 +2904,6 @@ impl Gray {
             .filter(|_| id == "file")
             .map(|(path, _)| path.clone());
         let (title, body) = match id {
-            "session" => (self.chat_title(1, &ink), {
-                self.side_of_stage(1, cx).into_any_element()
-            }),
             "widget" => {
                 let title = plugins::widget_name().unwrap_or("Plugin widget".into());
                 let body = match &self.widget {
@@ -3085,41 +3067,26 @@ impl Gray {
         if self.home {
             return self.home_view(hidden, room, cx);
         }
-        let choosing = self.picker.as_ref().is_some_and(|p| p.kind == Kinds::Split);
-        let open = self.pane;
-        if tight && (choosing || open.is_some()) {
-            return match open {
-                _ if choosing => self.chooser(hidden, cx),
-                Some(id) => self.pane(id, hidden, window, cx),
-                None => div().into_any_element(),
-            };
+        let Some(open) = self.pane else {
+            return div()
+                .size_full()
+                .flex()
+                .child(self.grid_view(room, cx))
+                .into_any_element();
+        };
+        if tight && !self.choosing() {
+            return self.pane(open, hidden, window, cx);
         }
         let right = self.prefs.pane_right();
-        let split = choosing || open.is_some();
-        let paired = self.paired();
-        let main = v_flex()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .when(paired, |s| {
-                let title = self.chat_title(0, &ink);
-                s.child(self.topbar(Some(title), false, cx))
-            })
-            .child(self.side_of_stage(0, cx));
-        if !split {
-            return main.into_any_element();
-        }
-        let inner = match open {
-            _ if choosing => self.chooser(hidden && !right, cx),
-            Some(id) => self.pane(id, hidden && !right, window, cx),
-            None => div().into_any_element(),
-        };
+        let width = pane_width(self.pane_width, room);
+        let main = self.grid_view(room - width, cx);
+        let inner = self.pane(open, hidden && !right, window, cx);
         let pane = div()
             .relative()
             .flex_none()
-            .w(px(pane_width(self.pane_width, room)))
+            .w(px(width))
             .h_full()
-            .when(!paired, |s| s.bg(ink.code.blend(ink.page.opacity(0.5))))
+            .bg(ink.code.blend(ink.page.opacity(0.5)))
             .when(right, |s| s.border_l(ink.edge))
             .when(!right, |s| s.border_r(ink.edge))
             .border_color(ink.line)
@@ -3374,7 +3341,11 @@ impl Render for Gray {
                                     .rounded(ink.round)
                                     .when(!covered_by_art, |s| s.bg(ink.page))
                                     .child(stage)
-                                    .children(self.landing(full < TIGHT, cx)),
+                                    .children(
+                                        (self.home || self.settings.is_some())
+                                            .then(|| self.landing(0, cx))
+                                            .flatten(),
+                                    ),
                             ),
                     ),
             )

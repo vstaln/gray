@@ -66,6 +66,7 @@ icons! {
     Pin "pin",
     Plug "plug",
     Plus "plus",
+    Rows "rows",
     Search "search",
     Settings "settings",
     Square "square",

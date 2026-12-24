@@ -322,7 +322,10 @@ pub enum Act {
     Reveal(PathBuf),
     Add(PathBuf),
     Beside(String),
+    Below(String),
     BesideNew,
+    Split(Way),
+    Leave(usize),
     Unpane,
     Go(isize),
     Folder(PathBuf),
@@ -404,7 +407,9 @@ impl Picker {
 pub struct Gray {
     pub convs: Vec<Conv>,
     pub pointed: Option<(usize, usize)>,
-    pub talks: [Talk; 2],
+    pub talks: [Talk; SLOTS],
+    pub grid: Grid,
+    pub split: Option<(usize, Way)>,
     pub at: usize,
     pub home: bool,
     pub boxed: bool,
@@ -417,7 +422,7 @@ pub struct Gray {
     keys: usize,
     pub sessions: Vec<Session>,
     pub tabs: Vec<usize>,
-    apart: bool,
+    pub apart: bool,
     pub archived: BTreeSet<String>,
     pub show_archived: bool,
     pub detail: Option<usize>,
@@ -634,7 +639,7 @@ impl Gray {
             .or_else(|| saved["folder"].as_str().map(PathBuf::from))
             .filter(|f| f.is_dir() || remote::far(f))
             .unwrap_or_else(home);
-        let talks = [(); 2].map(|_| {
+        let talks = [(); SLOTS].map(|_| {
             let list = ListState::new(0, ListAlignment::Top, px(600.));
             list.set_follow_mode(FollowMode::Tail);
             Talk {
@@ -695,7 +700,7 @@ impl Gray {
                     }
                     this.refresh_sessions(cx);
                     this.refresh_changes(cx);
-                    for key in [this.talks[0].key, this.talks[1].key] {
+                    for key in this.talks.each_ref().map(|t| t.key) {
                         this.reread(key, cx);
                     }
                 }
@@ -779,6 +784,8 @@ impl Gray {
         let mut this = Self {
             convs: Vec::new(),
             talks,
+            grid: Grid::of(0),
+            split: None,
             pointed: None,
             at: 0,
             home: false,
@@ -1427,6 +1434,9 @@ impl Gray {
         let act = match id {
             "search" => Act::Pick(Kinds::Everything),
             "new" => Act::New,
+            "close" if self.grid.many() && !self.home && self.settings.is_none() => {
+                Act::Leave(self.at)
+            }
             "close" => Act::CloseTab(self.talks[0].key),
             "next-tab" | "previous-tab" => {
                 let count = self.tabs.len();
@@ -1456,7 +1466,8 @@ impl Gray {
             "effort" => Act::Pick(Kinds::Efforts),
             "theme" => Act::Pick(Kinds::Themes),
             "inbox" => Act::Home,
-            "split" => Act::Pick(Kinds::Split),
+            "split" => Act::Split(Way::Right),
+            "split-down" => Act::Split(Way::Down),
             "changes" => Act::Pane("changes"),
             "jobs" => Act::Pane("jobs"),
             "usage" => {
@@ -1724,7 +1735,7 @@ impl Gray {
         cx.notify();
     }
 
-    fn leave(&mut self, side: usize) {
+    pub fn leave(&mut self, side: usize) {
         let talk = &self.talks[side];
         let Some(slot) = self.known(talk.key).map(Conv::slot) else {
             return;
@@ -1799,7 +1810,7 @@ impl Gray {
         .detach();
     }
 
-    fn show(&mut self, side: usize, key: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn show(&mut self, side: usize, key: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.keys += 1;
         let used = self.keys;
         self.at = side;
@@ -1818,9 +1829,11 @@ impl Gray {
                 _ => self.tabs.push(key),
             }
         }
-        if side == 0 && self.stray_subagent() {
-            self.pane = None;
-            self.talks[1].key = 0;
+        if side == 0 {
+            for stray in self.stray_subagents() {
+                self.vacate(stray);
+            }
+            self.at = 0;
         }
         if side == 0 {
             let idle: Vec<usize> = self
@@ -1841,7 +1854,7 @@ impl Gray {
         conv.used = used;
         let slot = conv.slot();
         let draft = self.draft(&slot).to_string();
-        let shown = [self.talks[0].key, self.talks[1].key];
+        let shown = self.talks.each_ref().map(|t| t.key);
         let drafts = &self.drafts;
         let tabs = &self.tabs;
         self.convs.retain(|c| {
@@ -1882,7 +1895,13 @@ impl Gray {
         self.sync(cx);
     }
 
-    fn show_new(&mut self, side: usize, cwd: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn show_new(
+        &mut self,
+        side: usize,
+        cwd: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.keys += 1;
         let key = self.keys;
         let (model, provider, effort) = self
@@ -1914,68 +1933,15 @@ impl Gray {
         cx: &mut Context<Self>,
     ) {
         let cwd = reading_dir(&cwd);
-        let other = self.talks[1 - side].key;
         let blank = self
             .convs
             .iter()
-            .find(|c| c.blank() && c.cwd == cwd && c.key != other)
+            .find(|c| c.blank() && c.cwd == cwd && self.side_of(c.key).is_none_or(|s| s == side))
             .map(|c| c.key);
         match blank {
             Some(key) => self.show(side, key, window, cx),
             None => self.show_new(side, cwd, window, cx),
         }
-    }
-
-    pub fn land(
-        &mut self,
-        carried: &Carried,
-        side: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.carrying = false;
-        let open = carried.session.as_ref().and_then(|id| self.of_session(id));
-        let Some(key) = carried.key.or(open.map(|c| c.key)) else {
-            if let Some(id) = carried.session.clone() {
-                let act = if side == 1 {
-                    Act::Beside(id)
-                } else {
-                    Act::Open(id)
-                };
-                self.act(act, window, cx);
-            }
-            return;
-        };
-        self.settings = None;
-        self.home = false;
-        let beside = self.pane == Some("session") && self.talks[1].key == key;
-        if side == 0 {
-            if beside {
-                self.pane = None;
-                self.talks[1].key = 0;
-            }
-            self.show(0, key, window, cx);
-        } else if !beside {
-            let shown = self.talks[0].key == key;
-            self.pane = Some("session");
-            self.show(1, key, window, cx);
-            if shown {
-                let next = self.tabs.iter().rev().find(|k| **k != key).copied();
-                self.tabs.retain(|k| *k != key);
-                match next {
-                    Some(next) => self.show(0, next, window, cx),
-                    None => {
-                        self.apart = true;
-                        let cwd = self.conv_at(1).cwd.clone();
-                        self.show_new(0, cwd, window, cx);
-                    }
-                }
-                self.at = 1;
-            }
-        }
-        self.refocus(window, cx);
-        self.save_window();
-        cx.notify();
     }
 
     pub fn slot_tab(
@@ -2014,12 +1980,18 @@ impl Gray {
         window.set_window_title("Gray");
     }
 
-    fn show_session(&mut self, side: usize, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn show_session(
+        &mut self,
+        side: usize,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(key) = self.of_session(id).map(|c| c.key) {
-            if self.talks[1 - side].key == key {
+            if let Some(shown) = self.side_of(key).filter(|s| *s != side) {
                 self.home = false;
                 self.settings = None;
-                self.at = 1 - side;
+                self.at = shown;
                 self.refocus(window, cx);
                 return;
             }
@@ -2063,7 +2035,7 @@ impl Gray {
     }
 
     fn came_back(&mut self, away_secs: u64) {
-        for key in [self.talks[0].key, self.talks[1].key] {
+        for key in self.talks.each_ref().map(|t| t.key) {
             if let Some(conv) = self.by_key(key).filter(|c| c.ready && !c.running) {
                 conv.post(
                     "returned",
@@ -3148,14 +3120,12 @@ impl Gray {
             }
             Kinds::Split => {
                 let mut out = vec![choice(GIcon::Plus, "New session", "", Act::BesideNew)];
-                let main = self.conv_at(0).session.as_ref();
                 let grouped = |group, mut c: Choice| {
                     c.group = group;
                     c
                 };
                 out.extend(
                     views::at(Place::Pane)
-                        .filter(|v| v.id != "session")
                         .filter(|v| v.id != "widget" || self.widget.is_some())
                         .map(|v| {
                             let plugin = plugins::widget_name().filter(|_| v.id == "widget");
@@ -3163,7 +3133,10 @@ impl Gray {
                             grouped("Panels", choice(v.icon, v.title, &detail, v.open()))
                         }),
                 );
-                let beside = self.sessions.iter().filter(|s| Some(&s.id) != main);
+                let beside = self
+                    .sessions
+                    .iter()
+                    .filter(|s| self.session_side(&s.id).is_none());
                 out.extend(beside.map(|s| {
                     let act = Act::Beside(s.id.clone());
                     let project = folder_name(&s.cwd);
@@ -3526,10 +3499,12 @@ impl Gray {
     }
 
     pub fn act(&mut self, act: Act, window: &mut Window, cx: &mut Context<Self>) {
+        let mut split = self.split.take();
         if let Some(picker) = self.picker.take() {
             if picker.kind == Kinds::Slash {
                 self.fill("", window, cx);
             }
+            split = split.filter(|_| picker.kind == Kinds::Split);
             self.refocus(window, cx);
         }
         self.recording = None;
@@ -3555,15 +3530,21 @@ impl Gray {
             Act::Home => self.go_home(window, cx),
             Act::Show(key) => match self.known(key).map(|c| c.session.clone()) {
                 Some(Some(id)) => return self.act(Act::Open(id), window, cx),
-                Some(None) => self.show(0, key, window, cx),
+                Some(None) => match self.side_of(key) {
+                    Some(side) => {
+                        self.home = false;
+                        self.settings = None;
+                        self.at = side;
+                        self.refocus(window, cx);
+                    }
+                    None => self.show(0, key, window, cx),
+                },
                 None => {}
             },
             Act::Pane(id) => {
                 let open = !self.home && self.settings.is_none() && self.pane == Some(id);
                 self.home = false;
                 self.settings = None;
-                self.talks[1].key = 0;
-                self.at = 0;
                 self.pane = (!open).then_some(id);
                 self.refresh_changes(cx);
                 self.refocus(window, cx);
@@ -3572,10 +3553,8 @@ impl Gray {
             Act::File(path) => {
                 self.home = false;
                 self.settings = None;
-                self.talks[1].key = 0;
-                self.at = 0;
                 self.pane = Some("file");
-                let path = remote::placed(&self.conv_at(0).cwd, path);
+                let path = remote::placed(&self.conv().cwd, path);
                 self.view_file(path, cx);
                 self.refocus(window, cx);
             }
@@ -3591,24 +3570,39 @@ impl Gray {
             }
             Act::Unpane => {
                 self.pane = None;
-                self.talks[1].key = 0;
-                self.at = 0;
                 self.refocus(window, cx);
             }
-            Act::Beside(id) => {
-                if self.conv_at(0).session.as_ref() != Some(&id) {
-                    self.pane = Some("session");
-                    self.home = false;
-                    self.show_session(1, &id, window, cx);
+            Act::Beside(_) | Act::Below(_) | Act::BesideNew => {
+                let (from, way) = split.unwrap_or(match act {
+                    Act::Below(_) => (self.at, Way::Down),
+                    _ => (self.at, Way::Right),
+                });
+                self.home = false;
+                self.settings = None;
+                let id = match act {
+                    Act::Beside(id) | Act::Below(id) => Some(id),
+                    _ => None,
+                };
+                if let Some(side) = id.as_ref().and_then(|id| self.session_side(id)) {
+                    self.at = side;
+                    self.refocus(window, cx);
+                } else if let Some(side) = self.widen(from, way, window, cx) {
+                    let cwd = self.conv_at(from).cwd.clone();
+                    match id {
+                        Some(id) => self.show_session(side, &id, window, cx),
+                        None => self.open_blank(side, cwd, window, cx),
+                    }
+                    if self.talks[side].key == 0 {
+                        self.vacate(side);
+                    }
                 }
             }
-            Act::Subagent(run) => self.open_subagent(&run, window, cx),
-            Act::BesideNew => {
-                let cwd = self.conv_at(0).cwd.clone();
-                self.pane = Some("session");
-                self.home = false;
-                self.open_blank(1, cwd, window, cx);
+            Act::Split(way) => {
+                self.split = Some((self.at, way));
+                return self.open_picker(Kinds::Split, window, cx);
             }
+            Act::Leave(side) => self.close_side(side, window, cx),
+            Act::Subagent(run) => self.open_subagent(&run, window, cx),
             Act::New => {
                 self.apart = true;
                 let cwd = self.conv_at(0).cwd.clone();
@@ -3746,7 +3740,9 @@ impl Gray {
                     self.closed.retain(|c| *c != id);
                     self.closed.push(id);
                 }
-                if self.talks[0].key == key {
+                if self.talks[0].key == key && self.grid.many() {
+                    self.close_side(0, window, cx);
+                } else if self.talks[0].key == key {
                     let next = self.tabs.get(at).or(self.tabs.last()).copied();
                     self.at = 0;
                     match next {
@@ -4738,7 +4734,19 @@ impl Gray {
         let Some(path) = std::env::var_os("GRAY_GUI_STATE") else {
             return;
         };
-        let shown = [0, 1].map(|side| self.shown(side));
+        let shown = self.shown(0);
+        let panes = self.grid.lanes.iter().map(|lane| {
+            let cells = lane.cells.iter().map(|cell| {
+                json!({
+                    "slot": cell.slot,
+                    "share": cell.share,
+                    "session": self.conv_at(cell.slot).session,
+                    "title": self.title_of(self.conv_at(cell.slot)),
+                })
+            });
+            json!({"share": lane.share, "cells": cells.collect::<Vec<_>>()})
+        });
+        let panes: Vec<Value> = panes.collect();
         let conv = self.conv_at(0);
         let inbox = self.inbox();
         let named = |keys: &[usize]| -> Vec<String> {
@@ -4760,10 +4768,8 @@ impl Gray {
             "pane": {
                 "view": self.pane,
                 "width": self.pane_width,
-                "session": (self.talks[1].key != 0).then(|| &self.conv_at(1).session),
-                "rows": shown[1],
-                "draft": self.typed_in(1, cx),
             },
+            "grid": panes,
             "drawer": self.drawer,
             "worked": self.convs.iter().filter(|c| c.engine.is_some() && c.worked).count(),
             "session": conv.session,
@@ -4783,7 +4789,7 @@ impl Gray {
             "trouble": conv.trouble,
             "away": conv.away,
             "unconfigured": self.unconfigured,
-            "rows": shown[0],
+            "rows": shown,
             "following": self.talks[0].list.is_following_tail(),
             "ask": conv.ask.as_ref().map(|a| a.question()),
             "draft": self.typed_in(0, cx),
