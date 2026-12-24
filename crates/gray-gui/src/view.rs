@@ -3533,6 +3533,7 @@ impl Gray {
                     .child(self.icon_button("close-pane", GIcon::Close, "Close", Act::Unpane, cx)),
             )
             .child(body)
+            .children(self.commit_bar(id, window, cx))
             .into_any_element()
     }
 
