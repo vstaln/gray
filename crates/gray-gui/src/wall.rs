@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::app::{Act, Gray, complain};
 use crate::assets::ART;
 use crate::hexart::{self, Light};
-use crate::pictures::{self, Coming, House, PICTURES, Picture};
+use crate::pictures::{self, COLLECTIONS, Collection, Coming, Picture, Shown};
 use crate::settings::row;
 use crate::studio::Do;
 use crate::theme::{Ink, Skin, contrast, ink, painted, px, rgb_of, titled, worn_dark};
@@ -220,18 +220,18 @@ impl Gray {
         ink: &Ink,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let coming = pictures::coming(cx) == Some(picture.id);
+        let coming = pictures::coming(cx) == Some(picture.id.as_str());
         let name = if coming {
             "Downloading…"
         } else {
-            picture.title
+            &picture.title
         };
         let shown = img(picture.preview())
             .size_full()
             .object_fit(ObjectFit::Cover)
             .into_any_element();
         self.wall_tile(name, Some(shown), on || coming, ink)
-            .id(picture.id)
+            .id(picture.id.as_str())
             .tooltip(whole(picture.credit()))
             .on_click(
                 cx.listener(move |this, _, window, cx| this.hang_picture(picture, window, cx)),
@@ -245,7 +245,7 @@ impl Gray {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if pictures::coming(cx) == Some(picture.id) {
+        if pictures::coming(cx) == Some(picture.id.as_str()) {
             return;
         }
         let brought = cx.background_spawn(async move { picture.bring() });
@@ -254,7 +254,7 @@ impl Gray {
             let _ = this.update_in(cx, |this, window, cx| {
                 match brought {
                     Ok(path) => {
-                        let position = Some(picture.position).filter(|p| *p != "center");
+                        let position = Some(picture.position.as_str()).filter(|p| *p != "center");
                         let position = position.map(|p| json!(p));
                         let _ = this.prefs.clone().set(&["art_position"], position);
                         let path = json!(path.to_string_lossy());
@@ -266,29 +266,37 @@ impl Gray {
                 cx.defer(|cx| cx.set_global(Coming::default()));
             });
         });
-        cx.set_global(Coming(Some((picture.id, work))));
+        cx.set_global(Coming(Some((&picture.id, work))));
         cx.notify();
     }
 
-    fn collection(&self, chosen: Option<&str>, ink: &Ink, cx: &mut Context<Self>) -> Div {
-        let mut out = v_flex();
-        for house in House::ALL {
-            let mut cards = h_flex().flex_wrap().gap(px(12.)).pt(px(8.)).pb(px(8.));
-            for picture in PICTURES.iter().filter(|p| p.house == house) {
-                let on = chosen == Some(picture.id);
-                cards = cards.child(self.picture_card(picture, on, ink, cx));
-            }
-            out = out
-                .child(
-                    div()
-                        .pt(ink.gap(16.))
-                        .text_size(ink.size(13.))
-                        .text_color(ink.mute)
-                        .child(house.title()),
-                )
-                .child(cards);
+    fn collection(&self, chosen: Option<&str>, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {
+        let holds = |c: &Collection| c.pictures.iter().any(|p| chosen == Some(p.id.as_str()));
+        let asked = cx.try_global::<Shown>().and_then(|shown| shown.0);
+        let at = asked
+            .or_else(|| COLLECTIONS.iter().position(holds))
+            .unwrap_or(0);
+        let shown = COLLECTIONS.get(at)?;
+        let mut names = h_flex().flex_wrap().gap(px(4.)).pt(ink.gap(16.));
+        for (n, collection) in COLLECTIONS.iter().enumerate() {
+            names = names.child(
+                Button::new(("collection", n))
+                    .ghost()
+                    .small()
+                    .label(collection.name.clone())
+                    .selected(n == at)
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.set_global(Shown(Some(n)));
+                        cx.notify();
+                    })),
+            );
         }
-        out
+        let mut cards = h_flex().flex_wrap().gap(px(12.)).pt(px(8.)).pb(px(8.));
+        for picture in &shown.pictures {
+            let on = chosen == Some(picture.id.as_str());
+            cards = cards.child(self.picture_card(picture, on, ink, cx));
+        }
+        Some(v_flex().child(names).child(cards))
     }
 
     pub fn wall_rows(&self, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {
@@ -314,8 +322,8 @@ impl Gray {
                 cards.child(self.wall_card(&titled(name), Some(json!(name)), source, on, ink, cx));
         }
         let hung = own.as_ref().and_then(|own| {
-            let path = Path::new(&own.picture);
-            PICTURES.iter().find(|p| p.path() == path).map(|p| p.id)
+            let picture = pictures::hung(Path::new(&own.picture))?;
+            Some(picture.id.as_str())
         });
         if let Some(own) = own.as_ref().filter(|_| hung.is_none()) {
             let value = Some(json!(own.picture));
@@ -405,7 +413,7 @@ impl Gray {
                     .child(row("Strength", steps, ink)),
             )
         });
-        Some(div().child(out).child(self.collection(hung, ink, cx)))
+        Some(div().child(out).children(self.collection(hung, ink, cx)))
     }
 
     fn choose_wall(&mut self, window: &mut Window, cx: &mut Context<Self>) {

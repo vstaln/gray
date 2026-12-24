@@ -365,7 +365,7 @@ is appended per turn.
 
 `art_drawn`, `art_strength` and `art_position` say how it is shown, with the values that `drawn`, `strength` and `position` have in a theme.
 
-Settings > Appearance shows them all. Choose a picture there, or drop one on the page; a copy is kept in `~/.gray/gui/wallpapers`. "Make a theme from it" takes a dark and a light theme from the colors of the picture and opens them for you to change and save.
+Settings > Appearance shows them all. Choose a picture there, or drop one on the page; a copy is kept in `~/.gray/gui/wallpapers`. Collections of pictures come from wallpaper packs, which are folders in `~/.gray/wallpapers`, each with a `pack.json`; Gray itself ships none. "Make a theme from it" takes a dark and a light theme from the colors of the picture and opens them for you to change and save.
 
 `art_in_chats` keeps the same picture behind an open chat: `dimmed` or `off`.
 
