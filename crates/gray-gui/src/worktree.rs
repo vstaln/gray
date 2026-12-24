@@ -144,14 +144,26 @@ fn create(cwd: &Path, text: &str) -> Result<PathBuf, String> {
     let args = ["worktree", "add", "-b", &branch].map(std::ffi::OsStr::new);
     let mut args = args.to_vec();
     args.extend([root.as_os_str(), "HEAD".as_ref()]);
-    run(&project, &args)?;
+    let made = run(&project, &args).and_then(|_| {
+        remember(Record {
+            root: root.clone(),
+            project: project.clone(),
+            branch: branch.clone(),
+        })
+    });
+    if let Err(why) = made {
+        let undo = ["worktree", "remove", "--force"].map(std::ffi::OsStr::new);
+        let mut undo = undo.to_vec();
+        undo.push(root.as_os_str());
+        let _ = run(&project, &undo);
+        let _ = run(
+            &project,
+            &["branch", "-d", &branch].map(std::ffi::OsStr::new),
+        );
+        return Err(why);
+    }
     let under = cwd.strip_prefix(&project).map(|under| root.join(under));
     let inside = under.ok().filter(|p| p.is_dir());
-    remember(Record {
-        root: root.clone(),
-        project,
-        branch,
-    })?;
     Ok(inside.unwrap_or(root))
 }
 
