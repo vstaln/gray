@@ -219,7 +219,6 @@ pub(crate) fn on_agent_event(
         }
         AgentEvent::StepUsage { usage } => {
             super::note_cached(usage);
-            *lock(&super::STEP_USAGE) = Some(*usage);
             emit(
                 Event::Usage,
                 json!({

@@ -37,7 +37,6 @@ pub(crate) static CURRENT_REQ: Mutex<Option<Value>> = Mutex::new(None);
 pub(crate) static TURN_STATE_SLOT: Mutex<StdioTurnState> = Mutex::new(StdioTurnState::Idle);
 pub(crate) static CURRENT_SESSION: Mutex<Option<String>> = Mutex::new(None);
 pub(crate) static LAST_USAGE: Mutex<Option<Usage>> = Mutex::new(None);
-pub(crate) static STEP_USAGE: Mutex<Option<Usage>> = Mutex::new(None);
 static CACHED_AT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
 static WARMED: Mutex<Option<gray_core::cache_warm::WarmRefreshed>> = Mutex::new(None);
 

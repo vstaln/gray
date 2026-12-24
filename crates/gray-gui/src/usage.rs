@@ -75,7 +75,7 @@ impl Usage {
     }
 
     pub fn fill(&mut self, row: &Value) {
-        if let Some(used) = row["context_used"].as_f64().filter(|used| *used > 0.) {
+        if let Some(used) = row["context_used"].as_f64() {
             self.used = used;
         }
     }
@@ -83,6 +83,12 @@ impl Usage {
     fn expire(&mut self, row: &Value) {
         if let Some(left) = row["cache_left_ms"].as_u64() {
             self.until = Some(Instant::now() + Duration::from_millis(left));
+        }
+    }
+
+    pub fn compacted(&mut self, row: &Value) {
+        if let Some(used) = row["tokens_after"].as_f64() {
+            self.used = used;
         }
     }
 
@@ -94,13 +100,19 @@ impl Usage {
         }
         let read = count("cache_read_input_tokens").max(count("cached_tokens"));
         let told = usage["cache_reported"] == true || read + count("cache_write_input_tokens") > 0.;
-        self.used = used;
         self.cached = told.then(|| read / used * 100.);
     }
 
     pub fn step(&mut self, row: &Value) {
         self.limits(row);
-        self.look(&row["usage"]);
+        let usage = &row["usage"];
+        let count = |key: &str| usage[key].as_f64().unwrap_or_default();
+        let sent = count("input_tokens") + count("output_tokens");
+        let used = if sent > 0. { sent } else { count("total_tokens") };
+        if used > 0. {
+            self.used = used;
+        }
+        self.look(usage);
         self.until = self
             .cached
             .filter(|_| !self.keeps.is_zero())

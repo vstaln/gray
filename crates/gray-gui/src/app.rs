@@ -2648,7 +2648,10 @@ impl Gray {
             }
             "usage" => conv.usage.step(&row),
             "statuses" => conv.statuses = said(&row["statuses"]),
-            "compacted" => conv.turn().push(Kind::Compacted),
+            "compacted" => {
+                conv.usage.compacted(&row);
+                conv.turn().push(Kind::Compacted);
+            }
             "say" if row["kind"] == "in_turn" => return,
             "say" | "error" => {
                 let level = match row["level"].as_str() {
