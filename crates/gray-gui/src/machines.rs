@@ -3,8 +3,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{Sizable, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{Icon, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::{Map, Value, json};
@@ -47,6 +48,7 @@ pub struct Machines {
     roam: Option<Roam>,
     pub catalog_of: Option<String>,
     catalogs: HashMap<Option<String>, Catalog>,
+    place: Option<String>,
 }
 
 fn file() -> PathBuf {
@@ -64,7 +66,10 @@ impl Machines {
             sessions: sessions.as_array().cloned().unwrap_or_default(),
             ..Machine::default()
         };
+        let place = saved.remove("place");
+        let place = place.and_then(|p| Some(p.as_str()?.to_string()));
         Self {
+            place: place.filter(|p| p.is_empty() || list.contains_key(p)),
             list: list
                 .into_iter()
                 .filter(|(name, _)| remote::proper(name))
@@ -81,7 +86,35 @@ impl Machines {
             .collect();
         let mut saved = Map::new();
         saved.insert("machines".into(), list.into());
+        saved.insert("place".into(), json!(self.place));
         let _ = prefs::write_object(&file(), &saved);
+    }
+
+    pub fn show(&mut self, place: Option<String>) {
+        self.place = place;
+        self.save();
+    }
+
+    pub fn shows(&self, cwd: &Path) -> bool {
+        let Some(place) = &self.place else {
+            return true;
+        };
+        match remote::split(cwd) {
+            Some((machine, _)) => machine == *place,
+            None => place.is_empty(),
+        }
+    }
+
+    pub fn empty(&self) -> Option<String> {
+        let place = self.place.as_ref()?;
+        let Some(machine) = self.list.get(place) else {
+            return Some("No chats yet".into());
+        };
+        Some(match &machine.trouble {
+            Some(trouble) => trouble.clone(),
+            None if machine.asking => format!("Connecting to {place}"),
+            None => format!("No chats on {place} yet"),
+        })
     }
 
     pub fn working(&self, id: &str) -> Option<bool> {
@@ -163,6 +196,58 @@ impl Gray {
             .map(browse)
             .chain([more])
             .collect()
+    }
+
+    pub fn place_menu(&self, ink: &Ink, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let place = self.machines.place.clone();
+        let names: Vec<String> = self.machines.list.keys().cloned().collect();
+        let me = cx.weak_entity();
+        let title = match place.as_deref() {
+            None => "All chats".to_string(),
+            Some("") => "This computer".to_string(),
+            Some(name) => name.to_string(),
+        };
+        let icon = Icon::new(GIcon::ChevronDown);
+        let label = h_flex()
+            .min_w_0()
+            .gap(px(5.))
+            .child(div().min_w_0().truncate().child(title))
+            .child(icon.size(px(12.)).flex_none().text_color(ink.mute));
+        Button::new("place")
+            .ghost()
+            .px(px(6.))
+            .child(label)
+            .dropdown_menu(move |menu, _, _| {
+                let item = |name: String, act: Act| {
+                    let me = me.clone();
+                    PopupMenuItem::new(name).on_click(move |_, window, cx| {
+                        let act = act.clone();
+                        let _ = me.update(cx, |this, cx| this.act(act, window, cx));
+                    })
+                };
+                let show = |name: &str, to: Option<String>| {
+                    let on = place == to;
+                    item(name.into(), Act::Place(to)).checked(on)
+                };
+                let mut menu = menu
+                    .item(show("All chats", None))
+                    .item(show("This computer", Some(String::new())));
+                for name in &names {
+                    menu = menu.item(show(name, Some(name.clone())));
+                }
+                menu = menu.separator();
+                for name in &names {
+                    menu = menu.item(item(
+                        format!("New chat on {name}"),
+                        Act::Machine(name.clone()),
+                    ));
+                }
+                menu.item(item("Add a machine".into(), Act::Pick(Kinds::Machines)))
+            })
+    }
+
+    pub fn roams(&self) -> bool {
+        !self.machines.list.is_empty()
     }
 
     pub fn machine_choices(&self) -> Vec<Choice> {
@@ -381,6 +466,7 @@ impl Gray {
 
     pub fn forget_machine(&mut self, machine: &str, cx: &mut Context<Self>) {
         self.machines.list.remove(machine);
+        self.machines.place.take_if(|p| p == machine);
         self.machines.save();
         let name = machine.to_string();
         cx.background_executor()
@@ -602,14 +688,32 @@ impl Gray {
 
     pub fn machine_rows(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
         let rows = self.machines.list.iter().map(|(name, machine)| {
-            let gone = name.clone();
+            let (gone, there, new) = (name.clone(), name.clone(), name.clone());
+            let show = Button::new(SharedString::from(format!("show-{name}")))
+                .ghost()
+                .small()
+                .label("Show chats")
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.act(Act::Place(Some(there.clone())), window, cx)
+                }));
+            let start = Button::new(SharedString::from(format!("start-{name}")))
+                .ghost()
+                .small()
+                .label("New chat")
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.act(Act::Machine(new.clone()), window, cx)
+                }));
             let remove = Button::new(SharedString::from(format!("forget-{name}")))
                 .ghost()
                 .small()
                 .label("Remove")
                 .on_click(cx.listener(move |this, _, _, cx| this.forget_machine(&gone, cx)));
             v_flex()
-                .child(row(name.clone(), remove, ink))
+                .child(row(
+                    name.clone(),
+                    h_flex().gap(px(4.)).child(show).child(start).child(remove),
+                    ink,
+                ))
                 .when_some(machine.trouble.clone(), |s, trouble| {
                     s.child(div().py(ink.gap(6.)).text_color(ink.del).child(trouble))
                 })

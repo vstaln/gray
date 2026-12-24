@@ -615,10 +615,15 @@ impl Gray {
             .pl(px(18.))
             .pr(px(10.))
             .child(
-                div()
+                h_flex()
                     .flex_1()
+                    .min_w_0()
                     .font_weight(FontWeight::MEDIUM)
-                    .child(if archived { "Archived" } else { "Chats" }),
+                    .map(|s| match (archived, self.roams()) {
+                        (true, _) => s.child("Archived"),
+                        (false, true) => s.ml(px(-6.)).child(self.place_menu(&ink, cx)),
+                        (false, false) => s.child("Chats"),
+                    }),
             )
             .child(
                 Button::new("chats-more")

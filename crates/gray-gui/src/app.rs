@@ -333,6 +333,7 @@ pub enum Act {
     Branch(String, bool),
     Browse,
     Machine(String),
+    Place(Option<String>),
     Roam(String, String),
     Mend(String, Cure),
     Model(String, String),
@@ -3525,6 +3526,7 @@ impl Gray {
                 | Act::Renamed
                 | Act::Archive(_)
                 | Act::Archived
+                | Act::Place(_)
         ) {
             self.drawer = false;
         }
@@ -3805,6 +3807,12 @@ impl Gray {
                 self.save_window();
             }
             Act::Archived => self.show_archived = !self.show_archived,
+            Act::Place(place) => {
+                self.machines.show(place);
+                self.settings = None;
+                self.drawer = window.viewport_size().width < px(NARROW);
+                self.sidebar = true;
+            }
             Act::Pin(id) => {
                 match self.pinned.iter().position(|p| *p == id) {
                     Some(at) => {
@@ -4623,6 +4631,7 @@ impl Gray {
         self.pinned
             .iter()
             .filter_map(|id| self.sessions.iter().position(|s| s.id == *id))
+            .filter(|i| self.machines.shows(&self.sessions[*i].cwd))
             .collect()
     }
 
@@ -4630,7 +4639,9 @@ impl Gray {
         let mut rest: Vec<usize> = (0..self.sessions.len())
             .filter(|i| {
                 let id = &self.sessions[*i].id;
-                !self.pinned.contains(id) && self.archived.contains(id) == self.show_archived
+                self.machines.shows(&self.sessions[*i].cwd)
+                    && !self.pinned.contains(id)
+                    && self.archived.contains(id) == self.show_archived
             })
             .collect();
         if self.prefs.group() == "project" {
@@ -4667,6 +4678,9 @@ impl Gray {
                 last = Some(label);
             }
             side.push(Side::Session(i));
+        }
+        if let Some(why) = self.machines.empty().filter(|_| side.is_empty()) {
+            side.push(Side::Label(why));
         }
         let alike =
             |(a, b): &(&Side, &Side)| matches!(a, Side::Label(_)) == matches!(b, Side::Label(_));
