@@ -31,6 +31,7 @@ use crate::live::{self, Sight};
 use crate::machines::{self, Machines};
 use crate::model::{self, Fold, Kind, Level, Row, Shrunk, Turn, clock, day, text_of};
 use crate::pages::{self, Pages};
+use crate::parcel;
 use crate::plugins::{self, Field, Plugin};
 use crate::prefs::{self, COMMANDS, Prefs, Shortcut, ZOOM};
 use crate::recall::{self, Recall};
@@ -45,6 +46,7 @@ use crate::update;
 use crate::usage::Usage;
 use crate::view::Carried;
 use crate::views::{self, Place};
+use crate::worktree;
 
 actions!(gray, [Dismiss, Complete]);
 
@@ -100,10 +102,10 @@ fn bind_keys(base: &[KeyBinding], prefs: &Prefs, cx: &mut App) {
 
 pub const RECENT: &str = "*recent";
 
-fn said(statuses: &Value) -> Vec<String> {
-    let texts = statuses.as_object().into_iter().flat_map(|s| s.values());
+fn said(statuses: &Value) -> Vec<(String, String)> {
+    let texts = statuses.as_object().into_iter().flatten();
     texts
-        .filter_map(|t| Some(t.as_str()?.to_string()))
+        .filter_map(|(k, t)| Some((k.clone(), t.as_str()?.to_string())))
         .collect()
 }
 
@@ -152,6 +154,7 @@ pub struct Session {
     pub id: String,
     pub cwd: PathBuf,
     pub title: String,
+    pub model: String,
     pub at: u64,
     pub cut: bool,
 }
@@ -274,7 +277,7 @@ pub struct Conv {
     pub usage: Usage,
     pub warned: bool,
     pub compacting: Option<u64>,
-    pub statuses: Vec<String>,
+    pub statuses: Vec<(String, String)>,
     pub wake: Option<String>,
     pub ask: Option<Ask>,
     pub files: Vec<PathBuf>,
@@ -288,6 +291,8 @@ pub struct Conv {
     misread: bool,
     rest: Option<Instant>,
     pub away: Option<String>,
+    pub isolate: bool,
+    pub creating: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -342,7 +347,9 @@ pub enum Act {
     Pane(&'static str),
     Page(String),
     PageDo(String, Vec<String>, bool),
-    PageEdit(String, Vec<String>, String),
+    PageEdit(String, Vec<String>, String, String),
+    PageSub(String, Vec<String>),
+    PageRun(String, String),
     PageFold(String),
     Draft(String),
     Subagent(String),
@@ -383,6 +390,7 @@ pub enum Act {
     Renamed,
     Archive(String),
     Archived,
+    RemoveWorktree(String),
     Settings,
     Tab(Tab),
     Account(Account),
@@ -456,7 +464,7 @@ pub struct Gray {
     pub home: bool,
     pub boxed: bool,
     resume: Option<Option<String>>,
-    drafts: Map<String, Value>,
+    pub(crate) drafts: Map<String, Value>,
     places: HashMap<String, (Row, Pixels)>,
     pub unread: BTreeSet<String>,
     pub live: HashMap<String, bool>,
@@ -502,6 +510,10 @@ pub struct Gray {
     pub sidebar_width: f32,
     pub drawer: bool,
     pub pane: Option<&'static str>,
+    minute: u64,
+    pub stopping: HashMap<String, Option<String>>,
+    pub stop_asked: Option<Instant>,
+    pub jobs_side: usize,
     pub pane_width: f32,
     pub drawer_height: f32,
     pub painted: (f32, f32, bool),
@@ -576,10 +588,11 @@ pub fn home() -> PathBuf {
 }
 
 pub fn folder_name(path: &Path) -> String {
+    let path = &worktree::project_of(path);
     if let Some(name) = machines::named(path) {
         return name;
     }
-    if path == home() {
+    if *path == home() {
         return "Home".into();
     }
     path.file_name().map_or_else(
@@ -879,6 +892,10 @@ impl Gray {
             intro_started: crate::basics::on("intro", true).then(Instant::now),
             intro_done: !crate::basics::on("intro", true),
             boxed: true,
+            minute: 0,
+            stopping: HashMap::new(),
+            stop_asked: None,
+            jobs_side: 0,
             resume: None,
             drafts,
             places: HashMap::new(),
@@ -1019,12 +1036,15 @@ impl Gray {
                         this.tell_torn(window, cx);
                     }
                     let mut moved = false;
+                    let minute = model::now() / 60_000;
+                    let turned = std::mem::replace(&mut this.minute, minute) != minute;
                     this.wakes.read();
                     for conv in &mut this.convs {
                         let wake = conv.session.as_ref().and_then(|id| this.wakes.next(id));
                         moved |= wake != conv.wake;
                         conv.wake = wake;
                         moved |= conv.running || conv.usage.ticked();
+                        moved |= turned && crate::limits::counting(&conv.turns);
                         if conv.ready && conv.engine.is_some() && conv.usage.lapsed() {
                             conv.post("status", json!({"type": "status"}));
                         }
@@ -1138,7 +1158,7 @@ impl Gray {
         self.redraft(slot, text, cx);
     }
 
-    fn redraft(&mut self, slot: String, text: String, cx: &mut Context<Self>) {
+    pub(crate) fn redraft(&mut self, slot: String, text: String, cx: &mut Context<Self>) {
         if self.draft(&slot) == text {
             return;
         }
@@ -1150,7 +1170,7 @@ impl Gray {
         self.keep(cx);
     }
 
-    fn draft(&self, slot: &str) -> &str {
+    pub(crate) fn draft(&self, slot: &str) -> &str {
         self.drafts
             .get(slot)
             .and_then(Value::as_str)
@@ -1741,7 +1761,7 @@ impl Gray {
 
     fn record(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(id) = self.recording.clone() else {
-            return false;
+            return self.stop_picked(key, cx);
         };
         let held = key.modifiers;
         let bare = !held.control && !held.alt && !held.platform;
@@ -2112,7 +2132,7 @@ impl Gray {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let cwd = reading_dir(&cwd);
+        let cwd = reading_dir(&worktree::project_of(&cwd));
         let blank = self
             .convs
             .iter()
@@ -2218,6 +2238,9 @@ impl Gray {
 
     fn came_back(&mut self, away_secs: u64) {
         for key in self.talks.each_ref().map(|t| t.key) {
+            if self.known(key).is_some_and(|c| self.subagent(c).is_some()) {
+                continue;
+            }
             if let Some(conv) = self.by_key(key).filter(|c| c.ready && !c.running) {
                 conv.post(
                     "returned",
@@ -2290,6 +2313,7 @@ impl Gray {
                                     }
                                     conv.usage.saved(&answers[0]);
                                     let mut turns = model::from_history(items);
+                                    crate::limits::restore(conv.session.as_deref(), &mut turns);
                                     if working == Some(true) {
                                         follow::resume(&mut turns, items);
                                     }
@@ -2360,6 +2384,7 @@ impl Gray {
                                 .map(|l| l.trim().to_string())
                                 .next()
                                 .unwrap_or_else(|| "Untitled".into()),
+                            model: text_of(s, "model"),
                             at: s["last_message_at"].as_u64().unwrap_or_default(),
                             cut: cut_off(s),
                         })
@@ -2634,6 +2659,12 @@ impl Gray {
             }
         }
         let tells = self.prefs.shows("cache_misses");
+        if matches!(kind.as_str(), "turn_end" | "tool_result" | "statuses")
+            && let Some(session) = self.known(key).and_then(|c| c.session.clone())
+        {
+            let name = row["name"].as_str().unwrap_or_default();
+            self.pages.touch(&session, &kind, name);
+        }
         let Some(conv) = self.by_key(key) else {
             return;
         };
@@ -2832,6 +2863,7 @@ impl Gray {
                     Some("history") if ok && !conv.running => {
                         if let Some(items) = row["items"].as_array() {
                             let mut turns = model::from_history(items);
+                            crate::limits::restore(conv.session.as_deref(), &mut turns);
                             if turns.len() == conv.turns.len() {
                                 for (new, old) in turns.iter_mut().zip(&conv.turns) {
                                     new.open = old.open;
@@ -2915,6 +2947,9 @@ impl Gray {
     }
 
     fn lost(&mut self, key: usize, reason: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.rejoins(key, &reason, cx) {
+            return;
+        }
         let far = self.known(key).is_some_and(|c| remote::far(&c.cwd));
         let taken = !far && reason.contains(follow::TAKEN);
         let reason = match far && reason.contains(follow::TAKEN) {
@@ -3075,8 +3110,14 @@ impl Gray {
         }
         let all = self.choices(kind, cx);
         let at = self.picker.as_ref().map_or(0, |p| p.at);
+        let mut kept = None;
         if let Some(picker) = &mut self.picker {
             picker.all = all;
+            if kind == Kinds::Subagents {
+                let held = picker.shown.get(picker.at);
+                let held = held.map(|c| (c.title.clone(), c.group));
+                kept = Some((held, picker.scroll.offset()));
+            }
         }
         self.filter(cx);
         if let Some(picker) = self
@@ -3085,6 +3126,16 @@ impl Gray {
             .filter(|_| matches!(kind, Kinds::Subagents | Kinds::Accounts))
         {
             picker.at = at.min(picker.shown.len().saturating_sub(1));
+            if let Some((held, offset)) = kept {
+                let same = |c: &Choice| {
+                    held.as_ref()
+                        .is_some_and(|(title, group)| *title == c.title && *group == c.group)
+                };
+                if let Some(found) = picker.shown.iter().position(same) {
+                    picker.at = found;
+                }
+                picker.scroll.set_offset(offset);
+            }
         }
     }
 
@@ -3260,7 +3311,11 @@ impl Gray {
             Kinds::Roam => self.roam_choices(),
             Kinds::Password => Vec::new(),
             Kinds::Connect => self.join_choices(),
-            Kinds::Folders => self.folder_choices(),
+            Kinds::Folders => {
+                let mut out = self.folder_choices();
+                out.retain(|c| !matches!(&c.act, Act::Folder(p) if worktree::of(p).is_some()));
+                out
+            }
             Kinds::Branches => {
                 let now = self.branch.as_deref();
                 let mut out: Vec<Choice> = git::branches(&self.conv_at(0).cwd)
@@ -3581,15 +3636,19 @@ impl Gray {
     }
 
     pub fn model_name(&self, conv: &Conv) -> String {
-        let matching = |p: &&Value| conv.provider.is_empty() || p["id"] == conv.provider.as_str();
+        self.model_called(&conv.model, &conv.provider)
+    }
+
+    pub fn model_called(&self, model: &str, provider: &str) -> String {
+        let matching = |p: &&Value| provider.is_empty() || p["id"] == provider;
         self.providers()
             .filter(matching)
             .chain(self.providers())
             .flat_map(|p| p["models"].as_array().into_iter().flatten())
-            .find(|m| m["id"] == conv.model.as_str())
+            .find(|m| m["id"] == model)
             .and_then(|m| m["name"].as_str())
             .filter(|n| !n.is_empty())
-            .unwrap_or(conv.model.rsplit('/').next().unwrap_or_default())
+            .unwrap_or(model.rsplit('/').next().unwrap_or_default())
             .to_string()
     }
 
@@ -3813,6 +3872,9 @@ impl Gray {
     }
 
     pub fn act(&mut self, act: Act, window: &mut Window, cx: &mut Context<Self>) {
+        if let Act::StopSubagents(runs) = act {
+            return self.stop_subagents(runs, cx);
+        }
         let mut split = self.split.take();
         if let Some(picker) = self.picker.take() {
             if picker.kind == Kinds::Slash {
@@ -3857,7 +3919,11 @@ impl Gray {
                 None => {}
             },
             Act::Pane(id) => {
-                let open = !self.home && self.settings.is_none() && self.pane == Some(id);
+                let mut open = !self.home && self.settings.is_none() && self.pane == Some(id);
+                if id == "jobs" {
+                    open &= self.jobs_side == self.at;
+                    self.jobs_side = self.at;
+                }
                 self.home = false;
                 self.settings = None;
                 self.pane = (!open).then_some(id);
@@ -3866,7 +3932,9 @@ impl Gray {
             }
             Act::Page(id) => self.show_page(id, window, cx),
             Act::PageDo(id, argv, sure) => self.page_do(id, argv, sure, window, cx),
-            Act::PageEdit(id, argv, text) => self.page_edit(id, argv, text, window, cx),
+            Act::PageEdit(id, argv, text, hint) => self.page_edit(id, argv, text, hint, window, cx),
+            Act::PageSub(id, argv) => self.page_sub(id, argv, window, cx),
+            Act::PageRun(chat, line) => self.page_run_in(chat, line, window, cx),
             Act::PageFold(id) => self.page_fold(id, cx),
             Act::Draft(text) => {
                 self.act(Act::New, window, cx);
@@ -3885,7 +3953,9 @@ impl Gray {
                 self.act(Act::File(path), window, cx);
                 self.goto = Some(line);
             }
-            Act::Reveal(path) if remote::far(&path) => {}
+            Act::Reveal(path) if remote::far(&path) => {
+                complain(remote::NOT_YET.into(), window, cx);
+            }
             Act::Reveal(path) => cx.open_with_system(&path),
             Act::Add(path) => {
                 self.at = 0;
@@ -3926,7 +3996,6 @@ impl Gray {
             }
             Act::Leave(side) => self.close_side(side, window, cx),
             Act::Subagent(run) => self.open_subagent(&run, window, cx),
-            Act::StopSubagents(runs) => self.stop_subagents(runs, window, cx),
             Act::Main => {
                 if let Some(id) = self
                     .main
@@ -4136,7 +4205,6 @@ impl Gray {
                     });
                 }
             }
-            Act::Rename(id) if self.far_away(&id, window, cx) => {}
             Act::Rename(id) => {
                 let title = self.sessions.iter().find(|s| s.id == id);
                 let title = title.map(|s| s.title.clone()).unwrap_or_default();
@@ -4168,7 +4236,9 @@ impl Gray {
             Act::Renamed => {
                 if let Some((id, input, _)) = self.renaming.take() {
                     let said = input.read(cx).value().to_string();
-                    self.rename(&id, &said, cx);
+                    if !self.rename_far(&id, &said, window, cx) {
+                        self.rename(&id, &said, cx);
+                    }
                     self.refocus(window, cx);
                 }
             }
@@ -4181,6 +4251,7 @@ impl Gray {
                 flash::show(if back { "Restored" } else { "Archived" }, cx);
                 self.save_window();
             }
+            Act::RemoveWorktree(id) => self.remove_worktree(&id, window, cx),
             Act::Archived => self.show_archived = !self.show_archived,
             Act::Place(place) => {
                 self.machines.show(place);
@@ -4287,8 +4358,9 @@ impl Gray {
                     self.conv_mut().trouble = None;
                 }
             }
+            Act::StopSubagents(_) => {}
             Act::StopJob(id) => {
-                self.at = 0;
+                self.at = self.jobs_side;
                 self.conv_mut().stop_job(&id);
             }
             Act::Slash(name) => {
@@ -4366,7 +4438,7 @@ impl Gray {
     }
 
     pub fn attach(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
-        if self.no_files(paths, window, cx) {
+        if self.send_files(paths, window, cx) {
             return;
         }
         if let [folder] = paths
@@ -4377,10 +4449,7 @@ impl Gray {
             return self.act(Act::Folder(folder.clone()), window, cx);
         }
         for path in paths {
-            let image = path
-                .extension()
-                .is_some_and(|e| IMAGES.contains(&e.to_string_lossy().to_lowercase().as_str()));
-            if image {
+            if parcel::picture(path) {
                 let files = &mut self.conv_mut().files;
                 if !files.contains(path) {
                     files.push(path.clone());
@@ -4463,10 +4532,14 @@ impl Gray {
 
     pub fn carry_on(&mut self, side: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.at = side;
+        if self.awaits_files(false, window, cx) {
+            return;
+        }
         let mut line = format!("continue {}", self.typed_in(side, cx).trim());
         let conv = self.conv_mut();
         conv.warned = false;
         for file in std::mem::take(&mut conv.files) {
+            let file = remote::split(&file).map_or(file, |(_, path)| path);
             line.push_str(&format!("\n{}", file.display()));
         }
         self.fill("", window, cx);
@@ -4503,7 +4576,10 @@ impl Gray {
         if self.adrift(self.conv().key, window, cx) {
             return;
         }
-        if self.holds_cold(&text, cx) {
+        if self.awaits_files(true, window, cx) || self.holds_cold(&text, cx) {
+            return;
+        }
+        if self.isolating(&text, window, cx) {
             return;
         }
         self.recall = None;
@@ -5104,12 +5180,15 @@ impl Gray {
             })
             .collect();
         if self.prefs.group() == "project" {
-            let first: HashMap<&Path, usize> = rest
+            let first: HashMap<PathBuf, usize> = rest
                 .iter()
                 .rev()
-                .map(|i| (self.sessions[*i].cwd.as_path(), *i))
+                .map(|i| (worktree::project_of(&self.sessions[*i].cwd), *i))
                 .collect();
-            rest.sort_by_key(|i| first.get(self.sessions[*i].cwd.as_path()).copied());
+            rest.sort_by_key(|i| {
+                let project = worktree::project_of(&self.sessions[*i].cwd);
+                first.get(&project).copied()
+            });
         }
         let mut out = self.pinned();
         out.append(&mut rest);
@@ -5192,6 +5271,7 @@ impl Gray {
                     json!({"compacted": [s.before, s.after], "summary": s.summary.len()})
                 }
                 Kind::Fresh => json!("fresh"),
+                Kind::Goal(note) => json!({"goal": note.title, "count": note.count}),
                 Kind::Relay {
                     from,
                     name,
@@ -5269,7 +5349,7 @@ impl Gray {
             "effort": conv.effort,
             "efforts": self.efforts(),
             "usage": conv.usage.rows(),
-            "statuses": conv.statuses,
+            "statuses": conv.statuses.iter().map(|(_, t)| t).collect::<Vec<_>>(),
             "wake": conv.wake,
             "jobs": conv.jobs.shown(),
             "trouble": conv.trouble,
@@ -5364,7 +5444,7 @@ impl Conv {
         self.reading == 0 && self.rest.is_none_or(|until| Instant::now() >= until)
     }
 
-    fn slot(&self) -> String {
+    pub(crate) fn slot(&self) -> String {
         match &self.session {
             Some(id) if !self.blank() => id.clone(),
             _ => {
@@ -5416,6 +5496,12 @@ impl Conv {
 
     pub fn live(&self) -> bool {
         self.engine.is_some()
+    }
+
+    pub fn again(&self) {
+        if let Some(engine) = &self.engine {
+            engine.again();
+        }
     }
 
     pub fn hurry(&self) {
@@ -5538,16 +5624,33 @@ impl Conv {
             turn.running = true;
             return;
         }
+        let noted = |t: &&mut Turn| {
+            !t.running
+                && t.duration.is_none()
+                && !t.items.is_empty()
+                && t.items.iter().all(|i| matches!(i.kind, Kind::Goal(_)))
+        };
+        if let Some(turn) = self.turns.last_mut().filter(noted) {
+            turn.running = true;
+            turn.confirmed = true;
+            items.into_iter().flatten().for_each(|i| turn.ask(i));
+            return;
+        }
         let ago = row["ago"].as_u64().unwrap_or_default();
         let mut turn = Turn::new(model::now().saturating_sub(ago));
         turn.running = true;
         turn.confirmed = true;
         match items {
+            Some(items) if items.is_empty() => {
+                turn.woke(&text_of(row, "prompt"));
+            }
             Some(items) => items.iter().for_each(|i| turn.ask(i)),
             None => {
                 let text = text_of(row, "prompt");
                 let files = self.unqueue(&text);
-                turn.push(Kind::User { text, files });
+                if !turn.woke(&text) {
+                    turn.push(Kind::User { text, files });
+                }
             }
         }
         self.turns.push(turn);
@@ -5570,8 +5673,29 @@ impl Conv {
         if quiet && level == Level::Info {
             return;
         }
+        if let Some(note) = model::GoalNote::read(&text) {
+            if model::GoalNote::repeat(&mut self.turns, &note) {
+                return;
+            }
+            let ended = !self.running
+                && note.id.is_empty()
+                && self
+                    .turns
+                    .last()
+                    .and_then(|t| t.items.last())
+                    .is_some_and(|i| !matches!(i.kind, Kind::User { .. }));
+            if ended {
+                self.turns.push(Turn::new(model::now()));
+            }
+            self.turn().push(Kind::Goal(note));
+            return;
+        }
         if (self.rewriting || quiet) && !self.running {
             window.push_notification(Notification::new().message(text), cx);
+            return;
+        }
+        if level == Level::Info && crate::limits::carried_on(&mut self.turns, &text) {
+            crate::limits::remember(self.session.as_deref(), &self.turns);
             return;
         }
         let turn = self.turn();
@@ -5591,6 +5715,7 @@ impl Conv {
             return;
         }
         turn.push(Kind::Notice { level, text });
+        crate::limits::remember(self.session.as_deref(), &self.turns);
     }
 }
 

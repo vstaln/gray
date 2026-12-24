@@ -16,12 +16,13 @@ use gpui_kit::*;
 
 use crate::remote;
 use crate::theme::{px, scale};
+use crate::worktree;
 use serde_json::{Value, json};
 
 use crate::actions;
 use crate::app::{
     self, Act, Gray, Kinds, NARROW, NO_MODEL, PANE, Prompt, RECENT, SIDEBAR, Side, TIGHT,
-    effort_name, folder_name, sidebar_width,
+    effort_name, folder_name, home, sidebar_width,
 };
 use crate::aside;
 use crate::brands;
@@ -35,10 +36,11 @@ use crate::grid::Way;
 use crate::icons::GIcon;
 use crate::lens;
 use crate::model::{
-    self, Item, Kind, Level, Picture, READS, Row, SEARCHES, Tool, ago, text_of, took,
+    self, Item, Kind, Level, Picture, READS, Report, Row, SEARCHES, Tool, ago, text_of, took,
 };
 use crate::pages;
 use crate::plugins;
+use crate::prefs;
 use crate::shell::Verb;
 use crate::studio::WIDE;
 use crate::subagents::Subagent;
@@ -454,6 +456,17 @@ fn faded(text: AnyElement, rest: Hsla, hover: Hsla, group: &'static str) -> Div 
         )
 }
 
+pub fn whole_only(high: Pixels) -> Div {
+    h_flex()
+        .min_w_0()
+        .h(high)
+        .flex_wrap()
+        .content_start()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .child(div().w_0().h_full())
+}
+
 pub fn whole(title: String) -> impl Fn(&mut Window, &mut App) -> AnyView {
     move |window, cx| {
         let title = title.clone();
@@ -855,8 +868,9 @@ impl Gray {
         let pinned = self.pinned.contains(&id);
         let archived = self.archived.contains(&id);
         let here = |s: &&app::Session| s.id == id;
-        let far = self.sessions.iter().find(here);
-        let far = far.is_some_and(|s| remote::far(&s.cwd));
+        let tree = self.sessions.iter().find(here);
+        let tree = tree.and_then(|s| worktree::of(&s.cwd));
+        let tree = tree.is_some_and(|w| w.root.is_dir());
         move |menu, _, _| {
             let item = |name, icon: GIcon, act: fn(String) -> Act| {
                 choice(&me, name, act(id.clone())).icon(icon)
@@ -869,15 +883,16 @@ impl Gray {
                     GIcon::Pin,
                     Act::Pin,
                 ))
-                .when(!far, |menu| {
-                    menu.item(item("Rename", GIcon::Compose, Act::Rename))
-                })
+                .item(item("Rename", GIcon::Compose, Act::Rename))
                 .item(item(
                     if archived { "Unarchive" } else { "Archive" },
                     GIcon::Archive,
                     Act::Archive,
                 ))
-                .when(!far, |menu| aside::items(menu, &me, &id))
+                .map(|menu| aside::items(menu, &me, &id))
+                .when(tree, |menu| {
+                    menu.item(item("Remove worktree", GIcon::Branch, Act::RemoveWorktree))
+                })
         }
     }
 
@@ -978,7 +993,35 @@ impl Gray {
                     .into_any_element()
             }),
         };
-        let folder = folder_name(&session.cwd);
+        let (model, from) = conv
+            .filter(|c| !c.model.is_empty())
+            .map_or((&*session.model, ""), |c| (&*c.model, &*c.provider));
+        let folder = (model.is_empty() || session.cwd != home()).then(|| {
+            let folder = folder_name(&session.cwd);
+            match worktree::label(&session.cwd) {
+                Some(branch) => format!("{folder} · {branch}"),
+                None => folder,
+            }
+        });
+        let place = match model.is_empty() {
+            true => div().min_w_0().truncate().children(folder),
+            false => {
+                let name = self.model_called(model, from);
+                let name = name.split(" (").next().unwrap_or_default().to_string();
+                let logo = brands::logo(brands::serving(model, &name, from), 12., &ink);
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(5.))
+                    .child(div().flex_none().opacity(0.7).child(logo))
+                    .child(div().min_w_0().truncate().child(name))
+                    .children(folder.map(|folder| {
+                        whole_only(ink.size(18.))
+                            .flex_1()
+                            .child(div().flex_none().pl(px(5.)).child(folder))
+                    }))
+            }
+        };
         let card =
             v_flex()
                 .id(SharedString::from(format!("s-{id}")))
@@ -1044,7 +1087,7 @@ impl Gray {
                         .gap(px(8.))
                         .text_size(ink.size(12.))
                         .text_color(ink.mute)
-                        .child(div().min_w_0().truncate().child(folder))
+                        .child(place)
                         .children(when.map(|when| div().flex_none().child(when))),
                 )
                 .context_menu(menu);
@@ -1300,8 +1343,17 @@ impl Gray {
             Row::Item(t, i) => conv.turns[t].items[i].asks(),
             _ => false,
         };
+        let listed = match row {
+            Row::Item(t, i) if conv.turns[t].reported(i) => match previous {
+                Some(Row::Group(..)) => true,
+                Some(Row::Item(u, j)) => u == t && j + 1 == i && conv.turns[t].reported(j),
+                _ => false,
+            },
+            _ => false,
+        };
         let gap = match row {
             Row::Foot(_) => 8.,
+            _ if listed => 4.,
             _ if user(row) => 40.,
             _ if step(row) && previous.is_some_and(step) => 4.,
             _ if step(row) && matches!(previous, Some(Row::Head(_))) => 6.,
@@ -1328,7 +1380,7 @@ impl Gray {
             .px(px(20.))
             .pt(ink.gap(if ix == 0 { 20. } else { gap }))
             .when(ix + 1 == rows.len(), |s| {
-                s.pb(ink.gap(32.) + self.talks[side].slack)
+                s.pb(ink.gap(32.).max(px(crate::fade::HEIGHT + 4.)) + self.talks[side].slack)
             })
             .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                 let here = Some((side, ix));
@@ -1899,6 +1951,44 @@ impl Gray {
                     .into_any_element()
             }
             Kind::Fresh => ruled("New conversation", ink),
+            Kind::Goal(note) => {
+                let line = || div().flex_1().min_w(px(12.)).h(px(1.)).bg(ink.line);
+                let (title, goal) = (note.title.clone(), note.id.clone());
+                h_flex()
+                    .id(id("goal"))
+                    .w_full()
+                    .min_w_0()
+                    .py(px(8.))
+                    .gap(px(12.))
+                    .text_size(ink.size(13.))
+                    .text_color(ink.mute)
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.at = side;
+                        this.open_goal(&title, &goal, window, cx)
+                    }))
+                    .child(line())
+                    .child(
+                        h_flex()
+                            .min_w_0()
+                            .gap(px(8.))
+                            .child(Icon::new(GIcon::Chart).size(px(14.)).flex_none())
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_color(ink.text)
+                                    .child("Continuing goal"),
+                            )
+                            .when(!note.title.is_empty(), |s| {
+                                s.child(div().min_w_0().truncate().child(note.title.clone()))
+                            })
+                            .when_some(note.count, |s, (done, total)| {
+                                s.child(div().flex_none().child(format!("{done} of {total}")))
+                            }),
+                    )
+                    .child(line())
+                    .into_any_element()
+            }
             Kind::Relay {
                 from,
                 name,
@@ -1966,9 +2056,15 @@ impl Gray {
                     false => (GIcon::Bot, format!("Subagent {}", report.name)),
                 };
                 let glyph = Icon::new(icon).size(px(14.)).text_color(color);
+                let turn = &conv.turns[t];
                 if report.stopped() {
-                    title.push_str(", stopped");
-                } else if report.failed && !report.event {
+                    if !turn.all_like(i, Report::stopped) {
+                        title.push_str(", stopped");
+                    }
+                } else if report.failed
+                    && !report.event
+                    && !turn.all_like(i, |r| r.failed && !r.stopped())
+                {
                     title.push_str(", failed");
                 }
                 if report.took > 0 {
@@ -2000,6 +2096,12 @@ impl Gray {
                     ink,
                     cx,
                 )
+            }
+            Kind::Notice { text, .. } if crate::limits::parse(text).is_some() => {
+                match crate::limits::parse(text) {
+                    Some(limit) => self.limit_card(side, t, i, &limit, ink, cx),
+                    None => div().into_any_element(),
+                }
             }
             Kind::Notice { level, text } if text.starts_with(HEADS_UP) => {
                 let color = match level {
@@ -2045,6 +2147,16 @@ impl Gray {
                 text,
             } if text.starts_with(CARD) => {
                 card(id("card").into(), text, ink, cx).into_any_element()
+            }
+            Kind::Notice { text, .. }
+                if text == model::RESET || text.starts_with(model::RESUMED) =>
+            {
+                div()
+                    .text_size(ink.size(13.))
+                    .line_height(ink.size(20.))
+                    .text_color(ink.mute)
+                    .child(text.clone())
+                    .into_any_element()
             }
             Kind::Notice { level, text } => div()
                 .text_size(ink.size(14.))
@@ -2454,7 +2566,8 @@ impl Gray {
             .when(filled, |s| s.flex_1().min_h_0())
             .overflow_y_scroll()
             .track_scroll(&picker.scroll)
-            .p(px(8.));
+            .p(px(8.))
+            .when(agents, |s| s.mt(px(8.)).pt(px(0.)));
         let trouble = match picker.kind {
             Kinds::Connect => self.join_said(),
             kind => self.machines.trouble(kind),
@@ -2485,6 +2598,37 @@ impl Gray {
                 }
                 _ => None,
             };
+            let run = match &choice.act {
+                Act::Subagent(run) if choice.group == "Working" => Some(run.clone()),
+                _ => None,
+            };
+            let asked = run.as_ref().and_then(|run| self.stopping.get(run));
+            let refused = asked.and_then(Clone::clone);
+            let stop = run.map(|run| {
+                let going = matches!(asked, Some(None));
+                let keys = prefs::label("secondary-backspace");
+                let button = Button::new(("stop-one", i))
+                    .outline()
+                    .small()
+                    .rounded(ink.round)
+                    .label(if going { "Stopping" } else { "Stop" })
+                    .disabled(going)
+                    .tooltip(format!("Stop only this one ({keys})"))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.act(Act::StopSubagents(vec![run.clone()]), window, cx)
+                    }));
+                div()
+                    .flex_none()
+                    .w(ink.row(84.))
+                    .flex()
+                    .justify_end()
+                    .when(i != picker.at && asked.is_none(), |s| {
+                        s.invisible().group_hover("choice", |s| s.visible())
+                    })
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(button)
+            });
             let heading = (choice.group != group).then_some(choice.group);
             group = choice.group;
             body = body.child(
@@ -2504,6 +2648,7 @@ impl Gray {
                     .child(
                         h_flex()
                             .id(("choice", i))
+                            .group("choice")
                             .when(!agents, |s| s.h(ink.row(34.)))
                             .when(agents, |s| s.min_h(ink.row(34.)).py(ink.gap(6.)))
                             .px(px(10.))
@@ -2537,7 +2682,13 @@ impl Gray {
                                                 .text_ellipsis()
                                                 .child(said)
                                         }),
-                                    ),
+                                    )
+                                    .children(refused.map(|why| {
+                                        div()
+                                            .text_size(ink.size(12.))
+                                            .text_color(ink.del)
+                                            .child(why)
+                                    })),
                             )
                             .when(!laned, |s| {
                                 s.child(
@@ -2553,11 +2704,41 @@ impl Gray {
                             .when(models && choice.icon == GIcon::Check, |s| {
                                 s.child(Icon::new(GIcon::Check).size(px(14.)))
                             })
-                            .children(state),
+                            .children(state)
+                            .children(stop),
                     ),
             );
         }
         Some(body.into_any_element())
+    }
+
+    fn search_row(&self, kind: Kinds, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        let input = Input::new(&self.search)
+            .appearance(false)
+            .text_size(ink.size(14.));
+        let running = match kind {
+            Kinds::Subagents => self.stoppable().len(),
+            _ => 0,
+        };
+        let asking = self
+            .stop_asked
+            .is_some_and(|at| at.elapsed() < crate::subagents::ASKS);
+        h_flex()
+            .gap(px(8.))
+            .child(div().flex_1().min_w_0().child(input))
+            .when(running > 1, |s| {
+                let mark = if asking { "?" } else { "" };
+                s.child(
+                    Button::new("stop-all")
+                        .ghost()
+                        .small()
+                        .flex_none()
+                        .rounded(ink.round)
+                        .when(asking, |b| b.text_color(ink.del))
+                        .label(format!("Stop all {running}{mark}"))
+                        .on_click(cx.listener(|this, _, _, cx| this.stop_all(cx))),
+                )
+            })
     }
 
     fn chip(
@@ -2596,9 +2777,7 @@ impl Gray {
         let laned = self.search.read(cx).value().trim().is_empty();
         let lanes = self.lanes();
         let many = lanes.len() > 1;
-        let conv = self.conv_at(side);
-        let clip = !remote::far(&conv.cwd);
-        let inset = if clip { 40. } else { 8. };
+        let inset = 40.;
         let room = (self.span(side) - 56.).clamp(200., self.prefs.width().1);
         let width = room.min(if many { 540. } else { 370. });
         let shift = (width + inset - room).clamp(0., inset);
@@ -2792,9 +2971,12 @@ impl Gray {
                                 }
                             }))
                             .child(
-                                img(remote::picture(path).unwrap_or_default())
-                                    .size(px(56.))
-                                    .object_fit(ObjectFit::Cover),
+                                div().size(px(56.)).overflow_hidden().child(
+                                    img(remote::picture(path).unwrap_or_default())
+                                        .size_full()
+                                        .aspect_square()
+                                        .object_fit(ObjectFit::Cover),
+                                ),
                             ),
                     )
                     .child(
@@ -2820,9 +3002,7 @@ impl Gray {
             .overflow_hidden()
             .p(px(8.))
             .gap(px(4.))
-            .when(!remote::far(&conv.cwd), |s| {
-                s.child(self.icon_button(("attach", side), GIcon::Clip, "Attach", Act::Attach, cx))
-            })
+            .child(self.icon_button(("attach", side), GIcon::Clip, "Attach", Act::Attach, cx))
             .child(
                 div()
                     .relative()
@@ -2868,7 +3048,7 @@ impl Gray {
                     )
                 },
             )
-            .child(div().flex_1())
+            .child(self.figures(side, &ink, cx))
             .children(actions::all().into_iter().filter_map(|action| {
                 let title = action.title.clone()?;
                 Some(
@@ -2930,6 +3110,7 @@ impl Gray {
                     .border_color(ink.line)
                     .rounded(ink.round)
                     .bg(ink.code)
+                    .children(self.page_strip(side, &ink, cx))
                     .children(self.chill(side, &ink, cx))
                     .children(self.tray(side, &ink, cx))
                     .when(!conv.files.is_empty(), |s| s.child(files))
@@ -2950,7 +3131,7 @@ impl Gray {
                     )
                     .child(bar),
             )
-            .children(self.status_line(side, &ink, cx))
+            .children(self.status_line(side, &ink))
             .when(inline, |s| {
                 s.child(
                     div()
@@ -3168,6 +3349,7 @@ impl Gray {
                     }))
                 },
             )
+            .children(self.worktree_line(side, cx))
             .children(self.subagent_line(side, cx))
             .children(self.jobs_line(side, &ink, cx))
             .child(asking.unwrap_or_else(|| self.composer(side, cx)))
@@ -3206,6 +3388,7 @@ impl Gray {
                         )
                         .size_full(),
                     )
+                    .child(self.fade_out(cx))
                     .vertical_scrollbar(&list_state)
                     .children(self.find_bar(side, cx))
                     .when(away, |s| {
@@ -3243,6 +3426,7 @@ impl Gray {
                     .flex_none()
                     .justify_center()
                     .px(px(20.))
+                    .pt(px(8.))
                     .pb(px(20.))
                     .child(self.dock(side, cx)),
             )
@@ -3253,6 +3437,8 @@ impl Gray {
         let ink = ink(cx);
         let conv = self.conv_at(side);
         let far = remote::far(&conv.cwd);
+        let branch = self.branch.clone().filter(|_| side == 0);
+        let branch = branch.filter(|_| worktree::of(&conv.cwd).is_none());
         h_flex()
             .pb(px(8.))
             .gap(px(4.))
@@ -3274,7 +3460,7 @@ impl Gray {
                         this.open_picker(Kinds::Folders, window, cx)
                     })),
             )
-            .when_some(self.branch.clone().filter(|_| side == 0), |s, branch| {
+            .when_some(branch, |s, branch| {
                 s.child(
                     h_flex()
                         .id("branch")
@@ -3299,6 +3485,7 @@ impl Gray {
                         }),
                 )
             })
+            .children(self.worktree_choice(side, cx))
     }
 
     pub fn welcome(&self, side: usize, cx: &mut Context<Self>) -> Div {
@@ -3315,12 +3502,20 @@ impl Gray {
             .when(side == 0 && !self.uncovered() && !self.paired(), |s| {
                 s.children(self.backdrop(side + 1, true, cx))
             })
-            .when(
-                self.intro_active() && !self.paired() && self.tall >= 480.,
-                |s| {
-                    let width = if self.tall < 600. { 112. } else { 160. };
-                    s.child(crate::intro::welcome_mark(width, ink.text))
-                },
+            .child(
+                div()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(!self.paired() && self.tall >= 480., |s| {
+                        let width = if self.tall < 600. { 112. } else { 160. };
+                        let chat = self.play_intro.then(|| self.conv_at(side).key);
+                        s.child(crate::intro::welcome_mark(width, ink.text, ink.page, chat))
+                    }),
             )
             .child(
                 v_flex()
@@ -3500,7 +3695,7 @@ impl Gray {
             _ => {
                 let body = match self.changes.clone() {
                     Some(state) => self.changes_body(state, window, cx),
-                    None => note("No changes"),
+                    None => note(self.no_changes()),
                 };
                 (self.changes_title(cx), body)
             }
@@ -3533,6 +3728,7 @@ impl Gray {
                     .child(self.icon_button("close-pane", GIcon::Close, "Close", Act::Unpane, cx)),
             )
             .child(body)
+            .children(self.commit_bar(id, window, cx))
             .into_any_element()
     }
 
@@ -3602,11 +3798,7 @@ impl Gray {
                                         .pt(px(8.))
                                         .border_b(ink.edge)
                                         .border_color(ink.line)
-                                        .child(
-                                            Input::new(&self.search)
-                                                .appearance(false)
-                                                .text_size(ink.size(14.)),
-                                        ),
+                                        .child(self.search_row(picker.kind, &ink, cx)),
                                 )
                                 .children(self.choices_list(cx)),
                         ),

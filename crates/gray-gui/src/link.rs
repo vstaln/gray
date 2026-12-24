@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use crate::engine::EngineMsg;
 use crate::remote::{self, Line, lock};
 
+pub const RESTARTED: &str = "was restarted";
 const PAUSES: [u64; 6] = [1, 2, 4, 8, 15, 30];
 
 #[derive(Default)]
@@ -53,6 +54,12 @@ impl Link {
         };
         thread::spawn(move || keeper.keep());
         Some((Self { shared }, rx))
+    }
+
+    pub fn again(&self) {
+        if let Some(feed) = &lock(&self.shared.state).feed {
+            let _ = feed.send(json!({"again": true}).to_string());
+        }
     }
 
     pub fn send(&self, mut row: Value) {
@@ -165,7 +172,7 @@ impl Keeper {
         let boot = line.greeting["boot"].as_str().map(str::to_string);
         if self.boot.is_some() && self.boot != boot {
             return Some(format!(
-                "Gray on {} was restarted, so this chat stopped there.",
+                "Gray on {} {RESTARTED}, so this chat stopped there.",
                 self.machine
             ));
         }

@@ -1,0 +1,255 @@
+use std::path::PathBuf;
+
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::{Sizable, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+use serde_json::{Value, json};
+
+use crate::accounts::{self, Account};
+use crate::app::{Act, Gray, Kinds};
+use crate::model::{self, Kind, Level, Turn};
+use crate::theme::{Ink, px};
+
+const HIT: [&str; 2] = [
+    "\u{2717} Model limit reached",
+    "\u{2717} Usage limit reached",
+];
+const CONTINUING: &str = "\u{203b} Continuing in a new chat";
+
+pub struct Limit {
+    secs: u64,
+    carries_on: bool,
+}
+
+pub fn parse(text: &str) -> Option<Limit> {
+    if !HIT.iter().any(|head| text.starts_with(head)) {
+        return None;
+    }
+    let lower = text.to_ascii_lowercase();
+    let after = |mark: &str| lower.find(mark).map(|at| &lower[at + mark.len()..]);
+    let exact = after("reset_in=").and_then(|rest| {
+        let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        rest[..digits].parse().ok()
+    });
+    let secs = exact.or_else(|| after("resets in ").map(seconds))?;
+    (secs > 0).then(|| Limit {
+        secs,
+        carries_on: text.contains(CONTINUING),
+    })
+}
+
+fn seconds(said: &str) -> u64 {
+    let mut rest = said.trim_start_matches(['~', ' ']);
+    let mut total = 0;
+    loop {
+        let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        let Ok(count) = rest[..digits].parse::<u64>() else {
+            break;
+        };
+        rest = rest[digits..].trim_start();
+        let letters = rest.len() - rest.trim_start_matches(|c: char| c.is_alphabetic()).len();
+        let each = match rest[..letters].chars().next() {
+            Some('d') => 86_400,
+            Some('h') => 3_600,
+            Some('m') => 60,
+            Some('s') => 1,
+            _ => break,
+        };
+        total += count.saturating_mul(each);
+        rest = rest[letters..].trim_start_matches([',', ' ']);
+    }
+    total
+}
+
+pub fn carried_on(turns: &mut [Turn], said: &str) -> bool {
+    if !said.starts_with(CONTINUING) {
+        return false;
+    }
+    let recent = turns.iter_mut().rev().take(2);
+    for item in recent.flat_map(|t| t.items.iter_mut().rev()) {
+        if let Kind::Notice { text, .. } = &mut item.kind
+            && parse(text).is_some_and(|l| !l.carries_on)
+        {
+            text.push('\n');
+            text.push_str(said);
+            return true;
+        }
+    }
+    false
+}
+
+pub fn counting(turns: &[Turn]) -> bool {
+    let recent = turns.iter().rev().take(2);
+    recent
+        .flat_map(|t| &t.items)
+        .any(|i| matches!(&i.kind, Kind::Notice { text, .. } if parse(text).is_some()))
+}
+
+const NEAR_MS: u64 = 30_000;
+
+fn kept(session: &str) -> Option<(PathBuf, Vec<Value>)> {
+    if session.contains(['/', '\\', '.']) {
+        return None;
+    }
+    let path = crate::data_dir()
+        .join("limits")
+        .join(format!("{session}.json"));
+    let saved = std::fs::read(&path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    Some((path, saved.unwrap_or_default()))
+}
+
+fn said(turn: &Turn) -> Option<&String> {
+    turn.items.iter().find_map(|i| match &i.kind {
+        Kind::Notice { text, .. } if parse(text).is_some() => Some(text),
+        _ => None,
+    })
+}
+
+pub fn remember(session: Option<&str>, turns: &[Turn]) {
+    let Some((path, mut saved)) = session.and_then(kept) else {
+        return;
+    };
+    let Some((turn, text)) = turns.iter().rev().take(2).find_map(|t| Some((t, said(t)?))) else {
+        return;
+    };
+    let duration = turn
+        .duration
+        .unwrap_or_else(|| model::now().saturating_sub(turn.started));
+    saved.retain(|row| row["at"] != turn.started);
+    saved.push(json!({"at": turn.started, "duration": duration, "text": text}));
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(bytes) = serde_json::to_vec(&saved) {
+        let _ = std::fs::write(path, bytes);
+    }
+}
+
+pub fn restore(session: Option<&str>, turns: &mut [Turn]) {
+    let Some((_, saved)) = session.and_then(kept) else {
+        return;
+    };
+    for row in saved {
+        let (Some(at), Some(text)) = (row["at"].as_u64(), row["text"].as_str()) else {
+            continue;
+        };
+        let near = turns
+            .iter_mut()
+            .filter(|t| t.started.abs_diff(at) < NEAR_MS)
+            .min_by_key(|t| t.started.abs_diff(at));
+        if let Some(turn) = near.filter(|t| said(t).is_none()) {
+            turn.duration = turn.duration.or_else(|| row["duration"].as_u64());
+            turn.push(Kind::Notice {
+                level: Level::Error,
+                text: text.to_string(),
+            });
+        }
+    }
+}
+
+fn clock(at: u64) -> Option<String> {
+    let at = chrono::DateTime::from_timestamp(at as i64, 0)?.with_timezone(&chrono::Local);
+    let far = at.signed_duration_since(chrono::Local::now()).num_hours() >= 24;
+    let shown = match far {
+        true => at.format("on %b %-d at %-I:%M %p"),
+        false => at.format("at %-I:%M %p"),
+    };
+    Some(shown.to_string())
+}
+
+impl Gray {
+    pub fn limit_card(
+        &self,
+        side: usize,
+        t: usize,
+        i: usize,
+        limit: &Limit,
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let turn = &self.conv_at(side).turns[t];
+        let lasted = turn.duration.unwrap_or_else(|| match turn.running {
+            true => model::now().saturating_sub(turn.started),
+            false => 0,
+        });
+        let back = (turn.started + lasted) / 1000 + limit.secs;
+        let provider = self.limited(side, back);
+        let title = match &provider.name {
+            Some(name) => format!("{name} limit reached"),
+            None => "Usage limit reached".into(),
+        };
+        let left = accounts::until(&back.into());
+        let line = match (&left, clock(back)) {
+            (Some(left), Some(at)) => {
+                let then = match limit.carries_on {
+                    true => " Gray will continue in a new chat then.",
+                    false => "",
+                };
+                format!("Back in {left}, {at}.{then}")
+            }
+            _ => "The limit has reset.".into(),
+        };
+        let id = |what: &str| SharedString::from(format!("limit-{what}-{side}-{t}-{i}"));
+        let button = |what: &str, label: &'static str| {
+            Button::new(id(what))
+                .small()
+                .rounded(ink.round)
+                .label(label)
+        };
+        v_flex()
+            .px(px(14.))
+            .py(px(12.))
+            .gap(ink.gap(6.))
+            .border_1()
+            .border_color(ink.warn.opacity(0.45))
+            .rounded(ink.round)
+            .bg(ink.page.opacity(0.85))
+            .text_size(ink.size(14.))
+            .line_height(ink.size(22.))
+            .child(
+                h_flex()
+                    .gap(px(8.))
+                    .child(div().flex_none().size(px(7.)).rounded_full().bg(ink.warn))
+                    .child(div().font_weight(FontWeight::MEDIUM).child(title)),
+            )
+            .child(div().text_color(ink.mute).child(line))
+            .children(
+                provider
+                    .sooner
+                    .map(|said| div().text_color(ink.warn).child(said)),
+            )
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .pt(ink.gap(4.))
+                    .gap(px(8.))
+                    .child(button("model", "Change model").on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            this.at = side;
+                            this.act(Act::Pick(Kinds::Models), window, cx)
+                        },
+                    )))
+                    .when_some(provider.switch, |s, (from, to)| {
+                        s.child(
+                            button("account", "Switch account")
+                                .tooltip(format!("Use {to}"))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.at = side;
+                                    let what = Account::Use(from.clone(), to.clone());
+                                    this.act(Act::Account(what), window, cx)
+                                })),
+                        )
+                    })
+                    .child(button("limits", "See limits").ghost().on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.show_limits(side, cx);
+                            cx.notify();
+                        },
+                    ))),
+            )
+            .into_any_element()
+    }
+}

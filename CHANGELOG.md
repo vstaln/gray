@@ -36,10 +36,13 @@
 - **`bash` is the only tool the model gets.** Plugins could ask for up to three tools of their own next to it with `direct_tool`. That field is now ignored, and those tools run as `kit <name>` commands like every other plugin tool.
 - **Plugin commands look like tools in the chat.** `kit web_search --query "rust news"` shows as `Searched "rust news"`, using the title each plugin already declares, and `kit` no longer appears. Web results show the title, link and a short snippet instead of raw JSON. This also covers commands that are piped, chained or given JSON.
 - **MCP servers work like commands.** `kit photocraft` lists that server's tools and `kit photocraft doc_new --width 100` runs one. Lists and help use these names instead of `mcp__photocraft__doc_new`, which still works. A wrong tool name now shows what the server has.
-- **The whole default system prompt is "You are gray."** This applies in normal mode and `--bare`. The working-style rules, editing example, model name, working directory and list of plugin commands that gray used to add are gone. Project `AGENTS.md` files and plugins still add their own context in normal mode, and a system prompt you edited yourself is kept.
+- **The whole default system prompt is "You are gray. Be ambitious about the outcome, conservative about complexity."** This applies in normal mode and `--bare`. The working-style rules, editing example, model name, working directory and list of plugin commands that gray used to add are gone. Project `AGENTS.md` files and plugins still add their own context in normal mode, and a system prompt you edited yourself is kept.
 - **The voice waveform is mirrored and has twice the detail.** It fades at both ends and glows brighter the louder you speak. With text already in the input box, it gets its own row below the text instead of being squeezed against the edge.
 
 ### Fixed
+- **Parallel Bash commands no longer race to set the next working directory.** A single command still remembers `cd`. In `--bare`, every command starts in the original directory.
+- **Restoring or deleting project rules updates the conversation.** Gray used to ignore a restored rule if it had appeared anywhere earlier in the chat.
+- **`gray --bare -p` returns a quota error to the caller instead of waiting for a reset.** Temporary rate limits still retry.
 - **Tables are redrawn when the window changes width.** Their borders used to be cut and wrapped.
 - **Chats with many images no longer get stuck on "an image in the conversation could not be processed".** Images wider or taller than 2000 pixels are now shrunk before they are sent.
 - **Multi-line pastes no longer auto-send every line.** Terminals that deliver pasted text as rapid keystrokes instead of a bracketed paste (such as Windows terminals) used to submit the first line and queue the rest as separate follow-up messages. Rapid bursts with newlines are now coalesced into a single paste.

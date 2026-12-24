@@ -59,7 +59,7 @@ fn named(provider: &Value) -> String {
     name.strip_suffix(" subscription").unwrap_or(name).into()
 }
 
-fn until(at: &Value) -> Option<String> {
+pub fn until(at: &Value) -> Option<String> {
     let left = at.as_i64()? - chrono::Utc::now().timestamp();
     let (days, hours, minutes) = (left / 86_400, left % 86_400 / 3_600, left % 3_600 / 60);
     match left {
@@ -129,7 +129,48 @@ fn chosen<'a>(account: &'a Value, limit: Option<&str>) -> Option<&'a Value> {
         .or_else(|| tightest(account))
 }
 
+#[derive(Default)]
+pub struct Limited {
+    pub name: Option<String>,
+    pub switch: Option<(String, String)>,
+    pub sooner: Option<String>,
+}
+
+fn waits(account: &Value) -> bool {
+    account["cooling"] == true || until(&account["cooling_until"]).is_some()
+}
+
 impl Gray {
+    pub fn limited(&self, side: usize, back: u64) -> Limited {
+        let id = self.conv_at(side).provider.as_str();
+        let Some(provider) = self.metering(side) else {
+            let known = self.providers().find(|p| p["id"] == id);
+            return Limited {
+                name: known.map(named).filter(|n| !n.is_empty()),
+                ..Limited::default()
+            };
+        };
+        let others = || rows(&provider["accounts"]).filter(|a| a["serving"] != true);
+        let room = |a: &&Value| tightest(a).map_or(100., left);
+        let spare = others()
+            .filter(|a| a["signed_out"] != true && !waits(a) && room(a) > 0.)
+            .max_by(|a, b| room(a).total_cmp(&room(b)));
+        let sooner = others()
+            .filter(|a| a["signed_out"] != true)
+            .filter_map(|a| Some((a["cooling_until"].as_i64()?, a)))
+            .filter(|(at, _)| *at < back as i64)
+            .min_by_key(|(at, _)| *at)
+            .and_then(|(_, a)| {
+                let left = until(&a["cooling_until"])?;
+                Some(format!("{} is back in {left}.", text_of(a, "label")))
+            });
+        Limited {
+            name: Some(named(provider)).filter(|n| !n.is_empty()),
+            switch: spare.map(|a| (text_of(provider, "id"), text_of(a, "label"))),
+            sooner,
+        }
+    }
+
     fn count(&self, window: &Value) -> (f32, &'static str) {
         match self.prefs.counts_left() {
             true => (left(window), "left"),
@@ -287,7 +328,7 @@ impl Gray {
                     .when(show("bar"), |s| {
                         s.child(self.bar(window, Some(44.), on, cx))
                     })
-                    .child(said.join(" · ")),
+                    .child(said.join(", ")),
             );
         Some(
             Popover::new(("limits-detail", side))

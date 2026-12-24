@@ -909,7 +909,7 @@ pub(crate) async fn dispatch_command(
     })
 }
 
-fn export_markdown(messages: &[Message]) -> String {
+pub(crate) fn export_markdown(messages: &[Message]) -> String {
     use gray_core::message::Role;
     let mut out = String::new();
     let mut last = "";

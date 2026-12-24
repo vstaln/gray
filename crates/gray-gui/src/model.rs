@@ -50,6 +50,7 @@ pub enum Kind {
         text: String,
     },
     Compacted(Shrunk),
+    Goal(GoalNote),
     Fresh,
     Report(Report),
     Relay {
@@ -469,6 +470,79 @@ impl Item {
     }
 }
 
+#[derive(Clone)]
+pub struct GoalNote {
+    pub title: String,
+    pub count: Option<(u32, u32)>,
+    pub id: String,
+}
+
+impl GoalNote {
+    pub fn read(text: &str) -> Option<Self> {
+        let count = |said: &str| {
+            let (done, total) = said.split_once('/')?;
+            Some((done.parse().ok()?, total.parse().ok()?))
+        };
+        let note = |title: &str, count, id: &str| {
+            Some(Self {
+                title: title.trim().into(),
+                count,
+                id: id.into(),
+            })
+        };
+        let text = text.trim();
+        if let Some(said) = text.strip_prefix("goal \u{b7} ") {
+            let (title, last) = said.rsplit_once(" \u{b7} ")?;
+            return note(title, Some(count(last)?), "");
+        }
+        let rest = text.strip_prefix("Goal")?;
+        let (head, body) = match rest.split_once('\n') {
+            Some((head, body)) => (head, Some(body)),
+            None => (rest, None),
+        };
+        let Some(body) = body else {
+            let (meter, title) = head.split_once(": ")?;
+            let meter = match meter {
+                "" => None,
+                said => Some(count(said.strip_prefix(' ')?)?),
+            };
+            return note(title, meter, "");
+        };
+        let (meter, status) = head.split_once("  ").unwrap_or((head, ""));
+        let meter = match meter {
+            "" => None,
+            said => Some(count(said.strip_prefix(' ')?)?),
+        };
+        let id = status.rsplit(' ').next().unwrap_or_default();
+        let rows: Vec<&str> = body.lines().map(str::trim).collect();
+        match rows[..] {
+            [title] if status.is_empty() => note(title, meter, ""),
+            [title, "Drafting the checklist\u{2026}"] if id.starts_with("g-") => {
+                note(title, meter, id)
+            }
+            ["Auto-continue is back on."] if id.starts_with("g-") => note("", meter, id),
+            _ => None,
+        }
+    }
+
+    pub fn repeat(turns: &mut Vec<Turn>, note: &Self) -> bool {
+        let ends = |turn: &Turn| matches!(turn.items.last().map(|i| &i.kind), Some(Kind::Goal(_)));
+        if turns.last().is_some_and(|t| t.items.is_empty())
+            && turns.iter().rev().nth(1).is_some_and(ends)
+        {
+            turns.pop();
+        }
+        let last = turns.last_mut().and_then(|t| t.items.last_mut());
+        match last.map(|i| &mut i.kind) {
+            Some(Kind::Goal(old)) => {
+                *old = note.clone();
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
 impl Turn {
     pub fn new(started: u64) -> Self {
         Self {
@@ -481,7 +555,22 @@ impl Turn {
         self.items.push(Item::new(kind));
     }
 
+    pub fn woke(&mut self, prompt: &str) -> bool {
+        let mut lines = prompt.lines().rev();
+        let Some(said) = lines.find_map(|l| l.strip_prefix("[Wake] ").and_then(woken)) else {
+            return false;
+        };
+        self.push(Kind::Notice {
+            level: Level::Info,
+            text: said,
+        });
+        true
+    }
+
     pub fn ask(&mut self, item: &Value) {
+        if item["kind"] == "user" && self.woke(&text_of(item, "text")) {
+            return;
+        }
         let files = files_of(&item["attachments"]);
         let text = text_of(item, "text");
         self.push(match item["kind"].as_str() {
@@ -511,19 +600,32 @@ impl Turn {
         });
     }
 
+    fn before_calls(&self) -> usize {
+        let waiting = |i: &&Item| matches!(&i.kind, Kind::Tool(t) if !t.done);
+        self.items.len() - self.items.iter().rev().take_while(waiting).count()
+    }
+
     pub fn say(&mut self, delta: &str) {
-        match self.items.last_mut().map(|i| &mut i.kind) {
+        let at = self.before_calls();
+        match self.items[..at].last_mut().map(|i| &mut i.kind) {
             Some(Kind::Text(text)) => text.push_str(delta),
             _ if delta.trim().is_empty() => {}
-            _ => self.push(Kind::Text(delta.trim_start().to_string())),
+            _ => {
+                let said = Kind::Text(delta.trim_start().to_string());
+                self.items.insert(at, Item::new(said));
+            }
         }
     }
 
     pub fn think(&mut self, delta: &str) {
-        match self.items.last_mut().map(|i| &mut i.kind) {
+        let at = self.before_calls();
+        match self.items[..at].last_mut().map(|i| &mut i.kind) {
             Some(Kind::Thinking(text)) => text.push_str(delta),
             _ if delta.trim().is_empty() => {}
-            _ => self.push(Kind::Thinking(delta.trim_start().to_string())),
+            _ => {
+                let thought = Kind::Thinking(delta.trim_start().to_string());
+                self.items.insert(at, Item::new(thought));
+            }
         }
     }
 
@@ -745,6 +847,19 @@ impl Turn {
         there(i) && (there(i + 1) || i > 0 && there(i - 1))
     }
 
+    pub fn all_like(&self, i: usize, like: impl Fn(&Report) -> bool) -> bool {
+        if !self.reported(i) {
+            return false;
+        }
+        let before = (0..=i).rev();
+        let first = before
+            .take_while(|j| self.items[*j].report().is_some())
+            .last()
+            .unwrap_or(i);
+        let mut run = self.reports(first).into_iter();
+        run.all(|j| self.items[j].report().is_some_and(&like))
+    }
+
     pub fn reports_said(&self, group: &[usize]) -> String {
         let all = || group.iter().filter_map(|i| self.items[*i].report());
         let stopped = all().filter(|r| r.stopped()).count();
@@ -817,7 +932,7 @@ impl Turn {
         let mut head = !headed;
         let mut past = 0;
         for (i, item) in self.items.iter().enumerate() {
-            let user = item.asks();
+            let user = item.asks() || matches!(item.kind, Kind::Goal(_));
             if i < past {
                 continue;
             }
@@ -850,7 +965,7 @@ impl Turn {
                 continue;
             }
             let shown = match &item.kind {
-                Kind::User { .. } | Kind::Report(_) | Kind::Relay { .. } => true,
+                Kind::User { .. } | Kind::Report(_) | Kind::Relay { .. } | Kind::Goal(_) => true,
                 Kind::Notice { level, .. } if *level != Level::Info => true,
                 _ => told || i >= end,
             };
@@ -858,7 +973,8 @@ impl Turn {
                 out.push(Row::Item(t, i));
             }
         }
-        if !head || self.running || self.interrupted {
+        let noted = !self.running && self.items.iter().all(|i| matches!(i.kind, Kind::Goal(_)));
+        if !noted && (!head || self.running || self.interrupted) || self.items.is_empty() {
             out.push(Row::Head(t));
         }
         if self.answered() || !self.running && self.changed() > 0 {
@@ -1001,6 +1117,20 @@ pub fn unmarked(text: String, files: usize) -> String {
     out
 }
 
+pub const RESET: &str = "Limit reset, continuing";
+pub const RESUMED: &str = "Continued by the ";
+
+fn woken(label: &str) -> Option<String> {
+    let label = label.trim();
+    let slug = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_';
+    match label {
+        "" => None,
+        "essentials" => Some(RESET.into()),
+        name if name.chars().all(slug) => Some(format!("{RESUMED}{name} plugin")),
+        _ => None,
+    }
+}
+
 pub fn from_history(items: &[Value]) -> Vec<Turn> {
     let mut turns: Vec<Turn> = Vec::new();
     let mut closed = true;
@@ -1032,10 +1162,22 @@ pub fn from_history(items: &[Value]) -> Vec<Turn> {
             }
             "text" => turn.push(Kind::Text(text_of(item, "text").trim().to_string())),
             "tool" => turn.tool(item),
-            "notice" => turn.push(Kind::Notice {
-                level: Level::Info,
-                text: text_of(item, "text"),
-            }),
+            "notice" => {
+                let text = text_of(item, "text");
+                match GoalNote::read(&text) {
+                    Some(note) => {
+                        if !GoalNote::repeat(&mut turns, &note)
+                            && let Some(turn) = turns.last_mut()
+                        {
+                            turn.push(Kind::Goal(note));
+                        }
+                    }
+                    None => turn.push(Kind::Notice {
+                        level: Level::Info,
+                        text: woken(&text).unwrap_or(text),
+                    }),
+                }
+            }
             "compacted" => turn.push(Kind::Compacted(Shrunk::read(item))),
             "turn_end" => {
                 turn.duration = item["duration_ms"].as_u64();
