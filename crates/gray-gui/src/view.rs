@@ -3177,6 +3177,7 @@ impl Gray {
                     }))
                 },
             )
+            .children(self.worktree_line(side, cx))
             .children(self.subagent_line(side, cx))
             .children(self.jobs_line(side, &ink, cx))
             .child(asking.unwrap_or_else(|| self.composer(side, cx)))

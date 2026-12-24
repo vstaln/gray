@@ -354,6 +354,27 @@ impl Gray {
         .detach();
     }
 
+    pub fn worktree_line(&self, side: usize, cx: &mut Context<Self>) -> Option<Div> {
+        let ink = ink(cx);
+        let conv = self.conv_at(side);
+        let branch = label(&conv.cwd).filter(|_| !conv.blank())?;
+        Some(
+            h_flex()
+                .min_w_0()
+                .px(px(14.))
+                .gap(px(6.))
+                .text_size(ink.size(12.))
+                .text_color(ink.mute)
+                .child(Icon::new(GIcon::Branch).size(px(13.)))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(format!("Worktree · {branch}")),
+                ),
+        )
+    }
+
     pub fn worktree_choice(&self, side: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ink = ink(cx);
         let conv = self.conv_at(side);
