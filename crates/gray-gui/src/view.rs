@@ -16,6 +16,7 @@ use gpui_kit::*;
 
 use crate::remote;
 use crate::theme::{px, scale};
+use crate::worktree;
 use serde_json::{Value, json};
 
 use crate::actions;
@@ -867,6 +868,8 @@ impl Gray {
         let archived = self.archived.contains(&id);
         let here = |s: &&app::Session| s.id == id;
         let far = self.sessions.iter().find(here);
+        let tree = far.and_then(|s| worktree::of(&s.cwd));
+        let tree = tree.is_some_and(|w| w.root.is_dir());
         let far = far.is_some_and(|s| remote::far(&s.cwd));
         move |menu, _, _| {
             let item = |name, icon: GIcon, act: fn(String) -> Act| {
@@ -889,6 +892,9 @@ impl Gray {
                     Act::Archive,
                 ))
                 .when(!far, |menu| aside::items(menu, &me, &id))
+                .when(tree, |menu| {
+                    menu.item(item("Remove worktree", GIcon::Branch, Act::RemoveWorktree))
+                })
         }
     }
 
@@ -992,7 +998,13 @@ impl Gray {
         let (model, from) = conv
             .filter(|c| !c.model.is_empty())
             .map_or((&*session.model, ""), |c| (&*c.model, &*c.provider));
-        let folder = (model.is_empty() || session.cwd != home()).then(|| folder_name(&session.cwd));
+        let folder = (model.is_empty() || session.cwd != home()).then(|| {
+            let folder = folder_name(&session.cwd);
+            match worktree::label(&session.cwd) {
+                Some(branch) => format!("{folder} · {branch}"),
+                None => folder,
+            }
+        });
         let place = match model.is_empty() {
             true => div().min_w_0().truncate().children(folder),
             false => {
@@ -3204,6 +3216,7 @@ impl Gray {
                     }))
                 },
             )
+            .children(self.worktree_line(side, cx))
             .children(self.subagent_line(side, cx))
             .children(self.jobs_line(side, &ink, cx))
             .child(asking.unwrap_or_else(|| self.composer(side, cx)))
@@ -3289,6 +3302,8 @@ impl Gray {
         let ink = ink(cx);
         let conv = self.conv_at(side);
         let far = remote::far(&conv.cwd);
+        let branch = self.branch.clone().filter(|_| side == 0);
+        let branch = branch.filter(|_| worktree::of(&conv.cwd).is_none());
         h_flex()
             .pb(px(8.))
             .gap(px(4.))
@@ -3310,7 +3325,7 @@ impl Gray {
                         this.open_picker(Kinds::Folders, window, cx)
                     })),
             )
-            .when_some(self.branch.clone().filter(|_| side == 0), |s, branch| {
+            .when_some(branch, |s, branch| {
                 s.child(
                     h_flex()
                         .id("branch")
@@ -3335,6 +3350,7 @@ impl Gray {
                         }),
                 )
             })
+            .children(self.worktree_choice(side, cx))
     }
 
     pub fn welcome(&self, side: usize, cx: &mut Context<Self>) -> Div {
