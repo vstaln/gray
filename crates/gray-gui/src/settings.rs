@@ -1146,10 +1146,13 @@ impl Gray {
             .size_full()
             .child(
                 self.topbar(
-                    Some(h_flex().child(self.segments("tab".into(), tabs, &ink, cx).flex_nowrap())),
+                    Some(h_flex().child(self.segments("tab".into(), tabs, &ink, cx))),
                     hidden,
                     cx,
                 )
+                .h_auto()
+                .min_h(ink.row(52.))
+                .py(px(8.))
                 .child(self.icon_button(
                     "close-settings",
                     GIcon::Close,
