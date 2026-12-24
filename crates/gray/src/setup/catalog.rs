@@ -720,7 +720,7 @@ impl ConnectItem {
                         || (config.credential_source == "plugin" && config.provider_id == self.id)
                 }
                 ConnectAuth::ApiKey => auth.contains_key(&self.id),
-                ConnectAuth::None => false,
+                ConnectAuth::None => is_custom_id(&self.id),
             })
             || (normalize_custom_base_url(&config.base_url)
                 == normalize_custom_base_url(&self.base_url)
