@@ -368,7 +368,7 @@ pub struct Carried {
     pub title: String,
 }
 
-struct Ghost(String);
+pub struct Ghost(String);
 
 impl Render for Ghost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
