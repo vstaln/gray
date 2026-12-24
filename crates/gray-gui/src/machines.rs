@@ -19,9 +19,11 @@ use crate::prefs;
 use crate::remote::{self, Cure};
 use crate::settings::{row, section};
 use crate::theme::Ink;
+use crate::view::{lane_row, lanes_column};
 
 const EVERY: Duration = Duration::from_secs(10);
 const RESTED: usize = 6;
+const ADD: &str = "+";
 
 #[derive(Default)]
 struct Machine {
@@ -29,6 +31,7 @@ struct Machine {
     working: HashMap<String, bool>,
     trouble: Option<String>,
     asking: bool,
+    up: bool,
     skip: usize,
 }
 
@@ -49,6 +52,7 @@ pub struct Machines {
     pub catalog_of: Option<String>,
     catalogs: HashMap<Option<String>, Catalog>,
     place: Option<String>,
+    at: String,
 }
 
 fn file() -> PathBuf {
@@ -135,9 +139,13 @@ impl Machines {
         }
     }
 
-    pub fn trouble(&self) -> Option<String> {
+    pub fn trouble(&self, kind: Kinds) -> Option<String> {
+        if kind == Kinds::Folders {
+            return self.list.get(&self.at)?.trouble.clone();
+        }
         let roam = self.roam.as_ref().filter(|r| !r.cures.is_empty())?;
-        roam.folders.as_ref()?.as_ref().err().cloned()
+        let shown = roam.folders.as_ref().filter(|_| kind == Kinds::Roam)?;
+        shown.as_ref().err().cloned()
     }
 }
 
@@ -174,28 +182,134 @@ fn choice(icon: GIcon, title: String, detail: String, act: Act) -> Choice {
 }
 
 impl Gray {
-    pub fn machine_folders(&self) -> Vec<Choice> {
-        let browse = |name: &String| {
-            let act = Act::Machine(name.clone());
-            choice(
-                GIcon::FolderOpen,
-                format!("Browse {name}"),
-                String::new(),
-                act,
-            )
+    pub fn folder_choices(&self) -> Vec<Choice> {
+        let at = &self.machines.at;
+        let browse = match at.is_empty() {
+            true => Act::Browse,
+            false => Act::Machine(at.clone()),
         };
-        let more = choice(
-            GIcon::Plus,
-            "Add a machine".into(),
+        let mut seen = HashSet::new();
+        let mut out = vec![choice(
+            GIcon::FolderOpen,
+            "Browse".into(),
             String::new(),
-            Act::Pick(Kinds::Machines),
-        );
-        self.machines
-            .list
-            .keys()
-            .map(browse)
-            .chain([more])
-            .collect()
+            browse,
+        )];
+        for session in &self.sessions {
+            let cwd = &session.cwd;
+            let (machine, path) = match remote::split(cwd) {
+                Some(there) => there,
+                None if cwd.is_dir() => (String::new(), cwd.clone()),
+                None => continue,
+            };
+            if machine != *at || !seen.insert(cwd) {
+                continue;
+            }
+            let name = match (machine.is_empty(), path.file_name()) {
+                (false, Some(name)) => name.to_string_lossy().into_owned(),
+                (false, None) => "/".into(),
+                (true, _) => folder_name(cwd),
+            };
+            let detail = path.display().to_string();
+            out.push(choice(
+                GIcon::Folder,
+                name,
+                detail,
+                Act::Folder(cwd.clone()),
+            ));
+        }
+        out
+    }
+
+    pub fn place_kind(kind: Kinds) -> bool {
+        matches!(
+            kind,
+            Kinds::Folders | Kinds::Machines | Kinds::Roam | Kinds::Password
+        )
+    }
+
+    pub fn place_at(&self, kind: Kinds) -> &str {
+        match kind {
+            Kinds::Machines => ADD,
+            Kinds::Folders => &self.machines.at,
+            _ => self.machines.roam.as_ref().map_or("", |r| &r.machine),
+        }
+    }
+
+    pub fn settle_place(&mut self) {
+        let here = remote::split(&self.conv().cwd).map(|(machine, _)| machine);
+        let known = here.filter(|m| self.machines.list.contains_key(m));
+        self.machines.at = known.unwrap_or_default();
+    }
+
+    pub fn show_place(&mut self, place: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let kind = match place == ADD {
+            true => Kinds::Machines,
+            false => Kinds::Folders,
+        };
+        if kind == Kinds::Folders {
+            self.machines.at = place.into();
+        }
+        if self.picker.as_ref().is_none_or(|p| p.kind != kind) {
+            return self.open_picker(kind, window, cx);
+        }
+        self.search.update(cx, |s, cx| {
+            s.set_value("", window, cx);
+            s.focus(window, cx);
+        });
+        self.refill(kind, cx);
+    }
+
+    pub fn step_place(
+        &mut self,
+        kind: Kinds,
+        by: isize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let names = self.machines.list.keys().map(String::as_str);
+        let places: Vec<&str> = [""].into_iter().chain(names).chain([ADD]).collect();
+        let now = self.place_at(kind);
+        let at = places.iter().position(|p| *p == now).unwrap_or(0) as isize;
+        let next = places[(at + by).rem_euclid(places.len() as isize) as usize].to_string();
+        self.show_place(&next, window, cx);
+    }
+
+    pub fn place_column(
+        &self,
+        kind: Kinds,
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let now = self.place_at(kind);
+        let entry = |place: &str, name: &str, icon: GIcon, state: Option<AnyElement>| {
+            let to = place.to_string();
+            let icon = Icon::new(icon).size(px(15.)).flex_none();
+            lane_row(
+                SharedString::from(format!("place-{to}")),
+                place == now,
+                icon.into_any_element(),
+                name.into(),
+                ink,
+            )
+            .children(state)
+            .on_click(cx.listener(move |this, _, window, cx| this.show_place(&to, window, cx)))
+        };
+        let machines = self.machines.list.iter().map(|(name, machine)| {
+            let tint = match &machine.trouble {
+                Some(_) => Some(ink.warn),
+                None => machine.up.then_some(ink.add),
+            };
+            let state = tint.map(|tint| {
+                let dot = div().flex_none().size(px(6.)).rounded_full();
+                dot.bg(tint).into_any_element()
+            });
+            entry(name, name, GIcon::SquareTerminal, state)
+        });
+        let machines: Vec<_> = machines.collect();
+        let here = entry("", "This computer", GIcon::SquareTerminal, None);
+        let add = entry(ADD, "Add a machine", GIcon::Plus, None);
+        lanes_column(ink).child(here).children(machines).child(add)
     }
 
     pub fn place_menu(&self, ink: &Ink, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -253,12 +367,10 @@ impl Gray {
     pub fn machine_choices(&self) -> Vec<Choice> {
         remote::configured()
             .into_iter()
+            .filter(|name| !self.machines.list.contains_key(name))
             .map(|name| {
-                let icon = match self.machines.list.contains_key(&name) {
-                    true => GIcon::Check,
-                    false => GIcon::SquareTerminal,
-                };
-                choice(icon, name.clone(), String::new(), Act::Machine(name))
+                let act = Act::Machine(name.clone());
+                choice(GIcon::SquareTerminal, name, String::new(), act)
             })
             .collect()
     }
@@ -313,8 +425,13 @@ impl Gray {
         out
     }
 
+    pub fn on_this_computer(&self) -> bool {
+        self.machines.at.is_empty()
+    }
+
     pub fn typed_machine(&mut self, typed: &str) {
         let query = typed.trim();
+        let at = self.machines.at.clone();
         let roaming = self.machines.roam.as_ref().map(|r| r.machine.clone());
         let Some(picker) = &mut self.picker else {
             return;
@@ -344,6 +461,12 @@ impl Gray {
                     Act::Roam(machine, query.into()),
                 )
             }
+            Kinds::Folders if !at.is_empty() && query.starts_with(['/', '~']) => choice(
+                GIcon::Folder,
+                format!("Go to {query}"),
+                String::new(),
+                Act::Roam(at, query.into()),
+            ),
             _ => return,
         };
         let same = |c: &Choice| matches!((&c.act, &found.act), (Act::Machine(a), Act::Machine(b)) if a == b);
@@ -519,6 +642,7 @@ impl Gray {
                     return;
                 };
                 machine.asking = false;
+                machine.up = said.is_ok();
                 let mut changed = false;
                 match said {
                     Ok(mut said) => {
@@ -541,6 +665,9 @@ impl Gray {
                     this.machines.save();
                 }
                 this.merge_machines();
+                if changed {
+                    this.refill(Kinds::Folders, cx);
+                }
                 this.sync(cx);
             });
         })

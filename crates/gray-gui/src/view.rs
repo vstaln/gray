@@ -401,6 +401,39 @@ pub fn lift(
     }
 }
 
+pub fn lane_row(
+    id: impl Into<ElementId>,
+    here: bool,
+    logo: AnyElement,
+    name: String,
+    ink: &Ink,
+) -> Stateful<Div> {
+    h_flex()
+        .gap(px(9.))
+        .id(id)
+        .flex_none()
+        .h(ink.row(34.))
+        .px(px(10.))
+        .rounded(ink.round)
+        .cursor_pointer()
+        .text_color(if here { ink.text } else { ink.mute })
+        .when(here, |s| s.bg(ink.pick))
+        .when(!here, |s| s.hover(|s| s.bg(ink.hover)))
+        .child(logo)
+        .child(div().flex_1().min_w_0().truncate().child(name))
+}
+
+pub fn lanes_column(ink: &Ink) -> Stateful<Div> {
+    v_flex()
+        .id("lanes")
+        .flex_none()
+        .w(px(170.))
+        .h_full()
+        .p(px(8.))
+        .overflow_y_scroll()
+        .bg(ink.code)
+}
+
 impl Gray {
     fn sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         self.arrange();
@@ -1942,17 +1975,15 @@ impl Gray {
                     .into_any_element(),
             );
         }
+        let filled = split || models || Self::place_kind(picker.kind);
         let mut body = v_flex()
             .id("choices")
-            .when(!split && !models, |s| s.max_h(px(380.)))
-            .when(split || models, |s| s.flex_1().min_h_0())
+            .when(!filled, |s| s.max_h(px(380.)))
+            .when(filled, |s| s.flex_1().min_h_0())
             .overflow_y_scroll()
             .track_scroll(&picker.scroll)
             .p(px(8.));
-        let trouble = self
-            .machines
-            .trouble()
-            .filter(|_| picker.kind == Kinds::Roam);
+        let trouble = self.machines.trouble(picker.kind);
         body = body.children(trouble.map(|why| {
             div()
                 .flex_none()
@@ -2078,32 +2109,11 @@ impl Gray {
                 true => brands::mark(GIcon::Clock.path(), 15., ink).into_any_element(),
                 false => brands::logo(brands::provider(&id, &name), 15., ink),
             };
-            h_flex()
-                .gap(px(9.))
-                .id(("lane", i))
-                .flex_none()
-                .h(ink.row(34.))
-                .px(px(10.))
-                .rounded(ink.round)
-                .cursor_pointer()
-                .text_color(if here { ink.text } else { ink.mute })
-                .when(here, |s| s.bg(ink.pick))
-                .when(!here, |s| s.hover(|s| s.bg(ink.hover)))
-                .on_click(
-                    cx.listener(move |this, _, window, cx| this.show_lane(id.clone(), window, cx)),
-                )
-                .child(logo)
-                .child(div().min_w_0().truncate().child(name))
+            lane_row(("lane", i), here, logo, name, ink).on_click(
+                cx.listener(move |this, _, window, cx| this.show_lane(id.clone(), window, cx)),
+            )
         });
-        let column = v_flex()
-            .id("lanes")
-            .flex_none()
-            .w(px(170.))
-            .h_full()
-            .p(px(8.))
-            .overflow_y_scroll()
-            .bg(ink.code)
-            .children(column);
+        let column = lanes_column(ink).children(column);
         let panel = h_flex()
             .items_start()
             .occlude()
@@ -3023,6 +3033,7 @@ impl Gray {
                     .into_any_element(),
             );
         }
+        let placed = Self::place_kind(picker.kind);
         Some(
             div()
                 .absolute()
@@ -3039,28 +3050,41 @@ impl Gray {
                     cx.listener(|this, _, window, cx| this.dismiss(window, cx)),
                 )
                 .child(
-                    v_flex()
+                    h_flex()
+                        .items_start()
                         .w_full()
-                        .max_w(px(560.))
+                        .max_w(px(if placed { 660. } else { 560. }))
+                        .when(placed, |s| s.h(px(420.)))
                         .border(ink.edge)
                         .border_color(ink.line)
                         .rounded(ink.round)
                         .bg(ink.frame)
+                        .overflow_hidden()
                         .occlude()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .when(placed, |s| {
+                            s.child(self.place_column(picker.kind, &ink, cx))
+                        })
                         .child(
-                            div()
-                                .px(px(6.))
-                                .pt(px(8.))
-                                .border_b(ink.edge)
-                                .border_color(ink.line)
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .when(placed, |s| s.h_full())
                                 .child(
-                                    Input::new(&self.search)
-                                        .appearance(false)
-                                        .text_size(ink.size(14.)),
-                                ),
-                        )
-                        .children(self.choices_list(cx)),
+                                    div()
+                                        .flex_none()
+                                        .px(px(6.))
+                                        .pt(px(8.))
+                                        .border_b(ink.edge)
+                                        .border_color(ink.line)
+                                        .child(
+                                            Input::new(&self.search)
+                                                .appearance(false)
+                                                .text_size(ink.size(14.)),
+                                        ),
+                                )
+                                .children(self.choices_list(cx)),
+                        ),
                 )
                 .into_any_element(),
         )

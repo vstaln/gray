@@ -2878,6 +2878,7 @@ impl Gray {
 
     fn narrow(&mut self, query: &str, cx: &mut Context<Self>) {
         let recents = self.recents();
+        let near = self.on_this_computer();
         if let Some(picker) = &mut self.picker {
             picker.at = 0;
             picker.scroll.set_offset(point(px(0.), px(0.)));
@@ -2938,6 +2939,7 @@ impl Gray {
                     .map(|(_, c)| c.clone())
                     .collect();
                 if picker.kind == Kinds::Folders
+                    && near
                     && let Some(path) = typed_folder(query)
                 {
                     let same = |c: &Choice| matches!(&c.act, Act::Folder(p) if *p == path);
@@ -3017,23 +3019,7 @@ impl Gray {
             Kinds::Machines => self.machine_choices(),
             Kinds::Roam => self.roam_choices(),
             Kinds::Password => Vec::new(),
-            Kinds::Folders => {
-                let mut seen = BTreeSet::new();
-                let mut out = vec![choice(GIcon::FolderOpen, "Browse", "", Act::Browse)];
-                out.extend(self.machine_folders());
-                for session in &self.sessions {
-                    let there = session.cwd.is_dir() || remote::far(&session.cwd);
-                    if there && seen.insert(&session.cwd) {
-                        out.push(choice(
-                            GIcon::Folder,
-                            &folder_name(&session.cwd),
-                            &machines::shown(&session.cwd),
-                            Act::Folder(session.cwd.clone()),
-                        ));
-                    }
-                }
-                out
-            }
+            Kinds::Folders => self.folder_choices(),
             Kinds::Branches => {
                 let now = self.branch.as_deref();
                 let mut out: Vec<Choice> = git::branches(&self.conv_at(0).cwd)
@@ -3272,6 +3258,15 @@ impl Gray {
         if self.step_gallery(by, 0, cx) {
             return true;
         }
+        if let Some(kind) = self.picker.as_ref().map(|p| p.kind)
+            && Self::place_kind(kind)
+        {
+            let free = kind != Kinds::Password && self.search.read(cx).value().is_empty();
+            if free {
+                self.step_place(kind, by, window, cx);
+            }
+            return free;
+        }
         let lanes = self.lanes();
         let lane = match &self.picker {
             Some(p) if p.kind == Kinds::Models && !lanes.is_empty() => &p.lane,
@@ -3476,6 +3471,9 @@ impl Gray {
             });
             self.dial_focus.focus(window, cx);
             return self.sync(cx);
+        }
+        if kind == Kinds::Folders && self.picker.is_none() {
+            self.settle_place();
         }
         let all = self.choices(kind, cx);
         self.picker = Some(Picker {
