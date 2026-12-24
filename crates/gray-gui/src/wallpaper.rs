@@ -232,7 +232,7 @@ impl Wallpaper {
         self.data = Some(if small {
             bytes
         } else {
-            Arc::new(crate::hexart::shrunk(&bytes).ok_or("The picture could not be read.")?)
+            Arc::new(crate::hexart::shrunk(&bytes, 75).ok_or("The picture could not be read.")?)
         });
         let name = Path::new(&self.picture).file_name().unwrap_or_default();
         self.picture = name.to_string_lossy().into();

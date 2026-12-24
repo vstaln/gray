@@ -262,3 +262,18 @@ SOFTWARE.
 
    END OF TERMS AND CONDITIONS
 ```
+
+## Wallpapers — museum and NASA pictures
+
+`crates/gray-gui/assets/walls/` holds small previews of the works listed in
+`crates/gray-gui/src/pictures.rs`; the full pictures are downloaded from the
+same sources when a user picks one.
+
+| source | terms |
+|---|---|
+| The Metropolitan Museum of Art | Open Access, CC0 1.0 |
+| National Gallery of Art, Washington | Open Access, CC0 1.0 |
+| Rijksmuseum, Amsterdam | public domain |
+| NASA, with the partners credited on each picture | NASA media usage guidelines; generally not subject to copyright in the United States |
+
+None of these institutions endorses Gray.

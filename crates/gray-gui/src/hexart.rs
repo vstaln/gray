@@ -8,15 +8,17 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui_kit::*;
-use image::imageops::FilterType;
+use image::codecs::jpeg::JpegEncoder;
+use image::imageops::{FilterType, resize};
 use image::metadata::Orientation;
-use image::{DynamicImage, Frame, ImageDecoder, ImageFormat, ImageReader, RgbaImage};
+use image::{DynamicImage, Frame, ImageDecoder, ImageReader, RgbaImage};
 
 use crate::wallpaper::{Bytes, Source};
 pub use plate::tints;
 
 const SETTLE: Duration = Duration::from_millis(120);
 const LARGEST: u32 = 2880;
+const SCREEN: u32 = 1920;
 const BLOCK: usize = 12;
 
 #[derive(Clone, PartialEq)]
@@ -24,6 +26,7 @@ struct Want {
     source: Source,
     wide: u32,
     high: u32,
+    exact: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -61,9 +64,17 @@ pub fn slot(name: &str) -> usize {
 }
 
 pub fn picture(slot: usize, source: Source) -> impl IntoElement {
+    placed(slot, source, false)
+}
+
+pub fn preview(slot: usize, source: Source) -> impl IntoElement {
+    placed(slot, source, true)
+}
+
+fn placed(slot: usize, source: Source, exact: bool) -> impl IntoElement {
     canvas(
         |_, _, _| {},
-        move |bounds, _, window, cx| paint(slot, source, bounds, window, cx),
+        move |bounds, _, window, cx| paint(slot, source, exact, bounds, window, cx),
     )
     .size_full()
 }
@@ -73,7 +84,14 @@ pub fn light(slot: usize, cx: &App) -> Option<Light> {
     shelf.shown.as_ref().map(|shown| shown.light)
 }
 
-fn paint(slot: usize, source: Source, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+fn paint(
+    slot: usize,
+    source: Source,
+    exact: bool,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let scale = window.scale_factor();
     let snap = |v: Pixels| (f32::from(v) * scale).round();
     let (left, top) = (snap(bounds.left()), snap(bounds.top()));
@@ -85,6 +103,7 @@ fn paint(slot: usize, source: Source, bounds: Bounds<Pixels>, window: &mut Windo
         source,
         wide: wide as u32,
         high: high as u32,
+        exact,
     };
     ask(slot, &want, window, cx);
     let shelves = cx.global::<Shelves>();
@@ -151,6 +170,18 @@ fn ask(slot: usize, want: &Want, window: &mut Window, cx: &mut App) {
 }
 
 fn draw(want: &Want) -> Option<(Frame, Light)> {
+    if want.exact && want.wide < SCREEN {
+        let grow = SCREEN.div_ceil(want.wide);
+        let whole = Want {
+            source: want.source.clone(),
+            wide: want.wide * grow,
+            high: want.high * grow,
+            exact: false,
+        };
+        let (frame, light) = draw(&whole)?;
+        let small = resize(frame.buffer(), want.wide, want.high, FilterType::Triangle);
+        return Some((Frame::new(small), light));
+    }
     let (wide, high) = (want.wide, want.high);
     let drawn = match &want.source {
         Source::BuiltIn { name, colors, dark } => {
@@ -214,10 +245,11 @@ pub fn open(bytes: &Bytes) -> Option<Arc<DynamicImage>> {
     Some(image)
 }
 
-pub fn shrunk(bytes: &[u8]) -> Option<Vec<u8>> {
+pub fn shrunk(bytes: &[u8], quality: u8) -> Option<Vec<u8>> {
     let image = DynamicImage::from(decode(bytes)?.into_rgb8());
     let mut out = Cursor::new(Vec::new());
-    image.write_to(&mut out, ImageFormat::Jpeg).ok()?;
+    let encoder = JpegEncoder::new_with_quality(&mut out, quality);
+    image.write_with_encoder(encoder).ok()?;
     Some(out.into_inner())
 }
 

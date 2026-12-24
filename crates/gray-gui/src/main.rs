@@ -30,6 +30,7 @@ mod mend;
 mod model;
 mod openvsx;
 mod palette;
+mod pictures;
 mod plugins;
 mod prefs;
 mod recall;
