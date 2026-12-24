@@ -174,7 +174,9 @@ pub(crate) fn footer_label(jobs: usize, wakes: &[Wake], now: i64) -> Option<Stri
 const JOB_COMMAND_CHARS: usize = 72;
 
 fn job_row(job: &BackgroundJob) -> String {
-    let full = gray_tools::shell::label::core_command(&job.command).command;
+    let full =
+        gray_tools::shell::label::core_command(gray_tools::shell::label::headline(&job.command))
+            .command;
     let first = full.lines().next().unwrap_or_default();
     let mut shown: String = first.chars().take(JOB_COMMAND_CHARS).collect();
     if shown.len() < full.trim_end().len() {

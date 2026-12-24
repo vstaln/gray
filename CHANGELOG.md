@@ -5,6 +5,9 @@
 ### Added
 - **Plugin timers in the desktop app take any number.** A setting with a time shows a box for it next to its switch.
 
+### Changed
+- **Running commands are easier to read.** A script is titled by the command it runs instead of the file it writes first, and a command that only writes a file reads `Wrote notes.md`. Live output sits behind a thin line in a lighter gray, and long times read `18m 40s` instead of `1120.8s`. The speed is hidden while a command runs, because the model is not writing then.
+
 ### Fixed
 - **The recap works in the desktop app.** The window never told plugins that you had come back, so the setting did nothing there.
 

@@ -854,23 +854,27 @@ fn bash_header(
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .trim();
-            let core = gray_tools::shell::label::core_command(full);
+            let core =
+                gray_tools::shell::label::core_command(gray_tools::shell::label::headline(full));
+            let wrote = gray_tools::shell::label::file_write(core.command);
             let background = args.get("background").and_then(|v| v.as_bool()) == Some(true);
             let cli = cli_card_command(core.command);
             let labeled = (cli.is_none() && !background)
                 .then(|| labeled_command(full, core.command))
                 .flatten();
-            let shown = match &labeled {
-                Some(l) => &l.shown,
-                None => cli.unwrap_or(core.command),
+            let shown = match (&labeled, &wrote) {
+                (Some(l), _) => &l.shown,
+                (None, Some(write)) => write.target,
+                (None, None) => without_heredoc(cli.unwrap_or(core.command)),
             };
             let cut = truncate_cmd(shown);
 
-            let cmd = if cut.len() < shown.len() || full.lines().nth(1).is_some() {
-                format!("{}\u{2026}", cut.trim_end())
-            } else {
-                cut.to_string()
-            };
+            let cmd =
+                if cut.len() < shown.len() || (wrote.is_none() && full.lines().nth(1).is_some()) {
+                    format!("{}\u{2026}", cut.trim_end())
+                } else {
+                    cut.to_string()
+                };
             let mut spans = vec![bullet];
             if cli.is_some() {
                 let (sub, rest) = cmd.split_once(char::is_whitespace).unwrap_or((&cmd, ""));
@@ -882,6 +886,7 @@ fn bash_header(
                 let action = match (&labeled, background) {
                     (Some(l), _) => format!("{} ", l.label),
                     (None, true) => "Started ".to_string(),
+                    (None, false) if wrote.is_some() => "Wrote ".to_string(),
                     (None, false) => "Ran ".to_string(),
                 };
                 spans.push(Span::styled(action, action_style));
@@ -901,6 +906,15 @@ fn bash_header(
             }
             Line::from(spans)
         }
+    }
+}
+
+fn without_heredoc(command: &str) -> &str {
+    match command.split_once(" <<") {
+        Some((program, tag)) if !tag.starts_with('<') && !tag.trim().contains(' ') => {
+            program.trim_end().trim_end_matches(" -")
+        }
+        _ => command,
     }
 }
 
@@ -998,7 +1012,7 @@ pub(crate) fn verbless_card(name: &str, args: &serde_json::Value) -> bool {
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .trim();
-    let core = gray_tools::shell::label::core_command(full);
+    let core = gray_tools::shell::label::core_command(gray_tools::shell::label::headline(full));
     kit_card::parse(args).is_some()
         || cli_card_command(core.command).is_some()
         || labeled_command(full, core.command)
@@ -1018,9 +1032,13 @@ pub fn append_tool_duration(headers: &mut [Line<'static>], elapsed: std::time::D
 }
 
 pub fn append_tool_duration_str(headers: &mut [Line<'static>], dur: &str) {
+    let dur = match dur.ends_with("ms") {
+        true => dur.to_string(),
+        false => dur.replace('h', "h ").replace('m', "m "),
+    };
     if let Some(line) = headers.first_mut() {
         line.spans.push(Span::styled(
-            format!(" \u{00b7} {dur}"),
+            format!(" \u{00b7} {}", dur.trim_end()),
             Style::default().fg(crate::theme::theme().tool_dim),
         ));
     }
@@ -1044,6 +1062,7 @@ pub fn bash_output_elapsed(output: &str) -> Option<&str> {
 pub(crate) fn live_bash_verb(done: &str) -> Option<&'static str> {
     Some(match done {
         "Ran " => "Running ",
+        "Wrote " => "Writing ",
         "Skipped " => "Skipping ",
         "Started " => "Starting ",
         "Waited on " => "Waiting on ",
@@ -1611,6 +1630,9 @@ pub fn format_tool_result_lines_with_context(
                 render_numbered_lines(&script.lines().collect::<Vec<_>>(), &mut highlighter)
             }
         };
+        if !rows.is_empty() {
+            code.push(Line::default());
+        }
         code.append(&mut rows);
         rows = code;
     }

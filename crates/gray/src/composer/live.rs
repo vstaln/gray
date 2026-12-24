@@ -122,6 +122,7 @@ pub(crate) fn live_tool_rows(
     w: usize,
 ) -> Vec<Line<'static>> {
     let text_budget = w.saturating_sub(8).max(1);
+    let theme = crate::theme::theme();
     tools
         .iter()
         .take(MAX_LIVE_TOOLS)
@@ -168,7 +169,7 @@ pub(crate) fn live_tool_rows(
                 }
             }
             rows.into_iter()
-                .chain(t.tail.rows().into_iter().map(|text| {
+                .chain(dedent(t.tail.rows()).into_iter().map(|text| {
                     let chars: Vec<char> = text.chars().collect();
                     let text =
                         if crate::text_width::fit_char_count(&chars, text_budget) < chars.len() {
@@ -180,12 +181,26 @@ pub(crate) fn live_tool_rows(
                         } else {
                             text
                         };
-                    Line::from(Span::styled(
-                        format!("    {text}"),
-                        Style::default().fg(crate::theme::theme().tool_dim),
-                    ))
+                    Line::from(vec![
+                        Span::styled(
+                            format!("{} ", crate::tui::glyph("\u{2502}", "|")),
+                            Style::default().fg(theme.tool_dim),
+                        ),
+                        Span::styled(text, Style::default().fg(theme.text_muted)),
+                    ])
                 }))
         })
+        .collect()
+}
+
+fn dedent(rows: Vec<String>) -> Vec<String> {
+    let indent = rows
+        .iter()
+        .map(|row| row.len() - row.trim_start_matches(' ').len())
+        .min()
+        .unwrap_or(0);
+    rows.into_iter()
+        .map(|row| row[indent..].to_string())
         .collect()
 }
 
