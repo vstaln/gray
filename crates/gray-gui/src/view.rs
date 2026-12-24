@@ -33,7 +33,7 @@ use crate::follow::Relay;
 use crate::grid::Way;
 use crate::icons::GIcon;
 use crate::lens;
-use crate::model::{Item, Kind, Level, Picture, Row, Tool, ago, text_of, took};
+use crate::model::{self, Item, Kind, Level, Picture, Row, Tool, ago, text_of, took};
 use crate::plugins;
 use crate::shell::Verb;
 use crate::studio::WIDE;
@@ -1451,6 +1451,15 @@ impl Gray {
                         .child(subject),
                 )
             })
+            .when(turn.running && turn.started > 0, |s| {
+                let spent = model::now().saturating_sub(turn.started);
+                s.child(
+                    div()
+                        .flex_none()
+                        .text_color(ink.mute.opacity(0.7))
+                        .child(format!("·  {}", took(spent))),
+                )
+            })
             .when(!turn.running && turn.foldable(steps), |s| {
                 let groups = turn.groups(steps);
                 let tally = turn.tally(&groups.concat());
@@ -2227,6 +2236,16 @@ impl Gray {
         )
     }
 
+    pub fn ends(&self, ink: &Ink, cx: &App) -> (Hsla, Hsla) {
+        match self.tints(cx) {
+            Some((body, spark)) if cx.theme().mode.is_dark() => {
+                (hex(body).blend(ink.text.opacity(0.25)), hex(spark))
+            }
+            Some((body, spark)) => (hex(body), hex(spark)),
+            _ => (cx.theme().primary, cx.theme().primary),
+        }
+    }
+
     fn dial(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
         let picker = self.picker.as_ref()?;
         if picker.kind != Kinds::Efforts || self.at != side {
@@ -2237,13 +2256,7 @@ impl Gray {
         let steps = count.saturating_sub(1).max(1) as f32;
         let full = if count > 1 { at as f32 / steps } else { 1. };
         let solid = !self.prefs.dithered();
-        let ends = match self.tints(cx) {
-            Some((body, spark)) if cx.theme().mode.is_dark() => {
-                (hex(body).blend(ink.text.opacity(0.25)), hex(spark))
-            }
-            Some((body, spark)) => (hex(body), hex(spark)),
-            _ => (cx.theme().primary, cx.theme().primary),
-        };
+        let ends = self.ends(ink, cx);
         let stops = (0..count).map(|i| {
             div()
                 .id(("stop", i))

@@ -215,6 +215,9 @@ impl Gray {
         if self.detail == Some(slot) {
             self.detail = None;
         }
+        if self.limits == Some(slot) {
+            self.limits = None;
+        }
     }
 
     pub fn close_side(&mut self, slot: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -348,31 +351,51 @@ impl Gray {
             None => (("lane-edge", at), true),
             Some(lane) => (("cell-edge", lane * SLOTS + at), false),
         };
-        let line = div().bg(ink.rule).group_hover("edge", |s| s.bg(ink.mute));
+        let line = ink.mute.opacity(0.28);
+        let fade = |angle: f32| {
+            linear_gradient(
+                angle,
+                linear_color_stop(line.opacity(0.), 0.),
+                linear_color_stop(line, 1.),
+            )
+        };
+        let grip = div()
+            .absolute()
+            .rounded_full()
+            .bg(ink.mute)
+            .invisible()
+            .group_hover("edge", |s| s.visible());
         div()
             .id(name)
             .group("edge")
             .absolute()
             .flex()
+            .items_center()
             .justify_center()
             .map(|s| match tall {
                 true => s
                     .top_0()
                     .h_full()
-                    .w(px(7.))
+                    .w(px(9.))
                     .left(relative(along))
-                    .ml(px(-3.))
+                    .ml(px(-4.5))
+                    .py(px(20.))
+                    .flex_col()
                     .cursor_col_resize()
-                    .child(line.w(px(1.)).h_full()),
+                    .child(div().w(px(1.)).flex_1().bg(fade(180.)))
+                    .child(div().w(px(1.)).flex_1().bg(fade(0.)))
+                    .child(grip.w(px(3.)).h(px(44.)).top(relative(0.5)).mt(px(-22.))),
                 false => s
                     .left_0()
                     .w_full()
-                    .h(px(7.))
+                    .h(px(9.))
                     .top(relative(along))
-                    .mt(px(-3.))
-                    .flex_col()
+                    .mt(px(-4.5))
+                    .px(px(20.))
                     .cursor_row_resize()
-                    .child(line.h(px(1.)).w_full()),
+                    .child(div().h(px(1.)).flex_1().bg(fade(90.)))
+                    .child(div().h(px(1.)).flex_1().bg(fade(270.)))
+                    .child(grip.h(px(3.)).w(px(44.)).left(relative(0.5)).ml(px(-22.))),
             })
             .on_drag(Edge { lane, at }, |_, _, _, cx| cx.new(|_| gpui_kit::Empty))
             .on_click(cx.listener(move |this, click: &ClickEvent, _, cx| {

@@ -1,25 +1,31 @@
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::{Value, json};
+use std::time::{Duration, Instant};
 
-use crate::app::{Act, Choice, Gray, Kinds, reading_dir};
+use crate::app::{Act, Choice, Gray, Kinds, Tab, reading_dir};
 use crate::brands;
+use crate::dither;
 use crate::engine::query;
 use crate::icons::GIcon;
 use crate::model::text_of;
 use crate::remote;
 use crate::settings::nothing;
-use crate::theme::{Ink, px};
+use crate::theme::{Ink, ink, px};
 use crate::view::spinner;
+
+const STALE: Duration = Duration::from_secs(600);
 
 #[derive(Default)]
 pub struct Accounts {
     of: Option<String>,
     list: Vec<Value>,
     asked: usize,
+    at: Option<Instant>,
     pub loading: bool,
     changing: Option<String>,
     leaving: Option<(String, String)>,
@@ -83,50 +89,258 @@ fn standing(account: &Value, ink: &Ink) -> Option<(String, Hsla)> {
     (account["serving"] == true).then(|| ("In use".into(), ink.text))
 }
 
-fn gauge(window: &Value, ink: &Ink) -> Div {
-    let used = window["used_percent"]
-        .as_f64()
-        .unwrap_or(0.)
-        .clamp(0., 100.) as f32;
-    let full = if used >= 90. { ink.warn } else { ink.text };
-    h_flex()
-        .h(ink.row(24.))
-        .gap(px(12.))
-        .text_size(ink.size(13.))
-        .text_color(ink.mute)
-        .child(
-            div()
-                .w(px(150.))
-                .flex_none()
-                .truncate()
-                .child(text_of(window, "label")),
-        )
-        .child(
-            div().flex_1().h(px(4.)).rounded(px(2.)).bg(ink.pick).child(
-                div()
-                    .h_full()
-                    .rounded(px(2.))
-                    .w(relative(used / 100.))
-                    .bg(full),
-            ),
-        )
-        .child(
-            div()
-                .w(px(76.))
-                .flex_none()
-                .text_right()
-                .child(format!("{used:.0}% used")),
-        )
-        .child(
-            div()
-                .w(px(110.))
-                .flex_none()
-                .text_right()
-                .children(until(&window["resets_at"]).map(|left| format!("resets in {left}"))),
-        )
+fn left(window: &Value) -> f32 {
+    let used = window["used_percent"].as_f64().unwrap_or(0.);
+    (100. - used.clamp(0., 100.)) as f32
+}
+
+fn tightest(account: &Value) -> Option<&Value> {
+    rows(&account["windows"]).min_by(|a, b| left(a).total_cmp(&left(b)))
+}
+
+fn serves(provider: &Value, id: &str) -> bool {
+    let known = text_of(provider, "provider");
+    let plugin = text_of(provider, "id");
+    !id.is_empty()
+        && (known == id
+            || id
+                .split_once(':')
+                .is_some_and(|(from, kind)| from == plugin || kind == known))
+}
+
+fn serving(provider: &Value) -> Option<&Value> {
+    rows(&provider["accounts"])
+        .find(|a| a["serving"] == true)
+        .or_else(|| rows(&provider["accounts"]).next())
 }
 
 impl Gray {
+    fn bar(&self, window: &Value, wide: Option<f32>, ink: &Ink, cx: &App) -> Div {
+        let left = left(window);
+        let ends = match left <= 10. {
+            true => (ink.warn, ink.warn),
+            false => (self.ends(ink, cx).0, self.ends(ink, cx).0),
+        };
+        let unlit = ink.mute.opacity(0.22);
+        div()
+            .relative()
+            .h(px(10.))
+            .map(|s| match wide {
+                Some(wide) => s.w(px(wide)).flex_none(),
+                None => s.flex_1(),
+            })
+            .child(dither::gauge(
+                left / 100.,
+                ends,
+                unlit,
+                !self.prefs.dithered(),
+            ))
+    }
+
+    fn meter(&self, window: &Value, ink: &Ink, cx: &App) -> Div {
+        let left = left(window);
+        h_flex()
+            .h(ink.row(24.))
+            .gap(px(12.))
+            .text_size(ink.size(13.))
+            .text_color(ink.mute)
+            .child(
+                div()
+                    .w(px(140.))
+                    .flex_none()
+                    .truncate()
+                    .child(text_of(window, "label")),
+            )
+            .child(self.bar(window, None, ink, cx))
+            .child(
+                div()
+                    .w(px(62.))
+                    .flex_none()
+                    .text_right()
+                    .text_color(if left <= 10. { ink.warn } else { ink.text })
+                    .child(format!("{left:.0}% left")),
+            )
+            .child(
+                div()
+                    .w(px(112.))
+                    .flex_none()
+                    .text_right()
+                    .children(until(&window["resets_at"]).map(|left| format!("resets in {left}"))),
+            )
+    }
+
+    fn metering(&self, side: usize) -> Option<&Value> {
+        let conv = self.conv_at(side);
+        let machine = remote::split(&reading_dir(&conv.cwd)).map(|(machine, _)| machine);
+        if machine != self.accounts.of {
+            return None;
+        }
+        let mut list = self.accounts.list.iter();
+        list.find(|p| serves(p, &conv.provider))
+    }
+
+    pub fn metered(&self, side: usize) -> bool {
+        self.metering(side)
+            .and_then(serving)
+            .and_then(tightest)
+            .is_some()
+    }
+
+    pub fn show_limits(&mut self, side: usize, cx: &mut Context<Self>) {
+        if self.metered(side) {
+            self.detail = None;
+            self.limits = Some(side);
+            self.load_accounts(cx);
+        } else {
+            self.settings = Some(Tab::Accounts);
+            self.load_accounts(cx);
+        }
+    }
+
+    pub fn keep_accounts(&mut self, cx: &mut Context<Self>) {
+        let dir = reading_dir(&self.conv().cwd);
+        let of = remote::split(&dir).map(|(machine, _)| machine);
+        let fresh = self.accounts.at.is_some_and(|at| at.elapsed() < STALE);
+        if self.accounts.changing.is_some() || fresh && self.accounts.of == of {
+            return;
+        }
+        self.load_accounts(cx);
+    }
+
+    pub fn limits_chip(&self, side: usize, on: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let provider = self.metering(side)?;
+        let window = tightest(serving(provider)?)?;
+        let share = left(window);
+        let id = text_of(provider, "id");
+        let brand = brands::provider(&id, &named(provider));
+        let color = if share <= 10. { on.warn } else { on.mute };
+        let me = cx.weak_entity();
+        let chip = Button::new(("limits", side))
+            .ghost()
+            .small()
+            .rounded(on.round)
+            .text_size(on.size(12.))
+            .text_color(color)
+            .accessibility_label(format!("Subscription usage, {share:.0}% left"))
+            .child(
+                h_flex()
+                    .gap(px(7.))
+                    .child(brands::logo(brand, 13., on))
+                    .child(self.bar(window, Some(44.), on, cx))
+                    .child(format!("{share:.0}% left")),
+            );
+        Some(
+            Popover::new(("limits-detail", side))
+                .anchor(Anchor::BottomRight)
+                .rounded(on.round)
+                .trigger(chip)
+                .open(self.limits == Some(side))
+                .on_open_change(cx.listener(move |this, open: &bool, window, cx| {
+                    match open {
+                        true => this.show_limits(side, cx),
+                        false => {
+                            this.limits = None;
+                            this.refocus(window, cx);
+                        }
+                    }
+                    cx.notify();
+                }))
+                .content(move |_, _, cx| match me.upgrade() {
+                    Some(gray) => gray.read(cx).limits_panel(side, me.clone(), cx),
+                    None => div().into_any_element(),
+                })
+                .into_any_element(),
+        )
+    }
+
+    fn limits_panel(&self, side: usize, me: WeakEntity<Self>, cx: &App) -> AnyElement {
+        let ink = ink(cx);
+        let own = self.metering(side).map(|p| text_of(p, "id"));
+        let mut list: Vec<&Value> = self.accounts.list.iter().collect();
+        list.sort_by_key(|p| Some(text_of(p, "id")) != own);
+        let mut out = v_flex().gap(ink.gap(16.));
+        for provider in list {
+            let name = named(provider);
+            let brand = brands::provider(&text_of(provider, "id"), &name);
+            let mut accounts: Vec<&Value> = rows(&provider["accounts"]).collect();
+            accounts.sort_by_key(|a| a["serving"] != true);
+            for account in accounts {
+                if account["signed_out"] == true || tightest(account).is_none() {
+                    continue;
+                }
+                let who = [text_of(account, "label"), text_of(account, "plan")];
+                let who: Vec<String> = who.into_iter().filter(|s| !s.is_empty()).collect();
+                out = out.child(
+                    v_flex()
+                        .child(
+                            h_flex()
+                                .h(ink.row(28.))
+                                .gap(px(8.))
+                                .child(brands::logo(brand, 15., &ink))
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .child(name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(ink.size(13.))
+                                        .text_color(ink.mute)
+                                        .child(who.join(" · ")),
+                                )
+                                .children(standing(account, &ink).map(|(said, color)| {
+                                    div()
+                                        .flex_none()
+                                        .text_size(ink.size(13.))
+                                        .text_color(color)
+                                        .child(said)
+                                })),
+                        )
+                        .children(rows(&account["windows"]).map(|w| self.meter(w, &ink, cx))),
+                );
+            }
+        }
+        v_flex()
+            .w(px(540.))
+            .gap(ink.gap(12.))
+            .text_size(ink.size(14.))
+            .child(
+                div()
+                    .id("limits-list")
+                    .max_h(px(420.))
+                    .overflow_y_scroll()
+                    .child(out),
+            )
+            .child(
+                h_flex()
+                    .gap(px(8.))
+                    .text_size(ink.size(13.))
+                    .text_color(ink.mute)
+                    .when(self.accounts.loading, |s| {
+                        s.child(spinner(ink.mute)).child("Checking")
+                    })
+                    .children(self.accounts.trouble.clone())
+                    .child(div().flex_1())
+                    .child(
+                        Button::new("limits-accounts")
+                            .ghost()
+                            .small()
+                            .label("Manage accounts")
+                            .on_click(move |_, window, cx| {
+                                let _ = me.update(cx, |this, cx| {
+                                    this.limits = None;
+                                    this.act(Act::Tab(Tab::Accounts), window, cx)
+                                });
+                            }),
+                    ),
+            )
+            .into_any_element()
+    }
+
     pub fn load_accounts(&mut self, cx: &mut Context<Self>) {
         let dir = reading_dir(&self.conv().cwd);
         let of = remote::split(&dir).map(|(machine, _)| machine);
@@ -139,6 +353,7 @@ impl Gray {
         }
         self.accounts.asked += 1;
         self.accounts.loading = true;
+        self.accounts.at = Some(Instant::now());
         let asked = self.accounts.asked;
         cx.spawn(async move |this, cx| {
             for live in [false, true] {
@@ -409,7 +624,7 @@ impl Gray {
             .border_b(ink.edge)
             .border_color(ink.line)
             .child(head)
-            .children(rows(&account["windows"]).map(|w| gauge(w, ink)))
+            .children(rows(&account["windows"]).map(|w| self.meter(w, ink, cx)))
             .when(!error.is_empty() && account["signed_out"] != true, |s| {
                 s.child(
                     div()

@@ -143,7 +143,9 @@ impl Gray {
     pub fn status_line(&self, side: usize, on: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
         let conv = self.conv_at(side);
         let figures = self.usage(side, on, cx);
-        if figures.is_none() && conv.statuses.is_empty() && conv.wake.is_none() {
+        let limits = self.limits_chip(side, on, cx);
+        if figures.is_none() && limits.is_none() && conv.statuses.is_empty() && conv.wake.is_none()
+        {
             return None;
         }
         Some(
@@ -162,6 +164,7 @@ impl Gray {
                         .truncate()
                         .child(conv.statuses.join("   ")),
                 )
+                .children(limits)
                 .children(figures)
                 .children(conv.wake.clone().map(|w| div().px(px(8.)).child(w)))
                 .into_any_element(),

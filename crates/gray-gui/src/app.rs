@@ -436,6 +436,7 @@ pub struct Gray {
     pub archived: BTreeSet<String>,
     pub show_archived: bool,
     pub detail: Option<usize>,
+    pub limits: Option<usize>,
     pub lens: Option<crate::lens::Lens>,
     pub renaming: Option<(String, Entity<InputState>, Subscription)>,
     pub menu: Option<String>,
@@ -833,6 +834,7 @@ impl Gray {
             archived: strings(&saved["archived"]).into_iter().collect(),
             show_archived: false,
             detail: None,
+            limits: None,
             renaming: None,
             lens: None,
             menu: None,
@@ -964,6 +966,9 @@ impl Gray {
                     }
                     if moved {
                         cx.notify();
+                    }
+                    if window.is_window_active() || this.convs.iter().any(|c| c.running) {
+                        this.keep_accounts(cx);
                     }
                     if let Some(Some(id)) = this.resume.take_if(|_| !this.listing) {
                         this.act(Act::Open(id), window, cx);
@@ -1504,6 +1509,11 @@ impl Gray {
             "jobs" => Act::Pane("jobs"),
             "usage" => {
                 self.detail = self.conv().usage.known().then_some(self.at);
+                return cx.notify();
+            }
+            "limits" => {
+                self.settings = None;
+                self.show_limits(self.at, cx);
                 return cx.notify();
             }
             "sidebar" => Act::Sidebar,
@@ -3194,6 +3204,7 @@ impl Gray {
                         }
                         "subagents" => !self.subagent_choices().is_empty(),
                         "usage" => self.conv().usage.known() && !self.home,
+                        "limits" => self.metered(self.at),
                         "steps" => self.last_steps().is_some(),
                         _ => true,
                     })
@@ -3384,7 +3395,10 @@ impl Gray {
         }
         if self.job.take().is_some() {
             self.sync(cx);
-        } else if self.renaming.take().is_some() || self.detail.take().is_some() {
+        } else if self.renaming.take().is_some()
+            || self.detail.take().is_some()
+            || self.limits.take().is_some()
+        {
             self.refocus(window, cx);
             cx.notify();
         } else if self.review.open() && self.picker.is_none() {
