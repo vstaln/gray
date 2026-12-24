@@ -239,6 +239,7 @@ fn tool_icon(tool: &Tool) -> GIcon {
         Some(Verb::List) => return GIcon::Folder,
         Some(Verb::Search) => return GIcon::Search,
         Some(Verb::Edit | Verb::Write) => return GIcon::FileText,
+        Some(Verb::Wait) => return GIcon::Clock,
         None => {}
     }
     let name = tool.name.to_lowercase();

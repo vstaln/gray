@@ -273,7 +273,7 @@ impl Tool {
         }
         match line {
             "" => ("Working".into(), String::new()),
-            _ => ("Running".into(), line.to_string()),
+            _ => ("Running".into(), shell::gist(line).to_string()),
         }
     }
 
@@ -712,6 +712,7 @@ impl Tally {
             Verb::List => self.listed += what.len().max(1),
             Verb::Search => self.searches += 1,
             Verb::Edit | Verb::Write => self.edited += what.len().max(1),
+            Verb::Wait => self.commands += 1,
         }
     }
 

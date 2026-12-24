@@ -10,6 +10,7 @@ pub enum Verb {
     Search,
     Edit,
     Write,
+    Wait,
 }
 
 impl Verb {
@@ -20,6 +21,7 @@ impl Verb {
             Verb::Search => "Searched for",
             Verb::Edit => "Edited",
             Verb::Write => "Wrote",
+            Verb::Wait => "Waited",
         }
     }
 
@@ -30,6 +32,7 @@ impl Verb {
             Verb::Search => "Searching for",
             Verb::Edit => "Editing",
             Verb::Write => "Writing",
+            Verb::Wait => "Waiting",
         }
     }
 }
@@ -207,6 +210,29 @@ fn names(paths: &[String]) -> Vec<String> {
     paths.iter().map(|p| base(p)).collect()
 }
 
+fn span(time: &str) -> String {
+    match time.parse::<u64>() {
+        Ok(s) if s >= 60 && s % 60 == 0 => format!("{}m", s / 60),
+        Ok(s) if s >= 60 => format!("{}m {}s", s / 60, s % 60),
+        Ok(s) => format!("{s}s"),
+        Err(_) => time.to_string(),
+    }
+}
+
+pub fn gist(line: &str) -> &str {
+    let mut rest = line;
+    while let Some((first, after)) = rest.split_once([';', '&']) {
+        let after = after.trim_start_matches('&').trim_start();
+        let lead = first.split_whitespace().next().unwrap_or_default();
+        let plain = !first.contains(['\'', '"', '`', '(', '|', '>', '<']);
+        if after.is_empty() || !plain || !matches!(lead, "sleep" | "cd" | "export") {
+            break;
+        }
+        rest = after;
+    }
+    rest
+}
+
 fn deed(part: &Part) -> Option<Option<(Verb, Vec<String>)>> {
     let at = part.words.iter().position(|w| {
         !w.split_once('=')
@@ -230,6 +256,7 @@ fn deed(part: &Part) -> Option<Option<(Verb, Vec<String>)>> {
     let some = |verb, what: Vec<String>| (!what.is_empty()).then_some(Some((verb, what)));
     match program {
         _ if IGNORED.contains(&program) => Some(None),
+        "sleep" => some(Verb::Wait, words.iter().map(|w| span(w)).collect()),
         "cat" | "nl" | "bat" | "head" | "tail" => {
             some(Verb::View, names(&plain(words, &["-n", "-c"])))
         }
@@ -316,6 +343,9 @@ pub fn deeds(command: &str) -> Option<Deeds> {
                 out[at].1.push(one);
             }
         }
+    }
+    if out.iter().any(|(verb, _)| *verb != Verb::Wait) {
+        out.retain(|(verb, _)| *verb != Verb::Wait);
     }
     (!out.is_empty()).then_some(out)
 }
