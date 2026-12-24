@@ -631,6 +631,10 @@ pub(super) async fn stream(
             said = lines.next_line() => {
                 let Some(said) = said? else { return Ok(()) };
                 let Ok(mut asked) = serde_json::from_str::<Value>(&said) else { continue };
+                if asked["again"] == true {
+                    cursor = None;
+                    continue;
+                }
                 let Some(k) = asked["k"].as_u64() else { continue };
                 if hub.fresh(client, k) {
                     chat.submit(client, asked["row"].take());

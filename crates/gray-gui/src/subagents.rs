@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use gpui_kit::component::WindowExt;
@@ -6,7 +6,7 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::app::{Act, Choice, Conv, Gray, Kinds, Prompt};
 use crate::follow::{self, Relay};
@@ -32,6 +32,7 @@ pub struct Subagent {
     pub session: String,
     pub running: bool,
     pub managed: bool,
+    pub machine: Option<String>,
     status: String,
     activity: String,
     error: String,
@@ -50,6 +51,7 @@ impl Subagent {
             session: text_of(entry, "session"),
             running: entry["running"] == true,
             managed: entry["managed"] == true,
+            machine: None,
             status: text_of(entry, "status"),
             activity: text_of(entry, "activity"),
             error: text_of(entry, "error"),
@@ -162,8 +164,10 @@ impl Gray {
             let mut seen = None;
             let mut next = Instant::now();
             loop {
-                let Ok(busy) = this.update(cx, |this, _| this.subagents.iter().any(|s| s.running))
-                else {
+                let Ok(busy) = this.update(cx, |this, _| {
+                    let mut near = this.subagents.iter().filter(|s| s.machine.is_none());
+                    near.any(|s| s.running)
+                }) else {
                     break;
                 };
                 let stamp = cx.background_executor().spawn(async { changed() }).await;
@@ -173,10 +177,10 @@ impl Gray {
                     next = Instant::now() + (began.elapsed() * TIMES).max(ACTIVE);
                     seen = stamp;
                     let _ = this.update(cx, |this, cx| {
-                        if let Some(found) = found.filter(|f| *f != this.subagents) {
-                            this.subagents = found;
-                            this.refill(Kinds::Subagents, cx);
-                            this.sync(cx);
+                        if let Some(mut found) = found {
+                            let far = this.subagents.iter().filter(|s| s.machine.is_some());
+                            found.extend(far.cloned());
+                            this.know_subagents(found, cx);
                         }
                     });
                 }
@@ -184,6 +188,42 @@ impl Gray {
             }
         })
         .detach();
+    }
+
+    fn know_subagents(&mut self, found: Vec<Subagent>, cx: &mut Context<Self>) {
+        if found != self.subagents {
+            self.subagents = found;
+            self.refill(Kinds::Subagents, cx);
+            self.sync(cx);
+        }
+    }
+
+    pub fn heard_subagents(&mut self, machine: &str, entries: &Value, cx: &mut Context<Self>) {
+        let far = |s: &&Subagent| s.machine.as_deref() == Some(machine);
+        let (old, mut all): (Vec<_>, Vec<_>) =
+            self.subagents.iter().cloned().partition(|s| far(&s));
+        let found: Vec<Subagent> = match entries.as_array() {
+            Some(entries) => entries
+                .iter()
+                .map(|entry| Subagent {
+                    machine: Some(machine.into()),
+                    ..Subagent::read(entry)
+                })
+                .collect(),
+            None => old.clone(),
+        };
+        for conv in &self.convs {
+            let id = conv.session.as_deref().filter(|id| !id.is_empty());
+            let mine = |list: &[Subagent]| list.iter().find(|s| Some(&*s.session) == id).cloned();
+            let now = mine(&found);
+            let sent = conv.queued.iter().any(|p| p.relay.is_some());
+            let moving = now.as_ref().is_some_and(|s| s.running || sent) || now != mine(&old);
+            if moving && let Some(engine) = &conv.engine {
+                engine.again();
+            }
+        }
+        all.extend(found);
+        self.know_subagents(all, cx);
     }
 
     pub fn about_subagent(&self, run: &str) -> Option<String> {
@@ -322,24 +362,16 @@ impl Gray {
     ) {
         let conv = self.conv();
         let key = conv.key;
-        if remote::far(&conv.cwd) {
-            window.push_notification(Notification::new().message(remote::NOT_YET), cx);
-            return;
-        }
         let cwd = place(&conv.cwd);
+        let far = remote::split(&conv.cwd).map(|(machine, _)| machine);
         let mine = |s: &&Subagent| s.running && runs.contains(&s.run);
-        let runs: Vec<(String, String)> = self
-            .subagents
-            .iter()
-            .filter(mine)
-            .map(|s| (s.owner.clone(), s.run.clone()))
-            .collect();
-        let tasks: Vec<_> = runs
+        let subs: Vec<Subagent> = self.subagents.iter().filter(mine).cloned().collect();
+        let tasks: Vec<_> = subs
             .into_iter()
-            .map(|(owner, run)| {
+            .map(|sub| {
                 let cwd = cwd.clone();
                 cx.background_executor()
-                    .spawn(async move { plugins::ask(PLUGIN, &cwd, Some(&owner), &["stop", &run]) })
+                    .spawn(async move { order(&sub, &cwd, None) })
             })
             .collect();
         cx.spawn_in(window, async move |this, cx| {
@@ -351,6 +383,9 @@ impl Gray {
                 if let Some(conv) = this.by_key(key) {
                     conv.trouble =
                         wrong.map(|why| format!("Some subagents were not stopped: {why}."));
+                }
+                if let Some(machine) = far {
+                    this.ask_subagents(machine, cx);
                 }
                 this.sync(cx);
             });
@@ -364,15 +399,11 @@ impl Gray {
         let Some(sub) = self.subagent(conv).filter(|s| s.running) else {
             return false;
         };
-        if remote::far(&conv.cwd) {
-            window.push_notification(Notification::new().message(remote::NOT_YET), cx);
-            return true;
-        }
-        let (owner, run) = (sub.owner.clone(), sub.run.clone());
-        let cwd = place(&conv.cwd);
+        let (sub, cwd) = (sub.clone(), place(&conv.cwd));
+        let far = sub.machine.clone();
         let task = cx
             .background_executor()
-            .spawn(async move { plugins::ask(PLUGIN, &cwd, Some(&owner), &["stop", &run]) });
+            .spawn(async move { order(&sub, &cwd, None) });
         cx.spawn_in(window, async move |this, cx| {
             let done = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -380,6 +411,9 @@ impl Gray {
                     conv.trouble = done
                         .err()
                         .map(|why| format!("The subagent was not stopped: {why}."));
+                }
+                if let Some(machine) = far {
+                    this.ask_subagents(machine, cx);
                 }
                 this.sync(cx);
             });
@@ -401,19 +435,13 @@ impl Gray {
         let Some(sub) = self.subagent(conv) else {
             return false;
         };
-        let refused = if remote::far(&conv.cwd) {
-            Some(remote::NOT_YET)
-        } else if !sub.managed {
-            Some("This subagent cannot take messages.")
-        } else {
-            None
-        };
-        if let Some(why) = refused {
+        if !sub.managed {
+            let why = "This subagent cannot take messages.";
             window.push_notification(Notification::new().message(why), cx);
             return true;
         }
-        let (owner, run) = (sub.owner.clone(), sub.run.clone());
-        let cwd = place(&conv.cwd);
+        let (sub, cwd) = (sub.clone(), place(&conv.cwd));
+        let far = sub.machine.clone();
         let token = self.token();
         self.fill("", window, cx);
         let Some(conv) = self.by_key(key) else {
@@ -423,15 +451,9 @@ impl Gray {
         let mut prompt = Prompt::new(text.clone(), files.clone());
         prompt.relay = Some(Relay::Sending(token));
         conv.queued.push(prompt);
-        let task = cx.background_executor().spawn(async move {
-            let files: Vec<_> = files.iter().map(|f| f.to_string_lossy()).collect();
-            let mut words = vec!["steer"];
-            for file in &files {
-                words.extend(["--attach", file]);
-            }
-            words.extend(["--", &run, &text]);
-            plugins::ask(PLUGIN, &cwd, Some(&owner), &words)
-        });
+        let task = cx
+            .background_executor()
+            .spawn(async move { order(&sub, &cwd, Some((&text, &files))) });
         cx.spawn_in(window, async move |this, cx| {
             let sent = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -443,6 +465,9 @@ impl Gray {
                     window,
                     cx,
                 );
+                if let Some(machine) = far {
+                    this.ask_subagents(machine, cx);
+                }
                 this.sync(cx);
             });
         })
@@ -451,7 +476,35 @@ impl Gray {
     }
 }
 
-fn place(cwd: &std::path::Path) -> PathBuf {
+fn order(sub: &Subagent, cwd: &Path, said: Option<(&str, &[PathBuf])>) -> Result<(), String> {
+    let (owner, run) = (&*sub.owner, &*sub.run);
+    if let Some(machine) = &sub.machine {
+        let mut asked = json!({"op": "subagent", "owner": owner, "run": run});
+        match said {
+            Some((text, files)) => {
+                let files = files.iter().filter_map(|f| Some(remote::split(f)?.1));
+                asked["text"] = json!(text);
+                asked["files"] = json!(files.collect::<Vec<_>>());
+            }
+            None => asked["stop"] = json!(true),
+        }
+        let done = remote::ask(machine, &asked).map(|_| ());
+        return done.map_err(|p| p.text.trim_end_matches('.').to_string());
+    }
+    let (text, files) = said.unwrap_or_default();
+    let files: Vec<_> = files.iter().map(|f| f.to_string_lossy()).collect();
+    let mut words = vec![if said.is_some() { "steer" } else { "stop" }];
+    for file in &files {
+        words.extend(["--attach", file]);
+    }
+    match said {
+        Some(_) => words.extend(["--", run, text]),
+        None => words.push(run),
+    }
+    plugins::ask(PLUGIN, cwd, Some(owner), &words).map(|_| ())
+}
+
+fn place(cwd: &Path) -> PathBuf {
     match cwd.is_dir() {
         true => cwd.to_path_buf(),
         false => gray_home(),

@@ -55,6 +55,12 @@ impl Link {
         Some((Self { shared }, rx))
     }
 
+    pub fn again(&self) {
+        if let Some(feed) = &lock(&self.shared.state).feed {
+            let _ = feed.send(json!({"again": true}).to_string());
+        }
+    }
+
     pub fn send(&self, mut row: Value) {
         if let Some(files) = row.get_mut("attachments").and_then(Value::as_array_mut) {
             for file in files {

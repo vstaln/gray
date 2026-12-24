@@ -34,6 +34,7 @@ mod openvsx;
 mod pages;
 mod palette;
 mod pictures;
+mod parcel;
 mod plugins;
 mod prefs;
 mod recall;

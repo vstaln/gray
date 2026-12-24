@@ -1,5 +1,6 @@
 mod attach;
 mod chat;
+mod deeds;
 mod look;
 
 use std::collections::HashMap;
@@ -237,6 +238,12 @@ async fn answer(hub: &Arc<Hub>, stream: UnixStream) -> anyhow::Result<bool> {
                 let said = match op {
                     "sessions" => sessions(hub, &asked).await,
                     "query" => chat::query(&hub.program, &asked).await,
+                    "put" => tokio::task::spawn_blocking(move || deeds::put(&asked)).await?,
+                    "rename" => deeds::rename(&asked).await,
+                    "export" => deeds::export(&asked).await,
+                    "fork" => deeds::fork(hub, &asked).await,
+                    "subagents" => deeds::subagents(hub, &asked).await,
+                    "subagent" => deeds::subagent(hub, &asked).await,
                     _ => tokio::task::spawn_blocking(move || look::answer(&asked)).await?,
                 };
                 write.write_all(&line(&answered(said))).await?;

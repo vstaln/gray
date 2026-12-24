@@ -173,6 +173,12 @@ impl Engine {
         id
     }
 
+    pub fn again(&self) {
+        if let Some(link) = &self.link {
+            link.again();
+        }
+    }
+
     pub fn hurry(&self) {
         if let Some(link) = &self.link {
             link.hurry();

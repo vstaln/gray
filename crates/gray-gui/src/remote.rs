@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::hash::{BuildHasher, DefaultHasher, Hash, Hasher, RandomState};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -11,13 +11,16 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::mend::fingerprint;
+use crate::model::text_of;
 
-pub const NOT_YET: &str = "This does not work yet for chats on another machine.";
 const SPEAKS: u64 = 1;
 const GREETING: Duration = Duration::from_secs(20);
 const ANSWER: Duration = Duration::from_secs(90);
 const LONGEST_SOCKET: usize = 104;
 const SPARE: usize = 3;
+const CHUNK: usize = 512 * 1024;
+const LARGEST: u64 = 200_000_000;
+const UNKNOWN: &str = "does not know the request";
 
 pub fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
     held.lock().unwrap_or_else(|e| e.into_inner())
@@ -418,6 +421,9 @@ pub fn ask(machine: &str, asked: &Value) -> Result<Value, Problem> {
         true => Ok(answer),
         false => Err(Problem {
             text: match answer["error"].take() {
+                Value::String(text) if text.contains(UNKNOWN) => {
+                    format!("Gray on {machine} is too old for this. Update it there.")
+                }
                 Value::String(text) => text,
                 _ => format!("{machine} did not answer."),
             },
@@ -505,6 +511,66 @@ pub fn fetch_picture(cwd: &Path, path: &Path) -> Option<()> {
     let (_, inner) = split(path)?;
     let said = look(cwd, "read", json!({"path": inner}))?.ok()?;
     keep_picture(path, said["picture"].as_str()?)
+}
+
+fn portable(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let odd = |c: char| c.is_control() || c.is_whitespace() || "/\\".contains(c);
+    let name: String = name.chars().map(|c| if odd(c) { '-' } else { c }).collect();
+    let long = name.chars().count().saturating_sub(48);
+    let name: String = name.chars().skip(long).collect();
+    match name.trim_start_matches('.') {
+        "" => "file".into(),
+        name => name.to_string(),
+    }
+}
+
+pub fn put(machine: &str, path: &Path) -> Result<PathBuf, String> {
+    let unread = |e: std::io::Error| format!("It could not be read: {e}.");
+    let mut file = std::fs::File::open(path).map_err(unread)?;
+    if file.metadata().map_err(unread)?.len() > LARGEST {
+        return Err("It is larger than 200 MB.".into());
+    }
+    let (key, name) = (token(), portable(path));
+    let (mut at, mut there) = (0, String::new());
+    loop {
+        let mut bytes = Vec::with_capacity(CHUNK);
+        let read = (&mut file).take(CHUNK as u64).read_to_end(&mut bytes);
+        read.map_err(unread)?;
+        if bytes.is_empty() && at > 0 {
+            break;
+        }
+        let data = encode(&bytes);
+        let row = json!({"op": "put", "key": key, "name": name, "at": at, "data": data});
+        let said = ask(machine, &row).or_else(|problem| match problem.lasting {
+            true => Err(problem),
+            false => ask(machine, &row),
+        });
+        there = text_of(&said.map_err(|problem| problem.text)?, "path");
+        at += bytes.len();
+        if bytes.len() < CHUNK {
+            break;
+        }
+    }
+    let there = join(machine, &there);
+    lock(drawn()).insert(there.clone(), path.to_path_buf());
+    Ok(there)
+}
+
+fn encode(bytes: &[u8]) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for three in bytes.chunks(3) {
+        let at = |i: usize| u32::from(three.get(i).copied().unwrap_or_default());
+        let held = at(0) << 16 | at(1) << 8 | at(2);
+        for i in 0..4 {
+            out.push(match i <= three.len() {
+                true => LETTERS[(held >> (18 - 6 * i)) as usize & 63] as char,
+                false => '=',
+            });
+        }
+    }
+    out
 }
 
 fn decode(text: &str) -> Option<Vec<u8>> {

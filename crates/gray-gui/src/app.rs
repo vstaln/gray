@@ -31,6 +31,7 @@ use crate::live::{self, Sight};
 use crate::machines::{self, Machines};
 use crate::model::{self, Fold, Kind, Level, Row, Shrunk, Turn, clock, day, text_of};
 use crate::pages::{self, Pages};
+use crate::parcel;
 use crate::plugins::{self, Field, Plugin};
 use crate::prefs::{self, COMMANDS, Prefs, Shortcut, ZOOM};
 use crate::recall::{self, Recall};
@@ -4136,7 +4137,6 @@ impl Gray {
                     });
                 }
             }
-            Act::Rename(id) if self.far_away(&id, window, cx) => {}
             Act::Rename(id) => {
                 let title = self.sessions.iter().find(|s| s.id == id);
                 let title = title.map(|s| s.title.clone()).unwrap_or_default();
@@ -4168,7 +4168,9 @@ impl Gray {
             Act::Renamed => {
                 if let Some((id, input, _)) = self.renaming.take() {
                     let said = input.read(cx).value().to_string();
-                    self.rename(&id, &said, cx);
+                    if !self.rename_far(&id, &said, window, cx) {
+                        self.rename(&id, &said, cx);
+                    }
                     self.refocus(window, cx);
                 }
             }
@@ -4366,7 +4368,7 @@ impl Gray {
     }
 
     pub fn attach(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
-        if self.no_files(paths, window, cx) {
+        if self.send_files(paths, window, cx) {
             return;
         }
         if let [folder] = paths
@@ -4377,10 +4379,7 @@ impl Gray {
             return self.act(Act::Folder(folder.clone()), window, cx);
         }
         for path in paths {
-            let image = path
-                .extension()
-                .is_some_and(|e| IMAGES.contains(&e.to_string_lossy().to_lowercase().as_str()));
-            if image {
+            if parcel::picture(path) {
                 let files = &mut self.conv_mut().files;
                 if !files.contains(path) {
                     files.push(path.clone());
@@ -4463,10 +4462,14 @@ impl Gray {
 
     pub fn carry_on(&mut self, side: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.at = side;
+        if self.awaits_files(false, window, cx) {
+            return;
+        }
         let mut line = format!("continue {}", self.typed_in(side, cx).trim());
         let conv = self.conv_mut();
         conv.warned = false;
         for file in std::mem::take(&mut conv.files) {
+            let file = remote::split(&file).map_or(file, |(_, path)| path);
             line.push_str(&format!("\n{}", file.display()));
         }
         self.fill("", window, cx);
@@ -4503,7 +4506,7 @@ impl Gray {
         if self.adrift(self.conv().key, window, cx) {
             return;
         }
-        if self.holds_cold(&text, cx) {
+        if self.awaits_files(true, window, cx) || self.holds_cold(&text, cx) {
             return;
         }
         self.recall = None;
