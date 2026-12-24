@@ -121,6 +121,12 @@ fn main() {
                         include_bytes!("../fonts/GraySans-Bold.ttf") as &[u8]
                     ),
                     std::borrow::Cow::Borrowed(
+                        include_bytes!("../fonts/GraySans-Italic.ttf") as &[u8]
+                    ),
+                    std::borrow::Cow::Borrowed(
+                        include_bytes!("../fonts/GraySans-BoldItalic.ttf") as &[u8]
+                    ),
+                    std::borrow::Cow::Borrowed(
                         include_bytes!("../fonts/GrayMono-Regular.ttf") as &[u8]
                     ),
                     std::borrow::Cow::Borrowed(
@@ -139,6 +145,12 @@ fn main() {
                         include_bytes!("../fonts/Inter-Bold.ttf") as &[u8]
                     ),
                     std::borrow::Cow::Borrowed(
+                        include_bytes!("../fonts/Inter-Italic.ttf") as &[u8]
+                    ),
+                    std::borrow::Cow::Borrowed(
+                        include_bytes!("../fonts/Inter-BoldItalic.ttf") as &[u8]
+                    ),
+                    std::borrow::Cow::Borrowed(
                         include_bytes!("../fonts/GraySerif-Regular.ttf") as &[u8]
                     ),
                     std::borrow::Cow::Borrowed(
@@ -149,6 +161,9 @@ fn main() {
                     ),
                     std::borrow::Cow::Borrowed(
                         include_bytes!("../fonts/GraySerif-Bold.ttf") as &[u8]
+                    ),
+                    std::borrow::Cow::Borrowed(
+                        include_bytes!("../fonts/GraySerif-Italic.ttf") as &[u8]
                     ),
                     std::borrow::Cow::Borrowed(
                         include_bytes!("../fonts/CommitMono-400.ttf") as &[u8]
