@@ -1146,7 +1146,7 @@ impl Gray {
             .size_full()
             .child(
                 self.topbar(
-                    Some(h_flex().child(self.segments("tab".into(), tabs, &ink, cx))),
+                    Some(h_flex().child(self.segments("tab".into(), tabs, &ink, cx).flex_nowrap())),
                     hidden,
                     cx,
                 )
