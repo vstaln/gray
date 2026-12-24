@@ -103,6 +103,7 @@ fn from_cli(installed: &InstalledProvider, argv: &[String], fresh: bool) -> Opti
         "name": installed.provider.name,
         "add": true,
     });
+    let usage = fresh.then(|| run_json(argv, &["account", "usage", "--json"], USAGE_TIMEOUT));
     let doc = match run_json(argv, &["account", "list", "--json"], LIST_TIMEOUT) {
         Ok(doc) if doc["accounts"].is_array() => doc,
         Err(e) if e == "timed out" => {
@@ -118,7 +119,6 @@ fn from_cli(installed: &InstalledProvider, argv: &[String], fresh: bool) -> Opti
         .unwrap_or(&installed.plugin);
     usage_cache::record_health(key, &doc["accounts"]);
     let mut out = head;
-    let usage = fresh.then(|| run_json(argv, &["account", "usage", "--json"], USAGE_TIMEOUT));
     let usage = match usage {
         Some(Ok(said)) => {
             let key = text(&said["provider"])
