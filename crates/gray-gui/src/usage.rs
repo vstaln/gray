@@ -116,7 +116,7 @@ impl Usage {
         }
         let read = count("cache_read_input_tokens").max(count("cached_tokens"));
         let told = usage["cache_reported"] == true || read + count("cache_write_input_tokens") > 0.;
-        self.cached = told.then(|| read / used * 100.);
+        self.cached = told.then_some(read / used * 100.);
     }
 
     pub fn step(&mut self, row: &Value, model: &str) {

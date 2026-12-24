@@ -325,8 +325,10 @@ impl Gray {
             };
             for page in &pages {
                 let key = (page.id.clone(), session.clone());
-                if !self.pages.strips.contains_key(&key) {
-                    self.pages.strips.insert(key, Value::Null);
+                if let std::collections::btree_map::Entry::Vacant(slot) =
+                    self.pages.strips.entry(key.clone())
+                {
+                    slot.insert(Value::Null);
                 } else if !self.pages.stale.remove(&key) {
                     continue;
                 }

@@ -56,7 +56,7 @@ impl Gray {
                     let share = along * along * (3. - 2. * along);
                     let mask = strip(step);
                     let mut layer = layer(area, page, art.clone(), share);
-                    window.with_content_mask(Some(mask.clone()), |window| {
+                    window.with_content_mask(Some(mask), |window| {
                         layer.layout_as_root(area.size.into(), window, cx);
                         layer.prepaint_at(area.origin, window, cx);
                     });

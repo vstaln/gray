@@ -138,7 +138,8 @@ pub(crate) fn status(sess: &mut Session, config: &Config, cwd: &std::path::Path,
     };
     let window = context_window(config);
     let t = &sess.totals;
-    let cache_pct = (t.cache_input > 0).then(|| t.cache_read as f64 * 100.0 / t.cache_input as f64);
+    let cache_pct =
+        (t.cache_input > 0).then_some(t.cache_read as f64 * 100.0 / t.cache_input as f64);
     emit_result(
         id,
         true,
