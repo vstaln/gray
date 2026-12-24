@@ -1251,6 +1251,7 @@ async fn run_print_inner(
         }
     }
     agent.set_max_steps(config.max_turns);
+    agent.set_retry_quota(!config.bare);
     if let Some(meter) = meter {
         agent = agent.map_provider(|provider| meter.wrap(provider));
     }
@@ -1429,6 +1430,9 @@ async fn run_print_inner(
         }
         if let Err(error) = &run_result {
             observe_quota(&config.provider_id, error);
+            if config.bare {
+                break;
+            }
             let Some(reset_in) = quota_resume_wait(error) else {
                 break;
             };

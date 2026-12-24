@@ -681,6 +681,9 @@ pub trait PluginHooks: Send + Sync {
     fn claims(&self, _hook: &str) -> bool {
         false
     }
+    fn context_source(&self) -> &str {
+        std::any::type_name::<Self>()
+    }
     async fn prompt_context(&self) -> Option<String> {
         None
     }
@@ -842,6 +845,7 @@ pub struct Agent {
 
     pub(crate) last_request_at: Option<std::time::Instant>,
 
+    pub(crate) retry_quota: bool,
     pub(crate) max_steps: Option<u32>,
     pub(crate) steps_completed: u32,
 
@@ -918,11 +922,16 @@ impl Agent {
             compaction_provider: None,
             held_summary: None,
             background_failures: 0,
+            retry_quota: true,
             max_steps: None,
             steps_completed: 0,
             unbilled: Usage::default(),
             turn_billed: std::sync::Mutex::new(Usage::default()),
         }
+    }
+
+    pub fn set_retry_quota(&mut self, retry: bool) {
+        self.retry_quota = retry;
     }
 
     pub fn set_max_steps(&mut self, max: Option<u32>) {
