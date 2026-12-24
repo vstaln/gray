@@ -3099,7 +3099,8 @@ impl Gray {
         if let Some(picker) = &mut self.picker {
             picker.all = all;
             if kind == Kinds::Subagents {
-                let held = picker.shown.get(picker.at).map(|c| c.title.clone());
+                let held = picker.shown.get(picker.at);
+                let held = held.map(|c| (c.title.clone(), c.group));
                 kept = Some((held, picker.scroll.offset()));
             }
         }
@@ -3111,7 +3112,10 @@ impl Gray {
         {
             picker.at = at.min(picker.shown.len().saturating_sub(1));
             if let Some((held, offset)) = kept {
-                let same = |c: &Choice| held.as_deref() == Some(c.title.as_str());
+                let same = |c: &Choice| {
+                    held.as_ref()
+                        .is_some_and(|(title, group)| *title == c.title && *group == c.group)
+                };
                 if let Some(found) = picker.shown.iter().position(same) {
                     picker.at = found;
                 }
