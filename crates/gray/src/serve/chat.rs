@@ -502,7 +502,8 @@ impl Chat {
             let entries = JsonlSessionStore::new(root).read_transcript(&id).await?;
             let mut items = crate::stdio::history::items(&entries, &interrupts);
             items.retain(|i| i["at"].as_u64().unwrap_or_default() < cut);
-            let config = Config::resolve(&Cli::try_parse_from(["gray"])?)?;
+            let config =
+                Config::resolve_with(&Cli::try_parse_from(["gray"])?, |k| std::env::var(k).ok())?;
             let mut row = crate::stdio::history::saved_limits(&config, &entries);
             row["context_used"] = json!(crate::stdio::history::context_used(&entries));
             row["items"] = json!(items);

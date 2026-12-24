@@ -381,8 +381,7 @@ impl Gray {
             }
             let _ = this.update(cx, |this, cx| {
                 if let Some(conv) = this.by_key(key) {
-                    conv.trouble =
-                        wrong.map(|why| format!("Some subagents were not stopped: {}.", bare(why)));
+                    conv.trouble = wrong.map(|why| unstopped("Some subagents were", why));
                 }
                 if let Some(machine) = far {
                     this.ask_subagents(machine, cx);
@@ -408,9 +407,7 @@ impl Gray {
             let done = task.await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(conv) = this.by_key(key) {
-                    conv.trouble = done
-                        .err()
-                        .map(|why| format!("The subagent was not stopped: {}.", bare(why)));
+                    conv.trouble = done.err().map(|why| unstopped("The subagent was", why));
                 }
                 if let Some(machine) = far {
                     this.ask_subagents(machine, cx);
@@ -509,6 +506,13 @@ fn order(sub: &Subagent, cwd: &Path, said: Option<(&str, &[PathBuf])>) -> Result
         lasting: true,
         cure: None,
     })
+}
+
+fn unstopped(who: &str, why: Problem) -> String {
+    match why.lasting {
+        true => format!("{who} not stopped: {}.", bare(why)),
+        false => why.text,
+    }
 }
 
 fn bare(why: Problem) -> String {
