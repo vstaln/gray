@@ -64,6 +64,12 @@ pub struct Report {
     pub took: u64,
 }
 
+impl Report {
+    pub fn stopped(&self) -> bool {
+        self.text.trim_start().starts_with("stopped by request")
+    }
+}
+
 pub struct Item {
     pub kind: Kind,
     pub open: Option<bool>,
@@ -343,6 +349,13 @@ impl Item {
         )
     }
 
+    fn report(&self) -> Option<&Report> {
+        match &self.kind {
+            Kind::Report(report) if !report.event => Some(report),
+            _ => None,
+        }
+    }
+
     fn is_work(&self) -> bool {
         matches!(self.kind, Kind::Thinking(_) | Kind::Tool(_))
     }
@@ -602,7 +615,47 @@ impl Turn {
         out
     }
 
+    pub fn reports(&self, i: usize) -> Vec<usize> {
+        let start = i > 0 && self.items[i - 1].report().is_some();
+        let run = self.items[i..].iter().take_while(|i| i.report().is_some());
+        match run.count() {
+            n if n > 1 && !start => (i..i + n).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn reported(&self, i: usize) -> bool {
+        let there = |i: usize| self.items.get(i).is_some_and(|i| i.report().is_some());
+        there(i) && (there(i + 1) || i > 0 && there(i - 1))
+    }
+
+    pub fn reports_said(&self, group: &[usize]) -> String {
+        let all = || group.iter().filter_map(|i| self.items[*i].report());
+        let stopped = all().filter(|r| r.stopped()).count();
+        let failed = all().filter(|r| r.failed && !r.stopped()).count();
+        let counts = [
+            (group.len() - stopped - failed, "finished"),
+            (failed, "failed"),
+            (stopped, "stopped"),
+        ];
+        let said: Vec<String> = counts
+            .iter()
+            .filter(|(n, _)| *n > 0)
+            .map(|(n, word)| match *n == group.len() {
+                true => word.to_string(),
+                false => format!("{n} {word}"),
+            })
+            .collect();
+        format!("{} subagents {}", group.len(), said.join(", "))
+    }
+
     pub fn spread(&self, group: &[usize], steps: Steps) -> bool {
+        if self.items[group[0]].report().is_some() {
+            let known = |i: &usize| self.items[*i].report().is_some_and(Report::stopped);
+            return self.items[group[0]]
+                .spread
+                .unwrap_or_else(|| !group.iter().all(known));
+        }
         let items = || group.iter().map(|i| &self.items[*i]);
         self.items[group[0]]
             .spread
@@ -610,6 +663,10 @@ impl Turn {
     }
 
     pub fn group(&self, i: usize, steps: Steps) -> Vec<usize> {
+        let reports = self.reports(i);
+        if !reports.is_empty() {
+            return reports;
+        }
         let groups = self.groups(steps).into_iter();
         groups.into_iter().find(|g| g[0] == i).unwrap_or_default()
     }
@@ -643,8 +700,12 @@ impl Turn {
         let single = !self.running && groups.len() == 1;
         let mut groups = groups.into_iter().peekable();
         let mut head = !headed;
+        let mut past = 0;
         for (i, item) in self.items.iter().enumerate() {
             let user = item.asks();
+            if i < past {
+                continue;
+            }
             if !head && (!user || i > 0) {
                 out.push(Row::Head(t));
                 head = true;
@@ -661,6 +722,15 @@ impl Turn {
                 }
                 if open || shown.len() == 1 {
                     out.extend(shown.into_iter().map(|i| Row::Item(t, i)));
+                }
+                continue;
+            }
+            let reports = self.reports(i);
+            if !reports.is_empty() {
+                out.push(Row::Group(t, i));
+                past = i + reports.len();
+                if self.spread(&reports, steps) {
+                    out.extend(reports.into_iter().map(|i| Row::Item(t, i)));
                 }
                 continue;
             }

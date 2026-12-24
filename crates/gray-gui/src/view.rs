@@ -472,6 +472,8 @@ pub fn lanes_column(ink: &Ink) -> Stateful<Div> {
         .bg(ink.code)
 }
 
+const HEADS_UP: &str = "Heads up";
+
 impl Gray {
     fn sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         self.arrange();
@@ -488,7 +490,8 @@ impl Gray {
                     let on = self.settings.is_none();
                     let on = match view.id {
                         "inbox" => on && self.home && self.pages.open.is_none(),
-                        "new" => on && !self.home && self.conv_at(0).blank(),
+                        "main" => on && !self.home && self.main_at(0),
+                        "new" => on && !self.home && self.conv_at(0).blank() && !self.main_at(0),
                         "plugins" => self.settings == Some(app::Tab::Plugins),
                         _ => false,
                     };
@@ -1521,7 +1524,9 @@ impl Gray {
         }
         let open = turn.spread(&group, steps);
         let tally = turn.tally(&group);
+        let reports = !turn.reports(i).is_empty();
         let said = match tally.said() {
+            _ if reports => turn.reports_said(&group),
             said if said.is_empty() => "Working".to_string(),
             said => said,
         };
@@ -1741,13 +1746,19 @@ impl Gray {
                 )
             }
             Kind::Report(report) => {
-                let color = if report.failed { ink.del } else { ink.mute };
+                let color = if report.failed && !report.stopped() {
+                    ink.del
+                } else {
+                    ink.mute
+                };
                 let (icon, mut title) = match report.event {
                     true => (GIcon::SquareTerminal, report.name.clone()),
                     false => (GIcon::Bot, format!("Subagent {}", report.name)),
                 };
                 let glyph = Icon::new(icon).size(px(14.)).text_color(color);
-                if report.failed && !report.event {
+                if report.stopped() {
+                    title.push_str(", stopped");
+                } else if report.failed && !report.event {
                     title.push_str(", failed");
                 }
                 if report.took > 0 {
@@ -1778,6 +1789,45 @@ impl Gray {
                     ink,
                     cx,
                 )
+            }
+            Kind::Notice { level, text } if text.starts_with(HEADS_UP) => {
+                let color = match level {
+                    Level::Info => ink.warn,
+                    Level::Warn | Level::Error => ink.del,
+                };
+                let said = text.trim_start_matches(HEADS_UP);
+                let mut said = said.trim_start_matches([',', ' ']).to_string();
+                if let Some(first) = said.get(..1).map(str::to_uppercase) {
+                    said.replace_range(..1, &first);
+                }
+                h_flex()
+                    .items_start()
+                    .gap(px(8.))
+                    .text_size(ink.size(13.))
+                    .line_height(ink.size(20.))
+                    .text_color(ink.mute)
+                    .child(
+                        div()
+                            .size(px(16.))
+                            .mt(px(3.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(div().size(px(6.)).rounded_full().bg(color)),
+                    )
+                    .child(div().min_w_0().flex_1().child(said))
+                    .child(
+                        Button::new(id("limits"))
+                            .ghost()
+                            .xsmall()
+                            .label("See limits")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.show_limits(side, cx);
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element()
             }
             Kind::Notice { level, text } => div()
                 .text_size(ink.size(14.))
@@ -2062,11 +2112,8 @@ impl Gray {
         let ink = ink(cx);
         let picker = self.picker.as_ref()?;
         let split = picker.kind == Kinds::Split;
-        let share = if picker.kind == Kinds::Subagents {
-            0.7
-        } else {
-            0.45
-        };
+        let share = 0.45;
+        let agents = picker.kind == Kinds::Subagents;
         let fonts = matches!(picker.kind, Kinds::TextFonts | Kinds::CodeFonts);
         let models = picker.kind == Kinds::Models;
         let laned =
@@ -2163,7 +2210,8 @@ impl Gray {
                     .child(
                         h_flex()
                             .id(("choice", i))
-                            .h(ink.row(34.))
+                            .when(!agents, |s| s.h(ink.row(34.)))
+                            .when(agents, |s| s.min_h(ink.row(34.)).py(ink.gap(6.)))
                             .px(px(10.))
                             .gap(px(10.))
                             .rounded(ink.round)
@@ -2181,8 +2229,21 @@ impl Gray {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .truncate()
-                                    .child(choice.title.clone()),
+                                    .child(div().truncate().child(choice.title.clone()))
+                                    .children(
+                                        match &choice.act {
+                                            Act::Subagent(run) => self.about_subagent(run),
+                                            _ => None,
+                                        }
+                                        .map(|said| {
+                                            div()
+                                                .text_size(ink.size(12.))
+                                                .text_color(ink.mute)
+                                                .line_clamp(2)
+                                                .text_ellipsis()
+                                                .child(said)
+                                        }),
+                                    ),
                             )
                             .when(!laned, |s| {
                                 s.child(

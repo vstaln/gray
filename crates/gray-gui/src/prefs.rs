@@ -51,7 +51,8 @@ const fn command(
 
 pub const DENSITIES: [(&str, f32); 3] = [("Compact", 0.75), ("Normal", 1.), ("Roomy", 1.3)];
 
-pub const COMMANDS: [Command; 39] = [
+pub const COMMANDS: [Command; 40] = [
+    command("main", "Main chat", "", GIcon::Message),
     command("inbox", "Activity", "secondary-i", GIcon::Inbox),
     command("search", "Search", "secondary-k", GIcon::Search),
     command("new", "New session", "secondary-n", GIcon::Plus),
@@ -213,6 +214,15 @@ fn defaults() -> Map<String, Value> {
         "style": "gray",
         "lines": false,
         "pane": {"side": "right"},
+        "usage": {
+            "shown": true,
+            "count": "left",
+            "bar": true,
+            "limit": true,
+            "account": true,
+            "resets": false,
+            "limits": {},
+        },
     });
     all.as_object().cloned().unwrap_or_default()
 }
@@ -457,7 +467,7 @@ impl Prefs {
 
     pub fn items(&self) -> Vec<String> {
         let listed = self.at(&["sidebar", "items"]).as_array();
-        let usual = [json!("new"), json!("search")];
+        let usual = [json!("main"), json!("new"), json!("search")];
         let mut out: Vec<String> = Vec::new();
         for item in listed.map_or(&usual[..], Vec::as_slice) {
             let Some(item) = item.as_str().map(str::trim) else {
@@ -531,6 +541,27 @@ impl Prefs {
 
     pub fn notify(&self) -> bool {
         self.flag(&["notify"], true)
+    }
+
+    pub fn limit(&self, provider: &str) -> Option<&str> {
+        self.at(&["usage", "limits", provider]).as_str()
+    }
+
+    pub fn with_limit(&self, provider: &str, limit: Option<&str>) -> Value {
+        let mut all = self
+            .at(&["usage", "limits"])
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        match limit {
+            Some(limit) => all.insert(provider.into(), limit.into()),
+            None => all.remove(provider),
+        };
+        Value::Object(all)
+    }
+
+    pub fn counts_left(&self) -> bool {
+        self.word(&["usage", "count"], &["left", "used"]) == "left"
     }
 
     pub fn steps(&self) -> Steps {

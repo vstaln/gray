@@ -35,6 +35,8 @@ pub struct Subagent {
     activity: String,
     error: String,
     time: String,
+    model: String,
+    task: String,
 }
 
 impl Subagent {
@@ -51,6 +53,8 @@ impl Subagent {
             activity: text_of(entry, "activity"),
             error: text_of(entry, "error"),
             time: stats.split(" · ").next().unwrap_or_default().to_string(),
+            model: stats.split(" · ").skip(1).collect::<Vec<_>>().join(" "),
+            task: text_of(entry, "task"),
         }
     }
 
@@ -75,6 +79,24 @@ impl Subagent {
             _ if self.running => GIcon::Working,
             _ => GIcon::Close,
         }
+    }
+
+    pub fn about(&self) -> String {
+        let said = match self.status.as_str() {
+            "failed" | "stalled" | "timeout" | "lost" if !self.error.is_empty() => &self.error,
+            _ => &self.task,
+        };
+        said.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    fn brief(&self) -> String {
+        let state = match self.status.as_str() {
+            "running" | "completed" => "",
+            _ => self.state(),
+        };
+        let parts = [state, &self.time, &self.model];
+        let parts: Vec<&str> = parts.into_iter().filter(|p| !p.is_empty()).collect();
+        parts.join(" · ")
     }
 
     pub fn ended(&self) -> Option<String> {
@@ -163,6 +185,11 @@ impl Gray {
         .detach();
     }
 
+    pub fn about_subagent(&self, run: &str) -> Option<String> {
+        let found = self.subagents.iter().find(|s| s.run == run)?;
+        Some(found.about()).filter(|s| !s.is_empty())
+    }
+
     pub fn subagent_choices(&self) -> Vec<Choice> {
         let conv = self.conv();
         let mut mine = self.subagents(conv);
@@ -176,11 +203,25 @@ impl Gray {
         let choice = |s: &&Subagent| Choice {
             icon: s.icon(),
             title: s.name.clone(),
-            detail: s.detail(),
-            group: "",
+            detail: s.brief(),
+            group: match s.running {
+                true => "Working",
+                false => "Done",
+            },
             act: Act::Subagent(s.run.clone()),
         };
-        mine.iter().map(choice).collect()
+        let busy = mine.iter().filter(|s| s.running);
+        let busy: Vec<String> = busy.map(|s| s.run.clone()).collect();
+        let stop = (busy.len() > 1).then(|| Choice {
+            icon: GIcon::Close,
+            title: format!("Stop all {}", busy.len()),
+            detail: String::new(),
+            group: "Working",
+            act: Act::StopSubagents(busy.clone()),
+        });
+        let (busy, done) = mine.split_at(busy.len());
+        let busy = busy.iter().map(choice).chain(stop);
+        busy.chain(done.iter().map(choice)).collect()
     }
 
     pub fn subagent_line(&self, side: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -232,6 +273,50 @@ impl Gray {
         if let Some(side) = side {
             self.show_saved(side, &session, cwd, window, cx);
         }
+    }
+
+    pub fn stop_subagents(
+        &mut self,
+        runs: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let conv = self.conv();
+        let key = conv.key;
+        if remote::far(&conv.cwd) {
+            window.push_notification(Notification::new().message(remote::NOT_YET), cx);
+            return;
+        }
+        let cwd = place(&conv.cwd);
+        let mine = |s: &&Subagent| s.running && runs.contains(&s.run);
+        let runs: Vec<(String, String)> = self
+            .subagents
+            .iter()
+            .filter(mine)
+            .map(|s| (s.owner.clone(), s.run.clone()))
+            .collect();
+        let tasks: Vec<_> = runs
+            .into_iter()
+            .map(|(owner, run)| {
+                let cwd = cwd.clone();
+                cx.background_executor()
+                    .spawn(async move { plugins::ask(PLUGIN, &cwd, Some(&owner), &["stop", &run]) })
+            })
+            .collect();
+        cx.spawn_in(window, async move |this, cx| {
+            let mut wrong = None;
+            for task in tasks {
+                wrong = task.await.err().or(wrong);
+            }
+            let _ = this.update(cx, |this, cx| {
+                if let Some(conv) = this.by_key(key) {
+                    conv.trouble =
+                        wrong.map(|why| format!("Some subagents were not stopped: {why}."));
+                }
+                this.sync(cx);
+            });
+        })
+        .detach();
     }
 
     pub fn stop_subagent(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {

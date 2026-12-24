@@ -84,8 +84,13 @@ alone.
 | `thinking` | `hidden`, `folded` or `open` | `folded` |
 | `tools` | `hidden`, `folded` (one line for the turn), `listed` (one line for each tool) or `open` (each tool with its input and output); a failed tool shows even when hidden | `listed` |
 | `notify` | a desktop notification when a turn finishes, fails or asks while the window is not focused | `true` |
+| `usage.shown` | show how much of your subscription is left under the message box | `true` |
+| `usage.limits` | which limit to show, by provider, e.g. `{"claude": "five_hour"}`; the lowest one otherwise | `{}` |
+| `usage.count` | `left` or `used` | `left` |
+| `usage.account`, `usage.limit`, `usage.bar` | show the account's name (when there are several), the limit's name and the bar | `true` |
+| `usage.resets` | show the time until that limit resets | `false` |
 | `sidebar.side` | `left`, `right` | `left` |
-| `sidebar.items` | ordered list of `inbox`, `new`, `search`, `projects`, `plugins` or any slash command; what is left out is hidden | `new`, `search` |
+| `sidebar.items` | ordered list of `main` (one chat that always stays the same), `inbox`, `new`, `search`, `projects`, `plugins` or any slash command; what is left out is hidden | `main`, `new`, `search` |
 | `sidebar.group` | `date`, `project`, `none` | `date` |
 | `sidebar.icons` | icons beside the sidebar items | `true` |
 | `sidebar.files` | show the files of the open folder below the sessions | `false` |

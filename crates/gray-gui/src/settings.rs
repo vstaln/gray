@@ -76,7 +76,7 @@ fn shown(value: &Value) -> String {
 }
 
 impl Gray {
-    fn segments(
+    pub fn segments(
         &self,
         id: String,
         options: Vec<(String, bool, Act)>,
@@ -133,7 +133,7 @@ impl Gray {
         self.segments(id, options, ink, cx)
     }
 
-    fn switch(
+    pub fn switch(
         &self,
         name: &'static str,
         at: Vec<&'static str>,
@@ -536,6 +536,8 @@ impl Gray {
                 self.options(vec!["tools"], shown(steps.tools), &modes, ink, cx),
                 ink,
             ))
+            .child(section("Usage under the message box", ink))
+            .child(self.usage_options(None, ink, cx))
             .child(section("Sidebar", ink))
             .child(row(
                 "Side",

@@ -29,7 +29,8 @@ const fn view(
     }
 }
 
-pub const VIEWS: [View; 7] = [
+pub const VIEWS: [View; 8] = [
+    view("main", "Main chat", GIcon::Message, &[Place::Sidebar]),
     view(
         "inbox",
         "Activity",
@@ -56,6 +57,7 @@ impl View {
     pub fn open(&self) -> Act {
         match self.id {
             "inbox" => Act::Home,
+            "main" => Act::Main,
             "new" => Act::New,
             "search" => Act::Pick(Kinds::Everything),
             "projects" => Act::Pick(Kinds::Folders),

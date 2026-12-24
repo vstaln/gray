@@ -318,6 +318,7 @@ impl Kinds {
 #[derive(Clone)]
 pub enum Act {
     New,
+    Main,
     Open(String),
     Home,
     Show(usize),
@@ -326,6 +327,7 @@ pub enum Act {
     PageDo(String, Vec<String>, bool),
     Draft(String),
     Subagent(String),
+    StopSubagents(Vec<String>),
     Unfold(PathBuf),
     File(PathBuf),
     Line(PathBuf, usize),
@@ -444,6 +446,8 @@ pub struct Gray {
     pub sessions: Vec<Session>,
     pub tabs: Vec<usize>,
     pub apart: bool,
+    main: Option<String>,
+    making: Option<usize>,
     pub archived: BTreeSet<String>,
     pub show_archived: bool,
     pub detail: Option<usize>,
@@ -625,6 +629,28 @@ fn score(query: &str, text: &str) -> Option<usize> {
         };
     }
     Some(total * 1000 + text.len().min(999))
+}
+
+fn main_path() -> PathBuf {
+    prefs::gray_home().join("main-chat.json")
+}
+
+fn main_chat() -> Option<String> {
+    let said: Value = serde_json::from_slice(&std::fs::read(main_path()).ok()?).ok()?;
+    said["session"].as_str().map(str::to_string)
+}
+
+fn keep_main_chat(id: &str) -> Result<(), String> {
+    let mut said = serde_json::Map::new();
+    said.insert("session".into(), id.into());
+    crate::prefs::write_object(&main_path(), &said)
+}
+
+fn kept(id: &str) -> bool {
+    let file = prefs::gray_home()
+        .join("sessions")
+        .join(format!("{id}.jsonl"));
+    file.exists()
 }
 
 impl Gray {
@@ -844,6 +870,8 @@ impl Gray {
             sessions: Vec::new(),
             tabs: Vec::new(),
             apart: false,
+            main: main_chat(),
+            making: None,
             archived: strings(&saved["archived"]).into_iter().collect(),
             show_archived: false,
             detail: None,
@@ -1147,7 +1175,15 @@ impl Gray {
         out
     }
 
+    pub fn main_at(&self, side: usize) -> bool {
+        let conv = self.conv_at(side);
+        self.making == Some(conv.key) || conv.session.is_some() && conv.session == self.main
+    }
+
     pub fn title_of(&self, conv: &Conv) -> String {
+        if self.making == Some(conv.key) || conv.session.is_some() && conv.session == self.main {
+            return "Main chat".into();
+        }
         if let Some(sub) = self.subagent(conv) {
             return sub.name.clone();
         }
@@ -1522,6 +1558,7 @@ impl Gray {
             "accounts" => Act::Pick(Kinds::Accounts),
             "theme" => Act::Pick(Kinds::Themes),
             "inbox" => Act::Home,
+            "main" => Act::Main,
             "split" => Act::Split(Way::Right),
             "split-down" => Act::Split(Way::Down),
             "changes" => Act::Pane("changes"),
@@ -2060,6 +2097,7 @@ impl Gray {
         let blank = self
             .convs
             .iter()
+            .filter(|c| self.making != Some(c.key))
             .find(|c| c.blank() && c.cwd == cwd && self.side_of(c.key).is_none_or(|s| s == side))
             .map(|c| c.key);
         match blank {
@@ -2561,6 +2599,13 @@ impl Gray {
             conv.session = Some(id.to_string());
             let new = conv.slot();
             relist = true;
+            if self.making == Some(key) {
+                self.making = None;
+                self.main = Some(id.to_string());
+                if let Err(why) = keep_main_chat(id) {
+                    eprintln!("main chat not saved: {why}");
+                }
+            }
             if old != new
                 && let Some(text) = self.drafts.remove(&old)
             {
@@ -3820,6 +3865,23 @@ impl Gray {
             }
             Act::Leave(side) => self.close_side(side, window, cx),
             Act::Subagent(run) => self.open_subagent(&run, window, cx),
+            Act::StopSubagents(runs) => self.stop_subagents(runs, window, cx),
+            Act::Main => {
+                if let Some(id) = self
+                    .main
+                    .clone()
+                    .filter(|id| self.of_session(id).is_some() || kept(id))
+                {
+                    return self.act(Act::Open(id), window, cx);
+                }
+                if let Some(key) = self.making.filter(|key| self.known(*key).is_some()) {
+                    return self.act(Act::Show(key), window, cx);
+                }
+                self.apart = true;
+                let cwd = reading_dir(&home());
+                self.show_new(0, cwd, window, cx);
+                self.making = Some(self.talks[0].key);
+            }
             Act::New => {
                 self.apart = true;
                 let cwd = self.conv_at(0).cwd.clone();
@@ -4710,8 +4772,9 @@ impl Gray {
     }
 
     pub fn unfolded(&self, side: usize, t: usize, i: usize) -> bool {
-        let item = &self.conv_at(side).turns[t].items[i];
-        let usual = matches!(&item.kind, Kind::Report(r) if !r.event)
+        let turn = &self.conv_at(side).turns[t];
+        let item = &turn.items[i];
+        let usual = matches!(&item.kind, Kind::Report(r) if !r.event && !turn.reported(i))
             || self.prefs.steps().of(item) == Some(Fold::Open);
         item.open.unwrap_or(usual)
     }
@@ -4743,11 +4806,11 @@ impl Gray {
             }
             Row::Group(t, i) => {
                 let turn = &mut self.conv_mut().turns[t];
-                let groups = turn.groups(steps);
-                let Some(group) = groups.iter().find(|g| g[0] == i) else {
+                let group = turn.group(i, steps);
+                if group.is_empty() {
                     return;
-                };
-                let open = !turn.spread(group, steps);
+                }
+                let open = !turn.spread(&group, steps);
                 turn.items[i].spread = Some(open);
                 open && t == last
             }
@@ -4909,6 +4972,8 @@ impl Gray {
                 let id = &self.sessions[*i].id;
                 self.machines.shows(&self.sessions[*i].cwd)
                     && !self.pinned.contains(id)
+                    && (self.main.as_ref() != Some(id)
+                        || !self.prefs.items().iter().any(|i| i == "main"))
                     && self.archived.contains(id) == self.show_archived
             })
             .collect();
