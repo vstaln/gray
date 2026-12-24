@@ -1,0 +1,40 @@
+[versions]
+agp = "9.5.3"
+kotlin = "2.5.0"
+compose = "1.13.0"
+ktor = "3.6.3"
+
+[libraries]
+kotlin-gradle = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
+compose-runtime = { module = "org.jetbrains.compose.runtime:runtime", version.ref = "compose" }
+compose-ui = { module = "org.jetbrains.compose.ui:ui", version.ref = "compose" }
+compose-back = { module = "org.jetbrains.compose.ui:ui-backhandler", version.ref = "compose" }
+compose-foundation = { module = "org.jetbrains.compose.foundation:foundation", version.ref = "compose" }
+compose-material3 = { module = "org.jetbrains.compose.material3:material3", version.ref = "compose" }
+compose-resources = { module = "org.jetbrains.compose.components:components-resources", version.ref = "compose" }
+activity = "androidx.activity:activity-compose:1.13.1"
+lifecycle = "org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose:2.11.0"
+lifecycle-process = "androidx.lifecycle:lifecycle-process:2.11.1"
+lifecycle-service = "androidx.lifecycle:lifecycle-service:2.11.1"
+json = "org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0"
+coroutines = "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0"
+coroutines-android = "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0"
+ktor = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
+ktor-sockets = { module = "io.ktor:ktor-client-websockets", version.ref = "ktor" }
+ktor-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
+ktor-darwin = { module = "io.ktor:ktor-client-darwin", version.ref = "ktor" }
+coil = "io.coil-kt.coil3:coil-compose:3.7.0"
+coil-svg = "io.coil-kt.coil3:coil-svg:3.7.0"
+coil-gif = "io.coil-kt.coil3:coil-gif:3.7.0"
+camera = "androidx.camera:camera-camera2:1.7.0"
+camera-lifecycle = "androidx.camera:camera-lifecycle:1.7.0"
+camera-view = "androidx.camera:camera-view:1.7.0"
+barcode = "com.google.mlkit:barcode-scanning:17.3.0"
+
+[plugins]
+android = { id = "com.android.application", version.ref = "agp" }
+library = { id = "com.android.kotlin.multiplatform.library", version.ref = "agp" }
+multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
+resources = { id = "org.jetbrains.compose", version.ref = "compose" }
+compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }

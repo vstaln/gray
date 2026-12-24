@@ -1,0 +1,82 @@
+name: phone
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'phone/**'
+      - '.github/workflows/phone.yml'
+  push:
+    branches: [main, phone]
+    paths:
+      - 'phone/**'
+      - '.github/workflows/phone.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phone-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: phone
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: keytool -genkeypair -keystore debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -validity 10000 -dname CN=Debug
+      - run: ./gradlew --console=plain assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gray-android
+          path: phone/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+  iphone:
+    runs-on: macos-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: brew install xcodegen
+      - run: cd ios && xcodegen
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          xcodebuild -project ios/Gray.xcodeproj -scheme Gray -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath out ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build | tail -150
+      - name: Open it
+        run: |
+          id=$(xcrun simctl list devices available -j | python3 -c "import json,sys; print([d['udid'] for r,ds in json.load(sys.stdin)['devices'].items() if 'iOS' in r for d in ds if d['name'].startswith('iPhone')][-1])")
+          xcrun simctl boot "$id"
+          xcrun simctl bootstatus "$id" -b
+          xcrun simctl install "$id" out/Build/Products/Debug-iphonesimulator/Gray.app
+          xcrun simctl launch "$id" id.alignment.gray
+          sleep 25
+          mkdir -p shots
+          xcrun simctl io "$id" screenshot shots/light.png
+          xcrun simctl ui "$id" appearance dark
+          sleep 4
+          xcrun simctl io "$id" screenshot shots/dark.png
+          xcrun simctl spawn "$id" launchctl list | grep id.alignment.gray
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gray-iphone-shots
+          path: phone/shots
+          if-no-files-found: ignore

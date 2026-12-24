@@ -1,0 +1,8 @@
+.gradle/
+build/
+.kotlin/
+local.properties
+*.apk
+debug.keystore
+ios/Gray.xcodeproj/
+ios/Gray/Info.plist

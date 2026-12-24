@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Gray</string>
+    <color name="launcher">#1c1c1d</color>
+    <color name="page">#121213</color>
+    <style name="Gray" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/page</item>
+        <item name="android:colorBackground">@color/page</item>
+    </style>
+</resources>
