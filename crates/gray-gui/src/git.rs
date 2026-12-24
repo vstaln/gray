@@ -1,7 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::io::Write;
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Output, Stdio};
 use std::sync::Once;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -65,13 +66,34 @@ pub fn switch(dir: &Path, name: &str, create: bool) -> Result<(), String> {
     if out.status.success() {
         return Ok(());
     }
-    let said = String::from_utf8_lossy(&out.stderr);
+    Err(refusal(&out))
+}
+
+fn refusal(out: &Output) -> String {
+    let all = match out.stderr.trim_ascii() {
+        [] => &out.stdout,
+        _ => &out.stderr,
+    };
+    let said = uncoloured(&String::from_utf8_lossy(all));
     let said = said.trim();
-    Err(said
+    let said = said
         .strip_prefix("error: ")
         .or(said.strip_prefix("fatal: "))
-        .unwrap_or(said)
-        .to_string())
+        .unwrap_or(said);
+    match said.is_empty() {
+        true => "Git stopped without saying why.".into(),
+        false => said.into(),
+    }
+}
+
+fn uncoloured(text: &str) -> String {
+    let mut parts = text.split("\u{1b}[");
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        let end = part.find(|c: char| ('@'..='~').contains(&c));
+        out.push_str(end.map_or("", |at| &part[at + 1..]));
+    }
+    out
 }
 
 const EMPTY: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -113,6 +135,7 @@ impl Scratch {
             .args(["-c", "core.quotePath=false"])
             .args(["-c", "core.bigFileThreshold=5m"])
             .args(["-c", "diff.noprefix=false"])
+            .args(["-c", "diff.relative=false"])
             .args(["-c", "diff.mnemonicPrefix=false"])
             .args(args)
             .args(paths)
@@ -272,4 +295,429 @@ pub fn differing(before: &Marks, after: &Marks) -> usize {
     let changed = after.iter().filter(|(f, h)| before.get(*f) != Some(h));
     let undone = before.keys().filter(|f| !after.contains_key(*f));
     changed.count() + undone.count()
+}
+
+pub struct Entry {
+    pub staged: bool,
+    pub unstaged: bool,
+    pub conflict: bool,
+    pub fixed: bool,
+    pub new: bool,
+    planned: bool,
+    seal: String,
+}
+
+pub struct Desk {
+    pub dir: PathBuf,
+    pub top: PathBuf,
+    pub entries: BTreeMap<String, Entry>,
+    pub merging: bool,
+    pub detached: bool,
+    head: String,
+}
+
+impl Desk {
+    fn seal(&self, path: &str) -> String {
+        match self.entries.get(path) {
+            Some(entry) => entry.seal.clone(),
+            None => stamp(&self.top.join(path)),
+        }
+    }
+
+    pub fn seals(&self, paths: &[String]) -> Vec<(String, String)> {
+        let seals = paths.iter().map(|p| (p.clone(), self.seal(p)));
+        seals.collect()
+    }
+
+    pub fn index(&self) -> String {
+        let staged = self.entries.iter().filter(|(_, e)| e.staged);
+        staged.fold(self.head.clone(), |all, (path, entry)| {
+            let record = entry.seal.trim_start_matches('+');
+            let record = record.split('\0').next().unwrap_or_default();
+            let mut parts = record.split(' ');
+            let how = parts.next().and_then(|xy| xy.get(..1)).unwrap_or_default();
+            let (mode, blob) = (parts.nth(2), parts.nth(2));
+            format!("{all}\0{path}\0{how} {mode:?} {blob:?}")
+        })
+    }
+}
+
+fn stamp(path: &Path) -> String {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return "\0gone".into();
+    };
+    #[cfg(unix)]
+    let inode = {
+        use std::os::unix::fs::MetadataExt;
+        (meta.ino(), meta.mode(), meta.ctime(), meta.ctime_nsec())
+    };
+    #[cfg(not(unix))]
+    let inode = meta.permissions().readonly();
+    let (kind, size, changed) = (meta.file_type(), meta.len(), meta.modified().ok());
+    format!("\0{kind:?} {size} {changed:?} {inode:?}")
+}
+
+fn tell(dir: &Path, args: &[&str], paths: &[u8]) -> Result<Vec<u8>, String> {
+    let mut child = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_LITERAL_PATHSPECS", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    if let Some(mut input) = child.stdin.take() {
+        let _ = input.write_all(paths);
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    match out.status.success() {
+        true => Ok(out.stdout),
+        false => Err(refusal(&out)),
+    }
+}
+
+const LISTED: [&str; 2] = ["--pathspec-from-file=-", "--pathspec-file-nul"];
+
+fn listed<'a>(paths: impl IntoIterator<Item = &'a String>) -> Vec<u8> {
+    let mut out = Vec::new();
+    for path in paths {
+        out.extend_from_slice(path.as_bytes());
+        out.push(0);
+    }
+    out
+}
+
+pub fn desk(dir: &Path) -> Result<Desk, String> {
+    let asked = [
+        "rev-parse",
+        "--show-toplevel",
+        "--absolute-git-dir",
+        "--show-prefix",
+    ];
+    let said = String::from_utf8(tell(dir, &asked, &[])?).map_err(|e| e.to_string())?;
+    let lines: Vec<&str> = said.split('\n').collect();
+    let &[top, inside, prefix, ""] = lines.as_slice() else {
+        return Err("The folder's name cannot be read.".into());
+    };
+    let top = PathBuf::from(top);
+    let args = [
+        "--no-optional-locks",
+        "status",
+        "--porcelain=v2",
+        "-z",
+        "--branch",
+        "--no-ahead-behind",
+        "--no-renames",
+        "--untracked-files=all",
+    ];
+    let list = tell(dir, &args, &[])?;
+    let mut desk = Desk {
+        dir: dir.to_path_buf(),
+        merging: Path::new(inside).join("MERGE_HEAD").exists(),
+        detached: false,
+        head: String::new(),
+        entries: BTreeMap::new(),
+        top,
+    };
+    for row in list.split(|b| *b == 0) {
+        let Ok(row) = std::str::from_utf8(row) else {
+            continue;
+        };
+        let Some((kind, rest)) = row.split_once(' ') else {
+            continue;
+        };
+        let count = match kind {
+            "1" => 8,
+            "u" => 10,
+            "?" => 1,
+            "#" => {
+                desk.detached |= rest == "branch.head (detached)";
+                desk.head.push_str(rest);
+                desk.head.push('\n');
+                continue;
+            }
+            _ => continue,
+        };
+        let Some(path) = rest.splitn(count, ' ').last() else {
+            continue;
+        };
+        let record = rest[..rest.len() - path.len()].trim_end();
+        let parts: Vec<&str> = record.split(' ').collect();
+        let new = kind == "?";
+        if new && (path.ends_with('/') || !path.starts_with(prefix)) {
+            continue;
+        }
+        let how = parts.first().copied().unwrap_or_default();
+        let module = parts.get(1).copied().unwrap_or("N...");
+        let inner = module.starts_with('S') && !module.starts_with("SC");
+        let conflict = kind == "u";
+        let entry = Entry {
+            staged: kind == "1" && !how.starts_with('.'),
+            unstaged: new || conflict || (!how.ends_with('.') && !(inner && how.ends_with('M'))),
+            conflict,
+            fixed: module.starts_with('S'),
+            new: new || (kind == "1" && parts.get(2) == Some(&"000000")),
+            planned: how == ".A",
+            seal: format!("{record}{}", stamp(&desk.top.join(path))),
+        };
+        if let Some(before) = desk.entries.get_mut(path) {
+            before.unstaged = true;
+            before.seal.insert(0, '+');
+            continue;
+        }
+        desk.entries.insert(path.to_string(), entry);
+    }
+    Ok(desk)
+}
+
+pub fn stage(top: &Path, paths: &[String]) -> Result<(), String> {
+    let args = [["add", "-A"], LISTED].concat();
+    tell(top, &args, &listed(paths)).map(drop)
+}
+
+pub fn unstage(top: &Path, paths: &[String]) -> Result<(), String> {
+    let args = [["reset", "-q"], LISTED].concat();
+    tell(top, &args, &listed(paths)).map(drop)
+}
+
+pub fn commit(dir: &Path, index: &str, message: &str) -> Result<(), String> {
+    if desk(dir)?.index() != index {
+        return Err("What is staged has changed. Check it, then commit again.".into());
+    }
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["commit", "-m", message])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| e.to_string())?;
+    match out.status.success() {
+        true => Ok(()),
+        false => Err(refusal(&out)),
+    }
+}
+
+enum Kept {
+    Gone,
+    File(PathBuf),
+    Link(PathBuf),
+}
+
+struct Saved {
+    path: String,
+    kept: Kept,
+    index: Vec<u8>,
+    planned: bool,
+}
+
+pub struct Lost {
+    pub top: PathBuf,
+    pub name: String,
+    files: Vec<Saved>,
+    after: Vec<(String, String)>,
+}
+
+impl Lost {
+    fn settle(&mut self, dir: &Path) -> Result<(), String> {
+        let paths: Vec<String> = self.files.iter().map(|f| f.path.clone()).collect();
+        self.after = desk(dir)?.seals(&paths);
+        Ok(())
+    }
+}
+
+fn reachable(top: &Path, path: &str) -> Result<PathBuf, String> {
+    let near = Path::new(path);
+    let odd = |c: Component| {
+        !matches!(c, Component::Normal(_)) || c.as_os_str().eq_ignore_ascii_case(".git")
+    };
+    if path.is_empty() || near.components().any(odd) {
+        return Err(format!("{path} is outside the repository."));
+    }
+    for above in near
+        .ancestors()
+        .skip(1)
+        .filter(|p| !p.as_os_str().is_empty())
+    {
+        let name = above.display();
+        match std::fs::symlink_metadata(top.join(above)) {
+            Ok(meta) if meta.is_symlink() => {
+                return Err(format!("{name} is a link, so {path} was left alone."));
+            }
+            Ok(meta) if !meta.is_dir() => {
+                return Err(format!("{name} is a file, so {path} was left alone."));
+            }
+            _ => {}
+        }
+    }
+    let full = top.join(near);
+    match std::fs::symlink_metadata(&full) {
+        Ok(meta) if meta.is_dir() => Err(format!("{path} is a folder now, so it was left alone.")),
+        Ok(meta) if !meta.is_file() && !(cfg!(unix) && meta.is_symlink()) => {
+            Err(format!("{path} cannot be saved, so it was left alone."))
+        }
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{path}: {e}")),
+        _ => Ok(full),
+    }
+}
+
+fn keep(full: &Path, into: PathBuf) -> std::io::Result<Kept> {
+    match std::fs::symlink_metadata(full) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Kept::Gone),
+        Err(e) => Err(e),
+        Ok(meta) if meta.is_symlink() => Ok(Kept::Link(std::fs::read_link(full)?)),
+        Ok(meta) => match std::fs::copy(full, &into)? == meta.len() {
+            true => Ok(Kept::File(into)),
+            false => Err(std::io::Error::other("the file is being written")),
+        },
+    }
+}
+
+fn put(kept: &Kept, full: &Path) -> std::io::Result<()> {
+    let Some(folder) = full.parent().filter(|_| !matches!(kept, Kept::Gone)) else {
+        return match std::fs::remove_file(full) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+    };
+    std::fs::create_dir_all(folder)?;
+    let part = folder.join(format!(".gray-undo-{}", std::process::id()));
+    let made = match kept {
+        Kept::File(from) => std::fs::copy(from, &part).map(drop),
+        #[cfg(unix)]
+        Kept::Link(to) => std::os::unix::fs::symlink(to, &part),
+        _ => Err(std::io::ErrorKind::Unsupported.into()),
+    };
+    let done = made.and_then(|()| std::fs::rename(&part, full));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    done
+}
+
+pub fn discard(
+    dir: &Path,
+    top: &Path,
+    name: &str,
+    shown: &[(String, String)],
+) -> Result<Lost, (Option<Lost>, String)> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let stop = |said: String| (None, said);
+    let desk = desk(dir).map_err(stop)?;
+    let moved = || format!("{name} has changed since it was shown, so nothing was discarded.");
+    if desk.top != top || shown.iter().any(|(path, seal)| desk.seal(path) != *seal) {
+        return Err(stop(moved()));
+    }
+    let held = |(path, _): &(String, String)| {
+        let entry = desk.entries.get(path);
+        entry.is_none_or(|e| e.conflict || e.fixed)
+    };
+    if desk.merging || shown.iter().any(held) {
+        return Err(stop(format!("{name} cannot be discarded.")));
+    }
+    let safe = scratch()
+        .join("discarded")
+        .join(NEXT.fetch_add(1, Ordering::Relaxed).to_string());
+    std::fs::create_dir_all(&safe).map_err(|e| stop(e.to_string()))?;
+    let mut lost = Lost {
+        top: top.to_path_buf(),
+        name: name.to_string(),
+        files: Vec::new(),
+        after: Vec::new(),
+    };
+    for (i, (path, _)) in shown.iter().enumerate() {
+        let full = reachable(top, path).map_err(stop)?;
+        let kept = keep(&full, safe.join(i.to_string())).map_err(|e| {
+            stop(format!(
+                "{path} could not be saved, so it was left alone: {e}"
+            ))
+        })?;
+        let index = tell(top, &["ls-files", "-s", "-z", "--", path], &[]).map_err(stop)?;
+        let own = |row: &&[u8]| {
+            let at = row.iter().position(|b| *b == b'\t');
+            at.is_some_and(|at| row[at + 1..] == *path.as_bytes())
+        };
+        let mut rows = index.split(|b| *b == 0).filter(own).collect::<Vec<_>>();
+        rows.push(b"");
+        lost.files.push(Saved {
+            path: path.clone(),
+            kept,
+            index: rows.join(&b'\0'),
+            planned: desk.entries.get(path).is_some_and(|e| e.planned),
+        });
+    }
+    let same = |(path, seal): &(String, String)| seal.ends_with(&stamp(&top.join(path)));
+    if !shown.iter().all(same) {
+        return Err(stop(moved()));
+    }
+    let done = clear(&desk, top, &lost.files).and_then(|()| lost.settle(dir));
+    let Err(said) = done else {
+        return Ok(lost);
+    };
+    let _ = lost.settle(dir);
+    let touched = lost.after != shown;
+    Err((touched.then_some(lost), said))
+}
+
+fn clear(desk: &Desk, top: &Path, files: &[Saved]) -> Result<(), String> {
+    let paths = files.iter().map(|f| &f.path);
+    let indexed = files.iter().filter(|f| !f.index.is_empty());
+    let indexed: Vec<String> = indexed.map(|f| f.path.clone()).collect();
+    if !indexed.is_empty() {
+        unstage(top, &indexed)?;
+    }
+    let (new, old): (Vec<_>, Vec<_>) =
+        paths.partition(|p| desk.entries.get(*p).is_some_and(|e| e.new));
+    for path in new {
+        let full = reachable(top, path)?;
+        put(&Kept::Gone, &full).map_err(|e| format!("{path}: {e}"))?;
+    }
+    if !old.is_empty() {
+        for path in &old {
+            reachable(top, path)?;
+        }
+        let args = [["checkout", "-q", "HEAD"].as_slice(), &LISTED].concat();
+        tell(top, &args, &listed(old))?;
+    }
+    Ok(())
+}
+
+pub fn restore(dir: &Path, lost: &mut Lost) -> Result<(), String> {
+    let name = &lost.name;
+    let desk = desk(dir)?;
+    if desk.top != lost.top || lost.after.iter().any(|(p, seal)| desk.seal(p) != *seal) {
+        return Err(format!(
+            "{name} has changed since it was discarded, so it was left alone."
+        ));
+    }
+    let done = refill(lost);
+    if done.is_err() {
+        let _ = lost.settle(dir);
+    }
+    done
+}
+
+fn refill(lost: &Lost) -> Result<(), String> {
+    let top = &lost.top;
+    let mut places = Vec::new();
+    for file in &lost.files {
+        places.push((file, reachable(top, &file.path)?));
+    }
+    let gone = listed(lost.files.iter().map(|f| &f.path));
+    tell(
+        top,
+        &["update-index", "-z", "--force-remove", "--stdin"],
+        &gone,
+    )?;
+    let plain = lost.files.iter().filter(|f| !f.planned);
+    let rows: Vec<u8> = plain.flat_map(|f| f.index.clone()).collect();
+    tell(top, &["update-index", "-z", "--index-info"], &rows)?;
+    for (file, full) in &places {
+        put(&file.kept, full).map_err(|e| format!("{}: {e}", file.path))?;
+    }
+    for file in lost.files.iter().filter(|f| f.planned) {
+        tell(top, &["add", "-N", "--", &file.path], &[])?;
+    }
+    Ok(())
 }

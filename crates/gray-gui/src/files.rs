@@ -115,16 +115,27 @@ fn read(path: &Path) -> Result<String, Shown> {
     }
 }
 
+fn said(words: String) -> Node {
+    Node {
+        path: PathBuf::new(),
+        name: words,
+        depth: 0,
+        folder: false,
+    }
+}
+
 fn far_walk(cwd: &Path, open: &BTreeSet<PathBuf>) -> Vec<Node> {
     let open: Vec<&Path> = open
         .iter()
         .filter_map(|p| p.strip_prefix(cwd).ok())
         .collect();
-    let Some(Ok(said)) = remote::look(cwd, "files", json!({"open": open})) else {
-        return Vec::new();
+    let answer = match remote::look(cwd, "files", json!({"open": open})) {
+        Some(Ok(answer)) => answer,
+        Some(Err(problem)) => return vec![said(problem.text.trim_end_matches('.').into())],
+        None => return Vec::new(),
     };
-    let nodes = said["files"].as_array().into_iter().flatten();
-    nodes
+    let nodes = answer["files"].as_array().into_iter().flatten();
+    let found: Vec<Node> = nodes
         .filter_map(|node| {
             Some(Node {
                 path: cwd.join(node["path"].as_str()?),
@@ -133,7 +144,11 @@ fn far_walk(cwd: &Path, open: &BTreeSet<PathBuf>) -> Vec<Node> {
                 folder: node["folder"] == true,
             })
         })
-        .collect()
+        .collect();
+    match found.is_empty() {
+        true => vec![said("No files here".into())],
+        false => found,
+    }
 }
 
 fn far_read(cwd: &Path, path: &Path) -> Result<String, Shown> {
@@ -183,6 +198,13 @@ impl Gray {
                 }
                 false => {
                     walk(&cwd, &open, 0, &mut out);
+                    if out.is_empty() {
+                        out.push(said(match std::fs::read_dir(&cwd) {
+                            Ok(_) => "No files here".into(),
+                            Err(_) if !cwd.exists() => "This folder is gone".into(),
+                            Err(_) => "This folder cannot be read".into(),
+                        }));
+                    }
                     viewed.map(|path| (read(&path), path))
                 }
             };
@@ -283,6 +305,18 @@ impl Gray {
         let out = v_flex().flex_none().w_full().pt(ink.gap(10.)).child(head);
         if !open || self.tree.is_empty() {
             return out;
+        }
+        if let [only] = self.tree.as_slice()
+            && only.path.as_os_str().is_empty()
+        {
+            return out.child(
+                div()
+                    .px(px(18.))
+                    .py(px(4.))
+                    .text_size(ink.size(12.))
+                    .text_color(ink.mute)
+                    .child(only.name.clone()),
+            );
         }
         let row = f32::from(ink.row(28.)) / scale();
         let tall = (self.tree.len() as f32 * row).min(self.tall * 0.3);

@@ -1206,7 +1206,7 @@ impl Gray {
 
     pub fn title_of(&self, conv: &Conv) -> String {
         if self.making == Some(conv.key) || conv.session.is_some() && conv.session == self.main {
-            return "Main chat".into();
+            return "General".into();
         }
         if let Some(sub) = self.subagent(conv) {
             return sub.name.clone();

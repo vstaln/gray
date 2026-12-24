@@ -3531,7 +3531,7 @@ impl Gray {
             _ => {
                 let body = match self.changes.clone() {
                     Some(state) => self.changes_body(state, window, cx),
-                    None => note("No changes"),
+                    None => note(self.no_changes()),
                 };
                 (self.changes_title(cx), body)
             }
@@ -3564,6 +3564,7 @@ impl Gray {
                     .child(self.icon_button("close-pane", GIcon::Close, "Close", Act::Unpane, cx)),
             )
             .child(body)
+            .children(self.commit_bar(id, window, cx))
             .into_any_element()
     }
 

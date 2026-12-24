@@ -389,10 +389,10 @@ pub fn format_core_error(e: &CoreError, base_url: &str) -> String {
         CoreError::Quota {
             resets_in: Some(d), ..
         } => format!(
-            "✗ Usage limit reached · resets in ~{}m",
+            "✗ Usage limit reached, resets in ~{}m",
             d.as_secs().div_ceil(60).max(1)
         ),
-        CoreError::Quota { .. } => format!("✗ Usage limit reached · {short}"),
+        CoreError::Quota { .. } => format!("✗ Usage limit reached: {short}"),
         CoreError::RateLimited(_) => {
             format!("✗ Rate limited:\n  {short}\n  Try again later or switch model via /models.")
         }
