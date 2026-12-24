@@ -1,13 +1,14 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{Disableable, Sizable, h_flex, v_flex};
+use gpui_kit::component::button::Button;
+use gpui_kit::component::{Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
 use crate::app::{Act, Conv, Gray};
+use crate::icons::GIcon;
 use crate::model::text_of;
 use crate::theme::{Ink, px};
 use crate::view;
@@ -52,10 +53,6 @@ fn ran(seconds: u64) -> String {
 }
 
 impl Jobs {
-    pub fn count(&self) -> usize {
-        self.list.len()
-    }
-
     pub fn shown(&self) -> Vec<(&str, &str)> {
         let all = self.list.iter();
         all.map(|j| (j.id.as_str(), j.output.as_str())).collect()
@@ -111,34 +108,45 @@ impl Gray {
     }
 
     pub fn jobs_line(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let count = self.conv_at(side).jobs.count();
-        if count == 0 || side == 0 && self.pane == Some("jobs") {
+        let jobs = &self.conv_at(side).jobs.list;
+        let showing = self.pane == Some("jobs") && !self.home && self.settings.is_none();
+        if jobs.is_empty() || showing && self.jobs_side == side {
             return None;
         }
-        let said = match count {
-            1 => "1 background job".to_string(),
-            n => format!("{n} background jobs"),
+        let longest = jobs.iter().map(|j| j.elapsed).max().unwrap_or_default();
+        let said = match jobs.as_slice() {
+            [job] => job
+                .command
+                .lines()
+                .next()
+                .filter(|l| !l.is_empty())
+                .unwrap_or(&job.id)
+                .to_string(),
+            all => format!("{} background jobs", all.len()),
         };
-        let line = h_flex().px(px(6.)).text_color(ink.mute);
-        let line = match side {
-            0 => line.child(
-                Button::new("jobs-line")
-                    .ghost()
-                    .small()
-                    .rounded(ink.round)
-                    .text_color(ink.mute)
-                    .label(said)
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.act(Act::Pane("jobs"), window, cx)),
-                    ),
-            ),
-            _ => line.child(div().px(px(8.)).child(said)),
-        };
+        let line = h_flex()
+            .id(("jobs-line", side))
+            .px(px(14.))
+            .gap(px(8.))
+            .min_w_0()
+            .cursor_pointer()
+            .text_size(ink.size(13.))
+            .text_color(ink.mute)
+            .hover(|s| s.text_color(ink.text))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.at = side;
+                this.act(Act::Pane("jobs"), window, cx)
+            }))
+            .child(Icon::new(GIcon::SquareTerminal).size(px(14.)).flex_none())
+            .child(div().min_w_0().truncate().child(said))
+            .child(div().flex_none().child(ran(longest)))
+            .child(Icon::new(GIcon::ChevronRight).size(px(12.)).flex_none());
         Some(line.into_any_element())
     }
 
     pub fn jobs_pane(&self, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
-        let jobs = &self.conv_at(0).jobs;
+        let shown = self.grid.slots().any(|s| s == self.jobs_side);
+        let jobs = &self.conv_at(if shown { self.jobs_side } else { 0 }).jobs;
         if jobs.list.is_empty() {
             let said = match jobs.refused {
                 true => "This version of Gray cannot list background jobs",

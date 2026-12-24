@@ -948,6 +948,7 @@ impl Conv {
         let items = row["items"].as_array().cloned().unwrap_or_default();
         let running = row["running"] == true;
         let mut turns = model::from_history(&items);
+        crate::limits::restore(self.session.as_deref(), &mut turns);
         if running {
             follow::resume(&mut turns, &items);
         }

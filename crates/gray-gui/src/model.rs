@@ -555,7 +555,22 @@ impl Turn {
         self.items.push(Item::new(kind));
     }
 
+    pub fn woke(&mut self, prompt: &str) -> bool {
+        let mut lines = prompt.lines().rev();
+        let Some(said) = lines.find_map(|l| l.strip_prefix("[Wake] ").and_then(woken)) else {
+            return false;
+        };
+        self.push(Kind::Notice {
+            level: Level::Info,
+            text: said,
+        });
+        true
+    }
+
     pub fn ask(&mut self, item: &Value) {
+        if item["kind"] == "user" && self.woke(&text_of(item, "text")) {
+            return;
+        }
         let files = files_of(&item["attachments"]);
         let text = text_of(item, "text");
         self.push(match item["kind"].as_str() {
@@ -832,6 +847,19 @@ impl Turn {
         there(i) && (there(i + 1) || i > 0 && there(i - 1))
     }
 
+    pub fn all_like(&self, i: usize, like: impl Fn(&Report) -> bool) -> bool {
+        if !self.reported(i) {
+            return false;
+        }
+        let before = (0..=i).rev();
+        let first = before
+            .take_while(|j| self.items[*j].report().is_some())
+            .last()
+            .unwrap_or(i);
+        let mut run = self.reports(first).into_iter();
+        run.all(|j| self.items[j].report().is_some_and(&like))
+    }
+
     pub fn reports_said(&self, group: &[usize]) -> String {
         let all = || group.iter().filter_map(|i| self.items[*i].report());
         let stopped = all().filter(|r| r.stopped()).count();
@@ -1089,6 +1117,20 @@ pub fn unmarked(text: String, files: usize) -> String {
     out
 }
 
+pub const RESET: &str = "Limit reset, continuing";
+pub const RESUMED: &str = "Continued by the ";
+
+fn woken(label: &str) -> Option<String> {
+    let label = label.trim();
+    let slug = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_';
+    match label {
+        "" => None,
+        "essentials" => Some(RESET.into()),
+        name if name.chars().all(slug) => Some(format!("{RESUMED}{name} plugin")),
+        _ => None,
+    }
+}
+
 pub fn from_history(items: &[Value]) -> Vec<Turn> {
     let mut turns: Vec<Turn> = Vec::new();
     let mut closed = true;
@@ -1132,7 +1174,7 @@ pub fn from_history(items: &[Value]) -> Vec<Turn> {
                     }
                     None => turn.push(Kind::Notice {
                         level: Level::Info,
-                        text,
+                        text: woken(&text).unwrap_or(text),
                     }),
                 }
             }

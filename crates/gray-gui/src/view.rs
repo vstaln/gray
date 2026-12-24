@@ -36,10 +36,11 @@ use crate::grid::Way;
 use crate::icons::GIcon;
 use crate::lens;
 use crate::model::{
-    self, Item, Kind, Level, Picture, READS, Row, SEARCHES, Tool, ago, text_of, took,
+    self, Item, Kind, Level, Picture, READS, Report, Row, SEARCHES, Tool, ago, text_of, took,
 };
 use crate::pages;
 use crate::plugins;
+use crate::prefs;
 use crate::shell::Verb;
 use crate::studio::WIDE;
 use crate::subagents::Subagent;
@@ -1342,8 +1343,17 @@ impl Gray {
             Row::Item(t, i) => conv.turns[t].items[i].asks(),
             _ => false,
         };
+        let listed = match row {
+            Row::Item(t, i) if conv.turns[t].reported(i) => match previous {
+                Some(Row::Group(..)) => true,
+                Some(Row::Item(u, j)) => u == t && j + 1 == i && conv.turns[t].reported(j),
+                _ => false,
+            },
+            _ => false,
+        };
         let gap = match row {
             Row::Foot(_) => 8.,
+            _ if listed => 4.,
             _ if user(row) => 40.,
             _ if step(row) && previous.is_some_and(step) => 4.,
             _ if step(row) && matches!(previous, Some(Row::Head(_))) => 6.,
@@ -1370,7 +1380,7 @@ impl Gray {
             .px(px(20.))
             .pt(ink.gap(if ix == 0 { 20. } else { gap }))
             .when(ix + 1 == rows.len(), |s| {
-                s.pb(ink.gap(32.) + self.talks[side].slack)
+                s.pb(ink.gap(32.).max(px(crate::fade::HEIGHT + 4.)) + self.talks[side].slack)
             })
             .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                 let here = Some((side, ix));
@@ -2046,9 +2056,15 @@ impl Gray {
                     false => (GIcon::Bot, format!("Subagent {}", report.name)),
                 };
                 let glyph = Icon::new(icon).size(px(14.)).text_color(color);
+                let turn = &conv.turns[t];
                 if report.stopped() {
-                    title.push_str(", stopped");
-                } else if report.failed && !report.event {
+                    if !turn.all_like(i, Report::stopped) {
+                        title.push_str(", stopped");
+                    }
+                } else if report.failed
+                    && !report.event
+                    && !turn.all_like(i, |r| r.failed && !r.stopped())
+                {
                     title.push_str(", failed");
                 }
                 if report.took > 0 {
@@ -2080,6 +2096,12 @@ impl Gray {
                     ink,
                     cx,
                 )
+            }
+            Kind::Notice { text, .. } if crate::limits::parse(text).is_some() => {
+                match crate::limits::parse(text) {
+                    Some(limit) => self.limit_card(side, t, i, &limit, ink, cx),
+                    None => div().into_any_element(),
+                }
             }
             Kind::Notice { level, text } if text.starts_with(HEADS_UP) => {
                 let color = match level {
@@ -2125,6 +2147,16 @@ impl Gray {
                 text,
             } if text.starts_with(CARD) => {
                 card(id("card").into(), text, ink, cx).into_any_element()
+            }
+            Kind::Notice { text, .. }
+                if text == model::RESET || text.starts_with(model::RESUMED) =>
+            {
+                div()
+                    .text_size(ink.size(13.))
+                    .line_height(ink.size(20.))
+                    .text_color(ink.mute)
+                    .child(text.clone())
+                    .into_any_element()
             }
             Kind::Notice { level, text } => div()
                 .text_size(ink.size(14.))
@@ -2534,7 +2566,8 @@ impl Gray {
             .when(filled, |s| s.flex_1().min_h_0())
             .overflow_y_scroll()
             .track_scroll(&picker.scroll)
-            .p(px(8.));
+            .p(px(8.))
+            .when(agents, |s| s.mt(px(8.)).pt(px(0.)));
         let trouble = match picker.kind {
             Kinds::Connect => self.join_said(),
             kind => self.machines.trouble(kind),
@@ -2565,6 +2598,37 @@ impl Gray {
                 }
                 _ => None,
             };
+            let run = match &choice.act {
+                Act::Subagent(run) if choice.group == "Working" => Some(run.clone()),
+                _ => None,
+            };
+            let asked = run.as_ref().and_then(|run| self.stopping.get(run));
+            let refused = asked.and_then(Clone::clone);
+            let stop = run.map(|run| {
+                let going = matches!(asked, Some(None));
+                let keys = prefs::label("secondary-backspace");
+                let button = Button::new(("stop-one", i))
+                    .outline()
+                    .small()
+                    .rounded(ink.round)
+                    .label(if going { "Stopping" } else { "Stop" })
+                    .disabled(going)
+                    .tooltip(format!("Stop only this one ({keys})"))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.act(Act::StopSubagents(vec![run.clone()]), window, cx)
+                    }));
+                div()
+                    .flex_none()
+                    .w(ink.row(84.))
+                    .flex()
+                    .justify_end()
+                    .when(i != picker.at && asked.is_none(), |s| {
+                        s.invisible().group_hover("choice", |s| s.visible())
+                    })
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(button)
+            });
             let heading = (choice.group != group).then_some(choice.group);
             group = choice.group;
             body = body.child(
@@ -2584,6 +2648,7 @@ impl Gray {
                     .child(
                         h_flex()
                             .id(("choice", i))
+                            .group("choice")
                             .when(!agents, |s| s.h(ink.row(34.)))
                             .when(agents, |s| s.min_h(ink.row(34.)).py(ink.gap(6.)))
                             .px(px(10.))
@@ -2617,7 +2682,13 @@ impl Gray {
                                                 .text_ellipsis()
                                                 .child(said)
                                         }),
-                                    ),
+                                    )
+                                    .children(refused.map(|why| {
+                                        div()
+                                            .text_size(ink.size(12.))
+                                            .text_color(ink.del)
+                                            .child(why)
+                                    })),
                             )
                             .when(!laned, |s| {
                                 s.child(
@@ -2633,11 +2704,41 @@ impl Gray {
                             .when(models && choice.icon == GIcon::Check, |s| {
                                 s.child(Icon::new(GIcon::Check).size(px(14.)))
                             })
-                            .children(state),
+                            .children(state)
+                            .children(stop),
                     ),
             );
         }
         Some(body.into_any_element())
+    }
+
+    fn search_row(&self, kind: Kinds, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        let input = Input::new(&self.search)
+            .appearance(false)
+            .text_size(ink.size(14.));
+        let running = match kind {
+            Kinds::Subagents => self.stoppable().len(),
+            _ => 0,
+        };
+        let asking = self
+            .stop_asked
+            .is_some_and(|at| at.elapsed() < crate::subagents::ASKS);
+        h_flex()
+            .gap(px(8.))
+            .child(div().flex_1().min_w_0().child(input))
+            .when(running > 1, |s| {
+                let mark = if asking { "?" } else { "" };
+                s.child(
+                    Button::new("stop-all")
+                        .ghost()
+                        .small()
+                        .flex_none()
+                        .rounded(ink.round)
+                        .when(asking, |b| b.text_color(ink.del))
+                        .label(format!("Stop all {running}{mark}"))
+                        .on_click(cx.listener(|this, _, _, cx| this.stop_all(cx))),
+                )
+            })
     }
 
     fn chip(
@@ -3287,6 +3388,7 @@ impl Gray {
                         )
                         .size_full(),
                     )
+                    .child(self.fade_out(cx))
                     .vertical_scrollbar(&list_state)
                     .children(self.find_bar(side, cx))
                     .when(away, |s| {
@@ -3324,6 +3426,7 @@ impl Gray {
                     .flex_none()
                     .justify_center()
                     .px(px(20.))
+                    .pt(px(8.))
                     .pb(px(20.))
                     .child(self.dock(side, cx)),
             )
@@ -3399,12 +3502,20 @@ impl Gray {
             .when(side == 0 && !self.uncovered() && !self.paired(), |s| {
                 s.children(self.backdrop(side + 1, true, cx))
             })
-            .when(
-                self.intro_active() && !self.paired() && self.tall >= 480.,
-                |s| {
-                    let width = if self.tall < 600. { 112. } else { 160. };
-                    s.child(crate::intro::welcome_mark(width, ink.text))
-                },
+            .child(
+                div()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(!self.paired() && self.tall >= 480., |s| {
+                        let width = if self.tall < 600. { 112. } else { 160. };
+                        let chat = self.play_intro.then(|| self.conv_at(side).key);
+                        s.child(crate::intro::welcome_mark(width, ink.text, ink.page, chat))
+                    }),
             )
             .child(
                 v_flex()
@@ -3687,11 +3798,7 @@ impl Gray {
                                         .pt(px(8.))
                                         .border_b(ink.edge)
                                         .border_color(ink.line)
-                                        .child(
-                                            Input::new(&self.search)
-                                                .appearance(false)
-                                                .text_size(ink.size(14.)),
-                                        ),
+                                        .child(self.search_row(picker.kind, &ink, cx)),
                                 )
                                 .children(self.choices_list(cx)),
                         ),

@@ -23,6 +23,7 @@ const TICK: Duration = Duration::from_secs(1);
 const ACTIVE: Duration = Duration::from_secs(2);
 const TIMES: u32 = 4;
 const SHOWN: usize = 3;
+pub const ASKS: Duration = Duration::from_secs(4);
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Subagent {
@@ -89,7 +90,8 @@ impl Subagent {
             "failed" | "stalled" | "timeout" | "lost" if !self.error.is_empty() => &self.error,
             _ => &self.task,
         };
-        said.split_whitespace().collect::<Vec<_>>().join(" ")
+        let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
+        opening(&said)
     }
 
     fn brief(&self) -> String {
@@ -99,7 +101,7 @@ impl Subagent {
         };
         let parts = [state, &self.time, &self.model];
         let parts: Vec<&str> = parts.into_iter().filter(|p| !p.is_empty()).collect();
-        parts.join(" · ")
+        parts.join("   ")
     }
 
     pub fn ended(&self) -> Option<String> {
@@ -115,7 +117,36 @@ impl Subagent {
         let doing = doing.lines().next().unwrap_or_default();
         let parts = [self.state(), &self.time, doing];
         let parts: Vec<&str> = parts.into_iter().filter(|p| !p.is_empty()).collect();
-        parts.join(" · ")
+        parts.join(", ")
+    }
+}
+
+fn opening(said: &str) -> String {
+    let marks = |s: &str| {
+        s.trim_start_matches(|c: char| c.is_whitespace() || "#:.,-*".contains(c))
+            .to_string()
+    };
+    let mut rest = marks(said);
+    let headed = said.starts_with('#');
+    if let Some(after) = rest.strip_prefix("Task")
+        && !after.starts_with(char::is_alphanumeric)
+        && (headed
+            || after.starts_with([':', '.'])
+            || after.trim_start().starts_with("One task only"))
+    {
+        rest = marks(after);
+    }
+    if let Some(after) = rest.strip_prefix("One task only") {
+        rest = marks(after);
+    }
+    let end = rest
+        .match_indices(['.', '?', '!'])
+        .find(|(at, _)| rest[at + 1..].starts_with(' '))
+        .map_or(rest.len(), |(at, _)| at + 1);
+    let mut chars = rest[..end].chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
     }
 }
 
@@ -192,6 +223,8 @@ impl Gray {
 
     fn know_subagents(&mut self, found: Vec<Subagent>, cx: &mut Context<Self>) {
         if found != self.subagents {
+            self.stopping
+                .retain(|run, _| found.iter().any(|s| s.running && s.run == *run));
             self.subagents = found;
             self.refill(Kinds::Subagents, cx);
             self.sync(cx);
@@ -251,18 +284,52 @@ impl Gray {
             },
             act: Act::Subagent(s.run.clone()),
         };
-        let busy = mine.iter().filter(|s| s.running);
-        let busy: Vec<String> = busy.map(|s| s.run.clone()).collect();
-        let stop = (busy.len() > 1).then(|| Choice {
-            icon: GIcon::Close,
-            title: format!("Stop all {}", busy.len()),
-            detail: String::new(),
-            group: "Working",
-            act: Act::StopSubagents(busy.clone()),
+        mine.iter().map(choice).collect()
+    }
+
+    pub fn stoppable(&self) -> Vec<String> {
+        let shown = self.subagent_choices().into_iter();
+        let runs = shown.filter_map(|c| match c.act {
+            Act::Subagent(run) => Some(run),
+            _ => None,
         });
-        let (busy, done) = mine.split_at(busy.len());
-        let busy = busy.iter().map(choice).chain(stop);
-        busy.chain(done.iter().map(choice)).collect()
+        runs.filter(|run| self.can_stop(run)).collect()
+    }
+
+    fn can_stop(&self, run: &str) -> bool {
+        let running = self.subagents.iter().any(|s| s.running && s.run == run);
+        running && !matches!(self.stopping.get(run), Some(None))
+    }
+
+    pub fn stop_all(&mut self, cx: &mut Context<Self>) {
+        if self.stop_asked.is_some_and(|at| at.elapsed() < ASKS) {
+            self.stop_asked = None;
+            self.stop_subagents(self.stoppable(), cx);
+            return;
+        }
+        self.stop_asked = Some(Instant::now());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(ASKS).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+    }
+
+    pub fn stop_picked(&mut self, key: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let chord = key.key == "backspace"
+            && key.modifiers.secondary()
+            && !key.modifiers.shift
+            && !key.modifiers.alt;
+        let Some(picker) = self.picker.as_ref().filter(|p| p.kind == Kinds::Subagents) else {
+            return false;
+        };
+        let run = match picker.shown.get(picker.at).map(|c| &c.act) {
+            Some(Act::Subagent(run)) if chord && self.can_stop(run) => run.clone(),
+            _ => return false,
+        };
+        self.stop_subagents(vec![run], cx);
+        true
     }
 
     pub fn subagent_line(&self, side: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -360,42 +427,42 @@ impl Gray {
         true
     }
 
-    pub fn stop_subagents(
-        &mut self,
-        runs: Vec<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn stop_subagents(&mut self, runs: Vec<String>, cx: &mut Context<Self>) {
         let conv = self.conv();
-        let key = conv.key;
         let cwd = place(&conv.cwd);
-        let far = remote::split(&conv.cwd).map(|(machine, _)| machine);
-        let mine = |s: &&Subagent| s.running && runs.contains(&s.run);
-        let subs: Vec<Subagent> = self.subagents.iter().filter(mine).cloned().collect();
-        let tasks: Vec<_> = subs
-            .into_iter()
-            .map(|sub| {
-                let cwd = cwd.clone();
-                cx.background_executor()
-                    .spawn(async move { order(&sub, &cwd, None) })
-            })
-            .collect();
-        cx.spawn_in(window, async move |this, cx| {
-            let mut wrong = None;
-            for task in tasks {
-                wrong = task.await.err().or(wrong);
+        for run in runs {
+            if !self.can_stop(&run) {
+                continue;
             }
-            let _ = this.update(cx, |this, cx| {
-                if let Some(conv) = this.by_key(key) {
-                    conv.trouble = wrong.map(|why| unstopped("Some subagents were", why));
-                }
-                if let Some(machine) = far {
-                    this.ask_subagents(machine, cx);
-                }
-                this.sync(cx);
-            });
-        })
-        .detach();
+            let Some(sub) = self.subagents.iter().find(|s| s.run == run) else {
+                continue;
+            };
+            let (sub, cwd) = (sub.clone(), cwd.clone());
+            let far = sub.machine.clone();
+            self.stopping.insert(run.clone(), None);
+            let task = cx
+                .background_executor()
+                .spawn(async move { order(&sub, &cwd, None) });
+            cx.spawn(async move |this, cx| {
+                let done = task.await;
+                let _ = this.update(cx, |this, cx| {
+                    if let Err(why) = done {
+                        let said = match why.lasting {
+                            true => format!("Not stopped: {}.", bare(why)),
+                            false => why.text,
+                        };
+                        this.stopping.insert(run, Some(said));
+                    }
+                    if let Some(machine) = far {
+                        this.ask_subagents(&machine, cx);
+                    }
+                    this.refill(Kinds::Subagents, cx);
+                    this.sync(cx);
+                });
+            })
+            .detach();
+        }
+        self.sync(cx);
     }
 
     pub fn stop_subagent(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {

@@ -510,6 +510,10 @@ pub struct Gray {
     pub sidebar_width: f32,
     pub drawer: bool,
     pub pane: Option<&'static str>,
+    minute: u64,
+    pub stopping: HashMap<String, Option<String>>,
+    pub stop_asked: Option<Instant>,
+    pub jobs_side: usize,
     pub pane_width: f32,
     pub drawer_height: f32,
     pub painted: (f32, f32, bool),
@@ -888,6 +892,10 @@ impl Gray {
             intro_started: crate::basics::on("intro", true).then(Instant::now),
             intro_done: !crate::basics::on("intro", true),
             boxed: true,
+            minute: 0,
+            stopping: HashMap::new(),
+            stop_asked: None,
+            jobs_side: 0,
             resume: None,
             drafts,
             places: HashMap::new(),
@@ -1028,12 +1036,15 @@ impl Gray {
                         this.tell_torn(window, cx);
                     }
                     let mut moved = false;
+                    let minute = model::now() / 60_000;
+                    let turned = std::mem::replace(&mut this.minute, minute) != minute;
                     this.wakes.read();
                     for conv in &mut this.convs {
                         let wake = conv.session.as_ref().and_then(|id| this.wakes.next(id));
                         moved |= wake != conv.wake;
                         conv.wake = wake;
                         moved |= conv.running || conv.usage.ticked();
+                        moved |= turned && crate::limits::counting(&conv.turns);
                         if conv.ready && conv.engine.is_some() && conv.usage.lapsed() {
                             conv.post("status", json!({"type": "status"}));
                         }
@@ -1750,7 +1761,7 @@ impl Gray {
 
     fn record(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(id) = self.recording.clone() else {
-            return false;
+            return self.stop_picked(key, cx);
         };
         let held = key.modifiers;
         let bare = !held.control && !held.alt && !held.platform;
@@ -2302,6 +2313,7 @@ impl Gray {
                                     }
                                     conv.usage.saved(&answers[0]);
                                     let mut turns = model::from_history(items);
+                                    crate::limits::restore(conv.session.as_deref(), &mut turns);
                                     if working == Some(true) {
                                         follow::resume(&mut turns, items);
                                     }
@@ -2851,6 +2863,7 @@ impl Gray {
                     Some("history") if ok && !conv.running => {
                         if let Some(items) = row["items"].as_array() {
                             let mut turns = model::from_history(items);
+                            crate::limits::restore(conv.session.as_deref(), &mut turns);
                             if turns.len() == conv.turns.len() {
                                 for (new, old) in turns.iter_mut().zip(&conv.turns) {
                                     new.open = old.open;
@@ -3097,8 +3110,14 @@ impl Gray {
         }
         let all = self.choices(kind, cx);
         let at = self.picker.as_ref().map_or(0, |p| p.at);
+        let mut kept = None;
         if let Some(picker) = &mut self.picker {
             picker.all = all;
+            if kind == Kinds::Subagents {
+                let held = picker.shown.get(picker.at);
+                let held = held.map(|c| (c.title.clone(), c.group));
+                kept = Some((held, picker.scroll.offset()));
+            }
         }
         self.filter(cx);
         if let Some(picker) = self
@@ -3107,6 +3126,16 @@ impl Gray {
             .filter(|_| matches!(kind, Kinds::Subagents | Kinds::Accounts))
         {
             picker.at = at.min(picker.shown.len().saturating_sub(1));
+            if let Some((held, offset)) = kept {
+                let same = |c: &Choice| {
+                    held.as_ref()
+                        .is_some_and(|(title, group)| *title == c.title && *group == c.group)
+                };
+                if let Some(found) = picker.shown.iter().position(same) {
+                    picker.at = found;
+                }
+                picker.scroll.set_offset(offset);
+            }
         }
     }
 
@@ -3843,6 +3872,9 @@ impl Gray {
     }
 
     pub fn act(&mut self, act: Act, window: &mut Window, cx: &mut Context<Self>) {
+        if let Act::StopSubagents(runs) = act {
+            return self.stop_subagents(runs, cx);
+        }
         let mut split = self.split.take();
         if let Some(picker) = self.picker.take() {
             if picker.kind == Kinds::Slash {
@@ -3887,7 +3919,11 @@ impl Gray {
                 None => {}
             },
             Act::Pane(id) => {
-                let open = !self.home && self.settings.is_none() && self.pane == Some(id);
+                let mut open = !self.home && self.settings.is_none() && self.pane == Some(id);
+                if id == "jobs" {
+                    open &= self.jobs_side == self.at;
+                    self.jobs_side = self.at;
+                }
                 self.home = false;
                 self.settings = None;
                 self.pane = (!open).then_some(id);
@@ -3960,7 +3996,6 @@ impl Gray {
             }
             Act::Leave(side) => self.close_side(side, window, cx),
             Act::Subagent(run) => self.open_subagent(&run, window, cx),
-            Act::StopSubagents(runs) => self.stop_subagents(runs, window, cx),
             Act::Main => {
                 if let Some(id) = self
                     .main
@@ -4323,8 +4358,9 @@ impl Gray {
                     self.conv_mut().trouble = None;
                 }
             }
+            Act::StopSubagents(_) => {}
             Act::StopJob(id) => {
-                self.at = 0;
+                self.at = self.jobs_side;
                 self.conv_mut().stop_job(&id);
             }
             Act::Slash(name) => {
@@ -5605,11 +5641,16 @@ impl Conv {
         turn.running = true;
         turn.confirmed = true;
         match items {
+            Some(items) if items.is_empty() => {
+                turn.woke(&text_of(row, "prompt"));
+            }
             Some(items) => items.iter().for_each(|i| turn.ask(i)),
             None => {
                 let text = text_of(row, "prompt");
                 let files = self.unqueue(&text);
-                turn.push(Kind::User { text, files });
+                if !turn.woke(&text) {
+                    turn.push(Kind::User { text, files });
+                }
             }
         }
         self.turns.push(turn);
@@ -5653,6 +5694,10 @@ impl Conv {
             window.push_notification(Notification::new().message(text), cx);
             return;
         }
+        if level == Level::Info && crate::limits::carried_on(&mut self.turns, &text) {
+            crate::limits::remember(self.session.as_deref(), &self.turns);
+            return;
+        }
         let turn = self.turn();
         if level == Level::Info && text.starts_with(FRESH) {
             turn.push(Kind::Fresh);
@@ -5670,6 +5715,7 @@ impl Conv {
             return;
         }
         turn.push(Kind::Notice { level, text });
+        crate::limits::remember(self.session.as_deref(), &self.turns);
     }
 }
 
