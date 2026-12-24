@@ -391,7 +391,7 @@ pub(crate) async fn handle_redo(
     let Some(redo) = crate::snapshot::redo(sid.as_deref(), ag.messages().len()).await else {
         say(
             tui,
-            "nothing to redo (send a new prompt and the undone turn is gone)",
+            "nothing to redo (/redo only works after /undo, before your next message)",
         );
         return;
     };

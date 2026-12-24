@@ -39,7 +39,7 @@ pub(crate) fn help_entries(hooks: &[Arc<dyn PluginHooks>]) -> Vec<(String, Strin
 pub(crate) fn help_text(hooks: &[Arc<dyn PluginHooks>]) -> String {
     help_entries(hooks)
         .into_iter()
-        .map(|(name, desc)| format!("  {name:<11} {desc}"))
+        .map(|(name, desc)| format!("  {name:<12} {desc}"))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -51,7 +51,7 @@ pub(crate) fn help_picker(
     let items: Vec<(String, String)> = help_entries(hooks)
         .into_iter()
         .map(|(name, desc)| {
-            let label = format!("{name:<13}{desc}");
+            let label = format!("{name:<12} {desc}");
             (name, label)
         })
         .collect();

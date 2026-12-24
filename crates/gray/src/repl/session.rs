@@ -228,7 +228,7 @@ pub(crate) async fn handle_resume(
                 let msg = if args.all {
                     "no saved sessions"
                 } else {
-                    "no saved sessions in this directory (try /sessions --all or --all)"
+                    "no saved sessions in this directory (try /sessions all)"
                 };
                 if let Some(shared) = &tui {
                     super::notice::push_notice(
@@ -252,7 +252,7 @@ pub(crate) async fn handle_resume(
         if summaries.is_empty() {
             say(
                 None,
-                "no saved sessions in this directory (try /sessions --all or --all)",
+                "no saved sessions in this directory (try /sessions all)",
             );
         } else {
             for s in &summaries {

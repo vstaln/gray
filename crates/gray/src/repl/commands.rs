@@ -145,7 +145,7 @@ pub(crate) const REGISTRY: &[CmdDef] = &[
     },
     CmdDef {
         name: "settings",
-        desc: "core toggles & plugin options",
+        desc: "settings and plugin options",
         aliases: &[],
         scope: CmdScope::Global,
         surface: CmdSurface::Interactive,
@@ -417,7 +417,7 @@ fn complete_plugin_args(
 
 fn complete_context_args(arg_text: &str) -> Vec<(String, String)> {
     const L1: &[(&str, &str)] = &[
-        ("[number]", "set window"),
+        ("200k", "set window, or type any size"),
         ("auto", "clear override → auto"),
         ("status", "show breakdown"),
         ("reserve", "set reserve…"),
