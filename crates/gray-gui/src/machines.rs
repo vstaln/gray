@@ -12,9 +12,10 @@ use serde_json::{Map, Value, json};
 use crate::app::{Act, Choice, Conv, Gray, Kinds, Session, complain, folder_name};
 use crate::follow;
 use crate::icons::GIcon;
+use crate::mend;
 use crate::model::{self, Kind, text_of};
 use crate::prefs;
-use crate::remote;
+use crate::remote::{self, Cure};
 use crate::settings::{row, section};
 use crate::theme::Ink;
 
@@ -34,6 +35,8 @@ struct Roam {
     machine: String,
     path: String,
     folders: Option<Result<Vec<String>, String>>,
+    doing: Option<String>,
+    cures: Vec<Cure>,
 }
 
 type Catalog = (Value, Vec<(String, String)>);
@@ -90,10 +93,18 @@ impl Machines {
             Some(roam) => match &roam.folders {
                 Some(Err(why)) => why.clone(),
                 Some(Ok(_)) => "Nothing matches".into(),
-                None => format!("Connecting to {}", roam.machine),
+                None => match &roam.doing {
+                    Some(doing) => doing.clone(),
+                    None => format!("Connecting to {}", roam.machine),
+                },
             },
             None => String::new(),
         }
+    }
+
+    pub fn trouble(&self) -> Option<String> {
+        let roam = self.roam.as_ref().filter(|r| !r.cures.is_empty())?;
+        roam.folders.as_ref()?.as_ref().err().cloned()
     }
 }
 
@@ -172,7 +183,21 @@ impl Gray {
             return Vec::new();
         };
         let Some(Ok(folders)) = &roam.folders else {
-            return Vec::new();
+            let name = &roam.machine;
+            let offer = |cure: &Cure| {
+                let (icon, title) = match cure {
+                    Cure::Trust(_) => (GIcon::Check, format!("Trust {name} and connect")),
+                    Cure::Password | Cure::SignIn(_) => {
+                        (GIcon::SquareTerminal, "Sign in with a password".into())
+                    }
+                    Cure::Install => (GIcon::Plus, format!("Install Gray on {name}")),
+                    Cure::Share => (GIcon::Check, format!("Copy my API keys to {name}")),
+                    Cure::Skip => (GIcon::Folder, "Continue without them".into()),
+                };
+                let act = Act::Mend(name.clone(), cure.clone());
+                choice(icon, title, String::new(), act)
+            };
+            return roam.cures.iter().map(offer).collect();
         };
         let here = remote::join(&roam.machine, &roam.path);
         let go = |path: &Path| Act::Roam(roam.machine.clone(), path.display().to_string());
@@ -203,8 +228,8 @@ impl Gray {
         out
     }
 
-    pub fn typed_machine(&mut self, query: &str) {
-        let query = query.trim();
+    pub fn typed_machine(&mut self, typed: &str) {
+        let query = typed.trim();
         let roaming = self.machines.roam.as_ref().map(|r| r.machine.clone());
         let Some(picker) = &mut self.picker else {
             return;
@@ -216,6 +241,15 @@ impl Gray {
                 String::new(),
                 Act::Machine(query.into()),
             ),
+            Kinds::Password if !typed.is_empty() => {
+                let Some(machine) = roaming else { return };
+                choice(
+                    GIcon::Check,
+                    format!("Sign in to {machine}"),
+                    String::new(),
+                    Act::Mend(machine, Cure::SignIn(typed.into())),
+                )
+            }
             Kinds::Roam if query.starts_with(['/', '~']) => {
                 let Some(machine) = roaming else { return };
                 choice(
@@ -244,8 +278,68 @@ impl Gray {
             machine: machine.clone(),
             path: path.clone(),
             folders: None,
+            doing: None,
+            cures: Vec::new(),
         });
         self.open_picker(Kinds::Roam, window, cx);
+        self.reach(machine, path, cx);
+    }
+
+    pub fn mend(
+        &mut self,
+        machine: String,
+        cure: Cure,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if cure == Cure::Password {
+            return self.open_picker(Kinds::Password, window, cx);
+        }
+        self.machines.roam = Some(Roam {
+            machine: machine.clone(),
+            path: String::new(),
+            folders: None,
+            doing: Some(mend::doing(&machine, &cure)),
+            cures: Vec::new(),
+        });
+        self.open_picker(Kinds::Roam, window, cx);
+        let (name, wanted) = (machine.clone(), cure.clone());
+        let task = cx
+            .background_executor()
+            .spawn(async move { mend::mend(&name, &wanted) });
+        cx.spawn(async move |this, cx| {
+            let said = task.await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(roam) = this.machines.roam.as_mut().filter(|r| r.machine == machine)
+                else {
+                    return;
+                };
+                let (text, cures) = match said {
+                    Ok(None) => {
+                        roam.doing = None;
+                        return this.reach(machine, String::new(), cx);
+                    }
+                    Ok(Some(next)) => (next.text, next.cures),
+                    Err(text) => {
+                        let again = match cure {
+                            Cure::SignIn(_) => vec![Cure::Password],
+                            Cure::Install => vec![Cure::Install],
+                            Cure::Share => vec![Cure::Share, Cure::Skip],
+                            _ => Vec::new(),
+                        };
+                        (text, again)
+                    }
+                };
+                roam.folders = Some(Err(text));
+                roam.cures = cures;
+                this.refill(Kinds::Roam, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn reach(&mut self, machine: String, path: String, cx: &mut Context<Self>) {
         let asked = json!({"op": "folders", "path": path});
         let name = machine.clone();
         let task = cx
@@ -273,7 +367,10 @@ impl Gray {
                         roam.folders = Some(Ok(names.collect()));
                         roam.path = text_of(&said, "path");
                     }
-                    Err(problem) => roam.folders = Some(Err(problem.text)),
+                    Err(problem) => {
+                        roam.folders = Some(Err(problem.text));
+                        roam.cures = problem.cure.into_iter().collect();
+                    }
                 }
                 this.refill(Kinds::Roam, cx);
                 cx.notify();

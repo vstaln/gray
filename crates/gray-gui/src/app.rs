@@ -30,7 +30,7 @@ use crate::model::{self, Fold, Kind, Level, Row, Turn, clock, day, text_of};
 use crate::plugins::{self, Field, Plugin};
 use crate::prefs::{self, COMMANDS, Prefs, Shortcut, ZOOM};
 use crate::recall::{self, Recall};
-use crate::remote;
+use crate::remote::{self, Cure};
 use crate::slash::{self, Route};
 use crate::studio::{Do, Question, Studio};
 use crate::subagents::Subagent;
@@ -275,6 +275,7 @@ pub enum Kinds {
     Efforts,
     Folders,
     Machines,
+    Password,
     Roam,
     Branches,
     Slash,
@@ -328,6 +329,7 @@ pub enum Act {
     Browse,
     Machine(String),
     Roam(String, String),
+    Mend(String, Cure),
     Model(String, String),
     Effort(String),
     Pick(Kinds),
@@ -3007,6 +3009,7 @@ impl Gray {
             Kinds::Subagents => self.subagent_choices(),
             Kinds::Machines => self.machine_choices(),
             Kinds::Roam => self.roam_choices(),
+            Kinds::Password => Vec::new(),
             Kinds::Folders => {
                 let mut seen = BTreeSet::new();
                 let mut out = vec![choice(GIcon::FolderOpen, "Browse", "", Act::Browse)];
@@ -3487,6 +3490,7 @@ impl Gray {
                 Kinds::Branches => "Branch",
                 Kinds::Machines => "Machine, or user@host",
                 Kinds::Roam => "Folder on the machine",
+                Kinds::Password => "Password",
                 Kinds::TextFonts | Kinds::CodeFonts => "Font",
                 Kinds::Themes => "Theme",
                 Kinds::Bindable | Kinds::Placeable => "Command",
@@ -3499,6 +3503,7 @@ impl Gray {
             };
             s.set_placeholder(hint, window, cx);
             s.set_value("", window, cx);
+            s.set_masked(kind == Kinds::Password, window, cx);
             s.focus(window, cx);
         });
         match kind {
@@ -3680,6 +3685,7 @@ impl Gray {
             Act::Browse => self.browse(true, window, cx),
             Act::Machine(name) => return self.roam(name, String::new(), window, cx),
             Act::Roam(name, path) => return self.roam(name, path, window, cx),
+            Act::Mend(name, cure) => return self.mend(name, cure, window, cx),
             Act::Attach => self.browse(false, window, cx),
             Act::Model(..) if self.refuse(key, "Change the model", window, cx) => {}
             Act::Effort(_) if self.refuse(key, "Change the effort", window, cx) => {}

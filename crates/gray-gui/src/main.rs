@@ -23,6 +23,7 @@ mod jobs;
 mod link;
 mod live;
 mod machines;
+mod mend;
 mod model;
 mod openvsx;
 mod palette;
@@ -70,6 +71,10 @@ pub fn program() -> Option<&'static PathBuf> {
 }
 
 fn main() {
+    if let Ok(password) = std::env::var(mend::PASSWORD) {
+        println!("{password}");
+        return;
+    }
     env_logger::init();
     let program = program();
     match std::env::args().nth(1).as_deref() {

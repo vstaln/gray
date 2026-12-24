@@ -1930,6 +1930,7 @@ impl Gray {
                     "No messages yet".into()
                 }
                 Kinds::Roam => self.machines.told(),
+                Kinds::Password => "Used once to add your SSH key there. It is not saved.".into(),
                 Kinds::Machines if self.search.read(cx).value().is_empty() => {
                     "Type the machine as user@host".into()
                 }
@@ -1951,6 +1952,19 @@ impl Gray {
             .overflow_y_scroll()
             .track_scroll(&picker.scroll)
             .p(px(8.));
+        let trouble = self
+            .machines
+            .trouble()
+            .filter(|_| picker.kind == Kinds::Roam);
+        body = body.children(trouble.map(|why| {
+            div()
+                .flex_none()
+                .px(px(10.))
+                .pt(ink.gap(6.))
+                .pb(ink.gap(10.))
+                .text_color(ink.mute)
+                .child(why)
+        }));
         let mut group = "";
         for (i, choice) in picker.shown.iter().enumerate() {
             let act = choice.act.clone();

@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::mend::fingerprint;
+
 pub const NOT_YET: &str = "This does not work yet for chats on another machine.";
 const SPEAKS: u64 = 1;
 const GREETING: Duration = Duration::from_secs(20);
@@ -56,9 +58,29 @@ pub fn quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub enum Cure {
+    Trust(String),
+    Password,
+    SignIn(String),
+    Install,
+    Share,
+    Skip,
+}
+
 pub struct Problem {
     pub text: String,
     pub lasting: bool,
+    pub cure: Option<Cure>,
+}
+
+impl Problem {
+    fn cured(self, cure: Cure) -> Self {
+        Self {
+            cure: Some(cure),
+            ..self
+        }
+    }
 }
 
 pub struct Line {
@@ -104,7 +126,7 @@ fn place() -> Option<String> {
     None
 }
 
-fn ssh(machine: &str) -> Command {
+pub fn ssh(machine: &str) -> Command {
     let mut ssh = Command::new("ssh");
     ssh.arg("-T");
     for option in [
@@ -125,7 +147,7 @@ fn ssh(machine: &str) -> Command {
     ssh
 }
 
-fn hang_up(machine: &str) {
+pub fn hang_up(machine: &str) {
     let Some(path) = sharing() else { return };
     let _ = Command::new("ssh")
         .args(["-o", &path, "-O", "exit", "--", machine])
@@ -162,10 +184,12 @@ fn problem(machine: &str, said: &str, ended: Option<ExitStatus>) -> Problem {
     let lasting = |text: String| Problem {
         text,
         lasting: true,
+        cure: None,
     };
     let passing = |text: String| Problem {
         text,
         lasting: false,
+        cure: None,
     };
     let last = said.lines().last().unwrap_or_default();
     if said.contains("IDENTIFICATION HAS CHANGED") {
@@ -174,14 +198,21 @@ fn problem(machine: &str, said: &str, ended: Option<ExitStatus>) -> Problem {
         ));
     }
     if said.contains("Host key verification failed") {
+        let Some(print) = fingerprint(machine) else {
+            return lasting(format!(
+                "This computer does not know {machine} yet. Run ssh {machine} once in a terminal, check its key and accept it."
+            ));
+        };
         return lasting(format!(
-            "This computer does not know {machine} yet. Run ssh {machine} once in a terminal, check its key and accept it."
-        ));
+            "This computer has not connected to {machine} before. Its key is {print}. Continue only if this is your machine."
+        ))
+        .cured(Cure::Trust(print));
     }
     if said.contains("Permission denied") {
         return lasting(format!(
-            "{machine} did not accept your SSH key. Run ssh-copy-id {machine} in a terminal, or unlock the key with ssh-add."
-        ));
+            "{machine} did not accept your SSH key. Sign in once with its password and Gray adds your key there. If your key has a passphrase, unlock it with ssh-add instead."
+        ))
+        .cured(Cure::Password);
     }
     if said.contains("Could not resolve hostname") {
         return passing(format!("No machine named {machine} was found."));
@@ -197,18 +228,19 @@ fn problem(machine: &str, said: &str, ended: Option<ExitStatus>) -> Problem {
                 )
             }
         }),
-        Some(127) => lasting(format!(
-            "Gray is not installed on {machine}. Install it there, then try again."
-        )),
+        Some(127) => {
+            lasting(format!("Gray is not installed on {machine} yet.")).cured(Cure::Install)
+        }
         _ => lasting(match last {
             "" => old(machine),
             last => format!("{} It said: {last}", old(machine)),
-        }),
+        })
+        .cured(Cure::Install),
     }
 }
 
 fn old(machine: &str) -> String {
-    format!("Gray on {machine} is too old or did not start. Run gray update there.")
+    format!("Gray on {machine} is too old or did not start.")
 }
 
 impl Line {
@@ -216,6 +248,7 @@ impl Line {
         let failed = |text: String| Problem {
             text,
             lasting: true,
+            cure: None,
         };
         if !proper(machine) {
             return Err(failed(format!("{machine} is not a machine name.")));
@@ -294,6 +327,7 @@ impl Line {
                     return Err(Problem {
                         text: format!("{machine} did not answer."),
                         lasting: false,
+                        cure: None,
                     });
                 }
                 Err(RecvTimeoutError::Disconnected) => {
@@ -368,6 +402,7 @@ pub fn ask(machine: &str, asked: &Value) -> Result<Value, Problem> {
             let answer = line.ask(asked).ok_or_else(|| Problem {
                 text: format!("Lost the connection to {machine}."),
                 lasting: false,
+                cure: None,
             })?;
             (answer, line)
         }
@@ -387,6 +422,7 @@ pub fn ask(machine: &str, asked: &Value) -> Result<Value, Problem> {
                 _ => format!("{machine} did not answer."),
             },
             lasting: true,
+            cure: None,
         }),
     }
 }
@@ -509,12 +545,19 @@ pub fn configured() -> Vec<String> {
 
 fn hosts(ssh: &Path, file: &Path, depth: usize, found: &mut Vec<String>) {
     let text = std::fs::read_to_string(file).unwrap_or_default();
+    let mut block = found.len();
     for line in text.lines() {
         let mut words = line.split([' ', '\t', '=']).filter(|w| !w.is_empty());
         let key = words.next().unwrap_or_default().to_lowercase();
+        if ["host", "match", "include"].contains(&key.as_str()) {
+            block = found.len();
+        }
         for word in words.map(|w| w.trim_matches('"')) {
             if key == "host" && proper(word) && !found.iter().any(|f| f == word) {
                 found.push(word.to_string());
+            }
+            if key == "hostname" && !word.contains('%') {
+                found.truncate(block + 1);
             }
             if key == "include" && depth < 4 {
                 let path = match word.strip_prefix("~/") {
