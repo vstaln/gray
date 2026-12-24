@@ -578,6 +578,7 @@ pub fn dynamic_commands() -> Vec<(String, String, String)> {
 }
 
 pub struct PluginHookAdapter {
+    name: String,
     plugin: Arc<dyn Plugin>,
     cwd: String,
 }
@@ -585,6 +586,7 @@ pub struct PluginHookAdapter {
 impl PluginHookAdapter {
     pub fn new(plugin: Arc<dyn Plugin>, cwd: impl Into<String>) -> Self {
         Self {
+            name: plugin.manifest().name,
             plugin,
             cwd: cwd.into(),
         }
@@ -610,6 +612,9 @@ impl PluginHooks for PluginHookAdapter {
     }
     fn is_global(&self) -> bool {
         self.plugin.is_global()
+    }
+    fn context_source(&self) -> &str {
+        &self.name
     }
     async fn prompt_context(&self) -> Option<String> {
         self.plugin.prompt_context(&self.cwd).await

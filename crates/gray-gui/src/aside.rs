@@ -241,6 +241,7 @@ impl Gray {
                             id: fork.clone(),
                             cwd,
                             title: format!("{title} (fork)"),
+                            model: String::new(),
                             at: model::now(),
                             cut: false,
                         },

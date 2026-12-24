@@ -585,19 +585,32 @@ impl Turn {
         });
     }
 
+    fn before_calls(&self) -> usize {
+        let waiting = |i: &&Item| matches!(&i.kind, Kind::Tool(t) if !t.done);
+        self.items.len() - self.items.iter().rev().take_while(waiting).count()
+    }
+
     pub fn say(&mut self, delta: &str) {
-        match self.items.last_mut().map(|i| &mut i.kind) {
+        let at = self.before_calls();
+        match self.items[..at].last_mut().map(|i| &mut i.kind) {
             Some(Kind::Text(text)) => text.push_str(delta),
             _ if delta.trim().is_empty() => {}
-            _ => self.push(Kind::Text(delta.trim_start().to_string())),
+            _ => {
+                let said = Kind::Text(delta.trim_start().to_string());
+                self.items.insert(at, Item::new(said));
+            }
         }
     }
 
     pub fn think(&mut self, delta: &str) {
-        match self.items.last_mut().map(|i| &mut i.kind) {
+        let at = self.before_calls();
+        match self.items[..at].last_mut().map(|i| &mut i.kind) {
             Some(Kind::Thinking(text)) => text.push_str(delta),
             _ if delta.trim().is_empty() => {}
-            _ => self.push(Kind::Thinking(delta.trim_start().to_string())),
+            _ => {
+                let thought = Kind::Thinking(delta.trim_start().to_string());
+                self.items.insert(at, Item::new(thought));
+            }
         }
     }
 
