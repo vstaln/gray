@@ -569,6 +569,15 @@ fn unsent() -> PathBuf {
     crate::data_dir().join("unsent.json")
 }
 
+pub fn plainly(error: String) -> String {
+    let lower = error.to_lowercase();
+    let refused = ["401", "403", "cf-ray", "unauthorized"];
+    match refused.iter().any(|w| lower.contains(w)) {
+        true => "The sign-in was not accepted. Check the key or sign in again.".into(),
+        false => error,
+    }
+}
+
 pub fn complain(message: String, window: &mut Window, cx: &mut App) {
     window.push_notification(
         Notification::new()

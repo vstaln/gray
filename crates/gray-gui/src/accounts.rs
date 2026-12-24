@@ -8,7 +8,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
-use crate::app::{Act, Choice, Gray, Kinds, Tab, reading_dir};
+use crate::app::{Act, Choice, Gray, Kinds, Tab, plainly, reading_dir};
 use crate::brands;
 use crate::dither;
 use crate::engine::query;
@@ -912,7 +912,7 @@ impl Gray {
                         .text_color(ink.mute),
                 ),
         };
-        let error = text_of(account, "error");
+        let error = plainly(text_of(account, "error"));
         v_flex()
             .py(ink.gap(8.))
             .border_b(ink.edge)
@@ -945,7 +945,7 @@ impl Gray {
             hidden += all - shown.len();
             let name = named(provider);
             let busy = self.accounts.loading || self.accounts.changing.as_ref() == Some(&id);
-            let error = text_of(provider, "error");
+            let error = plainly(text_of(provider, "error"));
             out = out
                 .child(
                     h_flex()
