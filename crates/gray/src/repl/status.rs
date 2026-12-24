@@ -644,23 +644,14 @@ pub(crate) async fn handle_compact(
                 t.reset_cache();
             }
 
+            let detail = format!("{elapsed_str}  {msg_count} messages \u{2192} summary");
             if let Some(shared) = tui {
                 let mut tui = shared.lock().expect("tui lock");
-                tui.push_action(
-                    "Context compacted",
-                    Some(&format!(
-                        "{elapsed_str}  {msg_count} messages \u{2192} summary"
-                    )),
-                );
+                tui.push_action("Context compacted", Some(&detail));
                 tui.push_compaction_summary(&summary);
                 tui.ensure_gap();
             } else {
-                say(
-                    None,
-                    &format!(
-                        "Context compacted  {elapsed_str} ({msg_count} messages -> summary)\n"
-                    ),
-                );
+                say(None, &format!("Context compacted  {detail}\n"));
                 say(None, &format!("{summary}\n"));
             }
         }

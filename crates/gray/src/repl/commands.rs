@@ -74,6 +74,20 @@ pub(crate) const REGISTRY: &[CmdDef] = &[
         surface: CmdSurface::Local,
     },
     CmdDef {
+        name: "export",
+        desc: "save the conversation as Markdown",
+        aliases: &[],
+        scope: CmdScope::Conversation,
+        surface: CmdSurface::Local,
+    },
+    CmdDef {
+        name: "last",
+        desc: "page through the last turn's tool output and reply",
+        aliases: &["view"],
+        scope: CmdScope::Conversation,
+        surface: CmdSurface::Local,
+    },
+    CmdDef {
         name: "compact",
         desc: "summarize context",
         aliases: &["compress"],
@@ -128,6 +142,20 @@ pub(crate) const REGISTRY: &[CmdDef] = &[
         aliases: &[],
         scope: CmdScope::Conversation,
         surface: CmdSurface::Text,
+    },
+    CmdDef {
+        name: "effort",
+        desc: "set thinking effort",
+        aliases: &[],
+        scope: CmdScope::Conversation,
+        surface: CmdSurface::Local,
+    },
+    CmdDef {
+        name: "theme",
+        desc: "pick or apply a color theme",
+        aliases: &[],
+        scope: CmdScope::Global,
+        surface: CmdSurface::Local,
     },
     CmdDef {
         name: "reload",
@@ -289,7 +317,9 @@ pub(crate) fn completion_matches_dyn(
                 after.to_string()
             };
             let mut matches = complete_command_args(&cmd.to_lowercase(), &full_after, cwd);
-            matches.extend(crate::plugin_cli::completions(inner));
+            if !resolve(cmd).is_some_and(|d| d.name == "export") {
+                matches.extend(crate::plugin_cli::completions(inner));
+            }
             return matches;
         }
         let mut matches: Vec<_> = completion_matches(inner)
@@ -308,7 +338,7 @@ pub(crate) fn completion_matches_dyn(
         matches.extend(
             crate::plugin_cli::completions(inner)
                 .into_iter()
-                .filter(|(n, _)| !shortcuts.iter().any(|(s, _, _)| s == n)),
+                .filter(|(n, _)| resolve(n).is_none() && !shortcuts.iter().any(|(s, _, _)| s == n)),
         );
         rank_by_name(&mut matches, &f);
         return matches;
@@ -351,6 +381,7 @@ pub(crate) fn complete_command_args(
         }
         "agentsmd" | "sys" => complete_agentsmd_args(cmd, arg_text),
         "models" => complete_model_args(cmd, arg_text),
+        "effort" => complete_effort_args(cmd, arg_text),
         _ => Vec::new(),
     };
     if arg_text.trim().is_empty()
@@ -386,6 +417,17 @@ fn complete_resume_args(cmd: &str, arg_text: &str) -> Vec<(String, String)> {
 fn complete_agentsmd_args(cmd: &str, arg_text: &str) -> Vec<(String, String)> {
     const SUBS: &[(&str, &str)] = &[("show", "print prompt file"), ("reset", "restore default")];
     complete_from_table(cmd, arg_text, SUBS)
+}
+
+fn complete_effort_args(cmd: &str, arg_text: &str) -> Vec<(String, String)> {
+    const LEVELS: &[(&str, &str)] = &[
+        ("low", "light reasoning"),
+        ("medium", "moderate reasoning"),
+        ("high", "deep reasoning"),
+        ("xhigh", "very deep reasoning"),
+        ("off", "no reasoning"),
+    ];
+    complete_from_table(cmd, arg_text, LEVELS)
 }
 
 fn complete_model_args(cmd: &str, arg_text: &str) -> Vec<(String, String)> {
@@ -504,6 +546,14 @@ pub enum ReplCommand {
     UndoPick,
 
     Copy(Option<String>),
+
+    Export(Option<std::path::PathBuf>),
+
+    Last,
+
+    Effort(Option<String>),
+
+    Theme(Option<String>),
 
     Fork,
 
@@ -640,6 +690,10 @@ pub fn parse_command(line: &str) -> ReplCommand {
         Some("undo") => ReplCommand::Undo,
         Some("rewind") => ReplCommand::UndoPick,
         Some("copy") => ReplCommand::Copy(opt(rest)),
+        Some("export") => ReplCommand::Export(opt(rest).map(std::path::PathBuf::from)),
+        Some("last") => ReplCommand::Last,
+        Some("effort") => ReplCommand::Effort(opt(rest)),
+        Some("theme") => ReplCommand::Theme(opt(rest)),
         Some("fork") => ReplCommand::Fork,
         Some("redo") => ReplCommand::Redo,
         Some("retry") => ReplCommand::Retry,

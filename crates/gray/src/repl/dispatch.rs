@@ -333,6 +333,55 @@ pub(crate) async fn dispatch_command(
             super::handlers::copy_reply(messages, arg.as_deref(), tui.as_ref().map(|(s, _)| s));
             Flow::Continue
         }
+        ReplCommand::Export(path) => {
+            let messages = agent
+                .as_ref()
+                .map_or(pending_history.as_slice(), |a| a.messages());
+            export_conversation(
+                messages,
+                path,
+                cwd,
+                session_state.as_ref(),
+                tui.as_ref().map(|(s, _)| s),
+            );
+            Flow::Continue
+        }
+        ReplCommand::Last => {
+            let messages = agent
+                .as_ref()
+                .map_or(pending_history.as_slice(), |a| a.messages());
+            show_last_turn(messages, tui.as_ref().map(|(s, _)| s));
+            Flow::Continue
+        }
+        ReplCommand::Effort(level) => {
+            handle_effort(
+                config,
+                cwd,
+                level,
+                &mut *agent,
+                tui.as_ref().map(|(s, _)| s),
+                session_state.as_ref().map(|s| s.session_id.as_str()),
+                &mut *hide_thinking,
+            )
+            .await;
+            Flow::Continue
+        }
+        ReplCommand::Theme(arg) => {
+            let shared = tui.as_ref().map(|(s, _)| s);
+            match (arg, shared) {
+                (None, Some(shared))
+                    if crate::theme::themes_dir().is_ok_and(|dir| {
+                        crate::theme::list_themes_in(&dir)
+                            .iter()
+                            .any(|name| !crate::theme::is_builtin_name(name))
+                    }) =>
+                {
+                    theme_picker(shared)
+                }
+                (arg, shared) => apply_theme(shared, arg.as_deref().unwrap_or_default()),
+            }
+            Flow::Continue
+        }
         ReplCommand::Fork => {
             let shared = tui.as_ref().map(|(s, _)| s);
             let messages = agent
@@ -872,71 +921,346 @@ pub(crate) async fn dispatch_command(
     })
 }
 
+fn export_markdown(messages: &[Message]) -> String {
+    use gray_core::message::Role;
+    let mut out = String::new();
+    let mut last = "";
+    for message in messages {
+        let text = message.text_content();
+        let text = text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let heading = match message.role {
+            Role::User if message.injected && text.contains("<summary>\n") => {
+                "Summary of earlier conversation"
+            }
+            _ if message.injected => continue,
+            Role::User => "User",
+            Role::Assistant => "Assistant",
+            Role::System => continue,
+        };
+        if heading != last {
+            out.push_str(&format!("## {heading}\n\n"));
+            last = heading;
+        }
+        out.push_str(text);
+        out.push_str("\n\n");
+    }
+    out.truncate(out.trim_end().len());
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    out
+}
+
+fn export_conversation(
+    messages: &[Message],
+    path: Option<std::path::PathBuf>,
+    cwd: &std::path::Path,
+    session_state: Option<&SessionState>,
+    tui: Option<&crate::composer::SharedTui>,
+) {
+    let markdown = export_markdown(messages);
+    if markdown.is_empty() {
+        say(tui, "nothing to export (no conversation yet)");
+        return;
+    }
+    let path = path.unwrap_or_else(|| {
+        let id = session_state
+            .map(|s| crate::resume::short_id(&s.session_id))
+            .unwrap_or_else(|| "session".to_string());
+        std::path::PathBuf::from(format!("gray-{id}.md"))
+    });
+    let path = match (path.strip_prefix("~"), gray_core::paths::user_home()) {
+        (Ok(rest), Some(home)) => home.join(rest),
+        _ => cwd.join(path),
+    };
+    match std::fs::write(&path, markdown) {
+        Ok(()) => say(tui, &format!("exported to {}", path.display())),
+        Err(e) => say_err(tui, &format!("export failed: {}: {e}", path.display())),
+    }
+}
+
+const LAST_TURN_TOOL_TABS: usize = 8;
+const LAST_TURN_PAGE_LINES: usize = 4000;
+
+fn last_turn_lines(
+    text: &str,
+    width: usize,
+    color: ratatui::style::Color,
+) -> Vec<ratatui::text::Line<'static>> {
+    use ratatui::style::Style;
+    use ratatui::text::{Line, Span};
+    let text = crate::tui::strip_ansi(text);
+    let all: Vec<&str> = text.lines().collect();
+    let skipped = all.len().saturating_sub(LAST_TURN_PAGE_LINES);
+    all[skipped..]
+        .iter()
+        .flat_map(|line| {
+            let shown = line.trim_end_matches('\r').rsplit('\r').next();
+            crate::composer::transcript::wrap_styled_line(
+                Line::from(Span::styled(
+                    shown.unwrap_or_default().replace('\t', "    "),
+                    Style::default().fg(color),
+                )),
+                width,
+            )
+        })
+        .collect()
+}
+
+fn last_turn_pages(messages: &[Message]) -> Vec<super::pager::PagerPage> {
+    use gray_core::message::{ContentBlock, Role};
+    use ratatui::text::Line;
+
+    let start = messages
+        .iter()
+        .rposition(|m| {
+            m.role == Role::User
+                && !m.injected
+                && !m
+                    .content
+                    .iter()
+                    .any(|b| matches!(b, ContentBlock::ToolResult { .. }))
+        })
+        .unwrap_or(0);
+    let turn = &messages[start..];
+    let theme = crate::theme::theme();
+    let width = crossterm::terminal::size()
+        .map_or(84, |(cols, _)| usize::from(cols.saturating_sub(6)))
+        .clamp(20, 84);
+
+    let mut calls = std::collections::HashMap::new();
+    let mut tools = Vec::new();
+    let mut reply = Vec::new();
+    for message in turn {
+        if message.role == Role::Assistant {
+            let text = message.text_content();
+            if !text.trim().is_empty() {
+                reply.push(text.trim().to_string());
+            }
+        }
+        for block in &message.content {
+            match block {
+                ContentBlock::ToolUse { id, name, args, .. } => {
+                    calls.insert(id.as_str(), (name.as_str(), args.to_string()));
+                }
+                ContentBlock::ToolResult {
+                    id,
+                    content,
+                    is_error,
+                    ..
+                } => {
+                    let (name, args) = calls
+                        .get(id.as_str())
+                        .map_or(("tool", ""), |(n, a)| (n, a.as_str()));
+                    let mut lines = last_turn_lines(args, width, theme.text_dim);
+                    lines.push(Line::default());
+                    let color = if *is_error {
+                        theme.error
+                    } else {
+                        theme.text_body
+                    };
+                    lines.extend(last_turn_lines(content, width, color));
+                    tools.push((name.to_string(), lines));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let mut pages = Vec::new();
+    if !reply.is_empty() {
+        pages.push(super::pager::PagerPage {
+            tab: "Reply".to_string(),
+            lines: last_turn_lines(&reply.join("\n\n"), width, theme.text_body),
+        });
+    }
+    if tools.len() > LAST_TURN_TOOL_TABS {
+        let mut lines = Vec::new();
+        for (i, (name, output)) in tools.into_iter().enumerate() {
+            let header = format!("── {} {name} ──", i + 1);
+            lines.extend(last_turn_lines(&header, width, theme.accent));
+            lines.extend(output);
+            lines.push(Line::default());
+        }
+        lines.drain(..lines.len().saturating_sub(LAST_TURN_PAGE_LINES));
+        pages.push(super::pager::PagerPage {
+            tab: "Tools".to_string(),
+            lines,
+        });
+    } else {
+        pages.extend(
+            tools
+                .into_iter()
+                .map(|(tab, lines)| super::pager::PagerPage { tab, lines }),
+        );
+    }
+    pages
+}
+
+fn show_last_turn(messages: &[Message], tui: Option<&crate::composer::SharedTui>) {
+    let Some(shared) = tui else {
+        say(None, "/last needs an interactive terminal");
+        return;
+    };
+    let pages = last_turn_pages(messages);
+    if pages.is_empty() {
+        say(tui, "nothing to show (no reply or tool output yet)");
+        return;
+    }
+    let bg = shared.lock().expect("tui lock").snapshot();
+    let shown = with_modal_sync(tui, || {
+        super::pager::run_pager(
+            pages,
+            None::<&mut fn() -> Vec<super::pager::PagerPage>>,
+            &bg,
+            false,
+        )
+    });
+    if let Err(e) = shown {
+        say(tui, &format!("pager: {e}"));
+    }
+    let _ = shared.lock().expect("tui lock").draw();
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn handle_effort(
+    config: &mut Config,
+    cwd: &std::path::Path,
+    level: Option<String>,
+    agent: &mut Option<Agent>,
+    tui: Option<&crate::composer::SharedTui>,
+    session_id: Option<&str>,
+    hide_thinking: &mut bool,
+) {
+    const USAGE: &str = "usage: /effort [low|medium|high|xhigh|off]";
+    let Some(level) = level.map(|l| l.to_lowercase()) else {
+        let current = config.thinking_effort.as_deref().unwrap_or("default");
+        say(tui, &format!("thinking effort: {current}\n{USAGE}"));
+        return;
+    };
+    if !["low", "medium", "high", "xhigh", "off"].contains(&level.as_str()) {
+        say(tui, USAGE);
+        return;
+    }
+    config.thinking_effort = Some(level.clone());
+    let clamped = super::clamp_thinking_to_model(config);
+    let effort = config.thinking_effort.clone().unwrap_or(level);
+    if std::env::var_os("GRAY_THINKING_EFFORT").is_none() {
+        let saved = crate::setup::saved_config_path()
+            .map_err(|e| format!("{e:#}"))
+            .and_then(|path| {
+                let _lock =
+                    crate::setup::lock_saved_config_at(&path).map_err(|e| format!("{e:#}"))?;
+                let mut saved = crate::setup::load_saved_config_at(&path);
+                saved.remember_effort(
+                    &crate::setup::effort_memory_key(
+                        &config.provider_id,
+                        &config.base_url,
+                        config.model.as_deref().unwrap_or_default(),
+                    ),
+                    &effort,
+                );
+                saved.thinking_effort = Some(effort.clone());
+                crate::setup::save_saved_config_at(&path, &saved).map_err(|e| format!("{e:#}"))
+            });
+        if let Err(e) = saved {
+            say_err(tui, &format!("effort not saved: {e}"));
+        }
+    }
+    *hide_thinking = config.reasoning_hidden();
+    let message = match clamped {
+        Some((old, new)) => {
+            format!("Thinking effort clamped from {old} to {new} (not supported by this model)")
+        }
+        None => format!("✓ Thinking effort set to {effort}"),
+    };
+    if let Some(shared) = tui {
+        let mut t = shared.lock().expect("tui lock");
+        t.set_thinking_effort(crate::setup::effort_chip(&effort, config));
+        t.set_hide_thinking(*hide_thinking);
+    }
+    say(tui, &message);
+    if agent.is_some() {
+        super::handlers::switch_agent_model(agent, config, cwd, session_id, tui).await;
+    }
+}
+
 pub(crate) fn theme_picker(shared: &crate::composer::SharedTui) {
     let tui_shared = Some(shared);
     let bg = shared.lock().expect("tui lock").snapshot();
     match with_modal_sync(tui_shared, || crate::setup::run_theme_picker(Some(&bg))) {
-        Ok(Some(name)) => {
-            match (
-                crate::theme::themes_dir(),
-                crate::setup::saved_config_path(),
-            ) {
-                (Ok(themes_dir), Ok(config_path)) => {
-                    let active = crate::theme::active_theme_name();
-                    let outcome = super::customize::theme_command(
-                        Some(&name),
-                        active.as_deref(),
-                        &themes_dir,
-                        &config_path,
-                    );
-                    if let Some((theme, saved_name)) = outcome.apply {
-                        crate::theme::set_theme(theme, saved_name.as_deref());
-                        use ratatui::style::{Modifier, Style};
-                        use ratatui::text::{Line, Span};
-                        let th = crate::theme::theme();
-                        let header = Line::from(vec![
-                            Span::styled(
-                                format!("{} ", crate::tui::glyph("\u{2b22}", "#")),
-                                Style::default().fg(th.success).add_modifier(Modifier::BOLD),
-                            ),
-                            Span::styled(
-                                "Theme ",
-                                Style::default()
-                                    .fg(th.text_body)
-                                    .add_modifier(Modifier::BOLD),
-                            ),
-                            Span::styled(name.clone(), Style::default().fg(th.accent)),
-                        ]);
-                        let mut body = vec![Line::from(crate::theme::swatch_spans(&th))];
-                        body.extend(crate::setup::theme_modal::specimen_lines());
-                        body.extend(outcome.message.lines().skip(1).map(|l| {
-                            Line::styled(l.trim().to_string(), Style::default().fg(th.text_dim))
-                        }));
-                        if let Some(i) = outcome.message.find(" — ") {
-                            body.push(Line::styled(
-                                outcome.message[i + 5..]
-                                    .lines()
-                                    .next()
-                                    .unwrap_or_default()
-                                    .to_string(),
-                                Style::default().fg(th.error),
-                            ));
-                        }
-                        let mut t = shared.lock().expect("tui lock");
-                        t.repaint_for_palette();
-                        t.push_tool_box_lines(vec![header], body, Vec::new());
-                        let _ = t.draw();
-                    } else {
-                        say(tui_shared, &outcome.message);
-                    }
-                }
-                (Err(e), _) | (_, Err(e)) => {
-                    say(tui_shared, &format!("could not resolve gray home: {e}"));
-                }
-            }
-        }
+        Ok(Some(name)) => apply_theme(tui_shared, &name),
         Ok(None) => {}
         Err(e) => say(tui_shared, &format!("theme picker: {e}")),
+    }
+}
+
+fn apply_theme(tui_shared: Option<&crate::composer::SharedTui>, arg: &str) {
+    match (
+        crate::theme::themes_dir(),
+        crate::setup::saved_config_path(),
+    ) {
+        (Ok(themes_dir), Ok(config_path)) => {
+            let active = crate::theme::active_theme_name();
+            let outcome = super::customize::theme_command(
+                Some(arg),
+                active.as_deref(),
+                &themes_dir,
+                &config_path,
+            );
+            if let (Some((theme, saved_name)), Some(shared)) = (outcome.apply.clone(), tui_shared) {
+                let name = saved_name.clone().unwrap_or_else(|| "gray".to_string());
+                crate::theme::set_theme(theme, saved_name.as_deref());
+                use ratatui::style::{Modifier, Style};
+                use ratatui::text::{Line, Span};
+                let th = crate::theme::theme();
+                let header = Line::from(vec![
+                    Span::styled(
+                        format!("{} ", crate::tui::glyph("\u{2b22}", "#")),
+                        Style::default().fg(th.success).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(
+                        "Theme ",
+                        Style::default()
+                            .fg(th.text_body)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(name, Style::default().fg(th.accent)),
+                ]);
+                let mut body = vec![Line::from(crate::theme::swatch_spans(&th))];
+                body.extend(crate::setup::theme_modal::specimen_lines());
+                body.extend(
+                    outcome.message.lines().skip(1).map(|l| {
+                        Line::styled(l.trim().to_string(), Style::default().fg(th.text_dim))
+                    }),
+                );
+                if let Some(i) = outcome.message.find(" — ") {
+                    body.push(Line::styled(
+                        outcome.message[i + 5..]
+                            .lines()
+                            .next()
+                            .unwrap_or_default()
+                            .to_string(),
+                        Style::default().fg(th.error),
+                    ));
+                }
+                let mut t = shared.lock().expect("tui lock");
+                t.repaint_for_palette();
+                t.push_tool_box_lines(vec![header], body, Vec::new());
+                let _ = t.draw();
+            } else {
+                if let Some((theme, saved_name)) = outcome.apply {
+                    crate::theme::set_theme(theme, saved_name.as_deref());
+                }
+                say(tui_shared, &outcome.message);
+            }
+        }
+        (Err(e), _) | (_, Err(e)) => {
+            say(tui_shared, &format!("could not resolve gray home: {e}"));
+        }
     }
 }
 

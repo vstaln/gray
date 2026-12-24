@@ -186,7 +186,9 @@ pub(super) fn apply(tui: &mut Tui, a: Action) -> Option<KeyOutcome> {
             edited
         }
         Action::CursorUp => {
-            if !super::move_row(tui, false) {
+            if tui.is_task_running && tui.textarea.is_empty() && !tui.queued_inputs.is_empty() {
+                unqueue_latest(tui);
+            } else if !super::move_row(tui, false) {
                 if tui.history.is_empty() {
                     tui.textarea.set_cursor(0);
                 } else {
@@ -340,6 +342,17 @@ fn restore_history(tui: &mut Tui, idx: usize) {
     );
 }
 
+fn unqueue_latest(tui: &mut Tui) {
+    let Some((text, attachments)) = tui.queued_inputs.pop_back() else {
+        return;
+    };
+    tui.textarea.set_text(&text);
+    tui.textarea.move_to_end();
+    tui.attachments.extend(attachments);
+    tui.history_idx = None;
+    mute_completion(tui);
+}
+
 fn mute_completion(tui: &mut Tui) {
     tui.matches.clear();
     tui.sel = 0;
@@ -422,12 +435,23 @@ fn set_match(tui: &mut Tui, idx: Option<usize>) {
     }
 }
 
+fn history_matches(text: &str, query: &str) -> bool {
+    if query.chars().any(char::is_uppercase) {
+        text.contains(query)
+    } else {
+        text.to_lowercase().contains(query)
+    }
+}
+
 fn search_newest(tui: &mut Tui) {
     let Some(s) = &tui.search else {
         return;
     };
     let q = s.query.clone();
-    let idx = tui.history.iter().rposition(|h| h.text.contains(&q));
+    let idx = tui
+        .history
+        .iter()
+        .rposition(|h| history_matches(&h.text, &q));
     set_match(tui, idx);
 }
 
@@ -439,7 +463,7 @@ fn search_older(tui: &mut Tui) {
     let start = s.idx.unwrap_or(tui.history.len());
     if let Some(i) = tui.history[..start]
         .iter()
-        .rposition(|h| h.text.contains(&q))
+        .rposition(|h| history_matches(&h.text, &q))
     {
         set_match(tui, Some(i));
     }
@@ -455,7 +479,7 @@ fn search_newer(tui: &mut Tui) {
     let q = s.query.clone();
     let idx = tui.history[cur + 1..]
         .iter()
-        .position(|h| h.text.contains(&q))
+        .position(|h| history_matches(&h.text, &q))
         .map(|o| cur + 1 + o);
     if let Some(i) = idx {
         set_match(tui, Some(i));
