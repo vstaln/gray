@@ -22,6 +22,7 @@ use crate::find::Find;
 use crate::flash;
 use crate::follow::{self, Relay};
 use crate::git;
+use crate::grid::{Grid, SLOTS, Way};
 use crate::icons::{self, GIcon};
 use crate::jobs::Jobs;
 use crate::live::{self, Sight};

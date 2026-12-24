@@ -1620,7 +1620,7 @@ impl Gray {
                         false => markdown(id("report"), &report.text, cx).into_any_element(),
                     })
                     .when(!report.files.is_empty(), |s| {
-                        s.child(pictures(&report.files))
+                        s.child(self.sent(format!("report-{side}-{t}-{i}"), &report.files, ink, cx))
                     })
                     .into_any_element();
                 let glyph = glyph.into_any_element();
