@@ -205,8 +205,13 @@ impl Gray {
         let conv = self.conv_at(side);
         let figures = self.usage(side, on, cx);
         let limits = self.limits_chip(side, on, cx);
-        if figures.is_none() && limits.is_none() && conv.statuses.is_empty() && conv.wake.is_none()
-        {
+        let statuses: Vec<&str> = conv
+            .statuses
+            .iter()
+            .filter(|(key, _)| !self.stripped(side, key))
+            .map(|(_, text)| text.as_str())
+            .collect();
+        if figures.is_none() && limits.is_none() && statuses.is_empty() && conv.wake.is_none() {
             return None;
         }
         Some(
@@ -223,7 +228,7 @@ impl Gray {
                         .min_w_0()
                         .px(px(8.))
                         .truncate()
-                        .child(conv.statuses.join("   ")),
+                        .child(statuses.join("   ")),
                 )
                 .children(limits)
                 .children(figures)

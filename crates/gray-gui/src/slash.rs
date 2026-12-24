@@ -11,6 +11,9 @@ pub fn route(line: &str, known: &[(String, String)]) -> Option<Route> {
     let mut words = line.split_whitespace();
     let name = words.next()?;
     let bare = words.next().is_none();
+    if bare && let Some(page) = crate::pages::commanded(&format!("/{name}")) {
+        return Some(Route::Window(Act::Page(page)));
+    }
     Some(match name {
         "models" | "model" | "provider" if bare => Route::Window(Act::Pick(Kinds::Models)),
         "effort" if bare => Route::Window(Act::Run("effort")),

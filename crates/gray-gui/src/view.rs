@@ -2930,6 +2930,7 @@ impl Gray {
                     .border_color(ink.line)
                     .rounded(ink.round)
                     .bg(ink.code)
+                    .children(self.page_strip(side, &ink, cx))
                     .children(self.chill(side, &ink, cx))
                     .children(self.tray(side, &ink, cx))
                     .when(!conv.files.is_empty(), |s| s.child(files))

@@ -100,10 +100,10 @@ fn bind_keys(base: &[KeyBinding], prefs: &Prefs, cx: &mut App) {
 
 pub const RECENT: &str = "*recent";
 
-fn said(statuses: &Value) -> Vec<String> {
-    let texts = statuses.as_object().into_iter().flat_map(|s| s.values());
+fn said(statuses: &Value) -> Vec<(String, String)> {
+    let texts = statuses.as_object().into_iter().flatten();
     texts
-        .filter_map(|t| Some(t.as_str()?.to_string()))
+        .filter_map(|(k, t)| Some((k.clone(), t.as_str()?.to_string())))
         .collect()
 }
 
@@ -274,7 +274,7 @@ pub struct Conv {
     pub usage: Usage,
     pub warned: bool,
     pub compacting: Option<u64>,
-    pub statuses: Vec<String>,
+    pub statuses: Vec<(String, String)>,
     pub wake: Option<String>,
     pub ask: Option<Ask>,
     pub files: Vec<PathBuf>,
@@ -342,7 +342,9 @@ pub enum Act {
     Pane(&'static str),
     Page(String),
     PageDo(String, Vec<String>, bool),
-    PageEdit(String, Vec<String>, String),
+    PageEdit(String, Vec<String>, String, String),
+    PageSub(String, Vec<String>),
+    PageRun(String, String),
     PageFold(String),
     Draft(String),
     Subagent(String),
@@ -2634,6 +2636,12 @@ impl Gray {
             }
         }
         let tells = self.prefs.shows("cache_misses");
+        if matches!(kind.as_str(), "turn_end" | "tool_result" | "statuses")
+            && let Some(session) = self.known(key).and_then(|c| c.session.clone())
+        {
+            let name = row["name"].as_str().unwrap_or_default();
+            self.pages.touch(&session, &kind, name);
+        }
         let Some(conv) = self.by_key(key) else {
             return;
         };
@@ -3866,7 +3874,9 @@ impl Gray {
             }
             Act::Page(id) => self.show_page(id, window, cx),
             Act::PageDo(id, argv, sure) => self.page_do(id, argv, sure, window, cx),
-            Act::PageEdit(id, argv, text) => self.page_edit(id, argv, text, window, cx),
+            Act::PageEdit(id, argv, text, hint) => self.page_edit(id, argv, text, hint, window, cx),
+            Act::PageSub(id, argv) => self.page_sub(id, argv, window, cx),
+            Act::PageRun(chat, line) => self.page_run_in(chat, line, window, cx),
             Act::PageFold(id) => self.page_fold(id, cx),
             Act::Draft(text) => {
                 self.act(Act::New, window, cx);
@@ -5269,7 +5279,7 @@ impl Gray {
             "effort": conv.effort,
             "efforts": self.efforts(),
             "usage": conv.usage.rows(),
-            "statuses": conv.statuses,
+            "statuses": conv.statuses.iter().map(|(_, t)| t).collect::<Vec<_>>(),
             "wake": conv.wake,
             "jobs": conv.jobs.shown(),
             "trouble": conv.trouble,
