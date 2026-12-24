@@ -1277,12 +1277,13 @@ async fn run_print_inner(
 
     let checkpointed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(initial_count));
     let checkpoint_failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let saved_revision = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(history_revision));
     agent.set_checkpoint(Some(session_checkpoint(
         store.clone(),
         session_id.clone(),
         checkpointed.clone(),
         checkpoint_failed.clone(),
-        history_revision,
+        saved_revision.clone(),
     )));
     if let Some(rx) = &steer_rx {
         let rx = rx.clone();
@@ -1559,9 +1560,12 @@ async fn run_print_inner(
     }
 
     let checkpoint_failed = checkpoint_failed.load(std::sync::atomic::Ordering::Relaxed);
-    let rewritten = agent.history_revision() != history_revision || checkpoint_failed;
+    let saved_revision = saved_revision.load(std::sync::atomic::Ordering::Relaxed);
+    let rewritten = agent.history_revision() != saved_revision || checkpoint_failed;
     let persist_from = if checkpoint_failed {
         0
+    } else if saved_revision != history_revision {
+        checkpointed.load(std::sync::atomic::Ordering::Relaxed)
     } else {
         initial_count.max(checkpointed.load(std::sync::atomic::Ordering::Relaxed))
     };
@@ -1647,19 +1651,35 @@ fn session_checkpoint(
     sid: SessionId,
     done: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     failed: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    history_revision: u64,
+    saved: std::sync::Arc<std::sync::atomic::AtomicU64>,
 ) -> gray_core::agent::CheckpointHook {
     let store = std::sync::Arc::new(store);
     std::sync::Arc::new(move |msgs: &[Message], rev: u64| {
         use std::sync::atomic::Ordering::Relaxed;
-        let from = done.load(Relaxed);
-        let fresh = if rev == history_revision && !failed.load(Relaxed) && from <= msgs.len() {
+        let rewritten = rev != saved.load(Relaxed);
+        let from = if rewritten { 0 } else { done.load(Relaxed) };
+        let fresh = if !failed.load(Relaxed) && from <= msgs.len() {
             msgs[from..].to_vec()
         } else {
             Vec::new()
         };
         let (store, sid, done, failed) = (store.clone(), sid.clone(), done.clone(), failed.clone());
+        let saved = saved.clone();
         Box::pin(async move {
+            if rewritten {
+                if failed.load(Relaxed) {
+                    return;
+                }
+                let whole: Vec<Message> = fresh.iter().map(redact_message).collect();
+                match store.append_compaction_replacement(&sid, &whole).await {
+                    Ok(()) => {
+                        done.store(whole.len(), Relaxed);
+                        saved.store(rev, Relaxed);
+                    }
+                    Err(_) => failed.store(true, Relaxed),
+                }
+                return;
+            }
             for m in &fresh {
                 if store.append(&sid, &redact_message(m)).await.is_err() {
                     failed.store(true, Relaxed);

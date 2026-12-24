@@ -1415,6 +1415,12 @@ impl Agent {
                 cutoffs = 0;
             }
 
+            if !tool_uses.is_empty()
+                && let Some(hook) = self.checkpoint.clone()
+            {
+                hook(&self.messages, self.history_revision()).await;
+            }
+
             if tool_uses.is_empty() {
                 if self.collect_background_notifications(&ctx) {
                     emit!(AgentEvent::MessageBoundary);

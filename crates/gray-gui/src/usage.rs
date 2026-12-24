@@ -60,6 +60,7 @@ impl Usage {
     pub fn read(&mut self, status: &Value) {
         self.limits(status);
         self.look(&status["last_turn_usage"]);
+        self.fill(status);
         if status["totals"].is_object() {
             self.expire(status);
             let cost = status["totals"]["cost_usd"].as_f64();
@@ -69,7 +70,14 @@ impl Usage {
 
     pub fn saved(&mut self, history: &Value) {
         self.limits(history);
+        self.fill(history);
         self.expire(history);
+    }
+
+    pub fn fill(&mut self, row: &Value) {
+        if let Some(used) = row["context_used"].as_f64().filter(|used| *used > 0.) {
+            self.used = used;
+        }
     }
 
     fn expire(&mut self, row: &Value) {

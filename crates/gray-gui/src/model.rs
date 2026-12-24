@@ -505,7 +505,6 @@ impl Turn {
             };
         }
         match self.items.last().map(|i| &i.kind) {
-            Some(Kind::Tool(tool)) => tool.doing(),
             Some(Kind::Thinking(_)) => ("Thinking".into(), String::new()),
             Some(Kind::Text(_)) => ("Writing".into(), String::new()),
             _ => ("Working".into(), String::new()),

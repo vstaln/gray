@@ -881,6 +881,7 @@ impl Conv {
         if let Some(end) = items.iter().rfind(|i| i["usage"].is_object()) {
             self.usage.look(&end["usage"]);
         }
+        self.usage.fill(row);
         self.running = running || waiting.is_some();
         self.turns = turns;
         self.turns.extend(waiting);

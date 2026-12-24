@@ -36,6 +36,14 @@ fn push_interrupt(stop: &Interrupt, last: u64, out: &mut Vec<Value>) {
     }
 }
 
+pub(crate) fn context_used(entries: &[SessionEntry]) -> usize {
+    let start = entries.iter().rposition(|e| e.compaction_boundary);
+    entries[start.map_or(0, |at| at + 1)..]
+        .iter()
+        .map(|e| crate::compact::estimate_tokens(&e.message))
+        .sum()
+}
+
 pub(crate) fn items(entries: &[SessionEntry], interrupts: &[Interrupt]) -> Vec<Value> {
     let mut stops = interrupts.iter().peekable();
     let mut last = 0;

@@ -493,7 +493,7 @@ impl Chat {
             let entries = JsonlSessionStore::new(root).read_transcript(&id).await?;
             let mut items = crate::stdio::history::items(&entries, &interrupts);
             items.retain(|i| i["at"].as_u64().unwrap_or_default() < cut);
-            anyhow::Ok(items)
+            anyhow::Ok((items, crate::stdio::history::context_used(&entries)))
         };
         let hello = async {
             match hello {
@@ -506,12 +506,14 @@ impl Chat {
             }
         };
         let (items, hello) = tokio::join!(items, hello);
+        let (items, used) = items?;
         let row = json!({
             "protocol": 2,
             "type": "snapshot",
             "session_id": session,
             "hello": hello,
-            "items": items?,
+            "items": items,
+            "context_used": used,
             "running": turn.is_some() && !kept,
             "asks": asks,
         });

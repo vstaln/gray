@@ -128,6 +128,7 @@ pub(crate) fn context_window(config: &Config) -> usize {
 
 pub(crate) fn status(sess: &mut Session, config: &Config, cwd: &std::path::Path, id: &Value) {
     let last = *lock(&LAST_USAGE);
+    let step = *lock(&super::STEP_USAGE);
     let window = context_window(config);
     let t = &sess.totals;
     let cache_pct = (t.cache_input > 0).then(|| t.cache_read as f64 * 100.0 / t.cache_input as f64);
@@ -153,7 +154,7 @@ pub(crate) fn status(sess: &mut Session, config: &Config, cwd: &std::path::Path,
                 "queued_inputs": lock(&super::STEER_QUEUE).len(),
                 "context_window": window,
                 "compact_ceiling": crate::compact::effective_compact_ceiling(config),
-                "context_used": last.as_ref().map(|u| u.input_tokens),
+                "context_used": step.as_ref().or(last.as_ref()).map(|u| u.input_tokens),
                 "last_turn_usage": last,
                 "cache_ttl_ms": crate::cache::cache_ttl().as_millis() as u64,
                 "cache_left_ms": super::cache_left().map(|left| left.as_millis() as u64),
@@ -379,11 +380,18 @@ pub(crate) async fn history(
     let root = default_root().ok_or_else(|| anyhow::anyhow!("session store unavailable"))?;
     let sid = crate::session_store::SessionId::new(&target);
     let interrupts = crate::session_store::read_interrupts(&root, &sid);
-    let (model, entries) = JsonlSessionStore::new(root)
+    let current = std::fs::read(root.join(format!("{target}.system.json")))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|saved| saved["model"].as_str().map(str::to_string))
+        .filter(|model| !model.is_empty());
+    let (first, entries) = JsonlSessionStore::new(root)
         .read_transcript_with_model(&sid)
         .await?;
+    let model = current.or(first);
     let items = super::history::items(&entries, &interrupts);
     let mut payload = saved_limits(config, &entries);
+    payload["context_used"] = json!(super::history::context_used(&entries));
     payload["session"] = json!(target);
     payload["items"] = json!(items);
     if let Some(model) = model {
