@@ -15,6 +15,7 @@ use clap::Subcommand;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::OnceCell;
 
 use crate::session_store::{JsonlSessionStore, default_root};
 use chat::Chat;
