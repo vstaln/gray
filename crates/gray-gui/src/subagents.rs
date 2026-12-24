@@ -382,6 +382,14 @@ impl Gray {
                         .truncate()
                         .child(s.name.clone()),
                 )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .opacity(0.7)
+                        .child(s.model.clone()),
+                )
                 .child(div().flex_none().child(s.time.clone()))
         });
         let rows: Vec<_> = rows.collect();
