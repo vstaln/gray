@@ -37,6 +37,7 @@ use crate::theme::{self, Skin, px};
 use crate::undo::Undo;
 use crate::update;
 use crate::usage::Usage;
+use crate::view::Carried;
 use crate::views::{self, Place};
 
 actions!(gray, [Dismiss, Complete]);
@@ -412,6 +413,7 @@ pub struct Gray {
     pub detail: Option<usize>,
     pub renaming: Option<(String, Entity<InputState>, Subscription)>,
     pub menu: Option<String>,
+    pub carrying: bool,
     pub branch: Option<String>,
     listing: bool,
     list_again: bool,
@@ -516,6 +518,13 @@ pub fn effort_name(level: &str) -> String {
         return "XHigh".into();
     }
     let mut letters = level.chars();
+    let first = letters.next().map(|c| c.to_uppercase());
+    first.into_iter().flatten().chain(letters).collect()
+}
+
+fn sentence(about: &str) -> String {
+    let about = about.split(" (").next().unwrap_or(about);
+    let mut letters = about.chars();
     let first = letters.next().map(|c| c.to_uppercase());
     first.into_iter().flatten().chain(letters).collect()
 }
@@ -764,6 +773,7 @@ impl Gray {
             detail: None,
             renaming: None,
             menu: None,
+            carrying: false,
             branch: None,
             listing: false,
             list_again: false,
@@ -852,7 +862,6 @@ impl Gray {
         this.show_new(0, cwd, window, cx);
         this.reload(window, cx);
         match this.prefs.home() {
-            "inbox" => this.act(Act::Home, window, cx),
             "last" => this.resume = Some(saved["session"].as_str().map(String::from)),
             _ => {}
         }
@@ -1848,6 +1857,81 @@ impl Gray {
         }
     }
 
+    pub fn land(
+        &mut self,
+        carried: &Carried,
+        side: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.carrying = false;
+        let open = carried.session.as_ref().and_then(|id| self.of_session(id));
+        let Some(key) = carried.key.or(open.map(|c| c.key)) else {
+            if let Some(id) = carried.session.clone() {
+                let act = if side == 1 {
+                    Act::Beside(id)
+                } else {
+                    Act::Open(id)
+                };
+                self.act(act, window, cx);
+            }
+            return;
+        };
+        self.settings = None;
+        self.home = false;
+        let beside = self.pane == Some("session") && self.talks[1].key == key;
+        if side == 0 {
+            if beside {
+                self.pane = None;
+                self.talks[1].key = 0;
+            }
+            self.show(0, key, window, cx);
+        } else if !beside {
+            let shown = self.talks[0].key == key;
+            self.pane = Some("session");
+            self.show(1, key, window, cx);
+            if shown {
+                let next = self.tabs.iter().rev().find(|k| **k != key).copied();
+                self.tabs.retain(|k| *k != key);
+                match next {
+                    Some(next) => self.show(0, next, window, cx),
+                    None => {
+                        self.apart = true;
+                        let cwd = self.conv_at(1).cwd.clone();
+                        self.show_new(0, cwd, window, cx);
+                    }
+                }
+                self.at = 1;
+            }
+        }
+        self.refocus(window, cx);
+        self.save_window();
+        cx.notify();
+    }
+
+    pub fn slot_tab(
+        &mut self,
+        carried: &Carried,
+        before: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.carrying = false;
+        let Some(key) = carried.key else {
+            if let Some(id) = carried.session.clone() {
+                self.act(Act::Tabbed(id), window, cx);
+            }
+            return;
+        };
+        let place = |key| self.tabs.iter().position(|k| *k == key);
+        if let (Some(from), Some(to)) = (place(key), place(before)) {
+            let key = self.tabs.remove(from);
+            self.tabs.insert(to, key);
+            self.save_window();
+            cx.notify();
+        }
+    }
+
     fn go_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.conv_at(0).blank() {
             let cwd = self.conv_at(0).cwd.clone();
@@ -2776,16 +2860,26 @@ impl Gray {
             choice(
                 GIcon::SquareTerminal,
                 &format!("/{name}"),
-                about,
+                &sentence(about),
                 Act::Slash(name.clone()),
             )
         });
         match kind {
             Kinds::Slash => commands
                 .chain([
-                    choice(GIcon::Bot, "/models", "", Act::Pick(Kinds::Models)),
-                    choice(GIcon::Plus, "/new", "", Act::New),
-                    choice(GIcon::Inbox, "/resume", "", Act::Pick(Kinds::Everything)),
+                    choice(
+                        GIcon::Bot,
+                        "/models",
+                        "Change model",
+                        Act::Pick(Kinds::Models),
+                    ),
+                    choice(GIcon::Plus, "/new", "New session", Act::New),
+                    choice(
+                        GIcon::Inbox,
+                        "/resume",
+                        "Open a session",
+                        Act::Pick(Kinds::Everything),
+                    ),
                 ])
                 .collect(),
             Kinds::Files => match &self.files {
@@ -4440,7 +4534,7 @@ impl Gray {
                 }
                 Kind::Text(text) => json!({"text": text}),
                 Kind::Tool(tool) => json!({
-                    "tool": tool.title(), "subject": tool.subject(), "output": tool.output,
+                    "tool": tool.title(), "label": tool.label(), "subject": tool.subject(), "output": tool.output,
                     "exit": tool.exit, "failed": tool.failed, "done": tool.done, "open": self.unfolded(side, t, i),
                 }),
                 Kind::Notice { text, level } => {
@@ -4480,6 +4574,7 @@ impl Gray {
             "home": self.home,
             "boxed": self.boxed,
             "at": self.at,
+            "carrying": self.carrying,
             "inbox": {
                 "waiting": named(&inbox.waiting),
                 "finished": inbox.finished,

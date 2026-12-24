@@ -7,7 +7,7 @@ use crate::theme::px;
 use crate::app::{Act, Conv, Gray, folder_name};
 use crate::icons::GIcon;
 use crate::theme::{Ink, ink};
-use crate::view::{first_line, markdown};
+use crate::view::markdown;
 
 struct Entry {
     id: String,
@@ -161,7 +161,10 @@ impl Gray {
             }
             let doing = match conv.turns.last() {
                 Some(turn) => match turn.last_step() {
-                    Some(tool) => format!("{} {}", tool.title(), first_line(&tool.subject())),
+                    Some(tool) => {
+                        let (verb, what) = tool.doing();
+                        format!("{verb} {what}")
+                    }
                     None => turn.headline(),
                 },
                 None => String::new(),

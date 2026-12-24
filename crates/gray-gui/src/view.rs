@@ -33,6 +33,7 @@ use crate::icons::GIcon;
 use crate::model::{Item, Kind, Level, Row, Tool, ago, text_of, took};
 use crate::plugins;
 use crate::prefs::Art;
+use crate::shell::Verb;
 use crate::studio::WIDE;
 use crate::subagents::Subagent;
 use crate::terminal::TermEdge;
@@ -233,6 +234,13 @@ pub fn first_line(text: &str) -> String {
 }
 
 fn tool_icon(tool: &Tool) -> GIcon {
+    match tool.verb() {
+        Some(Verb::View) => return GIcon::File,
+        Some(Verb::List) => return GIcon::Folder,
+        Some(Verb::Search) => return GIcon::Search,
+        Some(Verb::Edit | Verb::Write) => return GIcon::FileText,
+        None => {}
+    }
     let name = tool.name.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| name.contains(w));
     if has(&["bash", "shell", "exec"]) {
@@ -263,7 +271,7 @@ fn fade(color: Hsla) -> Background {
     linear_gradient(
         90.,
         linear_color_stop(color.opacity(0.), 0.),
-        linear_color_stop(color, 1.),
+        linear_color_stop(color, 0.9),
     )
 }
 
@@ -279,9 +287,9 @@ fn faded(text: String, rest: Hsla, hover: Hsla, group: &'static str) -> Div {
             div()
                 .absolute()
                 .top_0()
-                .right_0()
+                .right(px(-2.))
                 .h_full()
-                .w(px(32.))
+                .w(px(34.))
                 .bg(fade(rest))
                 .group_hover(group, move |s| s.bg(fade(hover))),
         )
@@ -299,6 +307,46 @@ struct SidebarEdge;
 
 #[derive(Clone)]
 struct PaneEdge;
+
+#[derive(Clone)]
+pub struct Carried {
+    pub key: Option<usize>,
+    pub session: Option<String>,
+    pub title: String,
+}
+
+struct Ghost(String);
+
+impl Render for Ghost {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let ink = ink(cx);
+        div()
+            .max_w(px(220.))
+            .px(px(12.))
+            .py(px(6.))
+            .truncate()
+            .rounded(ink.round)
+            .bg(ink.pick)
+            .text_color(ink.text)
+            .text_size(ink.size(14.))
+            .font_family(cx.theme().font_family.clone())
+            .child(self.0.clone())
+    }
+}
+
+fn lift(
+    me: WeakEntity<Gray>,
+) -> impl Fn(&Carried, Point<Pixels>, &mut Window, &mut App) -> Entity<Ghost> {
+    move |carried, _, _, cx| {
+        me.update(cx, |this, cx| {
+            this.carrying = true;
+            cx.notify();
+        })
+        .ok();
+        let title = carried.title.clone();
+        cx.new(|_| Ghost(title))
+    }
+}
 
 impl Gray {
     fn sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -670,6 +718,16 @@ impl Gray {
             v_flex()
                 .id(SharedString::from(format!("s-{id}")))
                 .group("session")
+                .when(naming.is_none(), |s| {
+                    s.on_drag(
+                        Carried {
+                            key: None,
+                            session: Some(id.clone()),
+                            title: session.title.clone(),
+                        },
+                        lift(cx.weak_entity()),
+                    )
+                })
                 .w_full()
                 .px(px(10.))
                 .py(ink.gap(6.))
@@ -827,6 +885,21 @@ impl Gray {
                 .bg(rest)
                 .text_color(if active { ink.text } else { ink.mute })
                 .hover(|s| s.bg(over).text_color(ink.text))
+                .on_drag(
+                    Carried {
+                        key: Some(key),
+                        session: None,
+                        title: title.clone(),
+                    },
+                    lift(cx.weak_entity()),
+                )
+                .drag_over::<Carried>({
+                    let mark = ink.pick;
+                    move |s, _, _, _| s.bg(mark)
+                })
+                .on_drop(cx.listener(move |this, carried: &Carried, window, cx| {
+                    this.slot_tab(carried, key, window, cx)
+                }))
                 .child(faded(title.clone(), rest, over, "tab"))
                 .when(self.menu.as_ref() != Some(&held), |s| {
                     s.tooltip(whole(title))
@@ -912,6 +985,33 @@ impl Gray {
                 cx,
             )))
             .child(div().relative().flex_1().h_full().children(field))
+    }
+
+    fn landing(&self, tight: bool, cx: &mut Context<Self>) -> Option<Div> {
+        if !self.carrying || !cx.has_active_drag() {
+            return None;
+        }
+        let glow = cx.theme().primary.opacity(0.18);
+        let zone = |side: usize, cx: &mut Context<Self>| {
+            div()
+                .id(("landing", side))
+                .flex_1()
+                .h_full()
+                .drag_over::<Carried>(move |s, _, _, _| s.bg(glow))
+                .on_drop(cx.listener(move |this, carried: &Carried, window, cx| {
+                    this.land(carried, side, window, cx)
+                }))
+        };
+        let near = zone(0, cx);
+        let all = div().absolute().inset_0().flex();
+        if tight {
+            return Some(all.child(near));
+        }
+        let far = zone(1, cx);
+        Some(match self.prefs.pane_right() {
+            true => all.child(near).child(far),
+            false => all.child(far).child(near),
+        })
     }
 
     fn row(&mut self, side: usize, ix: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -1409,7 +1509,7 @@ impl Gray {
                     spinner(ink.mute).into_any_element()
                 };
                 let subject = tool.subject();
-                let shell = tool.title() == "Run" && !subject.is_empty();
+                let shell = tool.shell();
                 let input = match &tool.args {
                     Value::Object(map) if !shell && map.len() > 1 => map
                         .iter()
@@ -1430,7 +1530,9 @@ impl Gray {
                     true => (input.as_str(), output),
                     false => (asked, said),
                 };
-                let titled = !input.contains('\n') && input.chars().count() <= TITLED;
+                let titled = tool.verb().is_none()
+                    && !input.contains('\n')
+                    && input.chars().count() <= TITLED;
                 let asks = !(asked.trim().is_empty() || titled && !output.is_empty());
                 let language = if shell { "bash" } else { "" };
                 let lines = input.lines().count() + output.lines().count();
@@ -1456,7 +1558,7 @@ impl Gray {
                                 .px(px(14.))
                                 .py(px(10.))
                                 .when(asks, |s| s.border_t_1().border_color(ink.line))
-                                .child(verbatim(id("output"), "", said, cx)),
+                                .child(verbatim(id("output"), tool.language(), said, cx)),
                         )
                     })
                     .when_some(tool.exit.clone(), |s, exit| {
@@ -1494,21 +1596,13 @@ impl Gray {
                         )
                     })
                     .into_any_element();
-                let mut title = tool.title();
+                let (mut title, about) = tool.label();
                 if let Some(exit) = &tool.exit {
                     title = format!("{title}, {exit}");
                 } else if tool.failed {
                     title = format!("{title}, failed");
                 }
-                self.step(
-                    (side, t, i),
-                    glyph,
-                    title,
-                    first_line(&subject),
-                    detail,
-                    ink,
-                    cx,
-                )
+                self.step((side, t, i), glyph, title, about, detail, ink, cx)
             }
         }
     }
@@ -2439,6 +2533,7 @@ impl Gray {
     }
 
     pub fn welcome(&self, side: usize, cx: &mut Context<Self>) -> Div {
+        let ink = ink(cx);
         v_flex()
             .relative()
             .flex_1()
@@ -2447,8 +2542,11 @@ impl Gray {
             .items_center()
             .justify_center()
             .px(px(20.))
-            .pt(px(90.))
-            .when(side != 0 || !self.uncovered(), |s| {
+            .pb(match side {
+                0 => ink.row(40.),
+                _ => ink.row(40.) + ink.row(52.),
+            })
+            .when(side == 0 && !self.uncovered(), |s| {
                 s.children(self.backdrop(side + 1, true, cx))
             })
             .child(
@@ -3021,7 +3119,8 @@ impl Render for Gray {
                                     .overflow_hidden()
                                     .rounded(ink.round)
                                     .when(!covered_by_art, |s| s.bg(ink.page))
-                                    .child(stage),
+                                    .child(stage)
+                                    .children(self.landing(full < TIGHT, cx)),
                             ),
                     ),
             )

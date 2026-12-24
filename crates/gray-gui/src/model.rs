@@ -4,6 +4,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 
 use crate::git::Marks;
+use crate::shell::{self, Deeds, Verb};
+use crate::view::first_line;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Level {
@@ -183,28 +185,72 @@ impl Tool {
         }
     }
 
-    pub fn doing(&self) -> (String, String) {
-        let name = self.name.to_lowercase();
-        let has = |words: &[&str]| words.iter().any(|w| name.contains(w));
+    pub fn shell(&self) -> bool {
+        self.title() == "Run" && !self.subject().is_empty()
+    }
+
+    fn deeds(&self) -> Option<Deeds> {
         let subject = self.subject();
-        if subject.is_empty() && self.title() == "Run" {
-            return ("Working".into(), String::new());
+        if subject.is_empty() {
+            return None;
         }
+        if self.shell() {
+            return shell::deeds(&subject);
+        }
+        let name = self.name.rsplit("__").next().unwrap_or(&self.name);
         let line = subject.lines().next().unwrap_or_default().trim();
-        let (verb, what) = if self.title() == "Run" {
-            reads(&subject).unwrap_or(("Running", line.to_string()))
-        } else if has(&["edit", "write", "patch"]) {
-            ("Editing", base(line))
-        } else if has(&["grep", "search", "find", "glob"]) {
-            ("Searching for", line.to_string())
-        } else if has(&["fetch", "browser", "url"]) {
-            ("Opening", line.to_string())
-        } else if has(&["read", "view"]) {
-            ("Reading", base(line))
-        } else {
-            return (self.title(), line.to_string());
+        let (verb, what) = match name.to_lowercase().as_str() {
+            "edit" | "multiedit" | "multi_edit" | "str_replace" => (Verb::Edit, base(line)),
+            "write" | "write_file" => (Verb::Write, base(line)),
+            "read" | "read_file" | "view" => (Verb::View, base(line)),
+            "ls" | "list" => (Verb::List, base(line)),
+            "grep" | "glob" | "search" | "web_search" | "websearch" => {
+                (Verb::Search, line.to_string())
+            }
+            _ => return None,
         };
-        (verb.into(), what)
+        Some(vec![(verb, vec![what])])
+    }
+
+    pub fn verb(&self) -> Option<Verb> {
+        if self.failed || self.exit.is_some() {
+            return None;
+        }
+        self.deeds().map(|d| d[0].0)
+    }
+
+    pub fn label(&self) -> (String, String) {
+        let deeds = self.deeds().filter(|_| !self.failed && self.exit.is_none());
+        match deeds {
+            Some(deeds) => {
+                let verb = deeds[0].0;
+                let verb = if self.done { verb.past() } else { verb.now() };
+                (verb.into(), shell::summary(&deeds, !self.done))
+            }
+            None => (self.title(), first_line(&self.subject())),
+        }
+    }
+
+    pub fn language(&self) -> &'static str {
+        match self.deeds().as_deref() {
+            Some([(Verb::View, what)]) if what.len() == 1 => shell::language(&what[0]),
+            _ => "",
+        }
+    }
+
+    pub fn doing(&self) -> (String, String) {
+        if let Some(deeds) = self.deeds() {
+            return (deeds[0].0.now().into(), shell::summary(&deeds, true));
+        }
+        let subject = self.subject();
+        let line = subject.lines().next().unwrap_or_default().trim();
+        if self.title() != "Run" {
+            return (self.title(), line.to_string());
+        }
+        match line {
+            "" => ("Working".into(), String::new()),
+            _ => ("Running".into(), line.to_string()),
+        }
     }
 
     pub fn subject(&self) -> String {
@@ -232,34 +278,7 @@ impl Tool {
     }
 }
 
-fn reads(command: &str) -> Option<(&'static str, String)> {
-    let command = command.trim();
-    let command = match command.split_once("&&") {
-        Some((first, rest)) if first.starts_with("cd ") => rest.trim(),
-        _ => command,
-    };
-    if command.contains(['>', ';', '&', '\n', '$', '`']) {
-        return None;
-    }
-    let mut words = command.split('|').next()?.split_whitespace();
-    let program = words.next()?;
-    let words: Vec<&str> = words.collect();
-    match program {
-        "sed" if words.first() != Some(&"-n") => None,
-        "cat" | "head" | "tail" | "sed" | "nl" => {
-            let path = words.last().filter(|w| !w.starts_with('-'))?;
-            Some(("Reading", base(path.trim_matches(['"', '\'']))))
-        }
-        "ls" | "tree" => {
-            let path = words.iter().rfind(|w| !w.starts_with('-'));
-            Some(("Listing", path.map_or("files".into(), |p| base(p))))
-        }
-        "rg" | "grep" | "find" | "fd" => Some(("Searching", String::new())),
-        _ => None,
-    }
-}
-
-fn base(path: &str) -> String {
+pub fn base(path: &str) -> String {
     let path = path.trim_end_matches('/');
     path.rsplit('/').next().unwrap_or(path).to_string()
 }

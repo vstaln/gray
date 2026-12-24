@@ -49,7 +49,7 @@ const fn command(
 pub const DENSITIES: [(&str, f32); 3] = [("Compact", 0.75), ("Normal", 1.), ("Roomy", 1.3)];
 
 pub const COMMANDS: [Command; 36] = [
-    command("inbox", "Inbox", "secondary-i", GIcon::Inbox),
+    command("inbox", "Activity", "secondary-i", GIcon::Inbox),
     command("search", "Search", "secondary-k", GIcon::Search),
     command("new", "New session", "secondary-n", GIcon::Plus),
     command("close", "Close tab", "secondary-w", GIcon::Close),
@@ -197,14 +197,13 @@ fn defaults() -> Map<String, Value> {
         "tools": "open",
         "zoom": 100,
         "notify": true,
-        "home": "inbox",
+        "home": "new",
         "sidebar": {"side": "left", "items": ["new", "search"], "group": "date", "icons": true, "files": false},
         "question": "bubble",
         "density": "normal",
         "corners": 0,
         "art": "athena",
         "art_in_chats": "dimmed",
-        "bar": "dither",
         "style": "gray",
         "lines": false,
         "pane": {"side": "right"},
@@ -395,7 +394,7 @@ impl Prefs {
     }
 
     pub fn home(&self) -> &'static str {
-        self.word(&["home"], &["inbox", "new", "last"])
+        self.word(&["home"], &["new", "last"])
     }
 
     pub fn group(&self) -> &'static str {
@@ -415,7 +414,7 @@ impl Prefs {
     }
 
     pub fn dithered(&self) -> bool {
-        !self.plain() && self.word(&["bar"], &["dither", "plain"]) == "dither"
+        !self.plain()
     }
 
     pub fn tints(&self) -> Option<(u32, u32)> {

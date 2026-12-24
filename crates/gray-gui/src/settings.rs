@@ -64,11 +64,8 @@ fn matches(find: &str, texts: &[&str]) -> bool {
     texts.iter().any(|t| t.to_lowercase().contains(find))
 }
 
-fn nothing(ink: &Ink) -> Div {
-    div()
-        .py(ink.gap(28.))
-        .text_color(ink.mute)
-        .child("No plugins found")
+fn nothing(said: &'static str, ink: &Ink) -> Div {
+    div().py(ink.gap(28.)).text_color(ink.mute).child(said)
 }
 
 fn shown(value: &Value) -> String {
@@ -425,11 +422,6 @@ impl Gray {
         };
         let plain = self.prefs.plain();
         let style = if plain { "plain" } else { "gray" };
-        let bar = if self.prefs.dithered() {
-            "dither"
-        } else {
-            "plain"
-        };
         v_flex()
             .child(row(
                 "Style",
@@ -478,17 +470,6 @@ impl Gray {
                         ink,
                     ))
                 })
-                .child(row(
-                    "Top bar",
-                    self.options(
-                        vec!["bar"],
-                        bar,
-                        &[("Dither", "dither"), ("Plain", "plain")],
-                        ink,
-                        cx,
-                    ),
-                    ink,
-                ))
             })
             .when(worn.is_some() || !looks().is_empty(), |s| {
                 s.child(row("Saved look", picker, ink))
@@ -506,12 +487,7 @@ impl Gray {
     }
 
     fn layout(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
-        let homes: Vec<(&str, &str)> = [
-            ("Inbox", "inbox"),
-            ("New session", "new"),
-            ("Last session", "last"),
-        ]
-        .into();
+        let homes: Vec<(&str, &str)> = [("New session", "new"), ("Last session", "last")].into();
         let widths = WIDTHS.map(|(name, _)| (name, name));
         let sizes = DENSITIES.map(|(name, _)| (name, name));
         let lower =
@@ -731,7 +707,9 @@ impl Gray {
             let chip = h_flex()
                 .id(SharedString::from(format!("keys-{}", shortcut.id)))
                 .h(ink.size(28.))
-                .min_w(px(96.))
+                .flex_none()
+                .whitespace_nowrap()
+                .min_w(ink.size(116.))
                 .px(px(10.))
                 .justify_center()
                 .rounded(ink.round)
@@ -900,7 +878,15 @@ impl Gray {
                 out = out.child(section(title, ink)).child(tiles);
             }
         }
-        out.when(!any, |s| s.child(nothing(ink)))
+        out.when(!any, |s| {
+            s.child(nothing(
+                match self.plugins.is_empty() {
+                    true => "No plugins installed",
+                    false => "No plugins found",
+                },
+                ink,
+            ))
+        })
     }
 
     fn plugins(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
@@ -1064,7 +1050,7 @@ impl Gray {
                     .child(press("remove", "Remove", act("remove"), cx)),
             );
         }
-        out.when(!any, |s| s.child(nothing(ink)))
+        out.when(!any, |s| s.child(nothing("No plugins found", ink)))
     }
 
     pub fn settings(&self, hidden: bool, cx: &mut Context<Self>) -> AnyElement {

@@ -27,6 +27,7 @@ mod prefs;
 mod recall;
 mod recipe;
 mod settings;
+mod shell;
 mod slash;
 mod studio;
 mod subagents;

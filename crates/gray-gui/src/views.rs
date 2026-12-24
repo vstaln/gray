@@ -32,7 +32,7 @@ const fn view(
 pub const VIEWS: [View; 8] = [
     view(
         "inbox",
-        "Inbox",
+        "Activity",
         GIcon::Inbox,
         &[Place::Sidebar, Place::Home],
     ),

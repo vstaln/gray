@@ -81,7 +81,7 @@ fn spans(text: &str, query: &str) -> Vec<Range<usize>> {
 
 fn told(tool: &Tool) -> String {
     let subject = tool.subject();
-    let shell = tool.title() == "Run" && !subject.is_empty();
+    let shell = tool.shell();
     match &tool.args {
         Value::Object(map) if !shell && map.len() > 1 => {
             let lines = map.iter().map(|(k, v)| match v {
@@ -97,7 +97,10 @@ fn told(tool: &Tool) -> String {
 
 fn titled(tool: &Tool) -> bool {
     let input = told(tool);
-    !input.contains('\n') && input.chars().count() <= TITLED && !tool.output.trim().is_empty()
+    tool.verb().is_none()
+        && !input.contains('\n')
+        && input.chars().count() <= TITLED
+        && !tool.output.trim().is_empty()
 }
 
 fn within(name: &str, source: &str, query: &str) -> usize {
