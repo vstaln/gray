@@ -39,8 +39,8 @@ use crate::model::{
     self, Item, Kind, Level, Picture, READS, Report, Row, SEARCHES, Tool, ago, text_of, took,
 };
 use crate::pages;
-use crate::prefs;
 use crate::plugins;
+use crate::prefs;
 use crate::shell::Verb;
 use crate::studio::WIDE;
 use crate::subagents::Subagent;
@@ -2113,7 +2113,9 @@ impl Gray {
             } if text.starts_with(CARD) => {
                 card(id("card").into(), text, ink, cx).into_any_element()
             }
-            Kind::Notice { text, .. } if text == model::RESET || text.starts_with(model::RESUMED) => {
+            Kind::Notice { text, .. }
+                if text == model::RESET || text.starts_with(model::RESUMED) =>
+            {
                 div()
                     .text_size(ink.size(13.))
                     .line_height(ink.size(20.))

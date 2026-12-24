@@ -11,7 +11,10 @@ use crate::app::{Act, Gray, Kinds};
 use crate::model::{self, Kind, Level, Turn};
 use crate::theme::{Ink, px};
 
-const HIT: [&str; 2] = ["\u{2717} Model limit reached", "\u{2717} Usage limit reached"];
+const HIT: [&str; 2] = [
+    "\u{2717} Model limit reached",
+    "\u{2717} Usage limit reached",
+];
 const CONTINUING: &str = "\u{203b} Continuing in a new chat";
 
 pub struct Limit {
@@ -89,7 +92,9 @@ fn kept(session: &str) -> Option<(PathBuf, Vec<Value>)> {
     if session.contains(['/', '\\', '.']) {
         return None;
     }
-    let path = crate::data_dir().join("limits").join(format!("{session}.json"));
+    let path = crate::data_dir()
+        .join("limits")
+        .join(format!("{session}.json"));
     let saved = std::fs::read(&path)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok());
@@ -107,12 +112,7 @@ pub fn remember(session: Option<&str>, turns: &[Turn]) {
     let Some((path, mut saved)) = session.and_then(kept) else {
         return;
     };
-    let Some((turn, text)) = turns
-        .iter()
-        .rev()
-        .take(2)
-        .find_map(|t| Some((t, said(t)?)))
-    else {
+    let Some((turn, text)) = turns.iter().rev().take(2).find_map(|t| Some((t, said(t)?))) else {
         return;
     };
     let duration = turn
@@ -194,7 +194,10 @@ impl Gray {
         };
         let id = |what: &str| SharedString::from(format!("limit-{what}-{side}-{t}-{i}"));
         let button = |what: &str, label: &'static str| {
-            Button::new(id(what)).small().rounded(ink.round).label(label)
+            Button::new(id(what))
+                .small()
+                .rounded(ink.round)
+                .label(label)
         };
         v_flex()
             .px(px(14.))
@@ -223,14 +226,12 @@ impl Gray {
                     .flex_wrap()
                     .pt(ink.gap(4.))
                     .gap(px(8.))
-                    .child(
-                        button("model", "Change model").on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.at = side;
-                                this.act(Act::Pick(Kinds::Models), window, cx)
-                            },
-                        )),
-                    )
+                    .child(button("model", "Change model").on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            this.at = side;
+                            this.act(Act::Pick(Kinds::Models), window, cx)
+                        },
+                    )))
                     .when_some(provider.switch, |s, (from, to)| {
                         s.child(
                             button("account", "Switch account")

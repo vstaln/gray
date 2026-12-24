@@ -115,7 +115,13 @@ impl Gray {
         let out = div().absolute().inset_0().child(picture);
         let out = out.when(slot == 0, |s| {
             let seen = |bounds, _: &mut Window, cx: &mut App| cx.set_global(Behind(bounds));
-            s.child(canvas(seen, |_, _, _, _| {}).absolute().size_full())
+            s.child(
+                canvas(seen, |_, _, _, _| {})
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+            )
         });
         Some(out.when(full, |s| {
             s.child(div().absolute().inset_0().bg(linear_gradient(

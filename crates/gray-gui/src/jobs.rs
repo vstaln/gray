@@ -137,11 +137,7 @@ impl Gray {
                 this.at = side;
                 this.act(Act::Pane("jobs"), window, cx)
             }))
-            .child(
-                Icon::new(GIcon::SquareTerminal)
-                    .size(px(14.))
-                    .flex_none(),
-            )
+            .child(Icon::new(GIcon::SquareTerminal).size(px(14.)).flex_none())
             .child(div().min_w_0().truncate().child(said))
             .child(div().flex_none().child(ran(longest)))
             .child(Icon::new(GIcon::ChevronRight).size(px(12.)).flex_none());

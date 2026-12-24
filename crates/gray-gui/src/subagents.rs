@@ -399,9 +399,9 @@ impl Gray {
             let owner = sub.owner.clone();
             self.stopping.insert(run.clone(), None);
             let (cwd, asked) = (cwd.clone(), run.clone());
-            let task = cx.background_executor().spawn(async move {
-                plugins::ask(PLUGIN, &cwd, Some(&owner), &["stop", &asked])
-            });
+            let task = cx
+                .background_executor()
+                .spawn(async move { plugins::ask(PLUGIN, &cwd, Some(&owner), &["stop", &asked]) });
             cx.spawn(async move |this, cx| {
                 let done = task.await;
                 let _ = this.update(cx, |this, cx| {

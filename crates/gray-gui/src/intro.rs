@@ -313,6 +313,8 @@ pub fn welcome_mark(width: f32, color: Hsla, halo: Hsla, chat: Option<usize>) ->
                 move |s, at| s.child(mark(at, color)),
             ))
             .into_any_element(),
-        None => plate.child(sized.child(mark(1.0, color))).into_any_element(),
+        None => plate
+            .child(sized.child(mark(1.0, color)))
+            .into_any_element(),
     }
 }
