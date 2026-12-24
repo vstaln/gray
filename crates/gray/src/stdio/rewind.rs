@@ -32,8 +32,9 @@ pub(crate) async fn rewind(sess: &mut Session, v: &Value, id: &Value) -> anyhow:
     };
     let sid = sess.sid();
     let touched = snapshot::touched(sid.as_deref(), cut, &messages).await?;
+    let ask = v.get("ask").and_then(Value::as_bool) == Some(true);
     let chosen = match chosen {
-        None if !touched.is_empty() => {
+        None if ask || !touched.is_empty() => {
             let files: Vec<Value> = touched
                 .iter()
                 .map(|f| json!({"path": f.path, "edited": f.edited}))

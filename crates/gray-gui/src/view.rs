@@ -1808,12 +1808,13 @@ impl Gray {
         let conv = self.conv_at(side);
         let last = t + 1 == conv.turns.len();
         let again = last && !conv.running && self.subagent(conv).is_none();
-        h_flex()
+        let card = self.edited_card(side, t, ink, cx);
+        let line = h_flex()
             .min_h(ink.size(24.))
             .flex_wrap()
             .gap_x(px(12.))
             .text_color(ink.mute)
-            .when(changed > 0, |s| {
+            .when(changed > 0 && turn.edited.files.is_empty(), |s| {
                 let files = if changed == 1 { "file" } else { "files" };
                 s.child(
                     h_flex()
@@ -1864,7 +1865,11 @@ impl Gray {
                             this.act(Act::Slash("retry".into()), window, cx)
                         })),
                 )
-            })
+            });
+        v_flex()
+            .gap(px(8.))
+            .children(card)
+            .child(line)
             .into_any_element()
     }
 

@@ -208,7 +208,7 @@ impl Gray {
         if answered { "No changes" } else { "" }
     }
 
-    fn scope(&mut self, turn: bool, cx: &mut Context<Self>) {
+    pub fn scope(&mut self, turn: bool, cx: &mut Context<Self>) {
         if self.review.turn != turn {
             self.keep_note(cx);
             self.review.turn = turn;

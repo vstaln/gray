@@ -16,7 +16,19 @@ use crate::view::first_line;
 struct Touched {
     path: String,
     edited: bool,
+    outside: bool,
     picked: bool,
+}
+
+struct Card {
+    called: Vec<String>,
+    last: bool,
+}
+
+impl Touched {
+    fn locked(&self, card: bool) -> bool {
+        card && self.edited
+    }
 }
 
 pub struct Undo {
@@ -26,6 +38,8 @@ pub struct Undo {
     later: usize,
     sent: (String, usize),
     files: Vec<Touched>,
+    asked: bool,
+    card: Option<Card>,
     at: usize,
     scroll: ScrollHandle,
     focus: FocusHandle,
@@ -37,7 +51,7 @@ fn plural(count: usize) -> &'static str {
 
 impl Undo {
     pub fn asking(&self) -> bool {
-        !self.files.is_empty()
+        self.asked
     }
 
     fn picked(&self) -> usize {
@@ -127,6 +141,8 @@ impl Gray {
             later: asked.iter().filter(same).count(),
             sent: (String::new(), 0),
             files: Vec::new(),
+            asked: false,
+            card: None,
             at: 0,
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
@@ -136,6 +152,30 @@ impl Gray {
             self.undo = None;
         }
         self.sync(cx);
+    }
+
+    pub fn undo_reply(
+        &mut self,
+        side: usize,
+        (t, i): (usize, usize),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.undo.is_some() {
+            return;
+        }
+        self.undo_to(side, (t, i), window, cx);
+        let conv = self.conv();
+        let Some(later) = conv.turns.get(t..) else {
+            return;
+        };
+        let card = Card {
+            called: later.iter().flat_map(|turn| turn.called()).collect(),
+            last: later.len() == 1,
+        };
+        if let Some(undo) = &mut self.undo {
+            undo.card = Some(card);
+        }
     }
 
     pub fn undo_found(
@@ -180,10 +220,15 @@ impl Gray {
     fn rewind(&mut self, files: Option<Vec<String>>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(undo) = &mut self.undo else { return };
         undo.files.clear();
+        undo.asked = false;
+        let ask = files.is_none() && undo.card.is_some();
         let (key, (text, skip)) = (undo.key, undo.sent.clone());
         let mut row = json!({"type": "rewind", "text": text, "skip": skip});
         if let Some(files) = files {
             row["files"] = json!(files);
+        }
+        if ask {
+            row["ask"] = json!(true);
         }
         if !self.send(key, "undo", row, window, cx) {
             self.undo = None;
@@ -205,13 +250,21 @@ impl Gray {
                 .flatten()
                 .map(|file| {
                     let edited = file["edited"] == true;
+                    let path = text_of(file, "path");
+                    let outside = undo.card.as_ref().is_some_and(|card| {
+                        let name = crate::model::base(&path);
+                        !card.called.iter().any(|args| args.contains(&name))
+                    });
                     Touched {
-                        path: text_of(file, "path"),
+                        path,
                         edited,
-                        picked: !edited,
+                        outside,
+                        picked: !edited && !outside,
                     }
                 })
                 .collect();
+            undo.asked = true;
+            undo.at = 0;
             undo.focus.clone().focus(window, cx);
             self.picker = None;
             return self.sync(cx);
@@ -263,10 +316,11 @@ impl Gray {
         };
         let count = undo.files.len();
         match pressed {
-            "up" => undo.at = (undo.at + count - 1) % count.max(1),
+            "up" => undo.at = (undo.at + count.max(1) - 1) % count.max(1),
             "down" => undo.at = (undo.at + 1) % count.max(1),
             "space" => {
-                if let Some(file) = undo.files.get_mut(undo.at) {
+                let card = undo.card.is_some();
+                if let Some(file) = undo.files.get_mut(undo.at).filter(|f| !f.locked(card)) {
                     file.picked = !file.picked;
                 }
             }
@@ -311,7 +365,7 @@ impl Gray {
                         if let Some(undo) = &mut this.undo
                             && let Some(file) = undo.files.get_mut(i)
                         {
-                            file.picked = !file.picked;
+                            file.picked = !file.picked && !file.locked(undo.card.is_some());
                             undo.at = i;
                         }
                         this.sync(cx);
@@ -335,13 +389,19 @@ impl Gray {
                             .truncate()
                             .child(shown.display().to_string()),
                     )
-                    .when(file.edited, |s| {
+                    .when(file.edited || file.outside, |s| {
                         s.child(
                             div()
                                 .flex_none()
                                 .text_size(ink.size(12.))
                                 .text_color(ink.mute)
-                                .child("Also changed elsewhere"),
+                                .child(if file.locked(undo.card.is_some()) {
+                                    "Changed since, will be kept"
+                                } else if file.edited {
+                                    "Also changed elsewhere"
+                                } else {
+                                    "Not named by the reply"
+                                }),
                         )
                     }),
             );
@@ -377,6 +437,17 @@ impl Gray {
                         })),
                 )
             });
+        let title = match &undo.card {
+            None => "Restore files too?",
+            Some(card) if card.last => "Undo this reply?",
+            Some(_) => "Undo this reply and everything after it?",
+        };
+        let gone = undo.files.is_empty().then(|| {
+            div()
+                .px(px(18.))
+                .text_color(ink.mute)
+                .child("Gray has no saved copy of these files. Only the messages can be removed.")
+        });
         let shade = if cx.theme().mode.is_dark() { 0.5 } else { 0.24 };
         Some(
             div()
@@ -414,8 +485,9 @@ impl Gray {
                                 .px(px(18.))
                                 .py(px(14.))
                                 .font_weight(FontWeight::MEDIUM)
-                                .child("Restore files too?"),
+                                .child(title),
                         )
+                        .children(gone)
                         .child(list)
                         .child(buttons),
                 )

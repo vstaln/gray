@@ -11,6 +11,7 @@ mod changes;
 mod connect;
 mod content;
 mod dither;
+mod edited;
 mod engine;
 mod fade;
 mod files;

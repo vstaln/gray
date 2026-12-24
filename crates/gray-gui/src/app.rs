@@ -2326,9 +2326,10 @@ impl Gray {
                                     if working == Some(true) {
                                         follow::resume(&mut turns, items);
                                     }
-                                    for (new, old) in turns.iter_mut().zip(&conv.turns) {
+                                    for (new, old) in turns.iter_mut().zip(&mut conv.turns) {
                                         new.open = old.open;
                                         new.changed = old.changed;
+                                        new.edited = std::mem::take(&mut old.edited);
                                         for (a, b) in new.items.iter_mut().zip(&old.items) {
                                             a.open = b.open;
                                             a.spread = b.spread;
@@ -2874,9 +2875,10 @@ impl Gray {
                             let mut turns = model::from_history(items);
                             crate::limits::restore(conv.session.as_deref(), &mut turns);
                             if turns.len() == conv.turns.len() {
-                                for (new, old) in turns.iter_mut().zip(&conv.turns) {
+                                for (new, old) in turns.iter_mut().zip(&mut conv.turns) {
                                     new.open = old.open;
                                     new.changed = old.changed;
+                                    new.edited = std::mem::take(&mut old.edited);
                                     for (a, b) in new.items.iter_mut().zip(&old.items) {
                                         a.open = b.open;
                                         a.spread = b.spread;
@@ -2914,17 +2916,24 @@ impl Gray {
         else {
             return;
         };
-        let cwd = conv.cwd.clone();
-        let task = cx
-            .background_executor()
-            .spawn(async move { git::differing(&before, &git::marks(&cwd)) });
+        let (cwd, tree) = (conv.cwd.clone(), conv.tree.clone());
+        let task = cx.background_executor().spawn(async move {
+            match tree {
+                Some(tree) => {
+                    let files = crate::edited::counted(&git::diff(&cwd, Some(&tree)));
+                    (files.len(), files)
+                }
+                None => (git::differing(&before, &git::marks(&cwd)), Vec::new()),
+            }
+        });
         cx.spawn(async move |this, cx| {
-            let changed = task.await;
+            let (changed, files) = task.await;
             let _ = this.update(cx, |this, cx| {
                 let conv = this.by_key(key);
                 let turn = conv.and_then(|c| c.turns.iter_mut().find(|t| t.started == at));
                 if let Some(turn) = turn {
                     turn.changed = Some(changed);
+                    turn.edited.files = files;
                     this.sync(cx);
                 }
             });
