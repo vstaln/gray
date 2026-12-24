@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -39,7 +39,7 @@ struct State {
     last: u64,
     hello: Option<Value>,
     turn: Option<Turn>,
-    asks: HashSet<u64>,
+    asks: BTreeMap<u64, Value>,
     owners: HashMap<u64, Owner>,
     count: u64,
     readers: usize,
@@ -194,7 +194,11 @@ impl State {
                 }
                 self.asks.clear();
             }
-            "ask" => self.asks.extend(row["ask_id"].as_u64()),
+            "ask" => {
+                if let Some(id) = row["ask_id"].as_u64() {
+                    self.asks.insert(id, row["questions"].clone());
+                }
+            }
             "result" => {
                 let ok = row["ok"] == true;
                 if ok {
@@ -290,7 +294,7 @@ impl Chat {
                 last: 0,
                 hello: None,
                 turn: None,
-                asks: HashSet::new(),
+                asks: BTreeMap::new(),
                 owners: HashMap::new(),
                 count: 0,
                 readers: 0,
@@ -304,9 +308,10 @@ impl Chat {
         lock(&self.state).session.clone()
     }
 
-    pub fn working(&self) -> Option<(String, bool)> {
+    pub fn working(&self) -> Option<(String, bool, bool)> {
         let state = lock(&self.state);
-        Some((state.session.clone()?, state.turn.is_some()))
+        let asking = !state.asks.is_empty();
+        Some((state.session.clone()?, state.turn.is_some(), asking))
     }
 
     pub fn join(self: Arc<Self>) -> Arc<Self> {
@@ -457,11 +462,24 @@ impl Chat {
     }
 
     async fn snapshot(&self) -> anyhow::Result<(Value, u64)> {
-        let (session, hello, turn, last, kept) = {
+        let (session, hello, turn, last, kept, asks) = {
             let state = lock(&self.state);
             let kept = state.turn.is_some_and(|t| t.n >= state.first());
             let hello = state.hello.clone().filter(|_| state.ready);
-            (state.session.clone(), hello, state.turn, state.last, kept)
+            let asks: Vec<Value> = state
+                .asks
+                .iter()
+                .filter(|_| !kept)
+                .map(|(id, questions)| json!({"ask_id": id, "questions": questions}))
+                .collect();
+            (
+                state.session.clone(),
+                hello,
+                state.turn,
+                state.last,
+                kept,
+                asks,
+            )
         };
         let now = gray_core::time::now_millis();
         let (cut, n) = match turn.filter(|_| kept) {
@@ -495,6 +513,7 @@ impl Chat {
             "hello": hello,
             "items": items?,
             "running": turn.is_some() && !kept,
+            "asks": asks,
         });
         Ok((json!({"n": n, "row": row}), n))
     }

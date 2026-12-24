@@ -254,9 +254,11 @@ async fn sessions(hub: &Hub, asked: &Value) -> anyhow::Result<Value> {
             !crate::resume::is_empty_session(s) && !crate::resume::is_auxiliary_session(s)
         })
         .await;
-    let open: HashMap<String, bool> = lock(&hub.chats)
+    let live: Vec<_> = lock(&hub.chats)
         .iter()
         .filter_map(|c| c.working())
         .collect();
-    Ok(json!({"sessions": found, "open": open}))
+    let asking: Vec<&String> = live.iter().filter(|c| c.2).map(|c| &c.0).collect();
+    let open: HashMap<&String, bool> = live.iter().map(|c| (&c.0, c.1)).collect();
+    Ok(json!({"sessions": found, "open": open, "asking": asking}))
 }
