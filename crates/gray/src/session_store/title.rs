@@ -42,6 +42,42 @@ pub fn write_turn_end(root: &Path, id: &SessionId) -> std::io::Result<()> {
     )
 }
 
+#[derive(Clone, Copy)]
+pub struct Interrupt {
+    pub at: u64,
+    pub duration_ms: u64,
+}
+
+pub fn read_interrupts(root: &Path, id: &SessionId) -> Vec<Interrupt> {
+    if !valid_session_id(id.as_str()) {
+        return Vec::new();
+    }
+    std::fs::read_to_string(root.join(format!("{}.interrupts", id.as_str())))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| {
+            let (at, duration_ms) = line.split_once(' ')?;
+            Some(Interrupt {
+                at: at.parse().ok()?,
+                duration_ms: duration_ms.parse().ok()?,
+            })
+        })
+        .collect()
+}
+
+pub fn write_interrupt(root: &Path, id: &SessionId, duration_ms: u64) -> std::io::Result<()> {
+    use std::io::Write;
+    if !valid_session_id(id.as_str()) {
+        return Err(std::io::Error::other("invalid session id"));
+    }
+    let line = format!("{} {duration_ms}\n", gray_core::time::now_millis());
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(root.join(format!("{}.interrupts", id.as_str())))?
+        .write_all(line.as_bytes())
+}
+
 pub(super) const MAX_TITLE_CHARS: usize = 80;
 
 pub(crate) fn clean_title(raw: &str) -> Option<String> {

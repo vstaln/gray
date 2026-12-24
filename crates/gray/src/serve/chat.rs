@@ -471,8 +471,9 @@ impl Chat {
         let items = async {
             let root = default_root().context("there is no place for saved chats")?;
             let id = SessionId::new(session.as_deref().unwrap_or_default());
+            let interrupts = crate::session_store::read_interrupts(&root, &id);
             let entries = JsonlSessionStore::new(root).read_transcript(&id).await?;
-            let mut items = crate::stdio::history::items(&entries);
+            let mut items = crate::stdio::history::items(&entries, &interrupts);
             items.retain(|i| i["at"].as_u64().unwrap_or_default() < cut);
             anyhow::Ok(items)
         };

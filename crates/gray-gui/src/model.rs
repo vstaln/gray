@@ -558,12 +558,20 @@ impl Turn {
         self.has_steps() && !self.items.iter().any(tool)
     }
 
+    fn steered(&self) -> bool {
+        self.items
+            .iter()
+            .skip_while(|i| i.asks())
+            .any(|i| matches!(i.kind, Kind::User { .. }))
+    }
+
     pub fn foldable(&self, steps: Steps) -> bool {
         self.modes(steps).any(|m| m != Fold::Hidden)
     }
 
     pub fn opened(&self, steps: Steps) -> bool {
-        let usual = || self.interrupted || self.failed || usual(&self.items, steps);
+        let usual =
+            || self.interrupted || self.failed || self.steered() || usual(&self.items, steps);
         self.foldable(steps) && self.open.unwrap_or_else(usual)
     }
 
@@ -812,6 +820,7 @@ pub fn from_history(items: &[Value]) -> Vec<Turn> {
             "compacted" => turn.push(Kind::Compacted),
             "turn_end" => {
                 turn.duration = item["duration_ms"].as_u64();
+                turn.interrupted = item["interrupted"] == true;
                 closed = true;
             }
             _ => {}

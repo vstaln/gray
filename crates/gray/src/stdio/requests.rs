@@ -346,10 +346,12 @@ pub(crate) async fn history(
         anyhow::bail!("history needs session");
     };
     let root = default_root().ok_or_else(|| anyhow::anyhow!("session store unavailable"))?;
+    let sid = crate::session_store::SessionId::new(&target);
+    let interrupts = crate::session_store::read_interrupts(&root, &sid);
     let (model, entries) = JsonlSessionStore::new(root)
-        .read_transcript_with_model(&crate::session_store::SessionId::new(&target))
+        .read_transcript_with_model(&sid)
         .await?;
-    let items = super::history::items(&entries);
+    let items = super::history::items(&entries, &interrupts);
     let mut payload = saved_limits(config, &entries);
     payload["session"] = json!(target);
     payload["items"] = json!(items);

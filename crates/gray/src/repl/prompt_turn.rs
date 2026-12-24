@@ -62,6 +62,16 @@ fn mark_turn_ended(session_state: &Option<SessionState>) {
     }
 }
 
+fn mark_turn_interrupted(session_state: &Option<SessionState>, duration_ms: Option<u64>) {
+    if let Some(state) = session_state {
+        let _ = crate::session_store::write_interrupt(
+            state.store.root_dir(),
+            &state.session_id,
+            duration_ms.unwrap_or_default(),
+        );
+    }
+}
+
 fn mark_turn_started(session_state: &Option<SessionState>) {
     if let Some(state) = session_state {
         crate::session_store::clear_turn_end(state.store.root_dir(), &state.session_id);
@@ -515,6 +525,7 @@ pub(crate) async fn run_prompt_turn(
                 turn_duration_ms,
             )
             .await;
+            mark_turn_interrupted(&*session_state, turn_duration_ms);
             mark_turn_ended(&*session_state);
             if interactive {
                 if let Some((shared, _)) = tui {

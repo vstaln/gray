@@ -6,7 +6,7 @@ use super::events::tool_result_view;
 use crate::composer::transcript::{
     SyntheticNotice, is_media_stub_text, media_stub_saved_path, split_synthetic_prompt,
 };
-use crate::session_store::{SessionEntry, is_synthetic_user_text};
+use crate::session_store::{Interrupt, SessionEntry, is_synthetic_user_text};
 use gray_core::{ContentBlock, Role};
 
 pub(crate) fn tool_call_view(name: &str, args: &Value) -> (String, Value) {
@@ -18,7 +18,27 @@ pub(crate) fn tool_call_view(name: &str, args: &Value) -> (String, Value) {
     (name.to_string(), args.clone())
 }
 
-pub(crate) fn items(entries: &[SessionEntry]) -> Vec<Value> {
+const SAVE_LAG_MS: u64 = 2_000;
+
+fn push_interrupt(stop: &Interrupt, last: u64, out: &mut Vec<Value>) {
+    if last + stop.duration_ms + SAVE_LAG_MS < stop.at {
+        return;
+    }
+    match out.last_mut() {
+        Some(end) if end["kind"] == "turn_end" => end["interrupted"] = json!(true),
+        Some(_) => out.push(json!({
+            "kind": "turn_end",
+            "duration_ms": stop.duration_ms,
+            "interrupted": true,
+            "at": stop.at,
+        })),
+        None => {}
+    }
+}
+
+pub(crate) fn items(entries: &[SessionEntry], interrupts: &[Interrupt]) -> Vec<Value> {
+    let mut stops = interrupts.iter().peekable();
+    let mut last = 0;
     let mut out: Vec<Value> = Vec::new();
     let mut tools: HashMap<String, usize> = HashMap::new();
     let mut prior_images: HashMap<String, String> = HashMap::new();
@@ -33,6 +53,11 @@ pub(crate) fn items(entries: &[SessionEntry]) -> Vec<Value> {
             continue;
         }
         let at = entry.timestamp;
+        while let Some(stop) = stops.next_if(|stop| stop.at < at) {
+            push_interrupt(stop, last, &mut out);
+        }
+        last = at;
+        let mut cancelled = false;
         let msg = &entry.message;
         let mut viewed: Option<usize> = None;
         for block in &msg.content {
@@ -66,6 +91,7 @@ pub(crate) fn items(entries: &[SessionEntry]) -> Vec<Value> {
                     is_error,
                     elapsed_ms,
                 } => {
+                    cancelled = content.starts_with("cancelled by user");
                     viewed = None;
                     let Some(at) = tools.get(id).copied() else {
                         continue;
@@ -101,10 +127,16 @@ pub(crate) fn items(entries: &[SessionEntry]) -> Vec<Value> {
             push_user(msg, at, &mut prior_images, &mut out);
         }
         if let Some(ms) = entry.duration_ms {
-            out.push(
-                json!({"kind": "turn_end", "duration_ms": ms, "usage": entry.usage, "at": at}),
-            );
+            let mut end =
+                json!({"kind": "turn_end", "duration_ms": ms, "usage": entry.usage, "at": at});
+            if cancelled {
+                end["interrupted"] = json!(true);
+            }
+            out.push(end);
         }
+    }
+    for stop in stops {
+        push_interrupt(stop, last, &mut out);
     }
     out
 }
