@@ -16,7 +16,7 @@ use crate::model::{self, text_of};
 use crate::prefs::gray_home;
 use crate::remote::{self, Problem};
 use crate::theme::{ink, px};
-use crate::{plugins, view};
+use crate::{link, plugins, view};
 
 pub const PLUGIN: &str = "subagents";
 const TICK: Duration = Duration::from_secs(1);
@@ -352,6 +352,18 @@ impl Gray {
         if let Some(side) = side {
             self.show_saved(side, &session, cwd, window, cx);
         }
+    }
+
+    pub fn rejoins(&mut self, key: usize, reason: &str, cx: &mut Context<Self>) -> bool {
+        let watched = |c: &Conv| remote::far(&c.cwd) && self.subagent(c).is_some();
+        if !reason.contains(link::RESTARTED) || !self.known(key).is_some_and(watched) {
+            return false;
+        }
+        if let Some(conv) = self.by_key(key) {
+            conv.release();
+        }
+        self.reread(key, cx);
+        true
     }
 
     pub fn stop_subagents(

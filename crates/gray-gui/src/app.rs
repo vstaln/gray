@@ -2919,6 +2919,9 @@ impl Gray {
     }
 
     fn lost(&mut self, key: usize, reason: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.rejoins(key, &reason, cx) {
+            return;
+        }
         let far = self.known(key).is_some_and(|c| remote::far(&c.cwd));
         let taken = !far && reason.contains(follow::TAKEN);
         let reason = match far && reason.contains(follow::TAKEN) {

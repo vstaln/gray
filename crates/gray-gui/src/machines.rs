@@ -849,6 +849,7 @@ impl Gray {
         if ["turn_start", "turn_end"].contains(&row["type"].as_str().unwrap_or_default()) {
             self.ask_machine(machine, cx);
         }
+        let watched = self.known(key).is_some_and(|c| self.subagent(c).is_some());
         let Some(conv) = self.by_key(key) else {
             return false;
         };
@@ -857,7 +858,11 @@ impl Gray {
                 let first = std::mem::take(&mut conv.loading);
                 conv.recount(row);
                 conv.settle();
+                let trouble = conv.trouble.clone();
                 conv.welcome(&row["hello"]);
+                if watched {
+                    conv.trouble = trouble;
+                }
                 self.sync(cx);
                 if let Some(side) = side.filter(|_| first) {
                     self.arrive(side, cx);
