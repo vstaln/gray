@@ -60,7 +60,7 @@ impl Gui {
             app,
         };
         gui.wait("the window", |s| s["commands"].is_array());
-        let found = gui.xdo(&["search", "--onlyvisible", "--name", "Gray"]);
+        let found = gui.xdo(&["search", "--onlyvisible", "--class", "gray-gui"]);
         gui.xdo(&["windowfocus", found.lines().next().expect("a window")]);
         sleep(Duration::from_millis(500));
         gui

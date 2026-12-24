@@ -1,3 +1,4 @@
+#[cfg(unix)]
 use std::path::PathBuf;
 
 #[cfg_attr(not(unix), allow(dead_code))]
