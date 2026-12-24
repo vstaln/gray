@@ -103,11 +103,22 @@ impl Gray {
     }
 
     pub fn join_choices(&self) -> Vec<Choice> {
-        let link = self.joining.as_ref().filter(|j| j.ask == Ask::Key);
-        let link = link.and_then(|j| j.link.clone());
-        link.map(|url| choice(GIcon::ExternalLink, "Get a key".into(), Act::Link(url)))
-            .into_iter()
-            .collect()
+        let Some(j) = &self.joining else {
+            return Vec::new();
+        };
+        match j.ask {
+            Ask::Key => {
+                let link = j.link.clone();
+                link.map(|url| choice(GIcon::ExternalLink, "Get a key".into(), Act::Link(url)))
+                    .into_iter()
+                    .collect()
+            }
+            Ask::Nothing if j.wrong.is_some() => {
+                let act = Act::Join(String::new());
+                vec![choice(GIcon::Undo, "Try again".into(), act)]
+            }
+            _ => Vec::new(),
+        }
     }
 
     pub fn join_hint(&self) -> String {
