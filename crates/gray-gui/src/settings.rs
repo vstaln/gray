@@ -394,7 +394,7 @@ impl Gray {
             )
             .child(
                 Button::new("save-look")
-                    .label("Save")
+                    .label("Save look")
                     .disabled(!typed)
                     .on_click(
                         cx.listener(|this, _, window, cx| this.act(Act::SaveLook, window, cx)),
@@ -885,15 +885,7 @@ impl Gray {
                 out = out.child(section(title, ink)).child(tiles);
             }
         }
-        out.when(!any, |s| {
-            s.child(nothing(
-                match self.plugins.is_empty() {
-                    true => "No plugins installed",
-                    false => "No plugins found",
-                },
-                ink,
-            ))
-        })
+        out.when(!any, |s| s.child(nothing("No plugins found", ink)))
     }
 
     fn plugins(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
@@ -1125,7 +1117,11 @@ impl Gray {
                     .child(press("remove", "Remove", act("remove"), cx)),
             );
         }
-        out.when(!any, |s| s.child(nothing("No plugins found", ink)))
+        let none = match self.plugins.is_empty() {
+            true => "No plugins installed",
+            false => "No plugins found",
+        };
+        out.when(!any, |s| s.child(nothing(none, ink)))
     }
 
     pub fn settings(&self, hidden: bool, cx: &mut Context<Self>) -> AnyElement {
