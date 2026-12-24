@@ -168,9 +168,7 @@ impl Gray {
         cx: &mut Context<Self>,
     ) {
         let before = self.pages.said.get(&page.id);
-        if before == Some(&said) {
-            return;
-        }
+        let same = before == Some(&said);
         let badge = |said: &Result<Value, String>| {
             let said = said.as_ref().ok()?;
             Some(said["badge"].as_u64().unwrap_or_default())
@@ -191,7 +189,8 @@ impl Gray {
                 });
             }
             let seen = actions::texts(&now["seen"]);
-            if looking && !seen.is_empty() {
+            let unseen = now["badge"].as_u64().is_some_and(|n| n > 0);
+            if looking && unseen && !seen.is_empty() {
                 let plugin = page.plugin.clone();
                 cx.background_spawn(async move {
                     let words: Vec<&str> = seen.iter().map(String::as_str).collect();
@@ -199,6 +198,9 @@ impl Gray {
                 })
                 .detach();
             }
+        }
+        if same {
+            return;
         }
         self.pages.said.insert(page.id, said);
         cx.notify();
