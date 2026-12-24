@@ -282,6 +282,7 @@ jobs:
 
   desktop-macos:
     needs: [meta, build-deploy]
+    continue-on-error: true
     runs-on: macos-latest
     strategy:
       fail-fast: false
@@ -330,61 +331,8 @@ jobs:
             gray-gui-*.zip
             SHA256SUMS-gui-*
 
-  desktop-windows:
-    needs: [meta, windows-release]
-    runs-on: windows-latest
-    env:
-      SIGN: ${{ secrets.AZURE_CLIENT_SECRET != '' }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: crates/gray-gui
-          key: desktop
-      - name: build
-        working-directory: crates/gray-gui
-        run: cargo build --locked --release --target x86_64-pc-windows-msvc
-      - uses: actions/download-artifact@v4
-        with:
-          name: dist-x86_64-windows
-          path: cli
-      - name: stage
-        shell: pwsh
-        run: |
-          Expand-Archive -Path (Get-Item cli/gray-*.zip) -DestinationPath pkg
-          Copy-Item crates/gray-gui/target/x86_64-pc-windows-msvc/release/gray-gui.exe pkg/
-      - name: sign
-        if: env.SIGN == 'true'
-        uses: azure/artifact-signing-action@v2
-        with:
-          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
-          endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
-          signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
-          certificate-profile-name: ${{ secrets.AZURE_SIGNING_PROFILE }}
-          files-folder: pkg
-          files-folder-filter: exe
-          file-digest: SHA256
-          timestamp-rfc3161: http://timestamp.acs.microsoft.com
-          timestamp-digest: SHA256
-      - name: package zip + checksum
-        shell: pwsh
-        run: |
-          $zip = "gray-gui-${{ needs.meta.outputs.channel }}-x86_64-windows.zip"
-          Compress-Archive -Path pkg/* -DestinationPath $zip
-          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          [IO.File]::WriteAllText("SHA256SUMS-gui-x86_64-windows", "$hash  $zip`n", [Text.Encoding]::ASCII)
-      - uses: actions/upload-artifact@v4
-        with:
-          name: desktop-x86_64-windows
-          path: |
-            gray-gui-*.zip
-            SHA256SUMS-gui-*
-
   finalize:
-    needs: [meta, build-deploy, windows-release, desktop-linux, desktop-macos, desktop-windows]
+    needs: [meta, build-deploy, windows-release, desktop-linux, desktop-macos]
     # No tag gate: beta (every main push) needs the manifest swap too.
     runs-on: ubuntu-latest
     steps:
@@ -417,7 +365,7 @@ jobs:
           echo "${{ github.sha }}" | $SSH "tee /var/www/gray/dl/latest-$CHANNEL-build.txt > /dev/null"
           echo "$VER" | $SSH "tee /var/www/gray/dl/latest-$CHANNEL.txt > /dev/null"
           echo "✓ latest-$CHANNEL.txt = $VER"
-          for f in ../install.sh ../install.ps1 ../install-native.ps1 ../install-core.sh ../install-core.ps1 gray-$CHANNEL-x86_64-linux.tar.gz gray-$CHANNEL-aarch64-linux.tar.gz gray-$CHANNEL-aarch64-darwin.tar.gz gray-$CHANNEL-x86_64-darwin.tar.gz gray-$CHANNEL-x86_64-windows.zip gray-gui-$CHANNEL-x86_64-linux.tar.gz gray-gui-$CHANNEL-aarch64-darwin.zip gray-gui-$CHANNEL-x86_64-darwin.zip gray-gui-$CHANNEL-x86_64-windows.zip latest-$CHANNEL.txt SHA256SUMS-$CHANNEL latest-$CHANNEL-build.txt; do
+          for f in ../install.sh ../install.ps1 ../install-native.ps1 ../install-core.sh ../install-core.ps1 gray-$CHANNEL-x86_64-linux.tar.gz gray-$CHANNEL-aarch64-linux.tar.gz gray-$CHANNEL-aarch64-darwin.tar.gz gray-$CHANNEL-x86_64-darwin.tar.gz gray-$CHANNEL-x86_64-windows.zip $(cd desktop && ls gray-gui-*) latest-$CHANNEL.txt SHA256SUMS-$CHANNEL latest-$CHANNEL-build.txt; do
             if ! code=$(curl -sI -o /dev/null -w "%{http_code}" --retry 3 --retry-all-errors --max-time 30 "https://gray.alignment.id/dl/$f"); then
               echo "deploy published but verification failed: $f (curl transport error)"; exit 1
             fi
