@@ -60,6 +60,20 @@ pub(crate) const REGISTRY: &[CmdDef] = &[
         surface: CmdSurface::Text,
     },
     CmdDef {
+        name: "fork",
+        desc: "continue this conversation in a new session",
+        aliases: &[],
+        scope: CmdScope::Conversation,
+        surface: CmdSurface::Local,
+    },
+    CmdDef {
+        name: "copy",
+        desc: "copy the last reply (or `code` block)",
+        aliases: &["cp"],
+        scope: CmdScope::Conversation,
+        surface: CmdSurface::Local,
+    },
+    CmdDef {
         name: "compact",
         desc: "summarize context",
         aliases: &["compress"],
@@ -72,6 +86,13 @@ pub(crate) const REGISTRY: &[CmdDef] = &[
         aliases: &[],
         scope: CmdScope::Conversation,
         surface: CmdSurface::Text,
+    },
+    CmdDef {
+        name: "rewind",
+        desc: "pick an earlier message and go back to it (/undo pick)",
+        aliases: &[],
+        scope: CmdScope::Conversation,
+        surface: CmdSurface::Local,
     },
     CmdDef {
         name: "redo",
@@ -480,6 +501,12 @@ pub enum ReplCommand {
 
     Undo,
 
+    UndoPick,
+
+    Copy(Option<String>),
+
+    Fork,
+
     Redo,
 
     Retry,
@@ -609,7 +636,11 @@ pub fn parse_command(line: &str) -> ReplCommand {
         Some("machines") => ReplCommand::Machines(opt(rest)),
         Some("new") => ReplCommand::New(opt(rest)),
         Some("compact") => ReplCommand::Compact(opt(rest)),
+        Some("undo") if rest == "pick" => ReplCommand::UndoPick,
         Some("undo") => ReplCommand::Undo,
+        Some("rewind") => ReplCommand::UndoPick,
+        Some("copy") => ReplCommand::Copy(opt(rest)),
+        Some("fork") => ReplCommand::Fork,
         Some("redo") => ReplCommand::Redo,
         Some("retry") => ReplCommand::Retry,
         Some("context") => ReplCommand::ContextWindow(opt(rest)),

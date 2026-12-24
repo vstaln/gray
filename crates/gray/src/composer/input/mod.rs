@@ -14,7 +14,7 @@ use keys::KeyOutcome;
 
 use attach::{attach_image, is_attachable_path};
 pub(crate) use attach::{attachments_ready, try_attach_clipboard_image, try_attach_image_paste};
-pub(crate) use clipboard::paste_from_system_clipboard;
+pub(crate) use clipboard::{paste_from_system_clipboard, write_system_clipboard_text};
 
 #[cfg(unix)]
 fn fd_dead(fd: i32) -> bool {
@@ -535,7 +535,7 @@ pub(crate) fn read_line(
         crossterm::terminal::enable_raw_mode()?;
         crossterm::execute!(std::io::stdout(), crossterm::cursor::Show)?;
     }
-    let _keyboard_enhancement = LockedEnhancement::push(Some(shared.clone()));
+    let mut keyboard_enhancement = Some(LockedEnhancement::push(Some(shared.clone())));
 
     watch_dead_stdin();
     let mut needs_draw = true;
@@ -754,6 +754,14 @@ pub(crate) fn read_line(
                     quit_arm = None;
                     clear_draft(tui);
                 }
+                KeyOutcome::OpenEditor => {
+                    quit_arm = None;
+                    drop(guard);
+                    mouse.set(false);
+                    keyboard_enhancement.take();
+                    edit_draft_externally(shared);
+                    keyboard_enhancement.replace(LockedEnhancement::push(Some(shared.clone())));
+                }
                 KeyOutcome::Command(cmd) | KeyOutcome::InlineCommand(cmd) => {
                     quit_arm = None;
                     tui.matches.clear();
@@ -778,6 +786,62 @@ pub(crate) fn read_line(
             },
             _ => {}
         }
+    }
+}
+
+fn edit_draft_externally(shared: &super::SharedTui) {
+    let draft = {
+        let tui = shared.lock().expect("tui lock");
+        let mut text = tui.textarea.text().to_string();
+        for (placeholder, full) in &tui.pending_pastes {
+            text = text.replace(placeholder, full);
+        }
+        text
+    };
+    let file = tempfile::Builder::new()
+        .prefix("gray-draft-")
+        .suffix(".md")
+        .tempfile()
+        .and_then(|file| {
+            std::fs::write(file.path(), &draft)?;
+            Ok(file.into_temp_path())
+        });
+    let path = match file {
+        Ok(path) => path,
+        Err(e) => {
+            crate::repl::say_err(Some(shared), &format!("editor error: {e}"));
+            return;
+        }
+    };
+    shared.lock().expect("tui lock").set_modal_open(true);
+    let edited = crate::repl::maintenance::with_terminal(Some(shared), || {
+        let _ = crossterm::execute!(
+            std::io::stdout(),
+            crossterm::event::DisableBracketedPaste,
+            crossterm::event::DisableFocusChange
+        );
+        let edited = crate::sys_editor::run_external_editor(&path, &draft);
+        let _ = crossterm::execute!(
+            std::io::stdout(),
+            crossterm::event::EnableBracketedPaste,
+            crossterm::event::EnableFocusChange
+        );
+        edited
+    });
+    shared.lock().expect("tui lock").set_modal_open(false);
+    match edited {
+        Ok(Some(text)) => {
+            let text = clipboard::normalize_paste(&text);
+            let text = text.trim_end_matches('\n');
+            let mut tui = shared.lock().expect("tui lock");
+            tui.textarea.set_text(text);
+            tui.textarea.move_to_end();
+            tui.pending_pastes.clear();
+            tui.history_idx = None;
+            tui.sel = 0;
+        }
+        Ok(None) => {}
+        Err(e) => crate::repl::say_err(Some(shared), &format!("editor error: {e}")),
     }
 }
 

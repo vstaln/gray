@@ -316,6 +316,80 @@ pub(crate) async fn dispatch_command(
             }
             Flow::Continue
         }
+        ReplCommand::UndoPick => {
+            super::handlers::handle_undo_pick(
+                &mut *agent,
+                session_state,
+                pending_history,
+                tui.as_ref().map(|(s, _)| s),
+            )
+            .await;
+            Flow::Continue
+        }
+        ReplCommand::Copy(arg) => {
+            let messages = agent
+                .as_ref()
+                .map_or(pending_history.as_slice(), |a| a.messages());
+            super::handlers::copy_reply(messages, arg.as_deref(), tui.as_ref().map(|(s, _)| s));
+            Flow::Continue
+        }
+        ReplCommand::Fork => {
+            let shared = tui.as_ref().map(|(s, _)| s);
+            let messages = agent
+                .as_ref()
+                .map_or(pending_history.as_slice(), |a| a.messages())
+                .to_vec();
+            if messages.is_empty() {
+                say(shared, "nothing to fork (no conversation yet)");
+                return Ok(Flow::Continue);
+            }
+            let mut forked = None;
+            super::session::ensure_session_state(&mut forked, config, cwd).await;
+            let saved = match forked.as_ref() {
+                Some(state) => {
+                    let mut saved = Ok(());
+                    for message in &messages {
+                        if let Err(e) = state.store.append(&state.session_id, message).await {
+                            saved = Err(e.to_string());
+                            break;
+                        }
+                    }
+                    saved
+                }
+                None => Err("no session storage available".to_string()),
+            };
+            if let Err(e) = saved {
+                if session_state.is_some() {
+                    super::session::ensure_session_state(session_state, config, cwd).await;
+                }
+                say_err(shared, &format!("fork failed: {e}"));
+                return Ok(Flow::Continue);
+            }
+            *session_state = forked;
+            let Some(state) = session_state.as_ref() else {
+                return Ok(Flow::Continue);
+            };
+            let sid = state.session_id.as_str();
+            if let Some(agent) = agent.as_ref() {
+                agent.repin_session_id(sid);
+                if shared.is_some() {
+                    crate::host::set_background_source(Some((
+                        agent.executor_handle(),
+                        super::jobs::session_ctx(cwd, Some(sid)),
+                    )));
+                }
+            }
+            let short_id = crate::resume::short_id(&state.session_id);
+            if let Some(shared) = shared {
+                crate::host::set_live_session(Some(sid));
+                let mut t = shared.lock().expect("tui lock");
+                t.push_action("Forked into a new session", Some(&format!("({short_id})")));
+                t.ensure_gap();
+            } else {
+                say(None, &format!("✓ Forked into a new session ({short_id})"));
+            }
+            Flow::Continue
+        }
         ReplCommand::Redo => {
             handle_redo(
                 &mut *agent,

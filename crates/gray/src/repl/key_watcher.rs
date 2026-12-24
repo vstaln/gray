@@ -42,6 +42,7 @@ pub(crate) fn is_turn_local_command(
         super::ReplCommand::Jobs
         | super::ReplCommand::Help
         | super::ReplCommand::Settings
+        | super::ReplCommand::Copy(_)
         | super::ReplCommand::Model(_)
         | super::ReplCommand::ModelPanes(_) => true,
 
@@ -64,6 +65,23 @@ fn run_turn_local_command(ctx: &TurnLocalCommands, text: &str) {
             ),
             Err(e) => super::say_err(tui, &format!("jobs dashboard failed: {e}")),
         },
+        super::ReplCommand::Copy(arg) => {
+            let messages: Vec<gray_core::message::Message> = crate::session_store::default_root()
+                .zip(ctx.session_id.as_deref())
+                .and_then(|(root, sid)| {
+                    let store = crate::session_store::JsonlSessionStore::new(root);
+                    let sid = crate::session_store::SessionId::new(sid);
+                    tokio::task::block_in_place(|| {
+                        tokio::runtime::Handle::current().block_on(store.read_transcript(&sid))
+                    })
+                    .ok()
+                })
+                .unwrap_or_default()
+                .into_iter()
+                .map(|entry| entry.message)
+                .collect();
+            super::handlers::copy_reply(&messages, arg.as_deref(), tui);
+        }
         super::ReplCommand::Settings => {
             crate::settings::run_settings_picker(tui, &ctx.cwd);
         }
@@ -373,7 +391,7 @@ pub(crate) fn spawn_key_watcher_with_typing(
                             crate::composer::input::sync_completion(&mut t, &cwd_for_watcher);
                             let _ = t.draw();
                         }
-                        KeyOutcome::Ignored | KeyOutcome::Exit => {}
+                        KeyOutcome::Ignored | KeyOutcome::Exit | KeyOutcome::OpenEditor => {}
                         KeyOutcome::Clear => {
                             watch_cancel.cancel();
                             return;

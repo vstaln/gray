@@ -20,6 +20,8 @@ pub(crate) enum KeyOutcome {
     Command(String),
 
     InlineCommand(String),
+
+    OpenEditor,
 }
 
 pub(crate) fn dispatch(tui: &mut Tui, ev: &KeyEvent) -> KeyOutcome {
@@ -254,6 +256,7 @@ pub(super) fn apply(tui: &mut Tui, a: Action) -> Option<KeyOutcome> {
             };
             t.textarea.replace_range(cur..end, "");
         }),
+        Action::OpenEditor => (!tui.is_task_running).then_some(OpenEditor),
         Action::Yank => yank_killed(tui),
         Action::Undo => (!tui.is_task_running).then(|| InlineCommand("/undo".to_string())),
     }
