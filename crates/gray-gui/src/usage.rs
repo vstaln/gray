@@ -108,7 +108,11 @@ impl Usage {
         let usage = &row["usage"];
         let count = |key: &str| usage[key].as_f64().unwrap_or_default();
         let sent = count("input_tokens") + count("output_tokens");
-        let used = if sent > 0. { sent } else { count("total_tokens") };
+        let used = if sent > 0. {
+            sent
+        } else {
+            count("total_tokens")
+        };
         if used > 0. {
             self.used = used;
         }
