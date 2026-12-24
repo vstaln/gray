@@ -145,7 +145,8 @@ fn apart(machine: &str, id: &str, job: Errand) -> Result<Done, String> {
         Errand::Fork => "fork",
         _ => "export",
     };
-    let said = remote::ask(machine, &json!({"op": op, "session": id})).map_err(|p| p.text)?;
+    let asked = json!({"op": op, "session": id});
+    let said = remote::ask_once(machine, asked).map_err(|p| p.text)?;
     if job == Errand::Fork {
         return Ok(Done::Forked(text_of(&said, "session")));
     }
@@ -157,7 +158,11 @@ fn apart(machine: &str, id: &str, job: Errand) -> Result<Done, String> {
         return Ok(Done::Copied(text));
     }
     let downloads = home().join("Downloads");
-    let dir = if downloads.is_dir() { downloads } else { home() };
+    let dir = if downloads.is_dir() {
+        downloads
+    } else {
+        home()
+    };
     let file = dir.join(format!("gray-{id}.md"));
     std::fs::write(&file, text).map_err(|e| format!("The chat could not be saved: {e}"))?;
     Ok(Done::Exported(file.display().to_string()))

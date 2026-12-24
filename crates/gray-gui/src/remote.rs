@@ -13,11 +13,14 @@ use serde_json::{Value, json};
 use crate::mend::fingerprint;
 use crate::model::text_of;
 
+pub const NOT_YET: &str = "This does not work yet for chats on another machine.";
 const SPEAKS: u64 = 1;
 const GREETING: Duration = Duration::from_secs(20);
 const ANSWER: Duration = Duration::from_secs(90);
 const LONGEST_SOCKET: usize = 104;
 const SPARE: usize = 3;
+const TRIES: usize = 4;
+const PAUSE: Duration = Duration::from_secs(2);
 const CHUNK: usize = 512 * 1024;
 const LARGEST: u64 = 200_000_000;
 const UNKNOWN: &str = "does not know the request";
@@ -395,20 +398,61 @@ pub fn forget(machine: &str) {
     drop(lines);
 }
 
-pub fn ask(machine: &str, asked: &Value) -> Result<Value, Problem> {
-    let kept = lock(spare()).get_mut(machine).and_then(Vec::pop);
-    let kept = kept.and_then(|line| Some((line.ask(asked)?, line)));
-    let (mut answer, line) = match kept {
-        Some(found) => found,
-        None => {
-            let line = Line::open(machine)?;
-            let answer = line.ask(asked).ok_or_else(|| Problem {
-                text: format!("Lost the connection to {machine}."),
-                lasting: false,
-                cure: None,
-            })?;
-            (answer, line)
+fn kept(machine: &str) -> Option<Line> {
+    let mut spares = lock(spare());
+    let lines = spares.get_mut(machine)?;
+    while let Some(mut line) = lines.pop() {
+        if matches!(line.child.try_wait(), Ok(None)) {
+            return Some(line);
         }
+    }
+    None
+}
+
+pub fn ask_once(machine: &str, mut asked: Value) -> Result<Value, Problem> {
+    asked["once"] = json!(token());
+    ask(machine, &asked)
+}
+
+pub fn ask(machine: &str, asked: &Value) -> Result<Value, Problem> {
+    let once = asked["once"].is_string();
+    let lost = || Problem {
+        text: match once {
+            true => format!(
+                "Lost the connection to {machine} before it answered. Check there before you try again."
+            ),
+            false => format!("Lost the connection to {machine}."),
+        },
+        lasting: false,
+        cure: None,
+    };
+    let old = kept(machine);
+    let mut left = match (once, &old) {
+        (true, _) => TRIES,
+        (false, Some(_)) => 1,
+        (false, None) => 0,
+    };
+    let mut line = match old {
+        Some(line) => line,
+        None => Line::open(machine)?,
+    };
+    let mut answer = loop {
+        if let Some(answer) = line.ask(asked) {
+            break answer;
+        }
+        let boot = line.greeting["boot"].take();
+        line = loop {
+            if left == 0 {
+                return Err(lost());
+            }
+            left -= 1;
+            match Line::open(machine) {
+                Ok(new) if once && new.greeting["boot"] != boot => return Err(lost()),
+                Ok(new) => break new,
+                Err(problem) if !once => return Err(problem),
+                Err(_) => thread::sleep(PAUSE),
+            }
+        };
     };
     {
         let mut spares = lock(spare());

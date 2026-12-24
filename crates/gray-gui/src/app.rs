@@ -3889,7 +3889,9 @@ impl Gray {
                 self.act(Act::File(path), window, cx);
                 self.goto = Some(line);
             }
-            Act::Reveal(path) if remote::far(&path) => {}
+            Act::Reveal(path) if remote::far(&path) => {
+                complain(remote::NOT_YET.into(), window, cx);
+            }
             Act::Reveal(path) => cx.open_with_system(&path),
             Act::Add(path) => {
                 self.at = 0;

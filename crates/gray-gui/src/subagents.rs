@@ -14,7 +14,7 @@ use crate::grid::Way;
 use crate::icons::GIcon;
 use crate::model::{self, text_of};
 use crate::prefs::gray_home;
-use crate::remote;
+use crate::remote::{self, Problem};
 use crate::theme::{ink, px};
 use crate::{plugins, view};
 
@@ -382,7 +382,7 @@ impl Gray {
             let _ = this.update(cx, |this, cx| {
                 if let Some(conv) = this.by_key(key) {
                     conv.trouble =
-                        wrong.map(|why| format!("Some subagents were not stopped: {why}."));
+                        wrong.map(|why| format!("Some subagents were not stopped: {}.", bare(why)));
                 }
                 if let Some(machine) = far {
                     this.ask_subagents(machine, cx);
@@ -410,7 +410,7 @@ impl Gray {
                 if let Some(conv) = this.by_key(key) {
                     conv.trouble = done
                         .err()
-                        .map(|why| format!("The subagent was not stopped: {why}."));
+                        .map(|why| format!("The subagent was not stopped: {}.", bare(why)));
                 }
                 if let Some(machine) = far {
                     this.ask_subagents(machine, cx);
@@ -457,7 +457,10 @@ impl Gray {
         cx.spawn_in(window, async move |this, cx| {
             let sent = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                let sent = sent.map_err(follow::unsent);
+                let sent = sent.map_err(|why| match why.lasting {
+                    true => follow::unsent(bare(why)),
+                    false => why.text,
+                });
                 this.relayed(
                     key,
                     token,
@@ -476,7 +479,7 @@ impl Gray {
     }
 }
 
-fn order(sub: &Subagent, cwd: &Path, said: Option<(&str, &[PathBuf])>) -> Result<(), String> {
+fn order(sub: &Subagent, cwd: &Path, said: Option<(&str, &[PathBuf])>) -> Result<(), Problem> {
     let (owner, run) = (&*sub.owner, &*sub.run);
     if let Some(machine) = &sub.machine {
         let mut asked = json!({"op": "subagent", "owner": owner, "run": run});
@@ -488,8 +491,7 @@ fn order(sub: &Subagent, cwd: &Path, said: Option<(&str, &[PathBuf])>) -> Result
             }
             None => asked["stop"] = json!(true),
         }
-        let done = remote::ask(machine, &asked).map(|_| ());
-        return done.map_err(|p| p.text.trim_end_matches('.').to_string());
+        return remote::ask_once(machine, asked).map(|_| ());
     }
     let (text, files) = said.unwrap_or_default();
     let files: Vec<_> = files.iter().map(|f| f.to_string_lossy()).collect();
@@ -501,7 +503,16 @@ fn order(sub: &Subagent, cwd: &Path, said: Option<(&str, &[PathBuf])>) -> Result
         Some(_) => words.extend(["--", run, text]),
         None => words.push(run),
     }
-    plugins::ask(PLUGIN, cwd, Some(owner), &words).map(|_| ())
+    let done = plugins::ask(PLUGIN, cwd, Some(owner), &words).map(|_| ());
+    done.map_err(|text| Problem {
+        text,
+        lasting: true,
+        cure: None,
+    })
+}
+
+fn bare(why: Problem) -> String {
+    why.text.trim_end_matches('.').to_string()
 }
 
 fn place(cwd: &Path) -> PathBuf {

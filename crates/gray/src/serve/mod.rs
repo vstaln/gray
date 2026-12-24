@@ -3,7 +3,7 @@ mod chat;
 mod deeds;
 mod look;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -71,6 +71,7 @@ pub(super) struct Hub {
     chats: Mutex<Vec<Arc<Chat>>>,
     seen: Mutex<HashMap<String, (u64, Instant)>>,
     links: AtomicUsize,
+    done: Mutex<VecDeque<(String, Arc<OnceCell<Value>>)>>,
 }
 
 impl Hub {
@@ -91,6 +92,19 @@ impl Hub {
         let chat = Arc::new(Chat::new(self.program.clone(), cwd.into(), session));
         chats.push(chat.clone());
         (chat.join(), false)
+    }
+
+    fn once(&self, id: &str) -> Arc<OnceCell<Value>> {
+        let mut done = lock(&self.done);
+        if let Some((_, kept)) = done.iter().find(|(of, _)| of == id) {
+            return kept.clone();
+        }
+        if done.len() >= REMEMBERED {
+            done.pop_front();
+        }
+        let kept = Arc::new(OnceCell::new());
+        done.push_back((id.to_string(), kept.clone()));
+        kept
     }
 
     fn seen(&self, client: &str) -> u64 {
@@ -145,6 +159,7 @@ async fn serve() -> anyhow::Result<()> {
         chats: Mutex::default(),
         seen: Mutex::default(),
         links: AtomicUsize::new(0),
+        done: Mutex::default(),
     });
     let idle = idle();
     let mut quiet = Instant::now();
@@ -234,23 +249,36 @@ async fn answer(hub: &Arc<Hub>, stream: UnixStream) -> anyhow::Result<bool> {
                     return Ok(true);
                 }
             }
-            op => {
-                let said = match op {
-                    "sessions" => sessions(hub, &asked).await,
-                    "query" => chat::query(&hub.program, &asked).await,
-                    "put" => tokio::task::spawn_blocking(move || deeds::put(&asked)).await?,
-                    "rename" => deeds::rename(&asked).await,
-                    "export" => deeds::export(&asked).await,
-                    "fork" => deeds::fork(hub, &asked).await,
-                    "subagents" => deeds::subagents(hub, &asked).await,
-                    "subagent" => deeds::subagent(hub, &asked).await,
-                    _ => tokio::task::spawn_blocking(move || look::answer(&asked)).await?,
+            _ => {
+                let said = match asked["once"].as_str().map(|id| hub.once(id)) {
+                    Some(kept) => kept.get_or_init(|| look_or_do(hub, asked)).await.clone(),
+                    None => look_or_do(hub, asked).await,
                 };
-                write.write_all(&line(&answered(said))).await?;
+                write.write_all(&line(&said)).await?;
             }
         }
     }
     Ok(false)
+}
+
+async fn look_or_do(hub: &Hub, asked: Value) -> Value {
+    answered(match asked["op"].as_str().unwrap_or_default() {
+        "sessions" => sessions(hub, &asked).await,
+        "query" => chat::query(&hub.program, &asked).await,
+        "put" => aside(move || deeds::put(&asked)).await,
+        "rename" => deeds::rename(&asked).await,
+        "export" => deeds::export(&asked).await,
+        "fork" => deeds::fork(hub, &asked).await,
+        "subagents" => deeds::subagents(hub, &asked).await,
+        "subagent" => deeds::subagent(hub, &asked).await,
+        _ => aside(move || look::answer(&asked)).await,
+    })
+}
+
+async fn aside(
+    work: impl FnOnce() -> anyhow::Result<Value> + Send + 'static,
+) -> anyhow::Result<Value> {
+    tokio::task::spawn_blocking(work).await?
 }
 
 async fn sessions(hub: &Hub, asked: &Value) -> anyhow::Result<Value> {
