@@ -148,7 +148,9 @@ impl Keeper {
             else {
                 return;
             };
-            state.hurry = false;
+            if std::mem::take(&mut state.hurry) {
+                failures = 0;
+            }
             if state.over {
                 return;
             }

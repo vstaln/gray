@@ -231,6 +231,22 @@ The Plugins page turns plugins on and off and shows the `settings` each one
 declares in its manifest. The plugin named in `~/.gray/plugins/widgets.json`
 draws above the composer, as it does in the terminal, or in the pane.
 
+### Chats on another machine
+
+Choose the folder button, then Add a machine. Pick a host from `~/.ssh/config`
+or type `user@host`, then choose a folder. The machine needs gray and a
+connected model, and `ssh <host>` must already work without asking for a
+password or about an unknown host key. Gray never answers those for you.
+
+A turn keeps running on the machine when the connection drops or the window
+closes. The desktop app starts `gray serve` there through SSH. It listens on a
+private socket in `~/.gray/serve`, never on the network, and ends after ten
+minutes with nothing running and no window connected.
+
+Changes, files and the terminal show the folder on the machine. Sending files
+from this computer, renaming, copying, exporting and forking do not work for
+these chats yet.
+
 ## `/reload`
 
 Re-reads the theme, keybindings and prompt templates

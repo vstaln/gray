@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+- **The desktop app can run chats on another machine over SSH.** Choose the folder button, then "Add a machine". A turn keeps running there when the connection drops or the window closes, and the window catches up when it is back. The other machine needs this version of gray.
+- **`gray serve` keeps those chats running.** The desktop app starts it over SSH when it is needed, it opens no network port, and it ends by itself when nothing is running.
+
 ## [0.3.0] - 2026-12-24
 
 ### Added
