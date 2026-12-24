@@ -159,6 +159,8 @@ async fn spawn_ctrl_c_policy() {
     }
 }
 
+static HUNG_UP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 #[cfg(unix)]
 async fn spawn_hangup_policy() {
     use tokio::signal::unix::{SignalKind, signal};
@@ -172,6 +174,7 @@ async fn spawn_hangup_policy() {
         _ = hup.recv() => 129,
         _ = term.recv() => 143,
     };
+    HUNG_UP.store(true, std::sync::atomic::Ordering::Relaxed);
     if let Some(t) = TURN_STATE.lock().ok().and_then(|mut g| g.take()) {
         t.cancel();
     }

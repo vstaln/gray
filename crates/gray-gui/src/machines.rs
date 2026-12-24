@@ -10,7 +10,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::{Map, Value, json};
 
-use crate::app::{Act, Choice, Conv, Gray, Kinds, Session, complain, folder_name};
+use crate::app::{Act, Choice, Conv, Gray, Kinds, Session, complain, cut_off, folder_name};
 use crate::follow;
 use crate::icons::GIcon;
 use crate::mend;
@@ -679,6 +679,7 @@ impl Gray {
                         cwd: remote::join(name, &text_of(session, "cwd")),
                         title: title(session),
                         at: session["last_message_at"].as_u64().unwrap_or_default(),
+                        cut: cut_off(session),
                     });
                 }
             }

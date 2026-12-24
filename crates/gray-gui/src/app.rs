@@ -153,6 +153,12 @@ pub struct Session {
     pub cwd: PathBuf,
     pub title: String,
     pub at: u64,
+    pub cut: bool,
+}
+
+pub fn cut_off(session: &Value) -> bool {
+    let end = session["last_end"].as_str();
+    end.is_some_and(|end| end != "done") && session["dismissed_at"] != session["last_message_at"]
 }
 
 pub struct Prompt {
@@ -160,6 +166,7 @@ pub struct Prompt {
     pub files: Vec<PathBuf>,
     pub sent: bool,
     pub later: bool,
+    pub command: bool,
     pub relay: Option<Relay>,
     req: Option<u64>,
     back: Option<Back>,
@@ -179,9 +186,17 @@ impl Prompt {
             files,
             sent: false,
             later: false,
+            command: false,
             relay: None,
             req: None,
             back: None,
+        }
+    }
+
+    fn command(line: &str) -> Self {
+        Self {
+            command: true,
+            ..Self::new(format!("/{line}"), Vec::new())
         }
     }
 
@@ -2344,6 +2359,7 @@ impl Gray {
                                 .next()
                                 .unwrap_or_else(|| "Untitled".into()),
                             at: s["last_message_at"].as_u64().unwrap_or_default(),
+                            cut: cut_off(s),
                         })
                         .collect();
                     this.merge_machines();
@@ -2765,11 +2781,18 @@ impl Gray {
                         let spoke = std::mem::take(&mut conv.spoke);
                         if std::mem::take(&mut conv.rewriting) {
                             conv.post("history", json!({"type": "history"}));
-                        } else if ok && let Some(turn) = conv.turns.last_mut() {
+                        } else if ok
+                            && !conv.running
+                            && let Some(turn) = conv.turns.last_mut()
+                        {
                             slash::close(turn, spoke);
                         }
                         conv.post("status", json!({"type": "status"}));
+                        let idle = !conv.running;
                         self.refresh_changes(cx);
+                        if idle {
+                            self.after_turn(key, true, window, cx);
+                        }
                     }
                     Some("set_model") => {
                         conv.post("status", json!({"type": "status"}));
@@ -4533,7 +4556,10 @@ impl Gray {
         conv.halting = false;
         if !conv.queued.is_empty() && conv.queued.iter().all(|p| !p.sent) {
             let next = conv.queued.remove(0);
-            self.ask_model(key, next, window, cx);
+            match next.text.strip_prefix('/').filter(|_| next.command) {
+                Some(line) => self.order(key, line, window, cx),
+                None => self.ask_model(key, next, window, cx),
+            }
         }
     }
 
@@ -4543,8 +4569,14 @@ impl Gray {
         if !conv.running || !conv.ready {
             return;
         }
-        conv.pass(q);
-        if conv.queued.get(q).is_some_and(|p| p.sent) {
+        let command = conv.queued.get(q).is_some_and(|p| p.command);
+        if command {
+            let prompt = conv.queued.remove(q);
+            conv.queued.insert(0, prompt);
+        } else {
+            conv.pass(q);
+        }
+        if command || conv.queued.get(q).is_some_and(|p| p.sent) {
             conv.jumping = true;
             conv.post("interrupt", json!({"type": "interrupt"}));
         }
@@ -4640,19 +4672,29 @@ impl Gray {
     fn run_command(&mut self, line: &str, window: &mut Window, cx: &mut Context<Self>) {
         let key = self.talks[self.at].key;
         self.home = false;
+        let line = line.trim();
         let name = line.split_whitespace().next().unwrap_or_default();
         if self.refuse(key, &format!("Run /{name}"), window, cx) {
             return;
         }
-        let rewrites = REWRITES.contains(&name);
         let conv = self.conv_mut();
-        if conv.running {
+        if !conv.running {
+            return self.order(key, line, window, cx);
+        }
+        if REWRITES.contains(&name) && name != "compact" {
             window.push_notification(
                 Notification::new().message("Stop the current turn first."),
                 cx,
             );
             return;
         }
+        conv.queued.push(Prompt::command(line));
+    }
+
+    fn order(&mut self, key: usize, line: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let name = line.split_whitespace().next().unwrap_or_default();
+        let rewrites = REWRITES.contains(&name);
+        let Some(conv) = self.by_key(key) else { return };
         conv.rewriting = rewrites;
         conv.spoke = false;
         conv.worked = true;

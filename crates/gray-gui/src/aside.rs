@@ -242,6 +242,7 @@ impl Gray {
                             cwd,
                             title: format!("{title} (fork)"),
                             at: model::now(),
+                            cut: false,
                         },
                     );
                     self.act(Act::Tabbed(fork), window, cx);

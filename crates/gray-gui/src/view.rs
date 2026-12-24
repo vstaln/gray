@@ -7,6 +7,7 @@ use gpui_kit::component::diff::{Diff, DiffChangeIndicator};
 use gpui_kit::component::input::{Input, MoveDown, MoveLeft, MoveRight, MoveUp, Textarea};
 use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement;
+use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconNamed, Sizable, h_flex, v_flex};
@@ -377,6 +378,19 @@ pub fn spinner(color: Hsla) -> Spinner {
         .with_size(px(14.))
         .icon(GIcon::Working)
         .color(color)
+}
+
+pub fn bone(color: Hsla) -> Skeleton {
+    Skeleton::new().rounded(px(3.)).bg(color)
+}
+
+fn pulsing(said: String, ink: &Ink) -> AnyElement {
+    div()
+        .relative()
+        .px(px(5.))
+        .child(bone(ink.pick).absolute().inset_0().h_full())
+        .child(div().relative().child(said))
+        .into_any_element()
 }
 
 fn fade(color: Hsla) -> Background {
@@ -912,7 +926,24 @@ impl Gray {
         } else if conv.is_some_and(|c| c.running) || self.open_elsewhere(id) == Some(true) {
             None
         } else {
-            self.busy_subagents(id).or_else(|| Some(ago(session.at)))
+            Some(match session.cut {
+                true => format!("Interrupted · {}", ago(session.at)),
+                false => ago(session.at),
+            })
+        };
+        let cut = when.as_ref().is_some_and(|w| w.starts_with("Interrupted"));
+        let busy = conv
+            .is_none_or(|c| c.ask.is_none())
+            .then(|| self.busy_subagents(id))
+            .flatten();
+        let when = match busy {
+            Some(said) => Some(pulsing(said, &ink)),
+            None => when.map(|when| {
+                div()
+                    .when(cut, |s| s.text_color(ink.warn))
+                    .child(when)
+                    .into_any_element()
+            }),
         };
         let folder = folder_name(&session.cwd);
         let card =

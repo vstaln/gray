@@ -62,6 +62,12 @@ fn mark_turn_ended(session_state: &Option<SessionState>) {
     }
 }
 
+fn mark_turn_cut(session_state: &Option<SessionState>) {
+    if let Some(state) = session_state {
+        let _ = crate::session_store::write_turn_cut(state.store.root_dir(), &state.session_id);
+    }
+}
+
 fn mark_turn_interrupted(session_state: &Option<SessionState>, duration_ms: Option<u64>) {
     if let Some(state) = session_state {
         let _ = crate::session_store::write_interrupt(
@@ -546,7 +552,11 @@ pub(crate) async fn run_prompt_turn(
             )
             .await;
             mark_turn_interrupted(&*session_state, turn_duration_ms);
-            mark_turn_ended(&*session_state);
+            if super::HUNG_UP.load(std::sync::atomic::Ordering::Relaxed) {
+                mark_turn_cut(&*session_state);
+            } else {
+                mark_turn_ended(&*session_state);
+            }
             if interactive {
                 if let Some((shared, _)) = tui {
                     let mut t = shared.lock().expect("tui lock");
@@ -573,7 +583,7 @@ pub(crate) async fn run_prompt_turn(
                 turn_duration_ms,
             )
             .await;
-            mark_turn_ended(&*session_state);
+            mark_turn_cut(&*session_state);
             let msg = format_core_error(&e, &config.base_url);
             if let gray_core::error::CoreError::Quota { message, resets_in } = e.class() {
                 crate::usage_cache::note_quota(&config.provider_id, message, *resets_in);

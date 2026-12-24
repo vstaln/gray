@@ -99,11 +99,17 @@ pub(crate) fn is_active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }
 
+fn is_command(text: &str) -> bool {
+    text.starts_with('/')
+        && !crate::composer::transcript::is_command_prompt(text)
+        && !matches!(repl::parse_command(text), repl::ReplCommand::Prompt(_))
+}
+
 pub(crate) fn take_steer() -> Option<String> {
     let item = {
         let mut q = lock(&STEER_QUEUE);
         match q.front() {
-            Some((_, images, _)) if images.is_empty() => q.pop_front(),
+            Some((text, images, _)) if images.is_empty() && !is_command(text) => q.pop_front(),
             _ => None,
         }
     };
