@@ -513,7 +513,7 @@ pub struct Gray {
     torn: Vec<String>,
     told: Vec<String>,
     base_keys: Vec<KeyBinding>,
-    closed: Vec<String>,
+    pub(crate) closed: Vec<String>,
     pub last_find: String,
     broken: Vec<String>,
     pub changes: Option<Entity<DiffState>>,
