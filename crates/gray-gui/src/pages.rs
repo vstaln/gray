@@ -57,6 +57,7 @@ pub struct Pages {
     strips: BTreeMap<(String, String), Value>,
     stale: BTreeSet<(String, String)>,
     pending: Option<(String, String)>,
+    want: Option<String>,
 }
 
 impl Pages {
@@ -218,6 +219,59 @@ impl Gray {
         };
         self.pages.asked.remove(&sub.id);
         self.pages.sub = Some(sub);
+    }
+
+    pub fn open_goal(
+        &mut self,
+        title: &str,
+        goal: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(page) = commanded("/goal").or_else(|| {
+            let id = "plugin.tasks.goals";
+            every().iter().any(|p| p.id == id).then(|| id.into())
+        }) else {
+            return;
+        };
+        if goal.is_empty() {
+            self.show_page(page.clone(), window, cx);
+            self.pages.want = Some(title.into());
+            self.seek_goal(&page, window, cx);
+        } else {
+            let argv = ["goal", "page", "show", goal].map(String::from);
+            self.page_sub(page, argv.into(), window, cx);
+        }
+    }
+
+    fn seek_goal(&mut self, page: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(want) = self.pages.want.as_deref() else {
+            return;
+        };
+        let want = want.trim_end_matches('\u{2026}');
+        let Some(Ok(said)) = self.pages.said.get(page) else {
+            return;
+        };
+        let rows = said["sections"].as_array().into_iter().flatten();
+        let rows = rows.flat_map(|s| s["rows"].as_array().into_iter().flatten());
+        let titled = |row: &&Value| {
+            let title = row["title"].as_str().unwrap_or_default();
+            let title = title.trim_end_matches('\u{2026}');
+            !want.is_empty() && (title.starts_with(want) || want.starts_with(title))
+        };
+        let exact = |row: &&Value| {
+            row["title"]
+                .as_str()
+                .is_some_and(|t| t.trim_end_matches('\u{2026}') == want)
+        };
+        let all: Vec<&Value> = rows.collect();
+        let found = all.iter().copied().find(exact);
+        let found = found.or_else(|| all.iter().copied().find(titled));
+        let argv = found.map(|row| actions::texts(&row["open"]));
+        if let Some(argv) = argv.filter(|a| !a.is_empty()) {
+            self.pages.want = None;
+            self.page_sub(page.into(), argv, window, cx);
+        }
     }
 
     pub fn page_run(
@@ -394,6 +448,7 @@ impl Gray {
         self.pages.sure = None;
         self.pages.edit = None;
         self.pages.sub = None;
+        self.pages.want = None;
         self.pages.open = Some(id);
         self.home = true;
         self.boxed = false;
@@ -509,7 +564,11 @@ impl Gray {
         if moved {
             self.pages.touch_all();
         }
+        let id = page.id.clone();
         self.pages.said.insert(page.id, said);
+        if self.pages.open.as_ref() == Some(&id) {
+            self.seek_goal(&id, window, cx);
+        }
         cx.notify();
     }
 

@@ -1899,6 +1899,44 @@ impl Gray {
                     .into_any_element()
             }
             Kind::Fresh => ruled("New conversation", ink),
+            Kind::Goal(note) => {
+                let line = || div().flex_1().min_w(px(12.)).h(px(1.)).bg(ink.line);
+                let (title, goal) = (note.title.clone(), note.id.clone());
+                h_flex()
+                    .id(id("goal"))
+                    .w_full()
+                    .min_w_0()
+                    .py(px(8.))
+                    .gap(px(12.))
+                    .text_size(ink.size(13.))
+                    .text_color(ink.mute)
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.at = side;
+                        this.open_goal(&title, &goal, window, cx)
+                    }))
+                    .child(line())
+                    .child(
+                        h_flex()
+                            .min_w_0()
+                            .gap(px(8.))
+                            .child(Icon::new(GIcon::Chart).size(px(14.)).flex_none())
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_color(ink.text)
+                                    .child("Continuing goal"),
+                            )
+                            .when(!note.title.is_empty(), |s| {
+                                s.child(div().min_w_0().truncate().child(note.title.clone()))
+                            })
+                            .when_some(note.count, |s, (done, total)| {
+                                s.child(div().flex_none().child(format!("{done} of {total}")))
+                            }),
+                    )
+                    .child(line())
+                    .into_any_element()
+            }
             Kind::Relay {
                 from,
                 name,

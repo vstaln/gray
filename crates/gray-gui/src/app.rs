@@ -5202,6 +5202,7 @@ impl Gray {
                     json!({"compacted": [s.before, s.after], "summary": s.summary.len()})
                 }
                 Kind::Fresh => json!("fresh"),
+                Kind::Goal(note) => json!({"goal": note.title, "count": note.count}),
                 Kind::Relay {
                     from,
                     name,
@@ -5548,6 +5549,18 @@ impl Conv {
             turn.running = true;
             return;
         }
+        let noted = |t: &&mut Turn| {
+            !t.running
+                && t.duration.is_none()
+                && !t.items.is_empty()
+                && t.items.iter().all(|i| matches!(i.kind, Kind::Goal(_)))
+        };
+        if let Some(turn) = self.turns.last_mut().filter(noted) {
+            turn.running = true;
+            turn.confirmed = true;
+            items.into_iter().flatten().for_each(|i| turn.ask(i));
+            return;
+        }
         let ago = row["ago"].as_u64().unwrap_or_default();
         let mut turn = Turn::new(model::now().saturating_sub(ago));
         turn.running = true;
@@ -5578,6 +5591,23 @@ impl Conv {
         }
         let quiet = self.pending.values().any(|k| *k == "set_model");
         if quiet && level == Level::Info {
+            return;
+        }
+        if let Some(note) = model::GoalNote::read(&text) {
+            if model::GoalNote::repeat(&mut self.turns, &note) {
+                return;
+            }
+            let ended = !self.running
+                && note.id.is_empty()
+                && self
+                    .turns
+                    .last()
+                    .and_then(|t| t.items.last())
+                    .is_some_and(|i| !matches!(i.kind, Kind::User { .. }));
+            if ended {
+                self.turns.push(Turn::new(model::now()));
+            }
+            self.turn().push(Kind::Goal(note));
             return;
         }
         if (self.rewriting || quiet) && !self.running {
