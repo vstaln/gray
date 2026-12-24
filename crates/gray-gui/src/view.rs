@@ -3256,6 +3256,7 @@ impl Render for Gray {
                     window.focus_next(cx);
                 }
             }))
+            .capture_key_down(cx.listener(|this, _, _, cx| this.end_intro(cx)))
             .capture_action(cx.listener(Self::copying))
             .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
                 if this.move_pick(-1, cx)
@@ -3356,5 +3357,6 @@ impl Render for Gray {
             .children(self.undo_view(cx))
             .children(self.lens_view(window, cx))
             .child(flash::view(cx))
+            .children(self.intro_view(&ink, cx))
     }
 }

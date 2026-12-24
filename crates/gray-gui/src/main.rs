@@ -20,6 +20,7 @@ mod grid;
 mod hexart;
 mod home;
 mod icons;
+mod intro;
 mod jobs;
 mod lens;
 mod link;

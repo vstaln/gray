@@ -405,6 +405,7 @@ impl Picker {
 }
 
 pub struct Gray {
+    pub intro: crate::intro::Intro,
     pub convs: Vec<Conv>,
     pub pointed: Option<(usize, usize)>,
     pub talks: [Talk; SLOTS],
@@ -789,6 +790,7 @@ impl Gray {
             pointed: None,
             at: 0,
             home: false,
+            intro: crate::intro::Intro::load(),
             boxed: true,
             resume: None,
             drafts,

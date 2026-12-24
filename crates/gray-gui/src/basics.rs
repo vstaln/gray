@@ -23,7 +23,7 @@ const fn basic(key: &'static str, title: &'static str, usual: bool) -> Basic {
     Basic { key, title, usual }
 }
 
-const ENGINE: [Basic; 4] = [
+const ENGINE: [Basic; 5] = [
     basic(
         "commit_attribution",
         "Add a Co-Authored-By line to commits",
@@ -36,16 +36,16 @@ const ENGINE: [Basic; 4] = [
         "Background compaction (next start)",
         true,
     ),
+    basic("intro", "Play the intro", true),
 ];
 
-const TERMINAL: [Basic; 3] = [
+const TERMINAL: [Basic; 2] = [
     basic("terminal_title", "Show status in the terminal title", true),
     basic(
         "terminal_progress",
         "Progress bar in the terminal tab",
         true,
     ),
-    basic("intro", "Play the intro", true),
 ];
 
 fn config() -> PathBuf {
@@ -76,6 +76,12 @@ fn lock(path: &Path) -> Result<Option<File>, String> {
             Err(TryLockError::Error(_)) => return Ok(None),
         }
     }
+}
+
+pub fn on(key: &str, usual: bool) -> bool {
+    let saved = read_object(&config()).ok();
+    let set = saved.and_then(|s| s.get(key)?.as_bool());
+    set.unwrap_or(usual)
 }
 
 pub fn save(key: &str, on: bool) -> Result<(), String> {
