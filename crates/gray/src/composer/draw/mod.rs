@@ -534,11 +534,13 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
             };
             let mut spans = shimmer_spans(&label_text, elapsed);
 
+            let tool_running = tui.live_tools.iter().any(|t| t.running);
             let tps_suffix = match compaction_elapsed {
                 Some(_) => String::new(),
+                None if tool_running => String::new(),
                 None => super::live_tps_suffix(pill_turn_output, pill_streamed, tui.turn_stream_ms),
             };
-            let elapsed_str = format!("{:.1}s", elapsed.as_secs_f64());
+            let elapsed_str = super::fmt_elapsed_compact(elapsed.as_secs());
             let can_background = tui
                 .live_tools
                 .iter()
@@ -550,7 +552,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
             } else {
                 "esc to interrupt"
             };
-            let suffix = format!(" {elapsed_str}{pill_tok_suffix}{tps_suffix} ({keys})");
+            let suffix = format!(" {elapsed_str}{pill_tok_suffix}{tps_suffix} \u{b7} {keys}");
             spans.push(Span::styled(
                 suffix,
                 Style::default().fg(crate::theme::theme().tool_dim),

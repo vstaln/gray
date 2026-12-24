@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Changed
+- **Running commands are easier to read.** A script is titled by the command it runs instead of the file it writes first, and a command that only writes a file reads `Wrote notes.md`. Live output sits behind a thin line in a lighter gray, and long times read `18m 40s` instead of `1120.8s`. The speed is hidden while a command runs, because the model is not writing then.
+
 ## [0.3.0] - 2026-12-24
 
 ### Added
