@@ -74,6 +74,7 @@ import id.alignment.gray.ui.Words
 import id.alignment.gray.ui.nav
 import id.alignment.gray.ui.shade
 import id.alignment.gray.ui.type
+import id.alignment.gray.wire.whom
 import id.alignment.gray.wire.Trouble
 import id.alignment.gray.wire.Wire
 import id.alignment.gray.wire.text
@@ -210,7 +211,7 @@ class FileScreen(private val wire: Wire, cwd: String, asked: String, private val
                 when {
                     drawn != null -> Picture(drawn, shown.substringAfterLast('/'))
                     nothing != null -> Empty(nothing.orEmpty())
-                    now == null -> Empty(if (wire.ready) "Loading the file" else "Connecting to your computer")
+                    now == null -> Empty(if (wire.ready) "Loading the file" else "Connecting to ${wire.whom}")
                     else -> Code(now)
                 }
             }

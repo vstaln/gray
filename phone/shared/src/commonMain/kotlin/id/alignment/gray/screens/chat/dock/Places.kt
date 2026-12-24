@@ -1,6 +1,5 @@
 package id.alignment.gray.screens.chat.dock
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,11 +12,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -27,18 +23,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import id.alignment.gray.Back
-import id.alignment.gray.res.Res
-import id.alignment.gray.res.mark
 import id.alignment.gray.screens.connection
 import id.alignment.gray.screens.home.Tabs
+import id.alignment.gray.screens.home.title
 import id.alignment.gray.ui.Bar
+import id.alignment.gray.ui.Gem
 import id.alignment.gray.ui.Glyph
 import id.alignment.gray.ui.IconButton
 import id.alignment.gray.ui.Icons
@@ -53,26 +48,26 @@ import id.alignment.gray.ui.shade
 import id.alignment.gray.ui.type
 import id.alignment.gray.wire.Trouble
 import id.alignment.gray.wire.Wire
+import id.alignment.gray.wire.here
+import id.alignment.gray.wire.nowhere
 import id.alignment.gray.wire.objects
 import id.alignment.gray.wire.text
 import id.alignment.gray.wire.texts
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.put
-import org.jetbrains.compose.resources.painterResource
 
 @Composable
-fun Welcome(seat: Seat, modifier: Modifier = Modifier) = Column(
-    modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 10.dp),
-    Arrangement.Bottom, Alignment.CenterHorizontally,
-) {
+fun Welcome(seat: Seat, modifier: Modifier = Modifier) = Column(modifier.fillMaxWidth()) {
     LaunchedEffect(seat.cwd, seat.wire.ready) {
         if (seat.wire.ready && !seat.wire.looking) seat.twig()
     }
-    Image(painterResource(Res.drawable.mark), "Gray", Modifier.padding(bottom = 32.dp).width(112.dp), colorFilter = ColorFilter.tint(shade.text))
-    Row(Modifier.fillMaxWidth()) {
+    Gem(Modifier.weight(1f).fillMaxWidth())
+    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
         val cwd = seat.cwd
-        Spot(Icons.Folder, folderName(cwd, seat.wire.home), "Folder, $cwd", Modifier.weight(1f, false)) { seat.page = Page.Folder }
-        seat.branch?.let { Spot(Icons.Branch, it, "Branch, $it", Modifier.weight(1f, false)) { seat.page = Page.Branch } }
+        val wire = seat.wire
+        Spot(if (wire.here) Icons.Phone else Icons.Computer, title(wire), "Where Gray runs, ${title(wire)}", Modifier.weight(1f, false)) { seat.page = Page.Where }
+        if (!wire.nowhere && !wire.looking) Spot(Icons.Folder, folderName(cwd, wire.home), "Folder, $cwd", Modifier.weight(1f, false)) { seat.page = Page.Folder }
+        if (!wire.looking) seat.branch?.let { Spot(Icons.Branch, it, "Branch, $it", Modifier.weight(1f, false)) { seat.page = Page.Branch } }
     }
 }
 
@@ -174,7 +169,7 @@ class FolderScreen(private val wire: Wire) : Screen() {
     @Composable
     override fun Show() = Column(Modifier.fillMaxSize().background(shade.page).navigationBarsPadding().imePadding()) {
         val nav = nav
-        Bar("Open folder", nav::back, connection(wire.link))
+        Bar("Open folder", nav::back, connection(wire))
         Folders(wire, null) { Tabs.of(wire).fresh(nav, it) }
     }
 }

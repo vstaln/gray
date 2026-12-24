@@ -100,7 +100,7 @@ class ActivityScreen(private val wire: Wire) : Screen() {
             tabs.open(nav, id, chat?.cwd, chat?.title ?: "Untitled")
         }
         Column(Modifier.fillMaxSize().background(shade.page)) {
-            Bar("Activity", nav::back, connection(wire.link))
+            Bar("Activity", nav::back, connection(wire))
             LazyColumn(contentPadding = WindowInsets.navigationBars.asPaddingValues()) {
                 if (asking.isNotEmpty()) item("w") { Heading("Waiting for you", color = shade.warn) }
                 items(asking, { "a$it" }) { id ->

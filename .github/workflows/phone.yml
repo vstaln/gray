@@ -43,7 +43,7 @@ jobs:
           if-no-files-found: error
 
   iphone:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v5

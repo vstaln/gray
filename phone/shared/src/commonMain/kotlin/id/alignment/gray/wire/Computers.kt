@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import id.alignment.gray.Store
 import id.alignment.gray.phone
 import id.alignment.gray.web
@@ -17,6 +18,7 @@ import kotlin.uuid.Uuid
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -54,15 +56,25 @@ data class Ticket(val url: String, val secret: String) {
 class Computers(private val scope: CoroutineScope) {
     private val store = Store("computers")
     val wires = mutableStateListOf<Wire>()
-    var current by mutableStateOf<Wire?>(null)
+    val here = if (Local.why == null) Wire(Local.computer(), scope, Local::wake) {} else null
+    private val nowhere = Wire(Computer(NOWHERE, "", "", "No computer yet"), scope) {}
+    val all get() = listOfNotNull(here) + wires
+    var current by mutableStateOf(nowhere)
         private set
     var lost by mutableStateOf<String?>(null)
 
     init {
         val saved = store["list"]?.let { runCatching { json.decodeFromString<List<Computer>>(it) }.getOrNull() }
         saved.orEmpty().forEach { wires += open(it) }
-        current = wires.find { it.computer.id == store["current"] } ?: wires.firstOrNull()
-        wires.forEach { it.start() }
+        current = all.find { it.computer.id == store["current"] } ?: wires.firstOrNull() ?: here ?: nowhere
+        wires.forEach(::begin)
+        if (current === here) current.start()
+        here?.let { own ->
+            scope.launch {
+                snapshotFlow { (own.working + own.asking).isNotEmpty() to own.asking.isNotEmpty() }
+                    .collect { (on, asking) -> Local.busy(on, asking) }
+            }
+        }
     }
 
     private fun open(computer: Computer): Wire = Wire(computer, scope) {
@@ -70,8 +82,14 @@ class Computers(private val scope: CoroutineScope) {
         wires.find { it.computer.id == computer.id }?.let(::remove)
     }
 
+    private fun begin(wire: Wire) {
+        wire.watch { if (it) save() }
+        wire.start()
+    }
+
     fun choose(wire: Wire) {
         current = wire
+        wire.hurry()
         save()
     }
 
@@ -79,13 +97,13 @@ class Computers(private val scope: CoroutineScope) {
         wire.stop()
         wires.remove(wire)
         runCatching { Keys.forget(wire.computer.key) }
-        if (current === wire) current = wires.firstOrNull()
+        if (current === wire) current = wires.firstOrNull() ?: here ?: nowhere
         save()
     }
 
     private fun save() {
-        store["list"] = json.encodeToString(wires.map { it.computer })
-        store["current"] = current?.computer?.id
+        store["list"] = json.encodeToString(wires.map { it.computer.copy(home = it.home) })
+        store["current"] = current.computer.id
     }
 
     suspend fun pair(ticket: Ticket, code: (String) -> Unit): Wire {
@@ -110,8 +128,7 @@ class Computers(private val scope: CoroutineScope) {
             val id = said?.text("device") ?: throw Trouble(said?.text("error") ?: "Your computer answered $status.")
             val wire = open(Computer(id, ticket.url, alias, ticket.url.substringAfter("://").substringBefore('.').substringBefore(':')))
             wires += wire
-            choose(wire)
-            wire.start()
+            begin(wire)
             return wire
         } catch (why: Exception) {
             runCatching { Keys.forget(alias) }

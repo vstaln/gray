@@ -74,6 +74,9 @@ import id.alignment.gray.ui.nav
 import id.alignment.gray.ui.shade
 import id.alignment.gray.ui.type
 import id.alignment.gray.wire.Link
+import id.alignment.gray.wire.Local
+import id.alignment.gray.wire.here
+import id.alignment.gray.wire.nowhere
 import id.alignment.gray.wire.Wire
 import id.alignment.gray.wire.text
 import kotlin.time.Clock
@@ -87,7 +90,7 @@ class ChatsScreen : Screen() {
 
     @Composable
     override fun Show() {
-        val wire = App.computers.current ?: return
+        val wire = App.computers.current
         val shelf = Shelf.of(wire)
         LaunchedEffect(wire, wire.ready) {
             if (wire.ready) shelf.load()
@@ -130,7 +133,7 @@ class ChatsScreen : Screen() {
             ) {
                 Column(Modifier.weight(1f, false)) {
                     Words(title(wire), style = type.title, lines = 1)
-                    (connection(wire.link) ?: "View only".takeIf { wire.looking })?.let { Words(it, style = type.small, color = shade.mute, lines = 1) }
+                    (connection(wire) ?: "View only".takeIf { wire.looking })?.let { Words(it, style = type.small, color = shade.mute, lines = 1) }
                 }
                 Glyph(Icons.ChevronDown, color = shade.mute, size = 16.dp)
             }
@@ -142,7 +145,10 @@ class ChatsScreen : Screen() {
             TabsButton(wire)
             HomeDoors.settings?.let { door -> IconButton(Icons.Settings, "Settings") { nav.push(door()) } }
         }
-        if (computers) ComputerSheet { computers = false }
+        if (computers) ComputerSheet({ computers = false }) {
+            computers = false
+            App.computers.choose(it)
+        }
     }
 
     @OptIn(ExperimentalMaterial3Api::class)
@@ -178,12 +184,15 @@ class ChatsScreen : Screen() {
                     }
                 }
                 when {
+                    wire.nowhere -> item("nowhere") {
+                        Empty("No chats yet", Local.why) { TextButton("Add a computer") { nav.push(PairScreen()) } }
+                    }
                     shelf.chats == null && shelf.trouble != null -> item("trouble") {
                         Empty("The chats could not be loaded", shelf.trouble) { TextButton("Try again") { shelf.load() } }
                     }
                     shelf.chats == null && wire.ready -> item("loading") { Empty("Loading chats") }
                     shelf.chats == null -> item("offline") {
-                        Empty("Connecting to ${title(wire)}", (wire.link as? Link.Trying)?.why) { TextButton("Try again") { wire.hurry() } }
+                        Empty(if (wire.here) "Starting Gray on this phone" else "Connecting to ${title(wire)}", (wire.link as? Link.Trying)?.why) { TextButton("Try again") { wire.hurry() } }
                     }
                     groups.isEmpty() -> item("empty") { Empty(if (shelf.archived) "No archived chats" else "No chats yet") }
                 }
@@ -202,6 +211,7 @@ class ChatsScreen : Screen() {
 
     @Composable
     private fun doors(wire: Wire, tabs: Tabs, nav: Nav): List<Door> {
+        if (wire.nowhere) return listOf(Door("New", Icons.Plus) { tabs.fresh(nav) })
         val pages = HomeDoors.pages?.invoke(wire).orEmpty()
         val made = buildMap {
             if (!wire.looking) put("new", Door("New", Icons.Plus) { tabs.fresh(nav) })
@@ -238,10 +248,11 @@ fun name(chat: JsonObject) = listOf("title", "first_user_text", "last_user_text"
     chat.text(key)?.lineSequence()?.map { it.trim() }?.firstOrNull { it.isNotEmpty() }
 } ?: "Untitled"
 
-fun connection(link: Link) = when (link) {
+fun connection(wire: Wire) = when (wire.link) {
     is Link.Ready -> null
     is Link.Refused -> "Disconnected"
-    else -> "Connecting"
+    is Link.Off -> if (wire.nowhere) "No computer yet" else if (wire.here) "Not running" else "Connecting"
+    else -> if (wire.here) "Starting" else "Connecting"
 }
 
 fun ago(at: Long?): String? {

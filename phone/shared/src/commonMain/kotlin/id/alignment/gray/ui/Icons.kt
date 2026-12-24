@@ -39,6 +39,7 @@ object Icons {
     val Close by lazy { drawn("M6 6L18 18M18 6L6 18" to true) }
     val Columns by lazy { drawn("M4 4H20V20H4ZM12 4V20" to true) }
     val Compose by lazy { drawn("M11.5 4.5H4.5V19.5H19.5V12.5M17.5 3.5L20.5 6.5L12.5 14.5H9.5V11.5Z" to true) }
+    val Computer by lazy { drawn("M3.5 4.5H20.5V16H3.5ZM12 16V20M8 20H16" to true) }
     val Copy by lazy { drawn("M8.5 8.5H20.5V20.5H8.5ZM15.5 8.5V3.5H3.5V15.5H8.5" to true) }
     val Database by lazy { drawn("M4 6L8 3.5H16L20 6L16 8.5H8ZM4 6V18L8 20.5H16L20 18V6M4 12L8 14.5H16L20 12" to true) }
     val DiscordSource by lazy { drawn("M4 4.5H20V16.5H11.5L6.5 20.5V16.5H4Z" to true) }
@@ -57,6 +58,7 @@ object Icons {
     val Minus by lazy { drawn("M4 12H20" to true) }
     val More by lazy { drawn("M3 10.25H6.5V13.75H3ZM10.25 10.25H13.75V13.75H10.25ZM17.5 10.25H21V13.75H17.5Z" to false) }
     val PanelLeft by lazy { drawn("M4 4H20V20H4ZM9.5 4V20" to true) }
+    val Phone by lazy { drawn("M7 3H17V21H7ZM11 18H13" to true) }
     val Pin by lazy { drawn("M7.5 4H16.5M9.5 4V10L6.5 15H17.5L14.5 10V4M12 15V21" to true) }
     val Plug by lazy { drawn("M9 3V8M15 3V8M6 8H18V11.5L15 16.5H9L6 11.5ZM12 16.5V21" to true) }
     val Plus by lazy { drawn("M12 4.5V19.5M4.5 12H19.5" to true) }

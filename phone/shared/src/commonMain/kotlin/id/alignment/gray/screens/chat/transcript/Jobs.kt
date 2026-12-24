@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import id.alignment.gray.screens.home.title
 import id.alignment.gray.ui.Bar
 import id.alignment.gray.ui.Empty
 import id.alignment.gray.ui.Glyph
@@ -50,8 +51,8 @@ import kotlinx.serialization.json.JsonObject
 
 fun connection(chat: Chat) = when (chat.wire.link) {
     is Link.Ready -> null
-    is Link.Refused -> "${chat.wire.computer.name} no longer accepts this device."
-    is Link.Off, is Link.Trying -> if (chat.loaded) "Lost the connection to ${chat.wire.computer.name}. Reconnecting." else null
+    is Link.Refused -> "${title(chat.wire)} no longer accepts this device."
+    is Link.Off, is Link.Trying -> if (chat.loaded) "Lost the connection to ${title(chat.wire)}. Reconnecting." else null
 }
 
 @Composable

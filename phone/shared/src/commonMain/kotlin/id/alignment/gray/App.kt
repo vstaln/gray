@@ -6,9 +6,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import id.alignment.gray.screens.ChatScreen
 import id.alignment.gray.screens.ChatsScreen
 import id.alignment.gray.screens.PairScreen
+import id.alignment.gray.screens.home.Tabs
 import id.alignment.gray.screens.join
 import id.alignment.gray.ui.LocalNav
 import id.alignment.gray.ui.Look
@@ -16,7 +19,11 @@ import id.alignment.gray.ui.Nav
 import id.alignment.gray.ui.Stage
 import id.alignment.gray.ui.shade
 import id.alignment.gray.wire.Computers
+import id.alignment.gray.wire.Link
+import id.alignment.gray.wire.Local
 import id.alignment.gray.wire.Ticket
+import id.alignment.gray.wire.Wire
+import id.alignment.gray.wire.nowhere
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,24 +35,48 @@ object App {
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val computers by lazy { Computers(scope) }
-    val nav by lazy { Nav(if (computers.current == null) PairScreen() else ChatsScreen()) }
+    val nav by lazy { Nav(ChatsScreen()) }
 
     fun open(link: String) {
         val ticket = Ticket.read(link) ?: return
-        if (nav.deep || computers.current != null) nav.push(PairScreen(ticket)) else nav.reset(PairScreen(ticket))
+        begin
+        nav.push(PairScreen(ticket))
     }
 
-    fun seen(on: Boolean) = computers.wires.forEach {
+    val begin by lazy { Tabs.of(computers.current).fresh(nav) }
+
+    fun go(wire: Wire) {
+        val old = computers.current
+        if (old === wire && nav.top is ChatScreen) return wire.hurry()
+        val draft = Tabs.of(old).current?.takeIf { it.blank && old !== wire }?.screen?.draft
+        val text = draft?.text?.takeIf { it.isNotBlank() }
+        draft?.text = ""
+        computers.choose(wire)
+        nav.reset(ChatsScreen())
+        Tabs.of(wire).fresh(nav, text = text)
+    }
+
+    fun halt() {
+        val here = computers.here ?: return
+        here.stop()
+        Local.stop()
+        if (here.visible) here.hurry()
+    }
+
+    fun seen(on: Boolean) = computers.all.forEach {
         it.visible = on
-        if (on) it.hurry()
+        if (on && (it.link != Link.Off || it === computers.current)) it.hurry()
     }
 }
 
 @Composable
 fun Gray() = Look {
+    remember { App.begin }
     CompositionLocalProvider(LocalNav provides App.nav) {
         Box(Modifier.fillMaxSize().background(shade.page)) { Stage(App.nav) }
-        val none = App.computers.wires.isEmpty()
-        LaunchedEffect(none) { if (none && App.nav.top !is PairScreen) App.nav.reset(PairScreen()) }
+        val current = App.computers.current
+        LaunchedEffect(current) {
+            if (App.nav.any { it is ChatScreen && it.wire !in App.computers.all && !it.wire.nowhere }) App.nav.reset(ChatsScreen())
+        }
     }
 }

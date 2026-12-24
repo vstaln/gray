@@ -20,6 +20,8 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import id.alignment.gray.screens.chat.Note
+import id.alignment.gray.App
+import id.alignment.gray.screens.home.Computers
 import id.alignment.gray.screens.home.Tabs
 import id.alignment.gray.screens.work.BranchSheet
 import id.alignment.gray.ui.Icons
@@ -43,7 +45,7 @@ fun Pages(seat: Seat) {
     if (page == null) return
     if (page == Page.Branch) return BranchSheet(seat.wire, seat.cwd, seat.branch, seat::move, { seat.act { seat.twig() } }) { seat.page = null }
     val close = { if (seat.page == page) seat.page = null }
-    val full = page in setOf(Page.Models, Page.Folder, Page.History, Page.Account)
+    val full = page in setOf(Page.Models, Page.Join, Page.Folder, Page.History, Page.Account)
     Sheet({ close() }, full) {
         Column(Modifier.imePadding()) {
             when (page) {
@@ -54,6 +56,14 @@ fun Pages(seat: Seat) {
                 Page.Account -> AccountSheet(seat) { close() }
                 Page.Limits -> LimitsSheet(seat) { close() }
                 Page.Usage -> UsageSheet(seat)
+                Page.Where -> {
+                    Heading("Where Gray runs")
+                    Computers(close) {
+                        close()
+                        App.go(it)
+                    }
+                }
+                Page.Join -> JoinSheet(seat) { close() }
                 Page.Folder -> FolderSheet(seat) { close() }
                 Page.Branch -> {}
                 Page.More -> MoreSheet(seat) { close() }

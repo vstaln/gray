@@ -62,6 +62,7 @@ import id.alignment.gray.screens.chat.transcript.UserLine
 import id.alignment.gray.screens.chat.transcript.View
 import id.alignment.gray.screens.chat.transcript.connection
 import id.alignment.gray.screens.chat.transcript.turns
+import id.alignment.gray.screens.home.title
 import id.alignment.gray.ui.Empty
 import id.alignment.gray.ui.Glyph
 import id.alignment.gray.ui.Icons
@@ -253,7 +254,7 @@ private fun Rows(page: Page, find: Find?, onHold: (Item.User) -> Unit) {
             when {
                 chat.loaded -> {}
                 chat.trouble != null -> Empty("This chat could not be opened") { TextButton("Try again") { chat.retry() } }
-                !chat.wire.ready -> Empty("Not connected to ${chat.wire.computer.name}") { TextButton("Try again") { chat.retry() } }
+                !chat.wire.ready -> Empty("Not connected to ${title(chat.wire)}") { TextButton("Try again") { chat.retry() } }
                 else -> Spin()
             }
         }

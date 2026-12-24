@@ -6,3 +6,4 @@ local.properties
 debug.keystore
 ios/Gray.xcodeproj/
 ios/Gray/Info.plist
+app/src/main/jniLibs/

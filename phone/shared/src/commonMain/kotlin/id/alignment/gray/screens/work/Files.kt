@@ -43,6 +43,7 @@ import id.alignment.gray.ui.TextButton
 import id.alignment.gray.ui.nav
 import id.alignment.gray.ui.shade
 import id.alignment.gray.ui.type
+import id.alignment.gray.wire.whom
 import id.alignment.gray.wire.Trouble
 import id.alignment.gray.wire.Wire
 import id.alignment.gray.wire.long
@@ -80,13 +81,13 @@ class FilesScreen(private val wire: Wire, private val cwd: String, private val d
         LaunchedEffect(open, wire.ready) { if (wire.ready && !wire.looking) load() }
         val folder = cwd.trimEnd('/').substringAfterLast('/').ifEmpty { "/" }
         Column(Modifier.fillMaxSize().background(shade.page)) {
-            Bar("Files in $folder", nav::back, connection(wire.link))
+            Bar("Files in $folder", nav::back, connection(wire))
             val now = leaves
             val why = trouble
             when {
                 wire.looking -> Empty("This phone can only look at chats")
                 now == null && why != null && wire.ready -> Empty("The files could not be read", why) { TextButton("Try again") { scope.launch { load() } } }
-                now == null -> Empty(if (wire.ready) "Loading files" else "Connecting to your computer")
+                now == null -> Empty(if (wire.ready) "Loading files" else "Connecting to ${wire.whom}")
                 else -> PullToRefreshBox(pulled, { pulled = true; scope.launch { load(); pulled = false } }) {
                     LazyColumn(Modifier.fillMaxSize(), list, WindowInsets.navigationBars.asPaddingValues()) {
                         if (now.isEmpty()) item { Empty("This folder is empty") }

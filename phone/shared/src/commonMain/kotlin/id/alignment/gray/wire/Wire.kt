@@ -58,7 +58,9 @@ private class Line {
     }
 }
 
-class Wire(val computer: Computer, private val scope: CoroutineScope, private val refused: () -> Unit) {
+class Wire(
+    val computer: Computer, private val scope: CoroutineScope, private val wake: suspend () -> Unit = {}, private val refused: () -> Unit,
+) {
     var link by mutableStateOf<Link>(Link.Off)
         private set
     var working by mutableStateOf(emptySet<String>())
@@ -87,6 +89,7 @@ class Wire(val computer: Computer, private val scope: CoroutineScope, private va
     private val watchers = LinkedHashSet<(Boolean) -> Unit>()
 
     fun start() {
+        if (nowhere) return
         if (keeper?.isActive == true) return
         keeper = scope.launch {
             while (true) {
@@ -115,7 +118,7 @@ class Wire(val computer: Computer, private val scope: CoroutineScope, private va
     }
 
     fun hurry() {
-        if (link == Link.Refused) return
+        if (link == Link.Refused || nowhere) return
         tries = 0
         if (ready && now() - heard > 25_000) drop(null)
         if (!ready) {
@@ -157,7 +160,7 @@ class Wire(val computer: Computer, private val scope: CoroutineScope, private va
 
     suspend fun ask(op: String, seconds: Long = 100, build: JsonObjectBuilder.() -> Unit = {}): JsonObject =
         withContext(Dispatchers.Main.immediate) {
-            if (!ready) throw Trouble("Not connected to your computer.")
+            if (!ready) throw Trouble("Not connected to $whom.")
             val id = next()
             val answer = CompletableDeferred<JsonObject>()
             waiting[id] = answer
@@ -168,7 +171,7 @@ class Wire(val computer: Computer, private val scope: CoroutineScope, private va
                 if (!said.yes("ok")) throw Trouble(said.text("error") ?: "That did not work.")
                 said
             } catch (_: TimeoutCancellationException) {
-                throw Trouble("Your computer took too long to answer.")
+                throw Trouble("${whom.replaceFirstChar { it.uppercase() }} took too long to answer.")
             } finally {
                 waiting.remove(id)
             }
@@ -206,6 +209,8 @@ class Wire(val computer: Computer, private val scope: CoroutineScope, private va
         line.job = scope.launch {
             var why: String? = null
             try {
+                wake()
+                heard = now()
                 web.webSocket(computer.url.replaceFirst("http", "ws") + "/socket", { header("Origin", computer.url) }) {
                     val sender = launch { for (text in line.out) send(Frame.Text(text)) }
                     for (frame in incoming) {

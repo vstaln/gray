@@ -55,6 +55,7 @@ import id.alignment.gray.ui.nav
 import id.alignment.gray.ui.shade
 import id.alignment.gray.ui.type
 import id.alignment.gray.wire.Trouble
+import id.alignment.gray.wire.here
 import id.alignment.gray.wire.objects
 import id.alignment.gray.wire.row
 import id.alignment.gray.wire.text
@@ -196,11 +197,7 @@ fun ColumnScope.ModelSheet(seat: Seat, onClose: () -> Unit) {
     val catalog = stock.catalog
     val rows = remember(catalog, lane, search.isBlank(), stock.recent, seat.model, seat.provider) {
         if (catalog == null) return@remember null
-        val offers = stock.offers.map { offer ->
-            Pick(offer.text("name").orEmpty(), OFFERS, Icons.Plus, key = "offer ${offer.text("id")}") {
-                joining = Joining(offer.text("id").orEmpty(), offer.text("name").orEmpty(), offer.text("key_url"), if (offer.text("needs") == "key") Need.Key else Need.Nothing)
-            }
-        } + Pick("Custom server", OFFERS, Icons.Plus, key = "offer") { joining = Joining("", "server", null, Need.Address) }
+        val offers = stock.joins { joining = it }
         val all = { providers.flatMap { provider -> provider.objects("models").map { pick(provider, it) } } }
         when {
             search.isNotBlank() -> all() + offers
@@ -229,6 +226,42 @@ fun ColumnScope.ModelSheet(seat: Seat, onClose: () -> Unit) {
             item(OFFERS) { Chip(OFFERS, on = lane == OFFERS) { seat.lane = OFFERS } }
         }
     }
+}
+
+private fun Stock.joins(open: (Joining) -> Unit) = offers.sortedBy { it.text("needs") != "sign_in" }.map { offer ->
+    val (id, name, needs) = listOf("id", "name", "needs").map { offer.text(it).orEmpty() }
+    val under = when (needs) {
+        "sign_in" -> "Sign in"
+        "key" -> "API key"
+        else -> "No key needed"
+    }
+    Pick(name, under, Icons.Plus, key = "offer $id") {
+        open(Joining(id, name, offer.text("key_url"), if (needs == "key") Need.Key else Need.Nothing))
+    }
+} + Pick("Custom server", "Address, with or without a key", Icons.Plus, key = "offer") { open(Joining("", "server", null, Need.Address)) }
+
+@Composable
+fun ColumnScope.JoinSheet(seat: Seat, onClose: () -> Unit) {
+    val stock = seat.stock
+    val scope = rememberCoroutineScope()
+    var joining by remember { mutableStateOf<Joining?>(null) }
+    joining?.let { form ->
+        Connect(seat, form, { joining = null }) { provider ->
+            joining = null
+            seat.lane = provider
+            scope.launch {
+                stock.models(seat.cwd, true)
+                if (stock.current() == null) seat.page = Page.Models else onClose()
+            }
+        }
+        return
+    }
+    Heading("Connect a model")
+    Words(
+        "Gray needs a model to answer. Sign in or paste an API key. Your message stays in the box.",
+        Modifier.padding(18.dp, 0.dp, 18.dp, 10.dp), color = shade.mute,
+    )
+    Picks("Provider", remember(stock.catalog) { stock.joins { joining = it } }, "Loading providers")
 }
 
 @Composable
@@ -299,7 +332,7 @@ private fun Connect(seat: Seat, form: Joining, onBack: () -> Unit, onDone: (Stri
     Column(Modifier.verticalScroll(rememberScrollState()).padding(18.dp, 0.dp, 18.dp, 24.dp), Arrangement.spacedBy(12.dp)) {
         val run = form.run
         if (run != null) {
-            Words("Sign in with this command on your computer, then connect again.")
+            Words(if (seat.wire.here) "Sign in with this command in the terminal, then connect again." else "Sign in with this command on your computer, then connect again.")
             Words(run, Modifier.fillMaxWidth().clip(corner).background(shade.code).padding(12.dp), type.code)
             val typedIn = Doors.typed
             if (typedIn != null) TextButton("Open the terminal", Modifier.fillMaxWidth()) { nav.push(typedIn(seat.wire, seat.cwd, "$run\r")) }

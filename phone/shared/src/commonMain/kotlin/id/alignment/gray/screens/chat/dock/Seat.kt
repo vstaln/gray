@@ -8,15 +8,20 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import id.alignment.gray.App
 import id.alignment.gray.Store
 import id.alignment.gray.screens.chat.Draft
 import id.alignment.gray.screens.home.HomeDoors
 import id.alignment.gray.ui.Screen
 import id.alignment.gray.wire.Chat
+import id.alignment.gray.wire.Link
 import id.alignment.gray.wire.Trouble
 import id.alignment.gray.wire.Wire
+import id.alignment.gray.wire.here
 import id.alignment.gray.wire.long
+import id.alignment.gray.wire.nowhere
+import id.alignment.gray.wire.origin
 import id.alignment.gray.wire.text
 import id.alignment.gray.wire.yes
 import kotlin.io.encoding.Base64
@@ -25,14 +30,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.put
 
-enum class Page { Attach, History, Models, Effort, Account, Limits, Usage, Folder, Branch, More }
+enum class Page { Where, Join, Attach, History, Models, Effort, Account, Limits, Usage, Folder, Branch, More }
 
 data class Flash(val text: String, val bad: Boolean, val more: String? = null, val act: (() -> Unit)? = null)
 
@@ -54,9 +61,16 @@ class Seat(val wire: Wire, val draft: Draft, first: Chat?, folder: String?) {
         private set
     var talk by mutableStateOf(first?.let(::reach))
         private set
-    var folder by mutableStateOf(folder ?: wire.home ?: "~")
+    private var chosen by mutableStateOf(folder)
+    val folder get() = chosen ?: wire.origin ?: "~"
+    private var shown by mutableStateOf<Page?>(null)
+    var page
+        get() = shown
+        set(to) {
+            shown = if (to != null && wire.nowhere) Page.Where else to
+        }
+    var starting by mutableStateOf(false)
         private set
-    var page by mutableStateOf<Page?>(null)
     var flash by mutableStateOf<Flash?>(null)
     var meter by mutableStateOf(Meter())
     var stirred by mutableStateOf(false)
@@ -101,7 +115,7 @@ class Seat(val wire: Wire, val draft: Draft, first: Chat?, folder: String?) {
         chat?.leave()
         chat = null
         talk = null
-        folder = to
+        chosen = to
         branch = null
         saved = ""
         keep()
@@ -109,6 +123,7 @@ class Seat(val wire: Wire, val draft: Draft, first: Chat?, folder: String?) {
     }
 
     suspend fun twig() {
+        if (wire.here) return
         branch = runCatching { wire.run(cwd, "git", "branch", "--show-current") }.getOrNull()?.takeIf { it.ok }?.out?.trim()?.ifEmpty { null }
     }
 
@@ -208,6 +223,7 @@ class Seat(val wire: Wire, val draft: Draft, first: Chat?, folder: String?) {
         val files = draft.files.toList()
         val notes = draft.notes.toList()
         if (text.isEmpty() && files.isEmpty() && notes.isEmpty()) return
+        if (wire.nowhere) return run { page = Page.Where }
         if (busy) return tell("Wait until the files have been sent.")
         if (files.isEmpty() && notes.isEmpty() && slash.matches(text)) when (route(text, open, back)) {
             null -> return
@@ -219,6 +235,7 @@ class Seat(val wire: Wire, val draft: Draft, first: Chat?, folder: String?) {
             }
             false -> Unit
         }
+        if (blank && !modelled()) return
         Past.add(wire, text, files)
         draft.text = ""
         draft.files.clear()
@@ -228,6 +245,29 @@ class Seat(val wire: Wire, val draft: Draft, first: Chat?, folder: String?) {
         val chat = start()
         chat.trouble = null
         chat.say((listOf(text) + notes.map { it.quoted() }).filter { it.isNotBlank() }.joinToString("\n\n"), files)
+    }
+
+    private fun modelled(): Boolean {
+        if (stock.providers.isNotEmpty()) return true
+        if (stock.catalog != null) {
+            page = Page.Join
+            return false
+        }
+        if (!wire.ready && !wire.here) return true
+        if (!starting) App.scope.launch {
+            starting = true
+            withTimeoutOrNull(30_000) {
+                snapshotFlow { wire.ready }.first { it }
+                stock.models(cwd)
+            }
+            starting = false
+            when {
+                stock.catalog == null -> tell(stock.wrong ?: (wire.link as? Link.Trying)?.why ?: "Gray did not start. Try again.", true)
+                stock.providers.isEmpty() -> page = Page.Join
+                else -> submit(App.nav::push, App.nav::back)
+            }
+        }
+        return false
     }
 
     private fun route(text: String, open: (Screen) -> Unit, back: () -> Unit): Boolean? {
@@ -268,7 +308,7 @@ class Seat(val wire: Wire, val draft: Draft, first: Chat?, folder: String?) {
     }
 
     private fun page(name: String, open: (Screen) -> Unit) =
-        Doors.page?.invoke(name, wire)?.let(open) ?: tell("/$name is not on the phone yet. Use it in Gray on your computer.")
+        Doors.page?.invoke(name, wire)?.let(open) ?: tell("/$name is not in the app yet.")
 }
 
 suspend fun Wire.upload(file: Picked, step: (ByteArray, Float) -> Unit): String {

@@ -130,7 +130,7 @@ object Errands {
                 put("session", id)
                 cwd?.let { put("cwd", it) }
             }
-            withTimeoutOrNull(90_000) { done.await() } ?: throw Trouble("Your computer took too long to answer.")
+            withTimeoutOrNull(90_000) { done.await() } ?: throw Trouble("Gray took too long to answer.")
         } finally {
             unwatch()
             wire.unlisten(sub)

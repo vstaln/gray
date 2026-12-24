@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import id.alignment.gray.screens.chat.dock.Busy
 import id.alignment.gray.screens.chat.dock.Composer
 import id.alignment.gray.screens.chat.dock.Flash
 import id.alignment.gray.screens.chat.dock.Pages
@@ -61,6 +62,7 @@ fun Dock(seat: Seat, modifier: Modifier = Modifier) = Column(modifier) {
         LaunchedEffect(chat, chat.usage) { chat.usage?.let { seat.meter = seat.meter.step(it) } }
         chat.trouble?.let { Words(it, Modifier.padding(18.dp, 6.dp).semantics { liveRegion = LiveRegionMode.Polite }, color = shade.del) }
     }
+    if (seat.starting) Busy("Starting Gray on this phone")
     seat.flash?.let { Said(seat, it) }
     Standing(seat)
     val ask = chat?.items?.let { items -> remember(items) { derivedStateOf { items.lastOrNull { it is Item.Ask } as? Item.Ask } } }?.value

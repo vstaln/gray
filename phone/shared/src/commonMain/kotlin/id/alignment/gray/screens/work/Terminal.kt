@@ -79,6 +79,7 @@ import id.alignment.gray.ui.Words
 import id.alignment.gray.ui.nav
 import id.alignment.gray.ui.shade
 import id.alignment.gray.ui.type
+import id.alignment.gray.wire.whom
 import id.alignment.gray.wire.Wire
 import id.alignment.gray.wire.row
 import id.alignment.gray.wire.with
@@ -186,7 +187,7 @@ class TerminalScreen(private val wire: Wire, private val cwd: String, private va
         DisposableEffect(Unit) { onDispose { board.hide() } }
         Back(picked) { term.unpick() }
 
-        Bar("Terminal", nav::back, connection(wire.link) ?: cwd.trimEnd('/').substringAfterLast('/')) {
+        Bar("Terminal", nav::back, connection(wire) ?: cwd.trimEnd('/').substringAfterLast('/')) {
             IconButton(Icons.Close, "Close the terminal", enabled = wire.ready) { term.close() }
         }
         Column(Modifier.weight(1f).imePadding().navigationBarsPadding()) {
@@ -196,7 +197,7 @@ class TerminalScreen(private val wire: Wire, private val cwd: String, private va
                 val why = term.trouble
                 when {
                     why != null -> Empty(why, modifier = Modifier.background(shade.page)) { TextButton("Try again") { term.join() } }
-                    !term.live -> Empty(if (wire.ready) "Starting the shell" else "Connecting to your computer")
+                    !term.live -> Empty(if (wire.ready) "Starting the shell" else "Connecting to ${wire.whom}")
                 }
             }
             if (picked) Row(Modifier.fillMaxWidth().background(shade.frame), verticalAlignment = Alignment.CenterVertically) {

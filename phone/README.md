@@ -29,6 +29,13 @@ open Gray.xcodeproj
 
 To run it on a real iPhone, choose your own team under Signing in Xcode.
 
+## Where Gray runs
+
+The app opens into a new chat. The place chip above the message box picks where that chat runs.
+
+- **On an Android phone:** Gray itself can run inside the app on arm64 phones. This needs `libgray.so`, `libremote.so`, `libchatgpt.so` and `libopen.so` in `app/src/main/jniLibs/arm64-v8a`. They are not in this repository, so an app built from it only connects to computers. There is no git, Node or Python on the phone.
+- **On an iPhone:** iOS does not let an app start other programs, so chats always run on a computer.
+
 ## Connect to a computer
 
 Run `gray remote pair` on the computer and scan the code it shows. The phone reaches the computer through Tailscale.

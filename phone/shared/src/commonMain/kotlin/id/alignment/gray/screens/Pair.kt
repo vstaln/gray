@@ -1,6 +1,5 @@
 package id.alignment.gray.screens
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,7 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -23,15 +22,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import id.alignment.gray.App
 import id.alignment.gray.Scanner
-import id.alignment.gray.res.Res
-import id.alignment.gray.res.athena
-import id.alignment.gray.res.athena_paper
 import id.alignment.gray.ui.Bar
 import id.alignment.gray.ui.Field
 import id.alignment.gray.ui.Screen
@@ -44,7 +38,6 @@ import id.alignment.gray.ui.shade
 import id.alignment.gray.ui.type
 import id.alignment.gray.wire.Ticket
 import id.alignment.gray.wire.Trouble
-import org.jetbrains.compose.resources.painterResource
 
 class PairScreen(private val ticket: Ticket? = null) : Screen() {
     @Composable
@@ -71,9 +64,9 @@ class PairScreen(private val ticket: Ticket? = null) : Screen() {
             val now = using ?: return@LaunchedEffect
             trouble = null
             try {
-                computers.pair(now) { code = it }
+                val wire = computers.pair(now) { code = it }
                 computers.lost = null
-                nav.reset(ChatsScreen())
+                App.go(wire)
             } catch (why: Trouble) {
                 trouble = why.message
                 code = null
@@ -82,18 +75,11 @@ class PairScreen(private val ticket: Ticket? = null) : Screen() {
         }
 
         val shown = code
-        val page = shade.page
-        Box(Modifier.fillMaxSize().background(page)) {
-            if (!scanning) Box(Modifier.align(Alignment.TopCenter).widthIn(max = 560.dp).fillMaxWidth().aspectRatio(1080f / 1140f)) {
-                Image(
-                    painterResource(if (shade.dark) Res.drawable.athena else Res.drawable.athena_paper), null,
-                    Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
-                )
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to page.copy(alpha = 0.35f), 0.2f to page.copy(alpha = 0f), 0.6f to page.copy(alpha = 0f), 1f to page)))
-            }
+        Column(Modifier.fillMaxSize().background(shade.page)) {
+            Bar("Add a computer", nav::back)
             Column(
-                Modifier.align(Alignment.BottomCenter).widthIn(max = 480.dp).fillMaxWidth().safeDrawingPadding().imePadding()
-                    .verticalScroll(rememberScrollState()).padding(24.dp),
+                Modifier.widthIn(max = 480.dp).fillMaxWidth().weight(1f).align(Alignment.CenterHorizontally).navigationBarsPadding().imePadding()
+                    .verticalScroll(rememberScrollState()).padding(18.dp, 10.dp, 18.dp, 24.dp),
                 Arrangement.spacedBy(16.dp),
             ) {
                 if (using != null) {
@@ -107,9 +93,8 @@ class PairScreen(private val ticket: Ticket? = null) : Screen() {
                         code = null
                     }
                 } else {
-                    Words("Connect your computer", style = type.large)
                     computers.lost?.let { Words("This phone was disconnected from $it.", color = shade.del) }
-                    Words("Run this on your computer, then scan the code it shows.", color = shade.mute)
+                    Words("Run this on the computer, then scan the code it shows.", color = shade.mute)
                     Box(Modifier.fillMaxWidth().clip(corner).background(shade.frame).padding(16.dp, 14.dp)) {
                         Words("gray remote pair", style = type.code.copy(fontSize = 15.sp))
                     }
@@ -132,7 +117,6 @@ class PairScreen(private val ticket: Ticket? = null) : Screen() {
                     }
                 }
             }
-            if (nav.deep) Bar("Add a computer", nav::back)
         }
     }
 }

@@ -40,7 +40,7 @@ class ChatScreen(val wire: Wire, session: String?, cwd: String?, private val tit
         val chat = seat.chat
         Column(Modifier.fillMaxSize().background(shade.page).navigationBarsPadding().imePadding()) {
             val tab = Tabs.of(wire).all.find { it.screen === this@ChatScreen }
-            Bar(tab?.title(Shelf.of(wire)) ?: title, nav::back, connection(wire.link) ?: seat.cwd.substringAfterLast('/')) {
+            Bar(tab?.title(Shelf.of(wire)) ?: title, nav::back, connection(wire) ?: seat.cwd.substringAfterLast('/')) {
                 Gauge(seat)
                 TabsButton(wire)
                 IconButton(Icons.More, "Chat options") { seat.page = Page.More }

@@ -63,7 +63,9 @@ import id.alignment.gray.ui.corner
 import id.alignment.gray.ui.nav
 import id.alignment.gray.ui.shade
 import id.alignment.gray.ui.type
+import id.alignment.gray.wire.Local
 import id.alignment.gray.wire.Wire
+import id.alignment.gray.wire.here
 import id.alignment.gray.wire.text
 
 @Composable
@@ -162,9 +164,9 @@ fun TabsSheet(wire: Wire, onClose: () -> Unit) = Sheet(onClose, true) {
 }
 
 @Composable
-fun ComputerSheet(onClose: () -> Unit) = Sheet(onClose, true) {
-    Words("Computers", Modifier.padding(18.dp, 0.dp, 18.dp, 8.dp), type.title)
-    Computers(onClose, onClose)
+fun ComputerSheet(onClose: () -> Unit, onChoose: (Wire) -> Unit) = Sheet(onClose, true) {
+    Words("Where Gray runs", Modifier.padding(18.dp, 0.dp, 18.dp, 8.dp), type.title)
+    Computers(onClose, onChoose)
 }
 
 class ComputersScreen : Screen() {
@@ -172,26 +174,28 @@ class ComputersScreen : Screen() {
     override fun Show() = Column(Modifier.fillMaxSize().background(shade.page)) {
         val nav = nav
         Bar("Computers", nav::back)
-        Computers({}) { nav.reset(ChatsScreen()) }
+        Computers({}) {
+            App.computers.choose(it)
+            nav.reset(ChatsScreen())
+        }
     }
 }
 
 @Composable
-private fun Computers(onClose: () -> Unit, onChoose: () -> Unit) {
+fun Computers(onClose: () -> Unit, onChoose: (Wire) -> Unit) {
     val nav = nav
     var gone by remember { mutableStateOf<Wire?>(null) }
     Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding()) {
-        App.computers.wires.forEach { wire ->
+        App.computers.all.forEach { wire ->
             val now = wire === App.computers.current
             ListRow(
-                title(wire), under = connection(wire.link) ?: if (wire.looking) "Connected, view only" else "Connected", picked = now,
-                end = { IconButton(Icons.Close, "Remove ${title(wire)}", color = shade.mute) { gone = wire } },
-            ) {
-                App.computers.choose(wire)
-                wire.hurry()
-                onChoose()
-            }
+                title(wire), picked = now,
+                under = if (wire.here) listOfNotNull(connection(wire).takeIf { now }, Local.lacks).joinToString(". ")
+                else connection(wire) ?: if (wire.looking) "Connected, view only" else "Connected",
+                end = { if (!wire.here) IconButton(Icons.Close, "Remove ${title(wire)}", color = shade.mute) { gone = wire } },
+            ) { onChoose(wire) }
         }
+        Local.why?.let { Words(it, Modifier.padding(18.dp, 10.dp), color = shade.mute) }
         ListRow("Add a computer", icon = Icons.Plus) { onClose(); nav.push(PairScreen()) }
     }
     gone?.let { wire ->
@@ -209,4 +213,4 @@ private fun Computers(onClose: () -> Unit, onChoose: () -> Unit) {
     }
 }
 
-fun title(wire: Wire) = wire.welcome?.text("computer") ?: wire.computer.name
+fun title(wire: Wire) = if (wire.here) wire.computer.name else wire.welcome?.text("computer") ?: wire.computer.name

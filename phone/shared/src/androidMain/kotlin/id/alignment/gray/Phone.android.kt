@@ -1,14 +1,19 @@
 package id.alignment.gray
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
+import android.graphics.Bitmap
 import android.os.Build
+import android.os.PowerManager
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalView
 import androidx.core.content.edit
 import androidx.core.view.WindowCompat
@@ -93,3 +98,17 @@ actual fun Bars(dark: Boolean) {
 
 @Composable
 actual fun Back(on: Boolean, act: () -> Unit) = BackHandler(on, act)
+
+actual class Pixels actual constructor(private val wide: Int, private val tall: Int) {
+    private val pages = Array(2) { Bitmap.createBitmap(wide, tall, Bitmap.Config.ARGB_8888) }
+    private val shown = pages.map { it.asImageBitmap() }
+    private var at = 0
+
+    actual fun show(colors: IntArray): ImageBitmap {
+        at = 1 - at
+        pages[at].setPixels(colors, 0, wide, 0, 0, wide, tall)
+        return shown[at]
+    }
+}
+
+actual fun calm() = !ValueAnimator.areAnimatorsEnabled() || context.getSystemService(PowerManager::class.java).isPowerSaveMode

@@ -6,6 +6,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.backhandler.BackHandler
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.ui.window.ComposeUIViewController
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.darwin.Darwin
@@ -19,6 +21,10 @@ import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
+import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.ColorAlphaType
+import org.jetbrains.skia.ColorType
+import org.jetbrains.skia.ImageInfo
 import platform.CoreCrypto.CC_SHA256
 import platform.CoreFoundation.CFDictionaryCreateMutable
 import platform.CoreFoundation.CFDictionaryRef
@@ -33,8 +39,10 @@ import platform.Foundation.CFBridgingRelease
 import platform.Foundation.CFBridgingRetain
 import platform.Foundation.NSData
 import platform.Foundation.NSNumber
+import platform.Foundation.NSProcessInfo
 import platform.Foundation.NSUserDefaults
 import platform.Foundation.create
+import platform.Foundation.isLowPowerModeEnabled
 import platform.Foundation.numberWithBool
 import platform.Foundation.numberWithInt
 import platform.Security.SecAccessControlCreateWithFlags
@@ -62,6 +70,7 @@ import platform.Security.kSecClassKey
 import platform.Security.kSecKeyAlgorithmECDSASignatureMessageX962SHA256
 import platform.Security.kSecPrivateKeyAttrs
 import platform.Security.kSecReturnRef
+import platform.UIKit.UIAccessibilityIsReduceMotionEnabled
 import platform.UIKit.UIApplication
 import platform.UIKit.UIDevice
 import platform.UIKit.UIUserInterfaceStyle
@@ -175,3 +184,15 @@ actual fun Bars(dark: Boolean) = SideEffect {
 actual fun Back(on: Boolean, act: () -> Unit) = BackHandler(on, act)
 
 fun screen(): UIViewController = ComposeUIViewController { Gray() }
+
+actual class Pixels actual constructor(private val wide: Int, private val tall: Int) {
+    private val kind = ImageInfo(wide, tall, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
+    private val bytes = ByteArray(wide * tall * 4)
+
+    actual fun show(colors: IntArray): ImageBitmap {
+        colors.forEachIndexed { at, color -> for (k in 0..3) bytes[at * 4 + k] = (color shr (8 * k)).toByte() }
+        return Bitmap().apply { installPixels(kind, bytes.copyOf(), wide * 4) }.asComposeImageBitmap()
+    }
+}
+
+actual fun calm() = UIAccessibilityIsReduceMotionEnabled() || NSProcessInfo.processInfo.isLowPowerModeEnabled()

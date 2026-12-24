@@ -76,6 +76,8 @@ import id.alignment.gray.ui.corner
 import id.alignment.gray.ui.nav
 import id.alignment.gray.ui.shade
 import id.alignment.gray.ui.type
+import id.alignment.gray.wire.here
+import id.alignment.gray.wire.whom
 import id.alignment.gray.wire.Trouble
 import id.alignment.gray.wire.Wire
 import id.alignment.gray.wire.text
@@ -169,7 +171,7 @@ class ChangesScreen(private val wire: Wire, private val cwd: String, private val
         val nav = nav
         val scope = rememberCoroutineScope()
         var branches by remember { mutableStateOf(false) }
-        LaunchedEffect(turn, from(), wire.ready, wire.working, picked == null) { if (wire.ready && !wire.looking && picked == null) load() }
+        LaunchedEffect(turn, from(), wire.ready, wire.working, picked == null) { if (wire.ready && !wire.looking && !wire.here && picked == null) load() }
         val look = looks[turn]
         val shown by remember(look) {
             derivedStateOf {
@@ -183,7 +185,7 @@ class ChangesScreen(private val wire: Wire, private val cwd: String, private val
         }
         Back(picked != null) { picked = null }
         Column(Modifier.fillMaxSize().background(shade.page)) {
-            Bar("Changes", nav::back, connection(wire.link) ?: cwd.trimEnd('/').substringAfterLast('/')) {
+            Bar("Changes", nav::back, connection(wire) ?: cwd.trimEnd('/').substringAfterLast('/')) {
                 branch?.takeIf { !wire.looking }?.let { name ->
                     Row(
                         Modifier.weight(1f, false).clip(corner).clickable(role = Role.Button) { branches = true }.heightIn(min = 48.dp).padding(horizontal = 8.dp),
@@ -194,7 +196,7 @@ class ChangesScreen(private val wire: Wire, private val cwd: String, private val
                         Glyph(Icons.ChevronDown, size = 14.dp, color = shade.mute)
                     }
                 }
-                IconButton(Icons.Refresh, "Refresh", enabled = wire.ready && !wire.looking && !loading && picked == null) { scope.launch { load() } }
+                IconButton(Icons.Refresh, "Refresh", enabled = wire.ready && !wire.looking && !wire.here && !loading && picked == null) { scope.launch { load() } }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 listOf(false to "Uncommitted", true to "This turn").forEach { (which, label) ->
@@ -211,10 +213,11 @@ class ChangesScreen(private val wire: Wire, private val cwd: String, private val
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
                     wire.looking -> Empty("This phone can only look at chats")
+                    wire.here -> Empty("This phone has no git", "Changes and branches need git. Use a computer for them.")
                     look == null && why != null && wire.ready -> Empty("The changes could not be read", why) {
                         TextButton("Try again") { scope.launch { load() } }
                     }
-                    look == null && !wire.ready -> Empty("Connecting to your computer")
+                    look == null && !wire.ready -> Empty("Connecting to ${wire.whom}")
                     look == null -> Empty("Loading changes")
                     turn && from() == null -> Empty("No turn to compare", "This lists what a turn changed when this phone was in the chat as it began.")
                     look.files.isEmpty() -> Empty("No changes")

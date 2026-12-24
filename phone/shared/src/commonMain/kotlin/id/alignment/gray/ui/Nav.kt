@@ -74,6 +74,8 @@ class Nav(first: Screen) {
         shut(screen)
     }
 
+    fun any(test: (Screen) -> Boolean) = stack.any(test)
+
     operator fun contains(screen: Screen) = screen in stack
 
     private fun shut(screen: Screen) {

@@ -17,6 +17,7 @@ import id.alignment.gray.ui.nav
 import id.alignment.gray.wire.Item
 import id.alignment.gray.wire.Wire
 import id.alignment.gray.wire.json
+import id.alignment.gray.wire.origin
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
@@ -87,7 +88,7 @@ class Tabs private constructor(val wire: Wire) {
     fun open(nav: Nav, chat: Listed, fresh: Boolean = false) = open(nav, chat.id, chat.cwd, chat.title, fresh)
 
     fun fresh(nav: Nav, cwd: String? = null, text: String? = null): Tab {
-        val folder = cwd ?: wire.home
+        val folder = cwd ?: wire.origin
         val tab = all.find { it.blank && it.folder == folder } ?: Tab(null, folder, "New session").also { put(it, true) }
         show(nav, tab)
         text?.let { tab.screen?.draft?.add(it) }
