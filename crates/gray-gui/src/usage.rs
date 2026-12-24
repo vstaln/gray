@@ -85,7 +85,13 @@ impl Usage {
     pub fn saved(&mut self, history: &Value) {
         self.limits(history);
         self.fill(history);
+        let known = self.until.map(|until| until + Duration::from_secs(2));
         self.expire(history);
+        if let Some(model) = history["model"].as_str()
+            && (self.warm_for == 0 || self.until > known)
+        {
+            self.warm_for = named(model);
+        }
         self.lapsed = history["cache_left_ms"].is_null();
     }
 
@@ -157,7 +163,12 @@ impl Usage {
         let moved = self.warm_for != 0 && self.warm_for != named(model);
         let kept = self.cached.is_some() || self.lapsed;
         let cold = kept && (moved || self.left().is_none());
-        (cold && self.used >= HUGE).then(|| tokens(self.used))
+        let why = match moved {
+            true => "New model, nothing cached.",
+            false => "Not cached anymore.",
+        };
+        (cold && self.used >= HUGE)
+            .then(|| format!("{why} Sending bills {} tokens again.", tokens(self.used)))
     }
 
     fn left(&self) -> Option<u64> {

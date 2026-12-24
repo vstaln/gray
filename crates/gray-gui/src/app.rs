@@ -244,6 +244,18 @@ impl Inbox {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Resend {
+    Message,
+    Retry,
+}
+
+fn retries(line: &str) -> bool {
+    line.trim()
+        .strip_prefix('/')
+        .is_some_and(|line| line.split_whitespace().next() == Some("retry"))
+}
+
 #[derive(Default)]
 pub struct Conv {
     pub key: usize,
@@ -272,7 +284,7 @@ pub struct Conv {
     pub provider: String,
     pub effort: String,
     pub usage: Usage,
-    pub warned: bool,
+    pub warned: Option<Resend>,
     pub compacting: Option<u64>,
     pub statuses: Vec<String>,
     pub wake: Option<String>,
@@ -2961,6 +2973,7 @@ impl Gray {
     pub fn reread_after_undo(&mut self, key: usize) {
         if let Some(conv) = self.by_key(key) {
             conv.worked = true;
+            conv.warned = None;
             conv.post("history", json!({"type": "history"}));
             conv.post("status", json!({"type": "status"}));
         }
@@ -3006,7 +3019,7 @@ impl Gray {
             (composer.value().to_string(), composer.cursor())
         };
         if value.trim().is_empty() && self.conv().files.is_empty() {
-            self.conv_mut().warned = false;
+            self.conv_mut().warned = None;
         }
         if !value.is_empty() && self.conv().session.is_none() && !self.conv().loading {
             self.ensure_engine(self.talks[self.at].key, window, cx);
@@ -3692,6 +3705,9 @@ impl Gray {
             self.refocus(window, cx);
         } else if self.settings.is_some() {
             self.act(Act::Settings, window, cx);
+        } else if !self.home && self.conv().warned.is_some() && self.cold(self.at).is_some() {
+            self.conv_mut().warned = None;
+            cx.notify();
         } else if self.conv().running && !self.home {
             self.act(Act::Stop, window, cx);
         } else if self.drawer {
@@ -4292,7 +4308,9 @@ impl Gray {
                 self.conv_mut().stop_job(&id);
             }
             Act::Slash(name) => {
-                self.run_command(&name, window, cx);
+                if !self.holds_cold(&format!("/{name}"), cx) {
+                    self.run_command(&name, window, cx);
+                }
             }
             Act::Mention(path) => self.mention(&path, window, cx),
             Act::Recall(text, files) => self.bring(text, files, window, cx),
@@ -4450,22 +4468,37 @@ impl Gray {
     }
 
     fn holds_cold(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
-        let holds = !text.starts_with('/')
-            && !self.conv().warned
-            && !self.held_elsewhere(self.conv().key)
-            && self.cold(self.at).is_some();
-        self.conv_mut().warned = holds;
-        if holds {
+        let resend = match text.starts_with('/') {
+            false => Some(Resend::Message),
+            true => retries(text).then_some(Resend::Retry),
+        };
+        let held = resend.filter(|resend| {
+            self.conv().warned != Some(*resend)
+                && !self.held_elsewhere(self.conv().key)
+                && self.cold(self.at).is_some()
+        });
+        self.conv_mut().warned = held;
+        if held.is_some() {
+            self.picker = None;
             cx.notify();
         }
-        holds
+        held.is_some()
+    }
+
+    pub fn send_anyway(&mut self, side: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.at = side;
+        if self.conv().warned == Some(Resend::Retry) && !retries(&self.typed_in(side, cx)) {
+            self.act(Act::Slash("retry".into()), window, cx)
+        } else {
+            self.submit(window, cx)
+        }
     }
 
     pub fn carry_on(&mut self, side: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.at = side;
         let mut line = format!("continue {}", self.typed_in(side, cx).trim());
         let conv = self.conv_mut();
-        conv.warned = false;
+        conv.warned = None;
         for file in std::mem::take(&mut conv.files) {
             line.push_str(&format!("\n{}", file.display()));
         }

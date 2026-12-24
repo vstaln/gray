@@ -306,6 +306,12 @@ pub(crate) async fn set_model(
         tui.as_ref().map(|(s, _)| s),
     )
     .await;
+    if let Some(agent) = sess.agent.as_mut()
+        && agent.messages().is_empty()
+        && !sess.pending_history.is_empty()
+    {
+        agent.set_messages(crate::repl::take_pending_history(&mut sess.pending_history));
+    }
     sess.unconfigured = config.model.is_none();
     emit_result(
         id,
