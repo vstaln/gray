@@ -105,27 +105,29 @@ pub(crate) fn key_hints<'k>(
     width: usize,
 ) -> Line<'static> {
     let th = crate::theme::theme();
-    let keys_w = |keys: &[(&str, &str, bool)]| -> usize {
+    let keys_w = |keys: &[(&str, &str, bool)], gap: usize| -> usize {
         keys.iter()
-            .map(|(k, l, _)| k.chars().count() + l.chars().count() + 4)
+            .map(|(k, l, _)| k.chars().count() + l.chars().count() + 1 + gap)
             .sum::<usize>()
+            .saturating_sub(gap)
             + 1
     };
     for drop in drop_order {
-        if keys_w(&keys) <= width {
+        if keys_w(&keys, 2) <= width {
             break;
         }
         keys.retain(|(k, _, _)| k != drop);
     }
+    let gap = " ".repeat(if keys_w(&keys, 3) <= width { 3 } else { 2 });
     let mut spans = vec![Span::raw(" ")];
-    spans.extend(keys.into_iter().flat_map(|(k, label, live)| {
+    spans.extend(keys.into_iter().flat_map(move |(k, label, live)| {
         [
             Span::styled(
                 k.to_string(),
                 Style::default().fg(if live { th.text_soft } else { th.text_faint }),
             ),
             Span::styled(
-                format!(" {label}   "),
+                format!(" {label}{gap}"),
                 Style::default().fg(if live { th.text_dim } else { th.text_faint }),
             ),
         ]
@@ -364,7 +366,7 @@ pub(crate) fn draw_list_picker<T>(
         frame.render_widget(Paragraph::new(Line::from(spans)), row(y));
     }
     frame.render_widget(
-        Paragraph::new(key_hints(hints, &[], inner.width as usize)),
+        Paragraph::new(key_hints(hints, &["↑↓"], inner.width as usize)),
         row(bottom.saturating_sub(1)),
     );
 }

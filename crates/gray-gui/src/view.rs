@@ -3500,7 +3500,7 @@ impl Gray {
             _ => {
                 let body = match self.changes.clone() {
                     Some(state) => self.changes_body(state, window, cx),
-                    None => note("No changes"),
+                    None => note(self.no_changes()),
                 };
                 (self.changes_title(cx), body)
             }

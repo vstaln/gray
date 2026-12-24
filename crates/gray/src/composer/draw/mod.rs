@@ -875,9 +875,12 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
                 popup_hits.push((item_y, rect.x, rect.right(), i));
                 let is_sel = i == tui.sel;
                 let cmd_str = row_label(name);
-                let desc_str = format!(" {} ", brief(desc));
                 let swatch = theme_row_swatch(name);
-                let used_len = match_row_width(name, desc);
+                let swatch_w = swatch
+                    .iter()
+                    .flatten()
+                    .map(|s| display_width(&s.content))
+                    .sum::<usize>();
 
                 let marker = match (
                     i == start && hidden_above > 0,
@@ -888,7 +891,10 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
                     (false, true) => "↓",
                     (false, false) => "",
                 };
-                let pad_len = inner_w.saturating_sub(used_len + display_width(marker));
+                let room = inner_w
+                    .saturating_sub(display_width(&cmd_str) + swatch_w + display_width(marker));
+                let desc_str = crate::text_width::fit_chars(&format!(" {} ", brief(desc)), room);
+                let pad_len = room.saturating_sub(display_width(&desc_str));
                 let line_bg = if is_sel {
                     crate::theme::theme().accent
                 } else {

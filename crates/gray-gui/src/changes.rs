@@ -1,6 +1,6 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::diff::{
@@ -60,6 +60,7 @@ pub struct Review {
     draft: Option<Draft>,
     stale: bool,
     seen: Option<u64>,
+    none: Option<(usize, bool, PathBuf)>,
     over: Option<DiffLinePosition>,
     from: Option<DiffLinePosition>,
     sub: Option<Subscription>,
@@ -119,6 +120,8 @@ impl Gray {
                     this.review.stale = true;
                     return;
                 }
+                let none = files.is_empty();
+                this.review.none = none.then(|| (key, turn, this.conv_at(0).cwd.clone()));
                 if this.review.seen == Some(seen) && this.changes.is_some() {
                     return;
                 }
@@ -139,6 +142,14 @@ impl Gray {
             });
         })
         .detach();
+    }
+
+    pub fn no_changes(&self) -> &'static str {
+        let conv = self.conv_at(0);
+        let answered = self.review.none.as_ref().is_some_and(|(key, turn, cwd)| {
+            *key == conv.key && *turn == self.review.turn && *cwd == conv.cwd
+        });
+        if answered { "No changes" } else { "" }
     }
 
     fn scope(&mut self, turn: bool, cx: &mut Context<Self>) {
