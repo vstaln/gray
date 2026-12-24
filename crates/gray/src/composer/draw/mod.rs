@@ -834,8 +834,9 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
             }
             let pop_w = (item_w as u16 + pad_x * 2)
                 .min(area.width.saturating_sub(4))
-                .max(30);
-            let inner_w = (pop_w - pad_x * 2) as usize;
+                .max(30)
+                .min(area.width);
+            let inner_w = pop_w.saturating_sub(pad_x * 2) as usize;
             let pop_h = panel_rows as u16;
             let pop_x = (area.x + ibox.x as u16).min(area.right().saturating_sub(pop_w));
             let pop_y = if home_drop {

@@ -190,7 +190,7 @@ pub(crate) fn draw_list_picker<T>(
     let label_max = picker
         .items
         .iter()
-        .map(|item| (picker.label)(item).chars().count())
+        .map(|item| crate::text_width::display_width((picker.label)(item)))
         .max()
         .unwrap_or(0);
     let letters: Vec<String> = pick_keys
@@ -342,9 +342,9 @@ pub(crate) fn draw_list_picker<T>(
             fg(if is_sel { th.on_selection } else { th.success }),
         )];
         spans.extend(underline_match(&label, query, text));
-        spans.push(Span::raw(
-            " ".repeat(name_w.saturating_sub(label.chars().count())),
-        ));
+        spans.push(Span::raw(" ".repeat(
+            name_w.saturating_sub(crate::text_width::display_width(&label)),
+        )));
         if pick_keys.keys.is_empty() {
             spans.extend(trailing);
             spans.push(Span::raw(" ".repeat(col - trailing_w)));

@@ -4,7 +4,7 @@ use crate::session_store::{
     JsonlSessionStore, SessionEnd, SessionId, SessionScanEvent, SessionSummary,
 };
 
-use crate::text_width::fit_chars;
+use crate::text_width::{display_width, fit_chars};
 use gray_core::time::now_millis;
 
 pub(crate) fn format_relative(ts: u64) -> String {
@@ -39,15 +39,16 @@ fn cwd_display(cwd: &Path, width: usize) -> String {
     let short = gray_core::paths::user_home()
         .and_then(|home| gray_core::paths::tilde(cwd, &home))
         .unwrap_or_else(|| cwd.display().to_string());
-    if short.chars().count() <= width {
+    if display_width(&short) <= width {
         short
     } else {
-        let mut t = short
-            .chars()
-            .skip(short.chars().count() - width + 1)
-            .collect::<String>();
-        t.insert(0, '…');
-        t
+        let mut t = short.as_str();
+        while display_width(t) >= width && !t.is_empty() {
+            let mut chars = t.chars();
+            chars.next();
+            t = chars.as_str();
+        }
+        format!("…{t}")
     }
 }
 
@@ -785,11 +786,11 @@ fn run_picker_sync(
                     } else if summaries.is_empty() {
                         "No saved sessions yet"
                     } else if state_filter == StateFilter::Interrupted {
-                        "No interrupted sessions — shift-tab to change the filter"
+                        "No interrupted sessions — ⇧tab changes the filter"
                     } else if state_filter == StateFilter::Running {
-                        "No sessions running right now — shift-tab to change the filter"
+                        "No sessions running right now — ⇧tab changes the filter"
                     } else if query.is_empty() {
-                        "No sessions in this directory — press Tab to show all"
+                        "No sessions in this directory — press tab to show all"
                     } else {
                         "No matching sessions"
                     };
@@ -832,18 +833,12 @@ fn run_picker_sync(
                             _ => short_id(&s.id),
                         };
                         let right = fit_chars(&right, id_w);
+                        let cwd_pad = " ".repeat(cwd_w.saturating_sub(display_width(&cwd_s)));
+                        let prev_pad = " ".repeat(prev_w.saturating_sub(display_width(&prev)));
                         let rest = format!(
-                            " {:>date_w$}  {:cwd_w$}  {:prev_w$}  {:>id_w$}",
-                            date,
-                            cwd_s,
-                            prev,
-                            right,
-                            date_w = date_w,
-                            cwd_w = cwd_w,
-                            prev_w = prev_w,
-                            id_w = id_w
+                            " {date:>date_w$}  {cwd_s}{cwd_pad}  {prev}{prev_pad}  {right:>id_w$}"
                         );
-                        let used = 1 + rest.chars().count();
+                        let used = 1 + display_width(&rest);
                         let fill = (inner.width as usize).saturating_sub(used);
                         let line = if is_sel {
                             Line::from(Span::styled(
@@ -890,7 +885,7 @@ fn run_picker_sync(
                         ("⇧tab", "status", true),
                         ("^g", "system", true),
                         ("^r", "rename", true),
-                        ("ctrl+d", "dismiss", true),
+                        ("^d", "dismiss", true),
                         ("esc", "close", true),
                     ]
                 };
