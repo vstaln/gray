@@ -374,7 +374,7 @@ jobs:
           echo "✓ live: https://gray.alignment.id/dl/latest-$CHANNEL.txt"
 
   publish:
-    needs: [build-deploy, windows-release, desktop-linux, desktop-macos, desktop-windows, finalize]
+    needs: [build-deploy, windows-release, desktop-linux, desktop-macos, finalize]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
