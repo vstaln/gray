@@ -2,13 +2,13 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use gpui_kit::base::TextViewStyle;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::diff::{Diff, DiffChangeIndicator};
 use gpui_kit::component::input::{Input, MoveDown, MoveLeft, MoveRight, MoveUp, Textarea};
 use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::text::TextViewStyle;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconNamed, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
@@ -45,6 +45,27 @@ pub fn markdown(id: impl Into<ElementId>, text: &str, cx: &App) -> Div {
     prose(id, text, ink(cx).text, cx)
 }
 
+fn reading(ink: &Ink, cx: &App) -> TextViewStyle {
+    let theme = cx.theme();
+    TextViewStyle::default()
+        .with_foreground(ink.text)
+        .with_muted_foreground(ink.mute)
+        .with_link(theme.link)
+        .with_selection(theme.selection)
+        .with_code_background(ink.code)
+        .with_border(ink.rule)
+        .with_table_head(
+            StyleRefinement::default()
+                .bg(theme.table_head)
+                .text_color(theme.table_head_foreground),
+        )
+        .with_inline_code(HighlightStyle {
+            background_color: Some(theme.accent),
+            ..Default::default()
+        })
+        .with_dark(theme.mode.is_dark())
+}
+
 fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, cx: &App) -> Div {
     let ink = ink(cx);
     let heads = [19., 17., 15., 14.].map(|size| ink.size(size));
@@ -56,20 +77,23 @@ fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, cx: &App) -> Div {
         .p(px(14.))
         .text_size(ink.mono_size * 1.1)
         .line_height(ink.mono_size * 1.8);
-    let style = TextViewStyle {
-        is_dark: cx.theme().mode.is_dark(),
-        highlight_theme: cx.theme().highlight_theme.clone(),
-        ..TextViewStyle::default()
+    let table = StyleRefinement::default()
+        .bg(ink.page)
+        .rounded(ink.round)
+        .border(ink.edge);
+    let mut cell = StyleRefinement::default();
+    if ink.edge.is_zero() {
+        cell = cell.border_color(transparent_black());
     }
-    .paragraph_gap(rems(1.))
-    .heading_font_size(move |level, _| match level {
-        1 => heads[0],
-        2 => heads[1],
-        3 => heads[2],
-        _ => heads[3],
-    })
-    .code_block(code)
-    .table(StyleRefinement::default().bg(cx.theme().background));
+    let style = reading(&ink, cx)
+        .with_paragraph_gap(rems(1.))
+        .with_heading(move |level| {
+            let size = heads[usize::from(level.clamp(1, 4)) - 1];
+            StyleRefinement::default().text_size(size)
+        })
+        .with_code_block(code)
+        .with_table(table)
+        .with_table_cell(cell);
     let (mute, small) = (ink.mute, ink.size(12.));
     let id = id.into();
     let views = pieces(text, true)
@@ -159,13 +183,9 @@ fn verbatim(id: impl Into<ElementId>, language: &str, text: &str, cx: &App) -> S
         .p_0()
         .text_size(ink.mono_size)
         .line_height(ink.mono_size * 1.6);
-    let style = TextViewStyle {
-        is_dark: cx.theme().mode.is_dark(),
-        highlight_theme: cx.theme().highlight_theme.clone(),
-        ..TextViewStyle::default()
-    }
-    .paragraph_gap(rems(0.))
-    .code_block(plain);
+    let style = reading(&ink, cx)
+        .with_paragraph_gap(rems(0.))
+        .with_code_block(plain);
     let id = id.into();
     let views = pieces(text.trim_end(), false)
         .into_iter()
@@ -2838,8 +2858,7 @@ impl Gray {
     }
 
     fn paired(&self) -> bool {
-        self.pane == Some("session")
-            || self.picker.as_ref().is_some_and(|p| p.kind == Kinds::Split)
+        self.pane == Some("session") || self.picker.as_ref().is_some_and(|p| p.kind == Kinds::Split)
     }
 
     fn chat_title(&self, side: usize, ink: &Ink) -> Div {
@@ -2900,10 +2919,9 @@ impl Gray {
             .filter(|_| id == "file")
             .map(|(path, _)| path.clone());
         let (title, body) = match id {
-            "session" => (
-                self.chat_title(1, &ink),
-                { self.side_of_stage(1, cx).into_any_element() },
-            ),
+            "session" => (self.chat_title(1, &ink), {
+                self.side_of_stage(1, cx).into_any_element()
+            }),
             "widget" => {
                 let title = plugins::widget_name().unwrap_or("Plugin widget".into());
                 let body = match &self.widget {

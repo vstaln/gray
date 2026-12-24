@@ -791,6 +791,7 @@ pub fn paint(skin: &Skin, prefs: &Prefs, window: &mut Window, cx: &mut App) {
     t.switch = hex(shade.tick);
     t.switch_thumb = if dark { t.foreground } else { page };
     t.tokens = gpui_kit::component::ThemeTokens::from(&t.colors);
+    Theme::sync_base(cx);
     cx.refresh_windows();
 }
 
@@ -802,6 +803,7 @@ pub struct Ink {
     pub hover: Hsla,
     pub pick: Hsla,
     pub line: Hsla,
+    pub rule: Hsla,
     pub add: Hsla,
     pub del: Hsla,
     pub warn: Hsla,
@@ -845,6 +847,7 @@ pub fn ink(cx: &App) -> Ink {
         hover: hex(shade.hover),
         pick: hex(shade.pick),
         line: hex(shade.line),
+        rule: hex(shade.tick).opacity(0.6),
         add: hex(shade.add),
         del: hex(shade.del),
         warn: hex(shade.warn),

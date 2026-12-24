@@ -2,9 +2,10 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
+use gpui_kit::base::TextView;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::text::{RangeHighlight, RenderedText, TextView, TextViewState};
+use gpui_kit::component::text::{RangeHighlight, RenderedText, TextViewState};
 use gpui_kit::component::{Disableable, Icon, h_flex};
 use gpui_kit::*;
 use serde_json::{Value, json};
