@@ -286,7 +286,7 @@ pub async fn latest_session(
     skip: Option<SessionId>,
 ) -> Option<SessionSummary> {
     store
-        .latest_where(cwd.map(Path::to_path_buf), 1, move |s| {
+        .latest_chats(cwd.map(Path::to_path_buf), 1, move |s| {
             !is_empty_session(s) && !is_auxiliary_session(s) && skip.as_ref() != Some(&s.id)
         })
         .await

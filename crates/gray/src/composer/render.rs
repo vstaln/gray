@@ -110,10 +110,6 @@ impl Tui {
         });
     }
 
-    pub(crate) fn drain_inflight_for_reflow(&mut self) {
-        self.drain_reveal();
-    }
-
     pub(crate) fn repaint_for_palette(&mut self) {
         if palette_repaint_due(self.painted_palette, crate::theme::theme(), self.modal_open) {
             self.reflow_on_resize(self.last_width);
@@ -136,7 +132,7 @@ impl Tui {
             self.last_height = rows;
         }
 
-        self.drain_inflight_for_reflow();
+        self.drain_reveal();
 
         self.modal_pending.clear();
 

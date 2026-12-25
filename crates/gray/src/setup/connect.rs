@@ -771,7 +771,7 @@ fn connect_modal(
                                             false
                                         }
                                         Some(
-                                            context::EndpointProbe::Up { .. }
+                                            context::EndpointProbe::Up
                                             | context::EndpointProbe::Auth,
                                         ) => true,
                                         Some(context::EndpointProbe::Down) => {

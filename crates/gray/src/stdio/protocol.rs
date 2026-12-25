@@ -190,6 +190,7 @@ pub(crate) enum Event {
     Steered,
     Compacting,
     Compacted,
+    CompactSkipped,
     Notice,
     Say,
     Picker,
@@ -201,7 +202,7 @@ pub(crate) enum Event {
 }
 
 impl Event {
-    const ALL: [Event; 24] = [
+    const ALL: [Event; 25] = [
         Event::Hello,
         Event::TurnStart,
         Event::Text,
@@ -218,6 +219,7 @@ impl Event {
         Event::Steered,
         Event::Compacting,
         Event::Compacted,
+        Event::CompactSkipped,
         Event::Notice,
         Event::Say,
         Event::Picker,
@@ -269,10 +271,17 @@ impl Event {
                 "`cache_left_ms`; sent when a plugin renewed the idle prompt cache",
             ),
             Event::Steered => ("steered", "`text`, `items` (the text as `history` items)"),
-            Event::Compacting => ("compacting", "earlier messages are being summarized"),
+            Event::Compacting => (
+                "compacting",
+                "earlier messages are being summarized; ends with `compacted` or `compact_skipped`",
+            ),
             Event::Compacted => (
                 "compacted",
                 "`tokens_before/after`, `messages_before/after`, `reason`, `summary`",
+            ),
+            Event::CompactSkipped => (
+                "compact_skipped",
+                "the last `compacting` ended without a summary: it failed, was stopped or had nothing to gain, and the context is unchanged",
             ),
             Event::Notice => ("notice", "`kind`, `cause`"),
             Event::Say => (

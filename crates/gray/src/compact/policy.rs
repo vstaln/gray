@@ -3,10 +3,6 @@ use super::*;
 static AUTO_COMPACT_ENABLED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(true);
 
-fn set_auto_compact_enabled(on: bool) {
-    AUTO_COMPACT_ENABLED.store(on, std::sync::atomic::Ordering::Relaxed);
-}
-
 pub fn is_auto_compact_enabled() -> bool {
     AUTO_COMPACT_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
 }
@@ -20,7 +16,7 @@ pub fn init_auto_compact_from_env() {
             )
         })
         .unwrap_or(false);
-    set_auto_compact_enabled(!disabled);
+    AUTO_COMPACT_ENABLED.store(!disabled, std::sync::atomic::Ordering::Relaxed);
 }
 
 pub fn compact_reason_note(reason: CompactReason) -> String {

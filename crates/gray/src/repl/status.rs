@@ -608,6 +608,10 @@ pub(crate) async fn handle_compact(
         .unwrap_or_default();
     let elapsed_str = crate::composer::fmt_elapsed_compact(elapsed.as_secs());
 
+    if !matches!(compact_res, Some(Ok(Some(_)))) {
+        crate::stdio::end_compaction();
+    }
+
     let Some(compact_res) = compact_res else {
         if let Some(shared) = tui {
             let mut t = shared.lock().expect("tui lock");

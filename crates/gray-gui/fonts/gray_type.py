@@ -292,29 +292,6 @@ class Builder:
         body = cut(path, hollow, under)
         self.redraw(char, join(body, overlap(bar, silhouette)))
 
-    def blade_t(self, char="t", rise=265):
-        path = self.paths[self.name(char)]
-        shapes = contours(path)
-        outline = [flat(s) for s in shapes]
-        x0, _, x1, y1 = box(max(shapes, key=area))
-        top = y1 - ray((x0 + 12, y1 + 1), (0, -1), outline, 1) + 1
-        y = (top + y1) / 2 - 20
-        near = x0 - 5 + ray((x0 - 5, y), (1, 0), outline, 1)
-        far = near + 2 + ray((near + 2, y), (1, 0), outline, 2)
-        body = cut(path, polygon((x0 - 9, top), (x0 - 9, y1 + 99), (x1 + 9, y1 + 99), (x1 + 9, top)))
-        self.redraw(char, join(body, polygon((x0, top - 8), (x0, top), (far, min(y1, top + rise)), (far, top - 8))))
-
-    def tail_l(self):
-        hook, stem = self.paths[self.name("t")], self.paths[self.name("l")]
-        x0, _, x1, y1 = box(self.shapes("l")[0])
-        outline = [flat(s) for s in self.shapes("t")]
-        y = XHEIGHT * 0.5
-        near = -200 + ray((-200, y), (1, 0), outline, 1)
-        lower = overlap(hook, polygon((-300, -300), (-300, y), (3000, y), (3000, -300)))
-        upper = overlap(stem, polygon((-300, y - 4), (-300, 3000), (3000, 3000), (3000, y - 4)))
-        reach = box(max(self.shapes("t"), key=area))[2] - near + x0
-        self.redraw("l", join(upper, moved(lower, 1, 0, 0, 1, x0 - near, 0)), reach + x0 * 0.35)
-
     def figures(self):
         names = [self.name(d) for d in "0123456789"]
         slashed = self.slash(self.paths[names[0]])
@@ -501,12 +478,6 @@ class Builder:
             self.add(f"uni{code:04X}", path, glyphset[cmap[code]].width * scale, code)
             done.append(code)
         return done
-
-    def underline(self, code, base):
-        path, width = self.paths[self.name(base)], self.widths[self.name(base)]
-        x0, _, x1, _ = path.bounds
-        bar = polygon((x0, -DESCENT * 0.62), (x1, -DESCENT * 0.62), (x1, -DESCENT * 0.62 + self.stem * 0.8), (x0, -DESCENT * 0.62 + self.stem * 0.8))
-        self.add(f"uni{code:04X}", join(path, bar), width, code)
 
     def finish(self, family, style, target, notices):
         self.compile()

@@ -657,7 +657,7 @@ async fn run_sessions(cmd: gray::SessionsCmd) -> anyhow::Result<()> {
                 Some(std::env::current_dir()?)
             };
             let sessions = store
-                .latest_where(cwd, limit, |s| {
+                .latest_chats(cwd, limit, |s| {
                     !gray::resume::is_empty_session(s) && !gray::resume::is_auxiliary_session(s)
                 })
                 .await;

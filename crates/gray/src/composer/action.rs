@@ -159,6 +159,7 @@ pub(crate) enum ActionState {
         started: Instant,
         busy: String,
         chords: Vec<Chord>,
+        printed: Option<std::thread::JoinHandle<String>>,
         status: Arc<Mutex<String>>,
         inserts: Arc<Mutex<String>>,
         inserted: bool,
@@ -188,6 +189,13 @@ impl ActionState {
             .spawn()
         {
             Ok(mut child) => {
+                let printed = child.stdout.take().map(|mut pipe| {
+                    std::thread::spawn(move || {
+                        let mut out = String::new();
+                        let _ = pipe.read_to_string(&mut out);
+                        out
+                    })
+                });
                 let status = Arc::new(Mutex::new(String::new()));
                 let inserts = Arc::new(Mutex::new(String::new()));
                 if let Some(err) = child.stderr.take() {
@@ -208,6 +216,7 @@ impl ActionState {
                     started: Instant::now(),
                     busy: action.busy,
                     chords: action.chords,
+                    printed,
                     status,
                     inserts,
                     inserted: false,
@@ -290,7 +299,7 @@ impl ActionState {
 
     fn finish(&mut self, status: ExitStatus) -> Option<String> {
         let ActionState::Running {
-            child,
+            printed,
             status: line,
             inserts,
             inserted,
@@ -301,10 +310,10 @@ impl ActionState {
             return None;
         };
         let auto = *auto;
-        let mut out = String::new();
-        if let Some(pipe) = child.stdout.as_mut() {
-            let _ = pipe.read_to_string(&mut out);
-        }
+        let out = printed
+            .take()
+            .and_then(|reader| reader.join().ok())
+            .unwrap_or_default();
         std::thread::sleep(Duration::from_millis(20));
         let err = line.lock().expect("status lock").clone();
         let late = std::mem::take(&mut *inserts.lock().expect("inserts lock"));

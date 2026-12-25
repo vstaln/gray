@@ -1,7 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::SystemTime;
 
 use serde_json::Value;
@@ -143,11 +144,27 @@ fn tail(path: &Path) -> Option<String> {
 }
 
 fn working(id: &str) -> bool {
+    static KNOWN: Mutex<BTreeMap<String, (Stamp, u64, bool)>> = Mutex::new(BTreeMap::new());
     if sessions().join(format!("{id}.ended")).exists() {
         return false;
     }
     let since = holder(id)["started_ms"].as_u64().unwrap_or_default();
-    let text = tail(&sessions().join(format!("{id}.jsonl"))).unwrap_or_default();
+    let path = sessions().join(format!("{id}.jsonl"));
+    let Some(now) = stamp(id) else {
+        return false;
+    };
+    let known = || KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((then, from, working)) = known().get(id)
+        && (*then, *from) == (now, since)
+    {
+        return *working;
+    }
+    let working = midway(&tail(&path).unwrap_or_default(), since);
+    known().insert(id.into(), (now, since, working));
+    working
+}
+
+fn midway(text: &str, since: u64) -> bool {
     for line in text.lines().rev() {
         let Ok(entry) = serde_json::from_str::<Value>(line) else {
             continue;
@@ -168,9 +185,8 @@ fn working(id: &str) -> bool {
 }
 
 pub fn sight(id: &str) -> Sight {
-    let about = std::fs::metadata(sessions().join(format!("{id}.jsonl"))).ok();
     Sight {
-        stamp: about.map(|m| (m.len(), m.modified().ok())),
+        stamp: stamp(id),
         working: held(id).then(|| working(id)),
     }
 }

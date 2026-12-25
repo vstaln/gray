@@ -1325,6 +1325,7 @@ pub(crate) async fn recovery_compact(
                     .expect("tui lock")
                     .finish_compaction(&compaction_id, Some("Working"));
             }
+            crate::stdio::end_compaction();
             log::warn!(target: "gray_compact", "overflow auto-compact returned false (nothing to compact)");
             false
         }
@@ -1335,6 +1336,7 @@ pub(crate) async fn recovery_compact(
                     .expect("tui lock")
                     .finish_compaction(&compaction_id, Some("Working"));
             }
+            crate::stdio::end_compaction();
             log::warn!(target: "gray_compact", "overflow auto-compact failed: {e}");
             false
         }
