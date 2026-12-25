@@ -359,6 +359,14 @@ fn route_incoming(tx: &tokio::sync::mpsc::UnboundedSender<Value>, v: Value) {
             } else {
                 Vec::new()
             };
+            if text.trim().is_empty() && images.is_empty() {
+                let error = match req {
+                    Request::Prompt => "prompt needs text",
+                    _ => "command needs line",
+                };
+                emit_result(&id, false, json!({"error": error}));
+                return;
+            }
             push_queued(text, images, id.clone());
             emit_result(&id, true, json!({"queued": true}));
         }
@@ -447,11 +455,14 @@ async fn run_turn(
             "usage": usage,
         }),
     );
-    emit_result(&req, r.is_ok(), json!({"turn_id": turn_id}));
+    let mut said = json!({"turn_id": turn_id});
+    if let Err(e) = &r {
+        said["error"] = json!(format!("{e:#}"));
+    }
+    emit_result(&req, r.is_ok(), said);
     *lock(&CURRENT_REQ) = None;
     sync_session(sess);
-    r?;
-    Ok(())
+    r.map(|_| ())
 }
 
 async fn drain_queued(
@@ -459,27 +470,22 @@ async fn drain_queued(
     config: &mut Config,
     cwd: &std::path::Path,
     tui: &repl::TuiOpt,
-) -> anyhow::Result<()> {
+) {
     for _ in 0..16 {
         let next = lock(&STEER_QUEUE).pop_front();
         let Some((text, images, req)) = next else {
             break;
         };
-        let cmd = repl::parse_command(&text);
-        match cmd {
-            repl::ReplCommand::Empty => {}
+        match repl::parse_command(&text) {
+            repl::ReplCommand::Empty => {
+                let _ = run_turn(sess, config, cwd, tui, req, text, images).await;
+            }
             repl::ReplCommand::Prompt(text) => {
-                run_turn(sess, config, cwd, tui, req, text, images).await?
+                let _ = run_turn(sess, config, cwd, tui, req, text, images).await;
             }
-            other => {
-                *lock(&CURRENT_REQ) = Some(req.clone());
-                dispatch(sess, config, cwd, tui, other).await?;
-                *lock(&CURRENT_REQ) = None;
-                drain_pending(sess, config, cwd, tui).await?;
-            }
+            _ => run_command(sess, config, cwd, tui, req, text).await,
         }
     }
-    Ok(())
 }
 
 async fn dispatch(
@@ -672,27 +678,28 @@ async fn run_command(
     tui: &repl::TuiOpt,
     req: Value,
     line: String,
-) -> anyhow::Result<()> {
-    *lock(&CURRENT_REQ) = Some(req.clone());
-    let cmd = repl::parse_command(&line);
-    match cmd {
-        repl::ReplCommand::Empty => {
-            *lock(&CURRENT_REQ) = None;
-            emit_result(&req, true, Value::Object(Default::default()));
-        }
+) {
+    let ran = match repl::parse_command(&line) {
+        repl::ReplCommand::Empty => Ok(()),
         repl::ReplCommand::Prompt(text) => {
-            *lock(&CURRENT_REQ) = None;
-            run_turn(sess, config, cwd, tui, req, text, Vec::new()).await?;
+            let _ = run_turn(sess, config, cwd, tui, req, text, Vec::new()).await;
+            return;
         }
         other => {
-            dispatch(sess, config, cwd, tui, other).await?;
+            *lock(&CURRENT_REQ) = Some(req.clone());
+            let ran = dispatch(sess, config, cwd, tui, other).await;
             *lock(&CURRENT_REQ) = None;
-            drain_pending(sess, config, cwd, tui).await?;
-            emit_result(&req, true, Value::Object(Default::default()));
+            match ran {
+                Ok(_) => drain_pending(sess, config, cwd, tui).await,
+                Err(e) => Err(e),
+            }
         }
+    };
+    match ran {
+        Ok(()) => emit_result(&req, true, json!({})),
+        Err(e) => emit_result(&req, false, json!({"error": format!("{e:#}")})),
     }
     sync_session(sess);
-    Ok(())
 }
 
 pub async fn run_stdio_mode(
@@ -873,9 +880,7 @@ pub async fn run_stdio_mode(
         if let Err(e) = idle_tick(&mut sess, config, &cwd, &tui).await {
             emit_say("error", &format!("{e:#}"));
         }
-        if let Err(e) = drain_queued(&mut sess, config, &cwd, &tui).await {
-            emit_say("error", &format!("{e:#}"));
-        }
+        drain_queued(&mut sess, config, &cwd, &tui).await;
         if let Err(e) = drain_pending(&mut sess, config, &cwd, &tui).await {
             emit_say("error", &format!("{e:#}"));
         }
@@ -906,7 +911,7 @@ pub async fn run_stdio_mode(
                             emit_result(&id, false, json!({"error": "prompt needs text"}));
                             Ok(())
                         } else {
-                            run_turn(
+                            let _ = run_turn(
                                 &mut sess,
                                 config,
                                 &cwd,
@@ -915,7 +920,8 @@ pub async fn run_stdio_mode(
                                 text,
                                 parse_attachments(&v),
                             )
-                            .await
+                            .await;
+                            Ok(())
                         }
                     }
                     Some(Request::Command) => {
@@ -924,7 +930,8 @@ pub async fn run_stdio_mode(
                             emit_result(&id, false, json!({"error": "command needs line"}));
                             Ok(())
                         } else {
-                            run_command(&mut sess, config, &cwd, &tui, id.clone(), line).await
+                            run_command(&mut sess, config, &cwd, &tui, id.clone(), line).await;
+                            Ok(())
                         }
                     }
                     Some(Request::Steer) => {
