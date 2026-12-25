@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- **The desktop app draws the Gray logo while a chat loads.** Turn it off in Settings to get the small spinner back.
+
 ## [0.3.0] - 2026-12-25
 
 ### Added

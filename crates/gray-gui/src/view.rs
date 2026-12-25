@@ -3427,7 +3427,13 @@ impl Gray {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(spinner(ink.mute).small())
+                .child(match self.prefs.flag(&["loading_logo"], true) {
+                    true => {
+                        let width = (self.tall * 0.3).clamp(96., 220.);
+                        crate::intro::loading_mark(width, ink.text)
+                    }
+                    false => spinner(ink.mute).small().into_any_element(),
+                })
                 .into_any_element();
         }
         let talk = &self.talks[side];

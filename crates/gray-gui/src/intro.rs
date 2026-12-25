@@ -8,6 +8,8 @@ use crate::theme::px;
 
 const TOTAL_MS: u64 = 2200;
 const WASH_MS: u64 = 500;
+const LOADING_MS: u64 = 2000;
+const LOADING_FADE_MS: f32 = 350.0;
 const DRAW_START_MS: f32 = 150.0;
 const DRAW_END_MS: f32 = 1050.0;
 const SETTLE_END_MS: f32 = 1200.0;
@@ -283,6 +285,23 @@ pub fn welcome_wash(page: Hsla) -> AnyElement {
             "welcome-wash",
             Animation::new(Duration::from_millis(WASH_MS)),
             move |s, at| s.bg(page.opacity(0.7 * (1.0 - ease_out_cubic(at)))),
+        )
+        .into_any_element()
+}
+
+pub fn loading_mark(width: f32, color: Hsla) -> AnyElement {
+    div()
+        .w(px(width))
+        .h(px(width * (139.0 / 160.0)))
+        .with_animation(
+            "loading-mark",
+            Animation::new(Duration::from_millis(LOADING_MS)).repeat(),
+            move |s, at| {
+                let ms = at * LOADING_MS as f32;
+                let left = (LOADING_MS as f32 - ms) / LOADING_FADE_MS;
+                s.opacity(left.clamp(0.0, 1.0))
+                    .child(mark((ms / SETTLE_END_MS).min(1.0), color))
+            },
         )
         .into_any_element()
 }
