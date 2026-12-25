@@ -252,6 +252,7 @@ fn defaults() -> Map<String, Value> {
         "zoom": 100,
         "notify": true,
         "warn_cold": true,
+        "keep_awake": true,
         "loading_logo": true,
         "home": "new",
         "sidebar": {"side": "left", "group": "date", "icons": true, "files": false},

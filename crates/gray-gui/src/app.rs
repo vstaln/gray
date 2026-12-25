@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 use crate::accounts::{Account, Accounts};
 use crate::actions::{self, Job};
 use crate::aside::{Aside, Errand};
+use crate::awake;
 use crate::basics;
 use crate::changes::{self, Note, Review};
 use crate::connect::{Joining, OFFERS};
@@ -493,6 +494,7 @@ pub struct Gray {
     pub limits: Option<usize>,
     pub lens: Option<crate::lens::Lens>,
     pub renaming: Option<(String, Entity<InputState>, Subscription)>,
+    pub awake: awake::Hold,
     pub menu: Option<String>,
     pub carrying: bool,
     pub branch: Option<String>,
@@ -790,6 +792,7 @@ impl Gray {
             cx.observe(&finder, |_, _, cx| cx.notify()),
             cx.on_app_quit(|this, _| {
                 let _ = this.keep_now();
+                this.awake.stop();
                 let _ = std::fs::remove_dir_all(git::scratch());
                 async {}
             }),
@@ -940,6 +943,7 @@ impl Gray {
             detail: None,
             limits: None,
             renaming: None,
+            awake: awake::Hold::default(),
             lens: None,
             menu: None,
             carrying: false,
@@ -1052,6 +1056,7 @@ impl Gray {
         this.watch_widget(cx);
         this.watch_pages(window, cx);
         this.watch_sessions(cx);
+        this.keep_awake(cx);
         this.watch_machines(cx);
         this.watch_shown(window, cx);
         this.watch_subagents(window, cx);

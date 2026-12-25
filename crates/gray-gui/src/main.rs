@@ -5,6 +5,7 @@ mod actions;
 mod app;
 mod aside;
 mod assets;
+mod awake;
 mod basics;
 mod brands;
 mod changes;

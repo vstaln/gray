@@ -5,6 +5,7 @@
 ### Added
 - **The desktop app draws the Gray logo while a chat loads.** Turn it off in Settings to get the small spinner back.
 - **Hide any part of the desktop app you don't use.** Settings > Layout has a switch for each button in the message box, the lines around it, the logo, the folder row and the tab buttons.
+- **The computer stays awake while the desktop app is running a reply.** The screen may still turn off, and the hold ends a minute after the last reply. Turn it off in Settings. Linux needs `systemd-inhibit`.
 
 ## [0.3.0] - 2026-12-25
 

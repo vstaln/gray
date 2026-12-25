@@ -102,6 +102,7 @@ alone.
 | `zoom` | size of the whole window in percent | `100` |
 | `loading_logo` | draw the Gray logo while a chat loads, or a small spinner when off | `true` |
 | `warn_cold` | warn before sending a large chat again at full price | `true` |
+| `keep_awake` | keep the computer from sleeping while a reply runs on it, and for a minute after; the screen may still turn off; not available on Windows | `true` |
 | `notify` | a desktop notification when a turn finishes, fails or asks while the window is not focused | `true` |
 | `usage.shown` | show how much of your subscription is left under the message box | `true` |
 | `usage.limits` | which limit to show, by provider, e.g. `{"claude": "five_hour"}`; the lowest one otherwise | `{}` |

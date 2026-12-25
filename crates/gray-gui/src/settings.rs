@@ -537,6 +537,18 @@ impl Gray {
                 ),
                 ink,
             ))
+            .children((!cfg!(windows)).then(|| {
+                row(
+                    "Keep the computer awake while a reply runs",
+                    self.switch(
+                        "Keep the computer awake while a reply runs",
+                        vec!["keep_awake"],
+                        self.prefs.flag(&["keep_awake"], true),
+                        cx,
+                    ),
+                    ink,
+                )
+            }))
             .child(section("Conversation", ink))
             .child(row(
                 "Your messages",
