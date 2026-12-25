@@ -738,7 +738,7 @@ fn replay_tool_result(
             display.preview(&name),
         ),
     };
-    if is_error {
+    if crate::tool_fmt::shows_as_error(&name, content, is_error) {
         header.truncate(1);
     }
     if name == "bash" && !crate::tool_fmt::is_background_bash(&name, args.as_ref()) {

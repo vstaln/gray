@@ -27,6 +27,7 @@ use crate::shell::view::{
 use crate::view::Attached;
 
 const READ_CHUNK: u64 = 4 * 1024;
+const SLOW_COMMAND: Duration = Duration::from_secs(30);
 use crate::{fail, get_opt_u64, get_str, resolve_path};
 
 mod jobs;
@@ -149,20 +150,19 @@ impl BashTool {
                 .push_str(&format!("\n[not run: `{}` ({why})]", tail.trim()));
             return out;
         }
-        match image_paths(tail).and_then(|paths| claim_images(&paths, cwd)) {
-            Some(mut shown) => {
+        match claim_images(&image_paths(tail).unwrap_or_default(), cwd) {
+            Ok(mut shown) => {
                 if earlier.content.trim() != "no output" {
                     shown.content.push_str("\n\n");
                     shown.content.push_str(&earlier.content);
                 }
                 shown
             }
-            None => {
+            Err(why) => {
                 let mut out = earlier;
-                out.content.push_str(&format!(
-                    "\n[not run: `{}` (no viewable file)]",
-                    tail.trim()
-                ));
+                out.content
+                    .push_str(&format!("\n[not run: `{}` ({why})]", tail.trim()));
+                out.is_error = true;
                 out
             }
         }
@@ -184,20 +184,53 @@ impl Tool for BashTool {
     }
 
     async fn execute(&self, ctx: &ToolContext, args: Value) -> ToolOutput {
+        let ignored = ignored_arguments(&args);
+        let mut out = self.run(ctx, args).await;
+        if let Some(names) = ignored {
+            out.content
+                .push_str(&format!("\n[ignored unknown arguments: {names}]"));
+        }
+        out
+    }
+}
+
+fn accepted_arguments() -> String {
+    format!(
+        "Accepted: `command` (string, required), `timeout` (integer seconds, 1 to {MAX_TIMEOUT_SECS})"
+    )
+}
+
+fn ignored_arguments(args: &Value) -> Option<String> {
+    let names: Vec<String> = args
+        .as_object()?
+        .keys()
+        .filter(|k| !matches!(k.as_str(), "command" | "timeout" | "description"))
+        .map(|k| format!("`{k}`"))
+        .collect();
+    (!names.is_empty()).then(|| names.join(", "))
+}
+
+fn bad_arguments(why: &str) -> ToolOutput {
+    fail(format!("{why}. {}", accepted_arguments()))
+}
+
+impl BashTool {
+    async fn run(&self, ctx: &ToolContext, args: Value) -> ToolOutput {
         if !args.is_object() {
-            return fail("bash arguments must be an object".into());
+            return bad_arguments("bash arguments must be an object");
         }
         let command = match get_str(&args, "command") {
             Ok(c) if !c.trim().is_empty() => c,
-            Ok(_) => return fail("command must be non-empty".into()),
-            Err(e) => return e,
+            Ok(_) => return bad_arguments("command must be non-empty"),
+            Err(e) => return bad_arguments(&e.content),
         };
         if let Some(out) = self.jobs.intercept_stop(ctx, &command).await {
             return out;
         }
         let explicit = match get_opt_u64(&args, "timeout") {
-            Ok(v) => v.map(|s| s.clamp(1, MAX_TIMEOUT_SECS)),
-            Err(e) => return e,
+            Ok(Some(0)) => return bad_arguments("invalid argument 'timeout': must be at least 1"),
+            Ok(v) => v.map(|s| s.min(MAX_TIMEOUT_SECS)),
+            Err(e) => return bad_arguments(&e.content),
         };
         if ctx.cancel.is_cancelled() {
             return fail("command not started: cancelled".into());
@@ -284,13 +317,12 @@ impl Tool for BashTool {
 }
 
 fn tool_def(jobs: bool) -> ToolDef {
-    const VIEW: &str =
-        "`cat` an image, video, PDF or audio path (as the whole command) to view it.";
+    const VIEW: &str = "To see an image, PDF, video or audio file, run `cat PATH` as the whole command: the file itself is shown to you, with no conversion needed.";
     if !jobs {
         return ToolDef::new(
             "bash",
             format!(
-                "Run a shell command. Calls in one reply run concurrently. Each starts in the original directory. At `timeout` it is stopped with everything it started, so start servers in their own call. {VIEW}"
+                "Run a shell command. Calls in one reply run concurrently, so put dependent steps in one command or a later reply; never `sleep` to wait for another call. Each starts in the original directory. At `timeout` it is stopped with everything it started, so start servers in their own call. {VIEW}"
             ),
             json!({
                 "type": "object",
@@ -307,7 +339,7 @@ fn tool_def(jobs: bool) -> ToolDef {
     ToolDef::new(
         "bash",
         format!(
-            "Run a shell command. Calls in one reply run concurrently from the same directory. Only a single call persists `cd`. \
+            "Run a shell command. Calls in one reply run concurrently from the same directory, so put dependent steps in one command or a later reply; never `sleep` to wait for another call. Only a single call persists `cd`. \
              A command still running at `timeout` moves to the background; end your turn and you are woken when it finishes. {VIEW}"
         ),
         json!({
@@ -556,10 +588,11 @@ pub fn split_image_tail(command: &str) -> Option<ImageTail<'_>> {
 }
 
 fn image_command(command: &str, cwd: &Path) -> Option<ToolOutput> {
-    claim_images(&image_paths(command)?, cwd)
+    let shown = claim_images(&image_paths(command)?, cwd);
+    Some(shown.unwrap_or_else(|why| fail(format!("nothing to view: {why}"))))
 }
 
-fn claim_images(paths: &[String], cwd: &Path) -> Option<ToolOutput> {
+fn claim_images(paths: &[String], cwd: &Path) -> Result<ToolOutput, String> {
     let mut files: Vec<PathBuf> = Vec::with_capacity(paths.len());
     let mut failed: Vec<String> = Vec::new();
     for raw in paths {
@@ -613,7 +646,7 @@ fn claim_images(paths: &[String], cwd: &Path) -> Option<ToolOutput> {
         }
     }
     if images.is_empty() && media.is_empty() && texts.is_empty() {
-        return None;
+        return Err(failed.join("; "));
     }
     let mut content = format!("Shown: {}", shown.join(", "));
     if capped {
@@ -628,7 +661,7 @@ fn claim_images(paths: &[String], cwd: &Path) -> Option<ToolOutput> {
         content.push_str("\n\n");
         content.push_str(&t);
     }
-    Some(ToolOutput {
+    Ok(ToolOutput {
         content,
         is_error: false,
         images,
@@ -1098,13 +1131,23 @@ fn finish_inline(
             format!("dd if={path} bs=1 skip={start} count={count} 2>/dev/null")
         };
         out.push_str(&format!("\nRead more: {command}"));
+        if view.omitted_lines > 0 {
+            out.push_str(&format!(
+                "\nSearch all {} lines: grep -n PATTERN {path}",
+                view.total_lines
+            ));
+        }
     }
+    let is_error = killed.is_some() || report.code != 0;
     if let Some(killed) = killed {
         out.push('\n');
         out.push_str(&killed);
+    } else if elapsed >= SLOW_COMMAND {
+        out.push_str(&format!("\n[took {}]", format_elapsed(elapsed)));
     }
     ToolOutput {
         elapsed_ms: Some(elapsed.as_millis() as u64),
+        is_error,
         ..ToolOutput::ok(out)
     }
 }

@@ -3,6 +3,11 @@
 ## [Unreleased]
 
 ### Changed
+- **Failed commands are reported to the model as errors.** A non-zero exit, a kill or a timeout used to be marked as a successful call, with only the text saying otherwise. The chat shows them as before.
+- **Wrong arguments to `bash` say what is accepted.** `timeout: 0` used to become one second, and unknown arguments were dropped without a word.
+- **A long line without a line break is no longer labelled "no output".**
+- **Viewing a file that is missing or unreadable says so.** `cat shot.png` used to fall back to the plain shell command. The tool description now says that PDFs and images need no conversion, and that calls sent together must not wait for each other.
+- **Cut-off output shows how to search the whole log**, and commands of 30 seconds or more tell the model how long they took. `pip` and `tqdm` progress bars are off.
 - **Running commands are easier to read.** A script is titled by the command it runs instead of the file it writes first, and a command that only writes a file reads `Wrote notes.md`. Live output sits behind a thin line in a lighter gray, and long times read `18m 40s` instead of `1120.8s`. The speed is hidden while a command runs, because the model is not writing then.
 
 ## [0.3.0] - 2026-12-24
@@ -25,7 +30,7 @@
 - **`bash` is the only tool the model gets.** Plugins could ask for up to three tools of their own next to it with `direct_tool`. That field is now ignored, and those tools run as `kit <name>` commands like every other plugin tool.
 - **Plugin commands look like tools in the chat.** `kit web_search --query "rust news"` shows as `Searched "rust news"`, using the title each plugin already declares, and `kit` no longer appears. Web results show the title, link and a short snippet instead of raw JSON. This also covers commands that are piped, chained or given JSON.
 - **MCP servers work like commands.** `kit photocraft` lists that server's tools and `kit photocraft doc_new --width 100` runs one. Lists and help use these names instead of `mcp__photocraft__doc_new`, which still works. A wrong tool name now shows what the server has.
-- **The whole default system prompt is "You are gray. Be ambitious about the outcome, conservative about complexity."** This applies in normal mode and `--bare`. The working-style rules, editing example, model name, working directory and list of plugin commands that gray used to add are gone. Project `AGENTS.md` files and plugins still add their own context in normal mode, and a system prompt you edited yourself is kept.
+- **The whole default system prompt is "You are gray. Be ambitious about the outcome, conservative about complexity. Before you finish, check the result against every requirement stated, and make scripted edits fail when they match nothing."** This applies in normal mode and `--bare`. The working-style rules, editing example, model name, working directory and list of plugin commands that gray used to add are gone. Project `AGENTS.md` files and plugins still add their own context in normal mode, and a system prompt you edited yourself is kept.
 - **The voice waveform is mirrored and has twice the detail.** It fades at both ends and glows brighter the louder you speak. With text already in the input box, it gets its own row below the text instead of being squeezed against the edge.
 
 ### Fixed

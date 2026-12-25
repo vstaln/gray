@@ -1149,7 +1149,12 @@ fn humanize_bash_notices(text: &str) -> String {
     out.join("\n")
 }
 
-const MODEL_HINTS: &[&str] = &["Read more: ", "The user moved this to the background."];
+const MODEL_HINTS: &[&str] = &[
+    "Read more: ",
+    "Search all ",
+    "[took ",
+    "The user moved this to the background.",
+];
 
 fn running_line(fields: &str) -> String {
     let mut parts = fields.split(" \u{00b7} ");
@@ -1456,6 +1461,15 @@ fn bash_exit_label(line: &str) -> Option<&str> {
         .then_some(label)
 }
 
+pub fn shows_as_error(name: &str, output: &str, is_error: bool) -> bool {
+    let command_ran = || {
+        output
+            .lines()
+            .any(|l| l == "<untrusted-output>" || bash_exit_label(l).is_some())
+    };
+    is_error && !(name == "bash" && command_ran())
+}
+
 pub fn append_bash_exit(headers: &mut [Line<'static>], name: &str, output: &str) {
     let Some(line) = headers.first_mut().filter(|_| name == "bash") else {
         return;
@@ -1494,7 +1508,7 @@ pub fn format_tool_result_lines_with_context(
     is_error: bool,
     cwd: Option<&Path>,
 ) -> Vec<Line<'static>> {
-    if is_error {
+    if shows_as_error(tool_name, output, is_error) {
         let trimmed = output.trim();
         if trimmed.is_empty() {
             return Vec::new();

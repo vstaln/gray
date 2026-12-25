@@ -75,7 +75,7 @@ CLAUDE.md at or above cwd, and notes from plugins installed with --global.
 Edit with `/agentsmd` (Ctrl-S save & apply, Ctrl-R reset to default,
 Ctrl-X cancel).
 -->
-You are gray. Be ambitious about the outcome, conservative about complexity.
+You are gray. Be ambitious about the outcome, conservative about complexity. Before you finish, check the result against every requirement stated, and make scripted edits fail when they match nothing.
 "#;
 
 const MANAGED_STAMP_PREFIX: &str = "<!-- gray:managed sha256:";

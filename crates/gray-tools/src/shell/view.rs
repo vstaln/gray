@@ -315,11 +315,10 @@ pub fn header(report: &ExitReport, view: Option<&View>) -> String {
     } else if report.code != 0 {
         parts.push(report.label.clone());
     }
-    let total = view.map(|v| v.total_lines).unwrap_or(0);
     if view.is_some_and(|v| v.has_cr) {
         parts.push("CR folded for display".to_string());
     }
-    if total == 0 {
+    if view.is_none_or(|v| v.total_lines == 0 && v.body.is_empty()) {
         parts.push("no output".to_string());
     }
     parts.join(" \u{00b7} ")
