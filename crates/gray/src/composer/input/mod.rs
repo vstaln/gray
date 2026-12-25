@@ -7,12 +7,14 @@ use super::Tui;
 mod attach;
 mod clipboard;
 pub(crate) mod keys;
+pub(crate) mod mention;
 mod plugin_key;
 
 use keys::KeyOutcome;
 
+use attach::{attach_image, is_attachable_path};
 pub(crate) use attach::{attachments_ready, try_attach_clipboard_image, try_attach_image_paste};
-pub(crate) use clipboard::paste_from_system_clipboard;
+pub(crate) use clipboard::{paste_from_system_clipboard, write_system_clipboard_text};
 
 #[cfg(unix)]
 fn fd_dead(fd: i32) -> bool {
@@ -90,7 +92,7 @@ pub(crate) fn handle_paste(tui: &mut Tui, pasted: String) -> bool {
         return true;
     }
     let n = pasted.chars().count();
-    let line_count = pasted.split('\n').count();
+    let line_count = pasted.lines().count();
 
     if line_count > 10 || n > 1000 {
         let max_id = tui
@@ -116,6 +118,141 @@ pub(crate) fn handle_paste(tui: &mut Tui, pasted: String) -> bool {
     }
     let _ = tui.draw();
     true
+}
+
+#[derive(Default)]
+pub(crate) struct PasteBurst {
+    pending: std::collections::VecDeque<crossterm::event::Event>,
+    last_burst: Option<std::time::Instant>,
+}
+
+impl PasteBurst {
+    pub(crate) fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    pub(crate) fn next(&mut self) -> std::io::Result<crossterm::event::Event> {
+        if let Some(ev) = self.pending.pop_front() {
+            return Ok(ev);
+        }
+        let ev = crossterm::event::read()?;
+        match ev {
+            crossterm::event::Event::Key(first)
+                if first.kind != crossterm::event::KeyEventKind::Release
+                    && paste_char(&first).is_some() =>
+            {
+                self.coalesce(first)
+            }
+            other => Ok(other),
+        }
+    }
+
+    fn coalesce(
+        &mut self,
+        first: crossterm::event::KeyEvent,
+    ) -> std::io::Result<crossterm::event::Event> {
+        use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, poll, read};
+        let first_ch = paste_char(&first).unwrap_or(' ');
+        let recent = self
+            .last_burst
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(50));
+        let first_wait = if first_ch == '\n' {
+            Duration::from_millis(5)
+        } else {
+            Duration::ZERO
+        };
+        if !matches!(poll(first_wait), Ok(true)) {
+            if first_ch == '\n' && recent {
+                self.last_burst = Some(std::time::Instant::now());
+                return Ok(Event::Key(KeyEvent::new(
+                    KeyCode::Enter,
+                    KeyModifiers::SHIFT,
+                )));
+            }
+            return Ok(Event::Key(first));
+        }
+
+        let mut buf = String::new();
+        buf.push(first_ch);
+        let mut raw = Vec::new();
+        let mut definite = false;
+        let mut saw_nl = first_ch == '\n';
+        let mut interior_nl = false;
+        let mut trailing = None;
+
+        while matches!(poll(Duration::from_millis(10)), Ok(true)) {
+            match read()? {
+                Event::Key(k) if k.kind == KeyEventKind::Release => continue,
+                Event::Key(k) => {
+                    if let Some(ch) = paste_char(&k) {
+                        if saw_nl && ch != '\n' {
+                            interior_nl = true;
+                        }
+                        if ch == '\n' {
+                            saw_nl = true;
+                        }
+                        buf.push(ch);
+                        raw.push(Event::Key(k));
+                    } else {
+                        trailing = Some(Event::Key(k));
+                        break;
+                    }
+                }
+                Event::Paste(data) => {
+                    if saw_nl && !data.is_empty() {
+                        interior_nl = true;
+                    }
+                    if data.contains('\n') || data.contains('\r') {
+                        saw_nl = true;
+                    }
+                    buf.push_str(&data);
+                    definite = true;
+                }
+                other => {
+                    trailing = Some(other);
+                    break;
+                }
+            }
+            if buf.len() >= 65_536 || raw.len() >= 4096 {
+                break;
+            }
+        }
+
+        if let Some(ev) = trailing {
+            self.pending.push_back(ev);
+        }
+        let is_paste = definite || interior_nl || buf.len() >= 20 || (recent && saw_nl);
+        if is_paste {
+            self.last_burst = Some(std::time::Instant::now());
+            if !buf.trim().is_empty() {
+                return Ok(Event::Paste(buf));
+            }
+            return Ok(Event::Key(KeyEvent::new(
+                KeyCode::Enter,
+                KeyModifiers::SHIFT,
+            )));
+        }
+        for ev in raw.into_iter().rev() {
+            self.pending.push_front(ev);
+        }
+        Ok(Event::Key(first))
+    }
+}
+
+fn paste_char(ev: &crossterm::event::KeyEvent) -> Option<char> {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    if ev
+        .modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
+    {
+        return None;
+    }
+    match ev.code {
+        KeyCode::Char(c) => Some(c),
+        KeyCode::Tab => Some('\t'),
+        KeyCode::Enter => Some('\n'),
+        _ => None,
+    }
 }
 
 pub(crate) fn esc_is_sequence_head() -> bool {
@@ -152,7 +289,7 @@ pub(crate) fn clear_draft(tui: &mut Tui) {
             pending_pastes: std::mem::take(&mut tui.pending_pastes),
             attachments: std::mem::take(&mut tui.attachments),
         });
-        tui.set_hint("draft cleared — ctrl-y to yank back");
+        tui.set_hint("draft cleared — ctrl+y to yank back");
     }
     tui.textarea.set_text("");
     tui.attachments.clear();
@@ -188,12 +325,10 @@ fn arm_quit(tui: &mut Tui, arm: &mut QuitArm, ev: &crossterm::event::KeyEvent) {
         _ => None,
     };
     let label = crate::keymap::Chord::from_event(ev)
-        .map(|c| c.display().replace('+', "-"))
+        .map(|c| c.display())
         .unwrap_or_else(|| "same key".to_string());
     let hint = format!("{label} again to quit");
-    if !tail_line_is(tui, &hint) {
-        tui.push_dim(hint);
-    }
+    tui.set_hint_for(&hint, QUIT_ARM_WINDOW);
 }
 
 fn tail_line_is(tui: &Tui, text: &str) -> bool {
@@ -259,7 +394,13 @@ pub(crate) fn sync_completion(tui: &mut Tui, cwd: &Path) {
         return;
     }
     tui.muted_text = None;
-    tui.matches = if let Some(range) = inline_slash(&cur_text, tui.textarea.cursor()) {
+    let mention = mention::token(&cur_text, tui.textarea.cursor());
+    if mention.is_none() {
+        mention::close();
+    }
+    tui.matches = if let Some(range) = mention {
+        mention::matches(&cur_text[range], cwd)
+    } else if let Some(range) = inline_slash(&cur_text, tui.textarea.cursor()) {
         let token = &cur_text[range.start..tui.textarea.cursor()];
         let prefix = token[1..].to_ascii_lowercase();
         let mut matches = crate::repl::completion_matches_dyn(token, cwd);
@@ -382,7 +523,7 @@ pub(crate) fn strip_escape_sequences(raw: &str) -> String {
 pub(crate) fn read_line(
     shared: &super::SharedTui,
 ) -> anyhow::Result<Option<(String, Vec<PathBuf>)>> {
-    use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, poll, read};
+    use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, poll};
 
     {
         let mut _tui = shared.lock().unwrap_or_else(|e| e.into_inner());
@@ -394,13 +535,14 @@ pub(crate) fn read_line(
         crossterm::terminal::enable_raw_mode()?;
         crossterm::execute!(std::io::stdout(), crossterm::cursor::Show)?;
     }
-    let _keyboard_enhancement = LockedEnhancement::push(Some(shared.clone()));
+    let mut keyboard_enhancement = Some(LockedEnhancement::push(Some(shared.clone())));
 
     watch_dead_stdin();
     let mut needs_draw = true;
     let mut quit_arm: QuitArm = None;
     let mut mouse = MouseReport::default();
     let mut wheel_off = false;
+    let mut paste_burst = PasteBurst::default();
     loop {
         if stdin_gone_confirmed() {
             return Ok(None);
@@ -436,7 +578,9 @@ pub(crate) fn read_line(
             }
             mouse.set(!wheel_off && (!tui.strip_hits.is_empty() || !tui.popup_hits.is_empty()));
 
-            let base = if tui.action_running() {
+            let base = if mention::pending() {
+                Duration::from_millis(15)
+            } else if tui.action_running() {
                 Duration::from_millis(50)
             } else {
                 Duration::from_millis(250)
@@ -448,7 +592,7 @@ pub(crate) fn read_line(
             })
         };
 
-        if !poll(timeout)? {
+        if !paste_burst.has_pending() && !poll(timeout)? {
             let tick = {
                 let mut guard = shared.lock().expect("tui lock");
                 let tick = guard.action_tick();
@@ -461,7 +605,7 @@ pub(crate) fn read_line(
                 }
                 tick
             };
-            if tick.running {
+            if tick.running || mention::take_fresh() {
                 needs_draw = true;
             }
             if crate::host::wake_requested() {
@@ -473,7 +617,7 @@ pub(crate) fn read_line(
 
         let mut guard = shared.lock().expect("tui lock");
         let tui: &mut super::Tui = &mut guard;
-        let ev = read()?;
+        let ev = paste_burst.next()?;
         if matches!(&ev, Event::Mouse(m) if is_wheel(m)) {
             wheel_off = true;
             mouse.set(false);
@@ -610,6 +754,14 @@ pub(crate) fn read_line(
                     quit_arm = None;
                     clear_draft(tui);
                 }
+                KeyOutcome::OpenEditor => {
+                    quit_arm = None;
+                    drop(guard);
+                    mouse.set(false);
+                    keyboard_enhancement.take();
+                    edit_draft_externally(shared);
+                    keyboard_enhancement.replace(LockedEnhancement::push(Some(shared.clone())));
+                }
                 KeyOutcome::Command(cmd) | KeyOutcome::InlineCommand(cmd) => {
                     quit_arm = None;
                     tui.matches.clear();
@@ -634,6 +786,62 @@ pub(crate) fn read_line(
             },
             _ => {}
         }
+    }
+}
+
+fn edit_draft_externally(shared: &super::SharedTui) {
+    let draft = {
+        let tui = shared.lock().expect("tui lock");
+        let mut text = tui.textarea.text().to_string();
+        for (placeholder, full) in &tui.pending_pastes {
+            text = text.replace(placeholder, full);
+        }
+        text
+    };
+    let file = tempfile::Builder::new()
+        .prefix("gray-draft-")
+        .suffix(".md")
+        .tempfile()
+        .and_then(|file| {
+            std::fs::write(file.path(), &draft)?;
+            Ok(file.into_temp_path())
+        });
+    let path = match file {
+        Ok(path) => path,
+        Err(e) => {
+            crate::repl::say_err(Some(shared), &format!("editor error: {e}"));
+            return;
+        }
+    };
+    shared.lock().expect("tui lock").set_modal_open(true);
+    let edited = crate::repl::maintenance::with_terminal(Some(shared), || {
+        let _ = crossterm::execute!(
+            std::io::stdout(),
+            crossterm::event::DisableBracketedPaste,
+            crossterm::event::DisableFocusChange
+        );
+        let edited = crate::sys_editor::run_external_editor(&path, &draft);
+        let _ = crossterm::execute!(
+            std::io::stdout(),
+            crossterm::event::EnableBracketedPaste,
+            crossterm::event::EnableFocusChange
+        );
+        edited
+    });
+    shared.lock().expect("tui lock").set_modal_open(false);
+    match edited {
+        Ok(Some(text)) => {
+            let text = clipboard::normalize_paste(&text);
+            let text = text.trim_end_matches('\n');
+            let mut tui = shared.lock().expect("tui lock");
+            tui.textarea.set_text(text);
+            tui.textarea.move_to_end();
+            tui.pending_pastes.clear();
+            tui.history_idx = None;
+            tui.sel = 0;
+        }
+        Ok(None) => {}
+        Err(e) => crate::repl::say_err(Some(shared), &format!("editor error: {e}")),
     }
 }
 
@@ -662,21 +870,52 @@ fn input_click_pos(tui: &Tui, m: &crossterm::event::MouseEvent) -> Option<usize>
     if tui.search.is_some() || text.is_empty() || m.row < hit.top || m.row >= hit.top + hit.rows {
         return None;
     }
-    let chips = super::draw::attachment_cells(&tui.attachments, text);
     let row = (m.row - hit.top).clamp(1, hit.rows.saturating_sub(2).max(1)) as usize;
-    let target = (row, m.column.saturating_sub(hit.x) as usize);
+    Some(draft_pos_at(
+        tui,
+        (row, m.column.saturating_sub(hit.x) as usize),
+    ))
+}
+
+fn draft_cell(tui: &Tui, pos: usize) -> (usize, usize) {
+    let text = tui.textarea.text();
+    let width = tui
+        .input_hit
+        .as_ref()
+        .map_or(tui.last_width as usize, |hit| hit.width);
+    let chips = super::draw::attachment_cells(&tui.attachments, text);
+    let b = super::draw::widgets::build_input_box(text, pos, width, None, None, &chips, None);
+    (b.cur_row, b.cur_col)
+}
+
+fn draft_pos_at(tui: &Tui, target: (usize, usize)) -> usize {
+    let text = tui.textarea.text();
     let bounds: Vec<usize> = text
         .char_indices()
         .map(|(i, _)| i)
         .chain(std::iter::once(text.len()))
         .collect();
-    let at = |pos: usize| {
-        let b =
-            super::draw::widgets::build_input_box(text, pos, hit.width, None, None, &chips, None);
-        (b.cur_row, b.cur_col)
-    };
-    let idx = bounds.partition_point(|&p| at(p) <= target);
-    Some(bounds[idx.saturating_sub(1)])
+    let idx = bounds.partition_point(|&p| draft_cell(tui, p) <= target);
+    bounds[idx.saturating_sub(1)]
+}
+
+fn move_row(tui: &mut Tui, down: bool) -> bool {
+    let (row, col) = draft_cell(tui, tui.textarea.cursor());
+    let edge = if down { tui.textarea.text().len() } else { 0 };
+    if row == draft_cell(tui, edge).0 {
+        return false;
+    }
+    let col = tui.textarea.preferred_col().unwrap_or(col);
+    let row = if down { row + 1 } else { row - 1 };
+    let pos = draft_pos_at(tui, (row, col));
+    tui.textarea.move_to_row_pos(pos, col, down);
+    true
+}
+
+fn move_to_first_row_end(tui: &mut Tui) {
+    let (row, _) = draft_cell(tui, 0);
+    let pos = draft_pos_at(tui, (row, usize::MAX));
+    tui.textarea.set_cursor(pos);
 }
 
 fn try_submit(tui: &mut Tui) -> Option<(String, Vec<PathBuf>)> {
@@ -733,7 +972,7 @@ fn needs_cold_confirm(tui: &mut Tui, text: &str) -> bool {
         return false;
     }
     tui.cold_confirm_armed = Some(text.to_string());
-    let line = format!("{} · /continue for a fresh chat", resend.confirm_line());
+    let line = format!("{}, or /continue for a fresh chat", resend.confirm_line());
     if !tail_line_is(tui, &line) {
         tui.push_dim(line);
     }

@@ -10,6 +10,8 @@ use crate::error::CoreError;
 use crate::event::{AgentEvent, CompactReason, StopReason, StreamEvent, Usage};
 use crate::message::{ChatRequest, ContentBlock, Message, Role, ThoughtSignature};
 
+const STEERS_PER_STEP: usize = 32;
+
 const MAX_CUTOFFS: u8 = 3;
 
 const CUTOFF_NUDGE: &str = "Your last response hit the output token limit. Do not apologize, recap, or repeat yourself. Break the remaining work into smaller pieces.";
@@ -286,11 +288,25 @@ fn turn_retry_detail(e: &ProviderError, attempt: u8, already_shown: bool) -> Str
     detail.chars().take(300).collect()
 }
 
-fn turn_retry_wait(e: &ProviderError, attempt: u8) -> Option<std::time::Duration> {
+fn turn_retry_wait(
+    e: &ProviderError,
+    attempt: u8,
+    retry_quota: bool,
+) -> Option<std::time::Duration> {
+    if !retry_quota && (matches!(e.class(), ProviderError::Quota { .. }) || quota_flavored(e)) {
+        return None;
+    }
     if attempt >= MAX_TURN_RETRIES {
         return None;
     }
     if silent_stall(e) && attempt >= MAX_STREAM_STALL_RETRIES {
+        return None;
+    }
+    let long_quota = matches!(
+        e.class(),
+        ProviderError::Quota { resets_in: Some(wait), .. } if *wait > retry_budget()
+    );
+    if long_quota && crate::agent::INTERACTIVE_SESSION.load(std::sync::atomic::Ordering::Relaxed) {
         return None;
     }
     if reset_clock_wait(&e.to_string()).is_some_and(|wait| wait > retry_budget()) {
@@ -619,50 +635,48 @@ impl Agent {
         let notes = futures::future::join_all(
             self.hooks
                 .iter()
-                .filter(|hook| hook.is_global())
-                .map(|hook| hook.prompt_context()),
+                .filter(|h| h.is_global())
+                .map(|h| async move { (h.context_source(), h.prompt_context().await) }),
         )
         .await;
-        for note in notes {
-            if let Some(text) = note
-                && !text.trim().is_empty()
-            {
-                let body = text.trim_end();
-                let sent = self.messages.iter().any(|message| {
-                    message.content.iter().any(|block| {
-                        matches!(block, ContentBlock::Text { text: seen }
-                        if seen
-                            .strip_prefix("[Context update]\n")
-                            .is_some_and(|old| {
-                                let old = old.trim_end();
-                                old == body || old.contains(body)
-                            }))
+        for (source, note) in notes {
+            let project = source == "project-context";
+            let body = note.as_deref().unwrap_or_default().trim_end();
+            if !project && body.is_empty() {
+                continue;
+            }
+            let prefix = if project {
+                "[Context update]\n[project-context: replaces earlier project rules]\n".to_owned()
+            } else {
+                format!("[Context update]\n[{source}]\n")
+            };
+            let previous = self
+                .messages
+                .iter()
+                .rev()
+                .filter(|m| m.injected)
+                .flat_map(|m| m.content.iter().rev())
+                .find_map(|b| {
+                    let ContentBlock::Text { text } = b else {
+                        return None;
+                    };
+                    text.strip_prefix(&prefix).or_else(|| {
+                        text.strip_prefix("[Context update]\n").filter(|old| {
+                            project && old.starts_with("Project rules, outermost directory first")
+                        })
                     })
                 });
-                if !sent {
-                    let seen: std::collections::HashSet<&str> = self
-                        .messages
-                        .iter()
-                        .flat_map(|m| m.content.iter())
-                        .filter_map(|b| match b {
-                            ContentBlock::Text { text } => text.strip_prefix("[Context update]\n"),
-                            _ => None,
-                        })
-                        .flat_map(str::lines)
-                        .map(str::trim)
-                        .filter(|l| l.len() >= 80)
-                        .collect();
-                    let fresh: Vec<&str> =
-                        body.lines().filter(|l| !seen.contains(l.trim())).collect();
-                    let note = fresh
-                        .iter()
-                        .any(|l| !l.trim().is_empty())
-                        .then(|| fresh.join("\n"));
-                    if let Some(note) = note {
-                        self.messages
-                            .push(Message::user_injected(format!("[Context update]\n{note}")));
-                    }
-                }
+            if previous.is_none() && body.is_empty() {
+                continue;
+            }
+            let body = if body.is_empty() {
+                "No project rules remain."
+            } else {
+                body
+            };
+            if previous != Some(body) {
+                self.messages
+                    .push(Message::user_injected(format!("{prefix}{body}")));
             }
         }
 
@@ -693,11 +707,14 @@ impl Agent {
                 self.surface_running_jobs(&ctx);
             }
 
-            if let Some(steer) = self.steer.clone()
-                && let Some(text) = steer()
-            {
-                emit!(AgentEvent::Steered { text: text.clone() });
-                self.messages.push(Message::user(text));
+            if let Some(steer) = self.steer.clone() {
+                for _ in 0..STEERS_PER_STEP {
+                    let Some(text) = steer() else {
+                        break;
+                    };
+                    emit!(AgentEvent::Steered { text: text.clone() });
+                    self.messages.push(Message::user(text));
+                }
             }
 
             if let Some(hook) = self.checkpoint.clone() {
@@ -747,6 +764,7 @@ impl Agent {
                     )
                 {
                     let before = (self.estimate_tokens(), self.messages.len());
+                    emit!(AgentEvent::Compacting);
                     match self.try_compact_pre_turn().await {
                         Ok(true) => {
                             let reason = self.ceiling_reason(before.0);
@@ -755,7 +773,8 @@ impl Agent {
                                 self.estimate_tokens(),
                                 before.1,
                                 self.messages.len(),
-                                reason
+                                reason,
+                                crate::agent_compact::last_summary(&self.messages)
                             ));
                             jobs_note_due = true;
                             continue;
@@ -1077,7 +1096,8 @@ impl Agent {
                         }
                         Err(e) => {
                             if !ctx.cancel.is_cancelled()
-                                && let Some(delay) = turn_retry_wait(&e, turn_retries)
+                                && let Some(delay) =
+                                    turn_retry_wait(&e, turn_retries, self.retry_quota)
                             {
                                 let reset_wait = provider_reset_hint(&e).is_some();
                                 if reset_wait {
@@ -1156,6 +1176,7 @@ impl Agent {
 
                             if e.should_compress() {
                                 let before = (self.estimate_tokens(), self.messages.len());
+                                emit!(AgentEvent::Compacting);
                                 match self.try_compact_budgeted().await {
                                     Ok(true) => {
                                         emit!(AgentEvent::compacted(
@@ -1163,7 +1184,8 @@ impl Agent {
                                             self.estimate_tokens(),
                                             before.1,
                                             self.messages.len(),
-                                            CompactReason::Overflow
+                                            CompactReason::Overflow,
+                                            crate::agent_compact::last_summary(&self.messages)
                                         ));
                                         jobs_note_due = true;
                                         continue 'turn;
@@ -1302,13 +1324,15 @@ impl Agent {
                     self.messages.pop();
                 }
                 let before = (self.estimate_tokens(), self.messages.len());
+                emit!(AgentEvent::Compacting);
                 if let Ok(true) = self.try_compact_budgeted().await {
                     emit!(AgentEvent::compacted(
                         before.0,
                         self.estimate_tokens(),
                         before.1,
                         self.messages.len(),
-                        CompactReason::Overflow
+                        CompactReason::Overflow,
+                        crate::agent_compact::last_summary(&self.messages)
                     ));
                     jobs_note_due = true;
                     if overflow_retry {
@@ -1387,7 +1411,8 @@ impl Agent {
                 }
                 self.emit_turn_end(&billed).await;
                 return Err(CoreError::Provider(format!(
-                    "model ended its turn with no text or tool call (stop={stop_reason:?})"
+                    "{} (stop={stop_reason:?})",
+                    crate::error::EMPTY_REPLY
                 )));
             }
 
@@ -1400,6 +1425,12 @@ impl Agent {
                 }
             } else {
                 cutoffs = 0;
+            }
+
+            if !tool_uses.is_empty()
+                && let Some(hook) = self.checkpoint.clone()
+            {
+                hook(&self.messages, self.history_revision()).await;
             }
 
             if tool_uses.is_empty() {
@@ -1555,11 +1586,7 @@ impl Agent {
                                 for hook in &self.hooks {
                                     hook.post_tool(name, &output).await;
                                 }
-                                emit!(AgentEvent::tool_result(
-                                    id.clone(),
-                                    output.content.clone(),
-                                    output.is_error,
-                                ));
+                                emit!(AgentEvent::tool_output(id.clone(), &output));
                                 self.messages.push(Message {
                                     role: Role::User,
                                     injected: false,
@@ -1654,11 +1681,7 @@ impl Agent {
                         for hook in &self.hooks {
                             hook.post_tool(name, &report).await;
                         }
-                        emit!(AgentEvent::tool_result(
-                            id.clone(),
-                            report.content.clone(),
-                            report.is_error,
-                        ));
+                        emit!(AgentEvent::tool_output(id.clone(), &report));
                         self.messages.push(Message {
                             role: Role::User,
                             injected: false,
@@ -1681,11 +1704,7 @@ impl Agent {
                     hook.post_tool(name, &output).await;
                 }
 
-                emit!(AgentEvent::tool_result(
-                    id.clone(),
-                    output.content.clone(),
-                    output.is_error,
-                ));
+                emit!(AgentEvent::tool_output(id.clone(), &output));
                 self.messages.push(Message {
                     role: Role::User,
                     injected: false,

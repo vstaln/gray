@@ -3,30 +3,50 @@ pub(crate) enum Request {
     Prompt,
     Command,
     Steer,
+    Unqueue,
     Interrupt,
     Approve,
     ListCommands,
     ListModels,
+    Connect,
+    Disconnect,
     SetModel,
     Status,
     ListSessions,
+    History,
     Resume,
+    Rewind,
+    Jobs,
+    StopJob,
+    Accounts,
+    Account,
+    Returned,
     Shutdown,
 }
 
 impl Request {
-    const ALL: [Request; 12] = [
+    const ALL: [Request; 22] = [
         Request::Prompt,
         Request::Command,
         Request::Steer,
+        Request::Unqueue,
         Request::Interrupt,
         Request::Approve,
         Request::ListCommands,
         Request::ListModels,
+        Request::Connect,
+        Request::Disconnect,
         Request::SetModel,
         Request::Status,
         Request::ListSessions,
+        Request::History,
         Request::Resume,
+        Request::Rewind,
+        Request::Jobs,
+        Request::StopJob,
+        Request::Accounts,
+        Request::Account,
+        Request::Returned,
         Request::Shutdown,
     ];
 
@@ -54,6 +74,11 @@ impl Request {
                 "`text`, `attachments?`",
                 "queue input for the running turn",
             ),
+            Request::Unqueue => (
+                "unqueue",
+                "`requests`",
+                "take queued inputs back by the ids that sent them; `removed` lists the ones not used yet",
+            ),
             Request::Interrupt => ("interrupt", "—", "cancel the running turn, as SIGINT does"),
             Request::Approve => (
                 "approve",
@@ -66,21 +91,70 @@ impl Request {
                 "`live?`",
                 "the catalog schema of `gray --dump-models`, with this session's effort levels",
             ),
+            Request::Connect => (
+                "connect",
+                "`provider` or `base_url`, `key?`",
+                "connect a provider from the catalog's `offers`, or a server at `base_url`, without switching to it; answers with the connected `provider`, or with `needs`: `key` (ask again with one) or `terminal` (`run` = the sign-in command to run in a terminal); a browser sign-in can take 5 minutes",
+            ),
+            Request::Disconnect => (
+                "disconnect",
+                "`provider`",
+                "forget a connected provider's key or sign-in",
+            ),
             Request::SetModel => (
                 "set_model",
                 "`provider?`, `model?`, `effort?`",
-                "`/models` semantics, incl. variant suffixes and clamping",
+                "`/models` semantics, incl. variant suffixes and clamping; at least one field",
             ),
             Request::Status => (
                 "status",
                 "—",
-                "session/model/context/usage snapshot, `turn_in_flight`, `queued_inputs`",
+                "session/model/context/usage snapshot, `turn_in_flight`, `queued_inputs`, `cache_ttl_ms`, `cache_left_ms`, `statuses`",
             ),
-            Request::ListSessions => ("list_sessions", "`all?`", "saved sessions for this cwd"),
+            Request::ListSessions => (
+                "list_sessions",
+                "`all?`, `limit?`",
+                "saved sessions for this cwd, newest first",
+            ),
+            Request::History => (
+                "history",
+                "`session?`",
+                "a saved session as ordered `items` (`user`, `thinking`, `text`, `tool`, `relay`, `report`, `notice`, `compacted`, `turn_end` with `interrupted` when the turn was stopped), compacted turns included, with your `context_window?`, `cache_ttl_ms` and `cache_left_ms`; reads the file without opening the session",
+            ),
             Request::Resume => (
                 "resume",
                 "`session`, `last?`, `all?`",
                 "`/resume` through the real handler",
+            ),
+            Request::Rewind => (
+                "rewind",
+                "`text`, `skip?`, `files?`, `ask?`",
+                "`/undo` back to a chosen message, dropping it and everything after it; see Rewind",
+            ),
+            Request::Jobs => (
+                "jobs",
+                "—",
+                "running background jobs, also during a turn: `jobs` = `[{id, command, elapsed_ms, stopping, log, output}]`, where `command` is the shell line without setup steps and `output` is the end of the log",
+            ),
+            Request::StopJob => (
+                "stop_job",
+                "`job`",
+                "stop one running background job, also during a turn; fails if it is not running",
+            ),
+            Request::Accounts => (
+                "accounts",
+                "`live?`, `provider?`",
+                "the accounts behind each installed provider, also during a turn: `providers` = `[{id, provider, name, strategy, pinned, ambient, add, error?, accounts}]`, where each account has its `label`, `email`, `org`, `plan`, `serving`, `pinned`, `cooling`, `cooling_until`, `signed_out`, `error`, `checked_at` and quota `windows`; without `live` the windows are the last ones seen, with it each provider is asked, which can take 25 s",
+            ),
+            Request::Account => (
+                "account",
+                "`provider`, `action`, `value?`",
+                "change one provider's accounts, also during a turn: `provider` is an `id` from `accounts`; `action` is `use` (pin the account `value`), `auto` (drop the pin), `strategy` (`fill_first` or `least_used`) or `remove`; answers with that provider's `providers` row",
+            ),
+            Request::Returned => (
+                "returned",
+                "`away_secs`",
+                "the user came back to the window after this long; plugins hear it as `user_return`",
             ),
             Request::Shutdown => (
                 "shutdown",
@@ -100,10 +174,13 @@ pub(crate) enum Event {
     ToolStart,
     ToolProgress,
     ToolCall,
+    ToolOutput,
     ToolResult,
     Usage,
     TurnUsage,
+    Statuses,
     Steered,
+    Compacting,
     Compacted,
     Notice,
     Say,
@@ -114,7 +191,7 @@ pub(crate) enum Event {
 }
 
 impl Event {
-    const ALL: [Event; 18] = [
+    const ALL: [Event; 21] = [
         Event::Hello,
         Event::TurnStart,
         Event::Text,
@@ -122,10 +199,13 @@ impl Event {
         Event::ToolStart,
         Event::ToolProgress,
         Event::ToolCall,
+        Event::ToolOutput,
         Event::ToolResult,
         Event::Usage,
         Event::TurnUsage,
+        Event::Statuses,
         Event::Steered,
+        Event::Compacting,
         Event::Compacted,
         Event::Notice,
         Event::Say,
@@ -143,29 +223,44 @@ impl Event {
         match self {
             Event::Hello => (
                 "hello",
-                "`gray_version`, `cwd`, `model`, `effort`, `provider_id`, `base_url`, `unconfigured` (always the first row)",
+                "`gray_version`, `cwd`, `model`, `effort`, `provider_id`, `base_url`, `unconfigured`, `context_window` (always the first row)",
             ),
-            Event::TurnStart => ("turn_start", "`prompt`"),
+            Event::TurnStart => (
+                "turn_start",
+                "`prompt`, `items?` (background turns and plugin commands: the prompt as `history` items)",
+            ),
             Event::Text => ("text", "`delta`"),
             Event::Thinking => ("thinking", "`delta`"),
             Event::ToolStart => ("tool_start", "`id`, `name`"),
             Event::ToolProgress => ("tool_progress", "`id`, `name`, `args_so_far`"),
             Event::ToolCall => ("tool_call", "`id`, `name`, `args`"),
+            Event::ToolOutput => (
+                "tool_output",
+                "`id`, `lines` (the last few lines a running command printed, secrets redacted; each row replaces the one before)",
+            ),
             Event::ToolResult => (
                 "tool_result",
-                "`id`, `name`, `output`, `is_error` (output ~8K, secrets redacted)",
+                "`id`, `name`, `args`, `output`, `exit?`, `is_error`, `images` (output ~8K, secrets redacted; `images` = paths of the pictures the tool returned)",
             ),
-            Event::Usage => ("usage", "`step: true`, `usage`"),
+            Event::Usage => (
+                "usage",
+                "`step: true`, `usage`, `context_window`, `cache_ttl_ms`",
+            ),
             Event::TurnUsage => ("turn_usage", "`usage`, `stop_reason`"),
-            Event::Steered => ("steered", "`text`"),
+            Event::Statuses => (
+                "statuses",
+                "`statuses` = `{key: text}`, what plugins put in the status line; sent when one changes",
+            ),
+            Event::Steered => ("steered", "`text`, `items` (the text as `history` items)"),
+            Event::Compacting => ("compacting", "earlier messages are being summarized"),
             Event::Compacted => (
                 "compacted",
-                "`tokens_before/after`, `messages_before/after`, `reason`",
+                "`tokens_before/after`, `messages_before/after`, `reason`, `summary`",
             ),
             Event::Notice => ("notice", "`kind`, `cause`"),
             Event::Say => (
                 "say",
-                "`level`, `text`, `kind?` — anything the REPL would print",
+                "`level`, `text`, `kind?` — anything the REPL would print; `in_turn` repeats in the next `turn_start` `items`",
             ),
             Event::Ask => ("ask", "`ask_id`, `questions` — answer with `approve`"),
             Event::TurnEnd => (
@@ -218,7 +313,8 @@ Requests are `{"type": "…", "id": <any JSON>}`. Every request gets exactly one
 `result`; a line that is not JSON gets an `error` row with code `bad_json`.
 Requests *queued* mid-turn first get `{"queued": true}`, then a second
 `result` when their work completes: `{"turn_id": …}` if they ran as their own
-turn, `{"steered": true}` if the running turn consumed them.
+turn, `{"steered": true}` if the running turn consumed them, or
+`{"unqueued": true}` if `unqueue` took them back.
 
 ## Requests
 
@@ -244,6 +340,25 @@ sent mid-turn are queued: the running turn may consume them as a steer,
 leftovers run in order after it, and the deferred `turn_start` carries their
 original `req`. Background work (jobs, cron, mailbox) emits `say` and may run
 auto-turns between requests — poll `status` to tell idle from busy.
+
+## Rewind
+
+`rewind` names the message by its `text`, as `history` shows it; `skip` passes
+over that many later messages with the same text. It fails, changing nothing,
+when a turn is running or the message is no longer in context.
+
+Without `files`, a rewind that could restore files changes nothing and answers
+`{"rewound": false, "files": [{"path", "edited"}]}`: the files changed by the
+dropped turns, relative to the top of the git worktree, with `edited` true when
+one was also changed outside those turns. Name them to the user, then send the
+request again with `files` set to the paths to restore, or `[]` to rewind the
+conversation only. When there is nothing to restore, the first request rewinds,
+unless it has `ask: true`, which answers with an empty list instead.
+
+A rewind answers `{"rewound": true, "text", "restored", "restore_error"}`, and
+`/redo` brings back the messages and the files it replaced, until the next
+prompt. File changes are known only to the process that ran the turns, so after
+a restart a rewind changes the conversation only.
 
 ## Client notes
 

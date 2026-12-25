@@ -50,15 +50,6 @@ fn move_out(
     Ok(())
 }
 
-pub(super) fn reference_media(msg: &Message) -> Cow<'_, Message> {
-    if !msg.content.iter().any(is_large_media) {
-        return Cow::Borrowed(msg);
-    }
-    let mut out = msg.clone();
-    let _ = move_out(&mut out.content, &mut |_, _| Ok(()));
-    Cow::Owned(out)
-}
-
 pub(super) fn store_media<'a>(dir: &Path, msg: &'a Message) -> std::io::Result<Cow<'a, Message>> {
     use std::io::Write as _;
     if !msg.content.iter().any(is_large_media) {
@@ -97,7 +88,12 @@ pub(super) fn load_media(dir: &Path, blocks: &mut [ContentBlock]) {
         let Some(name) = data.strip_prefix(REF_PREFIX) else {
             continue;
         };
-        match std::fs::read(dir.join(name)) {
+        let bytes = if name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit()) {
+            std::fs::read(dir.join(name))
+        } else {
+            Err(std::io::Error::other("not a stored media name"))
+        };
+        match bytes {
             Ok(bytes) => *data = STANDARD.encode(bytes),
             Err(e) => {
                 log::warn!(

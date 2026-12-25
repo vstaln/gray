@@ -44,6 +44,14 @@ impl StreamingMarkdownRenderer {
         }
     }
 
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+
+    pub fn frozen_source_len(&self) -> usize {
+        self.frozen.source_bytes
+    }
+
     pub fn frozen_lines_len(&self) -> usize {
         self.frozen.lines_len
     }

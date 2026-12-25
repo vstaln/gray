@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 use crate::config::Config;
 use crate::session_store::{JsonlSessionStore, default_root};
+use crate::setup::accounts;
 
 use super::{
     CURRENT_REQ, LAST_USAGE, Session, emit_result, emit_say, lock, mark_turn_interrupted,
@@ -47,15 +48,98 @@ pub(crate) fn approve(v: &Value, id: &Value) {
     }
 }
 
-pub(crate) fn status(sess: &mut Session, config: &Config, cwd: &std::path::Path, id: &Value) {
-    let last = *lock(&LAST_USAGE);
-    let window = config
+const JOB_TAIL: u64 = 16 * 1024;
+
+fn job_output(log: &std::path::Path) -> std::io::Result<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(log)?;
+    let from = file.metadata()?.len().saturating_sub(JOB_TAIL);
+    file.seek(SeekFrom::Start(from))?;
+    let mut bytes = Vec::new();
+    file.take(JOB_TAIL).read_to_end(&mut bytes)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let whole = match text.split_once('\n') {
+        Some((_, rest)) if from > 0 => rest,
+        _ => &text,
+    };
+    Ok(super::events::strip_ansi(whole))
+}
+
+pub(crate) fn jobs(id: &Value) {
+    let running = crate::host::background_source()
+        .map(|(exec, ctx)| exec.background_jobs(&ctx))
+        .unwrap_or_default();
+    let jobs: Vec<Value> = running
+        .iter()
+        .map(|job| {
+            json!({
+                "id": job.id,
+                "command": gray_tools::shell::label::core_command(
+                    gray_tools::shell::label::headline(&job.command),
+                )
+                .command,
+                "elapsed_ms": job.elapsed.as_millis() as u64,
+                "stopping": job.stopping,
+                "log": job.log.display().to_string(),
+                "output": job_output(&job.log).unwrap_or_default(),
+            })
+        })
+        .collect();
+    emit_result(id, true, json!({"jobs": jobs}));
+}
+
+pub(crate) fn stop_job(v: &Value, id: &Value) {
+    let job = v.get("job").and_then(|j| j.as_str()).unwrap_or_default();
+    let stopped = crate::host::background_source()
+        .is_some_and(|(exec, ctx)| exec.cancel_background(&ctx, job));
+    let answer = match stopped {
+        true => Value::Object(Default::default()),
+        false => json!({"error": format!("job {job} is not running")}),
+    };
+    emit_result(id, stopped, answer);
+}
+
+fn answer_accounts(id: &Value, read: Result<Vec<Value>, String>) {
+    match read {
+        Ok(providers) => emit_result(id, true, json!({"providers": providers})),
+        Err(e) => emit_result(id, false, json!({"error": e})),
+    }
+}
+
+pub(crate) fn accounts(v: Value, id: Value) {
+    std::thread::spawn(move || {
+        let read = accounts::read(v["live"] == true, v["provider"].as_str());
+        answer_accounts(&id, read);
+    });
+}
+
+pub(crate) fn account(v: Value, id: Value) {
+    std::thread::spawn(move || {
+        let provider = v["provider"].as_str().unwrap_or_default();
+        let action = v["action"].as_str().unwrap_or_default();
+        let read = accounts::change(provider, action, v["value"].as_str());
+        answer_accounts(&id, read);
+    });
+}
+
+pub(crate) fn context_window(config: &Config) -> usize {
+    config
         .model
         .as_deref()
         .map(crate::setup::resolve_model_context_length)
-        .unwrap_or(0);
+        .unwrap_or(0)
+}
+
+pub(crate) fn status(sess: &mut Session, config: &Config, cwd: &std::path::Path, id: &Value) {
+    let last = *lock(&LAST_USAGE);
+    let used = match &sess.agent {
+        Some(agent) => agent.estimate_tokens(),
+        None => crate::compact::estimate_context_tokens(&sess.pending_history, None),
+    };
+    let window = context_window(config);
     let t = &sess.totals;
-    let cache_pct = (t.cache_input > 0).then(|| t.cache_read as f64 * 100.0 / t.cache_input as f64);
+    let cache_pct =
+        (t.cache_input > 0).then_some(t.cache_read as f64 * 100.0 / t.cache_input as f64);
     emit_result(
         id,
         true,
@@ -78,8 +162,11 @@ pub(crate) fn status(sess: &mut Session, config: &Config, cwd: &std::path::Path,
                 "queued_inputs": lock(&super::STEER_QUEUE).len(),
                 "context_window": window,
                 "compact_ceiling": crate::compact::effective_compact_ceiling(config),
-                "context_used": last.as_ref().map(|u| u.input_tokens),
+                "context_used": used,
                 "last_turn_usage": last,
+                "cache_ttl_ms": crate::cache::cache_ttl().as_millis() as u64,
+                "cache_left_ms": super::cache_left().map(|left| left.as_millis() as u64),
+                "statuses": crate::statusline::statuses(),
                 "totals": {
                     "turns": t.turns,
                     "input_tokens": t.input,
@@ -156,6 +243,13 @@ pub(crate) async fn list_models(config: &Config, v: &Value, id: &Value) {
     }
 }
 
+pub(crate) fn connected(id: &Value, said: Result<Value, String>) {
+    match said {
+        Ok(answer) => emit_result(id, true, answer),
+        Err(e) => emit_result(id, false, json!({"error": e})),
+    }
+}
+
 pub(crate) async fn set_model(
     sess: &mut Session,
     config: &mut Config,
@@ -167,11 +261,11 @@ pub(crate) async fn set_model(
     let provider = v.get("provider").and_then(|p| p.as_str());
     let model = v.get("model").and_then(|m| m.as_str());
     let effort = v.get("effort").and_then(|e| e.as_str());
-    if provider.is_none() && model.is_none() {
+    if provider.is_none() && (model.is_none() && effort.is_none() || config.model.is_none()) {
         emit_result(
             id,
             false,
-            json!({"error": "set_model needs provider and/or model"}),
+            json!({"error": "set_model needs provider, model or effort"}),
         );
         return;
     }
@@ -234,8 +328,95 @@ pub(crate) async fn list_sessions(v: &Value, id: &Value) -> anyhow::Result<()> {
         return Ok(());
     };
     let store = JsonlSessionStore::new(root);
-    let summaries = crate::resume::recent_summaries(&store, all).await;
+    let summaries = match v.get("limit").and_then(Value::as_u64) {
+        Some(limit) => {
+            let cwd = if all {
+                None
+            } else {
+                Some(std::env::current_dir()?)
+            };
+            store
+                .latest_where(cwd, limit as usize, |s| {
+                    !crate::resume::is_empty_session(s) && !crate::resume::is_auxiliary_session(s)
+                })
+                .await
+        }
+        None => crate::resume::recent_summaries(&store, all).await,
+    };
     emit_result(id, true, json!({"sessions": summaries}));
+    Ok(())
+}
+
+pub(crate) async fn history(
+    sess: &Session,
+    config: &Config,
+    v: &Value,
+    id: &Value,
+) -> anyhow::Result<()> {
+    let target = v
+        .get("session")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| sess.sid());
+    let Some(target) = target else {
+        anyhow::bail!("history needs session");
+    };
+    let root = default_root().ok_or_else(|| anyhow::anyhow!("session store unavailable"))?;
+    let sid = crate::session_store::SessionId::new(&target);
+    let interrupts = crate::session_store::read_interrupts(&root, &sid);
+    let frozen = std::fs::read(root.join(format!("{target}.system.json")))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .unwrap_or_default();
+    let kept = |key: &str| {
+        let value = frozen[key].as_str().filter(|value| !value.is_empty());
+        value.map(str::to_string)
+    };
+    let current = kept("model");
+    let chosen = kept("effort").filter(|_| current.is_some());
+    let (first, entries) = JsonlSessionStore::new(root)
+        .read_transcript_with_model(&sid)
+        .await?;
+    let model = current.or(first);
+    let items = super::history::items(&entries, &interrupts);
+    let mut payload = super::history::saved_limits(config, &entries);
+    payload["context_used"] = json!(super::history::context_used(&entries));
+    payload["session"] = json!(target);
+    payload["items"] = json!(items);
+    if let Some(model) = model {
+        let (provider_id, effort) = if config.model.as_deref() == Some(model.as_str()) {
+            (
+                (!config.provider_id.is_empty()).then(|| config.provider_id.clone()),
+                config.thinking_effort.clone(),
+            )
+        } else {
+            let suffix = format!("|{model}");
+            let saved = crate::setup::catalog::saved_config_locked();
+            let mut found: Option<(Option<String>, String)> = None;
+            for (k, effort) in &saved.effort_memory {
+                if let Some(scope) = k.strip_suffix(&suffix) {
+                    let provider = scope.strip_prefix("plugin:").map(str::to_string);
+                    let better = found.is_none()
+                        || (provider.is_some() && found.as_ref().is_some_and(|(p, _)| p.is_none()));
+                    if better {
+                        found = Some((provider, effort.clone()));
+                    }
+                }
+            }
+            match found {
+                Some((provider, effort)) => (provider, Some(effort)),
+                None => (None, None),
+            }
+        };
+        payload["model"] = json!(model);
+        if let Some(provider_id) = provider_id {
+            payload["provider_id"] = json!(provider_id);
+        }
+        if let Some(effort) = chosen.or(effort) {
+            payload["effort"] = json!(effort);
+        }
+    }
+    emit_result(id, true, payload);
     Ok(())
 }
 

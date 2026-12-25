@@ -93,6 +93,10 @@ async fn run() -> anyhow::Result<()> {
     if let Some(gray::Commands::Spill { cmd }) = &cli.command {
         return gray::spill::run_cli(cmd);
     }
+    #[cfg(unix)]
+    if let Some(gray::Commands::Serve { cmd }) = &cli.command {
+        return gray::serve::run_cli(cmd.as_ref()).await;
+    }
     if cli.dump_protocol {
         print!("{}", gray::stdio::protocol::render());
         return Ok(());
@@ -294,6 +298,13 @@ async fn run() -> anyhow::Result<()> {
             gray::Commands::Read { .. } => {
                 unreachable!("read dispatch happens before configuration")
             }
+            gray::Commands::Machines { machine } => {
+                match machine {
+                    Some(machine) => gray::machines::open(&machine)?,
+                    None => gray::machines::list(),
+                }
+                return Ok(());
+            }
             gray::Commands::Trust { dir, revoke } => {
                 return gray::project_trust::run_cli(dir, revoke);
             }
@@ -312,6 +323,10 @@ async fn run() -> anyhow::Result<()> {
             }
             gray::Commands::Spill { .. } => {
                 unreachable!("spill CLI dispatch happens before configuration")
+            }
+            #[cfg(unix)]
+            gray::Commands::Serve { .. } => {
+                unreachable!("serve dispatch happens before configuration")
             }
         }
     }

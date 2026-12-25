@@ -226,6 +226,10 @@ pub enum AgentEvent {
         output: String,
         #[serde(default)]
         is_error: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        elapsed_ms: Option<u64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<std::path::PathBuf>,
     },
 
     StepUsage {
@@ -253,6 +257,8 @@ pub enum AgentEvent {
         usage: Usage,
     },
 
+    Compacting,
+
     Compacted {
         tokens_before: usize,
         tokens_after: usize,
@@ -261,6 +267,9 @@ pub enum AgentEvent {
 
         #[serde(default)]
         reason: CompactReason,
+
+        #[serde(default)]
+        summary: String,
     },
 }
 
@@ -323,6 +332,22 @@ impl AgentEvent {
             id: id.into(),
             output: output.into(),
             is_error,
+            elapsed_ms: None,
+            images: Vec::new(),
+        }
+    }
+
+    pub fn tool_output(id: impl Into<String>, output: &crate::agent::ToolOutput) -> Self {
+        Self::ToolResult {
+            id: id.into(),
+            output: output.content.clone(),
+            is_error: output.is_error,
+            elapsed_ms: output.elapsed_ms,
+            images: output
+                .images
+                .iter()
+                .filter_map(|i| crate::paths::materialize_media(&i.media_type, &i.data))
+                .collect(),
         }
     }
 
@@ -336,6 +361,7 @@ impl AgentEvent {
         messages_before: usize,
         messages_after: usize,
         reason: CompactReason,
+        summary: String,
     ) -> Self {
         Self::Compacted {
             tokens_before,
@@ -343,6 +369,7 @@ impl AgentEvent {
             messages_before,
             messages_after,
             reason,
+            summary,
         }
     }
 

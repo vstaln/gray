@@ -9,6 +9,7 @@ fn args_hint(name: &str) -> Option<&'static str> {
     match name {
         "models" => Some("provider/model-id [slot=option ...] (empty opens the picker)"),
         "sessions" => Some("[id|--last|--all]"),
+        "machines" => Some("[name|user@host]"),
         "new" => Some("[first message]"),
         "compact" => Some("[instructions]"),
         "context" => Some("[tokens|auto|status|reserve|keep]"),

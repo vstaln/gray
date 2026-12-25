@@ -129,6 +129,8 @@ pub struct Config {
 
     pub max_wall_secs: Option<u64>,
 
+    pub trajectory: Option<std::path::PathBuf>,
+
     pub bare: bool,
 
     pub background_compaction: bool,
@@ -397,6 +399,7 @@ impl Config {
             max_turns,
             max_cost_micros,
             max_wall_secs,
+            trajectory: cli.trajectory.clone(),
             bare,
             background_compaction,
             compaction_model,

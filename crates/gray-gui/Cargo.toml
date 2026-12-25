@@ -1,6 +1,6 @@
 [package]
 name = "gray-gui"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.91"
 license = "MIT"
@@ -11,12 +11,37 @@ name = "gray-gui"
 path = "src/main.rs"
 
 [dependencies]
-gpui-kit = { version = "=0.7.3", features = ["tree-sitter"] }
+gpui-kit = { version = "=0.7.3", features = [
+    "tree-sitter-bash",
+    "tree-sitter-c",
+    "tree-sitter-cpp",
+    "tree-sitter-css",
+    "tree-sitter-diff",
+    "tree-sitter-go",
+    "tree-sitter-html",
+    "tree-sitter-java",
+    "tree-sitter-javascript",
+    "tree-sitter-python",
+    "tree-sitter-ruby",
+    "tree-sitter-rust",
+    "tree-sitter-toml",
+    "tree-sitter-tsx",
+    "tree-sitter-typescript",
+    "tree-sitter-yaml",
+] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-anyhow = "1"
-uuid = { version = "1", features = ["v4"] }
+async-channel = "2"
 chrono = "0.4"
 env_logger = "0.11"
+portable-pty = "0.9"
+alacritty_terminal = { version = "0.25", default-features = false }
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
+flate2 = "1"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [workspace]
+
+[patch.crates-io]
+gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
+gpui-base = { path = "vendor/gpui-base" }

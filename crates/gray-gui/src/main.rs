@@ -1,17 +1,68 @@
-#![recursion_limit = "512"]
+#![recursion_limit = "256"]
+
+mod accounts;
+mod actions;
 mod app;
+mod aside;
 mod assets;
+mod basics;
+mod brands;
+mod changes;
+mod connect;
+mod content;
+mod dither;
+mod edited;
+mod editor;
 mod engine;
+mod fade;
+mod files;
+mod find;
+mod flash;
+mod follow;
+mod gallery;
 mod git;
-mod graycmds;
+mod grid;
+mod hexart;
+mod home;
 mod icons;
-mod motion;
+mod intro;
+mod jobs;
+mod lens;
+mod limits;
+mod link;
+mod live;
+mod machines;
+mod mend;
+mod model;
+mod openvsx;
+mod pages;
+mod palette;
+mod parcel;
+mod pictures;
 mod plugins;
-mod provider;
-mod sessions;
-mod skills;
-mod store;
-mod workspace;
+mod prefs;
+mod quote;
+mod recall;
+mod recipe;
+mod remote;
+mod settings;
+mod shell;
+mod slash;
+mod snooze;
+mod stash;
+mod studio;
+mod subagents;
+mod terminal;
+mod theme;
+mod undo;
+mod update;
+mod usage;
+mod view;
+mod views;
+mod vscode;
+mod wall;
+mod wallpaper;
+mod worktree;
 
 use gpui_kit::*;
 use std::path::PathBuf;
@@ -28,30 +79,27 @@ pub fn data_dir() -> PathBuf {
         })
 }
 
-fn migrate_legacy_home() {
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
-        return;
-    };
-    let old = home.join(".gray").join("tui");
-    let new = home.join(".gray").join("gui");
-    if !new.exists() && old.is_dir() {
-        let _ = std::fs::rename(&old, &new);
-    }
+pub fn program() -> Option<&'static PathBuf> {
+    static PROGRAM: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    PROGRAM
+        .get_or_init(|| std::env::current_exe().ok())
+        .as_ref()
 }
 
 fn main() {
-    migrate_legacy_home();
-    let started = std::time::Instant::now();
+    if let Ok(password) = std::env::var(mend::PASSWORD) {
+        println!("{password}");
+        return;
+    }
     env_logger::init();
+    let program = program();
     match std::env::args().nth(1).as_deref() {
         Some("--version" | "-V") => {
-            println!("gray-gui {}", env!("CARGO_PKG_VERSION"));
+            println!("Gray {}", env!("CARGO_PKG_VERSION"));
             return;
         }
         Some("--help" | "-h") => {
-            println!(
-                "usage: gray-gui [FOLDER]\n\nOpens FOLDER (default: the current directory) as a project."
-            );
+            println!("usage: gray-gui [FOLDER]\n\nOpens FOLDER (default: the current directory).");
             return;
         }
         Some(flag) if flag.starts_with('-') => {
@@ -60,32 +108,75 @@ fn main() {
         }
         _ => {}
     }
-    let initial = std::env::args().nth(1).map(PathBuf::from).or_else(|| {
-        if std::env::var_os("GRAY_GUI_NO_CWD").is_some() {
-            None
-        } else {
-            std::env::current_dir().ok()
-        }
-    });
-    let store = store::Store::open(&data_dir()).expect("open gray data directory");
+    let folder = std::env::args()
+        .nth(1)
+        .map(PathBuf::from)
+        .and_then(|p| p.canonicalize().ok());
     gpui_kit::application()
         .with_assets(assets::GrayAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
-            app::bind_keys(cx);
+            if let Some(program) = program {
+                cx.set_restart_path(program.clone());
+            }
             cx.text_system()
                 .add_fonts(vec![
-                    std::borrow::Cow::Borrowed(include_bytes!(
-                        "../fonts/PlusJakartaSans-Regular.ttf"
-                    ) as &[u8]),
                     std::borrow::Cow::Borrowed(
-                        include_bytes!("../fonts/PlusJakartaSans-Medium.ttf") as &[u8],
+                        include_bytes!("../fonts/GraySans-Regular.ttf") as &[u8]
                     ),
-                    std::borrow::Cow::Borrowed(include_bytes!(
-                        "../fonts/PlusJakartaSans-SemiBold.ttf"
-                    ) as &[u8]),
                     std::borrow::Cow::Borrowed(
-                        include_bytes!("../fonts/PlusJakartaSans-Bold.ttf") as &[u8]
+                        include_bytes!("../fonts/GraySans-Medium.ttf") as &[u8]
+                    ),
+                    std::borrow::Cow::Borrowed(
+                        include_bytes!("../fonts/GraySans-SemiBold.ttf") as &[u8]
+                    ),
+                    std::borrow::Cow::Borrowed(
+                        include_bytes!("../fonts/GraySans-Bold.ttf") as &[u8]
+                    ),
+                    std::borrow::Cow::Borrowed(
+                        include_bytes!("../fonts/GraySans-Italic.ttf") as &[u8]
+                    ),
+                    std::borrow::Cow::Borrowed(
+                        include_bytes!("../fonts/GraySans-BoldItalic.ttf") as &[u8]
+                    ),
+                    std::borrow::Cow::Borrowed(
+                        include_bytes!("../fonts/GrayMono-Regular.ttf") as &[u8]
+                    ),
+                    std::borrow::Cow::Borrowed(
+                        include_bytes!("../fonts/GrayMono-Bold.ttf") as &[u8]
+                    ),
+                    std::borrow::Cow::Borrowed(
+                        include_bytes!("../fonts/Inter-Regular.ttf") as &[u8]
+                    ),
+                    std::borrow::Cow::Borrowed(
+                        include_bytes!("../fonts/Inter-Medium.ttf") as &[u8]
+                    ),
+                    std::borrow::Cow::Borrowed(
+                        include_bytes!("../fonts/Inter-SemiBold.ttf") as &[u8]
+                    ),
+                    std::borrow::Cow::Borrowed(
+                        include_bytes!("../fonts/Inter-Bold.ttf") as &[u8]
+                    ),
+                    std::borrow::Cow::Borrowed(
+                        include_bytes!("../fonts/Inter-Italic.ttf") as &[u8]
+                    ),
+                    std::borrow::Cow::Borrowed(
+                        include_bytes!("../fonts/Inter-BoldItalic.ttf") as &[u8]
+                    ),
+                    std::borrow::Cow::Borrowed(
+                        include_bytes!("../fonts/GraySerif-Regular.ttf") as &[u8]
+                    ),
+                    std::borrow::Cow::Borrowed(
+                        include_bytes!("../fonts/GraySerif-Medium.ttf") as &[u8]
+                    ),
+                    std::borrow::Cow::Borrowed(
+                        include_bytes!("../fonts/GraySerif-SemiBold.ttf") as &[u8]
+                    ),
+                    std::borrow::Cow::Borrowed(
+                        include_bytes!("../fonts/GraySerif-Bold.ttf") as &[u8]
+                    ),
+                    std::borrow::Cow::Borrowed(
+                        include_bytes!("../fonts/GraySerif-Italic.ttf") as &[u8]
                     ),
                     std::borrow::Cow::Borrowed(
                         include_bytes!("../fonts/CommitMono-400.ttf") as &[u8]
@@ -93,25 +184,27 @@ fn main() {
                     std::borrow::Cow::Borrowed(
                         include_bytes!("../fonts/CommitMono-700.ttf") as &[u8]
                     ),
-                    std::borrow::Cow::Borrowed(
-                        include_bytes!("../fonts/AncizarSerif-Var.ttf") as &[u8]
-                    ),
                 ])
                 .expect("load gray fonts");
-            app::apply_brand(cx);
-            let bounds = Bounds::new(point(px(0.), px(0.)), size(px(1440.), px(900.)));
-            let opts = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
+            cx.set_app_identity("gray-gui", "Gray");
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::centered(size(px(1240.), px(820.)), cx)),
+                window_min_size: Some(size(px(420.), px(420.))),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Gray GUI".into()),
+                    title: Some("Gray".into()),
                     ..Default::default()
                 }),
-                window_background: WindowBackgroundAppearance::Opaque,
                 app_id: Some("gray-gui".into()),
                 ..Default::default()
             };
-            gpui_kit::open_window(opts, cx, move |window, cx| {
-                cx.new(|cx| app::GrayApp::new(store, initial, started, window, cx))
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+            gpui_kit::open_window(options, cx, move |window, cx| {
+                cx.new(|cx| app::Gray::new(folder, window, cx))
             })
             .expect("open window");
             cx.activate(true);

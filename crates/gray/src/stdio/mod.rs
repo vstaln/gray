@@ -1,6 +1,8 @@
 pub(crate) mod events;
+pub(crate) mod history;
 pub mod protocol;
 mod requests;
+mod rewind;
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader};
@@ -20,7 +22,7 @@ use gray_core::agent::Agent;
 use gray_core::event::Usage;
 use gray_core::message::Message;
 
-pub(crate) use events::{emit, emit_ask, emit_say, emit_say_lines};
+pub(crate) use events::{emit, emit_ask, emit_say, emit_say_in_turn, emit_say_lines, feed_output};
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 pub(crate) static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -35,6 +37,89 @@ pub(crate) static CURRENT_REQ: Mutex<Option<Value>> = Mutex::new(None);
 pub(crate) static TURN_STATE_SLOT: Mutex<StdioTurnState> = Mutex::new(StdioTurnState::Idle);
 pub(crate) static CURRENT_SESSION: Mutex<Option<String>> = Mutex::new(None);
 pub(crate) static LAST_USAGE: Mutex<Option<Usage>> = Mutex::new(None);
+static CACHED_AT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+static WARMED: Mutex<Option<gray_core::cache_warm::WarmRefreshed>> = Mutex::new(None);
+
+type Tracked = (Option<String>, crate::cache::CacheTracker);
+static TRACKED: Mutex<Option<Tracked>> = Mutex::new(None);
+
+fn tracked<T>(with: impl FnOnce(&mut crate::cache::CacheTracker) -> T) -> T {
+    let session = lock(&CURRENT_SESSION).clone();
+    let mut held = lock(&TRACKED);
+    if held.as_ref().is_none_or(|(of, _)| *of != session) {
+        *held = None;
+    }
+    let (_, tracker) = held.get_or_insert_with(|| (session, Default::default()));
+    with(tracker)
+}
+
+pub(crate) fn note_cached(usage: &Usage, model: &str) -> Option<crate::cache::CacheMiss> {
+    if usage.is_context_only() {
+        return None;
+    }
+    let now = std::time::Instant::now();
+    *lock(&CACHED_AT) = usage.reports_cache().then_some(now);
+    let warmed = lock(&WARMED).as_ref().and_then(|cell| *lock(cell));
+    let rate = crate::setup::get_model_rate(model);
+    tracked(|tracker| {
+        if let Some(at) = warmed {
+            tracker.note_warm(at);
+        }
+        tracker.note(usage, model, rate, now)
+    })
+}
+
+pub(crate) fn note_prefix_change(cause: &str) {
+    tracked(|tracker| tracker.note_prefix_change(cause.to_string()));
+}
+
+pub(crate) fn compacting(messages: &[gray_core::Message]) -> (usize, usize) {
+    if is_active() {
+        events::emit(protocol::Event::Compacting, json!({}));
+    }
+    let tokens = crate::compact::estimate_context_tokens(messages, None);
+    (tokens, messages.len())
+}
+
+pub(crate) fn compacted(
+    before: (usize, usize),
+    messages: &[gray_core::Message],
+    reason: &'static str,
+) {
+    if !is_active() {
+        return;
+    }
+    forget_cached();
+    let summary = gray_core::agent_compact::last_summary(messages);
+    events::emit(
+        protocol::Event::Compacted,
+        json!({
+            "tokens_before": before.0,
+            "tokens_after": crate::compact::estimate_context_tokens(messages, None),
+            "messages_before": before.1,
+            "messages_after": messages.len(),
+            "reason": reason,
+            "summary": events::disclose(&summary, events::SUMMARY_CAP),
+        }),
+    );
+}
+
+pub(crate) fn forget_cached() {
+    tracked(|tracker| tracker.reset());
+}
+
+pub(crate) fn set_warm_source(cell: gray_core::cache_warm::WarmRefreshed) {
+    *lock(&WARMED) = Some(cell);
+}
+
+pub(crate) fn cache_left() -> Option<std::time::Duration> {
+    let used = (*lock(&CACHED_AT))?;
+    let warmed = lock(&WARMED).as_ref().and_then(|cell| *lock(cell));
+    let at = warmed.map_or(used, |warmed| warmed.max(used));
+    crate::cache::cache_ttl()
+        .checked_sub(at.elapsed())
+        .filter(|left| !left.is_zero())
+}
 
 pub(crate) fn is_turn_active() -> bool {
     matches!(*lock(&TURN_STATE_SLOT), StdioTurnState::Running { .. })
@@ -78,11 +163,17 @@ pub(crate) fn is_active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }
 
+fn is_command(text: &str) -> bool {
+    text.starts_with('/')
+        && !crate::composer::transcript::is_command_prompt(text)
+        && !matches!(repl::parse_command(text), repl::ReplCommand::Prompt(_))
+}
+
 pub(crate) fn take_steer() -> Option<String> {
     let item = {
         let mut q = lock(&STEER_QUEUE);
         match q.front() {
-            Some((_, images, _)) if images.is_empty() => q.pop_front(),
+            Some((text, images, _)) if images.is_empty() && !is_command(text) => q.pop_front(),
             _ => None,
         }
     };
@@ -93,6 +184,22 @@ pub(crate) fn take_steer() -> Option<String> {
     }
     emit_result(&req, true, json!({"steered": true}));
     Some(text)
+}
+
+fn unqueue(v: &Value, id: &Value) {
+    let asked = v["requests"].as_array().cloned().unwrap_or_default();
+    let mut removed = Vec::new();
+    lock(&STEER_QUEUE).retain(|(_, _, req)| {
+        let back = asked.contains(req);
+        if back {
+            removed.push(req.clone());
+        }
+        !back
+    });
+    for req in &removed {
+        emit_result(req, true, json!({"unqueued": true}));
+    }
+    emit_result(id, true, json!({"removed": removed}));
 }
 
 fn push_queued(text: String, images: Vec<PathBuf>, req: Value) {
@@ -131,6 +238,10 @@ impl Session {
             .as_ref()
             .map(|s| s.session_id.as_str().to_string())
     }
+}
+
+pub(crate) fn set_session(id: &str) {
+    *lock(&CURRENT_SESSION) = Some(id.to_string());
 }
 
 fn sync_session(sess: &Session) {
@@ -181,6 +292,7 @@ fn route_incoming(tx: &tokio::sync::mpsc::UnboundedSender<Value>, v: Value) {
     match Request::parse(&ty) {
         Some(Request::Interrupt) => requests::interrupt(&id),
         Some(Request::Approve) => requests::approve(&v, &id),
+        Some(Request::Unqueue) => unqueue(&v, &id),
         Some(Request::Steer) => {
             let text = v
                 .get("text")
@@ -194,6 +306,17 @@ fn route_incoming(tx: &tokio::sync::mpsc::UnboundedSender<Value>, v: Value) {
             }
             push_queued(text, images, id.clone());
             emit_result(&id, true, json!({"queued": true}));
+        }
+        Some(Request::Jobs) => requests::jobs(&id),
+        Some(Request::StopJob) => requests::stop_job(&v, &id),
+        Some(Request::Accounts) => requests::accounts(v, id),
+        Some(Request::Account) => requests::account(v, id),
+        Some(Request::Rewind) if is_turn_active() => {
+            emit_result(
+                &id,
+                false,
+                json!({"error": "a turn is running; stop it first"}),
+            );
         }
         Some(req @ (Request::Prompt | Request::Command)) if is_turn_active() => {
             let text = if req == Request::Prompt {
@@ -236,10 +359,18 @@ async fn run_turn(
     let turn_cancel = repl::TurnCancel::arm();
     begin_turn_state(turn_id.clone());
 
-    emit(
-        Event::TurnStart,
-        json!({"turn_id": turn_id, "prompt": text}),
-    );
+    let mut start = json!({"turn_id": turn_id, "prompt": text});
+    if req.is_null() || crate::composer::transcript::is_command_prompt(&text) {
+        let mut files = images.clone();
+        for path in repl::attachments::extract_inline_image_paths(&text, cwd) {
+            if !files.contains(&path) {
+                files.push(path);
+            }
+        }
+        let files = files.iter().map(|p| p.display().to_string()).collect();
+        start["items"] = json!(history::asked(&text, files));
+    }
+    emit(Event::TurnStart, start);
 
     if config.model.is_none() && sess.agent.is_none() {
         emit_say(
@@ -395,6 +526,7 @@ async fn idle_tick(
 
     let sid = sess.sid();
     crate::host::set_live_session(sid.as_deref());
+    crate::host::set_live_provider(sess.agent.as_ref().map(|a| a.provider_handle()));
     crate::host::set_background_source(sess.agent.as_ref().map(|a| {
         (
             a.executor_handle(),
@@ -407,36 +539,51 @@ async fn idle_tick(
     else {
         return Ok(());
     };
+    let capped = crate::turn_caps::check_caps(config, sess.totals.turns, sess.totals.cost);
     for card in &cards {
         match card {
-            repl::notice::WakeCard::Job(j) => emit_say(
-                "info",
-                &format!(
+            repl::notice::WakeCard::Job(j) => {
+                let text = format!(
                     "background job {} finished ({}) after {} · log {}",
                     j.id, j.outcome, j.elapsed, j.log
-                ),
-            ),
-            repl::notice::WakeCard::Cron(c) => emit_say(
-                "info",
-                &format!(
+                );
+                match capped {
+                    None => emit_say_in_turn(&text),
+                    Some(_) => emit_say("info", &text),
+                }
+            }
+            repl::notice::WakeCard::Monitor(m) => {
+                let text = format!("monitor · {}", m.name);
+                match capped {
+                    None => emit_say_in_turn(&text),
+                    Some(_) => emit_say("info", &text),
+                }
+            }
+            repl::notice::WakeCard::Cron(c) => {
+                let text = format!(
                     "cron: {}",
                     repl::notice::format_delivery_plain(&c.name, &c.body, c.reminder, c.failed)
-                ),
-            ),
+                );
+                if capped.is_none() && c.name.starts_with("subagent/") {
+                    emit_say_in_turn(&text);
+                } else {
+                    emit_say("info", &text);
+                }
+            }
             repl::notice::WakeCard::Spec(spec) => {
                 emit_say("info", repl::notice::spec_card_plain(spec).trim_end())
             }
             repl::notice::WakeCard::Text(t) => emit_say("info", t),
         }
     }
-    if let Some(msg) = crate::turn_caps::check_caps(config, sess.totals.turns, sess.totals.cost) {
+    if let Some(msg) = capped {
         emit_say("warn", &msg);
         crate::session_send::hold_back(&sends);
         return Ok(());
     }
     let mut images = Vec::new();
     for m in &sends {
-        emit_say("info", &crate::session_send::prompt_for(&m.from, &m.text));
+        emit_say_in_turn(&crate::session_send::prompt_for(&m.from, &m.text));
         images.extend(m.attachments.iter().cloned());
     }
     crate::session_send::mark_delivered(&sends);
@@ -485,7 +632,7 @@ pub async fn run_stdio_mode(
     crate::setup::set_user_context_window(config.context_window);
     crate::setup::set_user_reserve_tokens(config.context_reserve);
     crate::setup::set_user_keep_recent_tokens(config.context_keep);
-    crate::setup::set_active_model_provider(&config.base_url);
+    crate::setup::set_active_model_provider(config);
 
     if !config.bare {
         tokio::spawn(crate::setup::fetch_openrouter_catalog());
@@ -607,6 +754,9 @@ pub async fn run_stdio_mode(
             "provider_id": config.provider_id,
             "base_url": config.base_url,
             "unconfigured": sess.unconfigured,
+            "context_window": config.model.as_deref().and_then(|model| {
+                config.context_window.or_else(|| crate::setup::context::known_model_context(model))
+            }),
         }),
     );
 
@@ -705,6 +855,10 @@ pub async fn run_stdio_mode(
                         emit_result(&id, true, json!({"queued": true}));
                         Ok(())
                     }
+                    Some(Request::Unqueue) => {
+                        unqueue(&v, &id);
+                        Ok(())
+                    }
                     Some(Request::Interrupt) => {
                         requests::interrupt(&id);
                         Ok(())
@@ -725,13 +879,47 @@ pub async fn run_stdio_mode(
                         requests::list_models(config, &v, &id).await;
                         Ok(())
                     }
+                    Some(Request::Connect) => {
+                        requests::connected(&id, crate::setup::offers::connect(config, &v).await);
+                        Ok(())
+                    }
+                    Some(Request::Disconnect) => {
+                        let gone = v["provider"].as_str().unwrap_or_default();
+                        let said = crate::setup::offers::disconnect(config, gone).await;
+                        requests::connected(&id, said);
+                        Ok(())
+                    }
                     Some(Request::SetModel) => {
                         requests::set_model(&mut sess, config, &cwd, &tui, &v, &id).await;
                         Ok(())
                     }
                     Some(Request::ListSessions) => requests::list_sessions(&v, &id).await,
+                    Some(Request::History) => requests::history(&sess, config, &v, &id).await,
                     Some(Request::Resume) => {
                         requests::resume(&mut sess, config, &cwd, &tui, &v, &id).await;
+                        Ok(())
+                    }
+                    Some(Request::Rewind) => rewind::rewind(&mut sess, &v, &id).await,
+                    Some(Request::Jobs) => {
+                        requests::jobs(&id);
+                        Ok(())
+                    }
+                    Some(Request::Accounts) => {
+                        requests::accounts(v, id.clone());
+                        Ok(())
+                    }
+                    Some(Request::Account) => {
+                        requests::account(v, id.clone());
+                        Ok(())
+                    }
+                    Some(Request::StopJob) => {
+                        requests::stop_job(&v, &id);
+                        Ok(())
+                    }
+                    Some(Request::Returned) => {
+                        crate::presence::returned(v["away_secs"].as_u64().unwrap_or(0));
+                        crate::presence::announce_return(sess.agent.as_ref());
+                        emit_result(&id, true, json!({}));
                         Ok(())
                     }
                     Some(Request::Shutdown) => {

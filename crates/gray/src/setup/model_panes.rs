@@ -116,7 +116,7 @@ pub(crate) struct PaneProvider {
     pub(crate) list_key: String,
     pub(crate) connected: bool,
     native_connected: bool,
-    removable: bool,
+    pub(crate) removable: bool,
     pub(crate) installed: Option<InstalledProvider>,
     pub(crate) detected: bool,
     pub(crate) install: Option<String>,
@@ -520,8 +520,8 @@ impl PaneEfforts {
         p: &PaneProvider,
         model: &str,
     ) -> Option<&'static str> {
-        let levels = row_levels(model, false, &Parts::new());
-        let initial = initial_effort_in(scoped, saved, model, &levels)?;
+        let levels = row_levels(&p.list_key, model, false, &Parts::new());
+        let initial = initial_effort_in(&p.list_key, scoped, saved, model, &levels)?;
         let want = self
             .stepped
             .get(&Self::key(p, model))
@@ -549,7 +549,7 @@ impl PaneEfforts {
         let Some(cur) = self.shown(scoped, saved, p, model) else {
             return false;
         };
-        let levels = row_levels(model, false, &Parts::new());
+        let levels = row_levels(&p.list_key, model, false, &Parts::new());
         let pos = levels.iter().position(|l| *l == cur).unwrap_or(0);
         let next = if forward {
             (pos + 1).min(levels.len().saturating_sub(1))
@@ -566,14 +566,14 @@ impl PaneEfforts {
     }
 }
 
-fn is_composite(model: &str) -> bool {
-    super::variants::row_shape(model).is_some_and(|s| s.is_composite())
+fn is_composite(scope: &str, model: &str) -> bool {
+    super::variants::row_shape(scope, model).is_some_and(|s| s.is_composite())
 }
 
-fn start_row(models: &[(String, String)], active: Option<&str>) -> usize {
+fn start_row(scope: &str, models: &[(String, String)], active: Option<&str>) -> usize {
     active
         .and_then(|cur| models.iter().position(|(id, _)| id == cur))
-        .or_else(|| models.iter().position(|(id, _)| !is_composite(id)))
+        .or_else(|| models.iter().position(|(id, _)| !is_composite(scope, id)))
         .unwrap_or(0)
 }
 
@@ -596,7 +596,7 @@ impl SavedLists {
         sort_base: &str,
     ) -> Vec<(String, String)> {
         let mut models = super::context::provider_model_list_in(&self.home, &self.lists, list_key);
-        saved.sort_models(sort_base, &mut models);
+        saved.sort_models(list_key, sort_base, &mut models);
         models
     }
 }
@@ -769,8 +769,13 @@ fn pane_section<'a>(
     }
 }
 
-fn fast_wire(model: &str, effort: Option<&str>, models: &[(String, String)]) -> Option<String> {
-    match super::variants::row_shape(model) {
+fn fast_wire(
+    scope: &str,
+    model: &str,
+    effort: Option<&str>,
+    models: &[(String, String)],
+) -> Option<String> {
+    match super::variants::row_shape(scope, model) {
         Some(shape) if !shape.variants.is_empty() => {
             let parts = selection_parts(&shape, &Parts::new());
             super::variants::has_variant(&shape.variants, true, &parts)
@@ -807,8 +812,9 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
     let row = |x: u16, y: u16, w: u16| Rect::new(x, y, w, 1);
     let provider = v.provider();
     let highlighted = v.highlighted();
+    let scope = provider.map_or("", |p| p.list_key.as_str());
     let comp_shape = highlighted
-        .and_then(|(id, _)| super::variants::row_shape(id).filter(|sh| sh.is_composite()));
+        .and_then(|(id, _)| super::variants::row_shape(scope, id).filter(|sh| sh.is_composite()));
     let slot_bar_h = comp_shape
         .as_ref()
         .map(|sh| sh.slots.len() + 1)
@@ -850,7 +856,7 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
             format!(" · {}", model_label(id, name)),
             fg(t.text_body),
         ));
-        if !is_composite(id)
+        if !is_composite(scope, id)
             && let Some(eff) = v.shown(id)
         {
             head.push(Span::styled(
@@ -910,6 +916,12 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
                 format!(" {shown}/{total}")
             } else {
                 format!(" {total}")
+            };
+            let head_w = Span::raw(icon).width() + Span::raw(g.label()).width();
+            let count = if head_w + count.len() <= rail_w as usize {
+                count
+            } else {
+                String::new()
             };
             frame.render_widget(
                 Paragraph::new(Line::from(vec![
@@ -1096,7 +1108,7 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
             } else {
                 fg(t.text_body)
             });
-            let suffix = if is_composite(id) {
+            let suffix = if is_composite(scope, id) {
                 vec![Span::styled(
                     "▸ ",
                     fg(if sel { t.on_selection } else { t.text_dim }),
@@ -1104,7 +1116,7 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
             } else {
                 v.efforts
                     .shown(v.scoped, v.saved, p, id)
-                    .map(|eff| meter_spans(&row_levels(id, false, &Parts::new()), eff, sel))
+                    .map(|eff| meter_spans(&row_levels(scope, id, false, &Parts::new()), eff, sel))
                     .unwrap_or_default()
             };
             let suffix_w: usize = suffix.iter().map(Span::width).sum();
@@ -1135,7 +1147,7 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
                 )),
                 row(pane_x, bar_y, pane_w),
             );
-            let levels = row_levels(cid, v.toggles.fast, v.slot_parts);
+            let levels = row_levels(scope, cid, v.toggles.fast, v.slot_parts);
             let cur_eff = levels
                 .iter()
                 .copied()
@@ -1226,7 +1238,7 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
             detail.push(dim("not installed — enter to install".into()))
         }
         _ if !v.adoptable => detail.push(dim("enter to sign in".into())),
-        Some((id, _)) if is_composite(id) => detail.push(dim(if v.focus == Focus::Slots {
+        Some((id, _)) if is_composite(scope, id) => detail.push(dim(if v.focus == Focus::Slots {
             "←→ change slot · tab effort · enter select".into()
         } else {
             "enter edits slots · ←→ quick-cycle".into()
@@ -1239,7 +1251,7 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
                     Span::styled(super::context::format_context_length(c), fg(t.text_body)),
                 ]);
             }
-            if fast_wire(id, v.shown(id), v.models).is_some() {
+            if fast_wire(scope, id, v.shown(id), v.models).is_some() {
                 parts.push(vec![
                     dim("Fast ".into()),
                     if v.toggles.fast {
@@ -1276,8 +1288,9 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
     );
 
     let has_effort = highlighted.is_some_and(|(id, _)| v.shown(id).is_some());
-    let has_fast = highlighted
-        .is_some_and(|(id, _)| v.toggles.fast || fast_wire(id, v.shown(id), v.models).is_some());
+    let has_fast = highlighted.is_some_and(|(id, _)| {
+        v.toggles.fast || fast_wire(scope, id, v.shown(id), v.models).is_some()
+    });
     let enter = match (v.adoptable, v.focus) {
         (false, _) if provider.is_some_and(|p| p.install.is_some()) => "install",
         (false, _) => "sign in",
@@ -1569,7 +1582,10 @@ pub(crate) fn model_panes_loop(
                 if !live.is_empty()
                     && let Some(p) = rail.iter().find(|p| p.list_key == list_key)
                 {
-                    model_cache.insert(list_key.clone(), merge_models(&p.item.base_url, live));
+                    model_cache.insert(
+                        list_key.clone(),
+                        merge_models(&list_key, &p.item.base_url, live),
+                    );
                 }
             }
 
@@ -1681,12 +1697,13 @@ pub(crate) fn model_panes_loop(
                     })
                     .collect()
             };
+            let scope = provider.map_or("", |p| p.list_key.as_str());
             if place_current {
                 place_current = false;
                 let active = provider
                     .filter(|p| provider_is_active(p, config))
                     .and(config.model.as_deref());
-                model_sel = start_row(&models, focus_row.take().as_deref().or(active));
+                model_sel = start_row(scope, &models, focus_row.take().as_deref().or(active));
             }
             model_sel = clamp_sel(model_sel, models.len());
             let scoped = provider
@@ -1772,13 +1789,13 @@ pub(crate) fn model_panes_loop(
             let fast_supported = toggles.fast
                 || highlighted
                     .as_deref()
-                    .is_some_and(|id| fast_wire(id, shown, &models).is_some());
+                    .is_some_and(|id| fast_wire(scope, id, shown, &models).is_some());
 
             let backlog = !first_draw && poll(std::time::Duration::ZERO)?;
             if !backlog {
                 if let Some(id) = highlighted.as_deref()
                     && let Some(shape) =
-                        super::variants::row_shape(id).filter(|sh| sh.is_composite())
+                        super::variants::row_shape(scope, id).filter(|sh| sh.is_composite())
                 {
                     if slot_model.as_deref() != Some(id) {
                         slot_model = Some(id.to_string());
@@ -1786,7 +1803,7 @@ pub(crate) fn model_panes_loop(
                         let seed =
                             (config.model.as_deref() == Some(id)).then_some(&config.model_parts);
                         slot_parts = shape.settle_parts(seed);
-                        let levels = row_levels(id, toggles.fast, &slot_parts);
+                        let levels = row_levels(scope, id, toggles.fast, &slot_parts);
                         if !slot_effort.as_deref().is_some_and(|e| levels.contains(&e)) {
                             slot_effort = levels.first().map(|s| (*s).to_string());
                         }
@@ -2034,7 +2051,7 @@ pub(crate) fn model_panes_loop(
             if focus == Focus::Slots {
                 if let (Some(p), Some(id)) = (provider, highlighted.as_deref())
                     && let Some(shape) =
-                        super::variants::row_shape(id).filter(|sh| sh.is_composite())
+                        super::variants::row_shape(scope, id).filter(|sh| sh.is_composite())
                 {
                     let n_slots = shape.slots.len().max(1);
                     if let Some(up) = moving {
@@ -2070,7 +2087,7 @@ pub(crate) fn model_panes_loop(
                             }
                         }
                         KeyCode::Tab => {
-                            let levels = row_levels(id, toggles.fast, &slot_parts);
+                            let levels = row_levels(scope, id, toggles.fast, &slot_parts);
                             if !levels.is_empty() {
                                 let idx = slot_effort
                                     .as_deref()
@@ -2161,7 +2178,7 @@ pub(crate) fn model_panes_loop(
                         let (Some(p), Some(id)) = (provider, highlighted.as_deref()) else {
                             continue;
                         };
-                        if is_composite(id) {
+                        if is_composite(scope, id) {
                             focus = Focus::Slots;
                             slot_sel = 0;
                             continue;
@@ -2184,7 +2201,7 @@ pub(crate) fn model_panes_loop(
                     let mut moved = false;
                     if let (Some(p), Some(id)) = (provider, highlighted.as_deref()) {
                         if let Some(shape) =
-                            super::variants::row_shape(id).filter(|sh| sh.is_composite())
+                            super::variants::row_shape(scope, id).filter(|sh| sh.is_composite())
                         {
                             if let Some(slot) = shape.slots.first()
                                 && !slot.options.is_empty()

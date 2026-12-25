@@ -13,9 +13,9 @@ use crate::text_width::fit_chars;
 
 use super::catalog::{AuthEntry, PluginAuthPool};
 
-const LIST_TIMEOUT: Duration = Duration::from_secs(4);
-const USAGE_TIMEOUT: Duration = Duration::from_secs(25);
-const CMD_TIMEOUT: Duration = Duration::from_secs(30);
+pub(super) const LIST_TIMEOUT: Duration = Duration::from_secs(4);
+pub(super) const USAGE_TIMEOUT: Duration = Duration::from_secs(25);
+pub(super) const CMD_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const RED: Color = Color::Rgb(232, 112, 112);
 const CELLS: usize = 10;
 
@@ -96,7 +96,7 @@ pub(crate) fn run(argv: &[String], args: &[&str], timeout: Duration) -> Result<S
     Ok(String::from_utf8_lossy(&bytes).trim().to_string())
 }
 
-fn run_json(argv: &[String], args: &[&str], timeout: Duration) -> Result<Value, String> {
+pub(super) fn run_json(argv: &[String], args: &[&str], timeout: Duration) -> Result<Value, String> {
     let out = run(argv, args, timeout)?;
     serde_json::from_str(&out).map_err(|e| format!("bad account json: {e}"))
 }
@@ -159,7 +159,7 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-fn iso_epoch(s: &str) -> Option<i64> {
+pub(super) fn iso_epoch(s: &str) -> Option<i64> {
     let (date, rest) = s.split_once(['T', ' '])?;
     let mut ymd = date.split('-').map(|p| p.parse::<i64>().ok());
     let (y, m, d) = (ymd.next()??, ymd.next()??, ymd.next()??);
@@ -722,7 +722,7 @@ impl Logins {
         })
     }
 
-    fn serving(doc: &Value) -> Option<String> {
+    pub(super) fn serving(doc: &Value) -> Option<String> {
         match doc["serving"]["kind"].as_str() {
             Some("account") => return doc["serving"]["label"].as_str().map(str::to_string),
             Some(_) => return None,
@@ -1123,7 +1123,7 @@ fn flip(cur: &str) -> &'static str {
     }
 }
 
-fn vault_mutate(
+pub(super) fn vault_mutate(
     auth_ref: &str,
     f: impl FnOnce(&mut PluginAuthPool) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {

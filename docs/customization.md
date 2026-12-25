@@ -31,11 +31,305 @@ shadows a plugin command of the same name.
 ids (`tui.editor.cursorWordLeft`, `tui.input.submit`, `app.interrupt`,
 `app.exit`, …), so a pi `keybindings.json` mostly works as is: a value
 (string or list) replaces that action's defaults, `[]` unbinds, pi ids
-gray doesn't implement are skipped quietly. Gray adds slash-command
+Gray doesn't implement are skipped quietly. Gray adds slash-command
 bindings: `"/compact": "ctrl+shift+k"`. Ctrl+C always keeps clearing /
 cancelling. Every editor and mid-turn key goes through one table
 (`crates/gray/src/keymap.rs`); `/hotkeys` (from the `quality-of-life`
 plugin) lists the live bindings, and `/reload` re-reads the file.
+
+## The GUI
+
+`~/.gray/gui/settings.json` holds only what differs from the defaults. The
+Settings page (Ctrl+,) writes it, and edits made by hand apply within about a
+second. A bad value is ignored and the rest still applies; if the whole file
+cannot be read, the window keeps its last settings, says so and leaves the file
+alone.
+
+```json
+{
+  "home": "new",
+  "mode": "dark",
+  "dark_theme": "kanso",
+  "light_theme": "Catppuccin",
+  "light_colors": { "Catppuccin": { "accent": "#1e66f5", "side": "#ffffff" } },
+  "text_font": "Gray Serif",
+  "text_size": 15,
+  "code_font": "JetBrains Mono",
+  "code_size": 13,
+  "width": "wide",
+  "question": "headline",
+  "density": "normal",
+  "corners": 0,
+  "lines": false,
+  "tools": "listed",
+  "sidebar": {
+    "side": "left",
+    "items": ["new", "search", "/compact"],
+    "group": "project",
+    "icons": true
+  },
+  "pane": { "side": "right" },
+  "keys": { "new": "ctrl-shift-n", "/compact": "ctrl-shift-k", "quit": null }
+}
+```
+
+| Key | Values | Default |
+| --- | --- | --- |
+| `home` | what Gray opens on: `new`, `last` | `new` |
+| `question` | your messages as a `bubble` or a `headline` | `bubble` |
+| `density` | `compact`, `normal`, `roomy`; scales gaps and row heights | `normal` |
+| `corners` | corner radius in px, 0 to 24 | `0` |
+| `lines` | divider lines between areas | `false` |
+| `width` | conversation column: `narrow`, `medium`, `wide`, `full` | `medium` |
+| `thinking` | `hidden`, `folded` or `open` | `folded` |
+| `tools` | `hidden`, `folded` (one line for the turn), `listed` (one line for each tool) or `open` (each tool with its input and output); a failed tool shows even when hidden | `listed` |
+| `notify` | a desktop notification when a turn finishes, fails or asks while the window is not focused | `true` |
+| `usage.shown` | show how much of your subscription is left under the message box | `true` |
+| `usage.limits` | which limit to show, by provider, e.g. `{"claude": "five_hour"}`; the lowest one otherwise | `{}` |
+| `usage.count` | `left` or `used` | `left` |
+| `usage.account`, `usage.limit`, `usage.bar` | show the account's name (when there are several), the limit's name and the bar | `true` |
+| `usage.resets` | show the time until that limit resets | `false` |
+| `sidebar.side` | `left`, `right` | `left` |
+| `sidebar.items` | ordered list of `main` (one chat that always stays the same), `inbox`, `new`, `search`, `projects`, `plugins` or any slash command; what is left out is hidden | `main`, `new`, `search` |
+| `sidebar.group` | `date`, `project`, `none` | `date` |
+| `sidebar.icons` | icons beside the sidebar items | `true` |
+| `sidebar.files` | show the files of the open folder below the sessions | `false` |
+| `pane.side` | `right`, `left` | `right` |
+| `accounts.hidden` | what Settings > Accounts and the limits panel leave out: a provider (`claude`) or one account (`claude/work`); hidden accounts keep working | none |
+| `accounts.emails` | show account emails in Settings > Accounts | `true` |
+
+Settings and Plugins can always be reached from the palette (Ctrl+K), even when
+the sidebar does not list them.
+
+### Colors
+
+A theme is one of the GUI's own (Gray, Catppuccin, Everforest, Rosé Pine, Nord,
+Gruvbox, Tokyo Night, Solarized, GitHub, One, Kanagawa, Dracula) or the name of
+a file in `~/.gray/themes`, so a theme written for the terminal works in the
+window as well, and replaces a built-in theme of the same name. Without `mode`
+the window follows the system. The defaults are Gray Sans for text and Gray
+Mono for code; Gray Serif, Inter and CommitMono ship with the window as well.
+
+`dark_colors` and `light_colors` change any color of a theme, and each theme
+keeps its own changes. Colors too faint to read are strengthened. Settings shows
+the main ones; these are all of them:
+
+- Surfaces: `background` (or `page`), `side` (sidebar), `frame` (raised areas),
+  `code` (code blocks and the message box), `hover`, `pick` (selected row)
+- Text and marks: `text`, `mute`, `line`, `tick`, `accent`, `accent_text`,
+  `on_accent`, `warn`
+- Changes: `add`, `del`
+- Code: `key`, `str`, `func`, `kind`, `num`
+
+The theme picker (Ctrl+K, then "theme") draws every theme as a small window in
+its own colors. The arrow keys or the pointer try a theme on the whole window,
+Enter keeps it and Escape puts back what you had. Typing filters.
+
+### Your own themes
+
+Settings > Appearance and the theme picker (Ctrl+K, then "theme") both offer New
+and Import, and Duplicate, Rename, Export and Delete for the theme in use. Pick a
+background and an accent and the other colors follow. The sliders shift the
+background shades, and Advanced lists every color with a filter and a Reset for
+each. The window shows changes as you make them, and Cancel puts back what you
+had. Editing a built-in theme makes a copy. A text color below 4.5 to 1 against
+its background gets a warning and a Fix button.
+
+Themes are saved in `~/.gray/themes` and work in the terminal too. Colors that
+only the window uses are kept under `_gui`, which the terminal ignores. Export
+puts a theme and its picture in one file, and Import takes both out again.
+
+Import also reads VS Code color themes, from a file or pasted, with comments and
+trailing commas. The code colors come along. Give it a dark and a light theme
+together and they are saved as a pair, one for each mode. A theme that only
+points at another file with `include` cannot be imported by itself.
+
+"Find themes online" searches [Open VSX](https://open-vsx.org). Choosing a theme
+shows it in the window, with its license, and nothing is kept until you save it.
+Import also opens a `.vsix` file. An extension is read in memory: only its
+description and the color themes it names are used, and nothing in it is run.
+
+### Writing a theme by hand
+
+This is a whole theme. Saved as `~/.gray/themes/amber-crt.json`, it is worn once
+`"mode": "dark"` and `"dark_theme": "amber-crt"` are in
+`~/.gray/gui/settings.json`. Change those two keys and leave the rest of that
+file as it is. No restart is needed.
+
+```json
+{
+  "name": "Amber CRT",
+  "colors": {
+    "surface_bg": "#140d02",
+    "text_body": "#ffc766",
+    "accent": "#ffb000",
+    "success": "#c8d13a",
+    "error": "#ff6a3d",
+    "hue_magenta": "#ffb000",
+    "hue_green": "#d9a441",
+    "hue_blue": "#ffd58a",
+    "hue_yellow": "#e08a1e",
+    "hue_orange": "#fff0c2"
+  },
+  "wallpaper": { "picture": "horizon", "strength": 60 }
+}
+```
+
+The window reads these names in `colors` and works out every other color from
+them. A color that is left out comes from Gray's own theme, and one too faint to
+read is strengthened.
+
+| Name | What it colors |
+| --- | --- |
+| `surface_bg` | the page; a dark one makes a dark theme, a light one a light theme |
+| `text_body` | text |
+| `accent` | links, switches and the main button |
+| `success`, `error`, `warning` | added, removed, and warnings |
+| `hue_magenta` | keywords in code |
+| `hue_green` | strings |
+| `hue_blue` | functions |
+| `hue_yellow` | types |
+| `hue_orange` | numbers |
+
+To set one of the worked-out colors yourself, name it under `_gui`, with the
+names listed under Colors: `"_gui": { "colors": { "side": "#0a0601" } }`. A light
+theme is a second file, named by `light_theme`.
+
+An edit to the theme in use shows within about a second. While a file is half
+written or has a mistake, the window keeps the last version that worked and says
+which file it is. For an older look, `"text_font": "Gray Mono"`, `"corners": 0`
+and `"lines": true` in `settings.json` go well with a theme like this one.
+
+### Wallpapers
+
+`wallpaper` in a theme is the picture behind the message box. It is a name, or an
+object with these keys:
+
+| Key | Values | Default |
+| --- | --- | --- |
+| `picture` | `athena`, `saturn`, `glitch`, `horizon`, `victory`, `none`, or an image file in `~/.gray/themes` such as `nightfall.jpg` (PNG, JPEG, WebP, GIF or BMP) | |
+| `drawn` | `plain`, or `dithered` like Gray's own art; for image files | `plain` |
+| `strength` | 5 to 100 | 75 in a dark theme, 35 in a light one |
+| `position` | the part that stays in view: `center`, `top`, `bottom`, `left`, `right`, `top left`, `top right`, `bottom left`, `bottom right` | `center` |
+
+The built-in art takes its colors from the theme. A picture is dimmed further
+when text on it would be hard to read, whatever its strength.
+
+### Icons
+
+An SVG at `~/.gray/gui/icons/<name>.svg` replaces the built-in icon of that
+name. Only its shape is used; the color comes from the theme. A broken file
+falls back to the built-in icon. Names: `arrow-down`, `arrow-up`, `bot`,
+`chart`, `check`, `chevron-down`, `chevron-left`, `chevron-right`, `circle-x`,
+`clip`, `clock`, `close`, `columns`, `compose`, `copy`, `effort`, `external-link`,
+`file`, `file-text`, `folder`, `folder-open`, `inbox`, `panel-left`, `pin`,
+`plug`, `plus`, `search`, `settings`, `square`, `square-terminal`, `theme`,
+`undo`, `working`.
+
+### Looks
+
+`~/.gray/gui/looks/<name>.json` is a settings file of the same shape.
+`"look": "<name>"` in `settings.json` puts it beneath your own settings, which
+win where both name a key. Settings, Appearance saves the current look under a
+name and switches between looks, so a whole look can be shared as one file.
+
+### Shortcuts
+
+`keys` maps a command (`inbox`, `search`, `new`, `folder`, `model`, `effort`,
+`theme`, `changes`, `terminal`, `split`, `split-down`, `sidebar`, `settings`, `next`, `previous`, `steps`,
+`find`, `history`, `undo`, `copy-chat`, `export-chat`, `fork-chat`, `stop`, `quit`) or any slash command to a shortcut, and `null` removes one.
+Stop is Ctrl+., Change effort is Ctrl+Shift+E and Ctrl+Shift+S opens or closes
+the steps of the last turn.
+A plugin's message box action is `plugin.<plugin>.<id>` and starts out on the
+key it has in the terminal. The plugin supplies its button's name and icon.
+
+An older `open_steps: true` still works and means `open` for both `thinking` and
+`tools`. The next change made in Settings writes it in the new form.
+
+### Find in a chat
+
+Ctrl+F searches the open chat, also inside closed steps, and opens the step a
+match is in. Enter or Down goes to the next match, Shift+Enter or Up to the one
+before, and Escape closes the search. The shortcut is named `find`.
+
+### Earlier messages
+
+Up in an empty message box brings back your last message, and Up and Down then
+go through the ones before and after it. Once you change the text or move the
+cursor, the keys move the cursor again. Ctrl+R searches these messages and puts
+the chosen one above anything already in the box. The shortcut is named
+`history`. The list is the one Gray in a terminal uses,
+`~/.gray/history.jsonl`.
+
+### Undo to a message
+
+Undo to here, beside Copy and Edit on a message you sent, takes that message and
+everything after it out of the chat and puts its text back in the message box.
+If Gray changed files since then, the window lists them and asks which to
+restore. Files that were also changed outside Gray's turns are marked and start
+unticked. Messages only leaves every file as it is. `undo` lists the messages of
+the open chat and has no shortcut until you give it one. After a restart only
+the messages are undone.
+
+### Copy, export and fork a chat
+
+A right click on a chat in the sidebar or on its tab, or the search, offers
+these for a whole chat. Copy chat puts it on the clipboard as Markdown. Export
+writes it to `gray-<id>.md` in the chat's folder. Fork opens a copy in a new tab
+and leaves the chat as it is. They run `/export` and `/fork`, so they need the
+essentials plugin, and they wait for a chat that is still working. As shortcuts
+they are named `copy-chat`, `export-chat` and `fork-chat`.
+
+### Messages while Gray works
+
+A message sent during a turn waits in the window and goes out when the turn
+ends. Until then it can be edited, removed or, with Send now, added to the
+running turn. Stop puts waiting messages back in the message box.
+
+### Inbox, sidebar and pane
+
+The inbox lists sessions that wait for an answer, have finished since you last
+looked, or are working. A question can be answered there. Waiting questions are
+known only for sessions this window runs. With nothing to list, it shows the
+message box. The Gray logo opens it.
+
+When `sidebar.files` is on, the files at the end of the sidebar belong to the open folder. A click shows a file in
+the pane, where it can be added to the message. Hidden and ignored files are
+left out.
+
+Hover a session in the sidebar to pin it to the top. The edges of the sidebar
+and the pane can be dragged, and their widths are remembered. The pane holds
+the changes, a file or the plugin widget. In a window narrower than 1100 px it
+covers the conversation.
+
+Up to eight chats can be open at once. Drag a tab or a session onto any edge of
+a chat to put it there, or onto its middle to replace it. Split right
+(Ctrl+\) and Split down (Ctrl+Alt+\) ask what to open. Drag the line between
+two chats to resize them, double-click it to make them even, and drag a chat by
+its title bar to move it.
+
+Unsent drafts and unread marks survive a restart; they are kept in
+`~/.gray/gui/unsent.json`.
+
+The Plugins page turns plugins on and off and shows the `settings` each one
+declares in its manifest. The plugin named in `~/.gray/plugins/widgets.json`
+draws above the composer, as it does in the terminal, or in the pane.
+
+### Chats on another machine
+
+Choose the folder button, then Add a machine. Pick a host from `~/.ssh/config`
+or type `user@host`, then choose a folder. The machine needs gray and a
+connected model, and `ssh <host>` must already work without asking for a
+password or about an unknown host key. Gray never answers those for you.
+
+A turn keeps running on the machine when the connection drops or the window
+closes. The desktop app starts `gray serve` there through SSH. It listens on a
+private socket in `~/.gray/serve`, never on the network, and ends after ten
+minutes with nothing running and no window connected.
+
+Changes, files and the terminal show the folder on the machine. Sending files
+from this computer, renaming, copying, exporting and forking do not work for
+these chats yet.
 
 ## `/reload`
 
@@ -71,3 +365,24 @@ up edits.
 `~/.gray/AGENTS.md` is the editable
 system prompt, every `AGENTS.md`/`CLAUDE.md` at or above cwd
 is appended per turn.
+
+## Background
+
+`art` is the picture behind the message box. Left out, it is the wallpaper of the theme. Your own choice stays when you change themes: `athena`, `saturn`, `glitch`, `horizon`, `victory` or `none`, or the path of a picture, such as `"art": "~/Pictures/wave.png"`.
+
+`art_drawn`, `art_strength` and `art_position` say how it is shown, with the values that `drawn`, `strength` and `position` have in a theme.
+
+Settings > Appearance shows them all. Choose a picture there, or drop one on the page; a copy is kept in `~/.gray/gui/wallpapers`. Collections of pictures come from wallpaper packs, which are folders in `~/.gray/wallpapers`, each with a `pack.json`; Gray itself ships none. "Make a theme from it" takes a dark and a light theme from the colors of the picture and opens them for you to change and save.
+
+`art_in_chats` keeps the same picture behind an open chat: `dimmed` or `off`.
+
+## Tabs
+
+Ctrl+N opens a tab, Ctrl+W closes one, and Ctrl+Tab and Ctrl+Shift+Tab move between them. The shortcuts are named `new`, `close`, `next-tab` and `previous-tab`. A chat keeps running after its tab is closed.
+
+
+`"style": "plain"` turns off the picture and the dither together without forgetting which ones you had chosen. `"style": "gray"` brings them back.
+
+## Terminal
+
+Ctrl+J shows and hides a terminal under the chat, in the chat's folder. The shortcut is named `terminal`. While the terminal has focus, Ctrl plus a letter goes to the shell, so shortcuts such as Ctrl+W and Ctrl+D act there and not on the window. Ctrl+Shift+C and Ctrl+Shift+V copy and paste. Closing the tab or the window ends the shell.

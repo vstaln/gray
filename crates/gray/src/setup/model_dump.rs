@@ -34,9 +34,9 @@ fn bounded<T: Send + 'static>(d: Duration, f: impl FnOnce() -> T + Send + 'stati
     rx.recv_timeout(d).ok()
 }
 
-type Detected = std::collections::BTreeMap<String, super::catalog::Detected>;
+pub(super) type Detected = std::collections::BTreeMap<String, super::catalog::Detected>;
 
-fn rail_ctx(
+pub(super) fn rail_ctx(
     config: &Config,
 ) -> (
     Vec<PaneProvider>,
@@ -86,6 +86,7 @@ fn ordered_rows(p: &PaneProvider, config: &Config, models: &[(String, String)]) 
         div_at,
         all_head,
     } = picker_row_order(
+        &p.list_key,
         &matched,
         models,
         current_id.as_deref(),
@@ -109,7 +110,7 @@ fn ordered_rows(p: &PaneProvider, config: &Config, models: &[(String, String)]) 
             json!({
                 "id": id,
                 "name": name,
-                "efforts": row_levels(id, false, &Parts::new()),
+                "efforts": row_levels(&p.list_key, id, false, &Parts::new()),
                 "group": group,
                 "current": Some(id.as_str()) == current_id.as_deref(),
             })
@@ -170,9 +171,14 @@ fn build_model_catalog(config: &Config, mode: DumpModels) -> Value {
         }
         drop(tx);
         let deadline = Instant::now() + LIVE_BUDGET;
-        let sort_base: HashMap<String, String> = usable
+        let sort_base: HashMap<String, (String, String)> = usable
             .iter()
-            .map(|p| (p.item.id.clone(), p.item.base_url.clone()))
+            .map(|p| {
+                (
+                    p.item.id.clone(),
+                    (p.list_key.clone(), p.item.base_url.clone()),
+                )
+            })
             .collect();
         for _ in 0..pending {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -182,8 +188,9 @@ fn build_model_catalog(config: &Config, mode: DumpModels) -> Value {
             match rx.recv_timeout(left) {
                 Ok((id, mut merged)) => {
                     if !merged.is_empty() {
-                        let base = sort_base.get(&id).map(String::as_str).unwrap_or("");
-                        saved.sort_models(base, &mut merged);
+                        if let Some((scope, base)) = sort_base.get(&id) {
+                            saved.sort_models(scope, base, &mut merged);
+                        }
                         models_of.insert(id, merged);
                     }
                 }
@@ -224,6 +231,7 @@ fn build_model_catalog(config: &Config, mode: DumpModels) -> Value {
                 "active": provider_is_active(p, config),
                 "connected": p.connected,
                 "detected": p.detected,
+                "removable": p.removable,
                 "models": ordered_rows(
                     p,
                     config,
@@ -240,6 +248,7 @@ fn build_model_catalog(config: &Config, mode: DumpModels) -> Value {
             .find(|p| provider_is_active(p, config))
             .map(|p| p.item.id.clone()),
         "providers": providers,
+        "offers": super::offers::list(&rail),
     })
 }
 
@@ -316,7 +325,7 @@ pub fn select_cli_provider(
     if config.model.is_none() {
         config.model = models
             .iter()
-            .find(|(id, _)| !is_composite_id(id))
+            .find(|(id, _)| !is_composite_id(&p.list_key, id))
             .map(|(id, _)| id.clone());
     }
     if let Some(raw) = config.model.clone()

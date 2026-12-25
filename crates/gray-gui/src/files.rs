@@ -1,0 +1,378 @@
+use std::collections::{BTreeSet, HashSet};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffLineRange, DiffSide, DiffState};
+use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+
+use crate::theme::{px, scale};
+use serde_json::json;
+
+use crate::app::{Act, Gray, folder_name};
+use crate::icons::GIcon;
+use crate::remote;
+use crate::theme::ink;
+
+const LIMIT: u64 = 2_000_000;
+const PICTURES: [&str; 7] = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp"];
+
+pub struct Node {
+    path: PathBuf,
+    name: String,
+    depth: usize,
+    folder: bool,
+}
+
+pub enum Shown {
+    Text(String, Entity<DiffState>),
+    Picture,
+    Nothing(&'static str),
+}
+
+fn ignored(dir: &Path, names: &[String]) -> HashSet<String> {
+    let child = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["check-ignore", "-z", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn();
+    let Ok(mut child) = child else {
+        return HashSet::new();
+    };
+    let list = names.join("\0");
+    let feed = child
+        .stdin
+        .take()
+        .map(|mut pipe| std::thread::spawn(move || pipe.write_all(list.as_bytes())));
+    let out = child.wait_with_output();
+    if let Some(feed) = feed {
+        let _ = feed.join();
+    }
+    out.map(|o| {
+        String::from_utf8_lossy(&o.stdout)
+            .split('\0')
+            .map(str::to_string)
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+fn walk(dir: &Path, open: &BTreeSet<PathBuf>, depth: usize, out: &mut Vec<Node>) {
+    let mut found: Vec<Node> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| Node {
+            path: entry.path(),
+            name: entry.file_name().to_string_lossy().into_owned(),
+            depth,
+            folder: entry.path().is_dir(),
+        })
+        .filter(|node| !node.name.starts_with('.'))
+        .collect();
+    let names: Vec<String> = found.iter().map(|node| node.name.clone()).collect();
+    if !names.is_empty() {
+        let skip = ignored(dir, &names);
+        found.retain(|node| !skip.contains(&node.name));
+    }
+    found.sort_by_key(|node| (!node.folder, node.name.to_lowercase()));
+    for node in found {
+        let inside = (node.folder && open.contains(&node.path)).then(|| node.path.clone());
+        out.push(node);
+        if let Some(path) = inside {
+            walk(&path, open, depth + 1, out);
+        }
+    }
+}
+
+fn read(path: &Path) -> Result<String, Shown> {
+    let kind = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    if PICTURES.contains(&kind.to_lowercase().as_str()) {
+        return Err(Shown::Picture);
+    }
+    if !path.is_file() {
+        return Err(Shown::Nothing("This file is gone"));
+    }
+    let Ok(file) = std::fs::File::open(path) else {
+        return Err(Shown::Nothing("This file cannot be read"));
+    };
+    let mut bytes = Vec::new();
+    if file.take(LIMIT + 1).read_to_end(&mut bytes).is_err() {
+        return Err(Shown::Nothing("This file cannot be read"));
+    }
+    if bytes.len() as u64 > LIMIT {
+        return Err(Shown::Nothing("This file is too large to show here"));
+    }
+    match String::from_utf8(bytes) {
+        Ok(text) if text.trim().is_empty() => Err(Shown::Nothing("This file is empty")),
+        Ok(text) if !text.contains('\0') => Ok(text),
+        _ => Err(Shown::Nothing("This file is not text")),
+    }
+}
+
+fn said(words: String) -> Node {
+    Node {
+        path: PathBuf::new(),
+        name: words,
+        depth: 0,
+        folder: false,
+    }
+}
+
+fn far_walk(cwd: &Path, open: &BTreeSet<PathBuf>) -> Vec<Node> {
+    let open: Vec<&Path> = open
+        .iter()
+        .filter_map(|p| p.strip_prefix(cwd).ok())
+        .collect();
+    let answer = match remote::look(cwd, "files", json!({"open": open})) {
+        Some(Ok(answer)) => answer,
+        Some(Err(problem)) => return vec![said(problem.text.trim_end_matches('.').into())],
+        None => return Vec::new(),
+    };
+    let nodes = answer["files"].as_array().into_iter().flatten();
+    let found: Vec<Node> = nodes
+        .filter_map(|node| {
+            Some(Node {
+                path: cwd.join(node["path"].as_str()?),
+                name: node["name"].as_str()?.to_string(),
+                depth: node["depth"].as_u64()? as usize,
+                folder: node["folder"] == true,
+            })
+        })
+        .collect();
+    match found.is_empty() {
+        true => vec![said("No files here".into())],
+        false => found,
+    }
+}
+
+fn far_read(cwd: &Path, path: &Path) -> Result<String, Shown> {
+    let gone = Shown::Nothing("This file is gone");
+    let Some((_, inner)) = remote::split(path) else {
+        return Err(gone);
+    };
+    let said = match remote::look(cwd, "read", json!({"path": inner})) {
+        Some(Ok(said)) => said,
+        _ => return Err(Shown::Nothing("The machine did not answer")),
+    };
+    if let Some(data) = said["picture"].as_str() {
+        return Err(match remote::keep_picture(path, data) {
+            Some(()) => Shown::Picture,
+            None => Shown::Nothing("This picture cannot be shown"),
+        });
+    }
+    if let Some(text) = said["text"].as_str() {
+        return Ok(text.to_string());
+    }
+    Err(match said["nothing"].as_str() {
+        Some("This file is empty") => Shown::Nothing("This file is empty"),
+        Some("This file is not text") => Shown::Nothing("This file is not text"),
+        Some("This file is too large to show here") => {
+            Shown::Nothing("This file is too large to show here")
+        }
+        Some("This file cannot be read") => Shown::Nothing("This file cannot be read"),
+        _ => gone,
+    })
+}
+
+impl Gray {
+    pub fn load_tree(&mut self, cx: &mut Context<Self>) {
+        let cwd = self.conv_at(0).cwd.clone();
+        if self.tree_of != cwd {
+            self.tree.clear();
+        }
+        self.tree_of = cwd.clone();
+        let open = self.unfolded.clone();
+        let viewed = self.viewed.as_ref().map(|(path, _)| path.clone());
+        let task = cx.background_executor().spawn(async move {
+            let mut out = Vec::new();
+            let shown = match remote::far(&cwd) {
+                true => {
+                    out = far_walk(&cwd, &open);
+                    viewed.map(|path| (far_read(&cwd, &path), path))
+                }
+                false => {
+                    walk(&cwd, &open, 0, &mut out);
+                    if out.is_empty() {
+                        out.push(said(match std::fs::read_dir(&cwd) {
+                            Ok(_) => "No files here".into(),
+                            Err(_) if !cwd.exists() => "This folder is gone".into(),
+                            Err(_) => "This folder cannot be read".into(),
+                        }));
+                    }
+                    viewed.map(|path| (read(&path), path))
+                }
+            };
+            (cwd, open, out, shown)
+        });
+        cx.spawn(async move |this, cx| {
+            let (cwd, open, tree, viewed) = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.tree_of == cwd && this.unfolded == open {
+                    this.tree = tree;
+                }
+                if let Some((shown, path)) = viewed
+                    && this.viewed.as_ref().is_some_and(|(p, _)| *p == path)
+                {
+                    this.lay_out(path, shown, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn lay_out(&mut self, path: PathBuf, read: Result<String, Shown>, cx: &mut Context<Self>) {
+        let text = match read {
+            Ok(text) => text,
+            Err(shown) => {
+                self.viewed = Some((path, shown));
+                return;
+            }
+        };
+        let name = path.display().to_string();
+        let same = |shown: &Shown| matches!(shown, Shown::Text(old, _) if *old == text);
+        if !self.viewed.as_ref().is_some_and(|(_, shown)| same(shown)) {
+            let end = if text.ends_with('\n') { "" } else { "\n" };
+            let file = DiffFile::unchanged(name.clone(), &format!("{text}{end}"));
+            let state = cx.new(|cx| DiffState::new([file], cx));
+            self.viewed = Some((path, Shown::Text(text, state)));
+        }
+        if let Some(line) = self.goto.take()
+            && let Some((_, Shown::Text(_, state))) = &self.viewed
+        {
+            state.update(cx, |state, cx| {
+                let new = DiffSide::Modified;
+                let above = line.saturating_sub(6).max(1);
+                state.scroll_to_line(DiffLinePosition::new(name.clone(), new, above), cx);
+                state.set_selected_lines(Some(DiffLineRange::new(name, new, line, line)), cx);
+            });
+        }
+    }
+
+    pub fn unfold(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if !self.unfolded.remove(&path) {
+            self.unfolded.insert(path);
+        }
+        self.load_tree(cx);
+    }
+
+    pub fn view_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.goto = None;
+        self.viewed = Some((path, Shown::Nothing("")));
+        self.load_tree(cx);
+    }
+
+    pub fn tree_view(&self, cx: &mut Context<Self>) -> Div {
+        let ink = ink(cx);
+        let open = self.prefs.flag(&["sidebar", "files"], false);
+        let turn = Act::Set(vec!["sidebar", "files"], Some(json!(!open)));
+        let chevron = |open: bool| {
+            Icon::new(if open {
+                GIcon::ChevronDown
+            } else {
+                GIcon::ChevronRight
+            })
+            .size(px(12.))
+            .text_color(ink.mute)
+        };
+        if !open {
+            return div();
+        }
+        let head = h_flex()
+            .id("files")
+            .h(ink.row(30.))
+            .px(px(18.))
+            .gap(px(6.))
+            .flex_none()
+            .cursor_pointer()
+            .text_size(ink.size(12.))
+            .text_color(ink.mute)
+            .hover(|s| s.text_color(ink.text))
+            .on_click(cx.listener(move |this, _, window, cx| this.act(turn.clone(), window, cx)))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(format!("Files in {}", folder_name(&self.tree_of))),
+            )
+            .child(chevron(open));
+        let out = v_flex()
+            .flex_none()
+            .w_full()
+            .pt(ink.gap(10.))
+            .child(crate::editor::menu(head, self.tree_of.clone(), cx));
+        if !open || self.tree.is_empty() {
+            return out;
+        }
+        if let [only] = self.tree.as_slice()
+            && only.path.as_os_str().is_empty()
+        {
+            return out.child(
+                div()
+                    .px(px(18.))
+                    .py(px(4.))
+                    .text_size(ink.size(12.))
+                    .text_color(ink.mute)
+                    .child(only.name.clone()),
+            );
+        }
+        let row = f32::from(ink.row(28.)) / scale();
+        let tall = (self.tree.len() as f32 * row).min(self.tall * 0.3);
+        out.child(
+            uniform_list(
+                "tree",
+                self.tree.len(),
+                cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                    let ink = crate::theme::ink(cx);
+                    range
+                        .filter_map(|i| this.tree.get(i).map(|node| (i, node)))
+                        .map(|(i, node)| {
+                            let act = match node.folder {
+                                true => Act::Unfold(node.path.clone()),
+                                false => Act::File(node.path.clone()),
+                            };
+                            let on = !this.home
+                                && this.pane == Some("file")
+                                && this.viewed.as_ref().is_some_and(|(p, _)| *p == node.path);
+                            let mark = match node.folder {
+                                true if this.unfolded.contains(&node.path) => {
+                                    Some(GIcon::ChevronDown)
+                                }
+                                true => Some(GIcon::ChevronRight),
+                                false => None,
+                            };
+                            div().w_full().px(px(8.)).child(
+                                h_flex()
+                                    .id(("node", i))
+                                    .h(ink.row(28.))
+                                    .pl(px(10. + 14. * node.depth as f32))
+                                    .pr(px(10.))
+                                    .gap(px(6.))
+                                    .rounded(ink.round)
+                                    .cursor_pointer()
+                                    .when(on, |s| s.bg(ink.pick))
+                                    .when(!on, |s| s.hover(|s| s.bg(ink.hover)))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.act(act.clone(), window, cx)
+                                    }))
+                                    .child(div().size(px(12.)).flex_none().children(
+                                        mark.map(|m| {
+                                            Icon::new(m).size(px(12.)).text_color(ink.mute)
+                                        }),
+                                    ))
+                                    .child(div().min_w_0().truncate().child(node.name.clone())),
+                            )
+                        })
+                        .collect()
+                }),
+            )
+            .h(px(tall)),
+        )
+    }
+}

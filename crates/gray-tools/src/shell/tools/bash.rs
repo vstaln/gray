@@ -57,11 +57,23 @@ impl BashTool {
     pub fn cancel_job(&self, ctx: &ToolContext, id: &str) -> bool {
         self.jobs.cancel_running(ctx, id)
     }
+
+    pub fn has_foreground(&self) -> bool {
+        self.foreground.is_running()
+    }
+
+    pub fn background_foreground(&self) -> bool {
+        let any = self.foreground.is_running();
+        self.foreground.detach_all();
+        any
+    }
 }
 
 #[derive(Default)]
 pub struct BashTool {
     jobs: std::sync::Arc<jobs::Jobs>,
+
+    foreground: jobs::Foreground,
 
     cwd: Mutex<BTreeMap<String, (PathBuf, PathBuf)>>,
 
@@ -94,24 +106,26 @@ impl BashTool {
             .unwrap_or_else(|| ctx.cwd.clone())
     }
 
-    fn adopt_reported_cwd(&self, ctx: &ToolContext, report: &Path) {
+    fn reported_cwd(&self, ctx: &ToolContext, report: &Path, persist: bool) -> Option<PathBuf> {
         let reported = std::fs::read_to_string(report)
             .ok()
-            .map(|text| PathBuf::from(text.trim()));
-        if let Some(dir) = reported.filter(|p| p.is_dir()) {
+            .map(PathBuf::from)
+            .filter(|p| p.is_dir());
+        let _ = std::fs::remove_file(report);
+        if persist && let Some(dir) = &reported {
             self.cwd
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .insert(session_key(ctx), (ctx.cwd.clone(), dir));
+                .insert(session_key(ctx), (ctx.cwd.clone(), dir.clone()));
         }
-        let _ = std::fs::remove_file(report);
+        reported
     }
 }
 
 impl BashTool {
     fn claim_trailing_image(
         &self,
-        ctx: &ToolContext,
+        cwd: &Path,
         tail: &str,
         always: bool,
         earlier: ToolOutput,
@@ -135,8 +149,7 @@ impl BashTool {
                 .push_str(&format!("\n[not run: `{}` ({why})]", tail.trim()));
             return out;
         }
-        let cwd = self.session_cwd(ctx);
-        match image_paths(tail).and_then(|paths| claim_images(&paths, &cwd)) {
+        match image_paths(tail).and_then(|paths| claim_images(&paths, cwd)) {
             Some(mut shown) => {
                 if earlier.content.trim() != "no output" {
                     shown.content.push_str("\n\n");
@@ -189,7 +202,12 @@ impl Tool for BashTool {
         if ctx.cancel.is_cancelled() {
             return fail("command not started: cancelled".into());
         }
-        let cwd = self.session_cwd(ctx);
+        let detach = jobs_enabled();
+        let cwd = if detach {
+            self.session_cwd(ctx)
+        } else {
+            ctx.cwd.clone()
+        };
         if let Some(out) = image_command(&command, &cwd) {
             return out;
         }
@@ -201,7 +219,6 @@ impl Tool for BashTool {
             None => (command, None),
         };
 
-        let detach = jobs_enabled();
         let default = if detach {
             DEFAULT_TIMEOUT_SECS
         } else {
@@ -246,16 +263,21 @@ impl Tool for BashTool {
             spawned,
             #[cfg(not(windows))]
             guard,
-            detach.then_some(&*self.jobs),
+            detach.then_some((&*self.jobs, &self.foreground)),
             cwd_report.clone(),
             ps_report,
         )
         .await;
 
-        self.adopt_reported_cwd(ctx, &cwd_report);
-
+        let persist = detach && !gray_core::parallel::in_batch();
+        let final_cwd = self.reported_cwd(ctx, &cwd_report, persist);
         if let Some((tail, always)) = image_tail {
-            return self.claim_trailing_image(ctx, &tail, always, out);
+            return self.claim_trailing_image(
+                final_cwd.as_deref().unwrap_or(&cwd),
+                &tail,
+                always,
+                out,
+            );
         }
         out
     }
@@ -268,10 +290,11 @@ fn tool_def(jobs: bool) -> ToolDef {
         return ToolDef::new(
             "bash",
             format!(
-                "Run a shell command. At `timeout` it is stopped with everything it started. {VIEW}"
+                "Run a shell command. Calls in one reply run concurrently, so one can't use what another makes. Each starts in the original directory. At `timeout` it is stopped with everything it started, so start servers in their own call. {VIEW}"
             ),
             json!({
                 "type": "object",
+                "required": ["command"],
                 "properties": {
                     "command": {"type": "string"},
                     "timeout": {"type": "integer", "description": format!("Seconds (default {BARE_TIMEOUT_SECS}, max {MAX_TIMEOUT_SECS})")}
@@ -284,11 +307,13 @@ fn tool_def(jobs: bool) -> ToolDef {
     ToolDef::new(
         "bash",
         format!(
-            "Run a shell command. Calls in one turn run concurrently. \
+            "Run a shell command. Calls in one reply run concurrently from the same directory, so one can't use what another makes. Only a single call persists `cd`. \
+             The user watches the output live and long output is trimmed for you, so don't pipe a slow command through `tail` or `grep`. \
              A command still running at `timeout` moves to the background; end your turn and you are woken when it finishes. {VIEW}"
         ),
         json!({
             "type": "object",
+            "required": ["command"],
             "properties": {
                 "command": {"type": "string"},
                 "timeout": {"type": "integer", "description": format!("Seconds before backgrounding (default {default}, max {MAX_TIMEOUT_SECS})")}
@@ -652,6 +677,7 @@ async fn wait_or_pend(secs: Option<u64>, start: Instant) {
 }
 
 struct Handoff {
+    by_user: bool,
     spawned: crate::shell::contract::Spawned,
     #[cfg(not(windows))]
     guard: crate::shell::kill::GroupGuard,
@@ -676,7 +702,7 @@ async fn settle_command(
     mut spawned: crate::shell::contract::Spawned,
     #[cfg(not(windows))] mut guard: crate::shell::kill::GroupGuard,
     pump: tokio::task::JoinHandle<crate::shell::contract::PumpSummary>,
-    handoff: bool,
+    foreground: Option<&jobs::ForegroundEntry<'_>>,
     track_group: bool,
     ps_report: Option<&std::path::Path>,
     #[cfg(unix)] last: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -691,6 +717,7 @@ async fn settle_command(
     enum Cause {
         Exit,
         Timeout,
+        Detach,
         Cancel,
     }
     let mut exited: Option<std::process::ExitStatus> = None;
@@ -711,10 +738,18 @@ async fn settle_command(
                 _ => Cause::Timeout,
             }
         }
+        _ = async {
+            match foreground {
+                Some(entry) => entry.detached().await,
+                None => std::future::pending().await,
+            }
+        } => Cause::Detach,
         _ = ctx.cancel.cancelled() => Cause::Cancel,
     };
-    if handoff && matches!(cause, Cause::Timeout) {
+    let by_user = matches!(cause, Cause::Detach);
+    if by_user || foreground.is_some() && matches!(cause, Cause::Timeout) {
         return Settled::Stalled(Box::new(Handoff {
+            by_user,
             spawned,
             #[cfg(not(windows))]
             guard,
@@ -763,7 +798,7 @@ async fn settle_command(
     let first_line: Option<String> = match cause {
         Cause::Exit => None,
 
-        Cause::Timeout | Cause::Cancel => {
+        Cause::Timeout | Cause::Detach | Cause::Cancel => {
             match tokio::try_join!(term_then_kill(target, TERM_KILL_GRACE), async {
                 child
                     .wait()
@@ -860,7 +895,7 @@ async fn run_command(
     spawned: crate::shell::contract::Spawned,
     #[cfg(not(windows))] guard: crate::shell::kill::GroupGuard,
 
-    adopt: Option<&jobs::Jobs>,
+    adopt: Option<(&jobs::Jobs, &jobs::Foreground)>,
 
     cwd_report: PathBuf,
     ps_report: Option<PathBuf>,
@@ -878,7 +913,8 @@ async fn run_command(
             output_sink,
         )
     };
-    match settle_command(
+    let entry = adopt.map(|(_, foreground)| foreground.enter());
+    let settled = settle_command(
         &command,
         &log_path,
         secs,
@@ -888,17 +924,19 @@ async fn run_command(
         #[cfg(not(windows))]
         guard,
         pump,
-        adopt.is_some(),
+        entry.as_ref(),
         false,
         ps_report.as_deref(),
         #[cfg(unix)]
         last,
     )
-    .await
-    {
+    .await;
+    drop(entry);
+    match settled {
         Settled::Done(out) => out,
         Settled::Stalled(hoff) => {
             let Handoff {
+                by_user,
                 spawned,
                 #[cfg(not(windows))]
                 guard,
@@ -906,7 +944,7 @@ async fn run_command(
                 #[cfg(unix)]
                 last,
             } = *hoff;
-            let jobs = adopt.expect("a handoff is only armed on the jobs lane");
+            let (jobs, _) = adopt.expect("a handoff is only armed on the jobs lane");
 
             #[cfg(not(windows))]
             let stop = format!("kill -- -{}", spawned.pgid);
@@ -914,7 +952,7 @@ async fn run_command(
             let stop = format!("taskkill /T /F /PID {}", spawned.pid);
             let (id, tx, worker_ctx) =
                 jobs.register(&ctx, &command, log_path.clone(), start, stop.clone());
-            let notice = handoff_notice(&id, &stop, &log_path);
+            let notice = handoff_notice(&id, &stop, &log_path, by_user);
             tokio::spawn(async move {
                 let out = match settle_command(
                     &command,
@@ -926,7 +964,7 @@ async fn run_command(
                     #[cfg(not(windows))]
                     guard,
                     pump,
-                    false,
+                    None,
                     true,
                     ps_report.as_deref(),
                     #[cfg(unix)]
@@ -936,7 +974,7 @@ async fn run_command(
                 {
                     Settled::Done(out) => out,
                     Settled::Stalled(_) => {
-                        std::unreachable!("handoff=false never returns Stalled")
+                        std::unreachable!("a background worker is never handed off")
                     }
                 };
                 let _ = std::fs::remove_file(&cwd_report);
@@ -947,11 +985,14 @@ async fn run_command(
     }
 }
 
-fn handoff_notice(id: &str, stop: &str, log: &Path) -> ToolOutput {
+fn handoff_notice(id: &str, stop: &str, log: &Path, by_user: bool) -> ToolOutput {
     let mut text = format!(
         "still running \u{b7} job {id} \u{b7} log {} \u{b7} stop: `{stop}`",
         log.display()
     );
+    if by_user {
+        text.push_str("\nThe user moved this to the background. Carry on without waiting for it.");
+    }
     let summary = truncated_summary_from_disk(log);
     if summary.total_bytes > 0 {
         let view = build_view(log, &summary);

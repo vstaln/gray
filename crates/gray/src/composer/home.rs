@@ -88,7 +88,11 @@ impl Tui {
     }
 
     pub(crate) fn set_hint(&mut self, text: &str) {
-        self.hint = Some((Instant::now(), text.to_string()));
+        self.set_hint_for(text, HINT_TTL);
+    }
+
+    pub(crate) fn set_hint_for(&mut self, text: &str, ttl: Duration) {
+        self.hint = Some((Instant::now() + ttl, text.to_string()));
         self.hint_line = None;
     }
 
@@ -101,7 +105,7 @@ impl Tui {
             return false;
         }
         let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
-        self.hint = Some((Instant::now(), text));
+        self.hint = Some((Instant::now() + HINT_TTL, text));
         self.hint_line = Some(line);
         let _ = self.draw();
         true
@@ -109,7 +113,7 @@ impl Tui {
 
     pub(crate) fn hint_active(&self) -> Option<&str> {
         match &self.hint {
-            Some((shown, text)) if shown.elapsed() < HINT_TTL => Some(text.as_str()),
+            Some((until, text)) if Instant::now() < *until => Some(text.as_str()),
             _ => None,
         }
     }

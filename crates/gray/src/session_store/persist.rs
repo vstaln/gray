@@ -461,6 +461,32 @@ impl JsonlSessionStore {
         Ok((snapshot.meta, snapshot.active))
     }
 
+    pub(crate) async fn read_transcript(&self, id: &SessionId) -> Result<Vec<SessionEntry>> {
+        Ok(self.read_transcript_with_model(id).await?.1)
+    }
+
+    pub(crate) async fn read_transcript_with_model(
+        &self,
+        id: &SessionId,
+    ) -> Result<(Option<String>, Vec<SessionEntry>)> {
+        let path = self.session_path(id)?;
+        let Some((content, _)) = Self::read_session_text(&path).await? else {
+            return Err(SessionError::NotFound(id.clone()));
+        };
+        let mut lines = content.lines();
+        let model = lines
+            .next()
+            .and_then(|line| serde_json::from_str::<Header>(line).ok())
+            .map(|h| h.model.trim().to_string())
+            .filter(|m| !m.is_empty());
+        let mut entries = parse_entries(&lines.collect::<Vec<_>>());
+        let media_dir = self.media_dir(id);
+        for entry in &mut entries {
+            load_media(&media_dir, &mut entry.message.content);
+        }
+        Ok((model, entries))
+    }
+
     async fn load_locked(&self, id: &SessionId, for_rewind: bool) -> Result<SessionSnapshot> {
         let path = self.session_path(id)?;
         let (content, raw) = match Self::read_session_text(&path).await? {
@@ -672,6 +698,7 @@ impl JsonlSessionStore {
                 return Vec::new();
             };
             let cwd = cwd.map(|c| c.canonicalize().unwrap_or(c));
+            let cache = SummaryCache::none();
             let mut best: Vec<SessionSummary> = Vec::new();
             for (modified, path) in files {
                 let modified_ms = modified
@@ -683,7 +710,7 @@ impl JsonlSessionStore {
                     break;
                 }
                 let Some(SessionFileRead::Summary(s)) =
-                    summarize_session_file(&root, &path, cwd.as_deref())
+                    summarize_session_file(&root, &path, cwd.as_deref(), &cache)
                 else {
                     continue;
                 };
@@ -702,10 +729,11 @@ impl JsonlSessionStore {
     pub async fn summaries_of(&self, ids: Vec<SessionId>) -> Vec<SessionSummary> {
         let root = self.root_dir.clone();
         tokio::task::spawn_blocking(move || {
+            let cache = SummaryCache::none();
             ids.iter()
                 .filter_map(|id| {
                     let path = root.join(format!("{}.jsonl", id.as_str()));
-                    match summarize_session_file(&root, &path, None)? {
+                    match summarize_session_file(&root, &path, None, &cache)? {
                         SessionFileRead::Summary(s) => Some(s),
                         SessionFileRead::Corrupt(_) => None,
                     }
@@ -753,7 +781,14 @@ impl JsonlSessionStore {
             Err(e) => return Err(SessionError::Io(e)),
         }
 
-        for ext in ["dismissed", "ended", "title", "autotitle", "prefix"] {
+        for ext in [
+            "dismissed",
+            "ended",
+            "interrupts",
+            "title",
+            "autotitle",
+            "prefix",
+        ] {
             let sidecar = self.root_dir.join(format!("{}.{ext}", id.as_str()));
             let _ = tokio::fs::remove_file(&sidecar).await;
         }
@@ -777,4 +812,40 @@ impl JsonlSessionStore {
         }
         Ok(removed)
     }
+}
+
+const PARALLEL_BYTES: usize = 4 << 20;
+
+fn parse_entries(lines: &[&str]) -> Vec<SessionEntry> {
+    let read = |lines: &[&str]| -> Vec<SessionEntry> {
+        lines
+            .iter()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect()
+    };
+    let bytes: usize = lines.iter().map(|line| line.len()).sum();
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    if bytes < PARALLEL_BYTES || threads < 2 {
+        return read(lines);
+    }
+    let share = bytes / threads + 1;
+    let mut parts = Vec::new();
+    let (mut from, mut held) = (0, 0);
+    for (at, line) in lines.iter().enumerate() {
+        held += line.len();
+        if held >= share || at + 1 == lines.len() {
+            parts.push(&lines[from..=at]);
+            (from, held) = (at + 1, 0);
+        }
+    }
+    std::thread::scope(|scope| {
+        let running: Vec<_> = parts
+            .into_iter()
+            .map(|part| scope.spawn(move || read(part)))
+            .collect();
+        let joined = running.into_iter().map(|part| part.join());
+        joined
+            .flat_map(|part| part.unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .collect()
+    })
 }

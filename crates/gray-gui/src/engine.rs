@@ -1,145 +1,240 @@
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{Duration, Instant};
 
+use async_channel::{Receiver, Sender, unbounded};
 use serde_json::{Value, json};
+
+use crate::link::Link;
+use crate::remote;
 
 pub enum EngineMsg {
     Row(Value),
     Died(String),
+    Link(Option<String>),
 }
 
 pub struct Engine {
-    pub rx: Receiver<EngineMsg>,
-    stdin: Arc<Mutex<ChildStdin>>,
-    child: Arc<Mutex<Child>>,
-    dead: Arc<AtomicBool>,
-    next_req: AtomicU64,
+    stdin: Option<ChildStdin>,
+    child: Option<Child>,
+    next_req: u64,
+    link: Option<Link>,
+}
+
+pub fn binary() -> String {
+    if let Ok(chosen) = std::env::var("GRAY_GUI_GRAY_BIN") {
+        return chosen;
+    }
+    let beside = std::env::current_exe()
+        .ok()
+        .map(|exe| exe.with_file_name(format!("gray{}", std::env::consts::EXE_SUFFIX)))
+        .filter(|gray| gray.is_file());
+    beside.map_or_else(|| "gray".into(), |gray| gray.to_string_lossy().into_owned())
+}
+
+fn command(cwd: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new(binary());
+    cmd.arg("--stdio")
+        .args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped());
+    cmd
+}
+
+fn started(cwd: &Path, e: std::io::Error) -> String {
+    if !cwd.is_dir() {
+        return format!("{} no longer exists", cwd.display());
+    }
+    match e.kind() {
+        std::io::ErrorKind::NotFound => "Gray is not installed or not on your PATH".into(),
+        _ => format!("Gray did not start: {e}"),
+    }
+}
+
+fn parse(line: &str) -> Option<Result<Value, String>> {
+    let row: Value = serde_json::from_str(line.trim()).ok()?;
+    if row["protocol"] == 2 {
+        return Some(Ok(row));
+    }
+    Some(Err(
+        "This Gray speaks a different protocol. Update both.".into()
+    ))
+}
+
+type Answers = Result<(Value, Vec<Value>), String>;
+
+pub fn query(cwd: &Path, requests: &[Value]) -> Answers {
+    ask(cwd, &["--bare"], requests)
+}
+
+pub fn query_with_plugins(cwd: &Path, requests: &[Value]) -> Answers {
+    ask(cwd, &[], requests)
+}
+
+fn ask(cwd: &Path, args: &[&str], requests: &[Value]) -> Answers {
+    let far = json!({"plugins": args.is_empty(), "requests": requests});
+    if let Some(said) = remote::look(cwd, "query", far) {
+        let mut said = said.map_err(|p| p.text)?;
+        let answers = said["answers"].as_array().cloned().unwrap_or_default();
+        return Ok((said["hello"].take(), answers));
+    }
+    let mut child = command(cwd, args)
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| started(cwd, e))?;
+    let mut answers = Vec::new();
+    let mut hello = Value::Null;
+    let mut failure = None;
+    if let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) {
+        for (id, request) in requests.iter().enumerate() {
+            let mut request = request.clone();
+            request["id"] = json!(id);
+            let _ = writeln!(stdin, "{request}");
+        }
+        let _ = stdin.flush();
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            match parse(&line) {
+                Some(Ok(row)) if row["type"] == "hello" => hello = row,
+                Some(Ok(row)) if row["type"] == "result" => answers.push(row),
+                Some(Err(e)) => failure = Some(e),
+                _ => {}
+            }
+            if failure.is_some() || (!hello.is_null() && answers.len() == requests.len()) {
+                break;
+            }
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    match failure {
+        Some(e) => Err(e),
+        None if hello.is_null() || answers.len() < requests.len() => {
+            Err("Gray stopped before it answered".into())
+        }
+        None => Ok((hello, answers)),
+    }
 }
 
 impl Engine {
-    pub fn spawn(cwd: &Path, provider: &str, model: &str, effort: &str) -> Result<Self, String> {
-        let bin = crate::provider::gray_bin();
-        let mut cmd = Command::new(bin);
-        cmd.arg("--stdio");
-        if !provider.is_empty() && provider != "gray" {
-            cmd.arg("--provider").arg(provider);
+    pub fn spawn(cwd: &Path, session: Option<&str>) -> Result<(Self, Receiver<EngineMsg>), String> {
+        if let Some((link, rx)) = Link::open(cwd, session) {
+            let engine = Self {
+                stdin: None,
+                child: None,
+                next_req: 1,
+                link: Some(link),
+            };
+            return Ok((engine, rx));
         }
-        if !model.is_empty() && model != "default" {
-            cmd.arg("--model").arg(model);
-        }
-        if !effort.is_empty() {
-            cmd.env("GRAY_THINKING_EFFORT", effort);
-        }
-        cmd.current_dir(cwd)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = cmd
+        let args: Vec<&str> = session.map(|s| vec!["--session", s]).unwrap_or_default();
+        let mut child = command(cwd, &args)
+            .stderr(Stdio::piped())
             .spawn()
-            .map_err(|e| format!("failed to start gray --stdio: {e}"))?;
-        let stdin = child.stdin.take().ok_or("gray --stdio: no stdin")?;
-        let stdout = child.stdout.take().ok_or("gray --stdio: no stdout")?;
-        let dead = Arc::new(AtomicBool::new(false));
-        let stderr_tail = Arc::new(Mutex::new(String::new()));
-        if let Some(err) = child.stderr.take() {
-            let tail = stderr_tail.clone();
+            .map_err(|e| started(cwd, e))?;
+        let (tx, rx) = unbounded();
+        let tail = Arc::new(Mutex::new(String::new()));
+        if let Some(stderr) = child.stderr.take() {
+            let tail = tail.clone();
             thread::spawn(move || {
-                for line in BufReader::new(err).lines().map_while(Result::ok) {
-                    if let Ok(mut b) = tail.lock() {
-                        b.push_str(&line);
-                        b.push('\n');
-                        let keep = 4_000;
-                        if b.len() > keep {
-                            let cut = b.len() - keep;
-                            b.drain(..cut);
-                        }
+                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                    let line = line.trim_start_matches(['⬢', '✗', '└', ' ']).trim_end();
+                    if let Ok(mut last) = tail.lock()
+                        && !line.is_empty()
+                    {
+                        let mut kept: Vec<&str> = last.lines().chain([line]).collect();
+                        kept.drain(..kept.len().saturating_sub(3));
+                        *last = kept.join("\n");
                     }
                 }
             });
         }
-        let (tx, rx) = channel();
-        let d = dead.clone();
-        thread::spawn(move || pump_stdout(stdout, tx, d, stderr_tail));
-        Ok(Self {
-            rx,
-            stdin: Arc::new(Mutex::new(stdin)),
-            child: Arc::new(Mutex::new(child)),
-            dead,
-            next_req: AtomicU64::new(1),
-        })
-    }
-
-    pub fn is_dead(&self) -> bool {
-        self.dead.load(Ordering::SeqCst)
-    }
-
-    pub fn request(&self, v: &Value) -> Result<u64, String> {
-        let id = self.next_req.fetch_add(1, Ordering::SeqCst);
-        let mut row = v.clone();
-        if let Some(o) = row.as_object_mut() {
-            o.entry(String::from("id")).or_insert_with(|| json!(id));
+        if let Some(stdout) = child.stdout.take() {
+            thread::spawn(move || pump(stdout, tx, tail));
         }
-        self.send_line(&row)?;
-        Ok(id)
+        Ok((
+            Self {
+                stdin: child.stdin.take(),
+                child: Some(child),
+                next_req: 1,
+                link: None,
+            },
+            rx,
+        ))
     }
 
-    fn send_line(&self, v: &Value) -> Result<(), String> {
-        let line = v.to_string();
-        let mut w = self
-            .stdin
-            .lock()
-            .map_err(|_| "engine stdin lock poisoned".to_string())?;
-        writeln!(w, "{line}")
-            .and_then(|_| w.flush())
-            .map_err(|e| format!("gray --stdio write failed: {e}"))
+    pub fn request(&mut self, mut row: Value) -> u64 {
+        let id = self.next_req;
+        self.next_req += 1;
+        row["id"] = json!(id);
+        if let Some(link) = &self.link {
+            link.send(row);
+            return id;
+        }
+        if let Some(stdin) = &mut self.stdin {
+            let _ = writeln!(stdin, "{row}").and_then(|_| stdin.flush());
+        }
+        id
+    }
+
+    pub fn again(&self) {
+        if let Some(link) = &self.link {
+            link.again();
+        }
+    }
+
+    pub fn hurry(&self) {
+        if let Some(link) = &self.link {
+            link.hurry();
+        }
     }
 }
 
 impl Drop for Engine {
     fn drop(&mut self) {
-        let _ = self.send_line(&json!({"type": "shutdown"}));
-        if let Ok(mut g) = self.child.lock() {
-            let _ = g.kill();
-            let _ = g.wait();
+        if self.link.is_some() {
+            return;
         }
+        self.request(json!({"type": "shutdown"}));
+        self.stdin = None;
+        let Some(mut child) = self.child.take() else {
+            return;
+        };
+        thread::spawn(move || {
+            let until = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < until {
+                if !matches!(child.try_wait(), Ok(None)) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+        });
     }
 }
 
-fn pump_stdout(
-    stdout: impl std::io::Read,
-    tx: Sender<EngineMsg>,
-    dead: Arc<AtomicBool>,
-    stderr_tail: Arc<Mutex<String>>,
-) {
+fn pump(stdout: impl Read, tx: Sender<EngineMsg>, tail: Arc<Mutex<String>>) {
     for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-        let t = line.trim();
-        if t.is_empty() {
-            continue;
-        }
-        let Ok(v) = serde_json::from_str::<Value>(t) else {
-            continue;
+        let sent = match parse(&line) {
+            Some(Ok(row)) => tx.send_blocking(EngineMsg::Row(row)),
+            Some(Err(e)) => {
+                let _ = tx.send_blocking(EngineMsg::Died(e));
+                return;
+            }
+            None => Ok(()),
         };
-        if v["protocol"] != 2 {
-            dead.store(true, Ordering::SeqCst);
-            let _ = tx.send(EngineMsg::Died(format!(
-                "gray speaks protocol {}, this build understands 2; update gray or the IDE",
-                v["protocol"]
-            )));
-            return;
-        }
-        if tx.send(EngineMsg::Row(v)).is_err() {
+        if sent.is_err() {
             return;
         }
     }
-    dead.store(true, Ordering::SeqCst);
-    let tail = stderr_tail
+    thread::sleep(Duration::from_millis(50));
+    let reason = tail
         .lock()
-        .map(|b| b.trim().to_string())
+        .map(|t| t.trim().to_string())
         .unwrap_or_default();
-    let _ = tx.send(EngineMsg::Died(tail));
+    let _ = tx.send_blocking(EngineMsg::Died(reason));
 }

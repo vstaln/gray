@@ -120,6 +120,7 @@ pub mod ui;
 pub(crate) use ui::centered_modal;
 pub use ui::{BackgroundSnapshot, dim_color, render_dimmed_background};
 
+pub(crate) mod accounts;
 pub(crate) mod composite_rows;
 mod context_modal;
 mod install_manager;
@@ -128,6 +129,7 @@ mod logins;
 mod model_dump;
 mod model_modal;
 mod model_panes;
+pub(crate) mod offers;
 mod plugins_modal;
 pub(crate) mod presets;
 pub(crate) mod theme_modal;
@@ -152,6 +154,7 @@ pub(crate) use model_panes::{PanesOutcome, run_model_panes};
 pub(crate) use plugins_modal::run_plugins_manager;
 pub(crate) use provider_auth::{
     PluginLoginProgress, adopt_connection_effort, apply_connection_effort, run_plugin_login,
+    save_provider,
 };
 pub use provider_auth::{
     activate_plugin_connection, adopt_saved_key, connect_saved_key, select_api_key_connection,
@@ -168,7 +171,14 @@ pub const THINKING_LEVELS: &[(&str, &str)] = &[
     ("high", "Deep reasoning"),
     ("xhigh", "Very deep reasoning"),
     ("max", "Maximum reasoning"),
+    ("ultra", "Maximum reasoning, shared across subagents"),
+    ("persistent", "Keeps working for up to 24 hours"),
 ];
+
+pub(crate) fn plain_thinking_levels() -> &'static [(&'static str, &'static str)] {
+    let modes = THINKING_LEVELS.iter().position(|(l, _)| *l == "ultra");
+    &THINKING_LEVELS[..modes.unwrap_or(THINKING_LEVELS.len())]
+}
 
 pub fn warm_model_context_cache(config: &Config) {
     let base = config.base_url.clone();
@@ -185,9 +195,9 @@ pub async fn run_onboarding(config: &mut Config) -> anyhow::Result<bool> {
 
     crate::tui::print_logo();
     print!("\r\n");
-    print_wrapped("\x1b[2mWelcome to gray by alignment\x1b[0m", 2);
+    print_wrapped("\x1b[2mWelcome to Gray by alignment\x1b[0m", 2);
     print_wrapped(
-        "\x1b[2mgray is a minimal agent that runs tools, edits code, and works with any model provider.\x1b[0m",
+        "\x1b[2mGray is a minimal agent that runs tools, edits code, and works with any model provider.\x1b[0m",
         2,
     );
     print!("\r\n");

@@ -13,6 +13,7 @@ pub mod keymap;
 pub mod kit_cli;
 pub mod logging;
 pub(crate) mod logo;
+pub mod machines;
 pub(crate) mod mascot;
 pub(crate) mod oneshot;
 pub mod plugin_cli;
@@ -28,6 +29,8 @@ pub mod providers;
 pub mod repl;
 pub mod resume;
 mod rotation;
+#[cfg(unix)]
+pub mod serve;
 pub mod session_mailbox;
 pub mod session_send;
 pub mod session_store;
@@ -45,6 +48,7 @@ pub(crate) mod term_signals;
 pub(crate) mod text_width;
 pub mod theme;
 pub mod tool_fmt;
+pub(crate) mod trajectory;
 pub mod tui;
 pub mod turn_caps;
 pub mod update;
@@ -67,16 +71,14 @@ stamp on line 1 is how it knows). Edit anything, even whitespace, and it
 becomes yours forever. `/agentsmd` Ctrl-R restores the default and its stamp.
 
 This file IS the stored system prompt. Comments like this one stay in the
-file but are stripped before the prompt reaches the model. After it, gray
-appends a small runtime block: identity, harness facts, and your working
-directory / repo / branch. Per turn it may also inject ephemeral context —
-<project_context> from every AGENTS.md / CLAUDE.md at or above cwd, and notes
-from plugins installed with --global.
+file but are stripped before the prompt reaches the model. Per turn gray may
+also inject ephemeral context: <project_context> from every AGENTS.md /
+CLAUDE.md at or above cwd, and notes from plugins installed with --global.
 
 Edit with `/agentsmd` (Ctrl-S save & apply, Ctrl-R reset to default,
 Ctrl-X cancel).
 -->
-You are Gray, running on the user's machine.
+You are gray. Be ambitious about the outcome, conservative about complexity.
 "#;
 
 const MANAGED_STAMP_PREFIX: &str = "<!-- gray:managed sha256:";
@@ -94,34 +96,6 @@ pub fn stamped_system_prompt(body: &str) -> String {
 fn managed_body(file: &str) -> Option<&str> {
     let (first, rest) = file.split_once('\n')?;
     (first == managed_stamp(rest)).then_some(rest)
-}
-
-const BARE_CORE: &str = "You are a helpful assistant that can interact with a computer.
-
-Work through the task step by step, iterating on problems as they appear:
-1. Find and read the files that matter.
-2. Reproduce the problem or check the current behaviour with a small script.
-3. Change the source to fix it.
-4. Run the script again to confirm the fix.
-5. Try the edge cases.
-6. Read the task again and check every requirement it states: names, files, formats and outputs.
-7. When it all holds, stop and reply with a short summary and no tool call.
-
-Trust the facts in the task and its files (dates, versions, paths, data) over your own assumptions.
-
-Until you are done, each reply should say briefly what you are doing and include at least one tool call.";
-
-const BARE_SHELL_EXAMPLES: &str = "- Create a file: cat <<'EOF' > path ... EOF
-- View lines with numbers: nl -ba path | sed -n '10,20p'
-- Start a server, in its own tool call so a later timeout cannot stop it: nohup CMD > /tmp/NAME.log 2>&1 & (run tests and builds in the foreground, with a larger timeout if they need it)
-
-When commands do not depend on each other, send them as separate tool calls in one reply; they run at the same time.";
-
-pub fn bare_sys_prompt() -> String {
-    format!(
-        "{BARE_CORE}\n\nUseful commands:\n{}\n{BARE_SHELL_EXAMPLES}",
-        system_prompt::CHECKED_EDIT
-    )
 }
 
 pub fn sys_prompt_path() -> anyhow::Result<PathBuf> {
@@ -233,7 +207,7 @@ pub(crate) fn sync_context_budget(agent: &mut gray_core::agent::Agent, config: &
         config.compact_at,
         window,
         reserve,
-        crate::setup::model_price_cliff(model).map(|c| c as usize),
+        crate::setup::model_price_cliff(config).map(|c| c as usize),
     );
     agent.set_context_budget(
         window,
@@ -335,7 +309,7 @@ async fn build_agent_inner(
     let api_key = config.api_key.as_deref().unwrap_or("");
 
     let body = if config.bare {
-        bare_sys_prompt()
+        DEFAULT_SYS_PROMPT.to_string()
     } else {
         load_or_create_system_prompt_at(&sys_prompt_path()?)?
     };
@@ -353,7 +327,8 @@ async fn build_agent_inner(
 
     let wire_model = crate::setup::wire_model_for(config).unwrap_or_else(|| model.clone());
 
-    let effort_model = if crate::setup::variants::row_shape(model).is_some() {
+    let scope = crate::setup::variants::models_scope(config);
+    let effort_model = if crate::setup::variants::row_shape(&scope, model).is_some() {
         model
     } else {
         &wire_model
@@ -361,7 +336,7 @@ async fn build_agent_inner(
     let reasoning_effort = config
         .thinking_effort
         .as_deref()
-        .map(|effort| crate::setup::clamp_thinking_level(effort_model, effort).to_string());
+        .map(|effort| crate::setup::clamp_thinking_level(&scope, effort_model, effort).to_string());
     let plugin_warm_replay = dynamic
         .as_ref()
         .is_some_and(|p| p.installed().provider.transport.request.warm_replay);
@@ -375,11 +350,11 @@ async fn build_agent_inner(
         .ok()
         .map(|p| crate::setup::catalog::load_saved_config_at(&p))
         .unwrap_or_default();
-    gray_core::tool_out::set_inline_bytes(saved.tool_inline_bytes.unwrap_or(if config.bare {
-        gray_core::tool_out::BARE_INLINE_BYTES
-    } else {
-        gray_core::tool_out::DEFAULT_INLINE_BYTES
-    }));
+    gray_core::tool_out::set_inline_bytes(
+        saved
+            .tool_inline_bytes
+            .unwrap_or(gray_core::tool_out::DEFAULT_INLINE_BYTES),
+    );
     crate::cache::set_cold_confirm_usd(if config.uses_plugin_credentials() {
         0.0
     } else {
@@ -395,22 +370,6 @@ async fn build_agent_inner(
         saved.cache_warming.unwrap_or(true),
     );
 
-    let identity = if config.bare {
-        String::new()
-    } else {
-        let provider = dynamic
-            .as_ref()
-            .map(|p| p.installed().provider.name.clone())
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| config.provider_id.clone());
-        system_prompt::identity_block(
-            crate::setup::selected_model_label(config)
-                .as_deref()
-                .unwrap_or(""),
-            model,
-            &provider,
-        )
-    };
     let attribution = (!config.bare && crate::settings::commit_attribution())
         .then(|| system_prompt::commit_attribution(model));
     let prebooted_plugins = if !config.bare && spawn_plugins {
@@ -426,7 +385,6 @@ async fn build_agent_inner(
         || config.context_window.is_some()
         || config.context_reserve.is_some()
         || config.compact_at.is_some();
-    let config_bare = config.bare;
     let agent = gray_plugin::builder::build_agent(gray_plugin::builder::BuilderOptions {
         model: wire_model.clone(),
         api_key: api_key.to_string(),
@@ -441,40 +399,13 @@ async fn build_agent_inner(
         cwd: cwd.to_path_buf(),
 
         system_prompt: {
-            let session_cwd = cwd.to_path_buf();
             Box::new(
-                move |_registry: &gray_tools::Registry, manifests: &[gray_plugin::Manifest]| {
+                move |_registry: &gray_tools::Registry, _manifests: &[gray_plugin::Manifest]| {
                     let mut prompt = system_prompt::build_system_prompt(Some(body));
-                    if !identity.is_empty() {
-                        if !prompt.is_empty() {
-                            prompt.push_str("\n\n");
-                        }
-                        prompt.push_str(&identity);
-                    }
-
-                    if !config_bare {
+                    if let Some(attribution) = &attribution {
                         prompt.push_str("\n\n");
-                        prompt.push_str(&system_prompt::harness_facts(Some(
-                            std::time::Duration::from_secs(cache_ttl_secs),
-                        )));
-                        prompt.push_str("\n\n");
-                        prompt.push_str(&system_prompt::session_card(&session_cwd));
-
-                        let plugins = system_prompt::plugins_block(
-                            manifests,
-                            &crate::plugin_cli::forwardable_names(),
-                        );
-                        if !plugins.is_empty() {
-                            prompt.push_str("\n\n");
-                            prompt.push_str(&plugins);
-                        }
-
-                        if let Some(attribution) = &attribution {
-                            prompt.push_str("\n\n");
-                            prompt.push_str(attribution);
-                        }
+                        prompt.push_str(attribution);
                     }
-
                     prompt
                 },
             )
@@ -537,7 +468,7 @@ pub(crate) fn extra_surface_plugins(
 #[command(
     name = "gray",
     version,
-    about = "gray — a minimal, modular agent harness in Rust.",
+    about = "Gray — a minimal, modular agent harness in Rust.",
     after_help = "Run with no arguments for the interactive REPL. Use -p for one-shot print mode.",
     group(ArgGroup::new("one_shot_input").args(["print", "input_json"]))
 )]
@@ -699,6 +630,13 @@ pub struct Cli {
     )]
     pub max_wall_secs: Option<u64>,
 
+    #[arg(
+        long,
+        value_name = "FILE",
+        help = "Write the run to FILE as an ATIF trajectory, updated as it goes (with -p)"
+    )]
+    pub trajectory: Option<std::path::PathBuf>,
+
     #[command(subcommand)]
     pub command: Option<Commands>,
 }
@@ -811,6 +749,15 @@ pub enum Commands {
         args: Vec<String>,
     },
 
+    #[command(about = "Open the sessions on another computer over SSH, or list your machines")]
+    Machines {
+        #[arg(
+            value_name = "MACHINE",
+            help = "A name from ~/.ssh/config, or user@host"
+        )]
+        machine: Option<String>,
+    },
+
     #[command(about = "Trust a directory's .gray/prompts")]
     Trust {
         #[arg(
@@ -823,7 +770,7 @@ pub enum Commands {
         revoke: bool,
     },
 
-    #[command(visible_alias = "upgrade", about = "Install a newer gray build")]
+    #[command(visible_alias = "upgrade", about = "Install a newer Gray build")]
     Update {
         #[arg(
             long,
@@ -864,6 +811,13 @@ pub enum Commands {
     Install {
         #[command(subcommand)]
         cmd: InstallCmd,
+    },
+
+    #[cfg(unix)]
+    #[command(about = "Run chats on this machine for a Gray window on another one, over SSH")]
+    Serve {
+        #[command(subcommand)]
+        cmd: Option<serve::ServeCmd>,
     },
 
     #[command(external_subcommand)]

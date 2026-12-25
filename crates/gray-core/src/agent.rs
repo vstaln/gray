@@ -323,6 +323,14 @@ pub trait ToolExecutor: Send + Sync {
         false
     }
 
+    fn has_foreground_command(&self) -> bool {
+        false
+    }
+
+    fn background_foreground_commands(&self) -> bool {
+        false
+    }
+
     fn execute(
         &self,
         ctx: &ToolContext,
@@ -334,9 +342,12 @@ pub trait ToolExecutor: Send + Sync {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackgroundJob {
     pub id: String,
+    pub command: String,
     pub elapsed: Duration,
 
     pub stopping: bool,
+
+    pub log: std::path::PathBuf,
 }
 
 pub type ProviderStream = BoxStream<'static, Result<StreamEvent, ProviderError>>;
@@ -448,6 +459,34 @@ impl KeyReply {
             action,
             clear_badge: v.get("badge").is_some_and(|b| b.is_null()),
         })
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Mention {
+    pub label: String,
+    pub detail: String,
+    pub insert: String,
+}
+
+impl Mention {
+    pub fn list_from_result(v: &serde_json::Value) -> Vec<Self> {
+        let text = |item: &serde_json::Value, key: &str| {
+            item.get(key).and_then(|t| t.as_str()).map(str::to_string)
+        };
+        v.get("items")
+            .and_then(|i| i.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|item| {
+                let label = text(item, "label").filter(|l| !l.is_empty())?;
+                Some(Self {
+                    detail: text(item, "detail").unwrap_or_default(),
+                    insert: text(item, "insert").unwrap_or_else(|| label.clone()),
+                    label,
+                })
+            })
+            .collect()
     }
 }
 
@@ -643,6 +682,9 @@ pub trait PluginHooks: Send + Sync {
     fn claims(&self, _hook: &str) -> bool {
         false
     }
+    fn context_source(&self) -> &str {
+        std::any::type_name::<Self>()
+    }
     async fn prompt_context(&self) -> Option<String> {
         None
     }
@@ -670,6 +712,10 @@ pub trait PluginHooks: Send + Sync {
 
     async fn input_key(&self, _press: &KeyPress) -> Option<KeyReply> {
         None
+    }
+
+    async fn input_mention(&self, _query: &str) -> Vec<Mention> {
+        Vec::new()
     }
 
     async fn agent_before_start(&self) -> Option<String> {
@@ -800,6 +846,7 @@ pub struct Agent {
 
     pub(crate) last_request_at: Option<std::time::Instant>,
 
+    pub(crate) retry_quota: bool,
     pub(crate) max_steps: Option<u32>,
     pub(crate) steps_completed: u32,
 
@@ -876,11 +923,16 @@ impl Agent {
             compaction_provider: None,
             held_summary: None,
             background_failures: 0,
+            retry_quota: true,
             max_steps: None,
             steps_completed: 0,
             unbilled: Usage::default(),
             turn_billed: std::sync::Mutex::new(Usage::default()),
         }
+    }
+
+    pub fn set_retry_quota(&mut self, retry: bool) {
+        self.retry_quota = retry;
     }
 
     pub fn set_max_steps(&mut self, max: Option<u32>) {

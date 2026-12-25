@@ -63,7 +63,7 @@ pub fn effective_compact_ceiling(config: &crate::Config) -> usize {
         config.compact_at,
         window,
         reserve,
-        crate::setup::model_price_cliff(model).map(|c| c as usize),
+        crate::setup::model_price_cliff(config).map(|c| c as usize),
     )
     .0
     .unwrap_or_else(|| window.saturating_sub(reserve))

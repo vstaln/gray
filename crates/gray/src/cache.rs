@@ -70,11 +70,8 @@ pub struct CacheMiss {
 }
 
 impl CacheMiss {
-    pub fn notice(&self) -> Option<String> {
-        if self.missed_tokens < WARN_MISS_TOKENS && self.missed_cost < WARN_MISS_COST {
-            return None;
-        }
-        let label = if self.model_changed {
+    pub fn label(&self) -> String {
+        if self.model_changed {
             "Cache miss after model switch".to_string()
         } else if let Some(cause) = &self.cause {
             format!("Cache miss ({cause})")
@@ -84,9 +81,16 @@ impl CacheMiss {
             format!("Cache miss after {}m idle", self.idle.as_secs() / 60)
         } else {
             "Cache miss".to_string()
-        };
+        }
+    }
+
+    pub fn notice(&self) -> Option<String> {
+        if self.missed_tokens < WARN_MISS_TOKENS && self.missed_cost < WARN_MISS_COST {
+            return None;
+        }
+        let label = self.label();
         let tokens = crate::setup::format_context_length(self.missed_tokens);
-        let mut notice = format!("{label}: {tokens} tokens re-billed");
+        let mut notice = format!("{label}: {tokens} tokens billed again");
         if self.missed_cost >= 0.01 {
             notice.push_str(&format!(
                 " (~{})",

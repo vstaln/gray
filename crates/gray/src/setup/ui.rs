@@ -352,7 +352,10 @@ fn paint_dimmed_background(
 
     let model_display = friendly_model_name(&bg.model_name);
 
-    let show_effort = super::context::model_supports_reasoning(&bg.model_name) != Some(false);
+    let show_effort = super::context::model_supports_reasoning(
+        &super::context::active_models_scope(),
+        &bg.model_name,
+    ) != Some(false);
     let right_text = if model_display.is_empty() {
         if show_effort {
             let effort_display = if bg.thinking_effort.is_empty() {
