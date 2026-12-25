@@ -9,7 +9,7 @@ use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
 
@@ -37,7 +37,8 @@ pub(crate) static CURRENT_REQ: Mutex<Option<Value>> = Mutex::new(None);
 pub(crate) static TURN_STATE_SLOT: Mutex<StdioTurnState> = Mutex::new(StdioTurnState::Idle);
 pub(crate) static CURRENT_SESSION: Mutex<Option<String>> = Mutex::new(None);
 pub(crate) static LAST_USAGE: Mutex<Option<Usage>> = Mutex::new(None);
-static CACHED_AT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+static CACHED_AT: Mutex<Option<SystemTime>> = Mutex::new(None);
+static CACHED_FOR: Mutex<(Option<String>, Option<String>)> = Mutex::new((None, None));
 static WARMED: Mutex<Option<gray_core::cache_warm::WarmRefreshed>> = Mutex::new(None);
 
 type Tracked = (Option<String>, crate::cache::CacheTracker);
@@ -58,7 +59,8 @@ pub(crate) fn note_cached(usage: &Usage, model: &str) -> Option<crate::cache::Ca
         return None;
     }
     let now = std::time::Instant::now();
-    *lock(&CACHED_AT) = usage.reports_cache().then_some(now);
+    *lock(&CACHED_AT) = usage.reports_cache().then(SystemTime::now);
+    *lock(&CACHED_FOR) = (lock(&CURRENT_SESSION).clone(), Some(model.to_string()));
     let warmed = lock(&WARMED).as_ref().and_then(|cell| *lock(cell));
     let rate = crate::setup::get_model_rate(model);
     tracked(|tracker| {
@@ -115,10 +117,19 @@ pub(crate) fn set_warm_source(cell: gray_core::cache_warm::WarmRefreshed) {
 pub(crate) fn cache_left() -> Option<std::time::Duration> {
     let used = (*lock(&CACHED_AT))?;
     let warmed = lock(&WARMED).as_ref().and_then(|cell| *lock(cell));
-    let at = warmed.map_or(used, |warmed| warmed.max(used));
+    let idle = used.elapsed().unwrap_or_default();
     crate::cache::cache_ttl()
-        .checked_sub(at.elapsed())
+        .checked_sub(warmed.map_or(idle, |warmed| idle.min(warmed.elapsed())))
         .filter(|left| !left.is_zero())
+}
+
+pub(crate) fn cache_warmed() {
+    *lock(&CACHED_AT) = Some(SystemTime::now());
+    tracked(|tracker| tracker.note_warm(std::time::Instant::now()));
+    emit(
+        Event::Cache,
+        json!({"cache_left_ms": cache_left().map(|left| left.as_millis() as u64)}),
+    );
 }
 
 pub(crate) fn is_turn_active() -> bool {
@@ -216,6 +227,7 @@ pub(crate) struct Session {
     pub hide_thinking: bool,
     pub resumable: bool,
     pub quit: bool,
+    expiry_tried: Option<SystemTime>,
 }
 
 impl Session {
@@ -230,6 +242,7 @@ impl Session {
             hide_thinking,
             resumable: false,
             quit: false,
+            expiry_tried: None,
         }
     }
 
@@ -590,6 +603,46 @@ async fn idle_tick(
     run_turn(sess, config, cwd, tui, Value::Null, prompt, images).await
 }
 
+async fn compact_before_expiry(sess: &mut Session, config: &Config, cwd: &std::path::Path) {
+    const LONG_LIVED: Duration = Duration::from_secs(30 * 60);
+    let ttl = crate::cache::cache_ttl();
+    let cached = *lock(&CACHED_AT);
+    if ttl < LONG_LIVED
+        || sess.expiry_tried == cached
+        || cache_left().is_none_or(|left| left > ttl / 20)
+    {
+        return;
+    }
+    sess.expiry_tried = cached;
+    let sid = sess.sid();
+    let Some(agent) = sess.agent.as_mut() else {
+        return;
+    };
+    if *lock(&CACHED_FOR) != (sid, config.model.clone())
+        || agent.estimate_tokens() < crate::compact::effective_compact_ceiling(config) / 2
+    {
+        return;
+    }
+    let Some(keep) = crate::compact::expiry_keep_for(agent) else {
+        return;
+    };
+    let before = compacting(agent.messages());
+    match crate::compact::compact_with_keep(agent, None, keep).await {
+        Ok(Some(_)) => {
+            compacted(before, agent.messages(), "expiry");
+            repl::session::persist_compaction_tail(agent, config, &mut sess.state, cwd, None).await;
+        }
+        Ok(None) => emit_say("info", "nothing to compact before the cache expires"),
+        Err(e) => emit_say(
+            "warn",
+            &format!(
+                "compaction before cache expiry failed: {}",
+                repl::format::short_core_error(&e)
+            ),
+        ),
+    }
+}
+
 async fn run_command(
     sess: &mut Session,
     config: &mut Config,
@@ -805,7 +858,10 @@ pub async fn run_stdio_mode(
         }
         match tokio::time::timeout(Duration::from_millis(500), rx.recv()).await {
             Ok(None) => break,
-            Err(_) => continue,
+            Err(_) => {
+                compact_before_expiry(&mut sess, config, &cwd).await;
+                continue;
+            }
             Ok(Some(v)) => {
                 let id = v.get("id").cloned().unwrap_or(Value::Null);
                 let ty = v

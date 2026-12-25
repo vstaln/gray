@@ -96,7 +96,7 @@ impl Usage {
         }
     }
 
-    fn expire(&mut self, row: &Value) {
+    pub fn expire(&mut self, row: &Value) {
         if let Some(left) = row["cache_left_ms"].as_u64() {
             self.until = Some(Instant::now() + Duration::from_millis(left));
         }

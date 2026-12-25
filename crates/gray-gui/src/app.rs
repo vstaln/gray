@@ -2714,7 +2714,7 @@ impl Gray {
         };
         if !matches!(
             kind.as_str(),
-            "statuses" | "notice" | "hello" | "usage" | "result"
+            "statuses" | "notice" | "hello" | "usage" | "cache" | "result"
         ) {
             conv.compacting = None;
             if let Some(turn) = conv.turns.last_mut() {
@@ -2768,6 +2768,7 @@ impl Gray {
                 }
             }
             "statuses" => conv.statuses = said(&row["statuses"]),
+            "cache" => conv.usage.expire(&row),
             "compacted" => {
                 conv.usage.compacted(&row);
                 conv.turn().push(Kind::Compacted(Shrunk::read(&row)));

@@ -78,6 +78,7 @@ Turn-local events carry `turn_id` + `req`; ambient ones carry `req: null`.
 | `usage` | `step: true`, `usage`, `context_window`, `cache_ttl_ms` |
 | `turn_usage` | `usage`, `stop_reason` |
 | `statuses` | `statuses` = `{key: text}`, what plugins put in the status line; sent when one changes |
+| `cache` | `cache_left_ms`; sent when a plugin renewed the idle prompt cache |
 | `steered` | `text`, `items` (the text as `history` items) |
 | `compacting` | earlier messages are being summarized |
 | `compacted` | `tokens_before/after`, `messages_before/after`, `reason`, `summary` |

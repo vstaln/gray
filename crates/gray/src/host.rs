@@ -748,6 +748,22 @@ async fn plugin_install(params: &serde_json::Value) -> serde_json::Value {
     }
 }
 
+pub(crate) fn provider_handler() -> HostHandler {
+    std::sync::Arc::new(|method: String, params: serde_json::Value| {
+        Box::pin(async move {
+            if method != "host/cache_warmed" {
+                return serde_json::json!({"error": format!("no host handler for {method}")});
+            }
+            let ok = crate::stdio::is_active()
+                && live_session().as_deref() == Some(str_param(&params, "session"));
+            if ok {
+                crate::stdio::cache_warmed();
+            }
+            serde_json::json!({"ok": ok})
+        })
+    })
+}
+
 static LIVE_SESSION: Mutex<Option<String>> = Mutex::new(None);
 
 pub(crate) fn set_live_session(sid: Option<&str>) {

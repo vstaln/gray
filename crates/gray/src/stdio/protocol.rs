@@ -178,6 +178,7 @@ pub(crate) enum Event {
     Usage,
     TurnUsage,
     Statuses,
+    Cache,
     Steered,
     Compacting,
     Compacted,
@@ -190,7 +191,7 @@ pub(crate) enum Event {
 }
 
 impl Event {
-    const ALL: [Event; 20] = [
+    const ALL: [Event; 21] = [
         Event::Hello,
         Event::TurnStart,
         Event::Text,
@@ -202,6 +203,7 @@ impl Event {
         Event::Usage,
         Event::TurnUsage,
         Event::Statuses,
+        Event::Cache,
         Event::Steered,
         Event::Compacting,
         Event::Compacted,
@@ -244,6 +246,10 @@ impl Event {
             Event::Statuses => (
                 "statuses",
                 "`statuses` = `{key: text}`, what plugins put in the status line; sent when one changes",
+            ),
+            Event::Cache => (
+                "cache",
+                "`cache_left_ms`; sent when a plugin renewed the idle prompt cache",
             ),
             Event::Steered => ("steered", "`text`, `items` (the text as `history` items)"),
             Event::Compacting => ("compacting", "earlier messages are being summarized"),
