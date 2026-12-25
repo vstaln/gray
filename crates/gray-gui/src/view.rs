@@ -2279,6 +2279,7 @@ impl Gray {
                         })
                         .collect::<Vec<_>>()
                         .join("\n"),
+                    _ if shell => crate::shell::without_kit(&subject),
                     _ => subject.clone(),
                 };
                 let output = tool.said();
@@ -2298,6 +2299,7 @@ impl Gray {
                 let copied = self
                     .unfolded(side, t, i)
                     .then(|| match output.is_empty() {
+                        true if shell => subject.clone(),
                         true => input.clone(),
                         false => output.to_string(),
                     })
