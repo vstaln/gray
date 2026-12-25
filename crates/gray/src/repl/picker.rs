@@ -39,6 +39,14 @@ pub(crate) fn pick_argv(argv: &[String], id: &str) -> Vec<String> {
     out
 }
 
+pub(crate) fn strip_pick_argv(argv: &[String]) -> Vec<String> {
+    if argv.len() >= 2 && argv[argv.len() - 2] == "--pick" {
+        argv[..argv.len() - 2].to_vec()
+    } else {
+        argv.to_vec()
+    }
+}
+
 pub(crate) fn spec_lines(spec: &PickerSpec) -> Vec<Line<'static>> {
     let th = crate::theme::theme();
     let mut out = vec![Line::from(Span::styled(

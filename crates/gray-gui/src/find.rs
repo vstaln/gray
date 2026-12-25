@@ -127,6 +127,9 @@ fn size(item: &Item) -> usize {
         | Kind::Notice { text, .. } => text.len(),
         Kind::Tool(tool) => tool.output.len() + tool.args.to_string().len(),
         Kind::Report(report) => report.text.len(),
+        Kind::Card(card) => {
+            card.title.len() + card.rows.iter().map(|r| r.text.len()).sum::<usize>()
+        }
         Kind::Compacted(_) | Kind::Fresh | Kind::Goal(_) => 0,
     }
 }
@@ -140,6 +143,14 @@ fn count(item: &Item, query: &str) -> usize {
         | Kind::Notice { text, .. } => spans(text, query).len(),
         Kind::Tool(tool) => spans(&told(tool), query).len() + spans(&tool.output, query).len(),
         Kind::Report(report) => spans(&report.text, query).len(),
+        Kind::Card(card) => {
+            spans(&card.title, query).len()
+                + card
+                    .rows
+                    .iter()
+                    .map(|r| spans(&r.text, query).len())
+                    .sum::<usize>()
+        }
         Kind::Compacted(_) | Kind::Fresh | Kind::Goal(_) => 0,
     }
 }

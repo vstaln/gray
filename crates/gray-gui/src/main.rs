@@ -8,6 +8,7 @@ mod assets;
 mod basics;
 mod brands;
 mod changes;
+mod command_ui;
 mod connect;
 mod content;
 mod dither;

@@ -22,7 +22,10 @@ use gray_core::agent::Agent;
 use gray_core::event::Usage;
 use gray_core::message::Message;
 
-pub(crate) use events::{emit, emit_ask, emit_say, emit_say_in_turn, emit_say_lines, feed_output};
+pub(crate) use events::{
+    emit, emit_ask, emit_panel, emit_picker, emit_say, emit_say_card, emit_say_in_turn,
+    emit_say_lines, feed_output,
+};
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 pub(crate) static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -278,12 +281,21 @@ fn parse_attachments(v: &Value) -> Vec<PathBuf> {
 fn command_line(v: &Value) -> String {
     let line = v.get("line").and_then(|l| l.as_str()).unwrap_or("").trim();
     if line.is_empty() {
-        String::new()
-    } else if line.starts_with('/') {
+        return String::new();
+    }
+    let mut base = if line.starts_with('/') {
         line.to_string()
     } else {
         format!("/{line}")
+    };
+    if let Some(pick) = v.get("pick").and_then(|p| p.as_str()) {
+        let quoted = shlex::try_quote(pick)
+            .map(|q| q.into_owned())
+            .unwrap_or_else(|_| format!("'{}'", pick.replace('\'', "'\\''")));
+        base.push_str(" --pick ");
+        base.push_str(&quoted);
     }
+    base
 }
 
 fn emit_result(id: &Value, ok: bool, extra: Value) {

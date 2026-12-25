@@ -262,7 +262,7 @@ pub struct Conv {
     outbox: Vec<(&'static str, Value)>,
     pending: HashMap<u64, &'static str>,
     rewriting: bool,
-    spoke: bool,
+    pub spoke: bool,
     pub jobs: Jobs,
     stale: bool,
     pub running: bool,
@@ -519,6 +519,8 @@ pub struct Gray {
     pub home_focus: FocusHandle,
     pub dial_focus: FocusHandle,
     pub picker: Option<Picker>,
+    pub command_picker: Option<crate::command_ui::CommandPicker>,
+    pub command_panel: Option<crate::command_ui::CommandPanel>,
     pub undo: Option<Undo>,
     pub recall: Option<Recall>,
     pub find: Option<Find>,
@@ -968,6 +970,8 @@ impl Gray {
             home_focus: cx.focus_handle(),
             dial_focus: cx.focus_handle(),
             picker: None,
+            command_picker: None,
+            command_panel: None,
             undo: None,
             recall: None,
             find: None,
@@ -2825,6 +2829,8 @@ impl Gray {
             }
         }
         let tells = self.prefs.shows("cache_misses");
+        let modal = self.command_picker.as_ref().is_some_and(|p| p.key == key)
+            || self.command_panel.as_ref().is_some_and(|p| p.key == key);
         if matches!(kind.as_str(), "turn_end" | "tool_result" | "statuses")
             && let Some(session) = self.known(key).and_then(|c| c.session.clone())
         {
@@ -2854,6 +2860,12 @@ impl Gray {
                     conv.post("interrupt", json!({"type": "interrupt"}));
                 } else {
                     conv.pass_all();
+                }
+                if self.command_picker.as_ref().is_some_and(|p| p.key == key) {
+                    self.command_picker = None;
+                }
+                if self.command_panel.as_ref().is_some_and(|p| p.key == key) {
+                    self.command_panel = None;
                 }
                 relist = true;
             }
@@ -2900,8 +2912,25 @@ impl Gray {
                 conv.usage.compacted(&row);
                 conv.turn().push(Kind::Compacted(Shrunk::read(&row)));
             }
+            "picker" => {
+                self.open_command_picker(key, &row, window, cx);
+                return;
+            }
+            "panel" => {
+                self.open_command_panel(key, &row, window, cx);
+                return;
+            }
             "say" if row["kind"] == "in_turn" => return,
             "say" | "error" => {
+                if kind == "say"
+                    && !row["card"].is_null()
+                    && let Ok(card) =
+                        serde_json::from_value::<crate::command_ui::CardSpec>(row["card"].clone())
+                {
+                    conv.spoke = true;
+                    conv.turn().push(Kind::Card(card));
+                    return;
+                }
                 let level = match row["level"].as_str() {
                     Some("info") => Level::Info,
                     Some("warn") => Level::Warn,
@@ -2950,7 +2979,15 @@ impl Gray {
                 conv.ask = Some(ask);
                 self.prepare_reply(key, window, cx);
                 self.tell(key, question, window, cx);
-                let calm = self.picker.is_none();
+                if self.command_picker.as_ref().is_some_and(|p| p.key == key) {
+                    self.command_picker = None;
+                }
+                if self.command_panel.as_ref().is_some_and(|p| p.key == key) {
+                    self.command_panel = None;
+                }
+                let calm = self.picker.is_none()
+                    && self.command_picker.is_none()
+                    && self.command_panel.is_none();
                 if seen && calm && side == Some(self.at) {
                     self.refocus(window, cx);
                 }
@@ -2981,7 +3018,11 @@ impl Gray {
                 if !seen {
                     self.unread.extend(session);
                     self.keep(cx);
-                } else if side == Some(self.at) && self.picker.is_none() {
+                } else if side == Some(self.at)
+                    && self.picker.is_none()
+                    && self.command_picker.is_none()
+                    && self.command_panel.is_none()
+                {
                     self.focus_composer(self.at, window, cx);
                 }
                 self.after_turn(key, ok && !interrupted && !broke, window, cx);
@@ -3014,12 +3055,38 @@ impl Gray {
                             conv.post("history", json!({"type": "history"}));
                         } else if ok
                             && !conv.running
+                            && !modal
                             && let Some(turn) = conv.turns.last_mut()
                         {
                             slash::close(turn, spoke);
                         }
                         conv.post("status", json!({"type": "status"}));
                         let idle = !conv.running;
+                        self.refresh_changes(cx);
+                        if idle {
+                            self.after_turn(key, true, window, cx);
+                        }
+                    }
+                    Some("command-pick") => {
+                        conv.compacting = None;
+                        let _ = std::mem::take(&mut conv.spoke);
+                        conv.post("status", json!({"type": "status"}));
+                        let idle = !conv.running;
+                        if self
+                            .command_picker
+                            .as_ref()
+                            .is_some_and(|p| p.key == key && p.busy)
+                        {
+                            self.command_picker = None;
+                            self.refocus(window, cx);
+                        }
+                        if let Some(panel) = self
+                            .command_panel
+                            .as_mut()
+                            .filter(|p| p.key == key && p.busy)
+                        {
+                            panel.busy = false;
+                        }
                         self.refresh_changes(cx);
                         if idle {
                             self.after_turn(key, true, window, cx);
@@ -3914,6 +3981,9 @@ impl Gray {
     }
 
     pub fn step_lane(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.command_panel_step_tab(by, cx) {
+            return true;
+        }
         if self.step_gallery(by, 0, cx) {
             return true;
         }
@@ -3999,6 +4069,9 @@ impl Gray {
     }
 
     pub fn move_pick(&mut self, by: isize, cx: &mut Context<Self>) -> bool {
+        if self.command_picker_move(by, cx) {
+            return true;
+        }
         if self.step_gallery(0, by, cx) {
             return true;
         }
@@ -4054,6 +4127,9 @@ impl Gray {
 
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.put_down(window, cx) {
+            return;
+        }
+        if self.command_modal_dismiss(window, cx) {
             return;
         }
         if self.undo_dismiss(window, cx) {
@@ -5699,6 +5775,9 @@ impl Gray {
                 }),
                 Kind::Notice { text, level } => {
                     json!({"notice": text, "level": format!("{level:?}")})
+                }
+                Kind::Card(card) => {
+                    json!({"card": card.title, "rows": card.rows.len()})
                 }
                 Kind::Compacted(s) => {
                     json!({"compacted": [s.before, s.after], "summary": s.summary.len()})

@@ -116,6 +116,27 @@ pub(crate) fn emit_say_lines(lines: &[ratatui::text::Line<'static>]) {
     emit_say("info", &text);
 }
 
+pub(crate) fn emit_say_card(spec: &gray_core::agent::CardSpec, text: &str) {
+    emit(
+        Event::Say,
+        json!({"level": "info", "text": strip_ansi(text), "card": spec}),
+    );
+}
+
+pub(crate) fn emit_picker(command: &str, argv: &[String], spec: &gray_core::agent::PickerSpec) {
+    emit(
+        Event::Picker,
+        json!({"command": command, "argv": argv, "spec": spec}),
+    );
+}
+
+pub(crate) fn emit_panel(command: &str, argv: &[String], spec: &gray_core::agent::PanelSpec) {
+    emit(
+        Event::Panel,
+        json!({"command": command, "argv": argv, "spec": spec}),
+    );
+}
+
 pub(crate) fn emit_ask(ask_id: u64, questions: &[crate::ask::AskQuestion]) {
     emit(
         Event::Ask,

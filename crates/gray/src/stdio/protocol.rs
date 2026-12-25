@@ -68,8 +68,8 @@ impl Request {
             ),
             Request::Command => (
                 "command",
-                "`line`",
-                "any slash command through the real dispatcher; `/` added if missing; output as `say`",
+                "`line`, `pick?`",
+                "any slash command through the real dispatcher; `/` added if missing; optional `pick` passes `--pick <id>`; output as `say`, `picker`, or `panel`",
             ),
             Request::Steer => (
                 "steer",
@@ -192,6 +192,8 @@ pub(crate) enum Event {
     Compacted,
     Notice,
     Say,
+    Picker,
+    Panel,
     Ask,
     TurnEnd,
     Result,
@@ -199,7 +201,7 @@ pub(crate) enum Event {
 }
 
 impl Event {
-    const ALL: [Event; 22] = [
+    const ALL: [Event; 24] = [
         Event::Hello,
         Event::TurnStart,
         Event::Text,
@@ -218,6 +220,8 @@ impl Event {
         Event::Compacted,
         Event::Notice,
         Event::Say,
+        Event::Picker,
+        Event::Panel,
         Event::Ask,
         Event::TurnEnd,
         Event::Result,
@@ -273,7 +277,15 @@ impl Event {
             Event::Notice => ("notice", "`kind`, `cause`"),
             Event::Say => (
                 "say",
-                "`level`, `text`, `kind?` — anything the REPL would print; `in_turn` repeats in the next `turn_start` `items`",
+                "`level`, `text`, `kind?`, `card?` — anything the REPL would print; `in_turn` repeats in the next `turn_start` `items`",
+            ),
+            Event::Picker => (
+                "picker",
+                "`command`, `argv`, `spec` — interactive plugin picker; answer by re-sending `command` with `pick`",
+            ),
+            Event::Panel => (
+                "panel",
+                "`command`, `argv`, `spec` — tabbed styled plugin panel",
             ),
             Event::Ask => ("ask", "`ask_id`, `questions` — answer with `approve`"),
             Event::TurnEnd => (

@@ -259,6 +259,9 @@ pub(crate) fn say_spec_card(
             let (header, body) = notice::spec_card_lines(spec, t.width());
             t.push_tool_box(header, body);
         }
+        None if crate::stdio::is_active() => {
+            crate::stdio::emit_say_card(spec, notice::spec_card_plain(spec).trim_end());
+        }
         None => say(None, notice::spec_card_plain(spec).trim_end()),
     }
 }

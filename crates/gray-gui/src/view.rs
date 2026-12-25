@@ -1353,7 +1353,7 @@ impl Gray {
             Row::Item(t, i) => conv.turns[t].items.get(i).is_some_and(|i| {
                 !matches!(
                     i.kind,
-                    Kind::User { .. } | Kind::Text(_) | Kind::Notice { .. }
+                    Kind::User { .. } | Kind::Text(_) | Kind::Notice { .. } | Kind::Card(_)
                 )
             }),
             Row::Group(..) => true,
@@ -2020,6 +2020,7 @@ impl Gray {
                     })
                     .into_any_element()
             }
+            Kind::Card(spec) => crate::command_ui::card_view(spec, ink).into_any_element(),
             Kind::Fresh => ruled("New conversation", ink),
             Kind::Goal(note) => {
                 let line = || div().flex_1().min_w(px(12.)).h(px(1.)).bg(ink.line);
@@ -2237,7 +2238,7 @@ impl Gray {
                     Level::Info => ink.text,
                 })
                 .child(if *level == Level::Info && text.contains('\n') {
-                    verbatim(id("notice"), "", text, cx).into_any_element()
+                    crate::command_ui::notice_card(id("notice"), text, ink).into_any_element()
                 } else {
                     let lit = self.find_lit(side, (t, i), text, ink);
                     div()
@@ -4136,7 +4137,7 @@ impl Render for Gray {
             .on_action(cx.listener(|this, run: &app::Run, window, cx| this.run(&run.0, window, cx)))
             .on_action(cx.listener(|this, _: &app::Dismiss, window, cx| this.dismiss(window, cx)))
             .on_action(cx.listener(|this, _: &app::Complete, window, cx| {
-                if this.step_lane(1, window, cx) {
+                if this.command_picker_tab(window, cx) || this.step_lane(1, window, cx) {
                     cx.stop_propagation();
                 } else if this.picker.is_some() {
                     this.complete(window, cx);
@@ -4250,6 +4251,8 @@ impl Render for Gray {
             .children(drawer)
             .children(studio)
             .children(self.overlay(cx))
+            .children(self.command_picker_view(cx))
+            .children(self.command_panel_view(cx))
             .children(self.undo_view(cx))
             .children(self.lens_view(window, cx))
             .child(flash::view(cx))
