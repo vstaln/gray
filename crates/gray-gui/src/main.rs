@@ -37,6 +37,7 @@ mod lens;
 mod limits;
 mod link;
 mod live;
+mod loupe;
 mod machines;
 mod mend;
 mod mermaid;

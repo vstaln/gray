@@ -4260,7 +4260,7 @@ impl Gray {
     }
 
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.put_down(window, cx) {
+        if self.close_lens_menu(cx) || self.put_down(window, cx) {
             return;
         }
         if self.command_modal_dismiss(window, cx) {
