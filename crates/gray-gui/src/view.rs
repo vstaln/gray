@@ -1020,7 +1020,6 @@ impl Gray {
             true => div().min_w_0().truncate().children(folder),
             false => {
                 let name = self.model_called(model, from);
-                let name = name.split(" (").next().unwrap_or_default().to_string();
                 let logo = brands::logo(brands::serving(model, &name, from), 12., &ink);
                 h_flex()
                     .flex_1()
@@ -3136,7 +3135,7 @@ impl Gray {
                     .border_color(ink.line)
                     .rounded(ink.round)
                     .bg(ink.code)
-                    .children(self.page_strip(side, &ink, cx))
+                    .children(self.page_strips(side, &ink, cx))
                     .children(self.chill(side, &ink, cx))
                     .children(self.tray(side, &ink, cx))
                     .when(!conv.files.is_empty(), |s| s.child(files))

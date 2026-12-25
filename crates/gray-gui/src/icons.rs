@@ -43,6 +43,7 @@ icons! {
     Archive "archive",
     ArrowDown "arrow-down",
     ArrowUp "arrow-up",
+    Book "book",
     Bot "bot",
     Branch "branch",
     Chart "chart",

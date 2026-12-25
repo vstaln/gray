@@ -481,7 +481,7 @@ pub struct Gray {
     pub sessions: Vec<Session>,
     pub tabs: Vec<usize>,
     pub apart: bool,
-    main: Option<String>,
+    pub main: Option<String>,
     making: Option<usize>,
     pub archived: BTreeSet<String>,
     pub show_archived: bool,
@@ -3709,15 +3709,26 @@ impl Gray {
 
     pub fn model_called(&self, model: &str, provider: &str) -> String {
         let matching = |p: &&Value| provider.is_empty() || p["id"] == provider;
-        self.providers()
+        let known: Vec<&Value> = self
+            .providers()
             .filter(matching)
             .chain(self.providers())
             .flat_map(|p| p["models"].as_array().into_iter().flatten())
+            .collect();
+        let at_effort = |m: &Value| {
+            let of = m["id"].as_str().and_then(|id| model.strip_prefix(id));
+            let effort = of.and_then(|rest| rest.strip_prefix('-'));
+            let mut efforts = m["efforts"].as_array().into_iter().flatten();
+            effort.is_some_and(|e| efforts.any(|known| known == e))
+        };
+        let name = known
+            .iter()
             .find(|m| m["id"] == model)
+            .or_else(|| known.iter().find(|m| at_effort(m)))
             .and_then(|m| m["name"].as_str())
             .filter(|n| !n.is_empty())
-            .unwrap_or(model.rsplit('/').next().unwrap_or_default())
-            .to_string()
+            .unwrap_or(model.rsplit('/').next().unwrap_or_default());
+        name.split(" (").next().unwrap_or(name).to_string()
     }
 
     pub fn move_pick(&mut self, by: isize, cx: &mut Context<Self>) -> bool {

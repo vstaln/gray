@@ -300,6 +300,12 @@ section is open. On any page, `"fold": true` on a section with a `title` starts
 it closed, and an action with `"edit": "current text"` opens a text box and adds
 what was typed to the end of `argv`. The box stays open if the command fails.
 
+`"chat": ["page", "chat"]` runs with `GRAY_SESSION_ID` set for each open chat and
+can answer `{"version": 1, "strip": {"icon": "check", "title": "Goal", "count":
+"2 of 5", "step": "Now: tests", "rows": [], "actions": []}}`, drawn as a folded
+strip above the message box. With `"chat_in": "general"` it is only asked for the
+General chat.
+
 ## Settings
 
 A manifest can add rows to `/settings`:
