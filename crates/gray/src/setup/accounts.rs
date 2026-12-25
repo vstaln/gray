@@ -88,6 +88,7 @@ fn account(provider: &str, row: &Value, serving: bool, usage: Option<&Value>) ->
         "serving": serving,
         "pinned": row["pinned"] == true,
         "cooling": row["cooling"] == true,
+        "partly_cooling": row["cooldowns"].as_object().is_some_and(|c| !c.is_empty()),
         "cooling_until": until,
         "signed_out": row["health"]["state"] == "signed_out",
         "error": error,
@@ -167,9 +168,9 @@ pub(crate) fn any_free(provider: &str) -> Option<bool> {
         .find(|p| p["provider"] == provider && p["add"] == true)?;
     let accounts = row["accounts"].as_array().filter(|a| !a.is_empty())?;
     Some(
-        accounts
-            .iter()
-            .any(|a| a["cooling"] != true && a["signed_out"] != true),
+        accounts.iter().any(|a| {
+            a["cooling"] != true && a["partly_cooling"] != true && a["signed_out"] != true
+        }),
     )
 }
 

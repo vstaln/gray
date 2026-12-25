@@ -994,8 +994,7 @@ const MAX_EMPTY_REPLIES: u8 = 2;
 const EMPTY_REPLY_NUDGE: &str =
     "Your last reply was empty. Continue the task, or answer in text if it is finished.";
 
-const CONTINUE_AFTER_QUOTA: &str =
-    "Your usage limit has reset. Continue the task where you left off.";
+const CONTINUE_AFTER_QUOTA: &str = "You can continue now. Pick up the task where you left off.";
 
 fn quota_resume_wait(error: &anyhow::Error) -> Option<Duration> {
     let core = error.downcast_ref::<gray_core::error::CoreError>()?;
