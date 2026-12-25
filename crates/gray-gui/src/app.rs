@@ -1196,8 +1196,15 @@ impl Gray {
                 let live = scan.await;
                 let there = this.update(cx, |this, cx| {
                     if this.live != live {
+                        let moved = |id: &&String| this.live.get(*id) != live.get(*id);
+                        let mut moved = this.live.keys().chain(live.keys()).filter(moved);
+                        let listed = moved.any(|id| !crate::live::helper(id));
                         this.live = live;
-                        this.refresh_sessions(cx);
+                        if listed {
+                            this.refresh_sessions(cx);
+                        } else {
+                            this.sync(cx);
+                        }
                         cx.notify();
                     }
                 });

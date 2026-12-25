@@ -3,13 +3,14 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 
 use crate::prefs::gray_home;
 
 const TAIL: u64 = 256 * 1024;
+const SETTLED: Duration = Duration::from_secs(2);
 
 pub type Stamp = (u64, Option<SystemTime>);
 
@@ -113,12 +114,15 @@ pub fn name(id: &str) -> Option<String> {
     title(id).or_else(|| Some("Another chat".into()))
 }
 
-pub fn folder(id: &str) -> Option<PathBuf> {
+fn header(id: &str) -> Option<Value> {
     let file = std::fs::File::open(sessions().join(format!("{id}.jsonl"))).ok()?;
     let mut line = String::new();
     std::io::BufRead::read_line(&mut std::io::BufReader::new(file), &mut line).ok()?;
-    let header: Value = serde_json::from_str(&line).ok()?;
-    Some(header["cwd"].as_str()?.into())
+    serde_json::from_str(&line).ok()
+}
+
+pub fn folder(id: &str) -> Option<PathBuf> {
+    Some(header(id)?["cwd"].as_str()?.into())
 }
 
 pub fn held(id: &str) -> bool {
@@ -191,26 +195,42 @@ pub fn sight(id: &str) -> Sight {
     }
 }
 
-pub fn scan() -> HashMap<String, bool> {
-    std::fs::read_dir(sessions())
+fn open_ids() -> Vec<String> {
+    static LISTED: Mutex<Option<(SystemTime, Vec<String>)>> = Mutex::new(None);
+    let changed = std::fs::metadata(sessions()).and_then(|dir| dir.modified());
+    let mut listed = LISTED.lock().unwrap_or_else(|e| e.into_inner());
+    if let (Some((then, ids)), Ok(now)) = (&*listed, &changed)
+        && then == now
+    {
+        return ids.clone();
+    }
+    let ids: Vec<String> = std::fs::read_dir(sessions())
         .into_iter()
         .flatten()
         .flatten()
         .filter_map(|entry| {
-            Some(
-                entry
-                    .file_name()
-                    .to_str()?
-                    .strip_suffix(".open")?
-                    .to_string(),
-            )
+            let name = entry.file_name();
+            Some(name.to_str()?.strip_suffix(".open")?.to_string())
         })
+        .collect();
+    let settled = |at: &SystemTime| at.elapsed().is_ok_and(|age| age > SETTLED);
+    *listed = changed.ok().filter(settled).map(|at| (at, ids.clone()));
+    ids
+}
+
+pub fn scan() -> HashMap<String, bool> {
+    open_ids()
+        .into_iter()
         .filter(|id| held(id))
         .map(|id| {
             let working = working(&id);
             (id, working)
         })
         .collect()
+}
+
+pub fn helper(id: &str) -> bool {
+    header(id).is_some_and(|header| header["origin"].is_string())
 }
 
 fn pending(session: &str, send: &str) -> Option<PathBuf> {
