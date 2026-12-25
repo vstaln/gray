@@ -22,7 +22,7 @@ use gray_core::agent::Agent;
 use gray_core::event::Usage;
 use gray_core::message::Message;
 
-pub(crate) use events::{emit, emit_ask, emit_say, emit_say_in_turn, emit_say_lines};
+pub(crate) use events::{emit, emit_ask, emit_say, emit_say_in_turn, emit_say_lines, feed_output};
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 pub(crate) static SEQ: AtomicU64 = AtomicU64::new(0);

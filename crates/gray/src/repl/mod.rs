@@ -1489,7 +1489,10 @@ pub async fn run_repl_mode(
             other => {
                 if matches!(
                     other,
-                    ReplCommand::New(_) | ReplCommand::Resume(_) | ReplCommand::Compact(_)
+                    ReplCommand::New(_)
+                        | ReplCommand::Carry(_)
+                        | ReplCommand::Resume(_)
+                        | ReplCommand::Compact(_)
                 ) {
                     last_turn_resumable = false;
                 }

@@ -1680,7 +1680,7 @@ impl Plugin for SidecarPlugin {
                 )));
             }
         };
-        let params = json!({"name": name, "argv": argv, "raw": raw, "session": session_json(&self.pinned_sid(), &live.cwd)});
+        let params = json!({"name": name, "argv": argv, "raw": raw, "same_chat": true, "session": session_json(&self.pinned_sid(), &live.cwd)});
         let v = live
             .transport
             .request("command/run", Some(params), HOST_TTL)

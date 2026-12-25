@@ -290,7 +290,7 @@ fn tool_def(jobs: bool) -> ToolDef {
         return ToolDef::new(
             "bash",
             format!(
-                "Run a shell command. Calls in one reply run concurrently. Each starts in the original directory. At `timeout` it is stopped with everything it started, so start servers in their own call. {VIEW}"
+                "Run a shell command. Calls in one reply run concurrently, so one can't use what another makes. Each starts in the original directory. At `timeout` it is stopped with everything it started, so start servers in their own call. {VIEW}"
             ),
             json!({
                 "type": "object",
@@ -307,7 +307,8 @@ fn tool_def(jobs: bool) -> ToolDef {
     ToolDef::new(
         "bash",
         format!(
-            "Run a shell command. Calls in one reply run concurrently from the same directory. Only a single call persists `cd`. \
+            "Run a shell command. Calls in one reply run concurrently from the same directory, so one can't use what another makes. Only a single call persists `cd`. \
+             The user watches the output live and long output is trimmed for you, so don't pipe a slow command through `tail` or `grep`. \
              A command still running at `timeout` moves to the background; end your turn and you are woken when it finishes. {VIEW}"
         ),
         json!({

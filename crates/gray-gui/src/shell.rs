@@ -655,6 +655,34 @@ pub fn deeds(command: &str) -> Option<Deeds> {
     (!out.is_empty()).then_some(out)
 }
 
+pub fn without_kit(command: &str) -> String {
+    let mut out = String::with_capacity(command.len());
+    let (mut quote, mut starts, mut escaped, mut skip) = (None, true, false, 0);
+    for (at, c) in command.char_indices() {
+        if skip > 0 {
+            skip -= 1;
+            continue;
+        }
+        let called = command[at..].strip_prefix("kit ").filter(|_| starts);
+        if called.is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_lowercase())) {
+            skip = "kit".len();
+            starts = false;
+            continue;
+        }
+        out.push(c);
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quote != Some('\'') => escaped = true,
+            _ if quote == Some(c) => quote = None,
+            '\'' | '"' if quote.is_none() => quote = Some(c),
+            _ => {}
+        }
+        starts =
+            quote.is_none() && (matches!(c, '\n' | ';' | '&' | '|' | '(') || starts && c == ' ');
+    }
+    out
+}
+
 pub fn listed(what: &[String]) -> String {
     let mut out = what[..what.len().min(4)].join(", ");
     if what.len() > 4 {

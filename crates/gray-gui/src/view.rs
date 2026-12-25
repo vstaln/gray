@@ -1020,7 +1020,6 @@ impl Gray {
             true => div().min_w_0().truncate().children(folder),
             false => {
                 let name = self.model_called(model, from);
-                let name = name.split(" (").next().unwrap_or_default().to_string();
                 let logo = brands::logo(brands::serving(model, &name, from), 12., &ink);
                 h_flex()
                     .flex_1()
@@ -1455,7 +1454,7 @@ impl Gray {
                         Button::new(("carry", side))
                             .ghost()
                             .small()
-                            .label("Continue in new chat")
+                            .label("Continue fresh")
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.carry_on(side, window, cx)
                             })),
@@ -1680,6 +1679,15 @@ impl Gray {
             true => turn.current(),
             false => (turn.headline(), String::new()),
         };
+        let busy = turn.busy().next().filter(|_| turn.running && !waiting);
+        let busy = busy.map(|tool| (tool, model::now().saturating_sub(tool.began)));
+        let printed = match busy {
+            Some((tool, own)) if tool.shell() && tool.tail.is_empty() && own >= 10_000 => {
+                vec!["No output yet".to_string()]
+            }
+            Some((tool, _)) => tool.tail.clone(),
+            None => Vec::new(),
+        };
         let line = h_flex()
             .id(("head", t))
             .group("head")
@@ -1709,7 +1717,12 @@ impl Gray {
                     div()
                         .flex_none()
                         .text_color(ink.mute.opacity(0.7))
-                        .child(took(spent)),
+                        .child(match busy {
+                            Some((_, own)) if own >= 5000 && spent >= own + 5000 => {
+                                format!("{} of {}", took(own), took(spent))
+                            }
+                            _ => took(spent),
+                        }),
                 )
             })
             .when(!turn.running && turn.foldable(steps), |s| {
@@ -1730,7 +1743,24 @@ impl Gray {
                     this.refocus(window, cx)
                 }))
             });
-        h_flex().w_full().min_w_0().child(line).into_any_element()
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .child(h_flex().w_full().min_w_0().child(line))
+            .when(!printed.is_empty(), |s| {
+                s.child(
+                    v_flex()
+                        .pl(px(24.))
+                        .pt(px(4.))
+                        .min_w_0()
+                        .font_family(ink.mono.clone())
+                        .text_size(ink.mono_size)
+                        .line_height(ink.size(19.))
+                        .text_color(ink.mute)
+                        .children(printed.into_iter().map(|line| div().truncate().child(line))),
+                )
+            })
+            .into_any_element()
     }
 
     fn group(
@@ -1934,8 +1964,13 @@ impl Gray {
                                 h_flex()
                                     .flex_none()
                                     .gap(px(8.))
-                                    .child(div().text_color(ink.text).child("Context compacted"))
-                                    .when(shrunk.before > 0., |s| {
+                                    .child(div().text_color(ink.text).child(
+                                        match shrunk.after > 0. {
+                                            true => "Context compacted",
+                                            false => "Continued from a short note",
+                                        },
+                                    ))
+                                    .when(shrunk.before > 0. && shrunk.after > 0., |s| {
                                         s.child(format!(
                                             "{} to {}",
                                             tokens(shrunk.before),
@@ -2244,6 +2279,7 @@ impl Gray {
                         })
                         .collect::<Vec<_>>()
                         .join("\n"),
+                    _ if shell => crate::shell::without_kit(&subject),
                     _ => subject.clone(),
                 };
                 let output = tool.said();
@@ -2263,6 +2299,7 @@ impl Gray {
                 let copied = self
                     .unfolded(side, t, i)
                     .then(|| match output.is_empty() {
+                        true if shell => subject.clone(),
                         true => input.clone(),
                         false => output.to_string(),
                     })
@@ -3131,7 +3168,7 @@ impl Gray {
                     .border_color(ink.line)
                     .rounded(ink.round)
                     .bg(ink.code)
-                    .children(self.page_strip(side, &ink, cx))
+                    .children(self.page_strips(side, &ink, cx))
                     .children(self.chill(side, &ink, cx))
                     .children(self.tray(side, &ink, cx))
                     .when(!conv.files.is_empty(), |s| s.child(files))

@@ -58,6 +58,7 @@ struct CosmicTextSystemState {
     /// for every font face in a family.
     font_ids_by_family_cache: HashMap<FontKey, SmallVec<[FontId; 4]>>,
     system_font_fallback: String,
+    emoji_font: Option<Option<(FontId, SharedString)>>,
     missing_glyph_sink: Option<Arc<dyn MissingGlyphSink>>,
 }
 
@@ -140,6 +141,7 @@ impl CosmicTextSystem {
             loaded_font_ids_by_key: HashMap::default(),
             font_ids_by_family_cache: HashMap::default(),
             system_font_fallback: system_font_fallback.to_string(),
+            emoji_font: None,
             missing_glyph_sink: None,
         }))
     }
@@ -159,6 +161,7 @@ impl CosmicTextSystem {
             loaded_font_ids_by_key: HashMap::default(),
             font_ids_by_family_cache: HashMap::default(),
             system_font_fallback: system_font_fallback.to_string(),
+            emoji_font: None,
             missing_glyph_sink: None,
         }))
     }
@@ -328,6 +331,7 @@ impl CosmicTextSystemState {
     #[profiling::function]
     fn add_fonts(&mut self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
         self.font_ids_by_family_cache.clear();
+        self.emoji_font = None;
         let db = self.font_system.db_mut();
         for bytes in fonts {
             db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(bytes)));
@@ -594,6 +598,23 @@ impl CosmicTextSystemState {
         }
     }
 
+    fn emoji_font(&mut self) -> Option<(FontId, SharedString)> {
+        if let Some(found) = &self.emoji_font {
+            return found.clone();
+        }
+        let face = self
+            .font_system
+            .db()
+            .faces()
+            .find(|face| check_is_known_emoji_font(&face.post_script_name))
+            .and_then(|face| Some((face.id, face.families.first()?.0.clone())));
+        let found = face.and_then(|(id, family)| {
+            Some((self.font_id_for_cosmic_id(id).ok()?, family.into()))
+        });
+        self.emoji_font = Some(found.clone());
+        found
+    }
+
     #[profiling::function]
     fn layout_line(&mut self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> LineLayout {
         if contains_paragraph_separator(text) {
@@ -743,6 +764,24 @@ impl CosmicTextSystemState {
                 attrs_list.add_span(span.start..span.end, attrs);
             }
             offs = run_end;
+        }
+
+        if !text.is_ascii()
+            && let Some((font_id, family)) = self.emoji_font()
+        {
+            let attrs = Attrs::new()
+                .metadata(font_id.0)
+                .family(Family::Name(&family));
+            for (start, grapheme) in text.grapheme_indices(true) {
+                let shown = is_emoji_grapheme(grapheme)
+                    && grapheme
+                        .chars()
+                        .next()
+                        .is_some_and(|ch| charmap_covers(&self.loaded_fonts, font_id, ch));
+                if shown {
+                    attrs_list.add_span(start..start + grapheme.len(), &attrs);
+                }
+            }
         }
 
         let line = ShapeLine::new(
@@ -1197,6 +1236,23 @@ fn face_info_into_properties(
             cosmic_text::Stretch::UltraExpanded => font_kit::properties::Stretch::ULTRA_EXPANDED,
         },
     }
+}
+
+fn is_emoji_grapheme(grapheme: &str) -> bool {
+    use unicode_properties::{EmojiStatus, UnicodeEmoji};
+    if grapheme.is_ascii() || grapheme.contains('\u{fe0e}') {
+        return false;
+    }
+    grapheme.contains('\u{fe0f}')
+        || grapheme.chars().next().is_some_and(|ch| {
+            matches!(
+                ch.emoji_status(),
+                EmojiStatus::EmojiPresentation
+                    | EmojiStatus::EmojiPresentationAndModifierBase
+                    | EmojiStatus::EmojiPresentationAndEmojiComponent
+                    | EmojiStatus::EmojiPresentationAndModifierAndEmojiComponent
+            )
+        })
 }
 
 fn check_is_known_emoji_font(postscript_name: &str) -> bool {

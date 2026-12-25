@@ -539,6 +539,8 @@ pub enum ReplCommand {
 
     Machines(Option<String>),
 
+    Carry(String),
+
     Compact(Option<String>),
 
     Undo,
@@ -598,6 +600,7 @@ impl ReplCommand {
             ReplCommand::Prompt(_)
                 | ReplCommand::Empty
                 | ReplCommand::Compact(_)
+                | ReplCommand::Carry(_)
                 | ReplCommand::Retry
                 | ReplCommand::Unknown(_)
                 | ReplCommand::ProviderCommand { .. }
@@ -684,7 +687,10 @@ pub fn parse_command(line: &str) -> ReplCommand {
             _ => ReplCommand::Unknown(t.to_string()),
         },
         Some("machines") => ReplCommand::Machines(opt(rest)),
-        Some("new") => ReplCommand::New(opt(rest)),
+        Some("new") => match rest.strip_prefix("--here ") {
+            Some(note) => ReplCommand::Carry(note.trim().to_string()),
+            None => ReplCommand::New(opt(rest)),
+        },
         Some("compact") => ReplCommand::Compact(opt(rest)),
         Some("undo") if rest == "pick" => ReplCommand::UndoPick,
         Some("undo") => ReplCommand::Undo,

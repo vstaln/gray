@@ -81,7 +81,10 @@ fn spans(text: &str, query: &str) -> Vec<Range<usize>> {
 }
 
 fn told(tool: &Tool) -> String {
-    let subject = tool.subject();
+    let subject = match tool.shell() {
+        true => crate::shell::without_kit(&tool.subject()),
+        false => tool.subject(),
+    };
     let shell = tool.shell();
     match &tool.args {
         Value::Object(map) if !shell && map.len() > 1 => {

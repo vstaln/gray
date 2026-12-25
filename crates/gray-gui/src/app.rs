@@ -481,7 +481,7 @@ pub struct Gray {
     pub sessions: Vec<Session>,
     pub tabs: Vec<usize>,
     pub apart: bool,
-    main: Option<String>,
+    pub main: Option<String>,
     making: Option<usize>,
     pub archived: BTreeSet<String>,
     pub show_archived: bool,
@@ -2738,6 +2738,7 @@ impl Gray {
             "text" => conv.turn().say(row["delta"].as_str().unwrap_or_default()),
             "thinking" => conv.turn().think(row["delta"].as_str().unwrap_or_default()),
             "tool_start" | "tool_call" => conv.turn().tool(&row),
+            "tool_output" => conv.turn().printed(&row),
             "tool_result" => {
                 conv.turn().tool(&row);
                 if row["name"] == "bash" {
@@ -3710,15 +3711,26 @@ impl Gray {
 
     pub fn model_called(&self, model: &str, provider: &str) -> String {
         let matching = |p: &&Value| provider.is_empty() || p["id"] == provider;
-        self.providers()
+        let known: Vec<&Value> = self
+            .providers()
             .filter(matching)
             .chain(self.providers())
             .flat_map(|p| p["models"].as_array().into_iter().flatten())
+            .collect();
+        let at_effort = |m: &Value| {
+            let of = m["id"].as_str().and_then(|id| model.strip_prefix(id));
+            let effort = of.and_then(|rest| rest.strip_prefix('-'));
+            let mut efforts = m["efforts"].as_array().into_iter().flatten();
+            effort.is_some_and(|e| efforts.any(|known| known == e))
+        };
+        let name = known
+            .iter()
             .find(|m| m["id"] == model)
+            .or_else(|| known.iter().find(|m| at_effort(m)))
             .and_then(|m| m["name"].as_str())
             .filter(|n| !n.is_empty())
-            .unwrap_or(model.rsplit('/').next().unwrap_or_default())
-            .to_string()
+            .unwrap_or(model.rsplit('/').next().unwrap_or_default());
+        name.split(" (").next().unwrap_or(name).to_string()
     }
 
     pub fn move_pick(&mut self, by: isize, cx: &mut Context<Self>) -> bool {
@@ -4898,11 +4910,31 @@ impl Gray {
         mine.then(|| queued.remove(q))
     }
 
+    fn continues(&self, line: &str) -> Option<String> {
+        let mut words = line.split_whitespace();
+        words.next().filter(|name| *name == "continue")?;
+        let conv = self.conv();
+        let named = words.next();
+        let named = named.and_then(|id| self.sessions.iter().find(|s| s.id == id));
+        let latest = || {
+            self.sessions
+                .iter()
+                .filter(|s| conv.blank() && s.cwd == conv.cwd)
+                .filter(|s| !self.archived.contains(&s.id) && self.main.as_ref() != Some(&s.id))
+                .max_by_key(|s| s.at)
+        };
+        let chat = named.or_else(latest)?;
+        (conv.session.as_ref() != Some(&chat.id)).then(|| chat.id.clone())
+    }
+
     fn run_command(&mut self, line: &str, window: &mut Window, cx: &mut Context<Self>) {
         let key = self.talks[self.at].key;
         self.home = false;
         let line = line.trim();
         let name = line.split_whitespace().next().unwrap_or_default();
+        if let Some(chat) = self.continues(line) {
+            return self.page_run_in(chat, format!("/{line}"), window, cx);
+        }
         if self.refuse(key, &format!("Run /{name}"), window, cx) {
             return;
         }

@@ -13,6 +13,8 @@ use super::{CURRENT_REQ, CURRENT_SESSION, LAST_USAGE, OUT, SEQ, current_turn_id,
 
 const DETAIL_CAP: usize = 4_000;
 const OUTPUT_CAP: usize = 8_000;
+const LINE_CAP: usize = 300;
+const OUTPUT_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
 
 pub(super) const SUMMARY_CAP: usize = 64 * 1024;
 
@@ -36,6 +38,41 @@ pub(crate) fn emit(event: Event, mut row: Value) {
     let mut out = std::io::stdout().lock();
     let _ = writeln!(out, "{row}");
     let _ = out.flush();
+}
+
+type Tails = HashMap<String, (crate::composer::LiveToolTail, bool)>;
+static TAILS: std::sync::Mutex<Option<Tails>> = std::sync::Mutex::new(None);
+
+fn watch_output(id: &str) {
+    let mut held = lock(&TAILS);
+    let tails = held.get_or_insert_with(|| {
+        std::thread::spawn(|| {
+            loop {
+                std::thread::sleep(OUTPUT_EVERY);
+                send_tails();
+            }
+        });
+        Tails::new()
+    });
+    tails.entry(id.to_string()).or_default();
+}
+
+pub(crate) fn feed_output(id: &str, bytes: &[u8]) {
+    if let Some((tail, fresh)) = lock(&TAILS).as_mut().and_then(|t| t.get_mut(id)) {
+        tail.feed(bytes);
+        *fresh = true;
+    }
+}
+
+fn send_tails() {
+    let mut held = lock(&TAILS);
+    for (id, (tail, fresh)) in held.iter_mut().flatten() {
+        if std::mem::take(fresh) {
+            let cut = |line: String| line.chars().take(LINE_CAP).collect::<String>();
+            let lines: Vec<String> = tail.rows().into_iter().map(cut).collect();
+            emit(Event::ToolOutput, json!({"id": id, "lines": lines}));
+        }
+    }
 }
 
 pub(crate) fn strip_ansi(text: &str) -> String {
@@ -169,6 +206,7 @@ pub(crate) fn on_agent_event(
             );
         }
         AgentEvent::ToolCallEnd { id, args } => {
+            watch_output(id);
             let entry = pending_tools
                 .entry(id.clone())
                 .or_insert_with(|| crate::repl::session::PendingTool::new(""));
@@ -195,6 +233,9 @@ pub(crate) fn on_agent_event(
             images,
             elapsed_ms,
         } => {
+            if let Some(tails) = lock(&TAILS).as_mut() {
+                tails.remove(id);
+            }
             let (name, args) = pending_tools
                 .remove(id)
                 .map(|p| {

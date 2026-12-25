@@ -1079,6 +1079,48 @@ pub(crate) async fn persist_compaction_tail(
     }
 }
 
+pub(crate) async fn start_over(
+    agent: Option<&mut Agent>,
+    session_state: &mut Option<SessionState>,
+    pending_history: &mut std::sync::Arc<Vec<Message>>,
+    tui: Option<&crate::composer::SharedTui>,
+) -> bool {
+    let messages = match agent.as_ref() {
+        Some(agent) if !agent.messages().is_empty() => agent.messages().to_vec(),
+        _ => pending_history.to_vec(),
+    };
+    if messages.is_empty() {
+        return true;
+    }
+    if let Some(state) = session_state
+        && let Err(warning) = save_full_history(state, &[]).await
+    {
+        state.full_save_pending = false;
+        say(tui, &warning);
+        return false;
+    }
+    let before = (
+        crate::compact::estimate_context_tokens(&messages, None),
+        messages.len(),
+    );
+    *pending_history = std::sync::Arc::new(Vec::new());
+    if let Some(agent) = agent {
+        agent.set_messages(Vec::new());
+    }
+    crate::stdio::compacted(before, &[], "asked");
+    if let Some(shared) = tui {
+        let mut t = shared.lock().expect("tui lock");
+        t.seed_estimate_usage(0);
+        t.reset_cache();
+        t.push_action(
+            "Continuing in this chat",
+            Some("(earlier messages stay saved but are no longer sent)"),
+        );
+        t.ensure_gap();
+    }
+    true
+}
+
 fn save_failure_message(operation: &str, error: &impl std::fmt::Display) -> String {
     let detail = crate::print::scrub_error_text(&error.to_string());
     format!(

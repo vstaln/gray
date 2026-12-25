@@ -35,6 +35,7 @@ pub struct Page {
     argv: Vec<String>,
     command: String,
     chat: Vec<String>,
+    general: bool,
     key: String,
 }
 
@@ -135,6 +136,7 @@ pub fn reload() {
                 argv,
                 command: text("command").unwrap_or_default().into(),
                 chat: actions::texts(&page["chat"]),
+                general: page["chat_in"] == "general",
                 key: text("key").unwrap_or_default().into(),
             });
         }
@@ -327,6 +329,9 @@ impl Gray {
                 continue;
             };
             for page in &pages {
+                if page.general && self.main.as_ref() != Some(&session) {
+                    continue;
+                }
                 let key = (page.id.clone(), session.clone());
                 if let std::collections::btree_map::Entry::Vacant(slot) =
                     self.pages.strips.entry(key.clone())
@@ -341,25 +346,38 @@ impl Gray {
         due
     }
 
-    fn strip_of(&self, side: usize) -> Option<(&str, &str, &Value)> {
-        let session = self.conv_at(side).session.as_deref()?;
+    fn strips_of(&self, side: usize) -> impl Iterator<Item = (&str, &str, &Value)> {
+        let session = self.conv_at(side).session.as_deref();
         self.pages
             .strips
             .iter()
-            .find(|((_, of), said)| of == session && said.is_object())
+            .filter(move |((_, of), said)| Some(of.as_str()) == session && said.is_object())
             .map(|((page, of), said)| (page.as_str(), of.as_str(), said))
     }
 
     pub fn stripped(&self, side: usize, status: &str) -> bool {
-        self.strip_of(side)
-            .is_some_and(|(page, ..)| every().iter().any(|p| p.id == page && p.key == status))
+        self.strips_of(side)
+            .any(|(page, ..)| every().iter().any(|p| p.id == page && p.key == status))
     }
 
-    pub fn page_strip(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {
-        let (page, session, strip) = self.strip_of(side)?;
+    pub fn page_strips(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Vec<Div> {
+        self.strips_of(side)
+            .map(|(page, session, strip)| self.page_strip(side, page, session, strip, ink, cx))
+            .collect()
+    }
+
+    fn page_strip(
+        &self,
+        side: usize,
+        page: &str,
+        session: &str,
+        strip: &Value,
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let text = |key: &str| strip[key].as_str().unwrap_or_default().to_string();
-        let place = format!("strip-{side}-{session}");
-        let fold = format!("strip-{session}");
+        let place = format!("strip-{side}-{page}-{session}");
+        let fold = format!("strip-{page}-{session}");
         let open = self.pages.unfolded.contains(&fold);
         let act = Act::PageFold(fold);
         let icon = strip["icon"]
@@ -440,7 +458,7 @@ impl Gray {
             }
             out = out.child(list.child(foot));
         }
-        Some(out)
+        out
     }
 
     pub fn page_badge(&self, id: &str) -> Option<u64> {
