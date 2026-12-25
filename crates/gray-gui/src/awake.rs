@@ -36,29 +36,30 @@ impl Hold {
 }
 
 fn block() -> Option<Child> {
-    let mut command = if cfg!(target_os = "windows") {
-        return None;
+    let pid = std::process::id().to_string();
+    let lock = [
+        "--what=sleep:idle",
+        "--who=Gray",
+        "--why=A reply is running",
+        "--mode=block",
+        "cat",
+    ];
+    let ways: &[(&str, &[&str])] = if cfg!(target_os = "windows") {
+        &[]
     } else if cfg!(target_os = "macos") {
-        let mut command = Command::new("caffeinate");
-        command.args(["-i", "-w", &std::process::id().to_string()]);
-        command
+        &[("caffeinate", &["-i", "-w", &pid])]
     } else {
-        let mut command = Command::new("systemd-inhibit");
-        command.args([
-            "--what=sleep:idle",
-            "--who=Gray",
-            "--why=A reply is running",
-            "--mode=block",
-            "cat",
-        ]);
-        command
+        &[("systemd-inhibit", &lock), ("elogind-inhibit", &lock)]
     };
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()
+    ways.iter().find_map(|(program, args)| {
+        Command::new(program)
+            .args(*args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()
+    })
 }
 
 fn release(held: Option<Child>) -> Hold {
