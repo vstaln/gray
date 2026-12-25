@@ -344,7 +344,7 @@ async fn build_agent_inner(
     let cache_ttl_secs = dynamic
         .as_ref()
         .and_then(|p| p.installed().provider.transport.request.cache_ttl_secs)
-        .unwrap_or(300);
+        .unwrap_or_else(|| crate::cache::default_ttl(&wire_model).as_secs());
     crate::cache::set_cache_ttl(std::time::Duration::from_secs(cache_ttl_secs));
     let saved = crate::setup::catalog::saved_config_path()
         .ok()

@@ -295,9 +295,8 @@ fn turn_retry_detail(e: &ProviderError, attempt: u8, already_shown: bool) -> Str
     };
     let mut detail = format!("{what} · retry {attempt}/{}", retries_allowed(e));
     if attempt >= MAX_STREAM_STALL_RETRIES && silent_stall(e) {
-        detail.push_str(
-            " — the provider accepted the request but sends nothing; try another model",
-        );
+        detail
+            .push_str(" — the provider accepted the request but sends nothing; try another model");
     }
     detail.chars().take(300).collect()
 }
@@ -345,6 +344,10 @@ pub(crate) const CONTAMINATED_SCRUB_MARKER: &str =
 
 const MASK_STALE_ROUNDS: usize = 10;
 
+const MASK_MIN_BYTES: usize = 2_048;
+
+const MASK_MIN_SAVED_TOKENS: usize = 4_096;
+
 impl Agent {
     pub(crate) fn scrubbed_messages(&self) -> Vec<Message> {
         if self.masked_prefix == 0 && self.contaminated.is_empty() {
@@ -360,37 +363,52 @@ impl Agent {
                 if idx >= self.masked_prefix {
                     return message.clone();
                 }
-                let content = message
-                    .content
-                    .iter()
-                    .map(|block| match block {
-                        ContentBlock::ToolResult {
-                            id,
-                            content,
-                            is_error,
-                            ..
-                        } if content.len() >= crate::compact::ARC_STUB_MIN_BYTES => {
-                            ContentBlock::ToolResult {
-                                id: id.clone(),
-                                content: crate::compact::tool_result_stub(
-                                    id,
-                                    content.len(),
-                                    self.session_id.as_deref(),
-                                ),
-                                is_error: *is_error,
-                                elapsed_ms: None,
-                            }
-                        }
-                        _ => block.clone(),
-                    })
-                    .collect();
-                Message {
-                    role: message.role,
-                    injected: message.injected,
-                    content,
-                }
+                self.masked(message)
             })
             .collect()
+    }
+
+    fn masked(&self, message: &Message) -> Message {
+        let content = message
+            .content
+            .iter()
+            .map(|block| match block {
+                ContentBlock::ToolResult {
+                    id,
+                    content,
+                    is_error,
+                    ..
+                } if content.len() >= MASK_MIN_BYTES => ContentBlock::ToolResult {
+                    id: id.clone(),
+                    content: crate::compact::tool_result_stub(
+                        id,
+                        content.len(),
+                        self.session_id.as_deref(),
+                    ),
+                    is_error: *is_error,
+                    elapsed_ms: None,
+                },
+                _ => block.clone(),
+            })
+            .collect();
+        Message {
+            role: message.role,
+            injected: message.injected,
+            content,
+        }
+    }
+
+    pub(crate) fn restore_mask(&mut self) {
+        use crate::prefix_guard::message_digest;
+        let Some(sent) = self.prefix_guard.last() else {
+            return;
+        };
+        let masked = self.messages.iter().enumerate().rposition(|(i, message)| {
+            sent.message_digest_at(i).is_some_and(|was| {
+                was != message_digest(message) && was == message_digest(&self.masked(message))
+            })
+        });
+        self.masked_prefix = masked.map_or(0, |i| i + 1);
     }
 
     fn stale_boundary(&self) -> usize {
@@ -404,12 +422,24 @@ impl Agent {
             .sum()
     }
 
-    pub fn mask_stale_tool_output(&mut self) {
+    pub fn mask_stale_tool_output(&mut self) -> usize {
         let boundary = self.stale_boundary();
-        if boundary > self.masked_prefix {
-            self.prefix_guard.expect_change("stale output mask");
+        if boundary <= self.masked_prefix {
+            return 0;
         }
-        self.masked_prefix = self.masked_prefix.max(boundary);
+        let stale = &self.messages[self.masked_prefix..boundary];
+        let kept: Vec<Message> = stale.iter().map(|m| self.masked(m)).collect();
+        let saved = crate::agent_compact::est_tokens(stale)
+            .saturating_sub(crate::agent_compact::est_tokens(&kept));
+        if saved < MASK_MIN_SAVED_TOKENS {
+            return 0;
+        }
+        let measured = self.estimate_tokens();
+        self.prefix_guard.expect_change("stale output mask");
+        self.masked_prefix = boundary;
+        self.context_usage = Some((measured.saturating_sub(saved), self.messages.len()));
+        self.warm_run = None;
+        saved
     }
 }
 

@@ -14,13 +14,50 @@ pub(crate) fn wire_prefix_fingerprint(agent: &mut gray_core::Agent, state: &supe
     if let Ok(text) = std::fs::read_to_string(&path)
         && let Ok(fp) = serde_json::from_str::<gray_core::prefix_guard::Fingerprint>(&text)
     {
-        agent.seed_prefix_fingerprint(fp);
+        agent.seed_prefix_fingerprint(fp, state.session_id.as_str());
     }
     agent.set_prefix_fp_sink(Some(std::sync::Arc::new(move |fp| {
         if let Ok(json) = serde_json::to_string(fp) {
             let _ = std::fs::write(&path, json);
         }
     })));
+}
+
+pub(crate) fn note_prefix_warm(sid: &str) {
+    if let Some(root) = default_root()
+        && let Ok(file) = std::fs::File::options()
+            .write(true)
+            .open(root.join(format!("{sid}.prefix")))
+    {
+        let _ = file.set_modified(std::time::SystemTime::now());
+    }
+}
+
+pub(crate) fn trim_if_cold(agent: &mut gray_core::Agent, state: &super::SessionState) {
+    let path = state
+        .store
+        .root_dir()
+        .join(format!("{}.prefix", state.session_id.as_str()));
+    let Some(idle) = std::fs::metadata(&path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|sent| sent.elapsed().ok())
+    else {
+        return;
+    };
+    let warmed = agent
+        .warm_refreshed()
+        .lock()
+        .ok()
+        .and_then(|at| at.map(|at| at.elapsed()));
+    let idle = warmed.map_or(idle, |warmed| warmed.min(idle));
+    if idle < crate::cache::idle_life() && !agent.sent_to_another_model() {
+        return;
+    }
+    let saved = agent.mask_stale_tool_output();
+    if saved > 0 {
+        log::info!(target: "gray_agent", "cold chat: trimmed about {saved} tokens of old tool output");
+    }
 }
 
 pub(crate) fn freeze_system_prompt(agent: &mut gray_core::Agent, state: &super::SessionState) {

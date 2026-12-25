@@ -309,13 +309,6 @@ pub(crate) async fn run_prompt_turn(
             .expect("tui lock")
             .set_warm_source(agent.warm_refreshed());
     }
-    if agent.prefix_rewrite_ok()
-        && let Some(s) = &tui_stream
-        && s.lock().expect("tui lock").cache_is_cold()
-    {
-        agent.mask_stale_tool_output();
-    }
-
     if let Some(s) = &tui_stream
         && !config.bare
         && let Some(rules) = crate::project_context::project_rules_label(cwd)
@@ -402,6 +395,7 @@ pub(crate) async fn run_prompt_turn(
     if let Some(state) = session_state.as_ref() {
         super::session::freeze_system_prompt(agent, state);
         super::session::wire_prefix_fingerprint(agent, state);
+        super::session::trim_if_cold(agent, state);
     }
     agent.defer_turn_end();
     let snapshot_sid = session_state
