@@ -64,6 +64,14 @@ pub(super) fn user_summary_text(message: &Message) -> String {
     }
 }
 
+pub(super) fn is_helper_run(path: &Path) -> bool {
+    let mut line = String::new();
+    std::fs::File::open(path)
+        .and_then(|file| std::io::BufRead::read_line(&mut std::io::BufReader::new(file), &mut line))
+        .is_ok()
+        && serde_json::from_str::<Header>(&line).is_ok_and(|header| header.origin.is_some())
+}
+
 fn read_model(root: &Path, id: &str) -> Option<String> {
     #[derive(serde::Deserialize)]
     struct Saved {

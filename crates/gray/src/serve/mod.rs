@@ -286,7 +286,7 @@ async fn sessions(hub: &Hub, asked: &Value) -> anyhow::Result<Value> {
     let root = default_root().context("there is no place for saved chats")?;
     let limit = asked["limit"].as_u64().unwrap_or(200) as usize;
     let found = JsonlSessionStore::new(root)
-        .latest_where(None, limit, |s| {
+        .latest_chats(None, limit, |s| {
             !crate::resume::is_empty_session(s) && !crate::resume::is_auxiliary_session(s)
         })
         .await;

@@ -686,7 +686,7 @@ impl JsonlSessionStore {
         .unwrap_or_default()
     }
 
-    pub async fn latest_where(
+    pub async fn latest_chats(
         &self,
         cwd: Option<PathBuf>,
         limit: usize,
@@ -711,6 +711,9 @@ impl JsonlSessionStore {
                     && best.last().is_none_or(|b| modified_ms < b.last_message_at)
                 {
                     break;
+                }
+                if is_helper_run(&path) {
+                    continue;
                 }
                 let Some(SessionFileRead::Summary(s)) =
                     summarize_session_file(&root, &path, cwd.as_deref(), &cache)
