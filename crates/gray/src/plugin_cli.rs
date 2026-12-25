@@ -2219,7 +2219,12 @@ pub async fn capture_slash(name: &str, args: &[String]) -> anyhow::Result<Option
     command
         .args(args)
         .env("GRAY_BIN", crate::update::exe_watch::on_disk_exe()?);
-    let bytes = match capture(command, std::time::Duration::from_secs(10)).await {
+    let ran = capture_output(command, std::time::Duration::from_secs(10)).await;
+    let ran = ran.and_then(|output| match output.refusal() {
+        Some(said) => Ok(said.into_bytes()),
+        None => output.checked(),
+    });
+    let bytes = match ran {
         Ok(bytes) => bytes,
         Err(e) => match &conflict_note {
             Some(note) => anyhow::bail!("{note}\n{e:#}"),
@@ -2492,6 +2497,22 @@ pub(crate) struct PluginOutput {
 }
 
 impl PluginOutput {
+    fn refusal(&self) -> Option<String> {
+        if self.status.success() || !self.stdout.trim_ascii().is_empty() {
+            return None;
+        }
+        let said = String::from_utf8_lossy(&self.stderr);
+        let said = said.trim().strip_prefix("Error: ")?;
+        let mut chars = said.chars();
+        let first = chars.next().filter(|_| !said.contains('\n'))?;
+        Some(first.to_uppercase().chain(chars).collect())
+    }
+
+    fn checked(self) -> anyhow::Result<Vec<u8>> {
+        anyhow::ensure!(self.status.success(), "{}", self.failure());
+        Ok(self.stdout)
+    }
+
     pub(crate) fn failure(&self) -> String {
         fn tail(bytes: &[u8]) -> String {
             let text = String::from_utf8_lossy(bytes);
@@ -2584,13 +2605,4 @@ pub(crate) async fn capture_output(
             }
         }
     }
-}
-
-pub(crate) async fn capture(
-    command: tokio::process::Command,
-    ttl: std::time::Duration,
-) -> anyhow::Result<Vec<u8>> {
-    let output = capture_output(command, ttl).await?;
-    anyhow::ensure!(output.status.success(), "{}", output.failure());
-    Ok(output.stdout)
 }
