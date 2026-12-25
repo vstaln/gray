@@ -1674,7 +1674,12 @@ impl Gray {
         let waiting = turn.running && conv.ask.is_some();
         let steps = self.prefs.steps();
         let open = turn.opened(steps);
+        let listed = turn.items.iter().enumerate().any(|(i, item)| {
+            matches!(&item.kind, Kind::Tool(tool) if !tool.done)
+                && self.talks[side].rows.contains(&Row::Item(t, i))
+        });
         let (said, subject) = match turn.running {
+            true if listed && !waiting => ("Working".into(), String::new()),
             _ if waiting => ("Waiting for your answer".into(), String::new()),
             true => turn.current(),
             false => (turn.headline(), String::new()),
@@ -3430,6 +3435,8 @@ impl Gray {
             return self.welcome(side, cx).into_any_element();
         }
         let list_state = talk.list.clone();
+        self.close_gap(side);
+        let talk = &self.talks[side];
         let away = !talk.list.is_following_tail() && talk.list.is_scrolled_to_end() == Some(false);
         v_flex()
             .flex_1()
@@ -3574,7 +3581,7 @@ impl Gray {
                     .when(!self.paired() && self.tall >= 480., |s| {
                         let width = if self.tall < 600. { 112. } else { 160. };
                         let chat = self.play_intro.then(|| self.conv_at(side).key);
-                        s.child(crate::intro::welcome_mark(width, ink.text, ink.page, chat))
+                        s.child(crate::intro::welcome_mark(width, ink.text, chat))
                     }),
             )
             .child(

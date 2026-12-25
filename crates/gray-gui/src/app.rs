@@ -2738,6 +2738,7 @@ impl Gray {
             "text" => conv.turn().say(row["delta"].as_str().unwrap_or_default()),
             "thinking" => conv.turn().think(row["delta"].as_str().unwrap_or_default()),
             "tool_start" | "tool_call" => conv.turn().tool(&row),
+            "tool_progress" => conv.turn().drafting(&row),
             "tool_output" => conv.turn().printed(&row),
             "tool_result" => {
                 conv.turn().tool(&row);
@@ -5188,6 +5189,25 @@ impl Gray {
             }
         })
         .detach();
+    }
+
+    pub fn close_gap(&mut self, side: usize) {
+        let talk = &mut self.talks[side];
+        if talk.list.is_following_tail() || (talk.slack > px(0.) && !talk.drawn) {
+            return;
+        }
+        let end = talk.rows.len().saturating_sub(1);
+        let Some(last) = talk.list.bounds_for_item(end) else {
+            return;
+        };
+        let over = last.bottom() - talk.list.viewport_bounds().bottom();
+        let grown = talk.slack > px(0.) && over >= talk.slack;
+        if grown || over < px(-1.) {
+            talk.slack = px(0.);
+            talk.list.set_follow_mode(FollowMode::Tail);
+        } else if talk.slack > px(0.) && over > px(0.) {
+            talk.slack -= over;
+        }
     }
 
     fn trim(&mut self, side: usize, cx: &mut Context<Self>) {

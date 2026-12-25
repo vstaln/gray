@@ -287,23 +287,14 @@ pub fn welcome_wash(page: Hsla) -> AnyElement {
         .into_any_element()
 }
 
-pub fn welcome_mark(width: f32, color: Hsla, halo: Hsla, chat: Option<usize>) -> AnyElement {
+pub fn welcome_mark(width: f32, color: Hsla, chat: Option<usize>) -> AnyElement {
     let height = width * (139.0 / 160.0);
     let plate = div()
         .flex_none()
         .size(px(width * 1.3))
         .flex()
         .items_center()
-        .justify_center()
-        .rounded_full()
-        .bg(halo.opacity(0.55))
-        .shadow(vec![BoxShadow {
-            color: halo.opacity(0.55),
-            offset: point(gpui_kit::px(0.), gpui_kit::px(0.)),
-            blur_radius: px(width * 0.3),
-            spread_radius: px(width * 0.05),
-            inset: false,
-        }]);
+        .justify_center();
     let sized = div().w(px(width)).h(px(height));
     match chat {
         Some(chat) => plate
