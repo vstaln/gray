@@ -402,6 +402,7 @@ pub(crate) use request::*;
 mod errors;
 pub use errors::*;
 mod transport;
+pub(crate) use transport::response_events;
 use transport::*;
 mod pool;
 pub(crate) use pool::credential_failure;

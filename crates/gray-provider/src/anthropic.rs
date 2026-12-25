@@ -2,7 +2,6 @@ use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
-use eventsource_stream::Eventsource;
 use futures::stream::{self, BoxStream, StreamExt};
 use gray_core::agent::{Provider, ProviderError, current_isolated_stream};
 use gray_core::credential::{API_KEY_SECRET, CredentialError, CredentialLease, CredentialSource};
@@ -650,7 +649,7 @@ async fn connect(
             .await;
         let (err, retry_after) = match sent {
             Ok(resp) if resp.status().is_success() => {
-                return Ok(resp.bytes_stream().eventsource().boxed());
+                return Ok(crate::openai::response_events(resp));
             }
             Ok(resp) => {
                 let status = resp.status();
