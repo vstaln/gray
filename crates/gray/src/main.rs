@@ -101,6 +101,10 @@ async fn run() -> anyhow::Result<()> {
         print!("{}", gray::stdio::protocol::render());
         return Ok(());
     }
+    if cli.dump_customization {
+        print!("{}", include_str!("../../../docs/customization.md"));
+        return Ok(());
+    }
     if cli.dump_manifest {
         if cli.is_bare() {
             println!("[]");

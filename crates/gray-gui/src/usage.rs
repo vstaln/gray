@@ -1,7 +1,6 @@
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{IconNamed, Sizable, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::Value;
 use std::time::{Duration, Instant};
@@ -256,21 +255,18 @@ impl Usage {
 }
 
 impl Gray {
-    pub fn figures(&self, side: usize, on: &Ink, cx: &mut Context<Self>) -> Div {
-        let limits = self.limits_chip(side, on, cx).map(|chip| {
-            whole_only(on.row(28.))
-                .flex_1()
-                .justify_end()
-                .child(h_flex().flex_none().h_full().child(chip))
-        });
-        h_flex()
-            .flex_1()
-            .min_w_0()
+    pub fn limits_piece(
+        &self,
+        side: usize,
+        on: &Ink,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let chip = self.limits_chip(side, on, cx)?;
+        let mut piece = whole_only(on.row(28.))
             .justify_end()
-            .children(limits)
-            .when(self.prefs.shows("context"), |s| {
-                s.children(self.usage(side, on, cx))
-            })
+            .child(h_flex().flex_none().h_full().child(chip));
+        piece.style().flex_shrink = Some(1000.);
+        Some(piece.into_any_element())
     }
 
     pub fn status_line(&self, side: usize, on: &Ink) -> Option<AnyElement> {
@@ -287,7 +283,6 @@ impl Gray {
         Some(
             h_flex()
                 .h(on.row(26.))
-                .mt(px(4.))
                 .px(px(6.))
                 .gap(px(14.))
                 .text_size(on.size(12.))
@@ -305,7 +300,7 @@ impl Gray {
         )
     }
 
-    fn usage(&self, side: usize, on: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub fn usage(&self, side: usize, on: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
         let usage = self.conv_at(side).usage;
         if !usage.known() {
             return None;

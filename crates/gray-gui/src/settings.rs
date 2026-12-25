@@ -16,7 +16,8 @@ use crate::model::Fold;
 use crate::pages;
 use crate::plugins::{self, Field};
 use crate::prefs::{
-    CODE_SIZE, DENSITIES, KINDS, PIECES, TEXT_SIZE, WIDTHS, ZOOM, label, looks, number,
+    AROUND, CODE_SIZE, DENSITIES, KINDS, MESSAGE_BOX, PIECES, Part, TEXT_SIZE, WIDTHS, ZOOM, label,
+    looks, number,
 };
 use crate::theme::{Ink, Mode, Skin, hex, ink, titled};
 use crate::view::spinner;
@@ -601,6 +602,10 @@ impl Gray {
                     row(name, self.switch(name, vec!["show", key], on, cx), ink)
                 }),
             )
+            .child(section("In the message box", ink))
+            .child(self.ordered("message_box", &MESSAGE_BOX, ink, cx))
+            .child(section("Around the message box", ink))
+            .child(self.ordered("around", &AROUND, ink, cx))
             .child(section("Shown in the window", ink))
             .children(PIECES.map(|(name, key)| {
                 let on = self.prefs.shows(key);
@@ -648,6 +653,66 @@ impl Gray {
                 ink,
             ))
             .child(self.entries(ink, cx))
+    }
+
+    fn ordered(
+        &self,
+        area: &'static str,
+        parts: &'static [Part],
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let order = self.prefs.order(area, parts);
+        let mut out = v_flex();
+        for (i, id) in order.iter().enumerate() {
+            let part = parts.iter().find(|p| p.id == id);
+            let title = match part {
+                Some(part) => part.title.to_string(),
+                None => {
+                    let action = crate::actions::all().into_iter().find(|a| a.id == *id);
+                    action
+                        .and_then(|a| a.title)
+                        .unwrap_or_else(|| id.to_string())
+                }
+            };
+            let arrow = |way: &str, icon, about: &'static str, to: Option<usize>| {
+                let act = to.map(|to| {
+                    let mut order = order.clone();
+                    order.swap(i, to);
+                    Act::Set(vec!["order", area], Some(json!(order)))
+                });
+                Button::new(SharedString::from(format!("{way}-{area}-{i}")))
+                    .ghost()
+                    .small()
+                    .icon(icon)
+                    .tooltip(about)
+                    .disabled(act.is_none())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Some(act) = &act {
+                            this.act(act.clone(), window, cx)
+                        }
+                    }))
+            };
+            let up = arrow("up", GIcon::ArrowUp, "Move up", i.checked_sub(1));
+            let down = arrow(
+                "down",
+                GIcon::ArrowDown,
+                "Move down",
+                Some(i + 1).filter(|n| *n < order.len()),
+            );
+            let switch = part.and_then(|part| {
+                let at = part.switch?;
+                let on = self.prefs.flag(&at, true);
+                Some(self.switch(part.title, at.to_vec(), on, cx))
+            });
+            let control = h_flex()
+                .gap(px(6.))
+                .child(up)
+                .child(down)
+                .child(h_flex().w(px(40.)).justify_end().children(switch));
+            out = out.child(row(title, control, ink));
+        }
+        out
     }
 
     fn entries(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {

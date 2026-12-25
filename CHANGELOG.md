@@ -6,6 +6,9 @@
 - **Fast mode in the desktop app.** Models that offer it have a Fast switch in the Effort menu.
 - **The desktop app draws the Gray logo while a chat loads.** Turn it off in Settings to get the small spinner back.
 - **Hide any part of the desktop app you don't use.** Settings > Layout has a switch for each button in the message box, the lines around it, the logo, the folder row and the tab buttons.
+- **Move the parts of the message box and the lines around it** with arrows in Settings > Layout, or with `order` in the settings file. A plugin's button can have its own place too.
+- **More parts of the desktop app can be hidden:** the minimap, your message at the top while scrolling, the bookmark, expand and Zen buttons, the worktree line and the changed lines beside the tabs.
+- **`gray --dump-customization` prints the guide to changing Gray,** including what cannot be changed, so a model can read it before it edits anything.
 - **The computer stays awake while the desktop app is running a reply.** The screen may still turn off, and the hold ends a minute after the last reply. Turn it off in Settings. Linux needs `systemd-inhibit` or `elogind-inhibit`.
 - **Show or fold every step in a chat with Ctrl+Shift+O** (Cmd+Shift+O on macOS) in the desktop app. It replaces the palette's "Toggle all steps" and can be given another shortcut.
 - **Up and Down in the desktop app go through the messages of the chat you are in.** Settings can switch them back to the messages of every chat, and Ctrl+R still searches them all.
@@ -15,6 +18,7 @@
 
 ### Changed
 - **The line above a finished reply in the desktop app is shorter.** Icons with counts replace the long sentence, which shows when you point at them. The cache miss note is quieter and rounds the cost to cents.
+- **The usage limit card in the desktop app matches the rest of Gray.** It is a flat panel with a hexagon gauge that fills until the limit resets.
 - **The desktop app says what a monitor is watching.** Its description and running time sit above the message box, in place of "1 monitor" below it. Click it for the output and a Stop button.
 
 ## [0.3.0] - 2026-12-25

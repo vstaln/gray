@@ -1,6 +1,7 @@
 # Customization
 
-Everything here is plain files under `~/.gray` or the project, no code. Plugins cover the rest (see [plugins.md](plugins.md)).
+Everything here is plain files under `~/.gray` or the project, no code. Plugins cover the rest (see
+[plugins.md](https://github.com/vstaln/gray/blob/main/docs/plugins.md)). `gray --dump-customization` prints this guide.
 
 | To change | Edit | Applies |
 | --- | --- | --- |
@@ -16,6 +17,21 @@ Everything here is plain files under `~/.gray` or the project, no code. Plugins 
 | features | `gray plugin list`, `gray plugin parts essentials`, `gray plugin disable essentials/<part>` | new chats |
 
 Read a file before changing it, change only the keys you need and keep the rest.
+
+### How far it goes
+
+| Wanted | How |
+| --- | --- |
+| another look: colors, fonts, sizes, spacing, corners, icons, a picture | files below, no restart |
+| a part hidden, or the parts of the message box and the lines around it in another order | `show` and `order` in `settings.json` |
+| the sidebar or the side pane on the other side, other sidebar entries | `sidebar` and `pane` in `settings.json` |
+| a new sidebar page, a button in the message box, a strip above it, a setting | a plugin: `pages`, `composer_actions` and `settings` in its manifest |
+| anything else in the window: a new kind of control, another message layout, moving the tabs | not possible from files or plugins; it means changing Gray's source, which is Rust with GPUI |
+
+The window is not a web page, so there is no CSS, HTML or JavaScript to add. A
+plugin page is drawn by Gray from JSON made of sections, rows, buttons,
+checkboxes and meters. Say so when a request falls in the last row, and offer
+the nearest thing that is possible.
 
 ## User themes
 
@@ -84,6 +100,7 @@ alone.
     "icons": true
   },
   "pane": { "side": "right" },
+  "order": { "message_box": ["model", "effort", "attach"] },
   "keys": { "new": "ctrl-shift-n", "/compact": "ctrl-shift-k", "quit": null }
 }
 ```
@@ -100,6 +117,8 @@ alone.
 | `thinking` | `hidden`, `folded` or `open` | `folded` |
 | `tools` | `hidden`, `folded` (one line for the turn), `listed` (one line for each tool) or `open` (each tool with its input and output); a failed tool shows even when hidden | `folded` |
 | `show.<name>` | show or hide one part of the window, see [Hiding parts of the window](#hiding-parts-of-the-window) | `true` |
+| `order.message_box`, `order.around` | the order of the parts in the message box and of the lines around it, see [Order of the parts](#order-of-the-parts) | |
+| `style` | `gray` for the dithered art, or `plain` | `gray` |
 | `zoom` | size of the whole window in percent | `100` |
 | `loading_logo` | draw the Gray logo while a chat loads, or a small spinner when off | `true` |
 | `warn_cold` | warn before sending a large chat again at full price | `true` |
@@ -133,15 +152,41 @@ each one.
 | `attach` | the paperclip in the message box; dropping and pasting files still works |
 | `model`, `effort` | the model and effort buttons in the message box; Ctrl+K still changes both |
 | `plugin_buttons` | buttons that plugins add to the message box |
+| `expand` | the button that makes the message box taller; the shortcut still works |
+| `worktree` | the line that names the worktree a chat works in |
 | `context` | how full the chat is; the subscription figure beside it is `usage.shown` |
 | `status` | the line under the message box |
 | `subagents`, `jobs` | the lines above the message box for subagents and background commands |
 | `logo` | the Gray logo in an empty chat |
 | `folder` | the folder and branch buttons in an empty chat |
-| `new_tab`, `split` | the two buttons at the end of the tabs |
+| `new_tab`, `split`, `zen` | the buttons at the end of the tabs |
+| `changed_lines` | the count of added and removed lines beside the tabs |
+| `sticky_prompt` | your message, kept at the top while you scroll through its reply |
+| `minimap` | the marks at the edge of a chat, one for each message |
+| `bookmark` | the star under a reply |
 | `commands`, `reading`, `searches`, `edits`, `other_tools` | steps of that kind in a chat |
 | `previews` | the first lines of what was read |
 | `cache_misses` | notes about messages sent again at full price |
+
+### Order of the parts
+
+`order.message_box` lists the row at the bottom of the message box from left to
+right, and `order.around` lists the message box and the lines around it from top
+to bottom. Settings > Layout moves them with arrows. These are the usual orders:
+
+```json
+"order": {
+  "message_box": ["attach", "model", "effort", "gap", "limits", "context", "plugin_buttons", "expand", "send"],
+  "around": ["widget", "worktree", "subagents", "jobs", "message_box", "status"]
+}
+```
+
+`gap` is empty space that pushes its neighbors apart, and may be listed more
+than once. `limits` is the subscription figure. One plugin button can be placed
+by itself with its id, such as `plugin.voice.dictate`; `plugin_buttons` holds
+the others. Name only the parts to move: a part left out keeps its usual place
+after the parts that come before it, so nothing disappears by accident. To hide
+a part, use `show`.
 
 ### Colors
 
@@ -277,9 +322,14 @@ name and switches between looks, so a whole look can be shared as one file.
 
 ### Shortcuts
 
-`keys` maps a command (`inbox`, `search`, `new`, `folder`, `model`, `effort`,
-`theme`, `fold-steps`, `changes`, `terminal`, `split`, `split-down`, `sidebar`, `settings`, `next`, `previous`, `steps`,
-`find`, `history`, `undo`, `copy-chat`, `export-chat`, `fork-chat`, `stop`, `quit`) or any slash command to a shortcut, and `null` removes one.
+`keys` maps a command (
+`main`, `inbox`, `search`, `new`, `close`, `next-tab`, `previous-tab`, `folder`,
+`editor`, `model`, `effort`, `theme`, `changes`, `browser`, `terminal`, `split`,
+`split-down`, `sidebar`, `settings`, `next`, `previous`, `steps`, `fold-steps`,
+`setup`, `subagents`, `find`, `history`, `stash`, `stashed`, `undo`,
+`copy-chat`, `export-chat`, `fork-chat`, `jobs`, `accounts`, `usage`, `limits`,
+`stop`, `reopen`, `zoom-in`, `zoom-out`, `zoom-reset`, `full-screen`, `zen`,
+`expand-composer`, `update`, `restart`, `quit`) or any slash command to a shortcut, and `null` removes one.
 Stop is Ctrl+., Change effort is Ctrl+Shift+E and Ctrl+Shift+S opens or closes
 the steps of the last turn. Ctrl+Shift+O shows every step in the chat, or folds
 them all if any are open.

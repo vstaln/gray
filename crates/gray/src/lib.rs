@@ -589,6 +589,12 @@ pub struct Cli {
     pub dump_protocol: bool,
 
     #[arg(
+        long = "dump-customization",
+        help = "Print the guide to changing how Gray looks and behaves, as markdown, and exit"
+    )]
+    pub dump_customization: bool,
+
+    #[arg(
         long = "dump-models",
         value_name = "MODE",
         num_args = 0..=1,
