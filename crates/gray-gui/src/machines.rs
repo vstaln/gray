@@ -47,7 +47,11 @@ struct Roam {
     cures: Vec<Cure>,
 }
 
-type Catalog = (Value, Vec<(String, String)>);
+type Catalog = (
+    Value,
+    Vec<(String, String)>,
+    HashMap<String, Vec<(String, String)>>,
+);
 
 #[derive(Default)]
 pub struct Machines {
@@ -714,10 +718,11 @@ impl Gray {
         let old = std::mem::replace(&mut self.machines.catalog_of, machine.clone());
         let now = self.machines.catalogs.remove(&machine);
         let fresh = now.is_none();
-        let (catalog, commands) = now.unwrap_or_default();
+        let (catalog, commands, command_args) = now.unwrap_or_default();
         let before = (
             std::mem::replace(&mut self.catalog, catalog),
             std::mem::replace(&mut self.commands, commands),
+            std::mem::replace(&mut self.command_args, command_args),
         );
         self.machines.catalogs.insert(old, before);
         if fresh {

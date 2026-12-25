@@ -7,6 +7,24 @@ pub enum Route {
     Terminal,
 }
 
+pub fn input(value: &str, cursor: usize) -> Option<(Option<String>, String)> {
+    let rest = value.strip_prefix('/')?;
+    if rest.contains('\n') {
+        return None;
+    }
+    match rest.find(|c: char| matches!(c, ' ' | '\t')) {
+        None => Some((None, rest.to_string())),
+        Some(i) => {
+            let cmd = &rest[..i];
+            if cmd.is_empty() || cursor <= 1 + i {
+                return None;
+            }
+            let arg = rest[i..].trim_start_matches([' ', '\t']);
+            Some((Some(cmd.to_lowercase()), arg.to_string()))
+        }
+    }
+}
+
 pub fn route(line: &str, known: &[(String, String)]) -> Option<Route> {
     let mut words = line.split_whitespace();
     let name = words.next()?;

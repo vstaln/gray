@@ -182,28 +182,49 @@ pub(crate) fn status(sess: &mut Session, config: &Config, cwd: &std::path::Path,
     );
 }
 
-pub(crate) fn list_commands(sess: &Session, id: &Value) {
+pub(crate) fn list_commands(sess: &Session, cwd: &std::path::Path, id: &Value) {
+    let arg_rows = |args: Vec<(String, String)>| -> Vec<Value> {
+        args.into_iter()
+            .map(|(arg, description)| json!({"arg": arg, "description": description}))
+            .collect()
+    };
     let mut out: Vec<Value> = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     for d in crate::repl::commands::REGISTRY.iter() {
         seen.insert(d.name.to_string());
-        out.push(json!({
+        let prefix = format!("{} ", d.name);
+        let args: Vec<(String, String)> =
+            crate::repl::commands::complete_command_args(d.name, "", cwd)
+                .into_iter()
+                .filter_map(|(full, desc)| {
+                    full.strip_prefix(&prefix).map(|a| (a.to_string(), desc))
+                })
+                .collect();
+        let mut row = json!({
             "name": d.name,
             "description": d.desc,
             "aliases": d.aliases,
             "scope": d.scope,
             "surface": d.surface,
             "source": "builtin",
-        }));
+        });
+        if !args.is_empty() {
+            row["args"] = Value::Array(arg_rows(args));
+        }
+        out.push(row);
     }
-    for (cmd, desc) in crate::plugin_cli::completions("") {
+    for (cmd, desc, args) in crate::plugin_cli::command_entries() {
         let name = cmd.trim_start_matches('/').to_string();
         if seen.insert(name.clone()) {
-            out.push(json!({
+            let mut row = json!({
                 "name": name,
                 "description": desc,
                 "source": "plugin",
-            }));
+            });
+            if !args.is_empty() {
+                row["args"] = Value::Array(arg_rows(args));
+            }
+            out.push(row);
         }
     }
     for h in sess

@@ -96,7 +96,12 @@ fn account(provider: &str, row: &Value, serving: bool, usage: Option<&Value>) ->
     }))
 }
 
-fn from_cli(installed: &InstalledProvider, argv: &[String], fresh: bool) -> Option<Value> {
+fn from_cli(
+    installed: &InstalledProvider,
+    argv: &[String],
+    fresh: bool,
+    known: bool,
+) -> Option<Value> {
     let head = json!({
         "id": installed.plugin,
         "provider": installed.provider_id(),
@@ -104,9 +109,12 @@ fn from_cli(installed: &InstalledProvider, argv: &[String], fresh: bool) -> Opti
         "add": true,
     });
     let usage = fresh.then(|| run_json(argv, &["account", "usage", "--json"], USAGE_TIMEOUT));
+    if matches!(&usage, Some(Err(e)) if e.starts_with("bad account json")) {
+        return None;
+    }
     let doc = match run_json(argv, &["account", "list", "--json"], LIST_TIMEOUT) {
         Ok(doc) if doc["accounts"].is_array() => doc,
-        Err(e) if e == "timed out" => {
+        Err(e) if e == "timed out" && known => {
             let mut out = head;
             out["error"] = json!("The plugin did not answer");
             out["accounts"] = json!([]);
@@ -198,6 +206,10 @@ pub(crate) fn read(fresh: bool, only: Option<&str>) -> Result<Vec<Value>, String
     let home = super::catalog::gray_home().map_err(|e| e.to_string())?;
     let argvs: HashMap<String, Vec<String>> = cli_argvs();
     let pools = vault(&home);
+    let known: BTreeSet<String> = usage_cache::load()
+        .into_iter()
+        .map(|w| w.provider)
+        .collect();
     let mut seen = BTreeSet::new();
     let installed: Vec<InstalledProvider> = ProviderRegistry::load_cached(&home)
         .installed()
@@ -211,8 +223,10 @@ pub(crate) fn read(fresh: bool, only: Option<&str>) -> Result<Vec<Value>, String
             .map(|i| {
                 let argv = argvs.get(&i.plugin);
                 let pool = pools.get(&i.auth_ref());
+                let tracked =
+                    only.is_some() || known.contains(&i.provider.id) || known.contains(&i.plugin);
                 scope.spawn(move || {
-                    argv.and_then(|argv| from_cli(i, argv, fresh))
+                    argv.and_then(|argv| from_cli(i, argv, fresh, tracked))
                         .or_else(|| pool.map(|pool| from_vault(i, pool)))
                 })
             })
