@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use gray_core::agent::{Tool, ToolContext, ToolOutput};
 use gray_core::message::ToolDef;
+use gray_core::tool_out::inline_bytes;
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
@@ -14,7 +15,6 @@ use crate::shell::contract::EXIT_STDIO_GRACE_MS;
 use crate::shell::contract::{
     BARE_TIMEOUT_SECS, DEFAULT_TIMEOUT_SECS, DETACHED_DRAIN_TIMEOUT, MAX_TIMEOUT_SECS,
     PUMP_DRAIN_TIMEOUT, PumpSummary, SLEEP_SLACK_SECS, TERM_KILL_GRACE, VIEW_BUDGET_LINES, View,
-    inline_budget_bytes,
 };
 use crate::shell::exit::exit_report;
 use crate::shell::fence::fence;
@@ -1112,7 +1112,7 @@ fn finish_inline(
 
 fn small_log_on_disk(log_path: &std::path::Path, summary: &PumpSummary) -> bool {
     let file_len = std::fs::metadata(log_path).map(|m| m.len()).unwrap_or(0);
-    summary.total_bytes <= inline_budget_bytes() as u64 && file_len <= inline_budget_bytes() as u64
+    summary.total_bytes <= inline_bytes() as u64 && file_len <= inline_bytes() as u64
 }
 
 fn build_view(log_path: &std::path::Path, summary: &PumpSummary) -> View {
@@ -1128,7 +1128,7 @@ fn build_view(log_path: &std::path::Path, summary: &PumpSummary) -> View {
     let use_disk = small_log_on_disk(log_path, summary);
 
     if use_disk && let Ok(bytes) = std::fs::read(log_path) {
-        let mut view = middle_out(&bytes, inline_budget_bytes(), VIEW_BUDGET_LINES, 0);
+        let mut view = middle_out(&bytes, inline_bytes(), VIEW_BUDGET_LINES, 0);
         if view.omitted_range.is_some() {
             let hint = resume_hint(&view);
             view.body = view.body.replace("{{MARKER}}", &hint);
@@ -1149,7 +1149,7 @@ fn build_view(log_path: &std::path::Path, summary: &PumpSummary) -> View {
     if omitted_lines == 0 && omitted_bytes == 0 {
         let mut cat = summary.head.clone();
         cat.extend_from_slice(&summary.tail);
-        return middle_out(&cat, inline_budget_bytes(), VIEW_BUDGET_LINES, 0);
+        return middle_out(&cat, inline_bytes(), VIEW_BUDGET_LINES, 0);
     }
 
     let omitted_range = Some((

@@ -160,10 +160,6 @@ fn run_pinned_installer(pin: &str, base: &str, quiet: bool) -> anyhow::Result<()
     run_step(Command::new("sh").arg(&file), quiet, "installer")
 }
 
-fn run_installer() -> anyhow::Result<()> {
-    run_installer_with(false)
-}
-
 fn run_installer_with(quiet: bool) -> anyhow::Result<()> {
     #[cfg(windows)]
     {
@@ -242,7 +238,7 @@ pub(crate) fn try_acquire_update_lock() -> Option<UpdateLock> {
 
 pub(crate) fn run_installer_locked() -> anyhow::Result<()> {
     let _lock = acquire_update_lock()?;
-    run_installer()
+    run_installer_with(false)
 }
 
 fn installer_dest() -> Option<PathBuf> {

@@ -20,7 +20,7 @@ pub(super) fn model_list_candidates(trimmed_base: &str) -> Vec<String> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EndpointProbe {
-    Up { models: usize },
+    Up,
     Auth,
     Down,
 }
@@ -39,31 +39,13 @@ pub(super) async fn probe_endpoint_async(base: String) -> EndpointProbe {
         };
         let status = resp.status();
         if status.is_success() {
-            let models = resp
-                .json::<serde_json::Value>()
-                .await
-                .ok()
-                .map(|json| count_models_json(&json))
-                .unwrap_or(0);
-            return EndpointProbe::Up { models };
+            return EndpointProbe::Up;
         }
         if matches!(status.as_u16(), 401 | 403) {
             return EndpointProbe::Auth;
         }
     }
     EndpointProbe::Down
-}
-
-pub(super) fn count_models_json(json: &serde_json::Value) -> usize {
-    if let Some(arr) = json.as_array() {
-        arr.len()
-    } else if let Some(arr) = json.get("data").and_then(|d| d.as_array()) {
-        arr.len()
-    } else {
-        json.get("models")
-            .and_then(|m| m.as_array())
-            .map_or(0, |a| a.len())
-    }
 }
 
 pub fn probe_custom_endpoint_detached(base_url: &str) -> std::sync::mpsc::Receiver<EndpointProbe> {

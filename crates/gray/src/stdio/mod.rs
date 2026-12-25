@@ -955,28 +955,6 @@ pub async fn run_stdio_mode(
                             Ok(())
                         }
                     }
-                    Some(Request::Steer) => {
-                        let text = v
-                            .get("text")
-                            .and_then(|t| t.as_str())
-                            .unwrap_or_default()
-                            .to_string();
-                        push_queued(text, parse_attachments(&v), id.clone());
-                        emit_result(&id, true, json!({"queued": true}));
-                        Ok(())
-                    }
-                    Some(Request::Unqueue) => {
-                        unqueue(&v, &id);
-                        Ok(())
-                    }
-                    Some(Request::Interrupt) => {
-                        requests::interrupt(&id);
-                        Ok(())
-                    }
-                    Some(Request::Approve) => {
-                        requests::approve(&v, &id);
-                        Ok(())
-                    }
                     Some(Request::Status) => {
                         requests::status(&mut sess, config, &cwd, &id);
                         Ok(())
@@ -1010,26 +988,6 @@ pub async fn run_stdio_mode(
                         Ok(())
                     }
                     Some(Request::Rewind) => rewind::rewind(&mut sess, &v, &id).await,
-                    Some(Request::Jobs) => {
-                        requests::jobs(&id);
-                        Ok(())
-                    }
-                    Some(Request::Accounts) => {
-                        requests::accounts(v, id.clone());
-                        Ok(())
-                    }
-                    Some(Request::Account) => {
-                        requests::account(v, id.clone());
-                        Ok(())
-                    }
-                    Some(Request::ChatAccount) => {
-                        requests::chat_account(&v, &id);
-                        Ok(())
-                    }
-                    Some(Request::StopJob) => {
-                        requests::stop_job(&v, &id);
-                        Ok(())
-                    }
                     Some(Request::Returned) => {
                         crate::presence::returned(v["away_secs"].as_u64().unwrap_or(0));
                         crate::presence::announce_return(sess.agent.as_ref());
@@ -1041,6 +999,17 @@ pub async fn run_stdio_mode(
                         emit_result(&id, true, json!({"bye": true}));
                         Ok(())
                     }
+                    Some(
+                        Request::Steer
+                        | Request::Unqueue
+                        | Request::Interrupt
+                        | Request::Approve
+                        | Request::Jobs
+                        | Request::StopJob
+                        | Request::Accounts
+                        | Request::Account
+                        | Request::ChatAccount,
+                    ) => unreachable!("route_incoming answers `{ty}`"),
                     None if ty.is_empty() => {
                         emit_result(&id, false, json!({"error": "missing request type"}));
                         Ok(())

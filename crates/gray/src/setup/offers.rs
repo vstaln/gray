@@ -65,7 +65,7 @@ fn custom(address: &str, key: Option<&str>) -> Result<Value, String> {
     } else {
         let probe = context::probe_custom_endpoint_detached(&base);
         match probe.recv_timeout(Duration::from_secs(20)) {
-            Ok(EndpointProbe::Up { .. }) => {}
+            Ok(EndpointProbe::Up) => {}
             Ok(EndpointProbe::Auth) => return Ok(json!({"needs": "key", "base_url": base})),
             _ => return Err(format!("{base} did not answer")),
         }

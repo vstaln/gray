@@ -582,12 +582,8 @@ enum TrustGate {
 }
 
 fn native_on_path(name: &str) -> Option<PathBuf> {
-    native_in(&std::env::var_os("PATH")?, name)
-}
-
-fn native_in(paths: &std::ffi::OsStr, name: &str) -> Option<PathBuf> {
     let file = format!("gray-{name}{}", std::env::consts::EXE_SUFFIX);
-    std::env::split_paths(paths)
+    std::env::split_paths(&std::env::var_os("PATH")?)
         .map(|dir| dir.join(&file))
         .find(|candidate| candidate.is_file())
 }

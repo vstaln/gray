@@ -184,11 +184,7 @@ fn scratch_gray_home() -> bool {
         return false;
     };
     let default = std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".gray"));
-    is_scratch_home(std::path::Path::new(&set), default.as_deref())
-}
-
-fn is_scratch_home(set: &std::path::Path, default: Option<&std::path::Path>) -> bool {
-    default != Some(set)
+    default.as_deref() != Some(std::path::Path::new(&set))
 }
 
 fn gateway_cmd(args: &[&str]) -> std::io::Result<std::process::Output> {
