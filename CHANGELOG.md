@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- **Fast mode in the desktop app.** Models that offer it have a Fast switch in the Effort menu.
 - **The desktop app draws the Gray logo while a chat loads.** Turn it off in Settings to get the small spinner back.
 - **Hide any part of the desktop app you don't use.** Settings > Layout has a switch for each button in the message box, the lines around it, the logo, the folder row and the tab buttons.
 - **The computer stays awake while the desktop app is running a reply.** The screen may still turn off, and the hold ends a minute after the last reply. Turn it off in Settings. Linux needs `systemd-inhibit` or `elogind-inhibit`.
@@ -11,6 +12,9 @@
 - **A very large paste becomes an attached file in the desktop app,** so the message box stays usable. This happens from 32 KiB, or when the message would pass 120,000 characters. Ctrl+Shift+V (Cmd+Shift+V on macOS) pastes the text into the box instead.
 - **A project can have a setup command for new worktrees,** such as `pnpm install`. Set it from a chat's right-click menu or the palette under "Worktree setup command…". The desktop app runs it before the first message is sent, and Skip stops waiting for it.
 - **Mermaid diagrams in replies are drawn in the desktop app,** in the colours of the theme. Choose Source under a diagram to read and copy its text.
+
+### Changed
+- **The desktop app says what a monitor is watching.** Its description and running time sit above the message box, in place of "1 monitor" below it. Click it for the output and a Stop button.
 
 ## [0.3.0] - 2026-12-25
 

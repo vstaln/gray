@@ -52,6 +52,7 @@ pub enum Kind {
         level: Level,
         text: String,
     },
+    Card(crate::command_ui::CardSpec),
     Compacted(Shrunk),
     Goal(GoalNote),
     Fresh,
@@ -1111,7 +1112,11 @@ impl Turn {
                 continue;
             }
             let shown = match &item.kind {
-                Kind::User { .. } | Kind::Report(_) | Kind::Relay { .. } | Kind::Goal(_) => true,
+                Kind::User { .. }
+                | Kind::Report(_)
+                | Kind::Relay { .. }
+                | Kind::Goal(_)
+                | Kind::Card(_) => true,
                 Kind::Notice { text, .. } if is_resume(text) => true,
                 Kind::Notice { level, .. } if *level != Level::Info => true,
                 _ => told || i >= end,

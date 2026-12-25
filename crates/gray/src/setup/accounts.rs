@@ -154,6 +154,7 @@ fn from_cli(
     out["pinned"] = json!(accounts.iter().any(|a| a["pinned"] == true));
     out["strategy"] = json!(text(&doc["strategy"]));
     out["ambient"] = json!(doc["ambient"] == true);
+    out["per_chat"] = json!(doc["per_chat"] == true);
     out["accounts"] = json!(accounts);
     Some(out)
 }
@@ -186,6 +187,7 @@ fn from_vault(installed: &InstalledProvider, pool: &PluginAuthPool) -> Value {
         "pinned": pinned.is_some(),
         "strategy": pool.strategy,
         "ambient": false,
+        "per_chat": true,
         "accounts": accounts,
     })
 }

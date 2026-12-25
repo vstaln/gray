@@ -275,7 +275,7 @@ pub struct Conv {
     outbox: Vec<(&'static str, Value)>,
     pending: HashMap<u64, &'static str>,
     rewriting: bool,
-    spoke: bool,
+    pub spoke: bool,
     pub jobs: Jobs,
     stale: bool,
     pub running: bool,
@@ -288,7 +288,9 @@ pub struct Conv {
     pub loading: bool,
     pub model: String,
     pub provider: String,
+    pub account: Value,
     pub effort: String,
+    pub fast: bool,
     pub usage: Usage,
     pub warned: bool,
     pub compacting: Option<u64>,
@@ -405,6 +407,7 @@ pub enum Act {
     Disconnect(String),
     Link(String),
     Effort(String),
+    Fast(bool),
     Pick(Kinds),
     Sidebar,
     Pin(String),
@@ -541,6 +544,8 @@ pub struct Gray {
     pub home_focus: FocusHandle,
     pub dial_focus: FocusHandle,
     pub picker: Option<Picker>,
+    pub command_picker: Option<crate::command_ui::CommandPicker>,
+    pub command_panel: Option<crate::command_ui::CommandPanel>,
     pub undo: Option<Undo>,
     pub recall: Option<Recall>,
     pub find: Option<Find>,
@@ -1006,6 +1011,8 @@ impl Gray {
             home_focus: cx.focus_handle(),
             dial_focus: cx.focus_handle(),
             picker: None,
+            command_picker: None,
+            command_panel: None,
             undo: None,
             recall: None,
             find: None,
@@ -1732,10 +1739,10 @@ impl Gray {
             "folder" => Act::Pick(Kinds::Folders),
             "editor" => Act::Edit(self.conv().cwd.clone()),
             "model" => Act::Pick(Kinds::Models),
-            "effort" if self.efforts().is_empty() => {
+            "effort" if !self.tunes(self.conv()) => {
                 let said = match self.cataloguing {
                     true => "Models are still loading.",
-                    false => "This model has no effort setting.",
+                    false => "This model has no effort or speed setting.",
                 };
                 return window.push_notification(Notification::new().message(said), cx);
             }
@@ -2459,6 +2466,7 @@ impl Gray {
                             conv.trouble = None;
                         }
                         if session.is_some() {
+                            conv.account = answers[0]["account"].clone();
                             if let Some(model) =
                                 answers[0]["model"].as_str().filter(|m| !m.is_empty())
                             {
@@ -2939,6 +2947,8 @@ impl Gray {
             }
         }
         let tells = self.prefs.shows("cache_misses");
+        let modal = self.command_picker.as_ref().is_some_and(|p| p.key == key)
+            || self.command_panel.as_ref().is_some_and(|p| p.key == key);
         if matches!(kind.as_str(), "turn_end" | "tool_result" | "statuses")
             && let Some(session) = self.known(key).and_then(|c| c.session.clone())
         {
@@ -2968,6 +2978,12 @@ impl Gray {
                     conv.post("interrupt", json!({"type": "interrupt"}));
                 } else {
                     conv.pass_all();
+                }
+                if self.command_picker.as_ref().is_some_and(|p| p.key == key) {
+                    self.command_picker = None;
+                }
+                if self.command_panel.as_ref().is_some_and(|p| p.key == key) {
+                    self.command_panel = None;
                 }
                 relist = true;
             }
@@ -3006,14 +3022,34 @@ impl Gray {
                     });
                 }
             }
-            "statuses" => conv.statuses = said(&row["statuses"]),
+            "statuses" => {
+                conv.statuses = said(&row["statuses"]);
+                conv.ask_jobs();
+            }
             "cache" => conv.usage.expire(&row),
             "compacted" => {
                 conv.usage.compacted(&row);
                 conv.turn().push(Kind::Compacted(Shrunk::read(&row)));
             }
+            "picker" => {
+                self.open_command_picker(key, &row, window, cx);
+                return;
+            }
+            "panel" => {
+                self.open_command_panel(key, &row, window, cx);
+                return;
+            }
             "say" if row["kind"] == "in_turn" => return,
             "say" | "error" => {
+                if kind == "say"
+                    && !row["card"].is_null()
+                    && let Ok(card) =
+                        serde_json::from_value::<crate::command_ui::CardSpec>(row["card"].clone())
+                {
+                    conv.spoke = true;
+                    conv.turn().push(Kind::Card(card));
+                    return;
+                }
                 let level = match row["level"].as_str() {
                     Some("info") => Level::Info,
                     Some("warn") => Level::Warn,
@@ -3062,7 +3098,15 @@ impl Gray {
                 conv.ask = Some(ask);
                 self.prepare_reply(key, window, cx);
                 self.tell(key, question, window, cx);
-                let calm = self.picker.is_none();
+                if self.command_picker.as_ref().is_some_and(|p| p.key == key) {
+                    self.command_picker = None;
+                }
+                if self.command_panel.as_ref().is_some_and(|p| p.key == key) {
+                    self.command_panel = None;
+                }
+                let calm = self.picker.is_none()
+                    && self.command_picker.is_none()
+                    && self.command_panel.is_none();
                 if seen && calm && side == Some(self.at) {
                     self.refocus(window, cx);
                 }
@@ -3094,7 +3138,11 @@ impl Gray {
                 if !seen {
                     self.unread.extend(session);
                     self.keep(cx);
-                } else if side == Some(self.at) && self.picker.is_none() {
+                } else if side == Some(self.at)
+                    && self.picker.is_none()
+                    && self.command_picker.is_none()
+                    && self.command_panel.is_none()
+                {
                     self.focus_composer(self.at, window, cx);
                 }
                 self.after_turn(key, ok && !interrupted && !broke, window, cx);
@@ -3127,12 +3175,38 @@ impl Gray {
                             conv.post("history", json!({"type": "history"}));
                         } else if ok
                             && !conv.running
+                            && !modal
                             && let Some(turn) = conv.turns.last_mut()
                         {
                             slash::close(turn, spoke);
                         }
                         conv.post("status", json!({"type": "status"}));
                         let idle = !conv.running;
+                        self.refresh_changes(cx);
+                        if idle {
+                            self.after_turn(key, true, window, cx);
+                        }
+                    }
+                    Some("command-pick") => {
+                        conv.compacting = None;
+                        let _ = std::mem::take(&mut conv.spoke);
+                        conv.post("status", json!({"type": "status"}));
+                        let idle = !conv.running;
+                        if self
+                            .command_picker
+                            .as_ref()
+                            .is_some_and(|p| p.key == key && p.busy)
+                        {
+                            self.command_picker = None;
+                            self.refocus(window, cx);
+                        }
+                        if let Some(panel) = self
+                            .command_panel
+                            .as_mut()
+                            .filter(|p| p.key == key && p.busy)
+                        {
+                            panel.busy = false;
+                        }
                         self.refresh_changes(cx);
                         if idle {
                             self.after_turn(key, true, window, cx);
@@ -3172,6 +3246,7 @@ impl Gray {
                             }
                         }
                     }
+                    Some("chat_account") if ok => conv.account = row["account"].clone(),
                     Some("status") if ok => {
                         let status = &row["status"];
                         conv.greet(status);
@@ -3933,7 +4008,7 @@ impl Gray {
                     .zip(&shortcuts)
                     .filter(|(c, _)| match c.id {
                         "search" | "next" | "previous" => false,
-                        "effort" => !self.efforts().is_empty(),
+                        "effort" => self.tunes(self.conv()),
                         "stop" => {
                             self.conv().running
                                 || self.subagent(self.conv()).is_some_and(|s| s.running)
@@ -4040,6 +4115,9 @@ impl Gray {
     }
 
     pub fn step_lane(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.command_panel_step_tab(by, cx) {
+            return true;
+        }
         if self.step_gallery(by, 0, cx) {
             return true;
         }
@@ -4070,13 +4148,25 @@ impl Gray {
         self.efforts_of(self.conv())
     }
 
-    pub fn efforts_of(&self, conv: &Conv) -> Vec<String> {
+    fn known_model(&self, conv: &Conv) -> Option<&Value> {
         let matching = |p: &&Value| conv.provider.is_empty() || p["id"] == conv.provider.as_str();
         self.providers()
             .filter(matching)
             .chain(self.providers())
             .flat_map(|p| p["models"].as_array().into_iter().flatten())
             .find(|m| m["id"] == conv.model.as_str())
+    }
+
+    pub fn has_fast(&self, conv: &Conv) -> bool {
+        self.known_model(conv).is_some_and(|m| m["fast"] == true)
+    }
+
+    pub fn tunes(&self, conv: &Conv) -> bool {
+        self.has_fast(conv) || !self.efforts_of(conv).is_empty()
+    }
+
+    pub fn efforts_of(&self, conv: &Conv) -> Vec<String> {
+        self.known_model(conv)
             .and_then(|m| m["efforts"].as_array())
             .into_iter()
             .flatten()
@@ -4113,6 +4203,9 @@ impl Gray {
     }
 
     pub fn move_pick(&mut self, by: isize, cx: &mut Context<Self>) -> bool {
+        if self.command_picker_move(by, cx) {
+            return true;
+        }
         if self.step_gallery(0, by, cx) {
             return true;
         }
@@ -4168,6 +4261,9 @@ impl Gray {
 
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.put_down(window, cx) {
+            return;
+        }
+        if self.command_modal_dismiss(window, cx) {
             return;
         }
         if self.undo_dismiss(window, cx) {
@@ -4283,7 +4379,7 @@ impl Gray {
             self.home = self.home && self.boxed;
         }
         if kind == Kinds::Efforts {
-            if self.efforts().is_empty() {
+            if !self.tunes(self.conv()) {
                 return self.sync(cx);
             }
             let at = self.efforts().iter().position(|e| *e == self.conv().effort);
@@ -4616,6 +4712,7 @@ impl Gray {
             Act::Attach => self.browse(false, window, cx),
             Act::Model(..) if self.refuse(key, "Change the model", window, cx) => {}
             Act::Effort(_) if self.refuse(key, "Change the effort", window, cx) => {}
+            Act::Fast(_) if self.refuse(key, "Change the speed", window, cx) => {}
             Act::Model(provider, model) => {
                 let conv = self.conv();
                 let old = (conv.provider.clone(), conv.model.clone());
@@ -4632,6 +4729,10 @@ impl Gray {
             }
             Act::Effort(effort) => {
                 let row = json!({"type": "set_model", "effort": effort});
+                self.send(key, "set_model", row, window, cx);
+            }
+            Act::Fast(on) => {
+                let row = json!({"type": "set_model", "fast": on});
                 self.send(key, "set_model", row, window, cx);
             }
             Act::Pick(kind) => return self.open_picker(kind, window, cx),
@@ -5954,6 +6055,9 @@ impl Gray {
                 Kind::Notice { text, level } => {
                     json!({"notice": text, "level": format!("{level:?}")})
                 }
+                Kind::Card(card) => {
+                    json!({"card": card.title, "rows": card.rows.len()})
+                }
                 Kind::Compacted(s) => {
                     json!({"compacted": [s.before, s.after], "summary": s.summary.len()})
                 }
@@ -6034,6 +6138,8 @@ impl Gray {
             "live": self.convs.iter().filter(|c| c.engine.is_some()).count(),
             "model": conv.model,
             "effort": conv.effort,
+            "fast": conv.fast,
+            "has_fast": self.has_fast(conv),
             "efforts": self.efforts(),
             "usage": conv.usage.rows(),
             "statuses": conv.statuses.iter().map(|(_, t)| t).collect::<Vec<_>>(),
@@ -6144,7 +6250,9 @@ impl Conv {
     fn greet(&mut self, row: &Value) {
         self.model = text_of(row, "model");
         self.effort = text_of(row, "effort");
+        self.fast = row["fast"] == true;
         self.provider = text_of(row, "provider_id");
+        self.account = row["account"].clone();
         self.usage.read(row);
         if row["statuses"].is_object() {
             self.statuses = said(&row["statuses"]);

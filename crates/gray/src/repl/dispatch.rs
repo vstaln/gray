@@ -158,6 +158,27 @@ pub(crate) async fn dispatch_command(
                 if let Some(name) = help_picker(shared, hooks) {
                     *pending_command = Some(super::parse_command(&name));
                 }
+            } else if crate::stdio::is_active() {
+                let items = help_entries(hooks)
+                    .into_iter()
+                    .map(|(name, desc)| gray_core::agent::PickerItem {
+                        id: name.clone(),
+                        label: name,
+                        description: Some(desc),
+                        gap_before: false,
+                        capture_key: None,
+                    })
+                    .collect();
+                let spec = gray_core::agent::PickerSpec {
+                    title: "Commands".to_string(),
+                    items,
+                    selected_id: None,
+                    footer: None,
+                    enter: Some("run".to_string()),
+                    keys: Vec::new(),
+                    cursor_only: false,
+                };
+                crate::stdio::emit_picker("/help", &[], &spec);
             } else {
                 let out = help_text(hooks);
                 say(None, &crate::rule("commands"));
@@ -428,6 +449,7 @@ pub(crate) async fn dispatch_command(
                     crate::host::set_background_source(Some((
                         agent.executor_handle(),
                         super::jobs::session_ctx(cwd, Some(sid)),
+                        agent.hooks().to_vec(),
                     )));
                 }
             }
@@ -860,6 +882,9 @@ pub(crate) async fn dispatch_command(
                                     say_lines(tui_shared, super::pager::spec_lines(&spec));
                                 }
                             }
+                        } else if crate::stdio::is_active() {
+                            let base_argv = super::picker::strip_pick_argv(&argv);
+                            crate::stdio::emit_panel(&name, &base_argv, &spec);
                         } else {
                             say_lines(None, super::pager::spec_lines(&spec));
                         }
@@ -890,6 +915,9 @@ pub(crate) async fn dispatch_command(
                                     }
                                 }
                             }
+                        } else if crate::stdio::is_active() && !spec.items.is_empty() {
+                            let base_argv = super::picker::strip_pick_argv(&argv);
+                            crate::stdio::emit_picker(&name, &base_argv, &spec);
                         } else {
                             say_lines(None, super::picker::spec_lines(&spec));
                         }

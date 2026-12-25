@@ -769,7 +769,7 @@ fn pane_section<'a>(
     }
 }
 
-fn fast_wire(
+pub(super) fn fast_wire(
     scope: &str,
     model: &str,
     effort: Option<&str>,
@@ -785,6 +785,36 @@ fn fast_wire(
         }
         _ => compose_fast_model(model, effort, models),
     }
+}
+
+pub(super) fn has_fast(
+    scope: &str,
+    model: &str,
+    levels: &[&str],
+    models: &[(String, String)],
+) -> bool {
+    std::iter::once(None)
+        .chain(levels.iter().copied().map(Some))
+        .any(|effort| fast_wire(scope, model, effort, models).is_some())
+}
+
+fn active_fast_wire(config: &Config) -> Option<String> {
+    let scope = super::variants::models_scope(config);
+    let rows = super::model_modal::canonical_model_rows(config);
+    fast_wire(
+        &scope,
+        config.model.as_deref()?,
+        config.thinking_effort.as_deref(),
+        &rows,
+    )
+}
+
+pub(crate) fn runs_fast(config: &Config) -> bool {
+    config.fast_mode == Some(true) && active_fast_wire(config).is_some()
+}
+
+pub(crate) fn offers_fast(config: &Config) -> bool {
+    active_fast_wire(config).is_some()
 }
 
 pub(crate) fn model_label<'a>(id: &'a str, name: &'a str) -> &'a str {

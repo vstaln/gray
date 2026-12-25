@@ -278,7 +278,7 @@ impl Gray {
         let statuses: Vec<&str> = conv
             .statuses
             .iter()
-            .filter(|(key, _)| !self.stripped(side, key))
+            .filter(|(key, _)| !self.stripped(side, key) && !conv.jobs.lists(key))
             .map(|(_, text)| text.as_str())
             .collect();
         if statuses.is_empty() && conv.wake.is_none() {

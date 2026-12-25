@@ -52,22 +52,46 @@ fn session_watches(sid: Option<&str>) -> Vec<Watch> {
         .collect()
 }
 
+pub(crate) fn watch_rows(sid: Option<&str>) -> Vec<serde_json::Value> {
+    let now = gray_core::time::now_secs() as i64;
+    let all = WATCHES.lock().unwrap_or_else(|e| e.into_inner());
+    all.iter()
+        .flat_map(|(owner, watches)| watches.iter().map(move |w| (owner, w)))
+        .filter(|(_, w)| w.session.is_empty() || Some(w.session.as_str()) == sid)
+        .map(|(owner, w)| {
+            serde_json::json!({
+                "id": w.id,
+                "title": w.title,
+                "status": owner.split_once(':').map_or("", |(_, key)| key),
+                "command": w.detail,
+                "elapsed_ms": now.saturating_sub(w.started_at).max(0) * 1000,
+                "stopping": false,
+                "output": w.output,
+            })
+        })
+        .collect()
+}
+
 fn stop_watch(hooks: &[Arc<dyn PluginHooks>], id: &str, sid: Option<&str>) -> anyhow::Result<()> {
+    tokio::task::block_in_place(|| {
+        tokio::runtime::Handle::current().block_on(end_watch(hooks, id, sid))
+    })
+}
+
+pub(crate) async fn end_watch(
+    hooks: &[Arc<dyn PluginHooks>],
+    id: &str,
+    sid: Option<&str>,
+) -> anyhow::Result<()> {
     let watch = session_watches(sid)
         .into_iter()
         .find(|w| w.id == id)
         .ok_or_else(|| anyhow::anyhow!("{id} has already ended"))?;
     let (name, argv, raw) = super::split_plugin_command(&watch.stop)
         .ok_or_else(|| anyhow::anyhow!("{} cannot be stopped from here", watch.title))?;
-    tokio::task::block_in_place(|| {
-        tokio::runtime::Handle::current().block_on(super::run_plugin_command(
-            hooks,
-            &name,
-            argv,
-            Some(raw),
-        ))
-    })
-    .ok_or_else(|| anyhow::anyhow!("{name} did not answer"))?;
+    super::run_plugin_command(hooks, &name, argv, Some(raw))
+        .await
+        .ok_or_else(|| anyhow::anyhow!("{name} did not answer"))?;
     let mut all = WATCHES.lock().unwrap_or_else(|e| e.into_inner());
     for watches in all.values_mut() {
         watches.retain(|w| w.id != id);
@@ -621,7 +645,7 @@ pub(crate) fn spawn_footer_poller() {
             let source = crate::host::background_source();
             let jobs = source
                 .as_ref()
-                .map_or(0, |(exec, ctx)| exec.background_jobs(ctx).len());
+                .map_or(0, |(exec, ctx, _)| exec.background_jobs(ctx).len());
 
             let sid = crate::host::live_session();
             if tick.is_multiple_of(5) || sid != wakes_for {
@@ -714,7 +738,7 @@ pub(crate) async fn stop_all(exec: &dyn ToolExecutor, ctx: &ToolContext) {
 }
 
 pub(crate) fn stop_all_blocking() {
-    let Some((exec, ctx)) = crate::host::background_source() else {
+    let Some((exec, ctx, _)) = crate::host::background_source() else {
         return;
     };
     if !cancel_running(exec.as_ref(), &ctx) {

@@ -12,6 +12,7 @@ mod brands;
 mod browser;
 mod cdp;
 mod changes;
+mod command_ui;
 mod connect;
 mod content;
 mod dither;

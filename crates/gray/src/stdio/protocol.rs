@@ -20,12 +20,13 @@ pub(crate) enum Request {
     StopJob,
     Accounts,
     Account,
+    ChatAccount,
     Returned,
     Shutdown,
 }
 
 impl Request {
-    const ALL: [Request; 22] = [
+    const ALL: [Request; 23] = [
         Request::Prompt,
         Request::Command,
         Request::Steer,
@@ -46,6 +47,7 @@ impl Request {
         Request::StopJob,
         Request::Accounts,
         Request::Account,
+        Request::ChatAccount,
         Request::Returned,
         Request::Shutdown,
     ];
@@ -66,8 +68,8 @@ impl Request {
             ),
             Request::Command => (
                 "command",
-                "`line`",
-                "any slash command through the real dispatcher; `/` added if missing; output as `say`",
+                "`line`, `pick?`",
+                "any slash command through the real dispatcher; `/` added if missing; optional `pick` passes `--pick <id>`; output as `say`, `picker`, or `panel`",
             ),
             Request::Steer => (
                 "steer",
@@ -103,8 +105,8 @@ impl Request {
             ),
             Request::SetModel => (
                 "set_model",
-                "`provider?`, `model?`, `effort?`",
-                "`/models` semantics, incl. variant suffixes and clamping; at least one field",
+                "`provider?`, `model?`, `effort?`, `fast?`",
+                "`/models` semantics, incl. variant suffixes and clamping; at least one field. `fast` is saved as the default, like `effort`",
             ),
             Request::Status => (
                 "status",
@@ -134,12 +136,12 @@ impl Request {
             Request::Jobs => (
                 "jobs",
                 "—",
-                "running background jobs, also during a turn: `jobs` = `[{id, command, elapsed_ms, stopping, log, output}]`, where `command` is the shell line without setup steps and `output` is the end of the log",
+                "running background jobs and what plugins are watching, also during a turn: `jobs` = `[{id, command, elapsed_ms, stopping, log?, output, title?, status?}]`, where a watch has a `title` and the key of the `statuses` entry that counts it, `command` is the shell line without setup steps and `output` is the end of the log",
             ),
             Request::StopJob => (
                 "stop_job",
                 "`job`",
-                "stop one running background job, also during a turn; fails if it is not running",
+                "stop one running background job or watch, also during a turn; fails if it is not running",
             ),
             Request::Accounts => (
                 "accounts",
@@ -150,6 +152,11 @@ impl Request {
                 "account",
                 "`provider`, `action`, `value?`",
                 "change one provider's accounts, also during a turn: `provider` is an `id` from `accounts`; `action` is `use` (pin the account `value`), `auto` (drop the pin), `strategy` (`fill_first` or `least_used`) or `remove`; answers with that provider's `providers` row",
+            ),
+            Request::ChatAccount => (
+                "chat_account",
+                "`provider`, `account?`",
+                "the account this chat uses, saved with it, also during a turn and from the next request on: `provider` is an `id` from `accounts` whose row has `per_chat`, `account` one of its labels; without `account` the chat goes back to the provider's own choice, which also serves while the chat's account cannot; answers with `account` = `{provider, label}` or null, as `hello`, `status` and `history` do",
             ),
             Request::Returned => (
                 "returned",
@@ -185,6 +192,8 @@ pub(crate) enum Event {
     Compacted,
     Notice,
     Say,
+    Picker,
+    Panel,
     Ask,
     TurnEnd,
     Result,
@@ -192,7 +201,7 @@ pub(crate) enum Event {
 }
 
 impl Event {
-    const ALL: [Event; 22] = [
+    const ALL: [Event; 24] = [
         Event::Hello,
         Event::TurnStart,
         Event::Text,
@@ -211,6 +220,8 @@ impl Event {
         Event::Compacted,
         Event::Notice,
         Event::Say,
+        Event::Picker,
+        Event::Panel,
         Event::Ask,
         Event::TurnEnd,
         Event::Result,
@@ -266,7 +277,15 @@ impl Event {
             Event::Notice => ("notice", "`kind`, `cause`"),
             Event::Say => (
                 "say",
-                "`level`, `text`, `kind?` — anything the REPL would print; `in_turn` repeats in the next `turn_start` `items`",
+                "`level`, `text`, `kind?`, `card?` — anything the REPL would print; `in_turn` repeats in the next `turn_start` `items`",
+            ),
+            Event::Picker => (
+                "picker",
+                "`command`, `argv`, `spec` — interactive plugin picker; answer by re-sending `command` with `pick`",
+            ),
+            Event::Panel => (
+                "panel",
+                "`command`, `argv`, `spec` — tabbed styled plugin panel",
             ),
             Event::Ask => ("ask", "`ask_id`, `questions` — answer with `approve`"),
             Event::TurnEnd => (

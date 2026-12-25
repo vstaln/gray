@@ -151,6 +151,7 @@ pub(crate) use model_modal::{
     validate_direct_model_id, wire_model_for,
 };
 pub(crate) use model_panes::{PanesOutcome, run_model_panes};
+pub(crate) use model_panes::{offers_fast, runs_fast};
 pub(crate) use plugins_modal::run_plugins_manager;
 pub(crate) use provider_auth::{
     PluginLoginProgress, adopt_connection_effort, apply_connection_effort, run_plugin_login,

@@ -18,6 +18,8 @@ const LINES: usize = 200;
 
 struct Job {
     id: String,
+    title: String,
+    status: String,
     command: String,
     elapsed: u64,
     stopping: bool,
@@ -37,6 +39,8 @@ fn job(row: &Value) -> Job {
     let lines: Vec<&str> = output.trim_end().lines().collect();
     Job {
         id: text_of(row, "id"),
+        title: text_of(row, "title"),
+        status: text_of(row, "status"),
         command: text_of(row, "command"),
         elapsed: row["elapsed_ms"].as_u64().unwrap_or_default() / 1000,
         stopping: row["stopping"] == true,
@@ -52,10 +56,25 @@ fn ran(seconds: u64) -> String {
     }
 }
 
+impl Job {
+    fn name(&self) -> &str {
+        let first = self.command.lines().next().unwrap_or_default();
+        let names = [self.title.as_str(), first];
+        names
+            .into_iter()
+            .find(|n| !n.is_empty())
+            .unwrap_or(&self.id)
+    }
+}
+
 impl Jobs {
+    pub fn lists(&self, status: &str) -> bool {
+        self.list.iter().any(|j| j.status == status)
+    }
+
     pub fn shown(&self) -> Vec<(&str, &str)> {
         let all = self.list.iter();
-        all.map(|j| (j.id.as_str(), j.output.as_str())).collect()
+        all.map(|j| (j.name(), j.output.as_str())).collect()
     }
 
     fn take(&mut self, row: &Value) {
@@ -115,13 +134,7 @@ impl Gray {
         }
         let longest = jobs.iter().map(|j| j.elapsed).max().unwrap_or_default();
         let said = match jobs.as_slice() {
-            [job] => job
-                .command
-                .lines()
-                .next()
-                .filter(|l| !l.is_empty())
-                .unwrap_or(&job.id)
-                .to_string(),
+            [job] => job.name().to_string(),
             all => format!("{} background jobs", all.len()),
         };
         let line = h_flex()
@@ -199,9 +212,12 @@ impl Gray {
                     h_flex()
                         .gap(px(10.))
                         .child(div().id(("job-name", at)).min_w_0().truncate().map(|s| {
-                            match job.command.is_empty() {
-                                true => s.child(job.id.clone()),
-                                false => s
+                            match (job.command.is_empty(), job.title.is_empty()) {
+                                (true, _) => s.child(job.name().to_string()),
+                                (false, false) => s
+                                    .tooltip(view::whole(job.command.clone()))
+                                    .child(job.title.clone()),
+                                (false, true) => s
                                     .font_family(ink.mono.clone())
                                     .text_size(ink.mono_size)
                                     .tooltip(view::whole(job.command.clone()))

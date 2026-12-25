@@ -22,7 +22,10 @@ use gray_core::agent::Agent;
 use gray_core::event::Usage;
 use gray_core::message::Message;
 
-pub(crate) use events::{emit, emit_ask, emit_say, emit_say_in_turn, emit_say_lines, feed_output};
+pub(crate) use events::{
+    emit, emit_ask, emit_panel, emit_picker, emit_say, emit_say_card, emit_say_in_turn,
+    emit_say_lines, feed_output,
+};
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 pub(crate) static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -278,12 +281,21 @@ fn parse_attachments(v: &Value) -> Vec<PathBuf> {
 fn command_line(v: &Value) -> String {
     let line = v.get("line").and_then(|l| l.as_str()).unwrap_or("").trim();
     if line.is_empty() {
-        String::new()
-    } else if line.starts_with('/') {
+        return String::new();
+    }
+    let mut base = if line.starts_with('/') {
         line.to_string()
     } else {
         format!("/{line}")
+    };
+    if let Some(pick) = v.get("pick").and_then(|p| p.as_str()) {
+        let quoted = shlex::try_quote(pick)
+            .map(|q| q.into_owned())
+            .unwrap_or_else(|_| format!("'{}'", pick.replace('\'', "'\\''")));
+        base.push_str(" --pick ");
+        base.push_str(&quoted);
     }
+    base
 }
 
 fn emit_result(id: &Value, ok: bool, extra: Value) {
@@ -325,6 +337,7 @@ fn route_incoming(tx: &tokio::sync::mpsc::UnboundedSender<Value>, v: Value) {
         Some(Request::StopJob) => requests::stop_job(&v, &id),
         Some(Request::Accounts) => requests::accounts(v, id),
         Some(Request::Account) => requests::account(v, id),
+        Some(Request::ChatAccount) => requests::chat_account(&v, &id),
         Some(Request::Rewind) if is_turn_active() => {
             emit_result(
                 &id,
@@ -545,6 +558,7 @@ async fn idle_tick(
         (
             a.executor_handle(),
             repl::jobs::session_ctx(cwd, sid.as_deref()),
+            a.hooks().to_vec(),
         )
     }));
 
@@ -812,7 +826,9 @@ pub async fn run_stdio_mode(
             "cwd": cwd.display().to_string(),
             "model": config.model,
             "effort": config.thinking_effort,
+            "fast": crate::setup::runs_fast(config),
             "provider_id": config.provider_id,
+            "account": crate::auth::chat_account::current(),
             "base_url": config.base_url,
             "unconfigured": sess.unconfigured,
             "context_window": config.model.as_deref().and_then(|model| {
@@ -823,7 +839,9 @@ pub async fn run_stdio_mode(
 
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
     let ptx = tx.clone();
+    let runtime = tokio::runtime::Handle::current();
     std::thread::spawn(move || {
+        let _runtime = runtime.enter();
         let stdin = std::io::stdin();
         let mut reader = BufReader::new(stdin.lock());
         let mut line = String::new();
@@ -974,6 +992,10 @@ pub async fn run_stdio_mode(
                     }
                     Some(Request::Account) => {
                         requests::account(v, id.clone());
+                        Ok(())
+                    }
+                    Some(Request::ChatAccount) => {
+                        requests::chat_account(&v, &id);
                         Ok(())
                     }
                     Some(Request::StopJob) => {

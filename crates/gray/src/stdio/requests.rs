@@ -66,8 +66,11 @@ fn job_output(log: &std::path::Path) -> std::io::Result<String> {
 }
 
 pub(crate) fn jobs(id: &Value) {
-    let running = crate::host::background_source()
-        .map(|(exec, ctx)| exec.background_jobs(&ctx))
+    let (running, watches) = crate::host::background_source()
+        .map(|(exec, ctx, _)| {
+            let watches = crate::repl::jobs::watch_rows(ctx.session_id.as_deref());
+            (exec.background_jobs(&ctx), watches)
+        })
         .unwrap_or_default();
     let jobs: Vec<Value> = running
         .iter()
@@ -84,19 +87,27 @@ pub(crate) fn jobs(id: &Value) {
                 "output": job_output(&job.log).unwrap_or_default(),
             })
         })
+        .chain(watches)
         .collect();
     emit_result(id, true, json!({"jobs": jobs}));
 }
 
 pub(crate) fn stop_job(v: &Value, id: &Value) {
     let job = v.get("job").and_then(|j| j.as_str()).unwrap_or_default();
-    let stopped = crate::host::background_source()
-        .is_some_and(|(exec, ctx)| exec.cancel_background(&ctx, job));
-    let answer = match stopped {
-        true => Value::Object(Default::default()),
-        false => json!({"error": format!("job {job} is not running")}),
+    let Some((exec, ctx, hooks)) = crate::host::background_source() else {
+        let error = format!("job {job} is not running");
+        return emit_result(id, false, json!({"error": error}));
     };
-    emit_result(id, stopped, answer);
+    if exec.cancel_background(&ctx, job) {
+        return emit_result(id, true, json!({}));
+    }
+    let (id, job) = (id.clone(), job.to_string());
+    tokio::spawn(async move {
+        match crate::repl::jobs::end_watch(&hooks, &job, ctx.session_id.as_deref()).await {
+            Ok(()) => emit_result(&id, true, json!({})),
+            Err(e) => emit_result(&id, false, json!({"error": e.to_string()})),
+        }
+    });
 }
 
 fn answer_accounts(id: &Value, read: Result<Vec<Value>, String>) {
@@ -120,6 +131,14 @@ pub(crate) fn account(v: Value, id: Value) {
         let read = accounts::change(provider, action, v["value"].as_str());
         answer_accounts(&id, read);
     });
+}
+
+pub(crate) fn chat_account(v: &Value, id: &Value) {
+    let Some(provider) = v["provider"].as_str().filter(|p| !p.is_empty()) else {
+        return emit_result(id, false, json!({"error": "chat_account needs provider"}));
+    };
+    let account = crate::auth::chat_account::choose(provider, v["account"].as_str());
+    emit_result(id, true, json!({"account": account}));
 }
 
 pub(crate) fn context_window(config: &Config) -> usize {
@@ -151,9 +170,11 @@ pub(crate) fn status(sess: &mut Session, config: &Config, cwd: &std::path::Path,
                 "model_label": crate::setup::composite_label_for(config)
                     .or_else(|| crate::setup::selected_model_label(config)),
                 "effort": config.thinking_effort,
+                "fast": crate::setup::runs_fast(config),
                 "fast_mode": config.fast_mode,
                 "show_reasoning": config.show_reasoning,
                 "provider_id": config.provider_id,
+                "account": crate::auth::chat_account::current(),
                 "base_url": config.base_url,
                 "credential_source": config.credential_source,
                 "bare": config.bare,
@@ -282,11 +303,13 @@ pub(crate) async fn set_model(
     let provider = v.get("provider").and_then(|p| p.as_str());
     let model = v.get("model").and_then(|m| m.as_str());
     let effort = v.get("effort").and_then(|e| e.as_str());
-    if provider.is_none() && (model.is_none() && effort.is_none() || config.model.is_none()) {
+    let fast = v.get("fast").and_then(|f| f.as_bool());
+    let tuned = effort.is_some() || fast.is_some();
+    if provider.is_none() && (model.is_none() && !tuned || config.model.is_none()) {
         emit_result(
             id,
             false,
-            json!({"error": "set_model needs provider, model or effort"}),
+            json!({"error": "set_model needs provider, model, effort or fast"}),
         );
         return;
     }
@@ -298,9 +321,12 @@ pub(crate) async fn set_model(
     }
     let target = model
         .map(str::to_string)
-        .or_else(|| effort.and_then(|_| config.model.clone()));
+        .or_else(|| config.model.clone().filter(|_| tuned));
+    let effort = effort
+        .map(str::to_string)
+        .or_else(|| config.thinking_effort.clone().filter(|_| model.is_none()));
     if let Some(m) = target {
-        match crate::repl::handlers::apply_model_selection(config, &m, effort, None) {
+        match crate::repl::handlers::apply_model_selection(config, &m, effort.as_deref(), fast) {
             Ok(applied) => {
                 emit_say("info", &format!("✓ Model set to {}", applied.model));
                 if let Some((old, new)) = &applied.clamped {
@@ -317,6 +343,10 @@ pub(crate) async fn set_model(
                 return;
             }
         }
+    }
+    if fast == Some(true) && !crate::setup::offers_fast(config) {
+        let name = config.model.as_deref().unwrap_or("this model");
+        emit_say("warn", &format!("{name} has no fast mode"));
     }
     crate::config::export_provider_env(config);
     let sid = sess.sid();
@@ -335,6 +365,7 @@ pub(crate) async fn set_model(
         json!({
             "model": config.model,
             "effort": config.thinking_effort,
+            "fast": crate::setup::runs_fast(config),
             "provider_id": config.provider_id,
             "base_url": config.base_url,
             "credential_source": config.credential_source,
@@ -395,14 +426,16 @@ pub(crate) async fn history(
     };
     let current = kept("model");
     let chosen = kept("effort").filter(|_| current.is_some());
-    let (first, entries) = JsonlSessionStore::new(root)
+    let (first, entries) = JsonlSessionStore::new(root.clone())
         .read_transcript_with_model(&sid)
         .await?;
     let model = current.or(first);
+    let account = crate::auth::chat_account::saved(&root, &target);
     let items = super::history::items(&entries, &interrupts);
     let mut payload = super::history::saved_limits(config, &entries);
     payload["context_used"] = json!(super::history::context_used(&entries));
     payload["session"] = json!(target);
+    payload["account"] = account;
     payload["items"] = json!(items);
     if let Some(model) = model {
         let (provider_id, effort) = if config.model.as_deref() == Some(model.as_str()) {
