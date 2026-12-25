@@ -52,7 +52,7 @@ const fn command(
 
 pub const DENSITIES: [(&str, f32); 3] = [("Compact", 0.75), ("Normal", 1.), ("Roomy", 1.3)];
 
-pub const COMMANDS: [Command; 46] = [
+pub const COMMANDS: [Command; 48] = [
     command("main", "General", "", GIcon::Message),
     command("inbox", "Activity", "secondary-i", GIcon::Inbox),
     command("search", "Search", "secondary-k", GIcon::Search),
@@ -136,6 +136,13 @@ pub const COMMANDS: [Command; 46] = [
     command("zoom-out", "Zoom out", "secondary--", GIcon::Minus),
     command("zoom-reset", "Reset zoom", "secondary-0", GIcon::Search),
     command("full-screen", "Full screen", "f11", GIcon::Expand),
+    command("zen", "Zen mode", "secondary-shift-z", GIcon::Zen),
+    command(
+        "expand-composer",
+        "Expand composer",
+        "secondary-shift-x",
+        GIcon::Expand,
+    ),
     command("update", "Update Gray", "", GIcon::ArrowDown),
     command("restart", "Restart Gray", "", GIcon::Undo),
     command("quit", "Quit", "secondary-q", GIcon::Close),

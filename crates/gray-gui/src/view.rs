@@ -434,6 +434,81 @@ fn verb_icon(verb: Verb) -> GIcon {
     }
 }
 
+fn file_badge(about: &str, ink: &Ink) -> Option<AnyElement> {
+    let token = about.split_whitespace().next()?;
+    let trimmed =
+        token.trim_matches(|c: char| matches!(c, '\'' | '"' | ',' | ';' | ':' | '(' | ')'));
+    let ext = std::path::Path::new(trimmed)
+        .extension()
+        .and_then(|e| e.to_str())?
+        .to_ascii_lowercase();
+    let (tag, color) = match ext.as_str() {
+        "rs" => ("rs", rgb(0xe07a5f)),
+        "ts" | "tsx" => ("ts", rgb(0x4ea1f3)),
+        "js" | "jsx" | "mjs" | "cjs" => ("js", rgb(0xe6c35c)),
+        "py" => ("py", rgb(0x5da9e9)),
+        "go" => ("go", rgb(0x4dc4d6)),
+        "md" | "markdown" => ("md", rgb(0x9aa5b1)),
+        "json" | "jsonl" => ("{}", rgb(0xd9a74a)),
+        "toml" | "yaml" | "yml" => ("cf", rgb(0xc389e6)),
+        "sh" | "bash" | "zsh" => ("sh", rgb(0x6ec97c)),
+        "css" | "scss" => ("cs", rgb(0x6b9ef2)),
+        "html" | "htm" | "xml" | "svg" => ("<>", rgb(0xe07a5f)),
+        "sql" => ("sq", rgb(0x5ab7d8)),
+        "c" | "h" | "cc" | "cpp" | "hpp" => ("c", rgb(0x7ca2e8)),
+        "java" | "kt" | "swift" => ("jv", rgb(0xe0895c)),
+        "rb" => ("rb", rgb(0xd95f6b)),
+        _ => return None,
+    };
+    let tint: Hsla = color.into();
+    Some(
+        div()
+            .size(px(16.))
+            .rounded(px(3.5))
+            .bg(tint.opacity(0.16))
+            .border(ink.edge)
+            .border_color(tint.opacity(0.32))
+            .flex()
+            .items_center()
+            .justify_center()
+            .font_family(ink.mono.clone())
+            .text_size(px(8.5))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(tint)
+            .child(tag)
+            .into_any_element(),
+    )
+}
+
+fn mentioned_files(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'@' && (i == 0 || bytes[i - 1].is_ascii_whitespace()) {
+            let start = i + 1;
+            let mut end = start;
+            while end < bytes.len() && !bytes[end].is_ascii_whitespace() {
+                end += 1;
+            }
+            let raw = &text[start..end];
+            let clean =
+                raw.trim_end_matches(|c: char| matches!(c, ',' | ';' | ')' | ']' | ':' | '.'));
+            if !clean.is_empty()
+                && (clean.contains('/') || clean.contains('.'))
+                && !clean.starts_with("http")
+                && !out.iter().any(|s| s == clean)
+            {
+                out.push(clean.to_string());
+            }
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
 fn tool_icon(tool: &Tool) -> GIcon {
     if let Some(verb) = tool.verb() {
         return verb_icon(verb);
@@ -1034,9 +1109,25 @@ impl Gray {
                     }),
             );
         let conv = self.of_session(id);
+        let running_here = conv.is_some_and(|c| c.running);
+        let running_far = self.open_elsewhere(id) == Some(true);
+        let live_act = if conv.is_some_and(|c| c.ask.is_some()) {
+            None
+        } else if running_here {
+            conv.and_then(|c| c.turns.last())
+                .map(|t| t.headline())
+                .filter(|s| !s.is_empty())
+        } else if running_far {
+            self.previews
+                .get(id)
+                .and_then(|(_, p)| p.activity.clone())
+                .or_else(|| Some("Working".into()))
+        } else {
+            None
+        };
         let when = if conv.is_some_and(|c| c.ask.is_some()) {
             Some("Waiting for you".to_string())
-        } else if conv.is_some_and(|c| c.running) || self.open_elsewhere(id) == Some(true) {
+        } else if running_here || running_far {
             None
         } else {
             Some(ago(session.at))
@@ -1046,9 +1137,10 @@ impl Gray {
             .is_none_or(|c| c.ask.is_none())
             .then(|| self.busy_subagents(id))
             .flatten();
-        let when = match busy {
-            Some(said) => Some(pulsing(said, &ink)),
-            None => when.map(|when| {
+        let when = match (busy, live_act.clone()) {
+            (Some(said), _) => Some(pulsing(said, &ink)),
+            (None, Some(said)) => Some(pulsing(said, &ink)),
+            (None, None) => when.map(|when| {
                 h_flex()
                     .gap(px(6.))
                     .when(cut, |s| {
@@ -1086,75 +1178,163 @@ impl Gray {
                     }))
             }
         };
-        let card =
-            v_flex()
-                .id(SharedString::from(format!("s-{id}")))
-                .group("session")
-                .when(naming.is_none(), |s| {
-                    s.on_drag(
-                        Carried {
-                            key: None,
-                            session: Some(id.clone()),
-                            title: session.title.clone(),
-                        },
-                        lift(cx.weak_entity()),
-                    )
-                })
-                .w_full()
-                .px(px(10.))
-                .py(ink.gap(6.))
-                .gap(ink.gap(1.))
-                .rounded(ink.round)
-                .cursor_pointer()
-                .bg(rest)
-                .when(!active, |s| s.hover(|s| s.bg(ink.hover)))
-                .when(naming.is_none() && !menu_open && !pressed, |s| {
-                    s.tooltip(whole(session.title.clone()))
-                })
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |this, _, _, cx| {
-                        this.menu = Some(row.clone());
-                        cx.notify();
-                    }),
+        let card = v_flex()
+            .id(SharedString::from(format!("s-{id}")))
+            .group("session")
+            .when(naming.is_none(), |s| {
+                s.on_drag(
+                    Carried {
+                        key: None,
+                        session: Some(id.clone()),
+                        title: session.title.clone(),
+                    },
+                    lift(cx.weak_entity()),
                 )
-                .on_hover(cx.listener(move |this, over: &bool, _, cx| {
-                    if !over && this.menu.as_ref() == Some(&left) {
+            })
+            .w_full()
+            .px(px(10.))
+            .py(ink.gap(6.))
+            .gap(ink.gap(1.))
+            .rounded(ink.round)
+            .cursor_pointer()
+            .bg(rest)
+            .when(!active, |s| s.hover(|s| s.bg(ink.hover)))
+            .when(naming.is_none() && !menu_open && !pressed, |s| {
+                let tip_id = id.clone();
+                let tip_entity = cx.entity();
+                let tip_title = session.title.clone();
+                let tip_act = live_act.clone();
+                let tip_sub = conv
+                    .and_then(|c| c.turns.last())
+                    .map(|t| {
+                        let ans = t.answer();
+                        if !ans.is_empty() {
+                            first_line(&ans)
+                        } else {
+                            t.items
+                                .iter()
+                                .find_map(|item| match &item.kind {
+                                    Kind::User { text, .. } => Some(first_line(text)),
+                                    _ => None,
+                                })
+                                .unwrap_or_default()
+                        }
+                    })
+                    .filter(|s| !s.is_empty());
+                let tip_folder = folder_name(&session.cwd);
+                let tip_model = if model.is_empty() {
+                    String::new()
+                } else {
+                    self.model_called(model, from)
+                };
+                s.tooltip(move |window, cx| {
+                    let title = tip_title.clone();
+                    let preview = tip_entity
+                        .read(cx)
+                        .previews
+                        .get(&tip_id)
+                        .map(|(_, p)| p.clone());
+                    let act = tip_act.clone();
+                    let sub = tip_sub.clone().or_else(|| {
+                        preview
+                            .as_ref()
+                            .and_then(|p| p.replied.clone().or_else(|| p.asked.clone()))
+                    });
+                    let meta = match tip_model.is_empty() {
+                        true => tip_folder.clone(),
+                        false => format!("{tip_model} · {tip_folder}"),
+                    };
+                    Tooltip::element(move |_, cx| {
+                        let ink = crate::theme::ink(cx);
+                        v_flex()
+                            .max_w(px(340.))
+                            .gap(px(4.))
+                            .child(div().font_weight(FontWeight::MEDIUM).child(title.clone()))
+                            .when(!meta.is_empty(), |s| {
+                                s.child(
+                                    div()
+                                        .text_size(ink.size(11.5))
+                                        .text_color(ink.mute)
+                                        .child(meta.clone()),
+                                )
+                            })
+                            .when_some(act.clone(), |s, act| {
+                                s.child(
+                                    div()
+                                        .text_size(ink.size(12.))
+                                        .text_color(ink.add)
+                                        .child(act),
+                                )
+                            })
+                            .when_some(sub.clone(), |s, sub| {
+                                s.child(
+                                    div()
+                                        .text_size(ink.size(12.))
+                                        .text_color(ink.mute)
+                                        .child(sub),
+                                )
+                            })
+                    })
+                    .build(window, cx)
+                })
+            })
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _, _, cx| {
+                    this.menu = Some(row.clone());
+                    cx.notify();
+                }),
+            )
+            .on_hover({
+                let hover_id = id.clone();
+                cx.listener(move |this, over: &bool, _, cx| {
+                    if *over {
+                        this.ensure_preview(hover_id.clone(), cx);
+                    } else if this.menu.as_ref() == Some(&left) {
                         this.menu = None;
                         cx.notify();
                     }
-                }))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.act(Act::Open(open.clone()), window, cx)
-                }))
-                .child(
-                    h_flex()
-                        .relative()
-                        .w_full()
-                        .h(ink.size(22.))
-                        .gap(px(6.))
-                        .child(title)
-                        .children(self.mark(id, &ink).map(|mark| {
-                            h_flex()
-                                .flex_none()
-                                .justify_center()
-                                .w(px(22.))
-                                .mr(px(-8.))
-                                .child(mark)
-                        }))
-                        .when(naming.is_none(), |s| s.child(dots)),
-                )
-                .child(
-                    h_flex()
-                        .w_full()
-                        .justify_between()
-                        .gap(px(8.))
-                        .text_size(ink.size(12.))
-                        .text_color(ink.mute)
-                        .child(place)
-                        .children(when.map(|when| div().flex_none().child(when))),
-                )
-                .context_menu(menu);
+                })
+            })
+            .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+                let mods = ev.modifiers();
+                let act = if mods.alt {
+                    Act::Below(open.clone())
+                } else if mods.shift || mods.platform || mods.control {
+                    Act::Beside(open.clone())
+                } else {
+                    Act::Open(open.clone())
+                };
+                this.act(act, window, cx)
+            }))
+            .child(
+                h_flex()
+                    .relative()
+                    .w_full()
+                    .h(ink.size(22.))
+                    .gap(px(6.))
+                    .child(title)
+                    .children(self.mark(id, &ink).map(|mark| {
+                        h_flex()
+                            .flex_none()
+                            .justify_center()
+                            .w(px(22.))
+                            .mr(px(-8.))
+                            .child(mark)
+                    }))
+                    .when(naming.is_none(), |s| s.child(dots)),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .justify_between()
+                    .gap(px(8.))
+                    .text_size(ink.size(12.))
+                    .text_color(ink.mute)
+                    .child(place)
+                    .children(when.map(|when| div().flex_none().child(when))),
+            )
+            .context_menu(menu);
         div().w_full().px(px(8.)).pb(ink.gap(1.)).child(card)
     }
 
@@ -1375,12 +1555,44 @@ impl Gray {
                     cx,
                 )))
             })
+            .when(front && self.stats != (0, 0), |s| {
+                let (added, removed) = self.stats;
+                let active = self.pane == Some("changes");
+                s.child(
+                    Button::new("strip-changes")
+                        .ghost()
+                        .flex_none()
+                        .h_full()
+                        .px(px(10.))
+                        .bg(if active { ink.pick } else { seat })
+                        .tooltip("Toggle changes")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.act(Act::Pane("changes"), window, cx)
+                        }))
+                        .child(
+                            h_flex()
+                                .gap(px(5.))
+                                .text_size(ink.size(12.))
+                                .child(div().text_color(ink.add).child(format!("+{added}")))
+                                .child(div().text_color(ink.del).child(format!("−{removed}"))),
+                        ),
+                )
+            })
             .when(front && self.prefs.shows("split"), |s| {
                 s.child(square(self.icon_button(
                     "split",
                     GIcon::Columns,
                     "Split",
                     Act::Split(Way::Right),
+                    cx,
+                )))
+            })
+            .when(front, |s| {
+                s.child(square(self.icon_button(
+                    "zen",
+                    GIcon::Zen,
+                    "Zen mode",
+                    Act::Zen,
                     cx,
                 )))
             })
@@ -1533,7 +1745,9 @@ impl Gray {
         if conv.queued.is_empty() {
             return None;
         }
+        let total_queued = conv.queued.len();
         let rows = conv.queued.iter().enumerate().map(|(q, prompt)| {
+            let can_move = !prompt.passing() && !prompt.sent && prompt.relay.is_none();
             let said = first_line(&prompt.text);
             let files = match prompt.files.len() {
                 0 => None,
@@ -1591,6 +1805,20 @@ impl Gray {
                                         }),
                                     ),
                                 )
+                            })
+                            .when(total_queued > 1 && can_move && q > 0, |s| {
+                                s.child(tool("up", GIcon::ChevronUp, "Move up").on_click(
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.move_queued(side, q, -1, cx)
+                                    }),
+                                ))
+                            })
+                            .when(total_queued > 1 && can_move && q + 1 < total_queued, |s| {
+                                s.child(tool("down", GIcon::ChevronDown, "Move down").on_click(
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.move_queued(side, q, 1, cx)
+                                    }),
+                                ))
                             })
                             .child(tool("edit", GIcon::Compose, "Edit").on_click(cx.listener(
                                 move |this, _, window, cx| this.edit_queued(side, q, window, cx),
@@ -1791,8 +2019,23 @@ impl Gray {
                     true => String::new(),
                     false => tally.said(),
                 };
+                let (added, removed) = turn
+                    .edited
+                    .files
+                    .iter()
+                    .fold((0usize, 0usize), |(a, d), (_, add, del)| (a + add, d + del));
                 s.when(!said.is_empty(), |s| {
                     s.child(div().min_w_0().truncate().child(said))
+                })
+                .when(!turn.edited.files.is_empty(), |s| {
+                    s.child(
+                        h_flex()
+                            .flex_none()
+                            .gap(px(5.))
+                            .text_size(ink.size(12.))
+                            .child(div().text_color(ink.add).child(format!("+{added}")))
+                            .child(div().text_color(ink.del).child(format!("−{removed}"))),
+                    )
                 })
                 .cursor_pointer()
                 .hover(|s| s.text_color(ink.text))
@@ -1915,63 +2158,93 @@ impl Gray {
         let last = t + 1 == conv.turns.len();
         let again = last && !conv.running && self.subagent(conv).is_none();
         let card = self.edited_card(side, t, ink, cx);
-        let line = h_flex()
-            .min_h(ink.size(24.))
-            .flex_wrap()
-            .gap_x(px(12.))
-            .text_color(ink.mute)
-            .when(changed > 0 && turn.edited.files.is_empty(), |s| {
-                let files = if changed == 1 { "file" } else { "files" };
-                s.child(
-                    h_flex()
-                        .id(("changed", t))
-                        .gap(px(6.))
-                        .child(format!("{changed} {files} changed"))
-                        .when(side == 0, |s| {
-                            s.cursor_pointer()
-                                .hover(|s| s.text_color(ink.text))
-                                .child(Self::fold(false))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    if this.pane != Some("changes") {
-                                        this.act(Act::Pane("changes"), window, cx)
-                                    }
-                                }))
-                        }),
-                )
-            })
-            .when(!answer.is_empty(), |s| {
-                s.child(
+        let line =
+            h_flex()
+                .min_h(ink.size(24.))
+                .flex_wrap()
+                .gap_x(px(12.))
+                .text_color(ink.mute)
+                .when(changed > 0 && turn.edited.files.is_empty(), |s| {
+                    let files = if changed == 1 { "file" } else { "files" };
+                    s.child(
+                        h_flex()
+                            .id(("changed", t))
+                            .gap(px(6.))
+                            .child(format!("{changed} {files} changed"))
+                            .when(side == 0, |s| {
+                                s.cursor_pointer()
+                                    .hover(|s| s.text_color(ink.text))
+                                    .child(Self::fold(false))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        if this.pane != Some("changes") {
+                                            this.act(Act::Pane("changes"), window, cx)
+                                        }
+                                    }))
+                            }),
+                    )
+                })
+                .when(!answer.is_empty(), |s| {
+                    s.child(
+                        div()
+                            .ml(px(-6.))
+                            .when(!last && !pointed, |s| s.invisible())
+                            .child(
+                                Button::new(("copy", t))
+                                    .ghost()
+                                    .xsmall()
+                                    .child(
+                                        Icon::new(GIcon::Copy).size(px(14.)).text_color(ink.mute),
+                                    )
+                                    .tooltip("Copy")
+                                    .on_click(move |_, _, cx| flash::copy(answer.clone(), cx)),
+                            ),
+                    )
+                })
+                .child({
+                    let starred = conv.bookmarks.contains(&turn.started);
                     div()
-                        .ml(px(-6.))
-                        .when(!last && !pointed, |s| s.invisible())
+                        .when(!starred && !last && !pointed, |s| s.invisible())
                         .child(
-                            Button::new(("copy", t))
+                            Button::new(("bookmark", t))
                                 .ghost()
                                 .xsmall()
-                                .child(Icon::new(GIcon::Copy).size(px(14.)).text_color(ink.mute))
-                                .tooltip("Copy")
-                                .on_click(move |_, _, cx| flash::copy(answer.clone(), cx)),
-                        ),
-                )
-            })
-            .when(again, |s| {
-                s.child(
-                    Button::new(("retry", t))
-                        .ghost()
-                        .xsmall()
-                        .child(
-                            div()
-                                .text_size(ink.size(12.))
-                                .text_color(ink.mute)
-                                .child("Retry"),
+                                .child(
+                                    Icon::new(if starred {
+                                        GIcon::StarFill
+                                    } else {
+                                        GIcon::Star
+                                    })
+                                    .size(px(13.))
+                                    .text_color(if starred { ink.warn } else { ink.mute }),
+                                )
+                                .tooltip(if starred {
+                                    "Remove bookmark"
+                                } else {
+                                    "Bookmark turn"
+                                })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.toggle_bookmark(side, t, cx)
+                                })),
                         )
-                        .tooltip("Run this turn again")
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.at = side;
-                            this.act(Act::Slash("retry".into()), window, cx)
-                        })),
-                )
-            });
+                })
+                .when(again, |s| {
+                    s.child(
+                        Button::new(("retry", t))
+                            .ghost()
+                            .xsmall()
+                            .child(
+                                div()
+                                    .text_size(ink.size(12.))
+                                    .text_color(ink.mute)
+                                    .child("Retry"),
+                            )
+                            .tooltip("Run this turn again")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.at = side;
+                                this.act(Act::Slash("retry".into()), window, cx)
+                            })),
+                    )
+                });
         v_flex()
             .gap(px(8.))
             .children(card)
@@ -2441,11 +2714,28 @@ impl Gray {
                     });
                 let detail = crate::quote::selectable(detail, side, cx).into_any_element();
                 let mut lines = tool.lines(self.prefs.steps().hidden).into_iter();
-                let (_, title, about) = lines.next().unwrap_or_default();
+                let (first_verb, title, about) = lines.next().unwrap_or_default();
+                let glyph = if !tool.failed
+                    && (tool.done || asking)
+                    && matches!(
+                        first_verb,
+                        Some(Verb::View | Verb::Edit | Verb::Write | Verb::Delete)
+                    ) {
+                    file_badge(&about, ink).unwrap_or(glyph)
+                } else {
+                    glyph
+                };
                 let last = lines.len();
                 let more = lines.enumerate().map(|(n, (verb, title, about))| {
                     let fault = tool.fault().filter(|_| n + 1 == last);
                     let icon = verb.map_or(GIcon::Settings, verb_icon);
+                    let sub_glyph = match verb {
+                        Some(Verb::View | Verb::Edit | Verb::Write | Verb::Delete) => {
+                            file_badge(&about, ink)
+                                .unwrap_or_else(|| Icon::new(icon).size(px(14.)).into_any_element())
+                        }
+                        _ => Icon::new(icon).size(px(14.)).into_any_element(),
+                    };
                     h_flex()
                         .h(ink.row(26.))
                         .min_w_0()
@@ -2457,7 +2747,7 @@ impl Gray {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(Icon::new(icon).size(px(14.))),
+                                .child(sub_glyph),
                         )
                         .child(div().flex_none().child(title))
                         .when(!about.is_empty(), |s| {
@@ -2553,7 +2843,8 @@ impl Gray {
         let conv = self.conv_at(side);
         let turn = &conv.turns[t];
         let kind = &turn.items[i].kind;
-        let waiting = matches!(kind, Kind::Tool(tool) if !tool.done) && conv.ask.is_some();
+        let active_step = matches!(kind, Kind::Tool(tool) if !tool.done);
+        let waiting = active_step && conv.ask.is_some();
         let spent = turn.spent(&[i]).filter(|s| !waiting && *s != summary);
         let spoken = matches!(kind, Kind::Relay { .. });
         let summary = if open && spoken {
@@ -2590,7 +2881,16 @@ impl Gray {
                             .justify_center()
                             .child(glyph),
                     )
-                    .child(div().flex_none().child(title))
+                    .child(if active_step && !waiting {
+                        div()
+                            .relative()
+                            .flex_none()
+                            .px(px(4.))
+                            .child(bone(ink.pick).absolute().inset_0().h_full())
+                            .child(div().relative().text_color(ink.text).child(title))
+                    } else {
+                        div().flex_none().child(title)
+                    })
                     .when(!summary.is_empty(), |s| {
                         s.child(
                             div()
@@ -3070,13 +3370,25 @@ impl Gray {
         let sub = self.subagent(conv);
         let stop = (conv.running || sub.is_some_and(|s| s.running)) && empty;
         let entity = cx.entity();
-        let mut files = h_flex().flex_wrap().gap(px(8.)).px(px(14.)).pt(px(14.));
+        let mentions = mentioned_files(&self.typed_in(side, cx));
+        let has_context = !conv.files.is_empty() || !mentions.is_empty();
+        let mut files = h_flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .px(px(14.))
+            .pt(px(12.));
         for (i, path) in conv.files.iter().enumerate() {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
             files = files.child(
                 div()
                     .id(SharedString::from(format!("file-{side}-{i}")))
                     .group("file")
                     .relative()
+                    .tooltip(whole(name))
                     .child(
                         div()
                             .id(SharedString::from(format!("held-{side}-{i}")))
@@ -3088,12 +3400,18 @@ impl Gray {
                                 }
                             }))
                             .child(
-                                div().size(px(56.)).overflow_hidden().child(
-                                    img(remote::picture(path).unwrap_or_default())
-                                        .size_full()
-                                        .aspect_square()
-                                        .object_fit(ObjectFit::Cover),
-                                ),
+                                div()
+                                    .size(px(54.))
+                                    .rounded(ink.round)
+                                    .border(ink.edge)
+                                    .border_color(ink.line)
+                                    .overflow_hidden()
+                                    .child(
+                                        img(remote::picture(path).unwrap_or_default())
+                                            .size_full()
+                                            .aspect_square()
+                                            .object_fit(ObjectFit::Cover),
+                                    ),
                             ),
                     )
                     .child(
@@ -3112,6 +3430,69 @@ impl Gray {
                                         cx.listener(move |this, _, _, cx| this.detach(side, i, cx)),
                                     ),
                             ),
+                    ),
+            );
+        }
+        for (i, ref_path) in mentions.iter().enumerate() {
+            let base = std::path::Path::new(ref_path)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| ref_path.clone());
+            let open_path = {
+                let p = PathBuf::from(ref_path);
+                if p.is_absolute() { p } else { conv.cwd.join(p) }
+            };
+            let drop_token = format!("@{ref_path}");
+            let icon = file_badge(ref_path, &ink).unwrap_or_else(|| {
+                Icon::new(GIcon::File)
+                    .size(px(13.))
+                    .text_color(ink.mute)
+                    .into_any_element()
+            });
+            files = files.child(
+                h_flex()
+                    .id(SharedString::from(format!("ctx-ref-{side}-{i}")))
+                    .group("ctx-ref")
+                    .h(ink.row(26.))
+                    .max_w(px(220.))
+                    .pl(px(6.))
+                    .pr(px(4.))
+                    .gap(px(6.))
+                    .rounded(ink.round)
+                    .border(ink.edge)
+                    .border_color(ink.line)
+                    .bg(ink.frame)
+                    .cursor_pointer()
+                    .tooltip(whole(ref_path.clone()))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.act(Act::File(open_path.clone()), window, cx)
+                    }))
+                    .child(icon)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(ink.size(12.5))
+                            .text_color(ink.text)
+                            .child(base),
+                    )
+                    .child(
+                        Button::new(SharedString::from(format!("drop-ref-{side}-{i}")))
+                            .ghost()
+                            .xsmall()
+                            .icon(Icon::new(GIcon::Close).size(px(11.)).text_color(ink.mute))
+                            .tooltip("Remove reference")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                let cur = this.typed_in(side, cx);
+                                let next = cur
+                                    .replace(&format!("{drop_token} "), "")
+                                    .replace(&format!(" {drop_token}"), "")
+                                    .replace(&drop_token, "");
+                                this.talks[side].composer.update(cx, |ta, cx| {
+                                    ta.set_value(next, window, cx);
+                                });
+                                cx.notify();
+                            })),
                     ),
             );
         }
@@ -3189,6 +3570,29 @@ impl Gray {
                         })),
                 )
             }))
+            .child({
+                let expanded = self.talks[side].expanded;
+                Button::new(("expand-composer", side))
+                    .ghost()
+                    .size(px(28.))
+                    .p_0()
+                    .rounded(ink.round)
+                    .when(expanded, |s| s.bg(ink.pick))
+                    .child(
+                        Icon::new(GIcon::Expand)
+                            .size(px(15.))
+                            .text_color(if expanded { ink.text } else { ink.mute }),
+                    )
+                    .tooltip(if expanded {
+                        "Collapse composer"
+                    } else {
+                        "Expand composer"
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.at = side;
+                        this.act(Act::ExpandComposer, window, cx)
+                    }))
+            })
             .child(div().w(px(4.)))
             .child({
                 let idle = empty && !stop;
@@ -3239,22 +3643,30 @@ impl Gray {
                     .children(self.page_strips(side, &ink, cx))
                     .children(self.chill(side, &ink, cx))
                     .children(self.tray(side, &ink, cx))
-                    .when(!conv.files.is_empty(), |s| s.child(files))
+                    .when(has_context, |s| s.child(files))
                     .children(self.notes(side, cx))
-                    .child(
-                        div().px(px(6.)).pt(px(10.)).pb(px(6.)).child(
-                            Textarea::new(&self.talks[side].composer)
-                                .appearance(false)
-                                .text_size(ink.size(15.))
-                                .aria_label("Message")
-                                .on_paste(move |item, window, cx| {
-                                    entity.update(cx, |this, cx| {
-                                        this.at = side;
-                                        this.paste(item, window, cx)
-                                    })
-                                }),
-                        ),
-                    )
+                    .child({
+                        let expanded = self.talks[side].expanded;
+                        let tall = (self.tall * 0.42).clamp(220., 460.);
+                        div()
+                            .px(px(6.))
+                            .pt(px(10.))
+                            .pb(px(6.))
+                            .when(expanded, |s| s.h(px(tall)).flex().flex_col())
+                            .child(
+                                Textarea::new(&self.talks[side].composer)
+                                    .appearance(false)
+                                    .text_size(ink.size(15.))
+                                    .aria_label("Message")
+                                    .when(expanded, |s| s.h_full().flex_1())
+                                    .on_paste(move |item, window, cx| {
+                                        entity.update(cx, |this, cx| {
+                                            this.at = side;
+                                            this.paste(item, window, cx)
+                                        })
+                                    }),
+                            )
+                    })
                     .child(bar),
             )
             .when(self.prefs.shows("status"), |s| {
@@ -3513,6 +3925,14 @@ impl Gray {
         self.close_gap(side);
         let talk = &self.talks[side];
         let away = !talk.list.is_following_tail() && talk.list.is_scrolled_to_end() == Some(false);
+        let unseen = if away {
+            talk.rows.len().saturating_sub(talk.seen)
+        } else {
+            0
+        };
+        let running = self.conv_at(side).running;
+        let sticky = self.sticky_prompt(side, &ink, cx);
+        let map = self.minimap(side, &ink, cx);
         v_flex()
             .flex_1()
             .min_h_0()
@@ -3530,33 +3950,64 @@ impl Gray {
                     )
                     .child(self.fade_out(cx))
                     .vertical_scrollbar(&list_state)
+                    .children(sticky)
+                    .children(map)
                     .children(self.find_bar(side, cx))
                     .when(away, |s| {
+                        let label = match (running, unseen) {
+                            (true, 0) => "Working".to_string(),
+                            (true, n) => format!("Working · {n} new"),
+                            (false, 0) => "Latest".to_string(),
+                            (false, n) => format!("{n} new"),
+                        };
                         s.child(
                             h_flex()
                                 .absolute()
-                                .bottom(px(8.))
+                                .bottom(px(10.))
                                 .left_0()
                                 .right_0()
                                 .justify_center()
                                 .child(
-                                    self.icon_button(
-                                        ("latest", side),
-                                        GIcon::ArrowDown,
-                                        "Latest",
-                                        Act::Stop,
-                                        cx,
-                                    )
-                                    .bg(ink.pick)
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
+                                    Button::new(("latest", side))
+                                        .ghost()
+                                        .small()
+                                        .rounded(px(999.))
+                                        .px(px(12.))
+                                        .border(ink.edge)
+                                        .border_color(if unseen > 0 { ink.add } else { ink.line })
+                                        .bg(ink.frame)
+                                        .shadow_sm()
+                                        .child(
+                                            h_flex()
+                                                .gap(px(6.))
+                                                .text_size(ink.size(12.5))
+                                                .text_color(if unseen > 0 {
+                                                    ink.text
+                                                } else {
+                                                    ink.mute
+                                                })
+                                                .when(running, |s| s.child(spinner(ink.mute)))
+                                                .when(!running, |s| {
+                                                    s.child(
+                                                        Icon::new(GIcon::ArrowDown)
+                                                            .size(px(13.))
+                                                            .text_color(if unseen > 0 {
+                                                                ink.add
+                                                            } else {
+                                                                ink.mute
+                                                            }),
+                                                    )
+                                                })
+                                                .child(label),
+                                        )
+                                        .on_click(cx.listener(move |this, _, _, cx| {
                                             this.talks[side].place = None;
+                                            this.talks[side].seen = this.talks[side].rows.len();
                                             let list = &this.talks[side].list;
                                             list.set_follow_mode(FollowMode::Tail);
                                             list.scroll_to_end();
                                             cx.notify();
-                                        },
-                                    )),
+                                        })),
                                 ),
                         )
                     }),
@@ -3700,7 +4151,9 @@ impl Gray {
             )
             .on_drop(cx.listener(|this, _: &TermEdge, _, _| this.save_window()))
             .child(self.conversation(side, cx))
-            .children(self.terminal_of(self.conv_at(side), cx))
+            .when(!self.zen, |s| {
+                s.children(self.terminal_of(self.conv_at(side), cx))
+            })
     }
 
     pub fn chooser(&self, hidden: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -3819,7 +4272,18 @@ impl Gray {
             },
             "file" => match &self.viewed {
                 Some((path, shown)) => {
+                    let is_md = path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                        matches!(e.to_ascii_lowercase().as_str(), "md" | "markdown")
+                    });
                     let body = match shown {
+                        Shown::Text(raw, _) if is_md && !self.markdown_source => div()
+                            .id("file-md-preview")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .p(px(20.))
+                            .child(markdown("pane-md-doc", raw, cx))
+                            .into_any_element(),
                         Shown::Text(_, state) => Diff::new(state)
                             .header_visible(false)
                             .change_indicator(DiffChangeIndicator::None)
@@ -3854,10 +4318,78 @@ impl Gray {
                 (self.changes_title(cx), body)
             }
         };
+        let is_md_file = file.as_ref().is_some_and(|p| {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "md" | "markdown"))
+        });
+        let canvas_tab =
+            |tab_id: &'static str, label: &'static str, icon: GIcon, cx: &mut Context<Self>| {
+                let on = id == tab_id;
+                Button::new(SharedString::from(format!("canvas-tab-{tab_id}")))
+                    .ghost()
+                    .xsmall()
+                    .rounded(ink.round)
+                    .px(px(8.))
+                    .when(on, |s| s.bg(ink.pick))
+                    .child(
+                        h_flex()
+                            .gap(px(5.))
+                            .text_size(ink.size(12.))
+                            .text_color(if on { ink.text } else { ink.mute })
+                            .child(Icon::new(icon).size(px(12.)))
+                            .child(label),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if this.pane != Some(tab_id) {
+                            this.act(Act::Pane(tab_id), window, cx)
+                        }
+                    }))
+            };
+        let canvas_bar = h_flex()
+            .flex_none()
+            .h(ink.row(30.))
+            .px(px(10.))
+            .gap(px(4.))
+            .border_b(ink.edge)
+            .border_color(ink.line)
+            .child(canvas_tab("changes", "Changes", GIcon::Columns, cx))
+            .when(self.viewed.is_some(), |s| {
+                s.child(canvas_tab("file", "File", GIcon::FileText, cx))
+            })
+            .child(canvas_tab("browser", "Browser", GIcon::Globe, cx))
+            .when(self.widget.is_some(), |s| {
+                s.child(canvas_tab("widget", "Widget", GIcon::Chart, cx))
+            });
         v_flex()
             .size_full()
             .child(
                 self.topbar(Some(title), hidden, cx)
+                    .when(is_md_file, |s| {
+                        let source = self.markdown_source;
+                        s.child(
+                            Button::new("md-toggle")
+                                .ghost()
+                                .xsmall()
+                                .rounded(ink.round)
+                                .px(px(8.))
+                                .child(
+                                    div()
+                                        .text_size(ink.size(12.))
+                                        .text_color(ink.mute)
+                                        .child(if source { "Preview" } else { "Source" }),
+                                )
+                                .tooltip(if source {
+                                    "Show rendered Markdown"
+                                } else {
+                                    "Show Markdown source"
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.markdown_source = !this.markdown_source;
+                                    cx.notify();
+                                })),
+                        )
+                    })
                     .children(file.into_iter().flat_map(|path| {
                         let shown = if remote::far(&path) { 1 } else { 3 };
                         [
@@ -3888,6 +4420,7 @@ impl Gray {
                     }))
                     .child(self.icon_button("close-pane", GIcon::Close, "Close", Act::Unpane, cx)),
             )
+            .child(canvas_bar)
             .child(body)
             .children(self.commit_bar(id, window, cx))
             .children(self.pr_line(id, cx))
@@ -4096,7 +4629,8 @@ impl Render for Gray {
         if self.tree_of != self.conv_at(0).cwd {
             self.load_tree(cx);
         }
-        let docked = self.sidebar && wide;
+        let zen = self.zen && !self.home && self.settings.is_none();
+        let docked = !zen && self.sidebar && wide;
         let left = self.prefs.sidebar_left();
         let room = full - if docked { self.sidebar_width } else { 0. };
         let hidden = !docked;
@@ -4137,8 +4671,16 @@ impl Render for Gray {
             .flatten();
         let covered_by_art = art.is_some();
         let strip = self.strip(hidden, covered_by_art && bare, cx);
-        let stage = self.stage(false, room, full < TIGHT, window, cx);
-        let drawer = (self.drawer && !wide).then(|| {
+        let stage = if zen {
+            div()
+                .size_full()
+                .flex()
+                .child(self.grid_view(room, cx))
+                .into_any_element()
+        } else {
+            self.stage(false, room, full < TIGHT, window, cx)
+        };
+        let drawer = (!zen && self.drawer && !wide).then(|| {
             div()
                 .absolute()
                 .inset_0()
@@ -4266,7 +4808,7 @@ impl Render for Gray {
                             .when(covered_by_art && bare && self.intro_active(), |s| {
                                 s.child(crate::intro::welcome_wash(ink.page))
                             })
-                            .child(strip)
+                            .when(!zen, |s| s.child(strip))
                             .child(
                                 div()
                                     .relative()
@@ -4276,6 +4818,42 @@ impl Render for Gray {
                                     .rounded(ink.round)
                                     .when(!covered_by_art, |s| s.bg(ink.page))
                                     .child(stage)
+                                    .when(zen, |s| {
+                                        s.child(
+                                            div()
+                                                .absolute()
+                                                .top(px(10.))
+                                                .right(px(12.))
+                                                .opacity(0.45)
+                                                .hover(|s| s.opacity(1.))
+                                                .child(
+                                                    Button::new("exit-zen")
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .rounded(px(999.))
+                                                        .px(px(10.))
+                                                        .border(ink.edge)
+                                                        .border_color(ink.line)
+                                                        .bg(ink.frame)
+                                                        .child(
+                                                            h_flex()
+                                                                .gap(px(5.))
+                                                                .text_size(ink.size(12.))
+                                                                .text_color(ink.mute)
+                                                                .child(
+                                                                    Icon::new(GIcon::Zen)
+                                                                        .size(px(12.)),
+                                                                )
+                                                                .child("Exit Zen"),
+                                                        )
+                                                        .on_click(cx.listener(
+                                                            |this, _, window, cx| {
+                                                                this.act(Act::Zen, window, cx)
+                                                            },
+                                                        )),
+                                                ),
+                                        )
+                                    })
                                     .children(
                                         (self.home || self.settings.is_some())
                                             .then(|| self.landing(0, cx))
@@ -4287,6 +4865,7 @@ impl Render for Gray {
             .when(docked && !left, |s| s.child(self.sidebar(cx)))
             .children(drawer)
             .children(studio)
+            .children(self.inspector_view(cx))
             .children(self.overlay(cx))
             .children(self.undo_view(cx))
             .children(self.lens_view(window, cx))

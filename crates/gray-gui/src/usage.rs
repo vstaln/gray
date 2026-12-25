@@ -63,6 +63,59 @@ fn span(secs: u64) -> String {
     }
 }
 
+fn ring(fraction: f32, track: Hsla, fill: Hsla) -> Div {
+    let frac = fraction.clamp(0., 1.);
+    div().flex_none().size(px(14.)).child(
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                let cx = f32::from(bounds.origin.x) + f32::from(bounds.size.width) * 0.5;
+                let cy = f32::from(bounds.origin.y) + f32::from(bounds.size.height) * 0.5;
+                let outer = f32::from(bounds.size.width).min(f32::from(bounds.size.height)) * 0.46;
+                let inner = outer * 0.66;
+                let steps = 28usize;
+                let draw_arc = |window: &mut Window, end: f32, color: Hsla| {
+                    let segs = ((steps as f32) * end).ceil().max(1.) as usize;
+                    let start_a = -std::f32::consts::FRAC_PI_2;
+                    let total_a = std::f32::consts::TAU * end;
+                    for i in 0..segs {
+                        let a0 = start_a + total_a * (i as f32 / segs as f32);
+                        let a1 = start_a + total_a * ((i + 1) as f32 / segs as f32);
+                        let pts = [
+                            point(
+                                gpui_kit::px(cx + a0.cos() * outer),
+                                gpui_kit::px(cy + a0.sin() * outer),
+                            ),
+                            point(
+                                gpui_kit::px(cx + a1.cos() * outer),
+                                gpui_kit::px(cy + a1.sin() * outer),
+                            ),
+                            point(
+                                gpui_kit::px(cx + a1.cos() * inner),
+                                gpui_kit::px(cy + a1.sin() * inner),
+                            ),
+                            point(
+                                gpui_kit::px(cx + a0.cos() * inner),
+                                gpui_kit::px(cy + a0.sin() * inner),
+                            ),
+                        ];
+                        let mut path = PathBuilder::fill();
+                        path.add_polygon(&pts, true);
+                        if let Ok(built) = path.build() {
+                            window.paint_path(built, color);
+                        }
+                    }
+                };
+                draw_arc(window, 1.0, track);
+                if frac > 0.005 {
+                    draw_arc(window, frac, fill);
+                }
+            },
+        )
+        .size_full(),
+    )
+}
+
 impl Usage {
     fn limits(&mut self, row: &Value) {
         if let Some(window) = row["context_window"].as_f64() {
@@ -258,11 +311,22 @@ impl Gray {
             return None;
         }
         let rows = usage.rows();
-        let color = if usage.full() > 0.85 {
+        let full = usage.full();
+        let color = if full > 0.95 {
+            on.del
+        } else if full > 0.80 {
             on.warn
         } else {
             on.mute
         };
+        let fill_color = if full > 0.95 {
+            on.del
+        } else if full > 0.80 {
+            on.warn
+        } else {
+            on.text.opacity(0.75)
+        };
+        let pct = (full * 100.).round() as u32;
         let context = format!("{} / {}", tokens(usage.used), tokens(usage.window));
         let figure = || h_flex().flex_none().h_full().px(px(7.)).text_color(on.mute);
         let timer = usage.left().map(|left| {
@@ -280,10 +344,17 @@ impl Gray {
             .flex_shrink_1()
             .min_w_0()
             .px(px(1.))
+            .tooltip(format!("{pct}% context used · Click for breakdown"))
             .child(
                 whole_only(on.row(24.))
                     .justify_end()
-                    .child(figure().text_color(color).child(context))
+                    .child(
+                        figure()
+                            .gap(px(6.))
+                            .text_color(color)
+                            .child(ring(full as f32, on.line, fill_color))
+                            .child(context),
+                    )
                     .children(
                         usage
                             .cached

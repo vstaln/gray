@@ -228,3 +228,215 @@ pub fn fate(session: &str, send: &str) -> Fate {
 pub fn withdraw(session: &str, send: &str) -> bool {
     pending(session, send).is_some_and(|path| std::fs::remove_file(path).is_ok())
 }
+
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
+pub struct Preview {
+    pub activity: Option<String>,
+    pub asked: Option<String>,
+    pub replied: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FeedKind {
+    User,
+    Tool,
+    Thinking,
+    Reply,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct FeedItem {
+    pub kind: FeedKind,
+    pub text: String,
+}
+
+pub fn stamp(id: &str) -> Option<Stamp> {
+    let about = std::fs::metadata(sessions().join(format!("{id}.jsonl"))).ok()?;
+    Some((about.len(), about.modified().ok()))
+}
+
+fn clipped(text: &str, max_chars: usize) -> String {
+    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() <= max_chars {
+        collapsed
+    } else {
+        let head: String = collapsed
+            .chars()
+            .take(max_chars.saturating_sub(1))
+            .collect();
+        format!("{head}…")
+    }
+}
+
+fn is_system_text(text: &str) -> bool {
+    let t = text.trim_start();
+    t.starts_with("[Context update]")
+        || t.starts_with("[Background task")
+        || t.starts_with("<kit>")
+        || t.starts_with("[Wake] ")
+}
+
+fn describe_tool(part: &Value) -> String {
+    let name = part["name"].as_str().unwrap_or("tool");
+    let args = &part["args"];
+    let input = if args.is_object() {
+        args
+    } else {
+        &part["input"]
+    };
+    if matches!(name, "bash" | "shell")
+        && let Some(cmd) = input["command"].as_str()
+    {
+        if let Some(deeds) = crate::shell::deeds(cmd) {
+            let line = crate::shell::summary(&deeds);
+            if !line.is_empty() {
+                return clipped(&line, 64);
+            }
+        }
+        let first = cmd.lines().find(|l| !l.trim().is_empty()).unwrap_or(cmd);
+        return clipped(&format!("Running {first}"), 64);
+    }
+    for key in ["path", "file_path", "file", "pattern", "query", "url"] {
+        if let Some(val) = input[key].as_str().filter(|s| !s.is_empty()) {
+            let base = crate::model::base(val);
+            return clipped(&format!("{name} {base}"), 64);
+        }
+    }
+    name.replace(['_', '-'], " ")
+}
+
+pub fn preview(id: &str) -> Preview {
+    let text = tail(&sessions().join(format!("{id}.jsonl"))).unwrap_or_default();
+    let mut out = Preview::default();
+    for line in text.lines().rev() {
+        if out.activity.is_some() && out.asked.is_some() && out.replied.is_some() {
+            break;
+        }
+        let Ok(entry) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let message = &entry["message"];
+        if message["injected"] == true {
+            continue;
+        }
+        let role = message["role"].as_str().unwrap_or_default();
+        let parts = message["content"].as_array();
+        match role {
+            "assistant" => {
+                for part in parts.into_iter().flatten().rev() {
+                    match part["type"].as_str() {
+                        Some("tool_use") if out.activity.is_none() => {
+                            out.activity = Some(describe_tool(part));
+                        }
+                        Some("text") => {
+                            if let Some(t) = part["text"].as_str()
+                                && !t.trim().is_empty()
+                            {
+                                if out.replied.is_none() {
+                                    out.replied = Some(clipped(t, 160));
+                                }
+                                if out.activity.is_none() {
+                                    out.activity = Some("Writing".into());
+                                }
+                            }
+                        }
+                        Some("thinking") if out.activity.is_none() => {
+                            out.activity = Some("Thinking".into());
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            "user" if out.asked.is_none() => {
+                for part in parts.into_iter().flatten() {
+                    if part["type"] == "text"
+                        && let Some(t) = part["text"].as_str()
+                        && !t.trim().is_empty()
+                        && !is_system_text(t)
+                    {
+                        out.asked = Some(clipped(t, 140));
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+pub fn feed(id: &str, max_items: usize) -> Vec<FeedItem> {
+    let text = tail(&sessions().join(format!("{id}.jsonl"))).unwrap_or_default();
+    let mut items = Vec::new();
+    for line in text.lines() {
+        let Ok(entry) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let message = &entry["message"];
+        if message["injected"] == true {
+            continue;
+        }
+        let role = message["role"].as_str().unwrap_or_default();
+        let parts = message["content"].as_array();
+        match role {
+            "user" => {
+                for part in parts.into_iter().flatten() {
+                    if part["type"] == "text"
+                        && let Some(t) = part["text"].as_str()
+                        && !t.trim().is_empty()
+                        && !is_system_text(t)
+                    {
+                        items.push(FeedItem {
+                            kind: FeedKind::User,
+                            text: clipped(t, 280),
+                        });
+                    }
+                }
+            }
+            "assistant" => {
+                for part in parts.into_iter().flatten() {
+                    match part["type"].as_str() {
+                        Some("tool_use") => {
+                            items.push(FeedItem {
+                                kind: FeedKind::Tool,
+                                text: describe_tool(part),
+                            });
+                        }
+                        Some("text") => {
+                            if let Some(t) = part["text"].as_str()
+                                && !t.trim().is_empty()
+                            {
+                                let body = if t.len() > 2400 {
+                                    let head: String = t.chars().take(2400).collect();
+                                    format!("{head}…")
+                                } else {
+                                    t.trim().to_string()
+                                };
+                                items.push(FeedItem {
+                                    kind: FeedKind::Reply,
+                                    text: body,
+                                });
+                            }
+                        }
+                        Some("thinking") => {
+                            if let Some(t) = part["text"].as_str()
+                                && !t.trim().is_empty()
+                            {
+                                items.push(FeedItem {
+                                    kind: FeedKind::Thinking,
+                                    text: clipped(t, 120),
+                                });
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if items.len() > max_items {
+        items.drain(..items.len() - max_items);
+    }
+    items
+}

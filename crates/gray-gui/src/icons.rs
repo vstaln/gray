@@ -51,6 +51,7 @@ icons! {
     ChevronDown "chevron-down",
     ChevronLeft "chevron-left",
     ChevronRight "chevron-right",
+    ChevronUp "chevron-up",
     CircleX "circle-x",
     Clip "clip",
     Clock "clock",
@@ -81,10 +82,13 @@ icons! {
     Settings "settings",
     Square "square",
     SquareTerminal "square-terminal",
+    Star "star",
+    StarFill "star-fill",
     Target "target",
     Theme "theme",
     Undo "undo",
     Working "working",
+    Zen "zen",
 }
 
 pub fn own_path(name: &str) -> std::path::PathBuf {

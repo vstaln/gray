@@ -244,6 +244,8 @@ pub struct Talk {
     pub slack: Pixels,
     pub place: Option<ListOffset>,
     pub drawn: bool,
+    pub seen: usize,
+    pub expanded: bool,
 }
 
 #[derive(Default)]
@@ -307,6 +309,7 @@ pub struct Conv {
     pub isolate: bool,
     pub creating: bool,
     pub setup: Option<setup::Running>,
+    pub bookmarks: BTreeSet<u64>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -445,6 +448,8 @@ pub enum Act {
     Aside(Errand, String),
     Recall(String, Vec<PathBuf>),
     Unstash(String),
+    Zen,
+    ExpandComposer,
 }
 
 #[derive(Clone)]
@@ -593,6 +598,10 @@ pub struct Gray {
     files: Option<(PathBuf, Vec<String>)>,
     pub tree: Vec<Node>,
     pub tree_of: PathBuf,
+    pub zen: bool,
+    pub markdown_source: bool,
+    pub inspector: Option<crate::inspector::Inspector>,
+    pub previews: HashMap<String, (Option<crate::live::Stamp>, crate::live::Preview)>,
     pub tall: f32,
     pub unfolded: BTreeSet<PathBuf>,
     pub viewed: Option<(PathBuf, Shown)>,
@@ -791,6 +800,8 @@ impl Gray {
                 slack: px(0.),
                 place: None,
                 drawn: false,
+                seen: 0,
+                expanded: false,
                 composer: cx.new(|cx| {
                     TextareaState::new(window, cx)
                         .auto_grow(1, 12)
@@ -999,6 +1010,10 @@ impl Gray {
             recall: None,
             find: None,
             dismissed: String::new(),
+            zen: false,
+            markdown_source: false,
+            inspector: None,
+            previews: HashMap::new(),
             sidebar: saved["sidebar"].as_bool().unwrap_or(true),
             sidebar_width: saved["width"]
                 .as_f64()
@@ -1816,6 +1831,8 @@ impl Gray {
             "zoom-out" => return self.zoom(-10., window, cx),
             "zoom-reset" => Act::Set(vec!["zoom"], None),
             "full-screen" => return window.toggle_fullscreen(),
+            "zen" => Act::Zen,
+            "expand-composer" => Act::ExpandComposer,
             "reopen" => {
                 let known = |id: &String| self.sessions.iter().any(|s| s.id == *id);
                 let Some(at) = self.closed.iter().rposition(known) else {
@@ -2056,6 +2073,12 @@ impl Gray {
                     list.splice(head..end, rows.len() - tail - head)
                 });
                 talk.rows = rows;
+            }
+            if talk.list.is_following_tail()
+                || talk.list.is_scrolled_to_end() != Some(false)
+                || talk.rows.len() < talk.seen
+            {
+                talk.seen = talk.rows.len();
             }
             let key = talk.key;
             if self.seen(key)
@@ -2454,6 +2477,8 @@ impl Gray {
                                     let mut turns = model::from_history(items);
                                     crate::limits::restore(conv.session.as_deref(), &mut turns);
                                     crate::edited::restore(conv.session.as_deref(), &mut turns);
+                                    conv.bookmarks =
+                                        crate::bookmarks::load(conv.session.as_deref());
                                     if working == Some(true) {
                                         follow::resume(&mut turns, items);
                                     }
@@ -2533,6 +2558,13 @@ impl Gray {
                         })
                         .collect();
                     this.merge_machines();
+                    let warm: Vec<String> = this
+                        .sessions
+                        .iter()
+                        .take(15)
+                        .map(|s| s.id.clone())
+                        .collect();
+                    this.warm_previews(warm, cx);
                     if let Some(wanted) = &mut this.resume {
                         let known = |id: &String| this.sessions.iter().any(|s| s.id == *id);
                         let newest = this.sessions.first().map(|s| s.id.clone());
@@ -3118,6 +3150,7 @@ impl Gray {
                             let mut turns = model::from_history(items);
                             crate::limits::restore(conv.session.as_deref(), &mut turns);
                             crate::edited::restore(conv.session.as_deref(), &mut turns);
+                            conv.bookmarks = crate::bookmarks::load(conv.session.as_deref());
                             if turns.len() == conv.turns.len() {
                                 for (new, old) in turns.iter_mut().zip(&mut conv.turns) {
                                     new.open = old.open;
@@ -4143,6 +4176,11 @@ impl Gray {
         if self.picker.is_none() && self.renaming.is_none() && self.find_close(window, cx) {
             return;
         }
+        if self.inspector.take().is_some() {
+            self.refocus(window, cx);
+            cx.notify();
+            return;
+        }
         if self.job.take().is_some() {
             self.sync(cx);
         } else if self.renaming.take().is_some()
@@ -4201,6 +4239,9 @@ impl Gray {
             cx.notify();
         } else if self.pane.is_some() && !self.home {
             self.act(Act::Unpane, window, cx);
+        } else if self.zen {
+            self.zen = false;
+            cx.notify();
         }
     }
 
@@ -4601,6 +4642,16 @@ impl Gray {
                     self.sidebar = !self.sidebar;
                     self.save_window();
                 }
+            }
+            Act::Zen => {
+                self.zen = !self.zen;
+                cx.notify();
+            }
+            Act::ExpandComposer => {
+                let side = self.at;
+                self.talks[side].expanded = !self.talks[side].expanded;
+                self.focus_composer(side, window, cx);
+                cx.notify();
             }
             Act::Tabbed(id) => {
                 self.apart = true;
@@ -5317,6 +5368,77 @@ impl Gray {
         self.conv_mut().recall(&[q], Back::Drop);
         self.unsent(q);
         self.sync(cx);
+    }
+
+    pub fn move_queued(&mut self, side: usize, q: usize, delta: isize, cx: &mut Context<Self>) {
+        self.at = side;
+        let conv = self.conv_mut();
+        let target = q as isize + delta;
+        if target < 0 || (target as usize) >= conv.queued.len() {
+            return;
+        }
+        let target = target as usize;
+        let movable = |p: &Prompt| !p.passing() && !p.sent && p.relay.is_none();
+        if movable(&conv.queued[q]) && movable(&conv.queued[target]) {
+            conv.queued.swap(q, target);
+            self.sync(cx);
+        }
+    }
+
+    pub fn warm_previews(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+        if ids.is_empty() {
+            return;
+        }
+        let known: HashMap<String, Option<live::Stamp>> = ids
+            .iter()
+            .filter_map(|id| self.previews.get(id).map(|(s, _)| (id.clone(), *s)))
+            .collect();
+        let task = cx.background_executor().spawn(async move {
+            let mut updates = Vec::new();
+            for id in ids {
+                let stamp = live::stamp(&id);
+                if stamp.is_some() && known.get(&id).copied().flatten() == stamp {
+                    continue;
+                }
+                updates.push((id.clone(), stamp, live::preview(&id)));
+            }
+            updates
+        });
+        cx.spawn(async move |this, cx| {
+            let updates = task.await;
+            if updates.is_empty() {
+                return;
+            }
+            let _ = this.update(cx, |this, cx| {
+                for (id, stamp, preview) in updates {
+                    this.previews.insert(id, (stamp, preview));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn ensure_preview(&mut self, id: String, cx: &mut Context<Self>) {
+        let prev_stamp = self.previews.get(&id).and_then(|(s, _)| *s);
+        let id_bg = id.clone();
+        let task = cx.background_executor().spawn(async move {
+            let stamp = live::stamp(&id_bg);
+            if stamp.is_some() && stamp == prev_stamp {
+                return None;
+            }
+            Some((stamp, live::preview(&id_bg)))
+        });
+        cx.spawn(async move |this, cx| {
+            let Some((stamp, preview)) = task.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.previews.insert(id, (stamp, preview));
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn unsent(&mut self, q: usize) -> Option<Prompt> {

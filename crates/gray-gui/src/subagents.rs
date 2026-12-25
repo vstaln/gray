@@ -34,12 +34,12 @@ pub struct Subagent {
     pub running: bool,
     pub managed: bool,
     pub machine: Option<String>,
-    status: String,
-    activity: String,
-    error: String,
-    time: String,
-    model: String,
-    task: String,
+    pub(crate) status: String,
+    pub(crate) activity: String,
+    pub(crate) error: String,
+    pub(crate) time: String,
+    pub(crate) model: String,
+    pub(crate) task: String,
 }
 
 impl Subagent {
@@ -62,7 +62,7 @@ impl Subagent {
         }
     }
 
-    fn state(&self) -> &str {
+    pub(crate) fn state(&self) -> &str {
         match self.status.as_str() {
             "running" => "Working",
             "completed" => "Finished",
@@ -77,11 +77,22 @@ impl Subagent {
         }
     }
 
-    fn icon(&self) -> GIcon {
+    pub(crate) fn icon(&self) -> GIcon {
         match self.status.as_str() {
             "completed" => GIcon::Check,
             _ if self.running => GIcon::Working,
             _ => GIcon::Close,
+        }
+    }
+
+    pub(crate) fn live_activity(&self) -> String {
+        let first = self.activity.lines().next().unwrap_or_default().trim();
+        if !first.is_empty() {
+            first.to_string()
+        } else if self.running {
+            self.state().to_string()
+        } else {
+            String::new()
         }
     }
 
@@ -371,25 +382,30 @@ impl Gray {
                 .text_size(ink.size(13.))
                 .text_color(ink.mute)
                 .hover(|s| s.bg(ink.hover).text_color(ink.text))
-                .on_click(cx.listener(move |this, _, window, cx| {
+                .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                     this.at = side;
-                    this.act(Act::Subagent(run.clone()), window, cx)
+                    if ev.modifiers().shift {
+                        this.act(Act::Subagent(run.clone()), window, cx)
+                    } else {
+                        this.inspect_subagent(&run, window, cx)
+                    }
                 }))
                 .child(
                     div()
                         .flex_none()
-                        .max_w(relative(0.5))
+                        .max_w(relative(0.35))
                         .truncate()
+                        .text_color(ink.text)
                         .child(s.name.clone()),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .opacity(0.7)
-                        .child(s.model.clone()),
-                )
+                .child(div().flex_1().min_w_0().truncate().opacity(0.75).child({
+                    let act = s.live_activity();
+                    if !act.is_empty() {
+                        act
+                    } else {
+                        s.model.clone()
+                    }
+                }))
                 .child(div().flex_none().child(s.time.clone()))
         });
         let rows: Vec<_> = rows.collect();
@@ -612,4 +628,12 @@ fn counted(count: usize) -> String {
         1 => "1 subagent".into(),
         _ => format!("{count} subagents"),
     }
+}
+
+pub fn send_order(sub: &Subagent, cwd: &Path, said: Option<&str>) -> Result<(), String> {
+    let cwd = place(cwd);
+    order(sub, &cwd, said.map(|t| (t, &[][..]))).map_err(|why| match why.lasting {
+        true => follow::unsent(bare(why)),
+        false => why.text,
+    })
 }
