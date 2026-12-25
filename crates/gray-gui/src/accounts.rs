@@ -120,6 +120,7 @@ fn serves(provider: &Value, id: &str) -> bool {
 fn serving(provider: &Value) -> Option<&Value> {
     rows(&provider["accounts"])
         .find(|a| a["serving"] == true)
+        .or_else(|| rows(&provider["accounts"]).find(|a| a["pinned"] == true))
         .or_else(|| rows(&provider["accounts"]).next())
 }
 
@@ -439,14 +440,14 @@ impl Gray {
         let id = text_of(provider, "id");
         let name = named(provider);
         let mut accounts: Vec<&Value> = rows(&provider["accounts"]).collect();
-        let now = accounts.iter().find(|a| a["serving"] == true)?;
+        let now = serving(provider)?;
         let now = text_of(now, "label");
         let many = accounts.len() > 1;
         accounts.retain(|a| !self.hides(&key(provider, a)));
         if self.hides(&id) || accounts.is_empty() {
             return None;
         }
-        accounts.sort_by_key(|a| a["serving"] != true);
+        accounts.sort_by_key(|a| (a["serving"] != true, a["pinned"] != true));
         let busy = self.accounts.changing.is_some();
         let press = |name: &'static str, what: Account, cx: &mut Context<Self>| {
             let key = match &what {
@@ -538,7 +539,7 @@ impl Gray {
                         cx,
                     ))
                 })
-                .when(!gone && account["serving"] != true, |s| {
+                .when(!gone && account["serving"] != true && account["pinned"] != true, |s| {
                     s.child(press("Use", Account::Use(id.clone(), label.clone()), cx))
                 });
             out = out
