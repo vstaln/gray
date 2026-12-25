@@ -1455,7 +1455,7 @@ impl Gray {
                         Button::new(("carry", side))
                             .ghost()
                             .small()
-                            .label("Continue in new chat")
+                            .label("Continue fresh")
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.carry_on(side, window, cx)
                             })),
@@ -1934,8 +1934,13 @@ impl Gray {
                                 h_flex()
                                     .flex_none()
                                     .gap(px(8.))
-                                    .child(div().text_color(ink.text).child("Context compacted"))
-                                    .when(shrunk.before > 0., |s| {
+                                    .child(div().text_color(ink.text).child(
+                                        match shrunk.after > 0. {
+                                            true => "Context compacted",
+                                            false => "Continued from a short note",
+                                        },
+                                    ))
+                                    .when(shrunk.before > 0. && shrunk.after > 0., |s| {
                                         s.child(format!(
                                             "{} to {}",
                                             tokens(shrunk.before),

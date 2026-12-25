@@ -4897,11 +4897,31 @@ impl Gray {
         mine.then(|| queued.remove(q))
     }
 
+    fn continues(&self, line: &str) -> Option<String> {
+        let mut words = line.split_whitespace();
+        words.next().filter(|name| *name == "continue")?;
+        let conv = self.conv();
+        let named = words.next();
+        let named = named.and_then(|id| self.sessions.iter().find(|s| s.id == id));
+        let latest = || {
+            self.sessions
+                .iter()
+                .filter(|s| conv.blank() && s.cwd == conv.cwd)
+                .filter(|s| !self.archived.contains(&s.id) && self.main.as_ref() != Some(&s.id))
+                .max_by_key(|s| s.at)
+        };
+        let chat = named.or_else(latest)?;
+        (conv.session.as_ref() != Some(&chat.id)).then(|| chat.id.clone())
+    }
+
     fn run_command(&mut self, line: &str, window: &mut Window, cx: &mut Context<Self>) {
         let key = self.talks[self.at].key;
         self.home = false;
         let line = line.trim();
         let name = line.split_whitespace().next().unwrap_or_default();
+        if let Some(chat) = self.continues(line) {
+            return self.page_run_in(chat, format!("/{line}"), window, cx);
+        }
         if self.refuse(key, &format!("Run /{name}"), window, cx) {
             return;
         }

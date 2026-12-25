@@ -302,6 +302,21 @@ pub(crate) async fn dispatch_command(
             }
             Flow::Continue
         }
+        ReplCommand::Carry(note) => {
+            let shared = tui.as_ref().map(|(s, _)| s);
+            if super::session::start_over(agent.as_mut(), session_state, pending_history, shared)
+                .await
+            {
+                if let Some(shared) = shared {
+                    shared
+                        .lock()
+                        .expect("tui lock")
+                        .push_user_prompt(&note, &[], true);
+                }
+                *pending_command = Some(ReplCommand::Prompt(note));
+            }
+            Flow::Continue
+        }
         ReplCommand::Undo | ReplCommand::Retry => {
             if let Some(text) = handle_undo(
                 matches!(cmd, ReplCommand::Retry),
