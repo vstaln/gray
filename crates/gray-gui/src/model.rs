@@ -37,6 +37,7 @@ pub struct Tool {
     pub tail: Vec<String>,
     pub images: Vec<Picture>,
     deeds: Option<Deeds>,
+    pub draft: bool,
 }
 
 pub enum Kind {
@@ -234,10 +235,11 @@ impl Tool {
             failed: v["is_error"] == true && !text_of(v, "output").starts_with(CANCELLED),
             done: false,
             elapsed_ms: v["elapsed_ms"].as_u64(),
-            began: now(),
+            began: v["at"].as_u64().unwrap_or_else(now),
             tail: Vec::new(),
             images: pictures_of(&v["images"]),
             deeds: None,
+            draft: false,
         };
         tool.deeds = tool.done_by();
         tool
@@ -386,6 +388,17 @@ impl Tool {
     }
 
     pub fn doing(&self) -> (String, String) {
+        if self.draft {
+            let path = ["path", "file_path"]
+                .iter()
+                .find_map(|key| self.args[*key].as_str());
+            let what = match path {
+                Some(path) => base(path),
+                None if self.title() == "Run" => "a command".into(),
+                None => self.title(),
+            };
+            return ("Writing".into(), what);
+        }
         if let Some(mut deeds) = self.deeds.clone() {
             deeds.sort_by_key(|(verb, _)| verb.kind() != COMMANDS);
             let (verb, what) = &deeds[0];
@@ -444,6 +457,33 @@ fn exit_of(v: &Value) -> Option<String> {
         _ => return None,
     };
     (label != "exit 0").then_some(label)
+}
+
+const DRAFT: usize = 8;
+
+fn partial(json: &str, key: &str) -> Option<String> {
+    let (_, rest) = json.split_once(&format!("\"{key}\""))?;
+    let rest = rest.trim_start().strip_prefix(':')?.trim_start();
+    let mut chars = rest.strip_prefix('"')?.chars();
+    let mut out = String::new();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => break,
+            '\\' => match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some('r') => {}
+                Some('u') => {
+                    let code: String = chars.by_ref().take(4).collect();
+                    out.extend(u32::from_str_radix(&code, 16).ok().and_then(char::from_u32));
+                }
+                Some(other) => out.push(other),
+                None => break,
+            },
+            c => out.push(c),
+        }
+    }
+    Some(out)
 }
 
 fn args_of(v: &Value) -> Value {
@@ -660,6 +700,9 @@ impl Turn {
             }
         };
         if !row["args"].is_null() {
+            if std::mem::take(&mut tool.draft) {
+                tool.tail.clear();
+            }
             tool.args = args_of(&row["args"]);
             tool.deeds = tool.done_by();
         }
@@ -673,9 +716,43 @@ impl Turn {
             tool.exit = exit_of(&row["exit"]);
             tool.failed = (row["is_error"] == true || tool.exit.is_some())
                 && !tool.output.starts_with(CANCELLED);
-            tool.elapsed_ms = elapsed_ms;
+            let live = row["type"] == "tool_result";
+            tool.elapsed_ms = elapsed_ms.or_else(|| live.then(|| now().saturating_sub(tool.began)));
             tool.done = true;
         }
+    }
+
+    pub fn drafting(&mut self, row: &Value) {
+        let id = text_of(row, "id");
+        let tool = self.items.iter_mut().rev().find_map(|i| match &mut i.kind {
+            Kind::Tool(tool) if tool.id == id && !tool.done => Some(tool),
+            _ => None,
+        });
+        let Some(tool) = tool else { return };
+        let so_far = text_of(row, "args_so_far");
+        let written = ["command", "content", "new_string", "new_str", "patch"]
+            .iter()
+            .find_map(|key| Some((*key, partial(&so_far, key)?)));
+        let mut args = serde_json::Map::new();
+        for key in ["path", "file_path"] {
+            if let Some(path) = partial(&so_far, key) {
+                args.insert(key.into(), path.into());
+            }
+        }
+        tool.draft = true;
+        tool.tail.clear();
+        if let Some((key, text)) = written {
+            let mut last: Vec<String> = text
+                .lines()
+                .rev()
+                .take(DRAFT)
+                .map(|l| l.replace('\t', "    ").chars().take(200).collect())
+                .collect();
+            last.reverse();
+            tool.tail = last;
+            args.insert(key.into(), text.into());
+        }
+        tool.args = args.into();
     }
 
     pub fn printed(&mut self, row: &Value) {
@@ -948,6 +1025,27 @@ impl Turn {
             Kind::Tool(tool) => tool.done,
             _ => !self.running || i + 1 < self.items.len(),
         }
+    }
+
+    pub fn spent(&self, group: &[usize]) -> Option<String> {
+        let mut spans: Vec<(u64, u64)> = group
+            .iter()
+            .filter_map(|i| match &self.items[*i].kind {
+                Kind::Tool(tool) if tool.done => Some((tool.began, tool.elapsed_ms?)),
+                Kind::Tool(tool) if self.running && !tool.draft => {
+                    Some((tool.began, now().saturating_sub(tool.began)))
+                }
+                _ => None,
+            })
+            .map(|(began, ms)| (began, began + ms))
+            .collect();
+        spans.sort_unstable();
+        let (mut total, mut reached) = (0, 0);
+        for (from, to) in spans {
+            total += to.saturating_sub(from.max(reached));
+            reached = reached.max(to);
+        }
+        (total >= 1000).then(|| took(total))
     }
 
     pub fn tally(&self, group: &[usize]) -> Tally {

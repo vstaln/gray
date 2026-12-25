@@ -360,6 +360,13 @@ fn faulted(said: String, ink: &Ink) -> Div {
     div().flex_none().text_color(ink.del).child(said)
 }
 
+fn timed(said: String, ink: &Ink) -> Div {
+    div()
+        .flex_none()
+        .text_color(ink.mute.opacity(0.7))
+        .child(said)
+}
+
 fn ruled(said: &'static str, ink: &Ink) -> AnyElement {
     let line = || div().flex_1().h(px(1.)).bg(ink.line);
     h_flex()
@@ -1674,7 +1681,12 @@ impl Gray {
         let waiting = turn.running && conv.ask.is_some();
         let steps = self.prefs.steps();
         let open = turn.opened(steps);
+        let listed = turn.items.iter().enumerate().any(|(i, item)| {
+            matches!(&item.kind, Kind::Tool(tool) if !tool.done)
+                && self.talks[side].rows.contains(&Row::Item(t, i))
+        });
         let (said, subject) = match turn.running {
+            true if listed && !waiting => ("Working".into(), String::new()),
             _ if waiting => ("Waiting for your answer".into(), String::new()),
             true => turn.current(),
             false => (turn.headline(), String::new()),
@@ -1779,6 +1791,9 @@ impl Gray {
         }
         let open = turn.spread(&group, steps);
         let tally = turn.tally(&group);
+        let spent = turn
+            .spent(&group)
+            .filter(|_| !turn.running || self.conv_at(side).ask.is_none());
         let reports = !turn.reports(i).is_empty();
         let said = match tally.said() {
             _ if reports => turn.reports_said(&group),
@@ -1823,7 +1838,8 @@ impl Gray {
                         .text_color(ink.del)
                         .child(format!("{} failed", tally.failed)),
                 )
-            });
+            })
+            .children(spent.map(|s| timed(s, ink)));
         v_flex()
             .child(line)
             .when(!open && !images.is_empty(), |s| {
@@ -2496,7 +2512,11 @@ impl Gray {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let open = self.unfolded(side, t, i);
-        let kind = &self.conv_at(side).turns[t].items[i].kind;
+        let conv = self.conv_at(side);
+        let turn = &conv.turns[t];
+        let kind = &turn.items[i].kind;
+        let waiting = matches!(kind, Kind::Tool(tool) if !tool.done) && conv.ask.is_some();
+        let spent = turn.spent(&[i]).filter(|s| !waiting && *s != summary);
         let spoken = matches!(kind, Kind::Relay { .. });
         let summary = if open && spoken {
             String::new()
@@ -2548,6 +2568,7 @@ impl Gray {
                         )
                     })
                     .children(fault.map(|f| faulted(f, ink)))
+                    .children(spent.map(|s| timed(s, ink)))
                     .child(Self::chevron(open, "step", ink)),
             )
             .when(!under.is_empty(), |s| {
@@ -3422,7 +3443,13 @@ impl Gray {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(spinner(ink.mute).small())
+                .child(match self.prefs.flag(&["loading_logo"], true) {
+                    true => {
+                        let width = (self.tall * 0.3).clamp(96., 220.);
+                        crate::intro::loading_mark(width, ink.text)
+                    }
+                    false => spinner(ink.mute).small().into_any_element(),
+                })
                 .into_any_element();
         }
         let talk = &self.talks[side];
@@ -3430,6 +3457,8 @@ impl Gray {
             return self.welcome(side, cx).into_any_element();
         }
         let list_state = talk.list.clone();
+        self.close_gap(side);
+        let talk = &self.talks[side];
         let away = !talk.list.is_following_tail() && talk.list.is_scrolled_to_end() == Some(false);
         v_flex()
             .flex_1()
@@ -3574,7 +3603,7 @@ impl Gray {
                     .when(!self.paired() && self.tall >= 480., |s| {
                         let width = if self.tall < 600. { 112. } else { 160. };
                         let chat = self.play_intro.then(|| self.conv_at(side).key);
-                        s.child(crate::intro::welcome_mark(width, ink.text, ink.page, chat))
+                        s.child(crate::intro::welcome_mark(width, ink.text, chat))
                     }),
             )
             .child(

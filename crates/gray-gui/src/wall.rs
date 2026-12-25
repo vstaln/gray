@@ -18,7 +18,7 @@ use crate::view::whole;
 use crate::wallpaper::{Bytes, STRENGTH, Source, Wallpaper, shelve};
 use crate::{palette, recipe};
 
-const BRIGHT: [f32; 2] = [0.35, 0.75];
+const BRIGHT: [f32; 2] = [0.25, 0.45];
 const FAINT: [f32; 2] = [0.1, 0.13];
 const OWN: &str = "Your picture";
 

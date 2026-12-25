@@ -8,6 +8,8 @@ use crate::theme::px;
 
 const TOTAL_MS: u64 = 2200;
 const WASH_MS: u64 = 500;
+const LOADING_MS: u64 = 2000;
+const LOADING_FADE_MS: f32 = 350.0;
 const DRAW_START_MS: f32 = 150.0;
 const DRAW_END_MS: f32 = 1050.0;
 const SETTLE_END_MS: f32 = 1200.0;
@@ -287,23 +289,31 @@ pub fn welcome_wash(page: Hsla) -> AnyElement {
         .into_any_element()
 }
 
-pub fn welcome_mark(width: f32, color: Hsla, halo: Hsla, chat: Option<usize>) -> AnyElement {
+pub fn loading_mark(width: f32, color: Hsla) -> AnyElement {
+    div()
+        .w(px(width))
+        .h(px(width * (139.0 / 160.0)))
+        .with_animation(
+            "loading-mark",
+            Animation::new(Duration::from_millis(LOADING_MS)).repeat(),
+            move |s, at| {
+                let ms = at * LOADING_MS as f32;
+                let left = (LOADING_MS as f32 - ms) / LOADING_FADE_MS;
+                s.opacity(left.clamp(0.0, 1.0))
+                    .child(mark((ms / SETTLE_END_MS).min(1.0), color))
+            },
+        )
+        .into_any_element()
+}
+
+pub fn welcome_mark(width: f32, color: Hsla, chat: Option<usize>) -> AnyElement {
     let height = width * (139.0 / 160.0);
     let plate = div()
         .flex_none()
         .size(px(width * 1.3))
         .flex()
         .items_center()
-        .justify_center()
-        .rounded_full()
-        .bg(halo.opacity(0.55))
-        .shadow(vec![BoxShadow {
-            color: halo.opacity(0.55),
-            offset: point(gpui_kit::px(0.), gpui_kit::px(0.)),
-            blur_radius: px(width * 0.3),
-            spread_radius: px(width * 0.05),
-            inset: false,
-        }]);
+        .justify_center();
     let sized = div().w(px(width)).h(px(height));
     match chat {
         Some(chat) => plate

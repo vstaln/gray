@@ -516,6 +516,16 @@ impl Gray {
                 ink,
             ))
             .child(row(
+                "Gray logo while a chat loads",
+                self.switch(
+                    "Gray logo while a chat loads",
+                    vec!["loading_logo"],
+                    self.prefs.flag(&["loading_logo"], true),
+                    cx,
+                ),
+                ink,
+            ))
+            .child(row(
                 "Warn before sending a large chat again",
                 self.switch(
                     "Warn before sending a large chat again",
