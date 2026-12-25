@@ -1796,8 +1796,8 @@ impl Gray {
                     s.child(
                         h_flex()
                             .flex_none()
-                            .invisible()
-                            .group_hover("queued", |s| s.visible())
+                            .opacity(0.6)
+                            .group_hover("queued", |s| s.opacity(1.))
                             .when(ours && conv.running, |s| {
                                 s.child(
                                     tool("now", GIcon::ArrowUp, "Interrupt and send now").on_click(
