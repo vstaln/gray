@@ -968,7 +968,7 @@ impl Turn {
         let headed = !self.running && !self.interrupted && (self.failed || foldable);
         let told = self.running || !foldable || self.opened(steps);
         let groups = self.groups(steps);
-        let single = !self.running && groups.len() == 1;
+        let single = !self.running && !self.interrupted && groups.len() == 1;
         let mut groups = groups.into_iter().peekable();
         let mut head = !headed;
         let mut past = 0;
