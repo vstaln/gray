@@ -294,6 +294,12 @@ Ctrl+F searches the open chat, also inside closed steps, and opens the step a
 match is in. Enter or Down goes to the next match, Shift+Enter or Up to the one
 before, and Escape closes the search. The shortcut is named `find`.
 
+### Large pastes
+
+Pasting 32 KiB of text or more, or anything that would take the message past
+120,000 characters, saves the text as a `.txt` file in `~/.gray/gui/pasted` and
+attaches it. Ctrl+Shift+V (Cmd+Shift+V on macOS) pastes it into the box instead.
+
 ### Earlier messages
 
 Up in an empty message box brings back your last message in the open chat, and

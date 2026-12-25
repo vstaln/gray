@@ -33,6 +33,7 @@ use crate::machines::{self, Machines};
 use crate::model::{self, Fold, Kind, Level, Row, Shrunk, Turn, clock, day, text_of};
 use crate::pages::{self, Pages};
 use crate::parcel;
+use crate::paste::PasteInline;
 use crate::plugins::{self, Field, Plugin};
 use crate::prefs::{self, COMMANDS, Prefs, Shortcut, ZOOM};
 use crate::recall::{self, Recall};
@@ -59,6 +60,11 @@ pub struct Run(pub SharedString);
 fn bind_keys(base: &[KeyBinding], prefs: &Prefs, cx: &mut App) {
     cx.clear_key_bindings();
     cx.bind_keys(base.to_vec());
+    cx.bind_keys([KeyBinding::new(
+        "secondary-shift-v",
+        PasteInline,
+        Some("Input"),
+    )]);
     for context in [None, Some("Input")] {
         cx.bind_keys(prefs.shortcuts().into_iter().filter_map(|s| {
             let run = Run(s.id.into());
@@ -4857,7 +4863,9 @@ impl Gray {
                     self.attach(paths.paths(), window, cx);
                     taken = true;
                 }
-                ClipboardEntry::String(_) => {}
+                ClipboardEntry::String(said) => {
+                    taken |= self.paste_long(said.text(), window, cx);
+                }
             }
         }
         taken

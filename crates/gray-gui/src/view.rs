@@ -4133,6 +4133,7 @@ impl Render for Gray {
             .capture_key_down(cx.listener(|this, _, _, cx| this.skip_intro(cx)))
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.skip_intro(cx)))
             .capture_action(cx.listener(Self::copying))
+            .on_action(cx.listener(Self::paste_inline))
             .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
                 if this.move_pick(-1, cx)
                     || this.find_arrow(-1, window, cx)
