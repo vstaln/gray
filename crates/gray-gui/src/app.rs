@@ -15,6 +15,7 @@ use crate::accounts::{Account, Accounts};
 use crate::actions::{self, Job};
 use crate::aside::{Aside, Errand};
 use crate::basics;
+use crate::browser::{self, Browser};
 use crate::changes::{self, Note, Review};
 use crate::connect::{Joining, OFFERS};
 use crate::content::Seek;
@@ -95,6 +96,8 @@ fn bind_keys(base: &[KeyBinding], prefs: &Prefs, cx: &mut App) {
     cx.bind_keys(
         ["escape", "tab", "shift-tab"].map(|keys| KeyBinding::new(keys, NoAction, inside)),
     );
+    let page = EDITING.into_iter().chain(["escape", "tab", "shift-tab"]);
+    cx.bind_keys(page.map(|keys| KeyBinding::new(keys, NoAction, Some("Browser"))));
     let menus = base.iter().filter(|b| {
         matches!(b.predicate().as_deref(), Some(KeyBindingContextPredicate::Identifier(n)) if n == "PopupMenu")
     });
@@ -353,6 +356,7 @@ pub enum Act {
     Home,
     Show(usize),
     Pane(&'static str),
+    Visit(String),
     Page(String),
     PageDo(String, Vec<String>, bool),
     PageEdit(String, Vec<String>, String, String),
@@ -529,6 +533,8 @@ pub struct Gray {
     pub sidebar_width: f32,
     pub drawer: bool,
     pub pane: Option<&'static str>,
+    pub browser: Option<Entity<Browser>>,
+    _browser_heard: Option<Subscription>,
     minute: u64,
     pub stopping: HashMap<String, Option<String>>,
     pub stop_asked: Option<Instant>,
@@ -793,7 +799,10 @@ impl Gray {
             .collect();
         let mut subs = vec![
             cx.observe(&finder, |_, _, cx| cx.notify()),
-            cx.on_app_quit(|this, _| {
+            cx.on_app_quit(|this, cx| {
+                if let Some(browser) = &this.browser {
+                    browser.update(cx, |browser, _| browser.stop());
+                }
                 let _ = this.keep_now();
                 let _ = std::fs::remove_dir_all(git::scratch());
                 async {}
@@ -980,6 +989,8 @@ impl Gray {
                 .map_or(SIDEBAR, |w| sidebar_width(w as f32)),
             drawer: false,
             pane: None,
+            browser: None,
+            _browser_heard: None,
             pane_width: saved["pane"].as_f64().map_or(PANE, |w| w.max(300.) as f32),
             drawer_height: saved["terminal"].as_f64().unwrap_or(260.) as f32,
             painted: (0., 0., false),
@@ -1587,6 +1598,50 @@ impl Gray {
         .detach();
     }
 
+    fn open_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<Browser> {
+        let browser = match &self.browser {
+            Some(browser) => browser.clone(),
+            None => {
+                let browser = cx.new(|cx| Browser::new(window, cx));
+                self._browser_heard = Some(cx.subscribe_in(
+                    &browser,
+                    window,
+                    |this, _, said, window, cx| match said {
+                        browser::Said::Attach(png, block) => {
+                            this.attach_page(png, block, window, cx)
+                        }
+                    },
+                ));
+                self.browser = Some(browser.clone());
+                browser
+            }
+        };
+        let folder = worktree::project_of(&self.conv().cwd);
+        browser.update(cx, |browser, cx| browser.open(folder, window, cx));
+        browser
+    }
+
+    fn attach_page(
+        &mut self,
+        png: &[u8],
+        block: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dir = crate::data_dir().join("pasted");
+        let path = dir.join(format!("page-{}-{}.png", model::now(), png.len()));
+        let written = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, png));
+        if let Err(e) = written {
+            return complain(format!("The picture could not be saved: {e}"), window, cx);
+        }
+        self.attach(&[path], window, cx);
+        let typed = self.typed_in(self.at, cx);
+        let gap = if typed.trim().is_empty() { "" } else { "\n\n" };
+        let text = format!("{}{gap}{block}\n\n", typed.trim_end());
+        self.fill(&text, window, cx);
+        self.sync(cx);
+    }
+
     pub fn refocus(&self, window: &mut Window, cx: &mut Context<Self>) {
         if self.settings.is_some() {
             return self.settings_focus.focus(window, cx);
@@ -1612,6 +1667,12 @@ impl Gray {
         if let Some(name) = id.strip_prefix('/') {
             self.settings = None;
             return self.act(Act::Slash(name.into()), window, cx);
+        }
+        if let Some(url) = id.strip_prefix("visit:") {
+            if self.browser.is_none() && browser::find().is_none() {
+                return cx.open_url(url);
+            }
+            return self.act(Act::Visit(url.into()), window, cx);
         }
         let act = match id {
             "search" => Act::Pick(Kinds::Everything),
@@ -1654,6 +1715,7 @@ impl Gray {
             "split" => Act::Split(Way::Right),
             "split-down" => Act::Split(Way::Down),
             "changes" => Act::Pane("changes"),
+            "browser" => Act::Pane("browser"),
             "jobs" => Act::Pane("jobs"),
             "usage" => {
                 self.detail = self.conv().usage.known().then_some(self.at);
@@ -4111,6 +4173,12 @@ impl Gray {
         {
             open.update(cx, |state, cx| state.set_open(false, cx));
             self.refocus(window, cx);
+        } else if let Some(browser) = &self.browser
+            && self.pane == Some("browser")
+            && !self.home
+            && self.settings.is_none()
+            && browser.update(cx, |browser, cx| browser.escape(window, cx))
+        {
         } else if self.settings.is_some() {
             self.act(Act::Settings, window, cx);
         } else if self.conv().running && !self.home {
@@ -4296,6 +4364,17 @@ impl Gray {
                 self.review.pr.stale = true;
                 self.refresh_changes(cx);
                 self.refocus(window, cx);
+                if id == "browser" && !open {
+                    self.open_browser(window, cx);
+                }
+            }
+            Act::Visit(url) => {
+                self.home = false;
+                self.settings = None;
+                self.pane = Some("browser");
+                self.refocus(window, cx);
+                let browser = self.open_browser(window, cx);
+                browser.update(cx, |browser, cx| browser.navigate(url, cx));
             }
             Act::Page(id) => self.show_page(id, window, cx),
             Act::PageDo(id, argv, sure) => self.page_do(id, argv, sure, window, cx),
