@@ -15,7 +15,7 @@ const HIT: [&str; 2] = [
     "\u{2717} Model limit reached",
     "\u{2717} Usage limit reached",
 ];
-const CONTINUING: &str = "\u{203b} Continuing in a new chat";
+const CONTINUING: &str = "\u{203b} Continuing ";
 
 pub struct Limit {
     secs: u64,
@@ -185,7 +185,7 @@ impl Gray {
         let line = match (&left, clock(back)) {
             (Some(left), Some(at)) => {
                 let then = match limit.carries_on {
-                    true => " Gray will continue in a new chat then.",
+                    true => " Gray will continue by itself then, or sooner if another account is free.",
                     false => "",
                 };
                 format!("Back in {left}, {at}.{then}")

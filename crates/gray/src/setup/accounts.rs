@@ -159,6 +159,20 @@ fn from_cli(
     Some(out)
 }
 
+pub(crate) fn any_free(provider: &str) -> Option<bool> {
+    let plugin = provider.split(':').next()?;
+    let found = read(false, Some(plugin)).ok()?;
+    let row = found
+        .iter()
+        .find(|p| p["provider"] == provider && p["add"] == true)?;
+    let accounts = row["accounts"].as_array().filter(|a| !a.is_empty())?;
+    Some(
+        accounts
+            .iter()
+            .any(|a| a["cooling"] != true && a["signed_out"] != true),
+    )
+}
+
 fn from_vault(installed: &InstalledProvider, pool: &PluginAuthPool) -> Value {
     let pinned = pool.selected.as_deref();
     let serving = pinned.or_else(|| pool.accounts.first().map(|a| a.label.as_str()));

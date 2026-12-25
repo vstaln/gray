@@ -966,6 +966,29 @@ const QUOTA_PROBE_EVERY: Duration = Duration::from_secs(15 * 60);
 
 const MAX_QUOTA_PROBES: u16 = 1000;
 
+const ACCOUNT_CHECK_EVERY: Duration = Duration::from_secs(15);
+
+const EARLY_RESUME_GAP: Duration = Duration::from_secs(10 * 60);
+
+async fn account_freed(provider: &str, last: Option<std::time::Instant>) {
+    let mut were_out = false;
+    loop {
+        tokio::time::sleep(ACCOUNT_CHECK_EVERY).await;
+        let id = provider.to_string();
+        let free = tokio::task::spawn_blocking(move || crate::setup::accounts::any_free(&id)).await;
+        match free {
+            Ok(Some(true))
+                if were_out || last.is_none_or(|at| at.elapsed() >= EARLY_RESUME_GAP) =>
+            {
+                return;
+            }
+            Ok(Some(true)) => {}
+            Ok(Some(false)) => were_out = true,
+            _ => std::future::pending().await,
+        }
+    }
+}
+
 const MAX_EMPTY_REPLIES: u8 = 2;
 
 const EMPTY_REPLY_NUDGE: &str =
@@ -1407,6 +1430,7 @@ async fn run_print_inner(
     let exec = agent.executor_handle();
     let mut quota_resumes: u8 = 0;
     let mut quota_probes: u16 = 0;
+    let mut freed_at = None;
     let mut empty_replies: u8 = 0;
     loop {
         if cancel.is_cancelled() {
@@ -1484,6 +1508,9 @@ async fn run_print_inner(
             }
             tokio::select! {
                 _ = tokio::time::sleep(wait) => {}
+                _ = account_freed(&config.provider_id, freed_at) => {
+                    freed_at = Some(std::time::Instant::now());
+                }
                 _ = cancel.cancelled() => break,
             }
             if json_turn.is_some() {
