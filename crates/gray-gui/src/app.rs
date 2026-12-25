@@ -1717,7 +1717,7 @@ impl Gray {
                 };
                 Act::Jump(turn)
             }
-            "steps-all" if !self.home && self.settings.is_none() => {
+            "fold-steps" if !self.home && self.settings.is_none() => {
                 return self.toggle_all_steps(cx);
             }
             "copy-chat" | "export-chat" | "fork-chat" if !self.home && self.settings.is_none() => {
@@ -3816,7 +3816,6 @@ impl Gray {
                 let turns = &self.conv().turns;
                 let said = chatting && !turns.is_empty();
                 let idle = said && !self.conv().running;
-                let folds = chatting && turns.iter().any(|t| t.foldable(self.prefs.steps()));
                 let run = |shown: bool, icon, title, id| {
                     shown.then(|| choice(icon, title, "", Act::Run(id)))
                 };
@@ -3831,12 +3830,6 @@ impl Gray {
                     run(said, GIcon::ArrowUp, "Find previous", "find-previous"),
                     run(said, GIcon::ChevronRight, "Next turn", "next-turn"),
                     run(said, GIcon::ChevronLeft, "Previous turn", "previous-turn"),
-                    run(
-                        folds,
-                        GIcon::SquareTerminal,
-                        "Toggle all steps",
-                        "steps-all",
-                    ),
                     others,
                 ];
                 out.extend(

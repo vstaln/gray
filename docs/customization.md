@@ -277,10 +277,11 @@ name and switches between looks, so a whole look can be shared as one file.
 ### Shortcuts
 
 `keys` maps a command (`inbox`, `search`, `new`, `folder`, `model`, `effort`,
-`theme`, `changes`, `terminal`, `split`, `split-down`, `sidebar`, `settings`, `next`, `previous`, `steps`,
+`theme`, `fold-steps`, `changes`, `terminal`, `split`, `split-down`, `sidebar`, `settings`, `next`, `previous`, `steps`,
 `find`, `history`, `undo`, `copy-chat`, `export-chat`, `fork-chat`, `stop`, `quit`) or any slash command to a shortcut, and `null` removes one.
 Stop is Ctrl+., Change effort is Ctrl+Shift+E and Ctrl+Shift+S opens or closes
-the steps of the last turn.
+the steps of the last turn. Ctrl+Shift+O shows every step in the chat, or folds
+them all if any are open.
 A plugin's message box action is `plugin.<plugin>.<id>` and starts out on the
 key it has in the terminal. The plugin supplies its button's name and icon.
 
