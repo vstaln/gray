@@ -872,7 +872,7 @@ pub async fn run_stdio_mode(
                         Ok(())
                     }
                     Some(Request::ListCommands) => {
-                        requests::list_commands(&sess, &id);
+                        requests::list_commands(&sess, &cwd, &id);
                         Ok(())
                     }
                     Some(Request::ListModels) => {

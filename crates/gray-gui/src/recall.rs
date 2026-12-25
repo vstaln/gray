@@ -162,11 +162,14 @@ impl Gray {
     }
 
     fn keep_recall(&mut self, text: &str) {
-        self.dismissed = text
-            .rsplit(char::is_whitespace)
-            .next()
-            .unwrap_or_default()
-            .into();
+        self.dismissed = if text.starts_with('/') {
+            text.into()
+        } else {
+            text.rsplit(char::is_whitespace)
+                .next()
+                .unwrap_or_default()
+                .into()
+        };
     }
 
     pub fn recall_choices(&self) -> Vec<Choice> {

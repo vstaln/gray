@@ -439,6 +439,7 @@ pub struct Choice {
 
 pub struct Picker {
     pub kind: Kinds,
+    pub slash_cmd: Option<String>,
     all: Vec<Choice>,
     pub shown: Vec<Choice>,
     pub at: usize,
@@ -451,9 +452,10 @@ impl Picker {
     fn opening(&self) -> Vec<Choice> {
         let chats = self.all.iter().filter(|c| c.group == "Chats").count();
         let hidden = 8..chats.max(8);
+        let cap = if self.kind == Kinds::Slash { 500 } else { 200 };
         let all = self.all.iter().enumerate();
         all.filter(|(i, _)| !hidden.contains(i))
-            .take(200)
+            .take(cap)
             .map(|(_, c)| c.clone())
             .collect()
     }
@@ -504,6 +506,8 @@ pub struct Gray {
     pub signing: Option<String>,
     pub wanted_lane: Option<String>,
     pub commands: Vec<(String, String)>,
+    pub command_args: HashMap<String, Vec<(String, String)>>,
+    command_stamps: Vec<(PathBuf, Option<std::time::SystemTime>)>,
     pub unconfigured: bool,
     pub search: Entity<InputState>,
     pub look_name: Entity<InputState>,
@@ -950,6 +954,8 @@ impl Gray {
             signing: None,
             wanted_lane: None,
             commands: Vec::new(),
+            command_args: HashMap::new(),
+            command_stamps: prefs::command_stamps(),
             left: None,
             unconfigured: false,
             search,
@@ -1057,6 +1063,13 @@ impl Gray {
                         this.reload(window, cx);
                     } else {
                         this.tell_torn(window, cx);
+                    }
+                    if this.machines.catalog_of.is_none() {
+                        let stamps = prefs::command_stamps();
+                        if stamps != this.command_stamps {
+                            this.command_stamps = stamps;
+                            this.load_commands(cx);
+                        }
                     }
                     let mut moved = false;
                     let minute = model::now() / 60_000;
@@ -2470,16 +2483,7 @@ impl Gray {
                     return;
                 }
                 if let Ok((_, answers)) = commands {
-                    const HIDDEN: [&str; 6] =
-                        ["new", "sessions", "update", "reload", "agentsmd", "help"];
-                    this.commands = answers[0]["commands"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter(|c| c["source"] == "plugin" || c["surface"] == "text")
-                        .map(|c| (text_of(c, "name"), text_of(c, "description")))
-                        .filter(|(name, _)| !HIDDEN.contains(&name.as_str()))
-                        .collect();
+                    this.apply_commands(&answers[0]);
                 }
                 if let Ok((_, mut answers)) = models {
                     if answers.len() > 1
@@ -2498,26 +2502,140 @@ impl Gray {
                         picker.lane = lane;
                     }
                 }
-                if let Some(kind) = this.picker.as_ref().map(|p| p.kind) {
-                    let all = this.choices(kind, cx);
-                    let mut held = None;
-                    if let Some(picker) = &mut this.picker {
-                        picker.all = all;
-                        held = picker.shown.get(picker.at).map(|c| c.title.clone());
-                    }
-                    this.filter(cx);
-                    if let Some(picker) = &mut this.picker
-                        && let Some(at) = picker
-                            .shown
-                            .iter()
-                            .position(|c| Some(&c.title) == held.as_ref())
-                    {
-                        picker.at = at;
-                        picker.scroll.scroll_to_item(at);
-                    }
-                }
+                this.refresh_open_picker(cx);
                 this.snapshot(cx);
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn apply_commands(&mut self, answer: &Value) {
+        const HIDDEN: [&str; 6] = ["new", "sessions", "update", "reload", "agentsmd", "help"];
+        let rows = answer["commands"].as_array();
+        self.commands = rows
+            .into_iter()
+            .flatten()
+            .filter(|c| c["source"] == "plugin" || c["surface"] == "text")
+            .map(|c| (text_of(c, "name"), text_of(c, "description")))
+            .filter(|(name, _)| !HIDDEN.contains(&name.as_str()))
+            .collect();
+        const NO_ARGS: [&str; 7] = [
+            "sessions", "resume", "machines", "machine", "remote", "agentsmd", "sys",
+        ];
+        let mut arg_map: HashMap<String, Vec<(String, String)>> = HashMap::new();
+        for c in rows.into_iter().flatten() {
+            let name = text_of(c, "name").to_lowercase();
+            if name.is_empty() || NO_ARGS.contains(&name.as_str()) {
+                continue;
+            }
+            let args: Vec<(String, String)> = c["args"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|a| {
+                    let arg = a["arg"].as_str()?.trim();
+                    (!arg.is_empty()).then(|| (arg.to_string(), text_of(a, "description")))
+                })
+                .collect();
+            if args.is_empty() {
+                continue;
+            }
+            arg_map.insert(name, args.clone());
+            for alias in c["aliases"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                let key = alias.to_lowercase();
+                if !key.is_empty() {
+                    arg_map.entry(key).or_insert_with(|| args.clone());
+                }
+            }
+        }
+        self.command_args = arg_map;
+    }
+
+    fn refresh_open_picker(&mut self, cx: &mut Context<Self>) {
+        if let Some((kind, slash_cmd)) = self.picker.as_ref().map(|p| (p.kind, p.slash_cmd.clone()))
+        {
+            let all = match kind {
+                Kinds::Slash => self.slash_choices(slash_cmd.as_deref()),
+                _ => self.choices(kind, cx),
+            };
+            let mut held = None;
+            if let Some(picker) = &mut self.picker {
+                picker.all = all;
+                held = picker.shown.get(picker.at).map(|c| c.title.clone());
+            }
+            self.filter(cx);
+            if let Some(picker) = &mut self.picker
+                && let Some(at) = picker
+                    .shown
+                    .iter()
+                    .position(|c| Some(&c.title) == held.as_ref())
+            {
+                picker.at = at;
+                picker.scroll.scroll_to_item(at);
+            }
+            return;
+        }
+        let (value, cursor) = {
+            let composer = self.talks[self.at].composer.read(cx);
+            (composer.value().to_string(), composer.cursor())
+        };
+        if let Some((Some(cmd), arg)) = slash::input(&value, cursor)
+            && self.dismissed != value
+            && self.has_slash_args(&cmd, &arg)
+        {
+            self.picker = Some(Picker {
+                kind: Kinds::Slash,
+                slash_cmd: Some(cmd.clone()),
+                all: self.slash_choices(Some(&cmd)),
+                shown: Vec::new(),
+                at: 0,
+                scroll: ScrollHandle::new(),
+                seek: None,
+                lane: String::new(),
+            });
+            self.narrow(&arg, cx);
+        }
+    }
+
+    fn has_slash_args(&self, cmd: &str, arg: &str) -> bool {
+        let Some(args) = self.command_args.get(cmd) else {
+            return false;
+        };
+        if args.is_empty() {
+            return false;
+        }
+        if !arg.contains(char::is_whitespace) {
+            return true;
+        }
+        let lower = arg.to_lowercase();
+        args.iter()
+            .any(|(a, _)| a.to_lowercase().starts_with(&lower))
+    }
+
+    fn load_commands(&mut self, cx: &mut Context<Self>) {
+        let machine = self.machines.catalog_of.clone();
+        let dir = reading_dir(&self.conv().cwd);
+        let task = cx
+            .background_executor()
+            .spawn(async move { query_with_plugins(&dir, &[json!({"type": "list_commands"})]) });
+        cx.spawn(async move |this, cx| {
+            let commands = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.machines.catalog_of != machine {
+                    return;
+                }
+                if let Ok((_, answers)) = commands {
+                    this.apply_commands(&answers[0]);
+                    this.refresh_open_picker(cx);
+                    this.snapshot(cx);
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -3118,30 +3236,53 @@ impl Gray {
             .rsplit(char::is_whitespace)
             .next()
             .unwrap_or_default();
-        let kind = if value.starts_with('/') && !value.contains(char::is_whitespace) {
-            Some((Kinds::Slash, value[1..].to_string()))
+        let inline = if let Some((slash_cmd, query)) = slash::input(&value, cursor) {
+            if self.commands.is_empty() && !self.cataloguing {
+                self.load_catalog(cx);
+            }
+            match slash_cmd {
+                Some(cmd) => self.has_slash_args(&cmd, &query).then_some((
+                    Kinds::Slash,
+                    Some(cmd),
+                    query,
+                    value.as_str(),
+                )),
+                None => Some((Kinds::Slash, None, query, value.as_str())),
+            }
         } else {
             token
                 .strip_prefix('@')
-                .map(|path| (Kinds::Files, path.to_string()))
+                .map(|path| (Kinds::Files, None, path.to_string(), token))
         };
-        let Some((kind, query)) = kind.filter(|_| self.dismissed != token) else {
+        let Some((kind, slash_cmd, query, key)) =
+            inline.filter(|(_, _, _, k)| self.dismissed != *k)
+        else {
             if self.picker.as_ref().is_some_and(|p| p.kind.inline()) {
                 self.picker = None;
             }
-            if token.is_empty() {
+            if value.is_empty() || (!value.starts_with('/') && token.is_empty()) {
                 self.dismissed.clear();
             }
             self.sync(cx);
             return;
         };
+        let _ = key;
         if kind == Kinds::Files {
             self.load_files(cx);
         }
-        if self.picker.as_ref().is_none_or(|p| p.kind != kind) {
+        if self
+            .picker
+            .as_ref()
+            .is_none_or(|p| p.kind != kind || p.slash_cmd != slash_cmd)
+        {
+            let all = match kind {
+                Kinds::Slash => self.slash_choices(slash_cmd.as_deref()),
+                _ => self.choices(kind, cx),
+            };
             self.picker = Some(Picker {
                 kind,
-                all: self.choices(kind, cx),
+                slash_cmd,
+                all,
                 shown: Vec::new(),
                 at: 0,
                 scroll: ScrollHandle::new(),
@@ -3209,8 +3350,11 @@ impl Gray {
     fn filter(&mut self, cx: &mut Context<Self>) {
         let query = match self.picker.as_ref().map(|p| p.kind) {
             Some(Kinds::Slash) => {
-                let value = self.talks[self.at].composer.read(cx).value();
-                value.strip_prefix('/').unwrap_or_default().to_string()
+                let composer = self.talks[self.at].composer.read(cx);
+                let value = composer.value();
+                slash::input(&value, composer.cursor())
+                    .map(|(_, query)| query)
+                    .unwrap_or_default()
             }
             Some(Kinds::Files) => {
                 let composer = self.talks[self.at].composer.read(cx);
@@ -3265,13 +3409,26 @@ impl Gray {
             } else if query.trim().is_empty() {
                 picker.shown = picker.opening();
             } else {
+                let prefix = picker.slash_cmd.as_deref().map(|cmd| format!("/{cmd} "));
+                let multi_arg = prefix.is_some() && query.contains(char::is_whitespace);
+                let query_lower = multi_arg.then(|| query.to_lowercase());
                 let mut found: Vec<(usize, &Choice)> = picker
                     .all
                     .iter()
                     .filter_map(|c| {
-                        score(query, &c.title)
+                        let title = prefix
+                            .as_deref()
+                            .and_then(|p| c.title.strip_prefix(p))
+                            .unwrap_or(&c.title);
+                        if let Some(q) = &query_lower {
+                            return title
+                                .to_lowercase()
+                                .starts_with(q)
+                                .then_some((title.len(), c));
+                        }
+                        score(query, title)
                             .or_else(|| {
-                                score(query, &format!("{} {}", c.title, c.detail))
+                                score(query, &format!("{title} {}", c.detail))
                                     .filter(|s| *s < LOOSE)
                                     .map(|s| s + 200_000)
                             })
@@ -3334,6 +3491,109 @@ impl Gray {
         self.sync(cx);
     }
 
+    fn slash_choices(&self, cmd: Option<&str>) -> Vec<Choice> {
+        let choice = |icon, title: &str, detail: &str, act| Choice {
+            icon,
+            title: title.into(),
+            detail: detail.into(),
+            group: "",
+            act,
+        };
+        if let Some(name) = cmd {
+            return self
+                .command_args
+                .get(name)
+                .into_iter()
+                .flatten()
+                .map(|(arg, about)| {
+                    choice(
+                        GIcon::SquareTerminal,
+                        &format!("/{name} {arg}"),
+                        &sentence(about),
+                        Act::Slash(format!("{name} {arg}")),
+                    )
+                })
+                .collect();
+        }
+        let mut out: Vec<Choice> = self
+            .commands
+            .iter()
+            .map(|(name, about)| {
+                choice(
+                    GIcon::SquareTerminal,
+                    &format!("/{name}"),
+                    &sentence(about),
+                    Act::Slash(name.clone()),
+                )
+            })
+            .collect();
+        let extras = [
+            choice(
+                GIcon::Bot,
+                "/models",
+                "Change model",
+                Act::Pick(Kinds::Models),
+            ),
+            choice(GIcon::Plus, "/new", "New chat", Act::New),
+            choice(
+                GIcon::Inbox,
+                "/resume",
+                "Open a chat",
+                Act::Pick(Kinds::Everything),
+            ),
+            choice(
+                GIcon::Plug,
+                "/plugins",
+                "Manage plugins",
+                Act::Tab(Tab::Plugins),
+            ),
+            choice(
+                GIcon::Settings,
+                "/settings",
+                "Open settings",
+                Act::Tab(Tab::General),
+            ),
+            choice(
+                GIcon::Settings,
+                "/accounts",
+                "Manage accounts",
+                Act::Tab(Tab::Accounts),
+            ),
+            choice(
+                GIcon::Chart,
+                "/usage",
+                "Usage and limits",
+                Act::Run("limits"),
+            ),
+            choice(
+                GIcon::Effort,
+                "/effort",
+                "Set thinking effort",
+                Act::Run("effort"),
+            ),
+            choice(
+                GIcon::ExternalLink,
+                "/machines",
+                "Open another computer",
+                Act::Pick(Kinds::Machines),
+            ),
+            choice(GIcon::Search, "/find", "Find in chat", Act::Run("find")),
+            choice(
+                GIcon::Working,
+                "/restart",
+                "Restart Gray",
+                Act::Run("restart"),
+            ),
+            choice(GIcon::Close, "/quit", "Quit Gray", Act::Run("quit")),
+        ];
+        for extra in extras {
+            if !out.iter().any(|c| c.title == extra.title) {
+                out.push(extra);
+            }
+        }
+        out
+    }
+
     fn choices(&self, kind: Kinds, cx: &App) -> Vec<Choice> {
         let choice = |icon, title: &str, detail: &str, act| Choice {
             icon,
@@ -3351,23 +3611,7 @@ impl Gray {
             )
         });
         match kind {
-            Kinds::Slash => commands
-                .chain([
-                    choice(
-                        GIcon::Bot,
-                        "/models",
-                        "Change model",
-                        Act::Pick(Kinds::Models),
-                    ),
-                    choice(GIcon::Plus, "/new", "New chat", Act::New),
-                    choice(
-                        GIcon::Inbox,
-                        "/resume",
-                        "Open a chat",
-                        Act::Pick(Kinds::Everything),
-                    ),
-                ])
-                .collect(),
+            Kinds::Slash => self.slash_choices(None),
             Kinds::Files => match &self.files {
                 Some((cwd, files)) if *cwd == self.conv().cwd => files
                     .iter()
@@ -3766,14 +4010,20 @@ impl Gray {
         let slash = self
             .picker
             .as_ref()
-            .and_then(|p| match &p.shown.get(p.at)?.act {
-                Act::Slash(name) if p.kind == Kinds::Slash => Some(name.clone()),
-                _ => None,
-            });
+            .filter(|p| p.kind == Kinds::Slash)
+            .and_then(|p| p.shown.get(p.at))
+            .filter(|c| {
+                matches!(c.act, Act::Slash(_))
+                    || c.title
+                        .strip_prefix('/')
+                        .is_some_and(|n| self.command_args.contains_key(&n.to_lowercase()))
+            })
+            .map(|c| c.title.clone());
         match slash {
-            Some(name) => {
+            Some(title) => {
                 self.picker = None;
-                self.fill(&format!("/{name} "), window, cx);
+                self.fill(&format!("{title} "), window, cx);
+                self.typed(window, cx);
             }
             None => {
                 self.accept(window, cx);
@@ -3805,12 +4055,16 @@ impl Gray {
             if picker.kind.inline() {
                 let composer = self.talks[self.at].composer.read(cx);
                 let value = composer.value();
-                let before = value.get(..composer.cursor()).unwrap_or_default();
-                self.dismissed = before
-                    .rsplit(char::is_whitespace)
-                    .next()
-                    .unwrap_or_default()
-                    .into();
+                self.dismissed = if picker.kind == Kinds::Slash {
+                    value.to_string()
+                } else {
+                    let before = value.get(..composer.cursor()).unwrap_or_default();
+                    before
+                        .rsplit(char::is_whitespace)
+                        .next()
+                        .unwrap_or_default()
+                        .into()
+                };
             }
             self.refocus(window, cx);
             self.sync(cx);
@@ -3886,6 +4140,7 @@ impl Gray {
             let at = self.efforts().iter().position(|e| *e == self.conv().effort);
             self.picker = Some(Picker {
                 kind,
+                slash_cmd: None,
                 all: Vec::new(),
                 shown: Vec::new(),
                 at: at.unwrap_or_default(),
@@ -3902,6 +4157,7 @@ impl Gray {
         let all = self.choices(kind, cx);
         self.picker = Some(Picker {
             kind,
+            slash_cmd: None,
             shown: Vec::new(),
             all,
             at: 0,
@@ -4022,6 +4278,7 @@ impl Gray {
             Act::Draft(text) => {
                 self.act(Act::New, window, cx);
                 self.fill(&text, window, cx);
+                self.typed(window, cx);
             }
             Act::Unfold(path) => self.unfold(path, cx),
             Act::File(path) => {
@@ -4455,9 +4712,14 @@ impl Gray {
                 self.at = self.jobs_side;
                 self.conv_mut().stop_job(&id);
             }
-            Act::Slash(name) => {
-                self.run_command(&name, window, cx);
-            }
+            Act::Slash(line) => match slash::route(&line, &self.commands) {
+                Some(Route::Window(act)) => return self.act(act, window, cx),
+                Some(Route::Terminal) => {
+                    let said = slash::needs_terminal(&line);
+                    window.push_notification(Notification::new().message(said), cx);
+                }
+                Some(Route::Engine) | None => self.run_command(&line, window, cx),
+            },
             Act::Mention(path) => self.mention(&path, window, cx),
             Act::Recall(text, files) => self.bring(text, files, window, cx),
             Act::Unstash(line) => self.unstash(&line, window, cx),
@@ -4653,7 +4915,12 @@ impl Gray {
         let named = |line: &str| slash::route(line, &self.commands).is_some();
         let typed = self.typed_in(self.at, cx).trim().to_string();
         let exact = typed.strip_prefix('/').is_some_and(named);
-        let choosing = |p: &Picker| p.kind.inline() && !(exact && p.at == 0);
+        let arg_empty = typed.split_once(char::is_whitespace).is_none();
+        let choosing = |p: &Picker| {
+            p.kind.inline()
+                && !(p.slash_cmd.is_none() && exact && p.at == 0)
+                && !(p.slash_cmd.is_some() && arg_empty && p.at == 0)
+        };
         if self.picker.as_ref().is_some_and(choosing) && self.accept(window, cx) {
             return;
         }

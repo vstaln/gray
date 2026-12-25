@@ -737,3 +737,23 @@ pub fn stamps() -> Vec<(PathBuf, Option<SystemTime>)> {
         })
         .collect()
 }
+
+pub fn command_stamps() -> Vec<(PathBuf, Option<SystemTime>)> {
+    let dir = gray_home().join("plugins");
+    let mut files = vec![dir.join("lock.json")];
+    for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if name.ends_with("-manifest.json") || name.ends_with("-completion.json") {
+            files.push(path);
+        }
+    }
+    files.sort();
+    files
+        .into_iter()
+        .map(|p| {
+            let at = fs::metadata(&p).and_then(|m| m.modified()).ok();
+            (p, at)
+        })
+        .collect()
+}

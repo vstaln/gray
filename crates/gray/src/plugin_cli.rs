@@ -2441,6 +2441,45 @@ fn completion_table<'a>(
     cache.table.as_ref()
 }
 
+pub(crate) fn command_entries() -> Vec<(String, String, Vec<(String, String)>)> {
+    if slash_commands_off() {
+        return Vec::new();
+    }
+    let Ok(home) = home() else { return Vec::new() };
+    let user_home = gray_core::paths::gray_user_home();
+    let mut out = Vec::new();
+    let Ok(mut guard) = COMPLETIONS.lock() else {
+        return out;
+    };
+    let Some(table) = completion_table(&home, user_home.as_deref(), &mut guard) else {
+        return Vec::new();
+    };
+    for (_, name, desc) in gray_plugin::dynamic_commands() {
+        if !crate::repl::is_builtin_command(&name)
+            && !table.rows.iter().any(|r| r.command == name)
+            && !out
+                .iter()
+                .any(|(n, _, _): &(String, String, Vec<(String, String)>)| *n == name)
+        {
+            out.push((name, desc, Vec::new()));
+        }
+    }
+    for row in &table.rows {
+        let desc = row
+            .description
+            .clone()
+            .or_else(|| row.plugin_description.clone())
+            .unwrap_or_default();
+        let args = row
+            .args
+            .iter()
+            .map(|(arg, d)| (arg.clone(), d.clone().unwrap_or_default()))
+            .collect();
+        out.push((row.command.clone(), desc, args));
+    }
+    out
+}
+
 pub(crate) fn completions(query: &str) -> Vec<(String, String)> {
     if slash_commands_off() {
         return Vec::new();
