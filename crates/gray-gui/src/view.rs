@@ -692,7 +692,9 @@ impl Gray {
             .gap(ink.gap(1.));
         let items = self.prefs.items();
         for item in items.clone() {
-            let from = pages::find(&item).map(|p| p.plugin);
+            let from = pages::find(&item)
+                .map(|p| p.plugin)
+                .filter(|p| !p.is_empty());
             let less: Vec<String> = items.iter().filter(|i| **i != item).cloned().collect();
             let hide = Act::Set(vec!["sidebar", "items"], Some(json!(less)));
             let row = match views::find(&item, Place::Sidebar) {
@@ -1798,6 +1800,15 @@ impl Gray {
                             .flex_none()
                             .opacity(0.6)
                             .group_hover("queued", |s| s.opacity(1.))
+                            .when(!ours && self.stoppable_elsewhere(side), |s| {
+                                s.child(
+                                    tool("now", GIcon::ArrowUp, "Interrupt and send now").on_click(
+                                        cx.listener(move |this, _, window, cx| {
+                                            this.stop_elsewhere(side, window, cx)
+                                        }),
+                                    ),
+                                )
+                            })
                             .when(ours && conv.running, |s| {
                                 s.child(
                                     tool("now", GIcon::ArrowUp, "Interrupt and send now").on_click(
@@ -3408,7 +3419,8 @@ impl Gray {
         let conv = self.conv_at(side);
         let empty = self.typed_in(side, cx).trim().is_empty() && conv.bare();
         let sub = self.subagent(conv);
-        let stop = (conv.running || sub.is_some_and(|s| s.running)) && empty;
+        let busy = conv.running || sub.is_some_and(|s| s.running) || self.stoppable_elsewhere(side);
+        let stop = busy && empty;
         let entity = cx.entity();
         let mentions = mentioned_files(&self.typed_in(side, cx));
         let has_context = !conv.files.is_empty() || !mentions.is_empty();

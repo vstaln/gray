@@ -7,12 +7,13 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
 use serde_json::Value;
 
-use crate::app::{Conv, Gray, Prompt};
+use crate::app::{Conv, Gray, Prompt, complain};
 use crate::live::{self, Fate, Sight};
 use crate::model::{self, Kind, Row, Turn};
 use crate::{engine, prefs};
 
 const EVERY: Duration = Duration::from_millis(700);
+const HEARD: Duration = Duration::from_secs(3);
 pub const LINGER: u64 = 20_000;
 const FROM: &str = "Gray window";
 const MISSING: &str = "install plugin gateway";
@@ -145,6 +146,43 @@ impl Gray {
             window.push_notification(Notification::new().message(said), cx);
         }
         held
+    }
+
+    pub fn stoppable_elsewhere(&self, side: usize) -> bool {
+        let conv = self.conv_at(side);
+        let session = conv.session.as_ref().filter(|_| !conv.live());
+        self.subagent(conv).is_none()
+            && !crate::remote::far(&conv.cwd)
+            && session.is_some_and(|id| self.live.get(id) == Some(&true))
+    }
+
+    pub fn stop_elsewhere(&mut self, side: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.stoppable_elsewhere(side) {
+            return;
+        }
+        let Some(session) = self.conv_at(side).session.clone() else {
+            return;
+        };
+        if let Err(why) = live::ask_stop(&session) {
+            return complain(format!("Not stopped: {why}."), window, cx);
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(HEARD).await;
+            if live::unheard(&session) {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    if this.live.get(&session) != Some(&true) {
+                        return;
+                    }
+                    let place = live::place(&session);
+                    let said = format!(
+                        "Not stopped. {} is running an older Gray, so stop it there.",
+                        place[..1].to_uppercase() + &place[1..]
+                    );
+                    complain(said, window, cx)
+                });
+            }
+        })
+        .detach();
     }
 
     pub fn relay(

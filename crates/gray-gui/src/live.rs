@@ -225,6 +225,23 @@ pub fn fate(session: &str, send: &str) -> Fate {
     }
 }
 
+fn stop_file(session: &str) -> PathBuf {
+    let inbox = gray_home().join("cron").join("inbox");
+    inbox.join(session).join(".stop")
+}
+
+pub fn ask_stop(session: &str) -> std::io::Result<()> {
+    let file = stop_file(session);
+    if let Some(inbox) = file.parent() {
+        std::fs::create_dir_all(inbox)?;
+    }
+    std::fs::write(file, "")
+}
+
+pub fn unheard(session: &str) -> bool {
+    std::fs::remove_file(stop_file(session)).is_ok()
+}
+
 pub fn withdraw(session: &str, send: &str) -> bool {
     pending(session, send).is_some_and(|path| std::fs::remove_file(path).is_ok())
 }

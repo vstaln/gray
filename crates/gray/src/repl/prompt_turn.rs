@@ -240,6 +240,9 @@ pub(crate) async fn run_prompt_turn(
     super::session::ensure_session_state(session_state, config, cwd).await;
     let ctx = turn_tool_context(cwd, &cancel, session_state);
     let turn_session_id = ctx.session_id.clone();
+    let _stop_watch = turn_session_id
+        .as_deref()
+        .and_then(|sid| crate::session_mailbox::watch_stop(sid, cancel.clone()));
     let mut images = std::mem::take(&mut *pending_images);
 
     let link_scan: String = {

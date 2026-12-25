@@ -1777,6 +1777,7 @@ impl Gray {
                 return window.push_notification(said, cx);
             }
             "subagents" => Act::Pick(Kinds::Subagents),
+            "stop" if self.stoppable_elsewhere(self.at) => Act::Stop,
             "stop" if self.working_elsewhere(self.at) => {
                 self.refuse(self.conv().key, "Stop it", window, cx);
                 return;
@@ -4011,6 +4012,7 @@ impl Gray {
                         "effort" => self.tunes(self.conv()),
                         "stop" => {
                             self.conv().running
+                                || self.stoppable_elsewhere(self.at)
                                 || self.subagent(self.conv()).is_some_and(|s| s.running)
                         }
                         "subagents" => !self.subagent_choices().is_empty(),
@@ -4976,6 +4978,9 @@ impl Gray {
             }
             Act::Run(id) => return self.run(id, window, cx),
             Act::Stop if self.stop_subagent(window, cx) => {}
+            Act::Stop if self.stoppable_elsewhere(self.at) => {
+                self.stop_elsewhere(self.at, window, cx)
+            }
             Act::Stop => {
                 let conv = self.conv_mut();
                 if conv.ready {
