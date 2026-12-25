@@ -9,6 +9,7 @@
 - **Show or fold every step in a chat with Ctrl+Shift+O** (Cmd+Shift+O on macOS) in the desktop app. It replaces the palette's "Toggle all steps" and can be given another shortcut.
 - **Up in an empty message box in the desktop app now goes through the messages of the chat you are in,** and Down comes back to an empty box. Ctrl+R still searches the messages of every chat.
 - **A very large paste becomes an attached file in the desktop app,** so the message box stays usable. This happens from 32 KiB, or when the message would pass 120,000 characters. Ctrl+Shift+V (Cmd+Shift+V on macOS) pastes the text into the box instead.
+- **A project can have a setup command for new worktrees,** such as `pnpm install`. Set it from a chat's right-click menu or the palette under "Worktree setup command…". The desktop app runs it before the first message is sent, and Skip stops waiting for it.
 
 ## [0.3.0] - 2026-12-25
 

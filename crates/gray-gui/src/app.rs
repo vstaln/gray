@@ -38,6 +38,7 @@ use crate::plugins::{self, Field, Plugin};
 use crate::prefs::{self, COMMANDS, Prefs, Shortcut, ZOOM};
 use crate::recall::{self, Recall};
 use crate::remote::{self, Cure};
+use crate::setup;
 use crate::slash::{self, Route};
 use crate::snooze;
 use crate::studio::{Do, Question, Studio};
@@ -302,6 +303,7 @@ pub struct Conv {
     pub away: Option<String>,
     pub isolate: bool,
     pub creating: bool,
+    pub setup: Option<setup::Running>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -400,6 +402,7 @@ pub enum Act {
     Jump(usize),
     Rename(String),
     Renamed,
+    Setup(String),
     Archive(String),
     Archived,
     Snooze(String, Option<u64>),
@@ -799,6 +802,9 @@ impl Gray {
             cx.on_app_quit(|this, _| {
                 let _ = this.keep_now();
                 this.awake.stop();
+                for running in this.convs.iter().filter_map(|c| c.setup.as_ref()) {
+                    running.kill();
+                }
                 let _ = std::fs::remove_dir_all(git::scratch());
                 async {}
             }),
@@ -1550,7 +1556,7 @@ impl Gray {
         self.act(Act::Choose(plugin.into(), key.into(), value), window, cx);
     }
 
-    fn save(
+    pub(crate) fn save(
         &mut self,
         at: &[&str],
         value: Option<Value>,
@@ -1661,6 +1667,7 @@ impl Gray {
             "split-down" => Act::Split(Way::Down),
             "changes" => Act::Pane("changes"),
             "jobs" => Act::Pane("jobs"),
+            "setup" => return self.ask_setup(self.conv().cwd.clone(), window, cx),
             "usage" => {
                 self.detail = self.conv().usage.known().then_some(self.at);
                 return cx.notify();
@@ -2127,6 +2134,7 @@ impl Gray {
                 || c.engine.is_some()
                 || !c.bare()
                 || !c.queued.is_empty()
+                || c.creating
                 || c.drawer.is_some()
                 || c.session.is_some() && drafts.contains_key(&c.slot())
         });
@@ -4588,6 +4596,11 @@ impl Gray {
                 }
             }
             Act::Aside(job, id) => return self.aside(id, job, window, cx),
+            Act::Setup(id) => {
+                if let Some(session) = self.sessions.iter().find(|s| s.id == id) {
+                    self.ask_setup(session.cwd.clone(), window, cx);
+                }
+            }
             Act::Archive(id) => {
                 let back = self.archived.remove(&id);
                 if !back {

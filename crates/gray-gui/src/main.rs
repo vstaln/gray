@@ -48,6 +48,7 @@ mod recall;
 mod recipe;
 mod remote;
 mod settings;
+mod setup;
 mod shell;
 mod slash;
 mod snooze;

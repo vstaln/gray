@@ -10,7 +10,9 @@ use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconNamed, Sizable, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme, Disableable, Icon, IconNamed, Sizable, WindowExt, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -885,6 +887,8 @@ impl Gray {
         let archived = self.archived.contains(&id);
         let asleep = self.snoozed.contains_key(&id);
         let here = |s: &&app::Session| s.id == id;
+        let local = self.sessions.iter().find(here);
+        let local = local.is_some_and(|s| !remote::far(&s.cwd));
         let tree = self.sessions.iter().find(here);
         let tree = tree.and_then(|s| worktree::of(&s.cwd));
         let tree = tree.is_some_and(|w| w.root.is_dir());
@@ -901,6 +905,13 @@ impl Gray {
                     Act::Pin,
                 ))
                 .item(item("Rename", GIcon::Compose, Act::Rename))
+                .when(local, |menu| {
+                    menu.item(item(
+                        "Worktree setup command…",
+                        GIcon::SquareTerminal,
+                        Act::Setup,
+                    ))
+                })
                 .when(!archived, |menu| {
                     snooze::items(menu, &me, &id, asleep, window, cx)
                 })
@@ -4069,7 +4080,10 @@ impl Render for Gray {
         }
         let held = window.focused(cx);
         cx.on_next_frame(window, move |this, window, cx| {
-            if window.focused(cx) == held && !this.root_focus.contains_focused(window, cx) {
+            if window.focused(cx) == held
+                && !window.has_active_dialog(cx)
+                && !this.root_focus.contains_focused(window, cx)
+            {
                 this.root_focus.focus(window, cx);
             }
         });

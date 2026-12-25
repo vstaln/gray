@@ -294,6 +294,19 @@ Ctrl+F searches the open chat, also inside closed steps, and opens the step a
 match is in. Enter or Down goes to the next match, Shift+Enter or Up to the one
 before, and Escape closes the search. The shortcut is named `find`.
 
+### Worktree setup command
+
+A chat that works in its own Git worktree starts from a clean checkout. Right-click
+a chat and choose "Worktree setup command…", or pick it in the palette, to save a
+command for that project, such as `pnpm install`. It runs with `sh -c` in the new
+worktree before the first message is sent. There is no time limit; Skip stops the
+command and sends the message. If the command fails, the worktree is kept, the
+message is sent and a warning shows the last lines of output.
+
+Commands are stored under `worktree_setup` in `~/.gray/gui/settings.json`, by the
+project's path. Gray never reads one from the project itself, so cloning a
+repository cannot make it run anything.
+
 ### Large pastes
 
 Pasting 32 KiB of text or more, or anything that would take the message past

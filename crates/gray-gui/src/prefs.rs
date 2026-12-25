@@ -10,6 +10,7 @@ use serde_json::{Map, Value, json};
 use crate::icons::GIcon;
 use crate::model::{self, Fold, Steps};
 use crate::pages;
+use crate::setup;
 use crate::theme::Mode;
 use crate::views::{self, Place};
 use crate::wallpaper::{STRENGTH, Wallpaper};
@@ -51,7 +52,7 @@ const fn command(
 
 pub const DENSITIES: [(&str, f32); 3] = [("Compact", 0.75), ("Normal", 1.), ("Roomy", 1.3)];
 
-pub const COMMANDS: [Command; 44] = [
+pub const COMMANDS: [Command; 45] = [
     command("main", "General", "", GIcon::Message),
     command("inbox", "Activity", "secondary-i", GIcon::Inbox),
     command("search", "Search", "secondary-k", GIcon::Search),
@@ -97,6 +98,12 @@ pub const COMMANDS: [Command; 44] = [
         "fold-steps",
         "Show or fold every step",
         "secondary-shift-o",
+        GIcon::SquareTerminal,
+    ),
+    command(
+        "setup",
+        "Worktree setup command…",
+        "",
         GIcon::SquareTerminal,
     ),
     command("subagents", "Subagents", "", GIcon::Bot),
@@ -416,10 +423,13 @@ impl Prefs {
         overlay(&mut look, &saved.own);
         look.remove("look");
         look.remove("keys");
+        look.remove(setup::KEY);
         write_object(&path_of, &look)?;
         let mut own = Map::new();
-        if let Some(keys) = saved.own.get("keys") {
-            own.insert("keys".into(), keys.clone());
+        for kept in ["keys", setup::KEY] {
+            if let Some(value) = saved.own.get(kept) {
+                own.insert(kept.into(), value.clone());
+            }
         }
         own.insert("look".into(), json!(name));
         write_object(&path(), &own)?;
@@ -429,7 +439,9 @@ impl Prefs {
 
     pub fn clear(&mut self) -> Result<(), String> {
         let mut saved = Self::load()?;
-        saved.own.retain(|key, _| key == "look" || key == "keys");
+        saved
+            .own
+            .retain(|key, _| key == "look" || key == "keys" || key == setup::KEY);
         write_object(&path(), &saved.own)?;
         *self = Self::load()?;
         Ok(())
@@ -440,7 +452,9 @@ impl Prefs {
     }
 
     pub fn differs(&self) -> bool {
-        self.own.keys().any(|k| k != "look" && k != "keys")
+        self.own
+            .keys()
+            .any(|k| k != "look" && k != "keys" && k != setup::KEY)
     }
 
     fn at(&self, at: &[&str]) -> &Value {
