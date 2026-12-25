@@ -296,11 +296,12 @@ before, and Escape closes the search. The shortcut is named `find`.
 
 ### Earlier messages
 
-Up in an empty message box brings back your last message, and Up and Down then
-go through the ones before and after it. Once you change the text or move the
-cursor, the keys move the cursor again. Ctrl+R searches these messages and puts
-the chosen one above anything already in the box. The shortcut is named
-`history`. The list is the one Gray in a terminal uses,
+Up in an empty message box brings back your last message in the open chat, and
+Up and Down then go through the ones before and after it. Down after the newest
+one empties the box again. Once you change the text, the keys move the cursor.
+Attached files are not brought back. Ctrl+R searches the messages of every chat
+and puts the chosen one above anything already in the box. The shortcut is named
+`history`. That list is the one Gray in a terminal uses,
 `~/.gray/history.jsonl`.
 
 ### Undo to a message

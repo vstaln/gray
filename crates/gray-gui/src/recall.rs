@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::app::{Act, Choice, Gray, Prompt};
 use crate::icons::GIcon;
+use crate::model::Kind;
 use crate::prefs::gray_home;
 
 const CAP: usize = 500;
@@ -105,14 +106,29 @@ impl Gray {
         let recall = self.recall.as_ref()?;
         let entry = recall.entries.get(recall.at)?;
         let conv = self.conv();
-        let composer = self.talks[self.at].composer.read(cx);
-        let (value, cursor) = (composer.value(), composer.cursor());
+        let value = self.talks[self.at].composer.read(cx).value();
         let same = recall.key == conv.key
             && *value == *entry.text
             && conv.files == entry.files()
-            && conv.notes.is_empty()
-            && (cursor == 0 || cursor == value.len());
+            && conv.notes.is_empty();
         same.then_some(recall)
+    }
+
+    fn said(&self) -> Vec<Entry> {
+        let mut entries: Vec<Entry> = Vec::new();
+        for item in self.conv().turns.iter().flat_map(|turn| &turn.items) {
+            let Kind::User { text, .. } = &item.kind else {
+                continue;
+            };
+            let text = text.trim();
+            if !text.is_empty() && entries.last().is_none_or(|last| last.text != text) {
+                entries.push(Entry {
+                    text: text.into(),
+                    attachments: Vec::new(),
+                });
+            }
+        }
+        entries
     }
 
     pub fn step_recall(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -129,8 +145,11 @@ impl Gray {
         let at = match now {
             Some(at) => at.checked_add_signed(by),
             None if empty && by < 0 => {
-                let entries = load();
+                let entries = self.said();
                 let at = entries.len().checked_sub(1);
+                if at.is_none() {
+                    return false;
+                }
                 self.recall = Some(Recall {
                     key,
                     at: 0,
@@ -141,7 +160,7 @@ impl Gray {
             None => return false,
         };
         let (Some(at), Some(recall)) = (at, &mut self.recall) else {
-            return true;
+            return false;
         };
         let entry = recall.entries.get(at).cloned();
         recall.at = at;

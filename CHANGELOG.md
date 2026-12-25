@@ -7,6 +7,7 @@
 - **Hide any part of the desktop app you don't use.** Settings > Layout has a switch for each button in the message box, the lines around it, the logo, the folder row and the tab buttons.
 - **The computer stays awake while the desktop app is running a reply.** The screen may still turn off, and the hold ends a minute after the last reply. Turn it off in Settings. Linux needs `systemd-inhibit`.
 - **Show or fold every step in a chat with Ctrl+Shift+O** (Cmd+Shift+O on macOS) in the desktop app. It replaces the palette's "Toggle all steps" and can be given another shortcut.
+- **Up in an empty message box in the desktop app now goes through the messages of the chat you are in,** and Down comes back to an empty box. Ctrl+R still searches the messages of every chat.
 
 ## [0.3.0] - 2026-12-25
 
