@@ -1323,12 +1323,12 @@ impl Gray {
             .child(tabs)
             .when(self.prefs.shows("new_tab"), |s| {
                 s.child(square(self.icon_button(
-                "new-tab",
-                GIcon::Plus,
-                "New chat",
-                Act::New,
-                cx,
-            )))
+                    "new-tab",
+                    GIcon::Plus,
+                    "New chat",
+                    Act::New,
+                    cx,
+                )))
             })
             .when(front && self.prefs.shows("split"), |s| {
                 s.child(square(self.icon_button(
@@ -3091,19 +3091,22 @@ impl Gray {
                 div()
                     .relative()
                     .min_w_0()
-                    .when(sub.is_none() && !conv.model.is_empty() && self.prefs.shows("model"), |s| {
-                        let name = self.model_name(conv);
-                        let brand = brands::serving(&conv.model, &name, &conv.provider);
-                        let logo = brands::logo(brand, 14., &ink);
-                        s.child(self.chip(
-                            ("model", side),
-                            Some(logo),
-                            name,
-                            Kinds::Models,
-                            &ink,
-                            cx,
-                        ))
-                    })
+                    .when(
+                        sub.is_none() && !conv.model.is_empty() && self.prefs.shows("model"),
+                        |s| {
+                            let name = self.model_name(conv);
+                            let brand = brands::serving(&conv.model, &name, &conv.provider);
+                            let logo = brands::logo(brand, 14., &ink);
+                            s.child(self.chip(
+                                ("model", side),
+                                Some(logo),
+                                name,
+                                Kinds::Models,
+                                &ink,
+                                cx,
+                            ))
+                        },
+                    )
                     .when(
                         sub.is_none() && conv.model.is_empty() && self.has_offers(),
                         |s| {
@@ -3115,9 +3118,9 @@ impl Gray {
             )
             .when(
                 sub.is_none()
- && self.prefs.shows("effort")
- && !conv.effort.is_empty()
- && !self.efforts_of(conv).is_empty(),
+                    && self.prefs.shows("effort")
+                    && !conv.effort.is_empty()
+                    && !self.efforts_of(conv).is_empty(),
                 |s| {
                     s.child(
                         div()
@@ -3218,7 +3221,9 @@ impl Gray {
                     )
                     .child(bar),
             )
-            .when(self.prefs.shows("status"), |s| s.children(self.status_line(side, &ink)))
+            .when(self.prefs.shows("status"), |s| {
+                s.children(self.status_line(side, &ink))
+            })
             .when(inline, |s| {
                 s.child(
                     div()
@@ -3437,8 +3442,12 @@ impl Gray {
                 },
             )
             .children(self.worktree_line(side, cx))
-            .when(self.prefs.shows("subagents"), |s| s.children(self.subagent_line(side, cx)))
-            .when(self.prefs.shows("jobs"), |s| s.children(self.jobs_line(side, &ink, cx)))
+            .when(self.prefs.shows("subagents"), |s| {
+                s.children(self.subagent_line(side, cx))
+            })
+            .when(self.prefs.shows("jobs"), |s| {
+                s.children(self.jobs_line(side, &ink, cx))
+            })
             .child(asking.unwrap_or_else(|| self.composer(side, cx)))
     }
 
@@ -3608,18 +3617,23 @@ impl Gray {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .when(self.prefs.shows("logo") && !self.paired() && self.tall >= 480., |s| {
-                        let width = if self.tall < 600. { 112. } else { 160. };
-                        let chat = self.play_intro.then(|| self.conv_at(side).key);
-                        s.child(crate::intro::welcome_mark(width, ink.text, chat))
-                    }),
+                    .when(
+                        self.prefs.shows("logo") && !self.paired() && self.tall >= 480.,
+                        |s| {
+                            let width = if self.tall < 600. { 112. } else { 160. };
+                            let chat = self.play_intro.then(|| self.conv_at(side).key);
+                            s.child(crate::intro::welcome_mark(width, ink.text, chat))
+                        },
+                    ),
             )
             .child(
                 v_flex()
                     .relative()
                     .w_full()
                     .max_w(px(self.prefs.width().1))
-                    .when(self.prefs.shows("folder"), |s| s.child(self.whereabouts(side, cx)))
+                    .when(self.prefs.shows("folder"), |s| {
+                        s.child(self.whereabouts(side, cx))
+                    })
                     .child(self.dock(side, cx)),
             )
     }

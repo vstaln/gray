@@ -214,7 +214,9 @@ impl Gray {
             .min_w_0()
             .justify_end()
             .children(limits)
-            .when(self.prefs.shows("context"), |s| s.children(self.usage(side, on, cx)))
+            .when(self.prefs.shows("context"), |s| {
+                s.children(self.usage(side, on, cx))
+            })
     }
 
     pub fn status_line(&self, side: usize, on: &Ink) -> Option<AnyElement> {
