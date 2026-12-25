@@ -57,7 +57,7 @@ struct Draft {
 
 #[derive(Default)]
 pub struct Review {
-    turn: bool,
+    pub turn: bool,
     draft: Option<Draft>,
     stale: bool,
     seen: Option<u64>,
@@ -72,6 +72,7 @@ pub struct Review {
     asking: Option<Asking>,
     lost: Vec<Lost>,
     letters: Vec<Letter>,
+    pub pr: crate::pr::Pr,
 }
 
 struct Asking {
@@ -409,7 +410,7 @@ impl Gray {
             .into_any_element()
     }
 
-    fn desk(&self) -> Option<std::rc::Rc<Desk>> {
+    pub fn desk(&self) -> Option<std::rc::Rc<Desk>> {
         let desk = self.review.desk.as_ref();
         desk.filter(|d| d.dir == self.conv_at(0).cwd).cloned()
     }
@@ -638,6 +639,7 @@ impl Gray {
                         told
                     }
                     Worked::Commit(told) => {
+                        this.review.pr.stale |= told.is_ok();
                         let letters = &mut this.review.letters;
                         if let Some(letter) = letters.iter_mut().find(|l| l.top == top) {
                             letter.failed = told.as_ref().err().cloned();

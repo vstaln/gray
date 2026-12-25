@@ -3825,6 +3825,7 @@ impl Gray {
             )
             .child(body)
             .children(self.commit_bar(id, window, cx))
+            .children(self.pr_line(id, cx))
             .into_any_element()
     }
 

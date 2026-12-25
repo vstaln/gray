@@ -2850,6 +2850,7 @@ impl Gray {
                 let session = conv.session.clone();
                 self.count_changes(key, cx);
                 if side == Some(0) {
+                    self.review.pr.stale = true;
                     self.refresh_changes(cx);
                 }
                 if !seen {
@@ -4009,6 +4010,7 @@ impl Gray {
                 self.home = false;
                 self.settings = None;
                 self.pane = (!open).then_some(id);
+                self.review.pr.stale = true;
                 self.refresh_changes(cx);
                 self.refocus(window, cx);
             }

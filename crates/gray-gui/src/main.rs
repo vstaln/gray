@@ -40,6 +40,7 @@ mod palette;
 mod parcel;
 mod pictures;
 mod plugins;
+mod pr;
 mod prefs;
 mod quote;
 mod recall;
