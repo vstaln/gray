@@ -2738,6 +2738,7 @@ impl Gray {
             "text" => conv.turn().say(row["delta"].as_str().unwrap_or_default()),
             "thinking" => conv.turn().think(row["delta"].as_str().unwrap_or_default()),
             "tool_start" | "tool_call" => conv.turn().tool(&row),
+            "tool_output" => conv.turn().printed(&row),
             "tool_result" => {
                 conv.turn().tool(&row);
                 if row["name"] == "bash" {

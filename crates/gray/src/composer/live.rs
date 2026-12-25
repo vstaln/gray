@@ -238,7 +238,7 @@ impl LiveToolTail {
         }
     }
 
-    pub(super) fn rows(&self) -> Vec<String> {
+    pub(crate) fn rows(&self) -> Vec<String> {
         let mut out: Vec<String> = self
             .lines
             .iter()

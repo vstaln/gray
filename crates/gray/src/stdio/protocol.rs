@@ -174,6 +174,7 @@ pub(crate) enum Event {
     ToolStart,
     ToolProgress,
     ToolCall,
+    ToolOutput,
     ToolResult,
     Usage,
     TurnUsage,
@@ -190,7 +191,7 @@ pub(crate) enum Event {
 }
 
 impl Event {
-    const ALL: [Event; 20] = [
+    const ALL: [Event; 21] = [
         Event::Hello,
         Event::TurnStart,
         Event::Text,
@@ -198,6 +199,7 @@ impl Event {
         Event::ToolStart,
         Event::ToolProgress,
         Event::ToolCall,
+        Event::ToolOutput,
         Event::ToolResult,
         Event::Usage,
         Event::TurnUsage,
@@ -232,6 +234,10 @@ impl Event {
             Event::ToolStart => ("tool_start", "`id`, `name`"),
             Event::ToolProgress => ("tool_progress", "`id`, `name`, `args_so_far`"),
             Event::ToolCall => ("tool_call", "`id`, `name`, `args`"),
+            Event::ToolOutput => (
+                "tool_output",
+                "`id`, `lines` (the last few lines a running command printed, secrets redacted; each row replaces the one before)",
+            ),
             Event::ToolResult => (
                 "tool_result",
                 "`id`, `name`, `args`, `output`, `exit?`, `is_error`, `images` (output ~8K, secrets redacted; `images` = paths of the pictures the tool returned)",

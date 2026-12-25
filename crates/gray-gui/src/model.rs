@@ -33,6 +33,8 @@ pub struct Tool {
     pub failed: bool,
     pub done: bool,
     pub elapsed_ms: Option<u64>,
+    pub began: u64,
+    pub tail: Vec<String>,
     pub images: Vec<Picture>,
     deeds: Option<Deeds>,
 }
@@ -232,6 +234,8 @@ impl Tool {
             failed: v["is_error"] == true && !text_of(v, "output").starts_with(CANCELLED),
             done: false,
             elapsed_ms: v["elapsed_ms"].as_u64(),
+            began: now(),
+            tail: Vec::new(),
             images: pictures_of(&v["images"]),
             deeds: None,
         };
@@ -382,13 +386,14 @@ impl Tool {
     }
 
     pub fn doing(&self) -> (String, String) {
-        if let Some(deeds) = &self.deeds {
+        if let Some(mut deeds) = self.deeds.clone() {
+            deeds.sort_by_key(|(verb, _)| verb.kind() != COMMANDS);
             let (verb, what) = &deeds[0];
             let said = match verb {
                 Verb::Named(_) => what[0].clone(),
                 _ => verb.now().into(),
             };
-            return (said, shell::summary(deeds));
+            return (said, shell::summary(&deeds));
         }
         let subject = self.subject();
         let line = subject.lines().next().unwrap_or_default().trim();
@@ -658,7 +663,11 @@ impl Turn {
             tool.args = args_of(&row["args"]);
             tool.deeds = tool.done_by();
         }
+        if row["type"] == "tool_call" {
+            tool.began = now();
+        }
         if done {
+            tool.tail.clear();
             tool.output = text_of(row, "output");
             tool.images = pictures_of(&row["images"]);
             tool.exit = exit_of(&row["exit"]);
@@ -667,6 +676,27 @@ impl Turn {
             tool.elapsed_ms = elapsed_ms;
             tool.done = true;
         }
+    }
+
+    pub fn printed(&mut self, row: &Value) {
+        let id = text_of(row, "id");
+        let tool = self.items.iter_mut().rev().find_map(|i| match &mut i.kind {
+            Kind::Tool(tool) if tool.id == id && !tool.done => Some(tool),
+            _ => None,
+        });
+        if let Some(tool) = tool {
+            let lines = row["lines"].as_array().into_iter().flatten();
+            tool.tail = lines
+                .filter_map(|l| l.as_str().map(str::to_string))
+                .collect();
+        }
+    }
+
+    pub fn busy(&self) -> impl Iterator<Item = &Tool> {
+        self.items.iter().filter_map(|i| match &i.kind {
+            Kind::Tool(tool) if !tool.done => Some(tool),
+            _ => None,
+        })
     }
 
     pub fn finish(&mut self, ok: bool, interrupted: bool, duration: Option<u64>) {
@@ -735,10 +765,7 @@ impl Turn {
         if self.compacting {
             return ("Compacting context".into(), String::new());
         }
-        let mut busy = self.items.iter().filter_map(|i| match &i.kind {
-            Kind::Tool(tool) if !tool.done => Some(tool),
-            _ => None,
-        });
+        let mut busy = self.busy();
         if let Some(tool) = busy.next() {
             let (verb, what) = tool.doing();
             return match busy.count() {

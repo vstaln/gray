@@ -1679,6 +1679,15 @@ impl Gray {
             true => turn.current(),
             false => (turn.headline(), String::new()),
         };
+        let busy = turn.busy().next().filter(|_| turn.running && !waiting);
+        let busy = busy.map(|tool| (tool, model::now().saturating_sub(tool.began)));
+        let printed = match busy {
+            Some((tool, own)) if tool.shell() && tool.tail.is_empty() && own >= 10_000 => {
+                vec!["No output yet".to_string()]
+            }
+            Some((tool, _)) => tool.tail.clone(),
+            None => Vec::new(),
+        };
         let line = h_flex()
             .id(("head", t))
             .group("head")
@@ -1708,7 +1717,12 @@ impl Gray {
                     div()
                         .flex_none()
                         .text_color(ink.mute.opacity(0.7))
-                        .child(took(spent)),
+                        .child(match busy {
+                            Some((_, own)) if own >= 5000 && spent >= own + 5000 => {
+                                format!("{} of {}", took(own), took(spent))
+                            }
+                            _ => took(spent),
+                        }),
                 )
             })
             .when(!turn.running && turn.foldable(steps), |s| {
@@ -1729,7 +1743,24 @@ impl Gray {
                     this.refocus(window, cx)
                 }))
             });
-        h_flex().w_full().min_w_0().child(line).into_any_element()
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .child(h_flex().w_full().min_w_0().child(line))
+            .when(!printed.is_empty(), |s| {
+                s.child(
+                    v_flex()
+                        .pl(px(24.))
+                        .pt(px(4.))
+                        .min_w_0()
+                        .font_family(ink.mono.clone())
+                        .text_size(ink.mono_size)
+                        .line_height(ink.size(19.))
+                        .text_color(ink.mute)
+                        .children(printed.into_iter().map(|line| div().truncate().child(line))),
+                )
+            })
+            .into_any_element()
     }
 
     fn group(
