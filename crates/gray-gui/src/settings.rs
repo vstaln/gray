@@ -15,7 +15,9 @@ use crate::icons::GIcon;
 use crate::model::Fold;
 use crate::pages;
 use crate::plugins::{self, Field};
-use crate::prefs::{CODE_SIZE, DENSITIES, KINDS, TEXT_SIZE, WIDTHS, ZOOM, label, looks, number};
+use crate::prefs::{
+    CODE_SIZE, DENSITIES, KINDS, PIECES, TEXT_SIZE, WIDTHS, ZOOM, label, looks, number,
+};
 use crate::theme::{Ink, Mode, Skin, hex, ink, titled};
 use crate::view::spinner;
 use crate::views::{self, Place};
@@ -535,6 +537,18 @@ impl Gray {
                 ),
                 ink,
             ))
+            .children((!cfg!(windows)).then(|| {
+                row(
+                    "Keep the computer awake while a reply runs",
+                    self.switch(
+                        "Keep the computer awake while a reply runs",
+                        vec!["keep_awake"],
+                        self.prefs.flag(&["keep_awake"], true),
+                        cx,
+                    ),
+                    ink,
+                )
+            }))
             .child(section("Conversation", ink))
             .child(row(
                 "Your messages",
@@ -542,6 +556,20 @@ impl Gray {
                     vec!["question"],
                     asked,
                     &[("Bubble", "bubble"), ("Headline", "headline")],
+                    ink,
+                    cx,
+                ),
+                ink,
+            ))
+            .child(row(
+                "Up and Down go through",
+                self.options(
+                    vec!["recall"],
+                    match self.prefs.recalls_all() {
+                        true => "all",
+                        false => "chat",
+                    },
+                    &[("This chat", "chat"), ("All chats", "all")],
                     ink,
                     cx,
                 ),
@@ -573,6 +601,11 @@ impl Gray {
                     row(name, self.switch(name, vec!["show", key], on, cx), ink)
                 }),
             )
+            .child(section("Shown in the window", ink))
+            .children(PIECES.map(|(name, key)| {
+                let on = self.prefs.shows(key);
+                row(name, self.switch(name, vec!["show", key], on, cx), ink)
+            }))
             .child(section("Usage under the message box", ink))
             .child(self.usage_options(None, ink, cx))
             .child(section("Sidebar", ink))

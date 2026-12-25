@@ -24,6 +24,14 @@ also carries this file next to `LICENSE`.
 | `crates/gray/src/term_keys.rs` | `codex-rs/tui/src/tui/keyboard_modes.rs` | port: Kitty enhancement flags + Ghostty/iTerm/tmux degrade rules, own wording |
 | `crates/gray/src/composer/text_area.rs`, `crates/gray-core/src/event.rs`, `crates/gray-core/src/agent.rs`, `crates/gray-core/src/agent_loop.rs`, `crates/gray-provider/src/openai.rs`, `crates/gray/src/repl/format.rs`, `crates/gray/src/print.rs` | codex TUI / core | design parity: studied, rewritten in gray's own shape |
 
+## MIT — Ari
+
+Copyright (c) 2026 Ari contributors.
+
+| gray | upstream file / area | relationship |
+|---|---|---|
+| `crates/gray-gui/src/{awake,paste,setup,mermaid}.rs`, message recall in `recall.rs` | `apps/desktop/src`: keep-awake, paste-as-file, worktree setup, Mermaid and prompt history | behaviour parity: rewritten in Rust, limits and rules kept |
+
 ## MIT — NousResearch/hermes-agent
 
 Upstream: https://github.com/NousResearch/hermes-agent (MIT,

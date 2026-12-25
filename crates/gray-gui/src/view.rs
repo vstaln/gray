@@ -10,7 +10,9 @@ use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconNamed, Sizable, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme, Disableable, Icon, IconNamed, Sizable, WindowExt, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -37,6 +39,7 @@ use crate::follow::Relay;
 use crate::grid::Way;
 use crate::icons::GIcon;
 use crate::lens;
+use crate::mermaid;
 use crate::model::{
     self, Item, Kind, Level, Picture, READS, Report, Row, SEARCHES, Tool, ago, text_of, took,
 };
@@ -62,7 +65,11 @@ fn follow_link(url: &SharedString, event: &ClickEvent, window: &mut Window, cx: 
 }
 
 pub fn markdown(id: impl Into<ElementId>, text: &str, cx: &App) -> Div {
-    prose(id, text, ink(cx).text, cx)
+    prose(id, text, ink(cx).text, false, cx)
+}
+
+fn reply(id: impl Into<ElementId>, text: &str, cx: &App) -> Div {
+    prose(id, text, ink(cx).text, true, cx)
 }
 
 fn reading(ink: &Ink, cx: &App) -> TextViewStyle {
@@ -86,7 +93,7 @@ fn reading(ink: &Ink, cx: &App) -> TextViewStyle {
         .with_dark(theme.mode.is_dark())
 }
 
-fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, cx: &App) -> Div {
+fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, drawn: bool, cx: &App) -> Div {
     let ink = ink(cx);
     let heads = [19., 17., 15., 14.].map(|size| ink.size(size));
     let code = StyleRefinement::default()
@@ -123,13 +130,21 @@ fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, cx: &App) -> Div {
     let id = id.into();
     let views = pieces(text, true)
         .into_iter()
+        .flat_map(|piece| match drawn {
+            true => mermaid::split(piece),
+            false => vec![mermaid::Part {
+                text: piece,
+                diagram: None,
+            }],
+        })
         .enumerate()
-        .map(|(n, piece)| {
+        .map(|(n, part)| {
+            let piece = part.text;
             let table = match table_width(piece, text_size, cx) {
                 Some(width) => table.clone().max_w(width),
                 None => table.clone(),
             };
-            find::text(&id, n, piece.to_string(), cx)
+            let code = find::text(&id, n, piece.to_string(), cx)
                 .style(style.clone().with_table(table))
                 .on_link_click(follow_link)
                 .code_block_actions(move |block, _, _| {
@@ -156,7 +171,16 @@ fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, cx: &App) -> Div {
                         )
                 })
                 .text_color(color)
-                .selectable(true)
+                .selectable(true);
+            match part.diagram.filter(|_| !find::sought(piece, cx)) {
+                Some(source) => mermaid::Diagram {
+                    id: format!("{id}/{n}").into(),
+                    source: source.to_string(),
+                    code: code.into_any_element(),
+                }
+                .into_any_element(),
+                None => code.into_any_element(),
+            }
         });
     v_flex().group("prose").w_full().min_w_0().child(
         v_flex()
@@ -274,7 +298,7 @@ fn card(id: ElementId, text: &str, ink: &Ink, cx: &App) -> Div {
                 .font_weight(FontWeight::MEDIUM)
                 .child(title.to_string()),
         )
-        .child(prose(id, &body.join("\n"), ink.mute, cx))
+        .child(prose(id, &body.join("\n"), ink.mute, false, cx))
 }
 
 pub(crate) fn verbatim(
@@ -897,6 +921,8 @@ impl Gray {
         let archived = self.archived.contains(&id);
         let asleep = self.snoozed.contains_key(&id);
         let here = |s: &&app::Session| s.id == id;
+        let local = self.sessions.iter().find(here);
+        let local = local.is_some_and(|s| !remote::far(&s.cwd));
         let tree = self.sessions.iter().find(here);
         let tree = tree.and_then(|s| worktree::of(&s.cwd));
         let tree = tree.is_some_and(|w| w.root.is_dir());
@@ -913,6 +939,13 @@ impl Gray {
                     Act::Pin,
                 ))
                 .item(item("Rename", GIcon::Compose, Act::Rename))
+                .when(local, |menu| {
+                    menu.item(item(
+                        "Worktree setup command…",
+                        GIcon::SquareTerminal,
+                        Act::Setup,
+                    ))
+                })
                 .when(!archived, |menu| {
                     snooze::items(menu, &me, &id, asleep, window, cx)
                 })
@@ -1333,14 +1366,16 @@ impl Gray {
                 )))
             })
             .child(tabs)
-            .child(square(self.icon_button(
-                "new-tab",
-                GIcon::Plus,
-                "New chat",
-                Act::New,
-                cx,
-            )))
-            .when(front, |s| {
+            .when(self.prefs.shows("new_tab"), |s| {
+                s.child(square(self.icon_button(
+                    "new-tab",
+                    GIcon::Plus,
+                    "New chat",
+                    Act::New,
+                    cx,
+                )))
+            })
+            .when(front && self.prefs.shows("split"), |s| {
                 s.child(square(self.icon_button(
                     "split",
                     GIcon::Columns,
@@ -1971,7 +2006,7 @@ impl Gray {
             Kind::Text(text) => div()
                 .text_size(ink.size(16.))
                 .line_height(ink.size(27.))
-                .child(markdown(id("text"), text, cx))
+                .child(reply(id("text"), text, cx))
                 .into_any_element(),
             Kind::Compacted(shrunk) => {
                 let open = self.unfolded(side, t, i);
@@ -2267,7 +2302,7 @@ impl Gray {
                 let thought = div()
                     .text_size(ink.size(14.))
                     .line_height(ink.size(22.))
-                    .child(prose(id("think"), text, ink.mute, cx));
+                    .child(prose(id("think"), text, ink.mute, false, cx));
                 if conv.turns[t].only_thought() && !conv.turns[t].running {
                     return thought.into_any_element();
                 }
@@ -3089,28 +3124,34 @@ impl Gray {
                     ),
             );
         }
+        let plugin_buttons = self.prefs.shows("plugin_buttons");
         let bar = h_flex()
             .overflow_hidden()
             .p(px(8.))
             .gap(px(4.))
-            .child(self.icon_button(("attach", side), GIcon::Clip, "Attach", Act::Attach, cx))
+            .when(self.prefs.shows("attach"), |s| {
+                s.child(self.icon_button(("attach", side), GIcon::Clip, "Attach", Act::Attach, cx))
+            })
             .child(
                 div()
                     .relative()
                     .min_w_0()
-                    .when(sub.is_none() && !conv.model.is_empty(), |s| {
-                        let name = self.model_name(conv);
-                        let brand = brands::serving(&conv.model, &name, &conv.provider);
-                        let logo = brands::logo(brand, 14., &ink);
-                        s.child(self.chip(
-                            ("model", side),
-                            Some(logo),
-                            name,
-                            Kinds::Models,
-                            &ink,
-                            cx,
-                        ))
-                    })
+                    .when(
+                        sub.is_none() && !conv.model.is_empty() && self.prefs.shows("model"),
+                        |s| {
+                            let name = self.model_name(conv);
+                            let brand = brands::serving(&conv.model, &name, &conv.provider);
+                            let logo = brands::logo(brand, 14., &ink);
+                            s.child(self.chip(
+                                ("model", side),
+                                Some(logo),
+                                name,
+                                Kinds::Models,
+                                &ink,
+                                cx,
+                            ))
+                        },
+                    )
                     .when(
                         sub.is_none() && conv.model.is_empty() && self.has_offers(),
                         |s| {
@@ -3121,7 +3162,10 @@ impl Gray {
                     .children(self.model_menu(side, &ink, cx)),
             )
             .when(
-                sub.is_none() && !conv.effort.is_empty() && !self.efforts_of(conv).is_empty(),
+                sub.is_none()
+                    && self.prefs.shows("effort")
+                    && !conv.effort.is_empty()
+                    && !self.efforts_of(conv).is_empty(),
                 |s| {
                     s.child(
                         div()
@@ -3141,7 +3185,7 @@ impl Gray {
             )
             .child(self.figures(side, &ink, cx))
             .children(actions::all().into_iter().filter_map(|action| {
-                let title = action.title.clone()?;
+                let title = action.title.clone().filter(|_| plugin_buttons)?;
                 Some(
                     Button::new(SharedString::from(action.id.clone()))
                         .ghost()
@@ -3222,7 +3266,9 @@ impl Gray {
                     )
                     .child(bar),
             )
-            .children(self.status_line(side, &ink))
+            .when(self.prefs.shows("status"), |s| {
+                s.children(self.status_line(side, &ink))
+            })
             .when(inline, |s| {
                 s.child(
                     div()
@@ -3441,8 +3487,12 @@ impl Gray {
                 },
             )
             .children(self.worktree_line(side, cx))
-            .children(self.subagent_line(side, cx))
-            .children(self.jobs_line(side, &ink, cx))
+            .when(self.prefs.shows("subagents"), |s| {
+                s.children(self.subagent_line(side, cx))
+            })
+            .when(self.prefs.shows("jobs"), |s| {
+                s.children(self.jobs_line(side, &ink, cx))
+            })
             .child(asking.unwrap_or_else(|| self.composer(side, cx)))
     }
 
@@ -3612,18 +3662,23 @@ impl Gray {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .when(!self.paired() && self.tall >= 480., |s| {
-                        let width = if self.tall < 600. { 112. } else { 160. };
-                        let chat = self.play_intro.then(|| self.conv_at(side).key);
-                        s.child(crate::intro::welcome_mark(width, ink.text, chat))
-                    }),
+                    .when(
+                        self.prefs.shows("logo") && !self.paired() && self.tall >= 480.,
+                        |s| {
+                            let width = if self.tall < 600. { 112. } else { 160. };
+                            let chat = self.play_intro.then(|| self.conv_at(side).key);
+                            s.child(crate::intro::welcome_mark(width, ink.text, chat))
+                        },
+                    ),
             )
             .child(
                 v_flex()
                     .relative()
                     .w_full()
                     .max_w(px(self.prefs.width().1))
-                    .child(self.whereabouts(side, cx))
+                    .when(self.prefs.shows("folder"), |s| {
+                        s.child(self.whereabouts(side, cx))
+                    })
                     .child(self.dock(side, cx)),
             )
     }
@@ -4067,7 +4122,10 @@ impl Render for Gray {
         }
         let held = window.focused(cx);
         cx.on_next_frame(window, move |this, window, cx| {
-            if window.focused(cx) == held && !this.root_focus.contains_focused(window, cx) {
+            if window.focused(cx) == held
+                && !window.has_active_dialog(cx)
+                && !this.root_focus.contains_focused(window, cx)
+            {
                 this.root_focus.focus(window, cx);
             }
         });
@@ -4135,6 +4193,7 @@ impl Render for Gray {
             .capture_key_down(cx.listener(|this, _, _, cx| this.skip_intro(cx)))
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.skip_intro(cx)))
             .capture_action(cx.listener(Self::copying))
+            .on_action(cx.listener(Self::paste_inline))
             .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
                 if this.move_pick(-1, cx)
                     || this.find_arrow(-1, window, cx)

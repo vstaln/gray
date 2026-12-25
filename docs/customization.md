@@ -2,6 +2,21 @@
 
 Everything here is plain files under `~/.gray` or the project, no code. Plugins cover the rest (see [plugins.md](plugins.md)).
 
+| To change | Edit | Applies |
+| --- | --- | --- |
+| how the desktop app looks, and which parts of it are shown | `~/.gray/gui/settings.json` | within about a second |
+| colors, in the app and the terminal | `~/.gray/themes/<name>.json` | app: about a second; terminal: `/reload` |
+| the app's icons | `~/.gray/gui/icons/<name>.svg` | about a second |
+| shortcuts in the app | `keys` in `~/.gray/gui/settings.json` | about a second |
+| shortcuts in the terminal | `~/.gray/keybindings.json` | `/reload` |
+| the terminal's status line | `status_line` in `~/.gray/config.json` | `/reload` |
+| your own `/commands` | `~/.gray/prompts/<name>.md` | `/reload` |
+| what Gray is told in every chat | `~/.gray/AGENTS.md` | new chats |
+| what Gray is told in one project | `AGENTS.md` in that project | next message |
+| features | `gray plugin list`, `gray plugin parts essentials`, `gray plugin disable essentials/<part>` | new chats |
+
+Read a file before changing it, change only the keys you need and keep the rest.
+
 ## User themes
 
 `~/.gray/themes/<name>.json`, picked with `/theme <name>` from the
@@ -77,12 +92,18 @@ alone.
 | --- | --- | --- |
 | `home` | what Gray opens on: `new`, `last` | `new` |
 | `question` | your messages as a `bubble` or a `headline` | `bubble` |
+| `recall` | whose messages Up and Down go through in an empty message box: this `chat` or `all` chats | `chat` |
 | `density` | `compact`, `normal`, `roomy`; scales gaps and row heights | `normal` |
 | `corners` | corner radius in px, 0 to 24 | `0` |
 | `lines` | divider lines between areas | `false` |
 | `width` | conversation column: `narrow`, `medium`, `wide`, `full` | `medium` |
 | `thinking` | `hidden`, `folded` or `open` | `folded` |
-| `tools` | `hidden`, `folded` (one line for the turn), `listed` (one line for each tool) or `open` (each tool with its input and output); a failed tool shows even when hidden | `listed` |
+| `tools` | `hidden`, `folded` (one line for the turn), `listed` (one line for each tool) or `open` (each tool with its input and output); a failed tool shows even when hidden | `folded` |
+| `show.<name>` | show or hide one part of the window, see [Hiding parts of the window](#hiding-parts-of-the-window) | `true` |
+| `zoom` | size of the whole window in percent | `100` |
+| `loading_logo` | draw the Gray logo while a chat loads, or a small spinner when off | `true` |
+| `warn_cold` | warn before sending a large chat again at full price | `true` |
+| `keep_awake` | keep the computer from sleeping while a reply runs on it, and for a minute after; the screen may still turn off; not available on Windows | `true` |
 | `notify` | a desktop notification when a turn finishes, fails or asks while the window is not focused | `true` |
 | `usage.shown` | show how much of your subscription is left under the message box | `true` |
 | `usage.limits` | which limit to show, by provider, e.g. `{"claude": "five_hour"}`; the lowest one otherwise | `{}` |
@@ -100,6 +121,27 @@ alone.
 
 Settings and Plugins can always be reached from the palette (Ctrl+K), even when
 the sidebar does not list them.
+
+### Hiding parts of the window
+
+Each of these is `true` until you set it to `false`, for example
+`"show": { "effort": false, "split": false }`. Settings > Layout has a switch for
+each one.
+
+| `show` | What it is |
+| --- | --- |
+| `attach` | the paperclip in the message box; dropping and pasting files still works |
+| `model`, `effort` | the model and effort buttons in the message box; Ctrl+K still changes both |
+| `plugin_buttons` | buttons that plugins add to the message box |
+| `context` | how full the chat is; the subscription figure beside it is `usage.shown` |
+| `status` | the line under the message box |
+| `subagents`, `jobs` | the lines above the message box for subagents and background commands |
+| `logo` | the Gray logo in an empty chat |
+| `folder` | the folder and branch buttons in an empty chat |
+| `new_tab`, `split` | the two buttons at the end of the tabs |
+| `commands`, `reading`, `searches`, `edits`, `other_tools` | steps of that kind in a chat |
+| `previews` | the first lines of what was read |
+| `cache_misses` | notes about messages sent again at full price |
 
 ### Colors
 
@@ -236,10 +278,11 @@ name and switches between looks, so a whole look can be shared as one file.
 ### Shortcuts
 
 `keys` maps a command (`inbox`, `search`, `new`, `folder`, `model`, `effort`,
-`theme`, `changes`, `terminal`, `split`, `split-down`, `sidebar`, `settings`, `next`, `previous`, `steps`,
+`theme`, `fold-steps`, `changes`, `terminal`, `split`, `split-down`, `sidebar`, `settings`, `next`, `previous`, `steps`,
 `find`, `history`, `undo`, `copy-chat`, `export-chat`, `fork-chat`, `stop`, `quit`) or any slash command to a shortcut, and `null` removes one.
 Stop is Ctrl+., Change effort is Ctrl+Shift+E and Ctrl+Shift+S opens or closes
-the steps of the last turn.
+the steps of the last turn. Ctrl+Shift+O shows every step in the chat, or folds
+them all if any are open.
 A plugin's message box action is `plugin.<plugin>.<id>` and starts out on the
 key it has in the terminal. The plugin supplies its button's name and icon.
 
@@ -252,13 +295,33 @@ Ctrl+F searches the open chat, also inside closed steps, and opens the step a
 match is in. Enter or Down goes to the next match, Shift+Enter or Up to the one
 before, and Escape closes the search. The shortcut is named `find`.
 
+### Worktree setup command
+
+A chat that works in its own Git worktree starts from a clean checkout. Right-click
+a chat and choose "Worktree setup command…", or pick it in the palette, to save a
+command for that project, such as `pnpm install`. It runs with `sh -c` in the new
+worktree before the first message is sent. There is no time limit; Skip stops the
+command and sends the message. If the command fails, the worktree is kept, the
+message is sent and a warning shows the last lines of output.
+
+Commands are stored under `worktree_setup` in `~/.gray/gui/settings.json`, by the
+project's path. Gray never reads one from the project itself, so cloning a
+repository cannot make it run anything.
+
+### Large pastes
+
+Pasting 32 KiB of text or more, or anything that would take the message past
+120,000 characters, saves the text as a `.txt` file in `~/.gray/gui/pasted` and
+attaches it. Ctrl+Shift+V (Cmd+Shift+V on macOS) pastes it into the box instead.
+
 ### Earlier messages
 
-Up in an empty message box brings back your last message, and Up and Down then
-go through the ones before and after it. Once you change the text or move the
-cursor, the keys move the cursor again. Ctrl+R searches these messages and puts
+Up in an empty message box brings back your last message in the open chat, and Up
+and Down then go through the ones before and after it. Set `recall` to `all` to go
+through the messages of every chat. Once you change the text or move the
+cursor, the keys move the cursor again. Ctrl+R searches the messages of every chat and puts
 the chosen one above anything already in the box. The shortcut is named
-`history`. The list is the one Gray in a terminal uses,
+`history`. That list is the one Gray in a terminal uses,
 `~/.gray/history.jsonl`.
 
 ### Undo to a message

@@ -10,6 +10,7 @@ use serde_json::{Map, Value, json};
 use crate::icons::GIcon;
 use crate::model::{self, Fold, Steps};
 use crate::pages;
+use crate::setup;
 use crate::theme::Mode;
 use crate::views::{self, Place};
 use crate::wallpaper::{STRENGTH, Wallpaper};
@@ -51,7 +52,7 @@ const fn command(
 
 pub const DENSITIES: [(&str, f32); 3] = [("Compact", 0.75), ("Normal", 1.), ("Roomy", 1.3)];
 
-pub const COMMANDS: [Command; 44] = [
+pub const COMMANDS: [Command; 46] = [
     command("main", "General", "", GIcon::Message),
     command("inbox", "Activity", "secondary-i", GIcon::Inbox),
     command("search", "Search", "secondary-k", GIcon::Search),
@@ -97,6 +98,18 @@ pub const COMMANDS: [Command; 44] = [
         "steps",
         "Toggle steps",
         "secondary-shift-s",
+        GIcon::SquareTerminal,
+    ),
+    command(
+        "fold-steps",
+        "Show or fold every step",
+        "secondary-shift-o",
+        GIcon::SquareTerminal,
+    ),
+    command(
+        "setup",
+        "Worktree setup command…",
+        "",
         GIcon::SquareTerminal,
     ),
     command("subagents", "Subagents", "", GIcon::Bot),
@@ -207,6 +220,21 @@ pub const KINDS: [(&str, &str, u8); 5] = [
     ("Other tools", "other_tools", model::OTHERS),
 ];
 
+pub const PIECES: [(&str, &str); 12] = [
+    ("Attach button", "attach"),
+    ("Model", "model"),
+    ("Effort", "effort"),
+    ("Plugin buttons", "plugin_buttons"),
+    ("Context use", "context"),
+    ("Status line", "status"),
+    ("Subagents line", "subagents"),
+    ("Background commands line", "jobs"),
+    ("Logo in empty chats", "logo"),
+    ("Folder and branch", "folder"),
+    ("New chat button", "new_tab"),
+    ("Split button", "split"),
+];
+
 fn defaults() -> Map<String, Value> {
     let all = json!({
         "mode": "system",
@@ -227,14 +255,28 @@ fn defaults() -> Map<String, Value> {
             "other_tools": true,
             "previews": true,
             "cache_misses": true,
+            "attach": true,
+            "model": true,
+            "effort": true,
+            "plugin_buttons": true,
+            "context": true,
+            "status": true,
+            "subagents": true,
+            "jobs": true,
+            "logo": true,
+            "folder": true,
+            "new_tab": true,
+            "split": true,
         },
         "zoom": 100,
         "notify": true,
         "warn_cold": true,
+        "keep_awake": true,
         "loading_logo": true,
         "home": "new",
         "sidebar": {"side": "left", "group": "date", "icons": true, "files": false},
         "question": "bubble",
+        "recall": "chat",
         "density": "normal",
         "corners": 0,
         "art": THEMED,
@@ -388,10 +430,13 @@ impl Prefs {
         overlay(&mut look, &saved.own);
         look.remove("look");
         look.remove("keys");
+        look.remove(setup::KEY);
         write_object(&path_of, &look)?;
         let mut own = Map::new();
-        if let Some(keys) = saved.own.get("keys") {
-            own.insert("keys".into(), keys.clone());
+        for kept in ["keys", setup::KEY] {
+            if let Some(value) = saved.own.get(kept) {
+                own.insert(kept.into(), value.clone());
+            }
         }
         own.insert("look".into(), json!(name));
         write_object(&path(), &own)?;
@@ -401,7 +446,9 @@ impl Prefs {
 
     pub fn clear(&mut self) -> Result<(), String> {
         let mut saved = Self::load()?;
-        saved.own.retain(|key, _| key == "look" || key == "keys");
+        saved
+            .own
+            .retain(|key, _| key == "look" || key == "keys" || key == setup::KEY);
         write_object(&path(), &saved.own)?;
         *self = Self::load()?;
         Ok(())
@@ -412,7 +459,9 @@ impl Prefs {
     }
 
     pub fn differs(&self) -> bool {
-        self.own.keys().any(|k| k != "look" && k != "keys")
+        self.own
+            .keys()
+            .any(|k| k != "look" && k != "keys" && k != setup::KEY)
     }
 
     fn at(&self, at: &[&str]) -> &Value {
@@ -562,6 +611,10 @@ impl Prefs {
     pub fn zoom(&self) -> f32 {
         let zoom = self.all.get("zoom").and_then(Value::as_f64);
         zoom.map_or(100., |z| (z as f32).clamp(ZOOM.0, ZOOM.1))
+    }
+
+    pub fn recalls_all(&self) -> bool {
+        self.text("recall", "chat").eq_ignore_ascii_case("all")
     }
 
     pub fn text_font(&self) -> SharedString {

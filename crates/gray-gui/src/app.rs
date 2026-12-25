@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 use crate::accounts::{Account, Accounts};
 use crate::actions::{self, Job};
 use crate::aside::{Aside, Errand};
+use crate::awake;
 use crate::basics;
 use crate::browser::{self, Browser};
 use crate::changes::{self, Note, Review};
@@ -33,10 +34,12 @@ use crate::machines::{self, Machines};
 use crate::model::{self, Fold, Kind, Level, Row, Shrunk, Turn, clock, day, text_of};
 use crate::pages::{self, Pages};
 use crate::parcel;
+use crate::paste::PasteInline;
 use crate::plugins::{self, Field, Plugin};
 use crate::prefs::{self, COMMANDS, Prefs, Shortcut, ZOOM};
 use crate::recall::{self, Recall};
 use crate::remote::{self, Cure};
+use crate::setup;
 use crate::slash::{self, Route};
 use crate::snooze;
 use crate::studio::{Do, Question, Studio};
@@ -59,6 +62,11 @@ pub struct Run(pub SharedString);
 fn bind_keys(base: &[KeyBinding], prefs: &Prefs, cx: &mut App) {
     cx.clear_key_bindings();
     cx.bind_keys(base.to_vec());
+    cx.bind_keys([KeyBinding::new(
+        "secondary-shift-v",
+        PasteInline,
+        Some("Input"),
+    )]);
     for context in [None, Some("Input")] {
         cx.bind_keys(prefs.shortcuts().into_iter().filter_map(|s| {
             let run = Run(s.id.into());
@@ -298,6 +306,7 @@ pub struct Conv {
     pub away: Option<String>,
     pub isolate: bool,
     pub creating: bool,
+    pub setup: Option<setup::Running>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -402,6 +411,7 @@ pub enum Act {
     Jump(usize),
     Rename(String),
     Renamed,
+    Setup(String),
     Archive(String),
     Archived,
     Snooze(String, Option<u64>),
@@ -502,6 +512,7 @@ pub struct Gray {
     pub limits: Option<usize>,
     pub lens: Option<crate::lens::Lens>,
     pub renaming: Option<(String, Entity<InputState>, Subscription)>,
+    pub awake: awake::Hold,
     pub menu: Option<String>,
     pub carrying: bool,
     pub branch: Option<String>,
@@ -804,6 +815,10 @@ impl Gray {
                     browser.update(cx, |browser, _| browser.stop());
                 }
                 let _ = this.keep_now();
+                this.awake.stop();
+                for running in this.convs.iter().filter_map(|c| c.setup.as_ref()) {
+                    running.kill();
+                }
                 let _ = std::fs::remove_dir_all(git::scratch());
                 async {}
             }),
@@ -954,6 +969,7 @@ impl Gray {
             detail: None,
             limits: None,
             renaming: None,
+            awake: awake::Hold::default(),
             lens: None,
             menu: None,
             carrying: false,
@@ -1068,6 +1084,7 @@ impl Gray {
         this.watch_widget(cx);
         this.watch_pages(window, cx);
         this.watch_sessions(cx);
+        this.keep_awake(cx);
         this.watch_machines(cx);
         this.watch_shown(window, cx);
         this.watch_subagents(window, cx);
@@ -1555,7 +1572,7 @@ impl Gray {
         self.act(Act::Choose(plugin.into(), key.into(), value), window, cx);
     }
 
-    fn save(
+    pub(crate) fn save(
         &mut self,
         at: &[&str],
         value: Option<Value>,
@@ -1717,6 +1734,7 @@ impl Gray {
             "changes" => Act::Pane("changes"),
             "browser" => Act::Pane("browser"),
             "jobs" => Act::Pane("jobs"),
+            "setup" => return self.ask_setup(self.conv().cwd.clone(), window, cx),
             "usage" => {
                 self.detail = self.conv().usage.known().then_some(self.at);
                 return cx.notify();
@@ -1779,7 +1797,7 @@ impl Gray {
                 };
                 Act::Jump(turn)
             }
-            "steps-all" if !self.home && self.settings.is_none() => {
+            "fold-steps" if !self.home && self.settings.is_none() => {
                 return self.toggle_all_steps(cx);
             }
             "copy-chat" | "export-chat" | "fork-chat" if !self.home && self.settings.is_none() => {
@@ -2183,6 +2201,7 @@ impl Gray {
                 || c.engine.is_some()
                 || !c.bare()
                 || !c.queued.is_empty()
+                || c.creating
                 || c.drawer.is_some()
                 || c.session.is_some() && drafts.contains_key(&c.slot())
         });
@@ -3900,7 +3919,6 @@ impl Gray {
                 let turns = &self.conv().turns;
                 let said = chatting && !turns.is_empty();
                 let idle = said && !self.conv().running;
-                let folds = chatting && turns.iter().any(|t| t.foldable(self.prefs.steps()));
                 let run = |shown: bool, icon, title, id| {
                     shown.then(|| choice(icon, title, "", Act::Run(id)))
                 };
@@ -3915,12 +3933,6 @@ impl Gray {
                     run(said, GIcon::ArrowUp, "Find previous", "find-previous"),
                     run(said, GIcon::ChevronRight, "Next turn", "next-turn"),
                     run(said, GIcon::ChevronLeft, "Previous turn", "previous-turn"),
-                    run(
-                        folds,
-                        GIcon::SquareTerminal,
-                        "Toggle all steps",
-                        "steps-all",
-                    ),
                     others,
                 ];
                 out.extend(
@@ -4696,6 +4708,11 @@ impl Gray {
                 }
             }
             Act::Aside(job, id) => return self.aside(id, job, window, cx),
+            Act::Setup(id) => {
+                if let Some(session) = self.sessions.iter().find(|s| s.id == id) {
+                    self.ask_setup(session.cwd.clone(), window, cx);
+                }
+            }
             Act::Archive(id) => {
                 let back = self.archived.remove(&id);
                 if !back {
@@ -4997,7 +5014,9 @@ impl Gray {
                     self.attach(paths.paths(), window, cx);
                     taken = true;
                 }
-                ClipboardEntry::String(_) => {}
+                ClipboardEntry::String(said) => {
+                    taken |= self.paste_long(said.text(), window, cx);
+                }
             }
         }
         taken

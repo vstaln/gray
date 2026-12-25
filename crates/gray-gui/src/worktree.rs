@@ -6,7 +6,8 @@ use std::time::SystemTime;
 
 use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::notification::{Notification, NotificationType};
-use gpui_kit::component::{Icon, WindowExt, h_flex};
+use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::{Icon, Sizable, WindowExt, h_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -217,7 +218,7 @@ impl Gray {
         cx.spawn_in(window, async move |this, cx| {
             let made = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.isolated(key, cwd, made, window, cx)
+                this.set_up(key, cwd, made, window, cx)
             });
         })
         .detach();
@@ -225,7 +226,7 @@ impl Gray {
         true
     }
 
-    fn isolated(
+    pub(crate) fn isolated(
         &mut self,
         key: usize,
         from: PathBuf,
@@ -428,7 +429,28 @@ impl Gray {
             return None;
         }
         if conv.creating {
-            return Some(chip().child("Creating worktree…").into_any_element());
+            let Some(running) = &conv.setup else {
+                return Some(chip().child("Creating worktree…").into_any_element());
+            };
+            let key = conv.key;
+            let said = format!("Running setup: {}", running.command);
+            let skip = div()
+                .id(("skip-setup", side))
+                .flex_none()
+                .px(px(8.))
+                .cursor_pointer()
+                .rounded(ink.round)
+                .hover(|s| s.bg(ink.hover))
+                .text_color(ink.mute)
+                .child("Skip")
+                .on_click(cx.listener(move |this, _, _, cx| this.skip_setup(key, cx)));
+            return Some(
+                chip()
+                    .child(Spinner::new().xsmall())
+                    .child(div().min_w_0().truncate().child(said))
+                    .child(skip)
+                    .into_any_element(),
+            );
         }
         let (key, on) = (conv.key, conv.isolate);
         let button = chip()

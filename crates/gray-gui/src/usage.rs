@@ -1,6 +1,7 @@
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{IconNamed, Sizable, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::Value;
 use std::time::{Duration, Instant};
@@ -214,7 +215,9 @@ impl Gray {
             .min_w_0()
             .justify_end()
             .children(limits)
-            .children(self.usage(side, on, cx))
+            .when(self.prefs.shows("context"), |s| {
+                s.children(self.usage(side, on, cx))
+            })
     }
 
     pub fn status_line(&self, side: usize, on: &Ink) -> Option<AnyElement> {

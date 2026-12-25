@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::app::{Act, Choice, Gray, Prompt};
 use crate::icons::GIcon;
+use crate::model::Kind;
 use crate::prefs::gray_home;
 
 const CAP: usize = 500;
@@ -115,6 +116,27 @@ impl Gray {
         same.then_some(recall)
     }
 
+    fn earlier(&self) -> Vec<Entry> {
+        if self.prefs.recalls_all() {
+            return load();
+        }
+        let mut entries: Vec<Entry> = Vec::new();
+        for item in self.conv().turns.iter().flat_map(|turn| &turn.items) {
+            let Kind::User { text, files } = &item.kind else {
+                continue;
+            };
+            let entry = Entry {
+                text: text.trim().into(),
+                attachments: files.clone(),
+            };
+            let blank = entry.text.is_empty() && entry.attachments.is_empty();
+            if !blank && entries.last() != Some(&entry) {
+                entries.push(entry);
+            }
+        }
+        entries
+    }
+
     pub fn step_recall(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let composer = self.talks[self.at].composer.read(cx);
         if self.picker.is_some()
@@ -129,7 +151,7 @@ impl Gray {
         let at = match now {
             Some(at) => at.checked_add_signed(by),
             None if empty && by < 0 => {
-                let entries = load();
+                let entries = self.earlier();
                 let at = entries.len().checked_sub(1);
                 self.recall = Some(Recall {
                     key,
@@ -212,7 +234,7 @@ impl Gray {
         self.keep_recall(&text);
         self.recall = None;
         if empty {
-            let entries = load();
+            let entries = self.earlier();
             if let Some(at) = entries.iter().rposition(|e| e.text == text) {
                 self.recall = Some(Recall { key, at, entries });
             }

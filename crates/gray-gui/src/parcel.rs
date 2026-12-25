@@ -165,6 +165,7 @@ impl Gray {
                     window,
                     cx,
                 );
+                self.unpaste(path, window, cx);
             }
         }
         let parcels = &mut self.machines.parcels;
