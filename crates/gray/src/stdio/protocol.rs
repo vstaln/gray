@@ -192,7 +192,7 @@ pub(crate) enum Event {
 }
 
 impl Event {
-    const ALL: [Event; 21] = [
+    const ALL: [Event; 22] = [
         Event::Hello,
         Event::TurnStart,
         Event::Text,

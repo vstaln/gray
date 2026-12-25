@@ -1453,7 +1453,7 @@ impl Gray {
                         .min_w(px(200.))
                         .text_color(ink.warn)
                         .child(format!(
-                            "Not cached anymore. Sending bills {size} tokens again."
+                            "Not cached anymore. Sending bills up to {size} tokens again."
                         )),
                 )
                 .when(carries, |s| {

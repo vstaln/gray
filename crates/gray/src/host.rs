@@ -754,10 +754,13 @@ pub(crate) fn provider_handler() -> HostHandler {
             if method != "host/cache_warmed" {
                 return serde_json::json!({"error": format!("no host handler for {method}")});
             }
-            let ok = crate::stdio::is_active()
-                && live_session().as_deref() == Some(str_param(&params, "session"));
+            let session = str_param(&params, "session");
+            let ok = live_session().as_deref() == Some(session);
             if ok {
-                crate::stdio::cache_warmed();
+                crate::repl::session::note_prefix_warm(session);
+                if crate::stdio::is_active() {
+                    crate::stdio::cache_warmed();
+                }
             }
             serde_json::json!({"ok": ok})
         })

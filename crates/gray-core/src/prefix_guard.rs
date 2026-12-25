@@ -51,6 +51,10 @@ fn digest_into<T: serde::Serialize + ?Sized>(value: &T, buf: &mut Vec<u8>) -> u6
 }
 
 impl Fingerprint {
+    pub fn same_provider(&self, model_id: &str) -> bool {
+        self.provider == digest(model_id)
+    }
+
     pub fn message_count(&self) -> usize {
         self.messages.len()
     }

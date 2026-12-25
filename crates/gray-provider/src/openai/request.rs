@@ -38,6 +38,55 @@ fn is_neon_gateway(base_url: &Url) -> bool {
         .is_some_and(|host| host.contains("-api.ai.") && host.ends_with(".neon.tech"))
 }
 
+pub(super) fn takes_cache_markers(base_url: &Url, model: &str) -> bool {
+    model.to_lowercase().contains("claude")
+        && (is_neon_gateway(base_url)
+            || base_url
+                .host_str()
+                .is_some_and(|host| host == "openrouter.ai"))
+}
+
+pub(super) fn mark_cache_breakpoints(messages: &mut [OpenAiMessageRequest]) {
+    let system = messages.iter().position(|m| m.role == "system");
+    let last = messages
+        .iter()
+        .rposition(|m| m.role != "system" && has_text(m));
+    for idx in [system, last].into_iter().flatten() {
+        mark_last_text(&mut messages[idx]);
+    }
+}
+
+fn has_text(message: &OpenAiMessageRequest) -> bool {
+    match &message.content {
+        Some(Value::String(text)) => !text.trim().is_empty(),
+        Some(Value::Array(parts)) => parts.iter().any(is_text_part),
+        _ => false,
+    }
+}
+
+fn is_text_part(part: &Value) -> bool {
+    part.get("text")
+        .and_then(Value::as_str)
+        .is_some_and(|text| !text.trim().is_empty())
+}
+
+fn mark_last_text(message: &mut OpenAiMessageRequest) {
+    let marker = serde_json::json!({"type": "ephemeral"});
+    match message.content.as_mut() {
+        Some(Value::String(text)) if !text.trim().is_empty() => {
+            message.content = Some(serde_json::json!([
+                {"type": "text", "text": std::mem::take(text), "cache_control": marker}
+            ]));
+        }
+        Some(Value::Array(parts)) => {
+            if let Some(part) = parts.iter_mut().rev().find(|part| is_text_part(part)) {
+                part["cache_control"] = marker;
+            }
+        }
+        _ => {}
+    }
+}
+
 pub(super) fn is_deepseek_model(model: &str) -> bool {
     model.to_lowercase().contains("deepseek")
 }
@@ -519,8 +568,12 @@ pub(super) fn map_usage(u: &OpenAiUsageChunk) -> Usage {
     let cache_reported = read.is_some() || write.is_some() || u.prompt_cache_miss_tokens.is_some();
     let cache_read = read.unwrap_or_default();
     let cache_write = write.unwrap_or_default();
-    let is_anthropic_shape = u.cache_creation_input_tokens.unwrap_or_default() != 0
-        || u.cache_read_input_tokens.unwrap_or_default() != 0;
+    let already_inclusive = u.total_tokens != 0
+        && u.total_tokens == u.prompt_tokens + u.completion_tokens
+        && cache_read + cache_write <= u.prompt_tokens;
+    let is_anthropic_shape = !already_inclusive
+        && (u.cache_creation_input_tokens.unwrap_or_default() != 0
+            || u.cache_read_input_tokens.unwrap_or_default() != 0);
     let (input_inclusive, non_cached) = if is_anthropic_shape {
         let inclusive = u.prompt_tokens + cache_read + cache_write;
         (inclusive, u.prompt_tokens)

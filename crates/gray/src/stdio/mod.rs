@@ -605,17 +605,23 @@ async fn idle_tick(
 }
 
 async fn compact_before_expiry(sess: &mut Session, config: &Config, cwd: &std::path::Path) {
-    const SHORTEST: Duration = Duration::from_secs(30 * 60);
     let Some((sent, sent_in, sent_to)) = lock(&LAST_SENT).clone() else {
         return;
     };
-    let fresh = lock(&CACHED_AT).map_or(sent, |cached| cached.max(sent));
-    let life = crate::cache::cache_ttl().max(SHORTEST);
+    let warmed = lock(&WARMED)
+        .as_ref()
+        .and_then(|cell| *lock(cell))
+        .and_then(|at| SystemTime::now().checked_sub(at.elapsed()));
+    let fresh = [*lock(&CACHED_AT), warmed]
+        .into_iter()
+        .flatten()
+        .fold(sent, SystemTime::max);
+    let life = crate::cache::idle_life();
     let left = life.saturating_sub(fresh.elapsed().unwrap_or_default());
-    if sess.expiry_tried == Some(fresh) || left.is_zero() || left > life / 20 {
+    if sess.expiry_tried == Some(sent) || left.is_zero() || left > life / 20 {
         return;
     }
-    sess.expiry_tried = Some(fresh);
+    sess.expiry_tried = Some(sent);
     let sid = sess.sid();
     let Some(agent) = sess.agent.as_mut() else {
         return;

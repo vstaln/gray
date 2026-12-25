@@ -1076,8 +1076,22 @@ impl Agent {
         self.prefix_fp_sink = sink;
     }
 
-    pub fn seed_prefix_fingerprint(&mut self, fp: crate::prefix_guard::Fingerprint) {
-        self.prefix_guard.seed(fp);
+    pub fn seed_prefix_fingerprint(
+        &mut self,
+        fp: crate::prefix_guard::Fingerprint,
+        session_id: &str,
+    ) {
+        if self.prefix_guard.last().is_none() {
+            self.session_id = Some(session_id.into());
+            self.prefix_guard.seed(fp);
+            self.restore_mask();
+        }
+    }
+
+    pub fn sent_to_another_model(&self) -> bool {
+        self.prefix_guard
+            .last()
+            .is_some_and(|sent| !sent.same_provider(self.provider.model_id()))
     }
 
     pub fn with_system(mut self, system: impl Into<String>) -> Self {
