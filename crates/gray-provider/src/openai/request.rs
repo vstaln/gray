@@ -953,6 +953,53 @@ pub(crate) fn chat_has_reasoning_params(body: &OpenAiChatRequest) -> bool {
     body.reasoning_effort.is_some() || body.reasoning.is_some() || body.thinking.is_some()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum RefusableField {
+    CacheKey,
+    Reasoning,
+    ReasoningEffort,
+}
+
+type RefusedFields = HashSet<(String, String, RefusableField)>;
+
+fn refused_fields() -> std::sync::MutexGuard<'static, RefusedFields> {
+    static REFUSED: std::sync::LazyLock<std::sync::Mutex<RefusedFields>> =
+        std::sync::LazyLock::new(Default::default);
+    REFUSED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub(super) fn drop_refused_fields(url: &Url, body: &mut OpenAiChatRequest) {
+    let refused = refused_fields();
+    let is_refused = |field| refused.contains(&(url.to_string(), body.model.clone(), field));
+    let cache_key = is_refused(RefusableField::CacheKey);
+    let reasoning = is_refused(RefusableField::Reasoning);
+    let effort = is_refused(RefusableField::ReasoningEffort);
+    if cache_key {
+        body.prompt_cache_key = None;
+    }
+    if reasoning {
+        body.reasoning = None;
+        body.thinking = None;
+    }
+    if effort {
+        body.reasoning_effort = None;
+    }
+}
+
+pub(super) fn remember_refused_field(url: &Url, model: &str, snippet: &str, field: RefusableField) {
+    const REFUSES_THE_FIELD: [&str; 5] = [
+        "not permitted",
+        "unknown name",
+        "unknown parameter",
+        "unrecognized",
+        "unsupported parameter",
+    ];
+    let lower = snippet.to_lowercase();
+    if REFUSES_THE_FIELD.iter().any(|h| lower.contains(h)) {
+        refused_fields().insert((url.to_string(), model.to_string(), field));
+    }
+}
+
 pub(crate) fn strip_chat_reasoning_params(body: &mut OpenAiChatRequest) {
     let extra = body.reasoning.take().is_some() | body.thinking.take().is_some();
     if !extra {

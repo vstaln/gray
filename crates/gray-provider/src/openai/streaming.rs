@@ -230,6 +230,12 @@ pub(super) fn stream_unfold_step(
                                 && should_retry_without_cache_key(http_status, &err.to_string())
                             {
                                 log::warn!(target: "gray_provider", "retrying without prompt_cache_key after 400: {err}");
+                                remember_refused_field(
+                                    &url,
+                                    &body.model,
+                                    &err.to_string(),
+                                    RefusableField::CacheKey,
+                                );
                                 let mut stripped = body;
                                 stripped.prompt_cache_key = None;
                                 state = StreamState::Init {
@@ -252,6 +258,12 @@ pub(super) fn stream_unfold_step(
                                 )
                             {
                                 log::warn!(target: "gray_provider", "retrying without reasoning params after 400: {err}");
+                                let field = if body.reasoning.is_some() || body.thinking.is_some() {
+                                    RefusableField::Reasoning
+                                } else {
+                                    RefusableField::ReasoningEffort
+                                };
+                                remember_refused_field(&url, &body.model, &err.to_string(), field);
                                 let mut stripped = body;
                                 let model = stripped.model.clone();
                                 strip_chat_reasoning_params(&mut stripped);
@@ -266,7 +278,7 @@ pub(super) fn stream_unfold_step(
                                     api_key,
                                     body: stripped,
                                     session_id,
-                                    attempt: attempt + 1,
+                                    attempt,
                                     retry_after: floor,
                                 };
                                 continue;

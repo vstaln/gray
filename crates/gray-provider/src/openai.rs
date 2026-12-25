@@ -361,6 +361,7 @@ impl OpenAiProvider {
         if !cache_off && takes_cache_markers(&self.base_url, &self.model) {
             mark_cache_breakpoints(&mut body.messages);
         }
+        drop_refused_fields(&url, &mut body);
         body.temperature = self.temperature;
         body.top_p = self.top_p;
         if caps.cap_field == CapField::MaxCompletionTokens {
