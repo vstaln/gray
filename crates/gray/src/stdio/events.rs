@@ -193,6 +193,9 @@ pub(crate) fn on_agent_event(
     turn_start: Instant,
     turn_duration_ms: &mut Option<u64>,
 ) {
+    if !matches!(ev, AgentEvent::Compacted { .. }) {
+        super::end_compaction();
+    }
     let elapsed_ms = || turn_start.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
     match ev {
         AgentEvent::Start | AgentEvent::MessageBoundary => {}
@@ -337,7 +340,7 @@ pub(crate) fn on_agent_event(
                 }),
             );
         }
-        AgentEvent::Compacting => emit(Event::Compacting, json!({})),
+        AgentEvent::Compacting => super::begin_compaction(),
         AgentEvent::Compacted {
             tokens_before,
             tokens_after,
@@ -346,6 +349,7 @@ pub(crate) fn on_agent_event(
             reason,
             summary,
         } => {
+            super::COMPACTING.store(false, Ordering::Relaxed);
             super::forget_cached();
             emit(
                 Event::Compacted,

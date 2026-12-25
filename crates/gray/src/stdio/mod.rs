@@ -79,9 +79,22 @@ pub(crate) fn note_prefix_change(cause: &str) {
     tracked(|tracker| tracker.note_prefix_change(cause.to_string()));
 }
 
+static COMPACTING: AtomicBool = AtomicBool::new(false);
+
+fn begin_compaction() {
+    COMPACTING.store(true, Ordering::Relaxed);
+    emit(Event::Compacting, json!({}));
+}
+
+pub(crate) fn end_compaction() {
+    if COMPACTING.swap(false, Ordering::Relaxed) {
+        emit(Event::CompactSkipped, json!({}));
+    }
+}
+
 pub(crate) fn compacting(messages: &[gray_core::Message]) -> (usize, usize) {
     if is_active() {
-        events::emit(protocol::Event::Compacting, json!({}));
+        begin_compaction();
     }
     let tokens = crate::compact::estimate_context_tokens(messages, None);
     (tokens, messages.len())
@@ -95,6 +108,7 @@ pub(crate) fn compacted(
     if !is_active() {
         return;
     }
+    COMPACTING.store(false, Ordering::Relaxed);
     forget_cached();
     let summary = gray_core::agent_compact::last_summary(messages);
     events::emit(
@@ -440,6 +454,7 @@ async fn run_turn(
     ))
     .await;
 
+    end_compaction();
     let interrupted = end_turn_state();
     turn_cancel.release();
     if let Err(e) = &r {
@@ -660,14 +675,20 @@ async fn compact_before_expiry(sess: &mut Session, config: &Config, cwd: &std::p
             compacted(before, agent.messages(), "expiry");
             repl::session::persist_compaction_tail(agent, config, &mut sess.state, cwd, None).await;
         }
-        Ok(None) => emit_say("info", "nothing to compact before the cache expires"),
-        Err(e) => emit_say(
-            "warn",
-            &format!(
-                "compaction before cache expiry failed: {}",
-                repl::format::short_core_error(&e)
-            ),
-        ),
+        Ok(None) => {
+            end_compaction();
+            emit_say("info", "nothing to compact before the cache expires");
+        }
+        Err(e) => {
+            end_compaction();
+            emit_say(
+                "warn",
+                &format!(
+                    "compaction before cache expiry failed: {}",
+                    repl::format::short_core_error(&e)
+                ),
+            );
+        }
     }
 }
 

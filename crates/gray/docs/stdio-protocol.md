@@ -81,8 +81,9 @@ Turn-local events carry `turn_id` + `req`; ambient ones carry `req: null`.
 | `statuses` | `statuses` = `{key: text}`, what plugins put in the status line; sent when one changes |
 | `cache` | `cache_left_ms`; sent when a plugin renewed the idle prompt cache |
 | `steered` | `text`, `items` (the text as `history` items) |
-| `compacting` | earlier messages are being summarized |
+| `compacting` | earlier messages are being summarized; ends with `compacted` or `compact_skipped` |
 | `compacted` | `tokens_before/after`, `messages_before/after`, `reason`, `summary` |
+| `compact_skipped` | the last `compacting` ended without a summary: it failed, was stopped or had nothing to gain, and the context is unchanged |
 | `notice` | `kind`, `cause` |
 | `say` | `level`, `text`, `kind?` — anything the REPL would print; `in_turn` repeats in the next `turn_start` `items` |
 | `ask` | `ask_id`, `questions` — answer with `approve` |
