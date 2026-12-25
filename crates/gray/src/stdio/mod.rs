@@ -325,6 +325,7 @@ fn route_incoming(tx: &tokio::sync::mpsc::UnboundedSender<Value>, v: Value) {
         Some(Request::StopJob) => requests::stop_job(&v, &id),
         Some(Request::Accounts) => requests::accounts(v, id),
         Some(Request::Account) => requests::account(v, id),
+        Some(Request::ChatAccount) => requests::chat_account(&v, &id),
         Some(Request::Rewind) if is_turn_active() => {
             emit_result(
                 &id,
@@ -813,6 +814,7 @@ pub async fn run_stdio_mode(
             "model": config.model,
             "effort": config.thinking_effort,
             "provider_id": config.provider_id,
+            "account": crate::auth::chat_account::current(),
             "base_url": config.base_url,
             "unconfigured": sess.unconfigured,
             "context_window": config.model.as_deref().and_then(|model| {
@@ -974,6 +976,10 @@ pub async fn run_stdio_mode(
                     }
                     Some(Request::Account) => {
                         requests::account(v, id.clone());
+                        Ok(())
+                    }
+                    Some(Request::ChatAccount) => {
+                        requests::chat_account(&v, &id);
                         Ok(())
                     }
                     Some(Request::StopJob) => {

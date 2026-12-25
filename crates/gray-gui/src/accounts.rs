@@ -8,7 +8,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
-use crate::app::{Act, Choice, Gray, Kinds, Tab, plainly, reading_dir};
+use crate::app::{Act, Choice, Conv, Gray, Kinds, Tab, plainly, reading_dir};
 use crate::brands;
 use crate::dither;
 use crate::engine::query;
@@ -37,6 +37,7 @@ pub struct Accounts {
 #[derive(Clone, PartialEq)]
 pub enum Account {
     Use(String, String),
+    Chat(String, Option<String>),
     Auto(String),
     Order(String, &'static str),
     Leave(String, String),
@@ -80,7 +81,7 @@ fn keep_plans(new: &mut Value, old: &Value) {
     }
 }
 
-fn standing(account: &Value, ink: &Ink) -> Option<(String, Hsla)> {
+fn standing(account: &Value, used: bool, ink: &Ink) -> Option<(String, Hsla)> {
     if account["signed_out"] == true {
         return Some(("Signed out".into(), ink.warn));
     }
@@ -91,7 +92,7 @@ fn standing(account: &Value, ink: &Ink) -> Option<(String, Hsla)> {
         };
         return Some((said, ink.warn));
     }
-    (account["serving"] == true).then(|| ("In use".into(), ink.text))
+    used.then(|| ("In use".into(), ink.text))
 }
 
 fn left(window: &Value) -> f32 {
@@ -124,6 +125,19 @@ fn serving(provider: &Value) -> Option<&Value> {
         .or_else(|| rows(&provider["accounts"]).next())
 }
 
+fn own<'a>(provider: &'a Value, conv: &Conv) -> Option<&'a Value> {
+    if conv.account["provider"] != provider["id"] {
+        return None;
+    }
+    rows(&provider["accounts"]).find(|a| a["label"] == conv.account["label"])
+}
+
+fn active<'a>(provider: &'a Value, conv: &Conv) -> Option<&'a Value> {
+    own(provider, conv)
+        .filter(|a| a["signed_out"] != true && !waits(a))
+        .or_else(|| serving(provider))
+}
+
 fn chosen<'a>(account: &'a Value, limit: Option<&str>) -> Option<&'a Value> {
     limit
         .and_then(|id| rows(&account["windows"]).find(|w| w["id"] == id))
@@ -151,7 +165,8 @@ impl Gray {
                 ..Limited::default()
             };
         };
-        let others = || rows(&provider["accounts"]).filter(|a| a["serving"] != true);
+        let now = active(provider, self.conv_at(side)).map(|a| &a["label"]);
+        let others = || rows(&provider["accounts"]).filter(|a| Some(&a["label"]) != now);
         let room = |a: &&Value| tightest(a).map_or(100., left);
         let spare = others()
             .filter(|a| a["signed_out"] != true && !waits(a) && room(a) > 0.)
@@ -249,7 +264,7 @@ impl Gray {
 
     pub fn metered(&self, side: usize) -> bool {
         self.metering(side)
-            .and_then(serving)
+            .and_then(|p| active(p, self.conv_at(side)))
             .and_then(tightest)
             .is_some()
     }
@@ -282,7 +297,7 @@ impl Gray {
             return None;
         }
         let provider = self.metering(side)?;
-        let account = serving(provider)?;
+        let account = active(provider, self.conv_at(side))?;
         let id = text_of(provider, "id");
         let window = chosen(account, self.prefs.limit(&id))?;
         let (share, word) = self.count(window);
@@ -436,22 +451,40 @@ impl Gray {
         ))
     }
 
-    fn limits_group(&self, provider: &Value, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {
+    pub fn picking(&self, id: &str, label: &str) -> Account {
+        let per_chat = |p: &&Value| p["id"] == id && p["per_chat"] == true;
+        match self.accounts.list.iter().any(|p| per_chat(&p)) {
+            true => Account::Chat(id.into(), Some(label.into())),
+            false => Account::Use(id.into(), label.into()),
+        }
+    }
+
+    fn limits_group(
+        &self,
+        side: usize,
+        provider: &Value,
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         let id = text_of(provider, "id");
         let name = named(provider);
         let mut accounts: Vec<&Value> = rows(&provider["accounts"]).collect();
-        let now = serving(provider)?;
-        let now = text_of(now, "label");
+        let conv = self.conv_at(side);
+        let now = text_of(active(provider, conv)?, "label");
+        let per_chat = provider["per_chat"] == true;
+        let owned = own(provider, conv).is_some();
         let many = accounts.len() > 1;
         accounts.retain(|a| !self.hides(&key(provider, a)));
         if self.hides(&id) || accounts.is_empty() {
             return None;
         }
-        accounts.sort_by_key(|a| (a["serving"] != true, a["pinned"] != true));
+        accounts.sort_by_key(|a| (a["label"] != now.as_str(), a["pinned"] != true));
         let busy = self.accounts.changing.is_some();
         let press = |name: &'static str, what: Account, cx: &mut Context<Self>| {
             let key = match &what {
-                Account::Use(id, label) | Account::Again(id, label) => format!("{id}-{label}"),
+                Account::Use(id, label)
+                | Account::Chat(id, Some(label))
+                | Account::Again(id, label) => format!("{id}-{label}"),
                 _ => id.clone(),
             };
             Button::new(SharedString::from(format!("limits-{name}-{key}")))
@@ -459,14 +492,16 @@ impl Gray {
                 .label(name)
                 .disabled(busy)
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    if !matches!(what, Account::Use(..)) {
+                    if !matches!(what, Account::Use(..) | Account::Chat(..)) {
                         this.limits = None;
                     }
+                    this.at = side;
                     this.act(Act::Account(what.clone()), window, cx)
                 }))
         };
         let auto = provider["pinned"] != true;
         let from = id.clone();
+        let serving = now.clone();
         let mut out = v_flex().child(
             h_flex()
                 .h(ink.row(30.))
@@ -483,7 +518,10 @@ impl Gray {
                 .when(self.accounts.changing.as_ref() == Some(&id), |s| {
                     s.child(spinner(ink.mute))
                 })
-                .when(many, |s| {
+                .when(owned, |s| {
+                    s.child(press("Use default", Account::Chat(id.clone(), None), cx).ghost())
+                })
+                .when(many && !per_chat, |s| {
                     s.child(
                         div()
                             .text_size(ink.size(13.))
@@ -499,7 +537,7 @@ impl Gray {
                             .on_change(cx.listener(move |this, on: &bool, window, cx| {
                                 let what = match on {
                                     true => Account::Auto(from.clone()),
-                                    false => Account::Use(from.clone(), now.clone()),
+                                    false => Account::Use(from.clone(), serving.clone()),
                                 };
                                 this.act(Act::Account(what), window, cx)
                             })),
@@ -525,7 +563,7 @@ impl Gray {
                         .text_color(ink.mute)
                         .child(text_of(account, "plan")),
                 )
-                .children(standing(account, ink).map(|(said, color)| {
+                .children(standing(account, label == now, ink).map(|(said, color)| {
                     div()
                         .flex_none()
                         .text_size(ink.size(13.))
@@ -540,8 +578,8 @@ impl Gray {
                     ))
                 })
                 .when(
-                    !gone && account["serving"] != true && account["pinned"] != true,
-                    |s| s.child(press("Use", Account::Use(id.clone(), label.clone()), cx)),
+                    !gone && label != now && (per_chat || account["pinned"] != true),
+                    |s| s.child(press("Use", self.picking(&id, &label), cx)),
                 );
             out = out
                 .child(head)
@@ -561,7 +599,7 @@ impl Gray {
                 list.sort_by_key(|p| Some(text_of(p, "id")) != own);
                 let mut out = v_flex().gap(ink.gap(18.));
                 for provider in list {
-                    out = out.children(self.limits_group(provider, &ink, cx));
+                    out = out.children(self.limits_group(side, provider, &ink, cx));
                 }
                 out
             }
@@ -713,6 +751,11 @@ impl Gray {
                 let line = format!("gray {id} account login {label}\r");
                 return self.type_in_terminal(line, window, cx);
             }
+            Account::Chat(id, label) => {
+                let row = json!({"type": "chat_account", "provider": id, "account": label});
+                self.send(self.conv().key, "chat_account", row, window, cx);
+                return cx.notify();
+            }
             Account::Use(id, label) => (id, "use", Some(label)),
             Account::Auto(id) => (id, "auto", None),
             Account::Order(id, order) => (id, "strategy", Some(order.to_string())),
@@ -739,7 +782,7 @@ impl Gray {
                 if this.hear_accounts(said, false) {
                     let after = this.serving(&id);
                     if picks && after.is_some() && after != before {
-                        this.start_over(&id, window, cx);
+                        this.default_moved(&id, before, window, cx);
                     }
                 } else if let Some(trouble) = this.accounts.trouble.take() {
                     crate::app::complain(trouble, window, cx);
@@ -760,14 +803,29 @@ impl Gray {
         Some(text_of(serving, "label"))
     }
 
-    fn start_over(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn default_moved(
+        &mut self,
+        id: &str,
+        before: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(provider) = self.accounts.list.iter().find(|p| p["id"] == id).cloned() else {
             return;
         };
         let at = self.at;
         for side in 0..self.talks.len() {
             let conv = self.conv_at(side);
-            if conv.running || conv.blank() || !serves(&provider, &conv.provider) {
+            if conv.blank() || !serves(&provider, &conv.provider) || own(&provider, conv).is_some()
+            {
+                continue;
+            }
+            if provider["per_chat"] == true {
+                let row = json!({"type": "chat_account", "provider": id, "account": before});
+                self.send(conv.key, "chat_account", row, window, cx);
+                continue;
+            }
+            if conv.running {
                 continue;
             }
             let cwd = conv.cwd.clone();
@@ -792,6 +850,8 @@ impl Gray {
             if accounts.len() < 2 {
                 continue;
             }
+            let per_chat = provider["per_chat"] == true;
+            let now = active(provider, self.conv()).map(|a| text_of(a, "label"));
             for account in accounts {
                 let label = text_of(account, "label");
                 let used = rows(&account["windows"])
@@ -799,17 +859,23 @@ impl Gray {
                     .reduce(f64::max);
                 let detail = used.map(|u| format!("{u:.0}% used")).unwrap_or_default();
                 out.push(pick(
-                    account["serving"] == true,
+                    now.as_ref() == Some(&label),
                     format!("{name}: {label}"),
                     detail,
-                    Account::Use(id.clone(), label),
+                    self.picking(&id, &label),
                 ));
             }
             out.push(pick(
                 false,
-                format!("{name}: Automatic"),
+                match per_chat {
+                    true => format!("{name}: Default"),
+                    false => format!("{name}: Automatic"),
+                },
                 String::new(),
-                Account::Auto(id),
+                match per_chat {
+                    true => Account::Chat(id, None),
+                    false => Account::Auto(id),
+                },
             ));
         }
         out
@@ -934,7 +1000,7 @@ impl Gray {
                 .child(press("Cancel", Account::Stay, cx))
                 .child(press("Remove", Account::Remove(id.clone(), label.clone()), cx).danger()),
             false => head
-                .children(standing(account, ink).map(|(said, color)| {
+                .children(standing(account, account["serving"] == true, ink).map(|(said, color)| {
                     div()
                         .flex_none()
                         .text_size(ink.size(13.))
@@ -949,7 +1015,13 @@ impl Gray {
                     account["serving"] != true
                         && account["signed_out"] != true
                         && account["pinned"] != true,
-                    |s| s.child(press("Use", Account::Use(id.clone(), label.clone()), cx)),
+                    |s| {
+                        let name = match provider["per_chat"] == true {
+                            true => "Make default",
+                            false => "Use",
+                        };
+                        s.child(press(name, Account::Use(id.clone(), label.clone()), cx))
+                    },
                 )
                 .child(
                     press("Remove", Account::Leave(id.clone(), label.clone()), cx)

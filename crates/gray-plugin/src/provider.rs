@@ -232,6 +232,8 @@ pub struct ProviderChatRequest {
     pub auth_method: String,
     #[serde(default)]
     pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
 }
 
 impl fmt::Debug for ProviderChatRequest {

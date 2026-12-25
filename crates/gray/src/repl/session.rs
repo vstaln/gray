@@ -545,6 +545,7 @@ pub(crate) fn should_ensure_session_before_build(has_session: bool, model: Optio
 
 pub(crate) fn export_session_env(sid: &str) {
     unsafe { std::env::set_var("GRAY_SESSION_ID", sid) };
+    crate::auth::chat_account::follow(sid);
 }
 
 pub(crate) async fn ensure_session_state(

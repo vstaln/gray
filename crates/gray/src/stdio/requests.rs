@@ -122,6 +122,14 @@ pub(crate) fn account(v: Value, id: Value) {
     });
 }
 
+pub(crate) fn chat_account(v: &Value, id: &Value) {
+    let Some(provider) = v["provider"].as_str().filter(|p| !p.is_empty()) else {
+        return emit_result(id, false, json!({"error": "chat_account needs provider"}));
+    };
+    let account = crate::auth::chat_account::choose(provider, v["account"].as_str());
+    emit_result(id, true, json!({"account": account}));
+}
+
 pub(crate) fn context_window(config: &Config) -> usize {
     config
         .model
@@ -154,6 +162,7 @@ pub(crate) fn status(sess: &mut Session, config: &Config, cwd: &std::path::Path,
                 "fast_mode": config.fast_mode,
                 "show_reasoning": config.show_reasoning,
                 "provider_id": config.provider_id,
+                "account": crate::auth::chat_account::current(),
                 "base_url": config.base_url,
                 "credential_source": config.credential_source,
                 "bare": config.bare,
@@ -395,14 +404,16 @@ pub(crate) async fn history(
     };
     let current = kept("model");
     let chosen = kept("effort").filter(|_| current.is_some());
-    let (first, entries) = JsonlSessionStore::new(root)
+    let (first, entries) = JsonlSessionStore::new(root.clone())
         .read_transcript_with_model(&sid)
         .await?;
     let model = current.or(first);
+    let account = crate::auth::chat_account::saved(&root, &target);
     let items = super::history::items(&entries, &interrupts);
     let mut payload = super::history::saved_limits(config, &entries);
     payload["context_used"] = json!(super::history::context_used(&entries));
     payload["session"] = json!(target);
+    payload["account"] = account;
     payload["items"] = json!(items);
     if let Some(model) = model {
         let (provider_id, effort) = if config.model.as_deref() == Some(model.as_str()) {

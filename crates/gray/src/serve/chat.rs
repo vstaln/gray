@@ -141,6 +141,7 @@ impl State {
             "model",
             "effort",
             "provider_id",
+            "account",
             "base_url",
             "context_window",
         ] {

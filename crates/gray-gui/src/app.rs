@@ -275,6 +275,7 @@ pub struct Conv {
     pub loading: bool,
     pub model: String,
     pub provider: String,
+    pub account: Value,
     pub effort: String,
     pub usage: Usage,
     pub warned: bool,
@@ -2350,6 +2351,7 @@ impl Gray {
                             conv.trouble = None;
                         }
                         if session.is_some() {
+                            conv.account = answers[0]["account"].clone();
                             if let Some(model) =
                                 answers[0]["model"].as_str().filter(|m| !m.is_empty())
                             {
@@ -3051,6 +3053,7 @@ impl Gray {
                             }
                         }
                     }
+                    Some("chat_account") if ok => conv.account = row["account"].clone(),
                     Some("status") if ok => {
                         let status = &row["status"];
                         conv.greet(status);
@@ -5866,6 +5869,7 @@ impl Conv {
         self.model = text_of(row, "model");
         self.effort = text_of(row, "effort");
         self.provider = text_of(row, "provider_id");
+        self.account = row["account"].clone();
         self.usage.read(row);
         if row["statuses"].is_object() {
             self.statuses = said(&row["statuses"]);

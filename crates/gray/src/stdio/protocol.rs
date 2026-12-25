@@ -20,12 +20,13 @@ pub(crate) enum Request {
     StopJob,
     Accounts,
     Account,
+    ChatAccount,
     Returned,
     Shutdown,
 }
 
 impl Request {
-    const ALL: [Request; 22] = [
+    const ALL: [Request; 23] = [
         Request::Prompt,
         Request::Command,
         Request::Steer,
@@ -46,6 +47,7 @@ impl Request {
         Request::StopJob,
         Request::Accounts,
         Request::Account,
+        Request::ChatAccount,
         Request::Returned,
         Request::Shutdown,
     ];
@@ -150,6 +152,11 @@ impl Request {
                 "account",
                 "`provider`, `action`, `value?`",
                 "change one provider's accounts, also during a turn: `provider` is an `id` from `accounts`; `action` is `use` (pin the account `value`), `auto` (drop the pin), `strategy` (`fill_first` or `least_used`) or `remove`; answers with that provider's `providers` row",
+            ),
+            Request::ChatAccount => (
+                "chat_account",
+                "`provider`, `account?`",
+                "the account this chat uses, saved with it, also during a turn and from the next request on: `provider` is an `id` from `accounts` whose row has `per_chat`, `account` one of its labels; without `account` the chat goes back to the provider's own choice, which also serves while the chat's account cannot; answers with `account` = `{provider, label}` or null, as `hello`, `status` and `history` do",
             ),
             Request::Returned => (
                 "returned",

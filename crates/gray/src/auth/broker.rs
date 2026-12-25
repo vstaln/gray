@@ -264,6 +264,7 @@ impl PluginCredentialSource {
             provider: self.installed.provider.id.clone(),
             auth_method: self.installed.auth_method.id.clone(),
             model: self.model.clone().unwrap_or_default(),
+            account: super::chat_account::chosen(&self.installed.plugin),
         };
         let result = self.rpc.chat(request).await.map_err(|e| match e {
             gray_plugin::ProviderRpcError::Rpc(failure) if failure.code == "unavailable" => {

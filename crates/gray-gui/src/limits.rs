@@ -6,7 +6,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
-use crate::accounts::{self, Account};
+use crate::accounts;
 use crate::app::{Act, Gray, Kinds};
 use crate::model::{self, Kind, Level, Turn};
 use crate::theme::{Ink, px};
@@ -238,7 +238,7 @@ impl Gray {
                                 .tooltip(format!("Use {to}"))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.at = side;
-                                    let what = Account::Use(from.clone(), to.clone());
+                                    let what = this.picking(&from, &to);
                                     this.act(Act::Account(what), window, cx)
                                 })),
                         )
