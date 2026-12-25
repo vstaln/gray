@@ -67,6 +67,7 @@ pub struct Browser {
     folder: PathBuf,
     url: String,
     wanted: Option<String>,
+    going: Option<String>,
     target: String,
     back: Option<i64>,
     forward: Option<i64>,
@@ -462,6 +463,7 @@ impl Browser {
             folder: PathBuf::new(),
             url: String::new(),
             wanted: None,
+            going: None,
             target: String::new(),
             back: None,
             forward: None,
@@ -603,6 +605,7 @@ impl Browser {
         self.stale.extend(self.frame.take().map(|f| f.0));
         (self.back, self.forward) = (None, None);
         (self.loading, self.picking) = (false, false);
+        self.going = None;
         self.dialog = None;
         self.pressed = None;
         cx.notify();
@@ -643,6 +646,7 @@ impl Browser {
 
     pub fn navigate(&mut self, url: String, cx: &mut Context<Self>) {
         self.notice = None;
+        self.going = Some(url.clone());
         match self.cdp() {
             Some(cdp) => cdp.send("Page.navigate", json!({"url": url})),
             None => self.wanted = Some(url),
@@ -664,7 +668,7 @@ impl Browser {
     }
 
     fn name_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let url = match self.url.as_str() {
+        let url = match self.going.as_deref().unwrap_or(&self.url) {
             "about:blank" => "",
             url => url,
         }
@@ -752,6 +756,10 @@ impl Browser {
             "Page.frameStoppedLoading" if ours(&said["frameId"]) => {
                 self.loading = false;
                 self.view = (0, 0);
+                if self.going.take().is_some() && !self.address.focus_handle(cx).is_focused(window)
+                {
+                    self.name_page(window, cx);
+                }
                 self.history(window, cx);
             }
             "Page.frameNavigated" if ours(&said["frame"]["id"]) => {
@@ -759,7 +767,10 @@ impl Browser {
                 self.dialog = None;
                 self.history(window, cx);
             }
-            "Page.navigatedWithinDocument" if ours(&said["frameId"]) => self.history(window, cx),
+            "Page.navigatedWithinDocument" if ours(&said["frameId"]) => {
+                self.going = None;
+                self.history(window, cx);
+            }
             "Page.windowOpen" => {
                 let url = said["url"].as_str().unwrap_or_default();
                 if host(url).is_some() {
