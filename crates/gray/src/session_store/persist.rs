@@ -794,6 +794,8 @@ impl JsonlSessionStore {
             "title",
             "autotitle",
             "prefix",
+            "system.json",
+            "account",
         ] {
             let sidecar = self.root_dir.join(format!("{}.{ext}", id.as_str()));
             let _ = tokio::fs::remove_file(&sidecar).await;
