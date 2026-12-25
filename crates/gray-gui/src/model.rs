@@ -235,7 +235,7 @@ impl Tool {
             failed: v["is_error"] == true && !text_of(v, "output").starts_with(CANCELLED),
             done: false,
             elapsed_ms: v["elapsed_ms"].as_u64(),
-            began: now(),
+            began: v["at"].as_u64().unwrap_or_else(now),
             tail: Vec::new(),
             images: pictures_of(&v["images"]),
             deeds: None,
@@ -716,7 +716,8 @@ impl Turn {
             tool.exit = exit_of(&row["exit"]);
             tool.failed = (row["is_error"] == true || tool.exit.is_some())
                 && !tool.output.starts_with(CANCELLED);
-            tool.elapsed_ms = elapsed_ms;
+            let live = row["type"] == "tool_result";
+            tool.elapsed_ms = elapsed_ms.or_else(|| live.then(|| now().saturating_sub(tool.began)));
             tool.done = true;
         }
     }
@@ -1024,6 +1025,27 @@ impl Turn {
             Kind::Tool(tool) => tool.done,
             _ => !self.running || i + 1 < self.items.len(),
         }
+    }
+
+    pub fn spent(&self, group: &[usize]) -> Option<String> {
+        let mut spans: Vec<(u64, u64)> = group
+            .iter()
+            .filter_map(|i| match &self.items[*i].kind {
+                Kind::Tool(tool) if tool.done => Some((tool.began, tool.elapsed_ms?)),
+                Kind::Tool(tool) if self.running && !tool.draft => {
+                    Some((tool.began, now().saturating_sub(tool.began)))
+                }
+                _ => None,
+            })
+            .map(|(began, ms)| (began, began + ms))
+            .collect();
+        spans.sort_unstable();
+        let (mut total, mut reached) = (0, 0);
+        for (from, to) in spans {
+            total += to.saturating_sub(from.max(reached));
+            reached = reached.max(to);
+        }
+        (total >= 1000).then(|| took(total))
     }
 
     pub fn tally(&self, group: &[usize]) -> Tally {

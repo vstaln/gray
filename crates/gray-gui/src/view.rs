@@ -360,6 +360,13 @@ fn faulted(said: String, ink: &Ink) -> Div {
     div().flex_none().text_color(ink.del).child(said)
 }
 
+fn timed(said: String, ink: &Ink) -> Div {
+    div()
+        .flex_none()
+        .text_color(ink.mute.opacity(0.7))
+        .child(said)
+}
+
 fn ruled(said: &'static str, ink: &Ink) -> AnyElement {
     let line = || div().flex_1().h(px(1.)).bg(ink.line);
     h_flex()
@@ -1784,6 +1791,9 @@ impl Gray {
         }
         let open = turn.spread(&group, steps);
         let tally = turn.tally(&group);
+        let spent = turn
+            .spent(&group)
+            .filter(|_| !turn.running || self.conv_at(side).ask.is_none());
         let reports = !turn.reports(i).is_empty();
         let said = match tally.said() {
             _ if reports => turn.reports_said(&group),
@@ -1828,7 +1838,8 @@ impl Gray {
                         .text_color(ink.del)
                         .child(format!("{} failed", tally.failed)),
                 )
-            });
+            })
+            .children(spent.map(|s| timed(s, ink)));
         v_flex()
             .child(line)
             .when(!open && !images.is_empty(), |s| {
@@ -2501,7 +2512,11 @@ impl Gray {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let open = self.unfolded(side, t, i);
-        let kind = &self.conv_at(side).turns[t].items[i].kind;
+        let conv = self.conv_at(side);
+        let turn = &conv.turns[t];
+        let kind = &turn.items[i].kind;
+        let waiting = matches!(kind, Kind::Tool(tool) if !tool.done) && conv.ask.is_some();
+        let spent = turn.spent(&[i]).filter(|s| !waiting && *s != summary);
         let spoken = matches!(kind, Kind::Relay { .. });
         let summary = if open && spoken {
             String::new()
@@ -2553,6 +2568,7 @@ impl Gray {
                         )
                     })
                     .children(fault.map(|f| faulted(f, ink)))
+                    .children(spent.map(|s| timed(s, ink)))
                     .child(Self::chevron(open, "step", ink)),
             )
             .when(!under.is_empty(), |s| {
