@@ -42,6 +42,7 @@ mod pictures;
 mod plugins;
 mod pr;
 mod prefs;
+mod projects;
 mod quote;
 mod recall;
 mod recipe;
