@@ -1,0 +1,1 @@
+in crates/desktop/src the session menu says Hide, it should be Archive everywhere, the label and the function names too. look at how the menu, store and sidebar fit together first, then change it, then read each changed file again to be sure

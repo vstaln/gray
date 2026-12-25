@@ -1,0 +1,4 @@
+#!/bin/bash
+[ "$1" = fmt ] && exit 0
+[ -f /case/npm.sh ] || { echo "npm: nothing to do"; exit 0; }
+exec bash /case/npm.sh "$@"

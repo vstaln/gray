@@ -1,0 +1,3 @@
+#!/bin/bash
+[ "$1" = skill ] && [ "$2" = --name ] && exec cat "/setup/skills/$3/SKILL.md"
+echo "kit skill --name NAME"
