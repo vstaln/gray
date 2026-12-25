@@ -92,6 +92,7 @@ alone.
 | --- | --- | --- |
 | `home` | what Gray opens on: `new`, `last` | `new` |
 | `question` | your messages as a `bubble` or a `headline` | `bubble` |
+| `recall` | whose messages Up and Down go through in an empty message box: this `chat` or `all` chats | `chat` |
 | `density` | `compact`, `normal`, `roomy`; scales gaps and row heights | `normal` |
 | `corners` | corner radius in px, 0 to 24 | `0` |
 | `lines` | divider lines between areas | `false` |
@@ -315,11 +316,12 @@ attaches it. Ctrl+Shift+V (Cmd+Shift+V on macOS) pastes it into the box instead.
 
 ### Earlier messages
 
-Up in an empty message box brings back your last message, and Up and Down then
-go through the ones before and after it. Once you change the text or move the
-cursor, the keys move the cursor again. Ctrl+R searches these messages and puts
+Up in an empty message box brings back your last message in the open chat, and Up
+and Down then go through the ones before and after it. Set `recall` to `all` to go
+through the messages of every chat. Once you change the text or move the
+cursor, the keys move the cursor again. Ctrl+R searches the messages of every chat and puts
 the chosen one above anything already in the box. The shortcut is named
-`history`. The list is the one Gray in a terminal uses,
+`history`. That list is the one Gray in a terminal uses,
 `~/.gray/history.jsonl`.
 
 ### Undo to a message

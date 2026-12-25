@@ -561,6 +561,20 @@ impl Gray {
                 ),
                 ink,
             ))
+            .child(row(
+                "Up and Down go through",
+                self.options(
+                    vec!["recall"],
+                    match self.prefs.recalls_all() {
+                        true => "all",
+                        false => "chat",
+                    },
+                    &[("This chat", "chat"), ("All chats", "all")],
+                    ink,
+                    cx,
+                ),
+                ink,
+            ))
             .child(row("Width", width, ink))
             .child(row(
                 "Thinking",

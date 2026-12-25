@@ -270,6 +270,7 @@ fn defaults() -> Map<String, Value> {
         "home": "new",
         "sidebar": {"side": "left", "group": "date", "icons": true, "files": false},
         "question": "bubble",
+        "recall": "chat",
         "density": "normal",
         "corners": 0,
         "art": THEMED,
@@ -604,6 +605,10 @@ impl Prefs {
     pub fn zoom(&self) -> f32 {
         let zoom = self.all.get("zoom").and_then(Value::as_f64);
         zoom.map_or(100., |z| (z as f32).clamp(ZOOM.0, ZOOM.1))
+    }
+
+    pub fn recalls_all(&self) -> bool {
+        self.text("recall", "chat").eq_ignore_ascii_case("all")
     }
 
     pub fn text_font(&self) -> SharedString {
