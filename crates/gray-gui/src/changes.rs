@@ -8,15 +8,17 @@ use gpui_kit::component::diff::{
     DiffLineRange, DiffSide, DiffState,
 };
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_kit::component::{Disableable, Sizable, h_flex, v_flex};
+use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_kit::component::{Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use crate::app::{Act, Gray, complain};
+use crate::app::{Act, Gray, Kinds, complain, folder_name};
 use crate::git::{self, Desk, Lost};
 use crate::icons::GIcon;
+use crate::projects::{self, Repo};
 use crate::theme::{ink, px};
-use crate::{flash, remote};
+use crate::{flash, remote, worktree};
 
 pub struct Note {
     path: String,
@@ -49,6 +51,7 @@ pub fn told(text: String, notes: &[Note]) -> String {
 }
 
 struct Draft {
+    dir: PathBuf,
     range: DiffLineRange,
     quote: String,
     input: Entity<TextareaState>,
@@ -57,7 +60,7 @@ struct Draft {
 
 #[derive(Default)]
 pub struct Review {
-    turn: bool,
+    pub turn: bool,
     draft: Option<Draft>,
     stale: bool,
     seen: Option<u64>,
@@ -72,6 +75,11 @@ pub struct Review {
     asking: Option<Asking>,
     lost: Vec<Lost>,
     letters: Vec<Letter>,
+    pub pr: crate::pr::Pr,
+    repos: Vec<Repo>,
+    added: Vec<PathBuf>,
+    picked: Option<PathBuf>,
+    at: Option<(PathBuf, PathBuf)>,
 }
 
 struct Asking {
@@ -143,31 +151,63 @@ impl Gray {
         let conv = self.conv_at(0);
         let (key, cwd, turn) = (conv.key, conv.cwd.clone(), self.review.turn);
         let tree = conv.tree.clone();
+        let picked = self.review.picked.clone();
+        let project = worktree::project_of(&cwd);
+        let shown = self.pane == Some("changes");
+        let asked = (cwd.clone(), picked.clone());
         self.branch = git::branch(&cwd);
         let task = cx.background_executor().spawn(async move {
-            let known = !turn && !remote::far(&cwd);
-            let desk = known.then(|| git::desk(&cwd).ok()).flatten();
+            let far = remote::far(&cwd);
+            let (repos, added) = match far {
+                true => Default::default(),
+                false => (
+                    projects::repos(&cwd, &project, shown),
+                    projects::extras(&project),
+                ),
+            };
+            let own = if far { None } else { git::top(&cwd) };
+            let chosen = picked.filter(|p| repos.iter().any(|r| r.top == *p));
+            let dir = match chosen.or_else(|| repos.first().map(|r| r.top.clone())) {
+                Some(top) if !turn && Some(&top) != own.as_ref() => top,
+                _ => cwd.clone(),
+            };
+            let known = !turn && !far;
+            let desk = known.then(|| git::desk(&dir).ok()).flatten();
             let text = match (turn, tree) {
                 (true, None) => String::new(),
                 (true, tree) => git::diff(&cwd, tree.as_deref()),
-                (false, _) => git::diff(&cwd, None),
+                (false, _) => git::diff(&dir, None),
             };
             let mut hasher = DefaultHasher::new();
+            dir.hash(&mut hasher);
             text.hash(&mut hasher);
             let files = DiffFile::parse(&text).unwrap_or_default();
-            (hasher.finish(), files, desk)
+            (hasher.finish(), files, desk, repos, added, dir)
         });
         cx.spawn(async move |this, cx| {
-            let (seen, files, desk) = task.await;
+            let (seen, files, desk, repos, added, dir) = task.await;
             let _ = this.update(cx, |this, cx| {
                 if this.talks[0].key != key || this.review.turn != turn {
+                    return;
+                }
+                if (&this.conv_at(0).cwd, &this.review.picked) != (&asked.0, &asked.1) {
                     return;
                 }
                 if round < this.review.answered {
                     return;
                 }
                 this.review.answered = round;
+                this.review.repos = repos;
+                this.review.added = added;
                 if !this.review.open() {
+                    let at = Some((asked.0, dir));
+                    if this.review.at != at {
+                        this.changes = None;
+                        this.stats = (0, 0);
+                        this.review.seen = None;
+                        this.review.asking = None;
+                        this.review.at = at;
+                    }
                     this.review.desk = desk.map(std::rc::Rc::new);
                 }
                 this.branch = git::branch(&this.conv_at(0).cwd);
@@ -211,12 +251,126 @@ impl Gray {
     pub fn scope(&mut self, turn: bool, cx: &mut Context<Self>) {
         if self.review.turn != turn {
             self.keep_note(cx);
+            if turn && self.repo_dir() != self.conv_at(0).cwd {
+                self.review.picked = None;
+                self.changes = None;
+            }
             self.review.turn = turn;
             self.review.desk = None;
             self.review.asking = None;
             self.refresh_changes(cx);
             cx.notify();
         }
+    }
+
+    pub fn repo_dir(&self) -> PathBuf {
+        let cwd = &self.conv_at(0).cwd;
+        let at = self.review.at.as_ref();
+        at.filter(|(asked, _)| asked == cwd && !self.review.turn)
+            .map_or_else(|| cwd.clone(), |(_, dir)| dir.clone())
+    }
+
+    pub fn repo_picked(&mut self, top: PathBuf, cx: &mut Context<Self>) {
+        self.keep_note(cx);
+        if git::top(&self.conv_at(0).cwd).as_ref() != Some(&top) {
+            self.review.turn = false;
+        }
+        self.review.picked = Some(top);
+        self.review.desk = None;
+        self.review.asking = None;
+        self.review.none = None;
+        self.changes = None;
+        self.stats = (0, 0);
+        self.refresh_changes(cx);
+        cx.notify();
+    }
+
+    pub fn set_folder(
+        &mut self,
+        folder: PathBuf,
+        add: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let project = worktree::project_of(&self.conv_at(0).cwd);
+        if add && (!folder.is_dir() || folder == project) {
+            return complain("Choose another folder to add.".into(), window, cx);
+        }
+        if let Err(said) = projects::set(&project, &folder, add) {
+            return complain(said, window, cx);
+        }
+        self.review.pr.stale = true;
+        flash::show(
+            if add {
+                "Folder added"
+            } else {
+                "Folder removed"
+            },
+            cx,
+        );
+        self.refresh_changes(cx);
+        cx.notify();
+    }
+
+    fn repo_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if remote::far(&self.conv_at(0).cwd) {
+            return None;
+        }
+        let ink = ink(cx);
+        let top = git::top(&self.repo_dir());
+        let repos = self.review.repos.clone();
+        let added = self.review.added.clone();
+        let me = cx.weak_entity();
+        let many = repos.len() > 1;
+        let named = |r: &Repo| match r.changed {
+            0 => r.name.clone(),
+            n => format!("{} ({n})", r.name),
+        };
+        let button = match repos.iter().find(|r| Some(&r.top) == top.as_ref()) {
+            Some(repo) if many => Button::new("repo").ghost().small().px(px(4.)).child(
+                h_flex()
+                    .min_w_0()
+                    .gap(px(5.))
+                    .child(div().min_w_0().truncate().child(named(repo)))
+                    .child(
+                        Icon::new(GIcon::ChevronDown)
+                            .size(px(12.))
+                            .flex_none()
+                            .text_color(ink.mute),
+                    ),
+            ),
+            _ => Button::new("repo")
+                .ghost()
+                .xsmall()
+                .icon(Icon::new(GIcon::Folder).text_color(ink.mute))
+                .tooltip("Project folders"),
+        };
+        let menu = button.dropdown_menu(move |mut menu, _, _| {
+            let item = |name: String, act: Act| {
+                let me = me.clone();
+                PopupMenuItem::new(name).on_click(move |_, window, cx| {
+                    let act = act.clone();
+                    let _ = me.update(cx, |this, cx| this.act(act, window, cx));
+                })
+            };
+            if many {
+                for repo in &repos {
+                    let on = Some(&repo.top) == top.as_ref();
+                    menu = menu.item(item(named(repo), Act::Repo(repo.top.clone())).checked(on));
+                }
+                menu = menu.separator();
+            }
+            menu = menu.item(item(
+                "Add folder to project".into(),
+                Act::Pick(Kinds::Extra),
+            ));
+            for folder in &added {
+                let name = format!("Remove {}", folder_name(folder));
+                menu = menu.item(item(name, Act::DropFolder(folder.clone())));
+            }
+            menu
+        });
+        Some(menu.into_any_element())
     }
 
     fn open_note(&mut self, range: DiffLineRange, window: &mut Window, cx: &mut Context<Self>) {
@@ -243,6 +397,7 @@ impl Gray {
         });
         input.update(cx, |input, cx| input.focus(window, cx));
         self.review.draft = Some(Draft {
+            dir: self.repo_dir(),
             range,
             quote,
             input,
@@ -264,7 +419,7 @@ impl Gray {
             return;
         };
         let near = draft.range.path().to_string();
-        let path = git::top(&conv.cwd)
+        let path = git::top(&draft.dir)
             .filter(|top| *top != conv.cwd)
             .map(|top| top.join(&near))
             .map(|full| full.strip_prefix(&conv.cwd).unwrap_or(&full).to_path_buf())
@@ -303,11 +458,16 @@ impl Gray {
                 .child(title)
                 .on_click(cx.listener(move |this, _, _, cx| this.scope(turn, cx)))
         };
+        let own = self.repo_dir() == self.conv_at(0).cwd;
+        let many = self.review.repos.len() > 1;
+        let menu = self.repo_menu(cx);
+        let (first, last) = if many { (menu, None) } else { (None, menu) };
         h_flex()
             .min_w_0()
             .gap(px(14.))
+            .children(first)
             .child(tab("scope-all", "Uncommitted", false, cx))
-            .child(tab("scope-turn", "This turn", true, cx))
+            .when(own, |s| s.child(tab("scope-turn", "This turn", true, cx)))
             .when(self.changes.is_some(), |s| {
                 s.child(
                     h_flex()
@@ -324,6 +484,7 @@ impl Gray {
                         ),
                 )
             })
+            .children(last)
     }
 
     pub fn changes_body(
@@ -409,14 +570,22 @@ impl Gray {
             .into_any_element()
     }
 
-    fn desk(&self) -> Option<std::rc::Rc<Desk>> {
+    pub fn desk(&self) -> Option<std::rc::Rc<Desk>> {
         let desk = self.review.desk.as_ref();
-        desk.filter(|d| d.dir == self.conv_at(0).cwd).cloned()
+        desk.filter(|d| d.dir == self.repo_dir()).cloned()
     }
 
     fn busy_here(&self, top: &Path) -> bool {
         let inside = |cwd: &Path| {
-            cwd.starts_with(top) || cwd.canonicalize().is_ok_and(|cwd| cwd.starts_with(top))
+            let real = top.canonicalize().unwrap_or_else(|_| top.to_path_buf());
+            let near = |at: &Path| {
+                let by = |at: &Path, top: &Path| at.starts_with(top) || projects::lists(at, top);
+                by(at, top) || at.canonicalize().is_ok_and(|at| by(&at, &real))
+            };
+            near(cwd)
+                || projects::extras(&worktree::project_of(cwd))
+                    .iter()
+                    .any(|f| near(f))
         };
         let mut chats = self.convs.iter().filter(|c| c.running);
         let others = self.sessions.iter();
@@ -430,8 +599,9 @@ impl Gray {
     ) -> impl Fn(&DiffFile, &mut Window, &mut App) -> Div + 'static + use<> {
         let me = cx.weak_entity();
         let cwd = &self.conv_at(0).cwd;
-        let top = cwd.ancestors().find(|d| d.join(".git").exists());
-        let top = top.unwrap_or(cwd).to_path_buf();
+        let dir = self.repo_dir();
+        let top = dir.ancestors().find(|d| d.join(".git").exists());
+        let top = top.unwrap_or(&dir).to_path_buf();
         let (far, turn) = (remote::far(cwd), self.review.turn);
         let desk = self.desk();
         let (busy, asking) = (self.review.busy, self.review.asking.is_some());
@@ -595,7 +765,7 @@ impl Gray {
     }
 
     fn work(&mut self, work: Work, window: &mut Window, cx: &mut Context<Self>) {
-        let dir = self.conv_at(0).cwd.clone();
+        let dir = self.repo_dir();
         if remote::far(&dir) {
             return complain(remote::NOT_YET.into(), window, cx);
         }
@@ -638,6 +808,7 @@ impl Gray {
                         told
                     }
                     Worked::Commit(told) => {
+                        this.review.pr.stale |= told.is_ok();
                         let letters = &mut this.review.letters;
                         if let Some(letter) = letters.iter_mut().find(|l| l.top == top) {
                             letter.failed = told.as_ref().err().cloned();

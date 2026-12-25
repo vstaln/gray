@@ -322,6 +322,7 @@ pub enum Kinds {
     Undo,
     History,
     Stash,
+    Extra,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -344,6 +345,10 @@ impl Kinds {
 pub enum Act {
     New,
     Main,
+    Repo(PathBuf),
+    AddFolder(PathBuf),
+    DropFolder(PathBuf),
+    BrowseExtra,
     Open(String),
     Home,
     Show(usize),
@@ -2969,6 +2974,7 @@ impl Gray {
                 let session = conv.session.clone();
                 self.count_changes(key, cx);
                 if side == Some(0) {
+                    self.review.pr.stale = true;
                     self.refresh_changes(cx);
                 }
                 if !seen {
@@ -3455,11 +3461,11 @@ impl Gray {
                     .take(200)
                     .map(|(_, c)| c.clone())
                     .collect();
-                if picker.kind == Kinds::Folders
-                    && near
+                let extra = picker.kind == Kinds::Extra;
+                if (extra || picker.kind == Kinds::Folders && near)
                     && let Some(path) = typed_folder(query)
                 {
-                    let same = |c: &Choice| matches!(&c.act, Act::Folder(p) if *p == path);
+                    let same = |c: &Choice| matches!(&c.act, Act::Folder(p) | Act::AddFolder(p) if *p == path);
                     picker.shown.retain(|c| !same(c));
                     picker.shown.insert(
                         0,
@@ -3468,7 +3474,10 @@ impl Gray {
                             title: folder_name(&path),
                             detail: path.display().to_string(),
                             group: "",
-                            act: Act::Folder(path),
+                            act: match extra {
+                                true => Act::AddFolder(path),
+                                false => Act::Folder(path),
+                            },
                         },
                     );
                 }
@@ -3629,6 +3638,23 @@ impl Gray {
                 let mut out = self.folder_choices();
                 out.retain(|c| !matches!(&c.act, Act::Folder(p) if worktree::of(p).is_some()));
                 out
+            }
+            Kinds::Extra => {
+                let project = worktree::project_of(&self.conv_at(0).cwd);
+                let added = crate::projects::extras(&project);
+                let fresh =
+                    |p: &PathBuf| *p != project && !added.contains(p) && worktree::of(p).is_none();
+                self.folder_choices()
+                    .into_iter()
+                    .filter_map(|c| {
+                        let act = match c.act {
+                            Act::Folder(p) if !remote::far(&p) && fresh(&p) => Act::AddFolder(p),
+                            Act::Browse | Act::Machine(_) => Act::BrowseExtra,
+                            _ => return None,
+                        };
+                        Some(Choice { act, ..c })
+                    })
+                    .collect()
             }
             Kinds::Branches => {
                 let now = self.branch.as_deref();
@@ -4184,6 +4210,7 @@ impl Gray {
                 Kinds::Accounts => "Account",
                 Kinds::Efforts => "Effort",
                 Kinds::Folders => "Folder",
+                Kinds::Extra => "Folder to add",
                 Kinds::Branches => "Branch",
                 Kinds::Machines => "Machine, or user@host",
                 Kinds::Roam => "Folder on the machine",
@@ -4266,6 +4293,7 @@ impl Gray {
                 self.home = false;
                 self.settings = None;
                 self.pane = (!open).then_some(id);
+                self.review.pr.stale = true;
                 self.refresh_changes(cx);
                 self.refocus(window, cx);
             }
@@ -4441,6 +4469,10 @@ impl Gray {
                 self.reread(key, cx);
             }
             Act::Browse => self.browse(true, window, cx),
+            Act::BrowseExtra => self.browse_extra(window, cx),
+            Act::Repo(top) => self.repo_picked(top, cx),
+            Act::AddFolder(folder) => self.set_folder(folder, true, window, cx),
+            Act::DropFolder(folder) => self.set_folder(folder, false, window, cx),
             Act::Machine(name) => return self.roam(name, String::new(), window, cx),
             Act::Roam(name, path) => return self.roam(name, path, window, cx),
             Act::Mend(name, cure) => return self.mend(name, cure, window, cx),
@@ -4784,6 +4816,32 @@ impl Gray {
                         false => "The file chooser could not be opened. Drop the file on the window, or type @ and its name.",
                     }
                     .into(),
+                    window,
+                    cx,
+                ),
+                _ => {}
+            });
+        })
+        .detach();
+    }
+
+    fn browse_extra(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let picked = picked.await;
+            let _ = this.update_in(cx, |this, window, cx| match picked {
+                Ok(Ok(Some(paths))) => {
+                    if let Some(folder) = paths.into_iter().next() {
+                        this.set_folder(folder, true, window, cx);
+                    }
+                }
+                Ok(Err(_)) => complain(
+                    "The file chooser could not be opened. Type the folder's path instead.".into(),
                     window,
                     cx,
                 ),
