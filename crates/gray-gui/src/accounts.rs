@@ -31,7 +31,6 @@ pub struct Accounts {
     changing: Option<String>,
     leaving: Option<(String, String)>,
     trouble: Option<String>,
-    options: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -272,7 +271,6 @@ impl Gray {
     pub fn show_limits(&mut self, side: usize, cx: &mut Context<Self>) {
         if self.metered(side) && self.prefs.flag(&["usage", "shown"], true) {
             self.detail = None;
-            self.accounts.options = false;
             self.limits = Some(side);
             self.load_accounts(cx);
         } else {
@@ -369,7 +367,7 @@ impl Gray {
         )
     }
 
-    pub fn usage_options(&self, only: Option<&str>, ink: &Ink, cx: &mut Context<Self>) -> Div {
+    pub fn usage_options(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
         let flag = |key: &'static str| self.prefs.flag(&["usage", key], true);
         let mut out = v_flex().child(row(
             "Show it",
@@ -380,7 +378,7 @@ impl Gray {
             let id = text_of(provider, "id");
             let windows = serving(provider).map(|a| rows(&a["windows"]).collect::<Vec<_>>());
             let windows = windows.unwrap_or_default();
-            if only.is_some_and(|only| only != id) || windows.len() < 2 {
+            if windows.len() < 2 {
                 continue;
             }
             let now = self.prefs.limit(&id);
@@ -398,16 +396,7 @@ impl Gray {
                 choices.push((text_of(window, "label"), on, act(Some(&limit))));
             }
             let picks = self.segments(format!("limit-{id}"), choices, ink, cx);
-            out = out.child(match only {
-                Some(_) => v_flex()
-                    .py(ink.gap(8.))
-                    .gap(ink.gap(6.))
-                    .border_b(ink.edge)
-                    .border_color(ink.line)
-                    .child(format!("Which {} limit", named(provider)))
-                    .child(picks.flex_wrap().self_start()),
-                None => row(format!("{} limit", named(provider)), picks, ink),
-            });
+            out = out.child(row(format!("{} limit", named(provider)), picks, ink));
         }
         let count = match self.prefs.counts_left() {
             true => "left",
@@ -591,19 +580,12 @@ impl Gray {
     fn limits_panel(&self, side: usize, cx: &mut Context<Self>) -> AnyElement {
         let ink = ink(cx);
         let own = self.metering(side).map(|p| text_of(p, "id"));
-        let options = self.accounts.options;
-        let body = match options {
-            true => self.usage_options(own.as_deref(), &ink, cx),
-            false => {
-                let mut list: Vec<&Value> = self.accounts.list.iter().collect();
-                list.sort_by_key(|p| Some(text_of(p, "id")) != own);
-                let mut out = v_flex().gap(ink.gap(18.));
-                for provider in list {
-                    out = out.children(self.limits_group(side, provider, &ink, cx));
-                }
-                out
-            }
-        };
+        let mut list: Vec<&Value> = self.accounts.list.iter().collect();
+        list.sort_by_key(|p| Some(text_of(p, "id")) != own);
+        let mut body = v_flex().gap(ink.gap(18.));
+        for provider in list {
+            body = body.children(self.limits_group(side, provider, &ink, cx));
+        }
         v_flex()
             .w(px(540.))
             .gap(ink.gap(12.))
@@ -620,16 +602,6 @@ impl Gray {
                     .gap(px(8.))
                     .text_size(ink.size(13.))
                     .text_color(ink.mute)
-                    .child(
-                        Button::new("limits-options")
-                            .ghost()
-                            .small()
-                            .label(if options { "Back" } else { "Customize" })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.accounts.options = !this.accounts.options;
-                                cx.notify();
-                            })),
-                    )
                     .when(self.accounts.loading, |s| {
                         s.child(spinner(ink.mute)).child("Checking")
                     })

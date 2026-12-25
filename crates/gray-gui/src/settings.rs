@@ -573,8 +573,6 @@ impl Gray {
                     row(name, self.switch(name, vec!["show", key], on, cx), ink)
                 }),
             )
-            .child(section("Usage under the message box", ink))
-            .child(self.usage_options(None, ink, cx))
             .child(section("Sidebar", ink))
             .child(row(
                 "Side",
@@ -1146,7 +1144,10 @@ impl Gray {
             Tab::Layout => self.layout(&ink, cx),
             Tab::Appearance => self.appearance(&ink, cx),
             Tab::Shortcuts => self.shortcuts(&ink, cx),
-            Tab::Accounts => self.accounts_tab(&ink, cx),
+            Tab::Accounts => self
+                .accounts_tab(&ink, cx)
+                .child(section("Usage under the message box", &ink))
+                .child(self.usage_options(&ink, cx)),
             Tab::Plugins => self.plugins(&ink, cx),
         };
         v_flex()
