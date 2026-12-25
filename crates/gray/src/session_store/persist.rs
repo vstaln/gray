@@ -692,6 +692,9 @@ impl JsonlSessionStore {
         limit: usize,
         keep: impl Fn(&SessionSummary) -> bool + Send + 'static,
     ) -> Vec<SessionSummary> {
+        if limit == 0 {
+            return Vec::new();
+        }
         let root = self.root_dir.clone();
         tokio::task::spawn_blocking(move || {
             let Ok((files, _)) = list_session_files(&root, None, false) else {
