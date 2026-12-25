@@ -253,7 +253,7 @@ pub(crate) fn build_rail(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RailRow {
     Provider(usize),
-    Group(GroupId),
+    Group,
     Spacer,
 }
 
@@ -262,49 +262,15 @@ pub(crate) enum GroupId {
     Logins,
     OAuth,
     ApiKey,
-    NotConnected,
 }
 
 impl GroupId {
-    fn index(self) -> usize {
-        match self {
-            GroupId::Logins => 0,
-            GroupId::OAuth => 1,
-            GroupId::ApiKey => 2,
-            GroupId::NotConnected => 3,
-        }
-    }
-
     pub(crate) fn label(self) -> &'static str {
         match self {
             GroupId::Logins => "Logins",
             GroupId::OAuth => "OAuth",
             GroupId::ApiKey => "API keys",
-            GroupId::NotConnected => "Not connected",
         }
-    }
-}
-
-struct GroupStates([bool; 4]);
-
-impl Default for GroupStates {
-    fn default() -> Self {
-        GroupStates([true, true, false, false])
-    }
-}
-
-impl GroupStates {
-    fn get(&self, g: GroupId) -> bool {
-        self.0[g.index()]
-    }
-
-    fn set(&mut self, g: GroupId, open: bool) {
-        self.0[g.index()] = open;
-    }
-
-    fn toggle(&mut self, g: GroupId) {
-        let i = g.index();
-        self.0[i] = !self.0[i];
     }
 }
 
@@ -344,12 +310,14 @@ pub(crate) fn place(p: &PaneProvider) -> Place {
     }
 }
 
+const NOT_CONNECTED: &str = "Not connected";
+
 fn rail_available(p: &PaneProvider) -> bool {
     p.install.is_none()
         && (p.connected || p.native_connected || (p.item.id == "ollama" && p.detected))
 }
 
-fn rail_rows(rail: &[PaneProvider], groups: &GroupStates) -> Vec<RailRow> {
+fn rail_rows(rail: &[PaneProvider], open: bool) -> Vec<RailRow> {
     let mut rows = Vec::new();
     let mut unavailable = Vec::new();
     let mut custom = None;
@@ -366,8 +334,8 @@ fn rail_rows(rail: &[PaneProvider], groups: &GroupStates) -> Vec<RailRow> {
         }
     }
     if !unavailable.is_empty() || custom.is_some() {
-        rows.push(RailRow::Group(GroupId::NotConnected));
-        if groups.get(GroupId::NotConnected) {
+        rows.push(RailRow::Group);
+        if open {
             rows.extend(unavailable);
             rows.extend(custom);
         }
@@ -380,16 +348,16 @@ fn rail_filter_hits(rail: &[PaneProvider], filter: &str) -> bool {
     !f.is_empty() && rail.iter().any(|p| p.item.name.to_lowercase().contains(&f))
 }
 
-fn rail_rows_for(rail: &[PaneProvider], groups: &GroupStates, filter: &str) -> Vec<RailRow> {
+fn rail_rows_for(rail: &[PaneProvider], open: bool, filter: &str) -> Vec<RailRow> {
     if !rail_filter_hits(rail, filter) {
-        return rail_rows(rail, groups);
+        return rail_rows(rail, open);
     }
     let f = filter.trim().to_lowercase();
     let mut out = Vec::new();
     let mut header = None;
-    for r in rail_rows(rail, &GroupStates([true; 4])) {
+    for r in rail_rows(rail, true) {
         match r {
-            RailRow::Group(_) => header = Some(r),
+            RailRow::Group => header = Some(r),
             RailRow::Provider(i)
                 if rail[i].item.id == catalog::GRAY_PORTAL_ID
                     || rail[i].item.name.to_lowercase().contains(&f) =>
@@ -403,15 +371,11 @@ fn rail_rows_for(rail: &[PaneProvider], groups: &GroupStates, filter: &str) -> V
     out
 }
 
-fn group_count(rail: &[PaneProvider], g: GroupId) -> usize {
-    if g == GroupId::NotConnected {
-        return rail
-            .iter()
-            .filter(|p| p.item.id != catalog::GRAY_PORTAL_ID)
-            .filter(|p| p.item.id == "custom" || !rail_available(p))
-            .count();
-    }
-    0
+fn group_count(rail: &[PaneProvider]) -> usize {
+    rail.iter()
+        .filter(|p| p.item.id != catalog::GRAY_PORTAL_ID)
+        .filter(|p| p.item.id == "custom" || !rail_available(p))
+        .count()
 }
 
 fn enclosing_group(rows: &[RailRow], sel: usize) -> Option<usize> {
@@ -420,7 +384,7 @@ fn enclosing_group(rows: &[RailRow], sel: usize) -> Option<usize> {
         if i == sel {
             return parent;
         }
-        if matches!(r, RailRow::Group(_)) {
+        if matches!(r, RailRow::Group) {
             parent = Some(i);
         }
     }
@@ -700,7 +664,7 @@ const RAIL_W: u16 = 22;
 struct PaneView<'a> {
     rail: &'a [PaneProvider],
     rows: &'a [RailRow],
-    groups: &'a GroupStates,
+    open: bool,
     rail_sel: usize,
     rail_top: usize,
     scoped: &'a Config,
@@ -922,14 +886,14 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
         };
         let y = list_y + (r - v.rail_top) as u16;
         let RailRow::Provider(i) = *kind else {
-            let RailRow::Group(g) = *kind else {
+            if *kind == RailRow::Spacer {
                 continue;
-            };
+            }
             let shown = v.rows[r + 1..]
                 .iter()
                 .take_while(|x| matches!(x, RailRow::Provider(_)))
                 .count();
-            let icon = if v.groups.get(g) || shown > 0 {
+            let icon = if v.open || shown > 0 {
                 " ▾ "
             } else {
                 " ▸ "
@@ -941,13 +905,13 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
             } else {
                 bold(t.text_body)
             };
-            let total = group_count(v.rail, g);
+            let total = group_count(v.rail);
             let count = if shown > 0 && shown < total {
                 format!(" {shown}/{total}")
             } else {
                 format!(" {total}")
             };
-            let head_w = Span::raw(icon).width() + Span::raw(g.label()).width();
+            let head_w = Span::raw(icon).width() + Span::raw(NOT_CONNECTED).width();
             let count = if head_w + count.len() <= rail_w as usize {
                 count
             } else {
@@ -956,7 +920,7 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
             frame.render_widget(
                 Paragraph::new(Line::from(vec![
                     Span::styled(icon, fg(if lit { t.on_selection } else { t.accent })),
-                    Span::styled(g.label(), text),
+                    Span::styled(NOT_CONNECTED, text),
                     Span::styled(count, fg(if lit { t.on_selection } else { t.text_faint })),
                 ]))
                 .style(bar),
@@ -1099,13 +1063,10 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
             );
         }
         if v.models.is_empty() {
-            let group_row = matches!(
-                v.rows.get(v.rail_sel),
-                Some(RailRow::Group(g)) if v.groups.get(*g)
-            );
-            let msg = if group_row {
+            let on_group = v.rows.get(v.rail_sel) == Some(&RailRow::Group);
+            let msg = if on_group && v.open {
                 " ← to collapse"
-            } else if matches!(v.rows.get(v.rail_sel), Some(RailRow::Group(_))) {
+            } else if on_group {
                 " enter/→ to expand"
             } else {
                 match (v.adoptable, v.filter.is_empty()) {
@@ -1465,8 +1426,8 @@ pub(crate) fn model_panes_loop(
         (rail, keys)
     };
     let (mut rail, mut keys) = ranked_rail(config, ollama, None);
-    let mut groups = GroupStates::default();
-    let mut rows = rail_rows(&rail, &groups);
+    let mut open = false;
+    let mut rows = rail_rows(&rail, open);
     let mut model_cache: HashMap<String, Vec<(String, String)>> = HashMap::new();
     let mut viewed_list = String::new();
     let mut efforts = PaneEfforts::default();
@@ -1549,7 +1510,7 @@ pub(crate) fn model_panes_loop(
                 let keep = row_provider(&rail, &rows, rail_sel).map(|p| p.item.id.clone());
                 (rail, keys) = ranked_rail(config, ollama, provider_index.as_ref());
                 logins.start(installed_of(&rail));
-                rows = rail_rows(&rail, &groups);
+                rows = rail_rows(&rail, open);
                 rail_sel = keep
                     .and_then(|id| rail.iter().position(|p| p.item.id == id))
                     .and_then(|i| rows.iter().position(|r| *r == RailRow::Provider(i)))
@@ -1561,7 +1522,7 @@ pub(crate) fn model_panes_loop(
                 let keep = row_provider(&rail, &rows, rail_sel).map(|p| p.item.id.clone());
                 (rail, keys) = ranked_rail(config, ollama, provider_index.as_ref());
                 logins.start(installed_of(&rail));
-                rows = rail_rows(&rail, &groups);
+                rows = rail_rows(&rail, open);
                 rail_sel = keep
                     .and_then(|id| rail.iter().position(|p| p.item.id == id))
                     .and_then(|i| rows.iter().position(|r| *r == RailRow::Provider(i)))
@@ -1601,7 +1562,7 @@ pub(crate) fn model_panes_loop(
                     portal_in = catalog::load_registry_token().is_some();
                     let keep = row_provider(&rail, &rows, rail_sel).map(|p| p.item.id.clone());
                     (rail, keys) = ranked_rail(config, ollama, provider_index.as_ref());
-                    rows = rail_rows(&rail, &groups);
+                    rows = rail_rows(&rail, open);
                     rail_sel = reselect(&rail, &rows, keep.as_deref(), rail_sel);
                 }
             }
@@ -1627,7 +1588,7 @@ pub(crate) fn model_panes_loop(
                 before = config.clone();
                 (rail, keys) = ranked_rail(config, ollama, provider_index.as_ref());
                 logins.start(installed_of(&rail));
-                rows = rail_rows(&rail, &groups);
+                rows = rail_rows(&rail, open);
                 rail_sel = rail
                     .iter()
                     .position(|q| q.item.id == id)
@@ -1667,9 +1628,9 @@ pub(crate) fn model_panes_loop(
                 });
             let rail_filtered = !home_hits && rail_filter_hits(&rail, &filter);
             rows = if rail_filtered {
-                rail_rows_for(&rail, &groups, &filter)
+                rail_rows_for(&rail, open, &filter)
             } else {
-                rail_rows(&rail, &groups)
+                rail_rows(&rail, open)
             };
             let names_filter = |i: usize| rail[i].item.name.to_lowercase().contains(&wanted);
             let row_of = |i: usize| rows.iter().position(|r| *r == RailRow::Provider(i));
@@ -1848,7 +1809,7 @@ pub(crate) fn model_panes_loop(
                         &PaneView {
                             rail: &rail,
                             rows: &rows,
-                            groups: &groups,
+                            open,
                             rail_sel,
                             rail_top,
                             scoped: &scoped,
@@ -2183,9 +2144,9 @@ pub(crate) fn model_panes_loop(
                     confirm_remove = provider.is_some_and(|p| p.removable);
                 }
                 KeyCode::Enter => match focus {
-                    Focus::Rail if let Some(RailRow::Group(g)) = rows.get(rail_sel).copied() => {
-                        groups.toggle(g);
-                        rows = rail_rows(&rail, &groups);
+                    Focus::Rail if rows.get(rail_sel) == Some(&RailRow::Group) => {
+                        open = !open;
+                        rows = rail_rows(&rail, open);
                     }
                     _ if !adoptable
                         && provider.is_some_and(|p| p.item.id == catalog::GRAY_PORTAL_ID) =>
@@ -2263,9 +2224,9 @@ pub(crate) fn model_panes_loop(
                     }
                 }
                 KeyCode::Left if focus == Focus::Rail => match rows.get(rail_sel).copied() {
-                    Some(RailRow::Group(g)) => {
-                        groups.set(g, false);
-                        rows = rail_rows(&rail, &groups);
+                    Some(RailRow::Group) => {
+                        open = false;
+                        rows = rail_rows(&rail, open);
                     }
                     Some(RailRow::Provider(_)) => {
                         if let Some(parent) = enclosing_group(&rows, rail_sel) {
@@ -2275,11 +2236,10 @@ pub(crate) fn model_panes_loop(
                     _ => {}
                 },
                 KeyCode::Right
-                    if focus == Focus::Rail
-                        && let Some(RailRow::Group(g)) = rows.get(rail_sel).copied() =>
+                    if focus == Focus::Rail && rows.get(rail_sel) == Some(&RailRow::Group) =>
                 {
-                    groups.set(g, true);
-                    rows = rail_rows(&rail, &groups);
+                    open = true;
+                    rows = rail_rows(&rail, open);
                 }
                 KeyCode::Right => focus = Focus::Models,
                 KeyCode::Tab if strip.is_some() => {

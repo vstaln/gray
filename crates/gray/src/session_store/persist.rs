@@ -686,12 +686,15 @@ impl JsonlSessionStore {
         .unwrap_or_default()
     }
 
-    pub async fn latest_where(
+    pub async fn latest_chats(
         &self,
         cwd: Option<PathBuf>,
         limit: usize,
         keep: impl Fn(&SessionSummary) -> bool + Send + 'static,
     ) -> Vec<SessionSummary> {
+        if limit == 0 {
+            return Vec::new();
+        }
         let root = self.root_dir.clone();
         tokio::task::spawn_blocking(move || {
             let Ok((files, _)) = list_session_files(&root, None, false) else {
@@ -708,6 +711,9 @@ impl JsonlSessionStore {
                     && best.last().is_none_or(|b| modified_ms < b.last_message_at)
                 {
                     break;
+                }
+                if is_helper_run(&path) {
+                    continue;
                 }
                 let Some(SessionFileRead::Summary(s)) =
                     summarize_session_file(&root, &path, cwd.as_deref(), &cache)
@@ -788,6 +794,8 @@ impl JsonlSessionStore {
             "title",
             "autotitle",
             "prefix",
+            "system.json",
+            "account",
         ] {
             let sidecar = self.root_dir.join(format!("{}.{ext}", id.as_str()));
             let _ = tokio::fs::remove_file(&sidecar).await;

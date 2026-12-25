@@ -1952,10 +1952,6 @@ impl SidecarTool {
             timeout_secs,
         }
     }
-
-    fn transport_asks(&self) -> bool {
-        self.asks
-    }
 }
 
 #[async_trait]
@@ -1975,13 +1971,7 @@ impl Tool for SidecarTool {
         let ttl = self
             .timeout_secs
             .map(Duration::from_secs)
-            .unwrap_or_else(|| {
-                if self.transport_asks() {
-                    ASK_TOOL_TTL
-                } else {
-                    HOST_TTL
-                }
-            });
+            .unwrap_or_else(|| if self.asks { ASK_TOOL_TTL } else { HOST_TTL });
         let transport = self.transport.clone();
         let cancel = ctx.cancel.clone();
         let call =

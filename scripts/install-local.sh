@@ -8,7 +8,8 @@ state=${XDG_STATE_HOME:-$HOME/.local/state}/gray
 mkdir -p "$bin" "$state"
 
 usage() {
-    echo "usage: install-local.sh [REF] | --watch BRANCH" >&2
+    echo "usage: install-local.sh [REF] | --watch BRANCH | --build DIR [gray|gray-gui]" >&2
+    echo "--build puts this checkout, uncommitted files included, in DIR and installs nothing" >&2
     echo "GRAY_BUILD_HOST=HOST builds there over ssh instead of here" >&2
     exit 2
 }
@@ -29,29 +30,59 @@ place() {
     mv -f "$2.new" "$2"
 }
 
-install_ref() {
-    sha=$(git --git-dir="$repo" rev-parse --verify "$1^{commit}") || return 1
+build() {
     src='$HOME/.cache/gray-install'
-    remote "set -e; [ -d $src/.git ] || git init -q $src; [ \$(df --output=avail -m \$HOME | tail -1) -ge 1500 ] || { echo 'less than 1.5 GB free on the build machine' >&2; exit 1; }" || return 1
+    remote "[ -d $src/.git ] || git init -q $src" || return 1
     if [ -n "$host" ]; then
         url="$host:.cache/gray-install"
     else
         url="$HOME/.cache/gray-install"
     fi
-    git --git-dir="$repo" push -q --no-verify --force "$url" "$sha:refs/heads/incoming" || return 1
+    git --git-dir="$repo" push -q --no-verify --force "$url" "$1:refs/builds/$1" || return 1
     remote "set -e
+        exec 9>$src.lock
+        flock -n 9 || { echo 'waiting for another build to finish' >&2; flock 9; }
+        [ \$(df --output=avail -m \$HOME | tail -1) -ge 6000 ] || { echo 'less than 6 GB free on the build machine' >&2; exit 1; }
         export PATH=\$HOME/.cargo/bin:\$HOME/zigvenv/bin:\$PATH
         cd $src
-        git checkout -q -f --detach $sha
+        git checkout -q -f --detach $1
+        git update-ref -d refs/builds/$1
         export CARGO_TARGET_DIR=$src/target
-        cargo zigbuild --release --locked --target x86_64-unknown-linux-musl -p gray
-        cd crates/gray-gui
-        RUSTFLAGS='-L /usr/lib' cargo zigbuild --release --locked --target x86_64-unknown-linux-gnu.2.39" || return 1
+        mkdir -p out
+        rm -f out/*
+        if [ '$3' != gray-gui ]; then
+            nice -n 19 cargo zigbuild --release --locked --target x86_64-unknown-linux-musl -p gray >&2
+            ln target/x86_64-unknown-linux-musl/release/gray out/
+        fi
+        if [ '$3' != gray ]; then
+            cd crates/gray-gui
+            RUSTFLAGS='-L /usr/lib' nice -n 19 cargo zigbuild --release --locked --target x86_64-unknown-linux-gnu.2.39 >&2
+            ln $src/target/x86_64-unknown-linux-gnu/release/gray-gui $src/out/
+        fi
+        tar -C $src/out -cf - ." > "$2/build.tar" || { rm -f "$2/build.tar"; return 1; }
+    tar -C "$2" -xf "$2/build.tar" && rm "$2/build.tar"
+}
+
+snapshot() {
+    index=$(mktemp)
+    cp "$(git rev-parse --git-path index)" "$index"
+    top=$(git rev-parse --show-toplevel)
+    GIT_INDEX_FILE=$index git -C "$top" add -A
+    tree=$(GIT_INDEX_FILE=$index git -C "$top" write-tree)
+    rm -f "$index"
+    git commit-tree "$tree" -p HEAD -m "build of uncommitted work"
+}
+
+install_ref() {
+    sha=$(git --git-dir="$repo" rev-parse --verify "$1^{commit}") || return 1
+    new=$state/new
+    mkdir -p "$new"
+    build "$sha" "$new" "" || return 1
 
     lib=$HOME/.local/lib/gray-gui
     mkdir -p "$lib"
-    remote "cat $src/target/x86_64-unknown-linux-musl/release/gray" > "$bin/gray.new" || return 1
-    remote "cat $src/target/x86_64-unknown-linux-gnu/release/gray-gui" > "$lib/gray-gui.new" || return 1
+    mv -f "$new/gray" "$bin/gray.new" || return 1
+    mv -f "$new/gray-gui" "$lib/gray-gui.new" || return 1
     chmod 755 "$bin/gray.new" "$lib/gray-gui.new"
     said=$("$bin/gray.new" --version) || return 1
     hello=$(printf '' | timeout 60 "$bin/gray.new" --stdio --bare 2>/dev/null | head -1)
@@ -99,6 +130,13 @@ watch() {
 
 case ${1:-HEAD} in
     --watch) [ $# -eq 2 ] || usage; watch "$2" ;;
+    --build)
+        [ $# -ge 2 ] || usage
+        case ${3:-} in '' | gray | gray-gui) ;; *) usage ;; esac
+        mkdir -p "$2"
+        sha=$(snapshot)
+        build "$sha" "$2" "${3:-}"
+        ;;
     -*) usage ;;
     *) ref=$(git rev-parse --verify "${1:-HEAD}^{commit}"); install_ref "$ref" ;;
 esac

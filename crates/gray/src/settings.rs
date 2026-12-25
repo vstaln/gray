@@ -50,43 +50,47 @@ pub(crate) fn commit_attribution() -> bool {
 
 type BoolField = fn(&mut SavedConfig) -> &mut Option<bool>;
 
-enum Kind {
-    Bool(BoolField, bool),
-}
-
 struct CoreRow {
     label: &'static str,
-    kind: Kind,
+    field: BoolField,
+    default: bool,
 }
 
 const CORE: &[CoreRow] = &[
     CoreRow {
         label: "Show status in the terminal title",
-        kind: Kind::Bool(|s| &mut s.terminal_title, true),
+        field: |s| &mut s.terminal_title,
+        default: true,
     },
     CoreRow {
         label: "Progress bar in the terminal tab",
-        kind: Kind::Bool(|s| &mut s.terminal_progress, true),
+        field: |s| &mut s.terminal_progress,
+        default: true,
     },
     CoreRow {
         label: "Add a Co-Authored-By line to commits",
-        kind: Kind::Bool(|s| &mut s.commit_attribution, false),
+        field: |s| &mut s.commit_attribution,
+        default: false,
     },
     CoreRow {
         label: "Auto-update (next start)",
-        kind: Kind::Bool(|s| &mut s.auto_update, true),
+        field: |s| &mut s.auto_update,
+        default: true,
     },
     CoreRow {
         label: "Automatic memory (next start)",
-        kind: Kind::Bool(|s| &mut s.memory_auto, true),
+        field: |s| &mut s.memory_auto,
+        default: true,
     },
     CoreRow {
         label: "Background compaction (next start)",
-        kind: Kind::Bool(|s| &mut s.background_compaction, true),
+        field: |s| &mut s.background_compaction,
+        default: true,
     },
     CoreRow {
         label: "Play the intro",
-        kind: Kind::Bool(|s| &mut s.intro, true),
+        field: |s| &mut s.intro,
+        default: true,
     },
 ];
 
@@ -94,18 +98,9 @@ fn on_off(b: bool) -> String {
     if b { "on" } else { "off" }.to_string()
 }
 
-fn core_value(kind: &Kind, s: &mut SavedConfig) -> String {
-    match kind {
-        Kind::Bool(f, d) => on_off(f(s).unwrap_or(*d)),
-    }
-}
-
-fn core_step(kind: &Kind, s: &mut SavedConfig) {
-    match kind {
-        Kind::Bool(f, d) => {
-            let slot = f(s);
-            *slot = Some(!slot.unwrap_or(*d));
-        }
+impl CoreRow {
+    fn value(&self, s: &mut SavedConfig) -> bool {
+        (self.field)(s).unwrap_or(self.default)
     }
 }
 
@@ -233,7 +228,7 @@ pub(crate) fn run_settings_picker(tui: Option<&crate::composer::SharedTui>, cwd:
             .enumerate()
             .map(|(i, r)| Item {
                 label: r.label.to_string(),
-                value: core_value(&r.kind, &mut current),
+                value: on_off(r.value(&mut current)),
                 gap: false,
                 act: Act::Core(i),
             })
@@ -286,7 +281,12 @@ pub(crate) fn run_settings_picker(tui: Option<&crate::composer::SharedTui>, cwd:
         selected = i;
         match items[i].act {
             Act::Core(c) => {
-                save_error = update(|s| core_step(&CORE[c].kind, s)).err().map(|e| {
+                save_error = update(|s| {
+                    let row = &CORE[c];
+                    *(row.field)(s) = Some(!row.value(s));
+                })
+                .err()
+                .map(|e| {
                     log::error!(target: "gray_config", "settings not saved: {e:#}");
                     format!("Not saved: {e:#}")
                 });

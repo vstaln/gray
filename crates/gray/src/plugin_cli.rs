@@ -582,12 +582,8 @@ enum TrustGate {
 }
 
 fn native_on_path(name: &str) -> Option<PathBuf> {
-    native_in(&std::env::var_os("PATH")?, name)
-}
-
-fn native_in(paths: &std::ffi::OsStr, name: &str) -> Option<PathBuf> {
     let file = format!("gray-{name}{}", std::env::consts::EXE_SUFFIX);
-    std::env::split_paths(paths)
+    std::env::split_paths(&std::env::var_os("PATH")?)
         .map(|dir| dir.join(&file))
         .find(|candidate| candidate.is_file())
 }
@@ -809,13 +805,9 @@ async fn install_spec_body(
             "warning: '{name}' is an unverified community plugin — installing runs third-party code with your permissions"
         );
         match gate {
-            TrustGate::Lines => {
-                lines.push(warning);
-                lines.push(
-                    "  (unverified — use `gray plugin install --yes <name>` in the CLI to confirm)"
-                        .to_string(),
-                );
-            }
+            TrustGate::Lines => anyhow::bail!(
+                "'{name}' is an unverified community plugin and nothing was installed. It would run third-party code with your permissions; to accept that, run `gray plugin install --yes {name}` on the command line"
+            ),
             TrustGate::Quiet => eprintln!("{warning}"),
             TrustGate::Consent => {
                 let reply = crate::ask::handle_ask(serde_json::json!({
