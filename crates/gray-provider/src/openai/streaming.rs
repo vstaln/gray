@@ -194,7 +194,7 @@ pub(super) fn stream_unfold_step(
                     client,
                     url,
                     api_key,
-                    body,
+                    mut body,
                     session_id,
                     attempt,
                     retry_after,
@@ -267,6 +267,21 @@ pub(super) fn stream_unfold_step(
                                     body: stripped,
                                     session_id,
                                     attempt: attempt + 1,
+                                    retry_after: floor,
+                                };
+                                continue;
+                            }
+                            if matches!(err.class(), ProviderError::BadRequest(_))
+                                && strip_chat_images(&mut body)
+                            {
+                                log::warn!(target: "gray_provider", "retrying without images after refusal: {err}");
+                                state = StreamState::Init {
+                                    client,
+                                    url,
+                                    api_key,
+                                    body,
+                                    session_id,
+                                    attempt,
                                     retry_after: floor,
                                 };
                                 continue;

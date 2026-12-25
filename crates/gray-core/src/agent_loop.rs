@@ -14,7 +14,7 @@ const MAX_CUTOFFS: u8 = 3;
 
 const CUTOFF_NUDGE: &str = "Your last response hit the output token limit. Do not apologize, recap, or repeat yourself. Break the remaining work into smaller pieces.";
 
-const OUTPUT_ROOM_CAP: usize = 32_000;
+const OUTPUT_ROOM_CAP: usize = 64_000;
 
 fn repair_args(schema: &serde_json::Value, args: serde_json::Value) -> serde_json::Value {
     use serde_json::Value;
@@ -68,14 +68,28 @@ const MAX_TURN_RETRIES: u8 = 8;
 
 const MAX_STREAM_STALL_RETRIES: u8 = 2;
 
+const STALL_HINTS: [&str; 3] = ["stream stalled", "request idle", "sent nothing"];
+
+fn retries_allowed(e: &ProviderError) -> u8 {
+    match silent_stall(e) {
+        true => MAX_STREAM_STALL_RETRIES,
+        false => MAX_TURN_RETRIES,
+    }
+}
+
 fn silent_stall(e: &ProviderError) -> bool {
-    matches!(e.class(), ProviderError::Stream(m) if m.contains("stream stalled"))
+    matches!(e.class(), ProviderError::Stream(m) if STALL_HINTS.iter().any(|h| m.contains(h)))
 }
 
 const MAX_TURN_RETRY_WAIT: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 
 fn retry_budget() -> std::time::Duration {
     std::time::Duration::from_secs(60)
+}
+
+fn waits_out_rate_limit(detail: &str) -> bool {
+    detail.starts_with("rate limited")
+        && !crate::agent::INTERACTIVE_SESSION.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 fn retry_give_up(detail: &str, retries: u8, waited: Option<std::time::Duration>) -> CoreError {
@@ -277,11 +291,10 @@ fn turn_retry_detail(e: &ProviderError, attempt: u8, already_shown: bool) -> Str
     } else {
         e.to_string()
     };
-    let mut detail = format!("{what} · retry {attempt}/{MAX_TURN_RETRIES}");
+    let mut detail = format!("{what} · retry {attempt}/{}", retries_allowed(e));
     if attempt >= MAX_STREAM_STALL_RETRIES && silent_stall(e) {
-        detail.push_str(
-            " — provider is holding the request but sending nothing; try /model to another route",
-        );
+        detail
+            .push_str(" — the provider accepted the request but sends nothing; try another model");
     }
     detail.chars().take(300).collect()
 }
@@ -1079,7 +1092,9 @@ impl Agent {
                         }
 
                         Ok(StreamEvent::StreamError { message, details }) => {
-                            retry_clock.get_or_insert_with(tokio::time::Instant::now);
+                            if !waits_out_rate_limit(&details) {
+                                retry_clock.get_or_insert_with(tokio::time::Instant::now);
+                            }
                             last_retry_err = Some(if details.is_empty() {
                                 message.clone()
                             } else {
@@ -1092,11 +1107,14 @@ impl Agent {
                                 && let Some(delay) =
                                     turn_retry_wait(&e, turn_retries, self.retry_quota)
                             {
-                                let reset_wait = provider_reset_hint(&e).is_some();
-                                if reset_wait {
+                                let fresh_clock = provider_reset_hint(&e).is_some()
+                                    || silent_stall(&e)
+                                    || waits_out_rate_limit(&e.to_string());
+                                let allowed = retries_allowed(&e);
+                                if fresh_clock {
                                     retry_clock = None;
                                 }
-                                let waited = if reset_wait {
+                                let waited = if fresh_clock {
                                     std::time::Duration::ZERO
                                 } else {
                                     retry_clock
@@ -1104,7 +1122,7 @@ impl Agent {
                                         .elapsed()
                                 };
                                 let remaining = retry_budget().saturating_sub(waited);
-                                if !reset_wait && remaining.is_zero() {
+                                if !fresh_clock && remaining.is_zero() {
                                     if !text_parts.is_empty() {
                                         salvage_partial_text(
                                             &mut self.messages,
@@ -1124,14 +1142,14 @@ impl Agent {
                                 }
                                 turn_retries += 1;
                                 last_retry_err = Some(e.to_string());
-                                let wait = if reset_wait {
+                                let wait = if fresh_clock {
                                     delay
                                 } else {
                                     delay.min(remaining)
                                 };
                                 log::warn!(
                                     target: "gray_agent",
-                                    "turn failed retryably; whole-turn retry {turn_retries}/{MAX_TURN_RETRIES} in {wait:?}: {e}"
+                                    "turn failed retryably; whole-turn retry {turn_retries}/{allowed} in {wait:?}: {e}"
                                 );
                                 let already_shown = matches!(
                                     events.last(),
@@ -1139,7 +1157,7 @@ impl Agent {
                                         if *details == e.to_string().chars().take(200).collect::<String>()
                                 );
                                 emit!(AgentEvent::stream_error(
-                                    format!("Retrying turn... {turn_retries}/{MAX_TURN_RETRIES}"),
+                                    format!("Retrying turn... {turn_retries}/{allowed}"),
                                     turn_retry_detail(&e, turn_retries, already_shown)
                                 ));
                                 if !wait.is_zero() {

@@ -45,10 +45,10 @@ pub fn format_elapsed(d: Duration) -> String {
 fn sanitize(log: &[u8]) -> String {
     let filtered: Vec<u8> = log
         .iter()
-        .filter(|&&b| b == 0x09 || b == 0x0A || b == 0x0D || b >= 0x20)
+        .filter(|&&b| b == 0x09 || b == 0x0A || b == 0x0D || b == 0x1B || b >= 0x20)
         .copied()
         .collect();
-    String::from_utf8_lossy(&filtered)
+    strip_ansi(&String::from_utf8_lossy(&filtered))
         .replace("\r\n", "\n")
         .split('\n')
         .map(|line| line.rsplit('\r').find(|s| !s.is_empty()).unwrap_or(""))

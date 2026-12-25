@@ -1463,9 +1463,11 @@ fn bash_exit_label(line: &str) -> Option<&str> {
 
 pub fn shows_as_error(name: &str, output: &str, is_error: bool) -> bool {
     let command_ran = || {
-        output
-            .lines()
-            .any(|l| l == "<untrusted-output>" || bash_exit_label(l).is_some())
+        output.lines().any(|l| {
+            l == "<untrusted-output>"
+                || bash_exit_label(l).is_some()
+                || l.contains(" failed (exit ")
+        })
     };
     is_error && !(name == "bash" && command_ran())
 }

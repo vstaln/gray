@@ -26,7 +26,8 @@ use crate::shell::view::{
 };
 use crate::view::Attached;
 
-const READ_CHUNK: u64 = 4 * 1024;
+const READ_CHUNK: u64 = 16 * 1024;
+const DISK_VIEW_MAX_BYTES: u64 = 1024 * 1024;
 const SLOW_COMMAND: Duration = Duration::from_secs(30);
 use crate::{fail, get_opt_u64, get_str, resolve_path};
 
@@ -219,6 +220,21 @@ impl BashTool {
         if !args.is_object() {
             return bad_arguments("bash arguments must be an object");
         }
+        if let Some(obj) = args.as_object() {
+            if let Some(key) = ["cwd", "workdir", "working_directory"]
+                .into_iter()
+                .find(|k| obj.contains_key(*k))
+            {
+                return bad_arguments(&format!(
+                    "unsupported argument '{key}': use `cd DIR && ...` inside `command`"
+                ));
+            }
+            if obj.get("run_in_background").and_then(Value::as_bool) == Some(true) {
+                return bad_arguments(
+                    "unsupported argument 'run_in_background': start detached processes in their own call with `nohup CMD > /tmp/name.log 2>&1 &`",
+                );
+            }
+        }
         let command = match get_str(&args, "command") {
             Ok(c) if !c.trim().is_empty() => c,
             Ok(_) => return bad_arguments("command must be non-empty"),
@@ -317,12 +333,12 @@ impl BashTool {
 }
 
 fn tool_def(jobs: bool) -> ToolDef {
-    const VIEW: &str = "To see an image, PDF, video or audio file, run `cat PATH` as the whole command: the file itself is shown to you, with no conversion needed.";
+    const VIEW: &str = "Long output keeps its start and end with the full log path on disk. To see an image, PDF, video or audio file, run `cat PATH` as the whole command: the file itself is shown to you, with no conversion needed.";
     if !jobs {
         return ToolDef::new(
             "bash",
             format!(
-                "Run a shell command. Calls in one reply run concurrently, so put dependent steps in one command or a later reply; never `sleep` to wait for another call. Each starts in the original directory. At `timeout` it is stopped with everything it started, so start servers in their own call. {VIEW}"
+                "Run a non-interactive shell command (no `-i` flags). Calls in one reply run concurrently, so put dependent steps in one command or a later reply; never `sleep` to wait for another call. Each starts in the original directory. `timeout` is in seconds (default {BARE_TIMEOUT_SECS}, max {MAX_TIMEOUT_SECS}): run builds and tests in the foreground with a larger `timeout` if needed; at `timeout` it is stopped with everything it started, so start background servers in their own call with `nohup CMD > /tmp/name.log 2>&1 &`. {VIEW}"
             ),
             json!({
                 "type": "object",
@@ -339,8 +355,8 @@ fn tool_def(jobs: bool) -> ToolDef {
     ToolDef::new(
         "bash",
         format!(
-            "Run a shell command. Calls in one reply run concurrently from the same directory, so put dependent steps in one command or a later reply; never `sleep` to wait for another call. Only a single call persists `cd`. \
-             A command still running at `timeout` moves to the background; end your turn and you are woken when it finishes. {VIEW}"
+            "Run a non-interactive shell command (no `-i` flags). Calls in one reply run concurrently from the same directory, so put dependent steps in one command or a later reply; never `sleep` to wait for another call. Only a single call persists `cd`. \
+             `timeout` is in seconds (default {default}, max {MAX_TIMEOUT_SECS}); a command still running at `timeout` moves to the background; end your turn and you are woken when it finishes. {VIEW}"
         ),
         json!({
             "type": "object",
@@ -1138,7 +1154,7 @@ fn finish_inline(
             ));
         }
     }
-    let is_error = killed.is_some() || report.code != 0;
+    let is_error = killed.is_some() || report.code != 0 || report.note.is_some();
     if let Some(killed) = killed {
         out.push('\n');
         out.push_str(&killed);
@@ -1153,8 +1169,11 @@ fn finish_inline(
 }
 
 fn small_log_on_disk(log_path: &std::path::Path, summary: &PumpSummary) -> bool {
-    let file_len = std::fs::metadata(log_path).map(|m| m.len()).unwrap_or(0);
-    summary.total_bytes <= inline_budget_bytes() as u64 && file_len <= inline_budget_bytes() as u64
+    let Ok(meta) = std::fs::metadata(log_path) else {
+        return false;
+    };
+    let file_len = meta.len();
+    summary.total_bytes <= DISK_VIEW_MAX_BYTES && file_len <= DISK_VIEW_MAX_BYTES
 }
 
 fn build_view(log_path: &std::path::Path, summary: &PumpSummary) -> View {
@@ -1178,14 +1197,49 @@ fn build_view(log_path: &std::path::Path, summary: &PumpSummary) -> View {
         return view;
     }
 
-    let head_part = middle_out(&summary.head, usize::MAX, usize::MAX, 0);
-    let tail_part = middle_out(&summary.tail, usize::MAX, usize::MAX, 0);
+    let head_slice = if summary.total_bytes > summary.head.len() as u64 {
+        summary
+            .head
+            .iter()
+            .rposition(|&b| b == b'\n')
+            .map(|i| &summary.head[..=i])
+            .unwrap_or(&summary.head)
+    } else {
+        &summary.head
+    };
+    let tail_slice = if summary.total_bytes > summary.tail.len() as u64 {
+        summary
+            .tail
+            .iter()
+            .position(|&b| b == b'\n')
+            .and_then(|i| summary.tail.get(i + 1..))
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&summary.tail)
+    } else {
+        &summary.tail
+    };
+    let head_lines_cap =
+        (VIEW_BUDGET_LINES as f32 * crate::shell::contract::VIEW_HEAD_FRACTION).floor() as usize;
+    let tail_lines_cap = VIEW_BUDGET_LINES.saturating_sub(head_lines_cap);
+    let mut head_part = middle_out(head_slice, usize::MAX, usize::MAX, 0);
+    if head_part.total_lines > head_lines_cap {
+        let kept: Vec<&str> = head_part.body.lines().take(head_lines_cap).collect();
+        head_part.total_lines = kept.len();
+        head_part.body = kept.join("\n");
+    }
+    let mut tail_part = middle_out(tail_slice, usize::MAX, usize::MAX, 0);
+    if tail_part.total_lines > tail_lines_cap {
+        let lines: Vec<&str> = tail_part.body.lines().collect();
+        let kept = &lines[lines.len() - tail_lines_cap..];
+        tail_part.total_lines = kept.len();
+        tail_part.body = kept.join("\n");
+    }
     let shown = (head_part.total_lines, tail_part.total_lines);
     let omitted_lines = summary.total_lines.saturating_sub(shown.0 + shown.1);
     let omitted_bytes = usize::try_from(
         summary
             .total_bytes
-            .saturating_sub((summary.head.len() + summary.tail.len()) as u64),
+            .saturating_sub((head_slice.len() + tail_slice.len()) as u64),
     )
     .unwrap_or(usize::MAX);
     if omitted_lines == 0 && omitted_bytes == 0 {
@@ -1195,10 +1249,8 @@ fn build_view(log_path: &std::path::Path, summary: &PumpSummary) -> View {
     }
 
     let omitted_range = Some((
-        summary.head.len() as u64,
-        summary
-            .total_bytes
-            .saturating_sub(summary.tail.len() as u64),
+        head_slice.len() as u64,
+        summary.total_bytes.saturating_sub(tail_slice.len() as u64),
     ));
     let mut view = View {
         body: String::new(),
