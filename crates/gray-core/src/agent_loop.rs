@@ -89,6 +89,11 @@ fn retry_budget() -> std::time::Duration {
     std::time::Duration::from_secs(60)
 }
 
+fn waits_out_rate_limit(detail: &str) -> bool {
+    detail.starts_with("rate limited")
+        && !crate::agent::INTERACTIVE_SESSION.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 fn retry_give_up(detail: &str, retries: u8, waited: Option<std::time::Duration>) -> CoreError {
     let span = waited
         .map(|d| format!(" over ~{}s", d.as_secs()))
@@ -1095,7 +1100,9 @@ impl Agent {
                         }
 
                         Ok(StreamEvent::StreamError { message, details }) => {
-                            retry_clock.get_or_insert_with(tokio::time::Instant::now);
+                            if !waits_out_rate_limit(&details) {
+                                retry_clock.get_or_insert_with(tokio::time::Instant::now);
+                            }
                             last_retry_err = Some(if details.is_empty() {
                                 message.clone()
                             } else {
@@ -1108,8 +1115,9 @@ impl Agent {
                                 && let Some(delay) =
                                     turn_retry_wait(&e, turn_retries, self.retry_quota)
                             {
-                                let fresh_clock =
-                                    provider_reset_hint(&e).is_some() || silent_stall(&e);
+                                let fresh_clock = provider_reset_hint(&e).is_some()
+                                    || silent_stall(&e)
+                                    || waits_out_rate_limit(&e.to_string());
                                 let allowed = retries_allowed(&e);
                                 if fresh_clock {
                                     retry_clock = None;

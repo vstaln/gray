@@ -210,7 +210,7 @@ pub(super) fn classify_http_error_inner(
         413 => ProviderError::ContextOverflow(format!(
             "context exhausted — start /new or compact ({msg})"
         )),
-        400 | 404 => ProviderError::BadRequest(msg),
+        400 | 404 | 422 => ProviderError::BadRequest(msg),
 
         500..=599 => ProviderError::ServerError(format!("provider-side {msg} (request was valid)")),
         _ => ProviderError::Stream(msg),

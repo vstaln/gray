@@ -988,6 +988,26 @@ pub(crate) fn should_retry_without_cache_key(status: u16, snippet: &str) -> bool
         && REJECTION_HINTS.iter().any(|h| lower.contains(h))
 }
 
+const IMAGE_REFUSED: &str = "(image omitted: the provider refused it)";
+
+pub(crate) fn strip_chat_images(body: &mut OpenAiChatRequest) -> bool {
+    let mut stripped = false;
+    for message in &mut body.messages {
+        let Some(Value::Array(parts)) = &mut message.content else {
+            continue;
+        };
+        for part in parts.iter_mut().filter(|p| p["type"] == "image_url") {
+            *part = serde_json::json!({"type":"text","text": IMAGE_REFUSED});
+            stripped = true;
+        }
+        if parts.iter().all(|p| p["type"] == "text") {
+            let texts: Vec<&str> = parts.iter().filter_map(|p| p["text"].as_str()).collect();
+            message.content = Some(Value::String(texts.join("\n")));
+        }
+    }
+    stripped
+}
+
 pub(crate) fn reasoning_conflict_hint(model: &str, snippet: &str) -> String {
     format!(
         "{snippet} [model '{model}' rejected reasoning params — set effort off in /model; no setting was changed]"
