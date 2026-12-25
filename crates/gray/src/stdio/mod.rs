@@ -38,7 +38,7 @@ pub(crate) static TURN_STATE_SLOT: Mutex<StdioTurnState> = Mutex::new(StdioTurnS
 pub(crate) static CURRENT_SESSION: Mutex<Option<String>> = Mutex::new(None);
 pub(crate) static LAST_USAGE: Mutex<Option<Usage>> = Mutex::new(None);
 static CACHED_AT: Mutex<Option<SystemTime>> = Mutex::new(None);
-static CACHED_FOR: Mutex<(Option<String>, Option<String>)> = Mutex::new((None, None));
+static LAST_SENT: Mutex<Option<(SystemTime, Option<String>, String)>> = Mutex::new(None);
 static WARMED: Mutex<Option<gray_core::cache_warm::WarmRefreshed>> = Mutex::new(None);
 
 type Tracked = (Option<String>, crate::cache::CacheTracker);
@@ -55,12 +55,13 @@ fn tracked<T>(with: impl FnOnce(&mut crate::cache::CacheTracker) -> T) -> T {
 }
 
 pub(crate) fn note_cached(usage: &Usage, model: &str) -> Option<crate::cache::CacheMiss> {
+    let sid = lock(&CURRENT_SESSION).clone();
+    *lock(&LAST_SENT) = Some((SystemTime::now(), sid, model.to_string()));
     if usage.is_context_only() {
         return None;
     }
     let now = std::time::Instant::now();
     *lock(&CACHED_AT) = usage.reports_cache().then(SystemTime::now);
-    *lock(&CACHED_FOR) = (lock(&CURRENT_SESSION).clone(), Some(model.to_string()));
     let warmed = lock(&WARMED).as_ref().and_then(|cell| *lock(cell));
     let rate = crate::setup::get_model_rate(model);
     tracked(|tracker| {
@@ -604,21 +605,22 @@ async fn idle_tick(
 }
 
 async fn compact_before_expiry(sess: &mut Session, config: &Config, cwd: &std::path::Path) {
-    const LONG_LIVED: Duration = Duration::from_secs(30 * 60);
-    let ttl = crate::cache::cache_ttl();
-    let cached = *lock(&CACHED_AT);
-    if ttl < LONG_LIVED
-        || sess.expiry_tried == cached
-        || cache_left().is_none_or(|left| left > ttl / 20)
-    {
+    const SHORTEST: Duration = Duration::from_secs(30 * 60);
+    let Some((sent, sent_in, sent_to)) = lock(&LAST_SENT).clone() else {
+        return;
+    };
+    let fresh = lock(&CACHED_AT).map_or(sent, |cached| cached.max(sent));
+    let life = crate::cache::cache_ttl().max(SHORTEST);
+    let left = life.saturating_sub(fresh.elapsed().unwrap_or_default());
+    if sess.expiry_tried == Some(fresh) || left.is_zero() || left > life / 20 {
         return;
     }
-    sess.expiry_tried = cached;
+    sess.expiry_tried = Some(fresh);
     let sid = sess.sid();
     let Some(agent) = sess.agent.as_mut() else {
         return;
     };
-    if *lock(&CACHED_FOR) != (sid, config.model.clone())
+    if (sent_in, Some(sent_to)) != (sid, config.model.clone())
         || agent.estimate_tokens() < crate::compact::effective_compact_ceiling(config) / 2
     {
         return;
