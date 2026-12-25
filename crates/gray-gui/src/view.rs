@@ -27,6 +27,7 @@ use crate::app::{
 };
 use crate::aside;
 use crate::brands;
+use crate::browser;
 use crate::connect::OFFERS;
 use crate::dither::gauge;
 use crate::files::Shown;
@@ -49,6 +50,16 @@ use crate::terminal::TermEdge;
 use crate::theme::{Ink, hex, ink};
 use crate::usage::tokens;
 use crate::views::{self, Place};
+
+fn follow_link(url: &SharedString, event: &ClickEvent, window: &mut Window, cx: &mut App) {
+    if matches!(event, ClickEvent::Mouse(click) if click.up.button == MouseButton::Right) {
+        return;
+    }
+    match browser::local(url) {
+        true => window.dispatch_action(Box::new(app::Run(format!("visit:{url}").into())), cx),
+        false => cx.open_url(url),
+    }
+}
 
 pub fn markdown(id: impl Into<ElementId>, text: &str, cx: &App) -> Div {
     prose(id, text, ink(cx).text, cx)
@@ -120,6 +131,7 @@ fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, cx: &App) -> Div {
             };
             find::text(&id, n, piece.to_string(), cx)
                 .style(style.clone().with_table(table))
+                .on_link_click(follow_link)
                 .code_block_actions(move |block, _, _| {
                     let code = block.code();
                     h_flex()
@@ -3752,6 +3764,13 @@ impl Gray {
                 (titled(title), body)
             }
             "jobs" => (titled("Background jobs".into()), self.jobs_pane(&ink, cx)),
+            "browser" => match self.browser.clone() {
+                Some(browser) => {
+                    let bar = browser.update(cx, |browser, cx| browser.bar(cx));
+                    (bar, browser.into_any_element())
+                }
+                None => (titled("Browser".into()), note("The browser is closed")),
+            },
             "file" => match &self.viewed {
                 Some((path, shown)) => {
                     let body = match shown {
@@ -4051,6 +4070,10 @@ impl Render for Gray {
                 this.root_focus.focus(window, cx);
             }
         });
+        if let Some(browser) = &self.browser {
+            let shown = self.pane == Some("browser") && !self.home && self.settings.is_none();
+            browser.update(cx, |browser, _| browser.show(shown));
+        }
         let shape = (room, self.pane_width, self.pane.is_some());
         if self.painted != shape {
             self.painted = shape;

@@ -7,6 +7,8 @@ mod aside;
 mod assets;
 mod basics;
 mod brands;
+mod browser;
+mod cdp;
 mod changes;
 mod connect;
 mod content;
