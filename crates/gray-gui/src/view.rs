@@ -38,6 +38,7 @@ use crate::follow::Relay;
 use crate::grid::Way;
 use crate::icons::GIcon;
 use crate::lens;
+use crate::mermaid;
 use crate::model::{
     self, Item, Kind, Level, Picture, READS, Report, Row, SEARCHES, Tool, ago, text_of, took,
 };
@@ -53,7 +54,11 @@ use crate::usage::tokens;
 use crate::views::{self, Place};
 
 pub fn markdown(id: impl Into<ElementId>, text: &str, cx: &App) -> Div {
-    prose(id, text, ink(cx).text, cx)
+    prose(id, text, ink(cx).text, false, cx)
+}
+
+fn reply(id: impl Into<ElementId>, text: &str, cx: &App) -> Div {
+    prose(id, text, ink(cx).text, true, cx)
 }
 
 fn reading(ink: &Ink, cx: &App) -> TextViewStyle {
@@ -77,7 +82,7 @@ fn reading(ink: &Ink, cx: &App) -> TextViewStyle {
         .with_dark(theme.mode.is_dark())
 }
 
-fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, cx: &App) -> Div {
+fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, drawn: bool, cx: &App) -> Div {
     let ink = ink(cx);
     let heads = [19., 17., 15., 14.].map(|size| ink.size(size));
     let code = StyleRefinement::default()
@@ -114,13 +119,21 @@ fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, cx: &App) -> Div {
     let id = id.into();
     let views = pieces(text, true)
         .into_iter()
+        .flat_map(|piece| match drawn {
+            true => mermaid::split(piece),
+            false => vec![mermaid::Part {
+                text: piece,
+                diagram: None,
+            }],
+        })
         .enumerate()
-        .map(|(n, piece)| {
+        .map(|(n, part)| {
+            let piece = part.text;
             let table = match table_width(piece, text_size, cx) {
                 Some(width) => table.clone().max_w(width),
                 None => table.clone(),
             };
-            find::text(&id, n, piece.to_string(), cx)
+            let code = find::text(&id, n, piece.to_string(), cx)
                 .style(style.clone().with_table(table))
                 .code_block_actions(move |block, _, _| {
                     let code = block.code();
@@ -146,7 +159,16 @@ fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, cx: &App) -> Div {
                         )
                 })
                 .text_color(color)
-                .selectable(true)
+                .selectable(true);
+            match part.diagram.filter(|_| !find::sought(piece, cx)) {
+                Some(source) => mermaid::Diagram {
+                    id: format!("{id}/{n}").into(),
+                    source: source.to_string(),
+                    code: code.into_any_element(),
+                }
+                .into_any_element(),
+                None => code.into_any_element(),
+            }
         });
     v_flex().group("prose").w_full().min_w_0().child(
         v_flex()
@@ -264,7 +286,7 @@ fn card(id: ElementId, text: &str, ink: &Ink, cx: &App) -> Div {
                 .font_weight(FontWeight::MEDIUM)
                 .child(title.to_string()),
         )
-        .child(prose(id, &body.join("\n"), ink.mute, cx))
+        .child(prose(id, &body.join("\n"), ink.mute, false, cx))
 }
 
 pub(crate) fn verbatim(
@@ -1972,7 +1994,7 @@ impl Gray {
             Kind::Text(text) => div()
                 .text_size(ink.size(16.))
                 .line_height(ink.size(27.))
-                .child(markdown(id("text"), text, cx))
+                .child(reply(id("text"), text, cx))
                 .into_any_element(),
             Kind::Compacted(shrunk) => {
                 let open = self.unfolded(side, t, i);
@@ -2268,7 +2290,7 @@ impl Gray {
                 let thought = div()
                     .text_size(ink.size(14.))
                     .line_height(ink.size(22.))
-                    .child(prose(id("think"), text, ink.mute, cx));
+                    .child(prose(id("think"), text, ink.mute, false, cx));
                 if conv.turns[t].only_thought() && !conv.turns[t].running {
                     return thought.into_any_element();
                 }

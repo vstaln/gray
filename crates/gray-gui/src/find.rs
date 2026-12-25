@@ -172,6 +172,11 @@ pub fn text(id: &ElementId, piece: usize, source: String, cx: &App) -> TextView 
     TextView::markdown(("piece", piece), source)
 }
 
+pub fn sought(source: &str, cx: &App) -> bool {
+    cx.try_global::<Marks>()
+        .is_some_and(|marks| !spans(source, &marks.query).is_empty())
+}
+
 fn was(turn: &Turn, i: usize) -> Was {
     Was {
         turn: turn.open,

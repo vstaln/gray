@@ -34,6 +34,7 @@ mod link;
 mod live;
 mod machines;
 mod mend;
+mod mermaid;
 mod model;
 mod openvsx;
 mod pages;
