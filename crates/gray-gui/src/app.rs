@@ -277,6 +277,7 @@ pub struct Conv {
     pub provider: String,
     pub account: Value,
     pub effort: String,
+    pub fast: bool,
     pub usage: Usage,
     pub warned: bool,
     pub compacting: Option<u64>,
@@ -385,6 +386,7 @@ pub enum Act {
     Disconnect(String),
     Link(String),
     Effort(String),
+    Fast(bool),
     Pick(Kinds),
     Sidebar,
     Pin(String),
@@ -1635,10 +1637,10 @@ impl Gray {
             "folder" => Act::Pick(Kinds::Folders),
             "editor" => Act::Edit(self.conv().cwd.clone()),
             "model" => Act::Pick(Kinds::Models),
-            "effort" if self.efforts().is_empty() => {
+            "effort" if !self.tunes(self.conv()) => {
                 let said = match self.cataloguing {
                     true => "Models are still loading.",
-                    false => "This model has no effort setting.",
+                    false => "This model has no effort or speed setting.",
                 };
                 return window.push_notification(Notification::new().message(said), cx);
             }
@@ -3798,7 +3800,7 @@ impl Gray {
                     .zip(&shortcuts)
                     .filter(|(c, _)| match c.id {
                         "search" | "next" | "previous" => false,
-                        "effort" => !self.efforts().is_empty(),
+                        "effort" => self.tunes(self.conv()),
                         "stop" => {
                             self.conv().running
                                 || self.subagent(self.conv()).is_some_and(|s| s.running)
@@ -3942,13 +3944,25 @@ impl Gray {
         self.efforts_of(self.conv())
     }
 
-    pub fn efforts_of(&self, conv: &Conv) -> Vec<String> {
+    fn known_model(&self, conv: &Conv) -> Option<&Value> {
         let matching = |p: &&Value| conv.provider.is_empty() || p["id"] == conv.provider.as_str();
         self.providers()
             .filter(matching)
             .chain(self.providers())
             .flat_map(|p| p["models"].as_array().into_iter().flatten())
             .find(|m| m["id"] == conv.model.as_str())
+    }
+
+    pub fn has_fast(&self, conv: &Conv) -> bool {
+        self.known_model(conv).is_some_and(|m| m["fast"] == true)
+    }
+
+    pub fn tunes(&self, conv: &Conv) -> bool {
+        self.has_fast(conv) || !self.efforts_of(conv).is_empty()
+    }
+
+    pub fn efforts_of(&self, conv: &Conv) -> Vec<String> {
+        self.known_model(conv)
             .and_then(|m| m["efforts"].as_array())
             .into_iter()
             .flatten()
@@ -4141,7 +4155,7 @@ impl Gray {
             self.home = self.home && self.boxed;
         }
         if kind == Kinds::Efforts {
-            if self.efforts().is_empty() {
+            if !self.tunes(self.conv()) {
                 return self.sync(cx);
             }
             let at = self.efforts().iter().position(|e| *e == self.conv().effort);
@@ -4457,6 +4471,7 @@ impl Gray {
             Act::Attach => self.browse(false, window, cx),
             Act::Model(..) if self.refuse(key, "Change the model", window, cx) => {}
             Act::Effort(_) if self.refuse(key, "Change the effort", window, cx) => {}
+            Act::Fast(_) if self.refuse(key, "Change the speed", window, cx) => {}
             Act::Model(provider, model) => {
                 let conv = self.conv();
                 let old = (conv.provider.clone(), conv.model.clone());
@@ -4473,6 +4488,10 @@ impl Gray {
             }
             Act::Effort(effort) => {
                 let row = json!({"type": "set_model", "effort": effort});
+                self.send(key, "set_model", row, window, cx);
+            }
+            Act::Fast(on) => {
+                let row = json!({"type": "set_model", "fast": on});
                 self.send(key, "set_model", row, window, cx);
             }
             Act::Pick(kind) => return self.open_picker(kind, window, cx),
@@ -5761,6 +5780,8 @@ impl Gray {
             "live": self.convs.iter().filter(|c| c.engine.is_some()).count(),
             "model": conv.model,
             "effort": conv.effort,
+            "fast": conv.fast,
+            "has_fast": self.has_fast(conv),
             "efforts": self.efforts(),
             "usage": conv.usage.rows(),
             "statuses": conv.statuses.iter().map(|(_, t)| t).collect::<Vec<_>>(),
@@ -5871,6 +5892,7 @@ impl Conv {
     fn greet(&mut self, row: &Value) {
         self.model = text_of(row, "model");
         self.effort = text_of(row, "effort");
+        self.fast = row["fast"] == true;
         self.provider = text_of(row, "provider_id");
         self.account = row["account"].clone();
         self.usage.read(row);

@@ -170,6 +170,7 @@ pub(crate) fn status(sess: &mut Session, config: &Config, cwd: &std::path::Path,
                 "model_label": crate::setup::composite_label_for(config)
                     .or_else(|| crate::setup::selected_model_label(config)),
                 "effort": config.thinking_effort,
+                "fast": crate::setup::runs_fast(config),
                 "fast_mode": config.fast_mode,
                 "show_reasoning": config.show_reasoning,
                 "provider_id": config.provider_id,
@@ -302,11 +303,13 @@ pub(crate) async fn set_model(
     let provider = v.get("provider").and_then(|p| p.as_str());
     let model = v.get("model").and_then(|m| m.as_str());
     let effort = v.get("effort").and_then(|e| e.as_str());
-    if provider.is_none() && (model.is_none() && effort.is_none() || config.model.is_none()) {
+    let fast = v.get("fast").and_then(|f| f.as_bool());
+    let tuned = effort.is_some() || fast.is_some();
+    if provider.is_none() && (model.is_none() && !tuned || config.model.is_none()) {
         emit_result(
             id,
             false,
-            json!({"error": "set_model needs provider, model or effort"}),
+            json!({"error": "set_model needs provider, model, effort or fast"}),
         );
         return;
     }
@@ -318,9 +321,12 @@ pub(crate) async fn set_model(
     }
     let target = model
         .map(str::to_string)
-        .or_else(|| effort.and_then(|_| config.model.clone()));
+        .or_else(|| config.model.clone().filter(|_| tuned));
+    let effort = effort
+        .map(str::to_string)
+        .or_else(|| config.thinking_effort.clone().filter(|_| model.is_none()));
     if let Some(m) = target {
-        match crate::repl::handlers::apply_model_selection(config, &m, effort, None) {
+        match crate::repl::handlers::apply_model_selection(config, &m, effort.as_deref(), fast) {
             Ok(applied) => {
                 emit_say("info", &format!("✓ Model set to {}", applied.model));
                 if let Some((old, new)) = &applied.clamped {
@@ -337,6 +343,10 @@ pub(crate) async fn set_model(
                 return;
             }
         }
+    }
+    if fast == Some(true) && !crate::setup::offers_fast(config) {
+        let name = config.model.as_deref().unwrap_or("this model");
+        emit_say("warn", &format!("{name} has no fast mode"));
     }
     crate::config::export_provider_env(config);
     let sid = sess.sid();
@@ -355,6 +365,7 @@ pub(crate) async fn set_model(
         json!({
             "model": config.model,
             "effort": config.thinking_effort,
+            "fast": crate::setup::runs_fast(config),
             "provider_id": config.provider_id,
             "base_url": config.base_url,
             "credential_source": config.credential_source,

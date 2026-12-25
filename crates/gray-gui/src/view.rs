@@ -9,6 +9,7 @@ use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMe
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconNamed, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
@@ -22,7 +23,7 @@ use serde_json::{Value, json};
 
 use crate::actions;
 use crate::app::{
-    self, Act, Gray, Kinds, NARROW, NO_MODEL, PANE, Prompt, RECENT, SIDEBAR, Side, TIGHT,
+    self, Act, Conv, Gray, Kinds, NARROW, NO_MODEL, PANE, Prompt, RECENT, SIDEBAR, Side, TIGHT,
     effort_name, folder_name, home, sidebar_width,
 };
 use crate::aside;
@@ -2936,12 +2937,26 @@ impl Gray {
         }
     }
 
+    fn tuning(&self, conv: &Conv) -> String {
+        let effort = match self.efforts_of(conv).is_empty() {
+            true => String::new(),
+            false => effort_name(&conv.effort),
+        };
+        match (effort.is_empty(), conv.fast) {
+            (false, true) => format!("{effort} · Fast"),
+            (false, false) => effort,
+            (true, true) => "Fast".into(),
+            (true, false) => "Standard".into(),
+        }
+    }
+
     fn dial(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
         let picker = self.picker.as_ref()?;
         if picker.kind != Kinds::Efforts || self.at != side {
             return None;
         }
-        let efforts = self.efforts_of(self.conv_at(side));
+        let conv = self.conv_at(side);
+        let efforts = self.efforts_of(conv);
         let (at, count) = (picker.at, efforts.len());
         let steps = count.saturating_sub(1).max(1) as f32;
         let full = if count > 1 { at as f32 / steps } else { 1. };
@@ -3003,21 +3018,45 @@ impl Gray {
                 cx.listener(|this, _, window, cx| this.set_dial(window, cx)),
             )
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                h_flex()
-                    .justify_between()
-                    .child(div().text_color(ink.mute).child("Effort"))
-                    .child(efforts.get(at).map(|e| effort_name(e)).unwrap_or_default()),
-            )
-            .child(
-                div()
-                    .relative()
-                    .h(px(30.))
-                    .cursor_pointer()
-                    .child(gauge(full, ends, ink.mute.opacity(0.35), solid))
-                    .child(handle)
-                    .child(h_flex().relative().size_full().children(stops)),
-            );
+            .when(count > 0, |s| {
+                s.child(
+                    h_flex()
+                        .justify_between()
+                        .child(div().text_color(ink.mute).child("Effort"))
+                        .child(efforts.get(at).map(|e| effort_name(e)).unwrap_or_default()),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .h(px(30.))
+                        .cursor_pointer()
+                        .child(gauge(full, ends, ink.mute.opacity(0.35), solid))
+                        .child(handle)
+                        .child(h_flex().relative().size_full().children(stops)),
+                )
+            })
+            .when(self.has_fast(conv), |s| {
+                s.child(
+                    h_flex()
+                        .justify_between()
+                        .child(
+                            v_flex().child("Fast").child(
+                                div()
+                                    .text_size(ink.size(12.))
+                                    .text_color(ink.mute)
+                                    .child("Quicker replies, higher usage"),
+                            ),
+                        )
+                        .child(
+                            Switch::new("fast")
+                                .checked(conv.fast)
+                                .accessibility_label("Fast")
+                                .on_change(cx.listener(|this, on: &bool, window, cx| {
+                                    this.act(Act::Fast(*on), window, cx)
+                                })),
+                        ),
+                )
+            });
         Some(
             deferred(div().absolute().bottom(ink.row(36.)).left_0().child(panel))
                 .with_priority(1)
@@ -3108,25 +3147,22 @@ impl Gray {
                     )
                     .children(self.model_menu(side, &ink, cx)),
             )
-            .when(
-                sub.is_none() && !conv.effort.is_empty() && !self.efforts_of(conv).is_empty(),
-                |s| {
-                    s.child(
-                        div()
-                            .relative()
-                            .min_w_0()
-                            .child(self.chip(
-                                ("effort", side),
-                                None,
-                                effort_name(&conv.effort),
-                                Kinds::Efforts,
-                                &ink,
-                                cx,
-                            ))
-                            .children(self.dial(side, &ink, cx)),
-                    )
-                },
-            )
+            .when(sub.is_none() && self.tunes(conv), |s| {
+                s.child(
+                    div()
+                        .relative()
+                        .min_w_0()
+                        .child(self.chip(
+                            ("effort", side),
+                            None,
+                            self.tuning(conv),
+                            Kinds::Efforts,
+                            &ink,
+                            cx,
+                        ))
+                        .children(self.dial(side, &ink, cx)),
+                )
+            })
             .child(self.figures(side, &ink, cx))
             .children(actions::all().into_iter().filter_map(|action| {
                 let title = action.title.clone()?;

@@ -814,6 +814,7 @@ pub async fn run_stdio_mode(
             "cwd": cwd.display().to_string(),
             "model": config.model,
             "effort": config.thinking_effort,
+            "fast": crate::setup::runs_fast(config),
             "provider_id": config.provider_id,
             "account": crate::auth::chat_account::current(),
             "base_url": config.base_url,

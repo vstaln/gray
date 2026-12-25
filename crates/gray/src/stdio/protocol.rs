@@ -105,8 +105,8 @@ impl Request {
             ),
             Request::SetModel => (
                 "set_model",
-                "`provider?`, `model?`, `effort?`",
-                "`/models` semantics, incl. variant suffixes and clamping; at least one field",
+                "`provider?`, `model?`, `effort?`, `fast?`",
+                "`/models` semantics, incl. variant suffixes and clamping; at least one field. `fast` is saved as the default, like `effort`",
             ),
             Request::Status => (
                 "status",

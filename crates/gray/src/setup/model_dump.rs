@@ -11,8 +11,8 @@ use super::model_modal::{
     RowOrder, fetch_models_live, is_composite_id, picker_row_order, recent_head_for, row_levels,
 };
 use super::model_panes::{
-    PaneProvider, Place, SavedLists, build_rail, cached_models, place, provider_is_active,
-    scoped_config,
+    PaneProvider, Place, SavedLists, build_rail, cached_models, has_fast, place,
+    provider_is_active, scoped_config,
 };
 use super::variants::Parts;
 
@@ -107,10 +107,12 @@ fn ordered_rows(p: &PaneProvider, config: &Config, models: &[(String, String)]) 
             } else {
                 "other"
             };
+            let efforts = row_levels(&p.list_key, id, false, &Parts::new());
             json!({
                 "id": id,
                 "name": name,
-                "efforts": row_levels(&p.list_key, id, false, &Parts::new()),
+                "fast": has_fast(&p.list_key, id, &efforts, models),
+                "efforts": efforts,
                 "group": group,
                 "current": Some(id.as_str()) == current_id.as_deref(),
             })

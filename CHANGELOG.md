@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- **Fast mode in the desktop app.** Models that offer it have a Fast switch in the Effort menu.
 - **The desktop app draws the Gray logo while a chat loads.** Turn it off in Settings to get the small spinner back.
 
 ### Changed
