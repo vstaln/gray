@@ -6,6 +6,8 @@ static RESUME_TRAILER: StdMutex<Option<String>> = StdMutex::new(None);
 
 static ACTIVE_EFFORT: StdMutex<Option<String>> = StdMutex::new(None);
 
+static ACTIVE_PROVIDER: StdMutex<String> = StdMutex::new(String::new());
+
 pub(crate) fn wire_prefix_fingerprint(agent: &mut gray_core::Agent, state: &super::SessionState) {
     let path = state
         .store
@@ -73,15 +75,24 @@ pub(crate) fn freeze_system_prompt(agent: &mut gray_core::Agent, state: &super::
             .unwrap_or_else(|e| e.into_inner())
             .clone()
     );
+    let provider = ACTIVE_PROVIDER
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
     let saved = std::fs::read_to_string(&path)
         .ok()
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
         .filter(|saved| saved["model"].as_str() == Some(model.as_str()))
         .unwrap_or_default();
     let frozen = saved["system"].as_str().map(str::to_string);
-    if frozen.is_none() || saved["effort"] != effort {
+    if frozen.is_none() || saved["effort"] != effort || saved["provider_id"] != provider.as_str() {
         let system = frozen.as_deref().unwrap_or(&fresh);
-        let saved = serde_json::json!({ "model": model, "effort": effort, "system": system });
+        let saved = serde_json::json!({
+            "model": model,
+            "provider_id": provider,
+            "effort": effort,
+            "system": system,
+        });
         if let Err(e) = std::fs::write(&path, saved.to_string()) {
             log::warn!(target: "gray_repl", "could not save the session system prompt: {e}");
         }
@@ -590,6 +601,7 @@ pub(crate) async fn ensure_session_state(
     }
     remember_exit_session(session_state.as_ref().map(|s| s.session_id.as_str()));
     *ACTIVE_EFFORT.lock().unwrap_or_else(|e| e.into_inner()) = config.thinking_effort.clone();
+    *ACTIVE_PROVIDER.lock().unwrap_or_else(|e| e.into_inner()) = config.provider_id.clone();
 }
 
 #[derive(Debug, Default)]

@@ -426,6 +426,7 @@ pub(crate) async fn history(
     };
     let current = kept("model");
     let chosen = kept("effort").filter(|_| current.is_some());
+    let served = kept("provider_id").filter(|_| current.is_some());
     let (first, entries) = JsonlSessionStore::new(root.clone())
         .read_transcript_with_model(&sid)
         .await?;
@@ -438,17 +439,23 @@ pub(crate) async fn history(
     payload["account"] = account;
     payload["items"] = json!(items);
     if let Some(model) = model {
-        let (provider_id, effort) = if config.model.as_deref() == Some(model.as_str()) {
+        let plain = model
+            .rsplit_once('-')
+            .filter(|(_, tier)| crate::setup::VARIANT_EFFORT_WORDS.contains(tier))
+            .map_or(model.as_str(), |(base, _)| base);
+        let ours = config.model.as_deref();
+        let (provider_id, effort) = if ours == Some(model.as_str()) || ours == Some(plain) {
             (
                 (!config.provider_id.is_empty()).then(|| config.provider_id.clone()),
                 config.thinking_effort.clone(),
             )
         } else {
-            let suffix = format!("|{model}");
+            let exact = format!("|{model}");
+            let base = format!("|{plain}");
             let saved = crate::setup::catalog::saved_config_locked();
             let mut found: Option<(Option<String>, String)> = None;
             for (k, effort) in &saved.effort_memory {
-                if let Some(scope) = k.strip_suffix(&suffix) {
+                if let Some(scope) = k.strip_suffix(&exact).or_else(|| k.strip_suffix(&base)) {
                     let provider = scope.strip_prefix("plugin:").map(str::to_string);
                     let better = found.is_none()
                         || (provider.is_some() && found.as_ref().is_some_and(|(p, _)| p.is_none()));
@@ -463,7 +470,7 @@ pub(crate) async fn history(
             }
         };
         payload["model"] = json!(model);
-        if let Some(provider_id) = provider_id {
+        if let Some(provider_id) = served.or(provider_id) {
             payload["provider_id"] = json!(provider_id);
         }
         if let Some(effort) = chosen.or(effort) {
