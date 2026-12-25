@@ -15,7 +15,7 @@ use crate::icons::GIcon;
 use crate::model::Fold;
 use crate::pages;
 use crate::plugins::{self, Field};
-use crate::prefs::{CODE_SIZE, DENSITIES, KINDS, TEXT_SIZE, WIDTHS, ZOOM, label, looks, number};
+use crate::prefs::{CODE_SIZE, DENSITIES, KINDS, PIECES, TEXT_SIZE, WIDTHS, ZOOM, label, looks, number};
 use crate::theme::{Ink, Mode, Skin, hex, ink, titled};
 use crate::view::spinner;
 use crate::views::{self, Place};
@@ -573,6 +573,11 @@ impl Gray {
                     row(name, self.switch(name, vec!["show", key], on, cx), ink)
                 }),
             )
+            .child(section("Shown in the window", ink))
+            .children(PIECES.map(|(name, key)| {
+                let on = self.prefs.shows(key);
+                row(name, self.switch(name, vec!["show", key], on, cx), ink)
+            }))
             .child(section("Usage under the message box", ink))
             .child(self.usage_options(None, ink, cx))
             .child(section("Sidebar", ink))

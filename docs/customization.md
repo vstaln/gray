@@ -2,6 +2,21 @@
 
 Everything here is plain files under `~/.gray` or the project, no code. Plugins cover the rest (see [plugins.md](plugins.md)).
 
+| To change | Edit | Applies |
+| --- | --- | --- |
+| how the desktop app looks, and which parts of it are shown | `~/.gray/gui/settings.json` | within about a second |
+| colors, in the app and the terminal | `~/.gray/themes/<name>.json` | app: about a second; terminal: `/reload` |
+| the app's icons | `~/.gray/gui/icons/<name>.svg` | about a second |
+| shortcuts in the app | `keys` in `~/.gray/gui/settings.json` | about a second |
+| shortcuts in the terminal | `~/.gray/keybindings.json` | `/reload` |
+| the terminal's status line | `status_line` in `~/.gray/config.json` | `/reload` |
+| your own `/commands` | `~/.gray/prompts/<name>.md` | `/reload` |
+| what Gray is told in every chat | `~/.gray/AGENTS.md` | new chats |
+| what Gray is told in one project | `AGENTS.md` in that project | next message |
+| features | `gray plugin list`, `gray plugin parts essentials`, `gray plugin disable essentials/<part>` | new chats |
+
+Read a file before changing it, change only the keys you need and keep the rest.
+
 ## User themes
 
 `~/.gray/themes/<name>.json`, picked with `/theme <name>` from the
@@ -82,7 +97,11 @@ alone.
 | `lines` | divider lines between areas | `false` |
 | `width` | conversation column: `narrow`, `medium`, `wide`, `full` | `medium` |
 | `thinking` | `hidden`, `folded` or `open` | `folded` |
-| `tools` | `hidden`, `folded` (one line for the turn), `listed` (one line for each tool) or `open` (each tool with its input and output); a failed tool shows even when hidden | `listed` |
+| `tools` | `hidden`, `folded` (one line for the turn), `listed` (one line for each tool) or `open` (each tool with its input and output); a failed tool shows even when hidden | `folded` |
+| `show.<name>` | show or hide one part of the window, see [Hiding parts of the window](#hiding-parts-of-the-window) | `true` |
+| `zoom` | size of the whole window in percent | `100` |
+| `loading_logo` | draw the Gray logo while a chat loads, or a small spinner when off | `true` |
+| `warn_cold` | warn before sending a large chat again at full price | `true` |
 | `notify` | a desktop notification when a turn finishes, fails or asks while the window is not focused | `true` |
 | `usage.shown` | show how much of your subscription is left under the message box | `true` |
 | `usage.limits` | which limit to show, by provider, e.g. `{"claude": "five_hour"}`; the lowest one otherwise | `{}` |
@@ -100,6 +119,27 @@ alone.
 
 Settings and Plugins can always be reached from the palette (Ctrl+K), even when
 the sidebar does not list them.
+
+### Hiding parts of the window
+
+Each of these is `true` until you set it to `false`, for example
+`"show": { "effort": false, "split": false }`. Settings > Layout has a switch for
+each one.
+
+| `show` | What it is |
+| --- | --- |
+| `attach` | the paperclip in the message box; dropping and pasting files still works |
+| `model`, `effort` | the model and effort buttons in the message box; Ctrl+K still changes both |
+| `plugin_buttons` | buttons that plugins add to the message box |
+| `context` | how full the chat is; the subscription figure beside it is `usage.shown` |
+| `status` | the line under the message box |
+| `subagents`, `jobs` | the lines above the message box for subagents and background commands |
+| `logo` | the Gray logo in an empty chat |
+| `folder` | the folder and branch buttons in an empty chat |
+| `new_tab`, `split` | the two buttons at the end of the tabs |
+| `commands`, `reading`, `searches`, `edits`, `other_tools` | steps of that kind in a chat |
+| `previews` | the first lines of what was read |
+| `cache_misses` | notes about messages sent again at full price |
 
 ### Colors
 

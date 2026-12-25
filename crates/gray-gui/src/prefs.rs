@@ -201,6 +201,21 @@ pub const KINDS: [(&str, &str, u8); 5] = [
     ("Other tools", "other_tools", model::OTHERS),
 ];
 
+pub const PIECES: [(&str, &str); 12] = [
+    ("Attach button", "attach"),
+    ("Model", "model"),
+    ("Effort", "effort"),
+    ("Plugin buttons", "plugin_buttons"),
+    ("Context use", "context"),
+    ("Status line", "status"),
+    ("Subagents line", "subagents"),
+    ("Background commands line", "jobs"),
+    ("Logo in empty chats", "logo"),
+    ("Folder and branch", "folder"),
+    ("New chat button", "new_tab"),
+    ("Split button", "split"),
+];
+
 fn defaults() -> Map<String, Value> {
     let all = json!({
         "mode": "system",
@@ -221,6 +236,18 @@ fn defaults() -> Map<String, Value> {
             "other_tools": true,
             "previews": true,
             "cache_misses": true,
+            "attach": true,
+            "model": true,
+            "effort": true,
+            "plugin_buttons": true,
+            "context": true,
+            "status": true,
+            "subagents": true,
+            "jobs": true,
+            "logo": true,
+            "folder": true,
+            "new_tab": true,
+            "split": true,
         },
         "zoom": 100,
         "notify": true,

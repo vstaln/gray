@@ -1321,14 +1321,16 @@ impl Gray {
                 )))
             })
             .child(tabs)
-            .child(square(self.icon_button(
+            .when(self.prefs.shows("new_tab"), |s| {
+                s.child(square(self.icon_button(
                 "new-tab",
                 GIcon::Plus,
                 "New chat",
                 Act::New,
                 cx,
             )))
-            .when(front, |s| {
+            })
+            .when(front && self.prefs.shows("split"), |s| {
                 s.child(square(self.icon_button(
                     "split",
                     GIcon::Columns,
@@ -3077,16 +3079,19 @@ impl Gray {
                     ),
             );
         }
+        let plugin_buttons = self.prefs.shows("plugin_buttons");
         let bar = h_flex()
             .overflow_hidden()
             .p(px(8.))
             .gap(px(4.))
-            .child(self.icon_button(("attach", side), GIcon::Clip, "Attach", Act::Attach, cx))
+            .when(self.prefs.shows("attach"), |s| {
+                s.child(self.icon_button(("attach", side), GIcon::Clip, "Attach", Act::Attach, cx))
+            })
             .child(
                 div()
                     .relative()
                     .min_w_0()
-                    .when(sub.is_none() && !conv.model.is_empty(), |s| {
+                    .when(sub.is_none() && !conv.model.is_empty() && self.prefs.shows("model"), |s| {
                         let name = self.model_name(conv);
                         let brand = brands::serving(&conv.model, &name, &conv.provider);
                         let logo = brands::logo(brand, 14., &ink);
@@ -3109,7 +3114,10 @@ impl Gray {
                     .children(self.model_menu(side, &ink, cx)),
             )
             .when(
-                sub.is_none() && !conv.effort.is_empty() && !self.efforts_of(conv).is_empty(),
+                sub.is_none()
+ && self.prefs.shows("effort")
+ && !conv.effort.is_empty()
+ && !self.efforts_of(conv).is_empty(),
                 |s| {
                     s.child(
                         div()
@@ -3129,7 +3137,7 @@ impl Gray {
             )
             .child(self.figures(side, &ink, cx))
             .children(actions::all().into_iter().filter_map(|action| {
-                let title = action.title.clone()?;
+                let title = action.title.clone().filter(|_| plugin_buttons)?;
                 Some(
                     Button::new(SharedString::from(action.id.clone()))
                         .ghost()
@@ -3210,7 +3218,7 @@ impl Gray {
                     )
                     .child(bar),
             )
-            .children(self.status_line(side, &ink))
+            .when(self.prefs.shows("status"), |s| s.children(self.status_line(side, &ink)))
             .when(inline, |s| {
                 s.child(
                     div()
@@ -3429,8 +3437,8 @@ impl Gray {
                 },
             )
             .children(self.worktree_line(side, cx))
-            .children(self.subagent_line(side, cx))
-            .children(self.jobs_line(side, &ink, cx))
+            .when(self.prefs.shows("subagents"), |s| s.children(self.subagent_line(side, cx)))
+            .when(self.prefs.shows("jobs"), |s| s.children(self.jobs_line(side, &ink, cx)))
             .child(asking.unwrap_or_else(|| self.composer(side, cx)))
     }
 
@@ -3600,7 +3608,7 @@ impl Gray {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .when(!self.paired() && self.tall >= 480., |s| {
+                    .when(self.prefs.shows("logo") && !self.paired() && self.tall >= 480., |s| {
                         let width = if self.tall < 600. { 112. } else { 160. };
                         let chat = self.play_intro.then(|| self.conv_at(side).key);
                         s.child(crate::intro::welcome_mark(width, ink.text, chat))
@@ -3611,7 +3619,7 @@ impl Gray {
                     .relative()
                     .w_full()
                     .max_w(px(self.prefs.width().1))
-                    .child(self.whereabouts(side, cx))
+                    .when(self.prefs.shows("folder"), |s| s.child(self.whereabouts(side, cx)))
                     .child(self.dock(side, cx)),
             )
     }
