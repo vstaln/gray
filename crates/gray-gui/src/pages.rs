@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Textarea, TextareaState};
+use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
@@ -42,6 +42,8 @@ struct Edit {
     page: String,
     argv: Vec<String>,
     input: Entity<TextareaState>,
+    was: String,
+    _enter: Option<Subscription>,
 }
 
 #[derive(Default)]
@@ -52,6 +54,7 @@ pub struct Pages {
     busy: BTreeSet<String>,
     sure: Option<String>,
     edit: Option<Edit>,
+    typed: BTreeMap<(String, Vec<String>), String>,
     unfolded: BTreeSet<String>,
     sub: Option<Page>,
     strips: BTreeMap<(String, String), Value>,
@@ -448,7 +451,7 @@ impl Gray {
     pub fn show_page(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         self.pages.asked.remove(&id);
         self.pages.sure = None;
-        self.pages.edit = None;
+        self.set_aside(cx);
         self.pages.sub = None;
         self.pages.want = None;
         self.pages.open = Some(id);
@@ -633,15 +636,43 @@ impl Gray {
         cx: &mut Context<Self>,
     ) {
         self.pages.sure = None;
+        self.set_aside(cx);
+        let fresh = argv.first().is_some_and(|w| w.starts_with('/'));
+        let typed = self.pages.typed.remove(&(page.clone(), argv.clone()));
         let input = cx.new(|cx| {
-            let mut input = TextareaState::new(window, cx).auto_grow(2, 12);
+            let mut input = TextareaState::new(window, cx)
+                .auto_grow(2, 12)
+                .submit_on_enter(fresh);
             input.set_placeholder(hint, window, cx);
-            input.set_value(text, window, cx);
+            input.set_value(typed.unwrap_or_else(|| text.clone()), window, cx);
             input
         });
         input.update(cx, |input, cx| input.focus(window, cx));
-        self.pages.edit = Some(Edit { page, argv, input });
+        let _enter = fresh.then(|| {
+            cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { shift: false, .. } = ev {
+                    this.page_keep(true, window, cx);
+                }
+            })
+        });
+        self.pages.edit = Some(Edit {
+            page,
+            argv,
+            input,
+            was: text,
+            _enter,
+        });
         cx.notify();
+    }
+
+    fn set_aside(&mut self, cx: &App) {
+        let Some(edit) = self.pages.edit.take() else {
+            return;
+        };
+        let text = edit.input.read(cx).value().to_string();
+        if text != edit.was && !text.trim().is_empty() {
+            self.pages.typed.insert((edit.page, edit.argv), text);
+        }
     }
 
     pub fn page_keep(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {

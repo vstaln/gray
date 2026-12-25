@@ -2354,13 +2354,16 @@ impl Gray {
                                     conv.usage.saved(&answers[0]);
                                     let mut turns = model::from_history(items);
                                     crate::limits::restore(conv.session.as_deref(), &mut turns);
+                                    crate::edited::restore(conv.session.as_deref(), &mut turns);
                                     if working == Some(true) {
                                         follow::resume(&mut turns, items);
                                     }
                                     for (new, old) in turns.iter_mut().zip(&mut conv.turns) {
                                         new.open = old.open;
-                                        new.changed = old.changed;
-                                        new.edited = std::mem::take(&mut old.edited);
+                                        if old.changed.is_some() {
+                                            new.changed = old.changed;
+                                            new.edited = std::mem::take(&mut old.edited);
+                                        }
                                         for (a, b) in new.items.iter_mut().zip(&old.items) {
                                             a.open = b.open;
                                             a.spread = b.spread;
@@ -2905,11 +2908,14 @@ impl Gray {
                         if let Some(items) = row["items"].as_array() {
                             let mut turns = model::from_history(items);
                             crate::limits::restore(conv.session.as_deref(), &mut turns);
+                            crate::edited::restore(conv.session.as_deref(), &mut turns);
                             if turns.len() == conv.turns.len() {
                                 for (new, old) in turns.iter_mut().zip(&mut conv.turns) {
                                     new.open = old.open;
-                                    new.changed = old.changed;
-                                    new.edited = std::mem::take(&mut old.edited);
+                                    if old.changed.is_some() {
+                                        new.changed = old.changed;
+                                        new.edited = std::mem::take(&mut old.edited);
+                                    }
                                     for (a, b) in new.items.iter_mut().zip(&old.items) {
                                         a.open = b.open;
                                         a.spread = b.spread;
@@ -2969,6 +2975,11 @@ impl Gray {
                 if let Some(turn) = turn {
                     turn.changed = Some(changed);
                     turn.edited.files = files;
+                    let session = this.known(key).and_then(|c| c.session.as_deref());
+                    let turns = this.known(key).map(|c| c.turns.as_slice());
+                    if let Some(turn) = turns.and_then(|t| t.iter().find(|t| t.started == at)) {
+                        crate::edited::remember(session, turn);
+                    }
                     this.sync(cx);
                 }
             });
