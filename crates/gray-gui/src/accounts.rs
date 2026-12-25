@@ -539,9 +539,10 @@ impl Gray {
                         cx,
                     ))
                 })
-                .when(!gone && account["serving"] != true && account["pinned"] != true, |s| {
-                    s.child(press("Use", Account::Use(id.clone(), label.clone()), cx))
-                });
+                .when(
+                    !gone && account["serving"] != true && account["pinned"] != true,
+                    |s| s.child(press("Use", Account::Use(id.clone(), label.clone()), cx)),
+                );
             out = out
                 .child(head)
                 .children(rows(&account["windows"]).map(|w| self.meter(w, ink, cx)));
@@ -945,7 +946,9 @@ impl Gray {
                     s.child(press("Sign in", again, cx))
                 })
                 .when(
-                    account["serving"] != true && account["signed_out"] != true,
+                    account["serving"] != true
+                        && account["signed_out"] != true
+                        && account["pinned"] != true,
                     |s| s.child(press("Use", Account::Use(id.clone(), label.clone()), cx)),
                 )
                 .child(
@@ -961,14 +964,17 @@ impl Gray {
             .border_color(ink.line)
             .child(head)
             .children(rows(&account["windows"]).map(|w| self.meter(w, ink, cx)))
-            .when(!error.is_empty() && account["signed_out"] != true, |s| {
-                s.child(
-                    div()
-                        .text_size(ink.size(13.))
-                        .text_color(ink.warn)
-                        .child(error),
-                )
-            })
+            .when(
+                !error.is_empty() && account["signed_out"] != true && !waits(account),
+                |s| {
+                    s.child(
+                        div()
+                            .text_size(ink.size(13.))
+                            .text_color(ink.warn)
+                            .child(error),
+                    )
+                },
+            )
     }
 
     pub fn accounts_tab(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
