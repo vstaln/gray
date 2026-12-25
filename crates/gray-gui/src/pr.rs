@@ -260,14 +260,46 @@ fn look(top: &Path, branch: &str) -> Option<View> {
     }
 }
 
-fn perform(top: &Path, remote: &str, job: Job) -> Result<(), String> {
-    let push = || git(top, &["push", "-u", remote, "HEAD"]).map(drop);
+fn head(top: &Path, remote: &str, branch: &str) -> Result<String, String> {
+    let repo = parsed(gh(top, &["repo", "view", "--json", "nameWithOwner"])?)?;
+    let base = repo["nameWithOwner"].as_str().unwrap_or_default();
+    let base = base.split('/').next().unwrap_or_default();
+    let pushurl = git(top, &["config", &format!("remote.{remote}.pushurl")]);
+    let written = git(top, &["config", &format!("remote.{remote}.url")]);
+    let used = git(top, &["remote", "get-url", "--push", remote]);
+    let owner = [pushurl, written, used]
+        .into_iter()
+        .flatten()
+        .find(|url| url.contains("github.com"))
+        .and_then(|url| {
+            let path = url.trim_end_matches('/').trim_end_matches(".git");
+            path.rsplit(['/', ':']).nth(1).map(str::to_string)
+        });
+    Ok(match owner {
+        Some(owner) if !owner.eq_ignore_ascii_case(base) => format!("{owner}:{branch}"),
+        _ => branch.to_string(),
+    })
+}
+
+fn on(top: &Path, branch: &str) -> bool {
+    crate::git::branch(top).as_deref() == Some(branch)
+}
+
+fn perform(top: &Path, branch: &str, remote: &str, job: Job) -> Result<(), String> {
+    let push = || {
+        if !on(top, branch) {
+            return Err("The folder is now on another branch. Nothing was pushed.".to_string());
+        }
+        let spec = format!("refs/heads/{branch}:refs/heads/{branch}");
+        git(top, &["push", "-u", remote, &spec]).map(drop)
+    };
     match job {
         Job::Push => push(),
         Job::Create(title, body, base, draft) => {
             push()?;
+            let head = head(top, remote, branch)?;
             let mut args = vec!["pr", "create", "--title", &title, "--body", &body];
-            args.extend(["--base", &base]);
+            args.extend(["--base", &base, "--head", &head]);
             args.extend(draft.then_some("--draft"));
             gh(top, &args).map(drop)
         }
@@ -360,10 +392,10 @@ impl Gray {
         };
         self.review.pr.merging = None;
         cx.notify();
-        let at = top.clone();
+        let (at, from) = (top.clone(), branch.clone());
         let task = cx
             .background_executor()
-            .spawn(async move { perform(&at, &remote, job) });
+            .spawn(async move { perform(&at, &from, &remote, job) });
         cx.spawn_in(window, async move |this, cx| {
             let done = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -380,7 +412,11 @@ impl Gray {
                         }
                         flash::show(said, cx);
                     }
-                    Err(why) => match pr.forms.iter_mut().find(|f| creating && form(f)) {
+                    Err(why) => match pr
+                        .forms
+                        .iter_mut()
+                        .find(|f| creating && form(f) && on(&top, &branch))
+                    {
                         Some(form) => form.failed = Some(why),
                         None => complain(why, window, cx),
                     },

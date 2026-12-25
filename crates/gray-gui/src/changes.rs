@@ -577,9 +577,12 @@ impl Gray {
 
     fn busy_here(&self, top: &Path) -> bool {
         let inside = |cwd: &Path| {
-            let near = |at: &Path| at.starts_with(top) || top.starts_with(at);
+            let real = top.canonicalize().unwrap_or_else(|_| top.to_path_buf());
+            let near = |at: &Path| {
+                let by = |at: &Path, top: &Path| at.starts_with(top) || projects::lists(at, top);
+                by(at, top) || at.canonicalize().is_ok_and(|at| by(&at, &real))
+            };
             near(cwd)
-                || cwd.canonicalize().is_ok_and(|cwd| near(&cwd))
                 || projects::extras(&worktree::project_of(cwd))
                     .iter()
                     .any(|f| near(f))

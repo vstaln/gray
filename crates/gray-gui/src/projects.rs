@@ -48,16 +48,29 @@ fn linked(dir: &Path) -> bool {
     std::fs::read_to_string(dir.join(".git")).is_ok_and(|said| said.contains("/worktrees/"))
 }
 
+fn skipped(name: &str) -> bool {
+    name.starts_with('.') || name == "node_modules" || name == "target"
+}
+
+pub fn lists(folder: &Path, top: &Path) -> bool {
+    let Ok(under) = top.strip_prefix(folder) else {
+        return false;
+    };
+    let parts: Vec<_> = under.iter().map(|p| p.to_string_lossy()).collect();
+    (1..=2).contains(&parts.len())
+        && git::top(folder).is_none()
+        && !parts.iter().any(|p| skipped(p))
+        && !(parts.len() == 2 && folder.join(parts[0].as_ref()).join(".git").exists())
+        && !linked(top)
+}
+
 fn scan(dir: &Path, deeper: bool, found: &mut Vec<PathBuf>) {
     let mut inside: Vec<PathBuf> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .filter(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            !name.starts_with('.') && name != "node_modules" && name != "target"
-        })
+        .filter(|e| !skipped(&e.file_name().to_string_lossy()))
         .map(|e| e.path())
         .collect();
     inside.sort();
