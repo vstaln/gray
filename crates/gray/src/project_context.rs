@@ -2,6 +2,8 @@ use std::path::{Path, PathBuf};
 
 const PROJECT_RULES_NAMES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
 
+const SHARED_FILES_MAX: usize = 100;
+
 pub(crate) const PROJECT_RULES_MAX_CHARS: usize = 32_768;
 
 pub fn project_rules_files(cwd: &Path) -> Vec<PathBuf> {
@@ -108,9 +110,39 @@ fn extra_folders(cwd: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+fn shared_files(cwd: &Path) -> Option<String> {
+    let real = |p: &Path| p.canonicalize().ok();
+    let shelf = real(&crate::setup::gray_home().ok()?.join("projects"))?;
+    let cwd = real(cwd)?;
+    if cwd.parent() != Some(shelf.as_path()) {
+        return None;
+    }
+    let mut names: Vec<String> = std::fs::read_dir(&cwd)
+        .ok()?
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| !n.starts_with('.') && !PROJECT_RULES_NAMES.contains(&n.as_str()))
+        .collect();
+    if names.is_empty() {
+        return None;
+    }
+    names.sort();
+    let more = names.len().saturating_sub(SHARED_FILES_MAX);
+    names.truncate(SHARED_FILES_MAX);
+    if more > 0 {
+        names.push(format!("…and {more} more"));
+    }
+    Some(format!(
+        "Files shared with every chat in this project, in {}. Read the ones that matter to the request:\n{}",
+        cwd.display(),
+        names.join("\n")
+    ))
+}
+
 pub fn project_context_block(cwd: &Path) -> Option<String> {
     let files = project_rules_files(cwd);
     let mut blocks: Vec<String> = files.iter().filter_map(|p| rules_block(p)).collect();
+    blocks.extend(shared_files(cwd));
     let extras = extra_folders(cwd);
     if !extras.is_empty() {
         let names: Vec<String> = extras.iter().map(|p| p.display().to_string()).collect();

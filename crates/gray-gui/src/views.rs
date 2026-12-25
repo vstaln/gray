@@ -29,7 +29,7 @@ const fn view(
     }
 }
 
-pub const VIEWS: [View; 9] = [
+pub const VIEWS: [View; 8] = [
     view("main", "General", GIcon::Message, &[Place::Sidebar]),
     view(
         "inbox",
@@ -39,7 +39,6 @@ pub const VIEWS: [View; 9] = [
     ),
     view("new", "New", GIcon::Plus, &[Place::Sidebar, Place::Home]),
     view("search", "Search", GIcon::Search, &[Place::Sidebar]),
-    view("projects", "Projects", GIcon::Folder, &[Place::Sidebar]),
     view("plugins", "Plugins", GIcon::Plug, &[Place::Sidebar]),
     view("changes", "Changes", GIcon::Columns, &[Place::Pane]),
     view("browser", "Browser", GIcon::Globe, &[Place::Pane]),
@@ -61,7 +60,6 @@ impl View {
             "main" => Act::Main,
             "new" => Act::New,
             "search" => Act::Pick(Kinds::Everything),
-            "projects" => Act::Pick(Kinds::Folders),
             "plugins" => Act::Tab(Tab::Plugins),
             id => Act::Pane(id),
         }

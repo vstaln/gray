@@ -15,9 +15,10 @@ use serde_json::{Map, Value};
 use crate::app::{Act, Gray, Tab, complain, home};
 use crate::icons::GIcon;
 use crate::prefs::{gray_home, read_object};
+use crate::projects::Chat;
 use crate::theme::{Ink, ink, px};
 use crate::view::{markdown, spinner};
-use crate::{actions, plugins};
+use crate::{actions, plugins, projects};
 
 const OPEN: Duration = Duration::from_secs(3);
 const AWAY: Duration = Duration::from_secs(60);
@@ -110,7 +111,19 @@ pub fn reload() {
         |name: &str| -> Map<String, Value> { read_object(&dir.join(name)).unwrap_or_default() };
     let lock = object("lock.json");
     let plugins = lock.get("plugins").and_then(Value::as_object);
-    let mut found = Vec::new();
+    let mut found = vec![Page {
+        id: projects::PAGE.into(),
+        plugin: String::new(),
+        title: "Projects".into(),
+        about: "Chats that share instructions and files".into(),
+        icon: GIcon::Folder,
+        inside: false,
+        argv: vec!["list".into()],
+        command: "/projects".into(),
+        chat: Vec::new(),
+        general: false,
+        key: String::new(),
+    }];
     for (plugin, entry) in plugins.into_iter().flatten() {
         if entry["enabled"] == false {
             continue;
@@ -146,8 +159,11 @@ pub fn reload() {
     }
 }
 
-fn read(page: &Page) -> Result<Value, String> {
+fn read(page: &Page, chats: &[Chat]) -> Result<Value, String> {
     let words: Vec<&str> = page.argv.iter().map(String::as_str).collect();
+    if page.plugin.is_empty() {
+        return projects::answer(&words, chats);
+    }
     let said = plugins::ask(&page.plugin, &home(), None, &words)?;
     let said: Value =
         serde_json::from_str(&said).map_err(|_| format!("{} sent no page", page.title))?;
@@ -174,6 +190,45 @@ fn tone(said: &Value, ink: &Ink) -> Hsla {
 }
 
 impl Gray {
+    fn chats_for(&self, page: &Page) -> Vec<Chat> {
+        let own = page.plugin.is_empty();
+        let chats = self.sessions.iter().filter(|_| own);
+        let chat = |s: &crate::app::Session| Chat {
+            id: s.id.clone(),
+            title: s.title.clone(),
+            cwd: s.cwd.clone(),
+        };
+        chats.map(chat).collect()
+    }
+
+    pub fn page_pick(
+        &mut self,
+        page: String,
+        mut argv: Vec<String>,
+        folder: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: !folder,
+            directories: folder,
+            multiple: !folder,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let picked = picked.await;
+            let _ = this.update_in(cx, |this, window, cx| match picked {
+                Ok(Ok(Some(paths))) => {
+                    argv.extend(paths.iter().map(|p| p.to_string_lossy().into_owned()));
+                    this.page_do(page, argv, true, window, cx);
+                }
+                Ok(Err(_)) => complain("The file chooser could not be opened.".into(), window, cx),
+                _ => {}
+            });
+        })
+        .detach();
+    }
+
     pub fn page_open(&self, id: &str) -> bool {
         self.home && self.settings.is_none() && self.pages.open.as_deref() == Some(id)
     }
@@ -508,7 +563,12 @@ impl Gray {
                 };
                 for page in due {
                     let from = page.clone();
-                    let said = cx.background_spawn(async move { read(&from) }).await;
+                    let Ok(chats) = this.read_with(cx, |this, _| this.chats_for(&from)) else {
+                        return;
+                    };
+                    let said = cx
+                        .background_spawn(async move { read(&from, &chats) })
+                        .await;
                     let _ = this.update_in(cx, |this, window, cx| {
                         this.page_said(page, said, window, cx);
                     });
@@ -615,11 +675,19 @@ impl Gray {
         if !self.pages.busy.insert(key.clone()) {
             return;
         }
+        let made = match argv.as_slice() {
+            [new, name] if page.id == projects::PAGE && new == "new" => Some(name.clone()),
+            _ => None,
+        };
         let from = page.clone();
+        let chats = self.chats_for(&page);
         let work = cx.background_spawn(async move {
             let words: Vec<&str> = argv.iter().map(String::as_str).collect();
-            let done = plugins::ask(&from.plugin, &home(), None, &words);
-            (done, read(&from))
+            let done = match from.plugin.is_empty() {
+                true => projects::answer(&words, &chats).map(drop),
+                false => plugins::ask(&from.plugin, &home(), None, &words).map(drop),
+            };
+            (done, read(&from, &chats))
         });
         cx.spawn_in(window, async move |this, cx| {
             let (done, said) = work.await;
@@ -631,6 +699,10 @@ impl Gray {
                         let edit = this.pages.edit.as_ref();
                         if edit.is_some_and(|e| key.starts_with(&e.argv.join(" "))) {
                             this.pages.edit = None;
+                        }
+                        if let Some(name) = made.filter(|_| this.page_open(projects::PAGE)) {
+                            let show = vec!["show".into(), name];
+                            this.page_sub(projects::PAGE.into(), show, window, cx);
                         }
                     }
                 }
@@ -655,7 +727,8 @@ impl Gray {
     ) {
         self.pages.sure = None;
         self.set_aside(cx);
-        let fresh = argv.first().is_some_and(|w| w.starts_with('/'));
+        let names = page == projects::PAGE && argv == ["new"];
+        let fresh = names || argv.first().is_some_and(|w| w.starts_with('/'));
         let typed = self.pages.typed.remove(&(page.clone(), argv.clone()));
         let input = cx.new(|cx| {
             let mut input = TextareaState::new(window, cx)
@@ -732,7 +805,9 @@ impl Gray {
 
     fn page_failed(&self, page: &Page, why: &str, ink: &Ink, cx: &mut Context<Self>) -> Div {
         let plugin = &page.plugin;
-        let why = if why.ends_with("did not answer") {
+        let why = if plugin.is_empty() {
+            why.to_string()
+        } else if why.ends_with("did not answer") {
             format!("The {plugin} plugin did not answer.")
         } else if why.ends_with("needs a newer Gray") {
             "It needs a newer version of Gray.".into()
@@ -828,6 +903,10 @@ impl Gray {
             Act::PageEdit(page.into(), argv, text.into(), hint)
         } else if let (Some(chat), Some(line)) = (run["chat"].as_str(), run["line"].as_str()) {
             Act::PageRun(chat.into(), line.into())
+        } else if let Some(folder) = action["folder"].as_str() {
+            Act::Folder(folder.into())
+        } else if let Some(pick) = action["pick"].as_str() {
+            Act::PagePick(page.into(), argv, pick == "folder")
         } else if !action["page"].is_null() {
             Act::PageSub(page.into(), actions::texts(&action["page"]))
         } else {
