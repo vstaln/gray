@@ -352,6 +352,7 @@ pub(crate) fn clear_wake() {
 type BackgroundSource = (
     std::sync::Arc<dyn gray_core::agent::ToolExecutor>,
     gray_core::agent::ToolContext,
+    Vec<std::sync::Arc<dyn gray_core::agent::PluginHooks>>,
 );
 static BACKGROUND_SOURCE: Mutex<Option<BackgroundSource>> = Mutex::new(None);
 

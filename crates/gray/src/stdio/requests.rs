@@ -66,8 +66,11 @@ fn job_output(log: &std::path::Path) -> std::io::Result<String> {
 }
 
 pub(crate) fn jobs(id: &Value) {
-    let running = crate::host::background_source()
-        .map(|(exec, ctx)| exec.background_jobs(&ctx))
+    let (running, watches) = crate::host::background_source()
+        .map(|(exec, ctx, _)| {
+            let watches = crate::repl::jobs::watch_rows(ctx.session_id.as_deref());
+            (exec.background_jobs(&ctx), watches)
+        })
         .unwrap_or_default();
     let jobs: Vec<Value> = running
         .iter()
@@ -84,19 +87,27 @@ pub(crate) fn jobs(id: &Value) {
                 "output": job_output(&job.log).unwrap_or_default(),
             })
         })
+        .chain(watches)
         .collect();
     emit_result(id, true, json!({"jobs": jobs}));
 }
 
 pub(crate) fn stop_job(v: &Value, id: &Value) {
     let job = v.get("job").and_then(|j| j.as_str()).unwrap_or_default();
-    let stopped = crate::host::background_source()
-        .is_some_and(|(exec, ctx)| exec.cancel_background(&ctx, job));
-    let answer = match stopped {
-        true => Value::Object(Default::default()),
-        false => json!({"error": format!("job {job} is not running")}),
+    let Some((exec, ctx, hooks)) = crate::host::background_source() else {
+        let error = format!("job {job} is not running");
+        return emit_result(id, false, json!({"error": error}));
     };
-    emit_result(id, stopped, answer);
+    if exec.cancel_background(&ctx, job) {
+        return emit_result(id, true, json!({}));
+    }
+    let (id, job) = (id.clone(), job.to_string());
+    tokio::spawn(async move {
+        match crate::repl::jobs::end_watch(&hooks, &job, ctx.session_id.as_deref()).await {
+            Ok(()) => emit_result(&id, true, json!({})),
+            Err(e) => emit_result(&id, false, json!({"error": e.to_string()})),
+        }
+    });
 }
 
 fn answer_accounts(id: &Value, read: Result<Vec<Value>, String>) {

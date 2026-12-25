@@ -1078,11 +1078,10 @@ pub async fn run_repl_mode(
                 .map(|s| s.session_id.as_str().to_string());
             crate::host::set_live_session(sid.as_deref());
             crate::host::set_live_provider(agent.as_ref().map(|a| a.provider_handle()));
-            crate::host::set_background_source(
-                agent
-                    .as_ref()
-                    .map(|a| (a.executor_handle(), jobs::session_ctx(&cwd, sid.as_deref()))),
-            );
+            crate::host::set_background_source(agent.as_ref().map(|a| {
+                let ctx = jobs::session_ctx(&cwd, sid.as_deref());
+                (a.executor_handle(), ctx, a.hooks().to_vec())
+            }));
             if let Some(h) = bg_wake.take() {
                 h.abort();
             }

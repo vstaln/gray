@@ -546,7 +546,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
                 .iter()
                 .any(|t| t.running && t.started.is_some_and(|s| s.elapsed().as_secs() >= 3))
                 && crate::host::background_source()
-                    .is_some_and(|(exec, _)| exec.has_foreground_command());
+                    .is_some_and(|(exec, ..)| exec.has_foreground_command());
             let keys = if can_background {
                 "esc to interrupt  ctrl+b to background"
             } else {

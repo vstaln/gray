@@ -183,11 +183,10 @@ pub(crate) async fn run_prompt_turn(
                 } else {
                     *agent = Some(built);
                 }
-                crate::host::set_background_source(
-                    agent
-                        .as_ref()
-                        .map(|a| (a.executor_handle(), jobs::session_ctx(cwd, sid.as_deref()))),
-                );
+                crate::host::set_background_source(agent.as_ref().map(|a| {
+                    let ctx = jobs::session_ctx(cwd, sid.as_deref());
+                    (a.executor_handle(), ctx, a.hooks().to_vec())
+                }));
             }
             Err(e) => {
                 if tui_stream.is_some() {
@@ -276,6 +275,7 @@ pub(crate) async fn run_prompt_turn(
     crate::host::set_background_source(Some((
         agent.executor_handle(),
         super::jobs::session_ctx(cwd, ctx.session_id.as_deref()),
+        agent.hooks().to_vec(),
     )));
     let turn_locals = tui_stream
         .as_ref()

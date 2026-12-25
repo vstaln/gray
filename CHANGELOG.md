@@ -5,6 +5,9 @@
 ### Added
 - **The desktop app draws the Gray logo while a chat loads.** Turn it off in Settings to get the small spinner back.
 
+### Changed
+- **The desktop app says what a monitor is watching.** Its description and running time sit above the message box, in place of "1 monitor" below it. Click it for the output and a Stop button.
+
 ## [0.3.0] - 2026-12-25
 
 ### Added

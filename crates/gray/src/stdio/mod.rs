@@ -546,6 +546,7 @@ async fn idle_tick(
         (
             a.executor_handle(),
             repl::jobs::session_ctx(cwd, sid.as_deref()),
+            a.hooks().to_vec(),
         )
     }));
 
@@ -825,7 +826,9 @@ pub async fn run_stdio_mode(
 
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
     let ptx = tx.clone();
+    let runtime = tokio::runtime::Handle::current();
     std::thread::spawn(move || {
+        let _runtime = runtime.enter();
         let stdin = std::io::stdin();
         let mut reader = BufReader::new(stdin.lock());
         let mut line = String::new();

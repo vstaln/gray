@@ -2889,7 +2889,10 @@ impl Gray {
                     });
                 }
             }
-            "statuses" => conv.statuses = said(&row["statuses"]),
+            "statuses" => {
+                conv.statuses = said(&row["statuses"]);
+                conv.ask_jobs();
+            }
             "cache" => conv.usage.expire(&row),
             "compacted" => {
                 conv.usage.compacted(&row);

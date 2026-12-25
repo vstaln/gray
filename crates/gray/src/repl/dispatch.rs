@@ -428,6 +428,7 @@ pub(crate) async fn dispatch_command(
                     crate::host::set_background_source(Some((
                         agent.executor_handle(),
                         super::jobs::session_ctx(cwd, Some(sid)),
+                        agent.hooks().to_vec(),
                     )));
                 }
             }

@@ -136,12 +136,12 @@ impl Request {
             Request::Jobs => (
                 "jobs",
                 "—",
-                "running background jobs, also during a turn: `jobs` = `[{id, command, elapsed_ms, stopping, log, output}]`, where `command` is the shell line without setup steps and `output` is the end of the log",
+                "running background jobs and what plugins are watching, also during a turn: `jobs` = `[{id, command, elapsed_ms, stopping, log?, output, title?, status?}]`, where a watch has a `title` and the key of the `statuses` entry that counts it, `command` is the shell line without setup steps and `output` is the end of the log",
             ),
             Request::StopJob => (
                 "stop_job",
                 "`job`",
-                "stop one running background job, also during a turn; fails if it is not running",
+                "stop one running background job or watch, also during a turn; fails if it is not running",
             ),
             Request::Accounts => (
                 "accounts",
