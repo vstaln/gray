@@ -239,7 +239,10 @@ pub(crate) struct InlineState {
     /// The text that actually rendering, matched with selection.
     pub(super) text: SharedString,
     pub(super) selection: Option<Selection>,
+    pressed: Option<Point<Pixels>>,
 }
+
+const CLICK_SLOP: f64 = 5.;
 
 /// One frame's [`StyledText`], kept for the next frame's [`Inline`] of the
 /// same [`InlineState`].
@@ -1116,6 +1119,18 @@ impl Element for Inline {
         if !self.links.is_empty() {
             window.on_mouse_event({
                 let hitbox = hitbox.clone();
+                let inline_state = self.state.clone();
+                move |event: &MouseDownEvent, phase, window, _| {
+                    if !phase.capture() {
+                        return;
+                    }
+                    if let Ok(mut state) = inline_state.lock() {
+                        state.pressed = hitbox.is_hovered(window).then_some(event.position);
+                    }
+                }
+            });
+            window.on_mouse_event({
+                let hitbox = hitbox.clone();
                 let text_layout = text_layout.clone();
                 let links = self.links.clone();
                 let mut hovered_link = hovered_link;
@@ -1134,22 +1149,34 @@ impl Element for Inline {
             });
         }
 
-        if !is_selection {
+        if !self.links.is_empty() {
             // click to open link
             window.on_mouse_event({
                 let links = self.links.clone();
                 let text_layout = text_layout.clone();
                 let hitbox = hitbox.clone();
                 let text_view_state = GlobalState::global(cx).text_view_state();
+                let inline_state = self.state.clone();
                 let link_click_handler = self.link_click_handler.clone();
 
                 move |event: &MouseUpEvent, phase, window, cx| {
                     if !phase.bubble() || !hitbox.is_hovered(window) {
                         return;
                     }
-                    if text_view_state
-                        .as_ref()
-                        .is_some_and(|state| state.read(cx).has_selection(cx))
+                    let pressed = inline_state
+                        .lock()
+                        .ok()
+                        .and_then(|mut state| state.pressed.take());
+                    let clicked = !GlobalState::is_touch_press(cx)
+                        && event.click_count == 1
+                        && !event.modifiers.shift
+                        && pressed.is_some_and(|at| {
+                            (event.position - at).magnitude() <= CLICK_SLOP
+                        });
+                    if !clicked
+                        && text_view_state
+                            .as_ref()
+                            .is_some_and(|state| state.read(cx).has_selection(cx))
                     {
                         return;
                     }
@@ -1158,6 +1185,9 @@ impl Element for Inline {
                         Self::link_for_position(&text_layout, &links, event.position)
                     {
                         TextSelection::end(window, cx);
+                        if clicked {
+                            TextSelection::clear(window, cx);
+                        }
                         cx.stop_propagation();
                         let click = ClickEvent::Mouse(MouseClickEvent {
                             down: MouseDownEvent {
