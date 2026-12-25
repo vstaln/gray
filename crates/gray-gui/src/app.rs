@@ -2958,6 +2958,7 @@ impl Gray {
                 let files = conv.unqueue(&text);
                 match row["items"].as_array().filter(|_| files.is_empty()) {
                     Some(items) => items.iter().for_each(|i| conv.turn().ask(i)),
+                    None if conv.turn().woke(&text) => {}
                     None => conv.turn().push(Kind::User { text, files }),
                 }
             }

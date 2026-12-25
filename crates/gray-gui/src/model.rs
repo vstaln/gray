@@ -510,6 +510,10 @@ impl Item {
         )
     }
 
+    fn resumed(&self) -> bool {
+        matches!(&self.kind, Kind::Notice { text, .. } if is_resume(text))
+    }
+
     fn report(&self) -> Option<&Report> {
         match &self.kind {
             Kind::Report(report) if !report.event => Some(report),
@@ -609,7 +613,10 @@ impl Turn {
 
     pub fn woke(&mut self, prompt: &str) -> bool {
         let mut lines = prompt.lines().rev();
-        let Some(said) = lines.find_map(|l| l.strip_prefix("[Wake] ").and_then(woken)) else {
+        let said = lines
+            .find_map(|l| l.strip_prefix("[Wake] ").and_then(woken))
+            .or_else(|| (prompt.trim() == LIMIT_PROMPT).then(|| RESET.into()));
+        let Some(said) = said else {
             return false;
         };
         self.push(Kind::Notice {
@@ -1071,7 +1078,7 @@ impl Turn {
         let mut head = !headed;
         let mut past = 0;
         for (i, item) in self.items.iter().enumerate() {
-            let user = item.asks() || matches!(item.kind, Kind::Goal(_));
+            let user = item.asks() || matches!(item.kind, Kind::Goal(_)) || item.resumed();
             if i < past {
                 continue;
             }
@@ -1105,6 +1112,7 @@ impl Turn {
             }
             let shown = match &item.kind {
                 Kind::User { .. } | Kind::Report(_) | Kind::Relay { .. } | Kind::Goal(_) => true,
+                Kind::Notice { text, .. } if is_resume(text) => true,
                 Kind::Notice { level, .. } if *level != Level::Info => true,
                 _ => told || i >= end,
             };
@@ -1112,7 +1120,11 @@ impl Turn {
                 out.push(Row::Item(t, i));
             }
         }
-        let noted = !self.running && self.items.iter().all(|i| matches!(i.kind, Kind::Goal(_)));
+        let noted = !self.running
+            && self
+                .items
+                .iter()
+                .all(|i| matches!(i.kind, Kind::Goal(_)) || i.resumed());
         if !noted && (!head || self.running || self.interrupted) || self.items.is_empty() {
             out.push(Row::Head(t));
         }
@@ -1256,8 +1268,13 @@ pub fn unmarked(text: String, files: usize) -> String {
     out
 }
 
+const LIMIT_PROMPT: &str = "Your usage limit has reset. Continue the task where you left off.";
 pub const RESET: &str = "Limit reset, continuing";
 pub const RESUMED: &str = "Continued by the ";
+
+pub fn is_resume(text: &str) -> bool {
+    text == RESET || text.starts_with(RESUMED)
+}
 
 fn woken(label: &str) -> Option<String> {
     let label = label.trim();
@@ -1295,7 +1312,32 @@ pub fn from_history(items: &[Value]) -> Vec<Turn> {
         };
         closed = false;
         match kind {
-            "user" | "report" | "relay" => turn.ask(item),
+            "user" | "report" | "relay" => {
+                turn.ask(item);
+                let len = turns.len();
+                if len >= 2 {
+                    let same = match (&turns[len - 2].items[..], &turns[len - 1].items[..]) {
+                        (
+                            [
+                                Item {
+                                    kind: Kind::Notice { text: a, .. },
+                                    ..
+                                },
+                            ],
+                            [
+                                Item {
+                                    kind: Kind::Notice { text: b, .. },
+                                    ..
+                                },
+                            ],
+                        ) => a == b && is_resume(a),
+                        _ => false,
+                    };
+                    if same {
+                        turns.pop();
+                    }
+                }
+            }
             "thinking" => {
                 turn.push(Kind::Thinking(text_of(item, "text").trim().to_string()));
             }

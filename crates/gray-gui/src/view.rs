@@ -403,7 +403,7 @@ fn timed(said: String, ink: &Ink) -> Div {
         .child(said)
 }
 
-fn ruled(said: &'static str, ink: &Ink) -> AnyElement {
+fn ruled(said: impl Into<SharedString>, ink: &Ink) -> AnyElement {
     let line = || div().flex_1().h(px(1.)).bg(ink.line);
     h_flex()
         .w_full()
@@ -412,7 +412,7 @@ fn ruled(said: &'static str, ink: &Ink) -> AnyElement {
         .text_size(ink.size(13.))
         .text_color(ink.mute)
         .child(line())
-        .child(div().flex_none().child(said))
+        .child(div().flex_none().child(said.into()))
         .child(line())
         .into_any_element()
 }
@@ -2264,16 +2264,7 @@ impl Gray {
             } if text.starts_with(CARD) => {
                 card(id("card").into(), text, ink, cx).into_any_element()
             }
-            Kind::Notice { text, .. }
-                if text == model::RESET || text.starts_with(model::RESUMED) =>
-            {
-                div()
-                    .text_size(ink.size(13.))
-                    .line_height(ink.size(20.))
-                    .text_color(ink.mute)
-                    .child(text.clone())
-                    .into_any_element()
-            }
+            Kind::Notice { text, .. } if model::is_resume(text) => ruled(text.clone(), ink),
             Kind::Notice { level, text } => div()
                 .text_size(ink.size(14.))
                 .line_height(ink.size(22.))
