@@ -134,11 +134,6 @@ pub fn place(id: &str) -> &'static str {
     }
 }
 
-fn stamp(path: &Path) -> Option<Stamp> {
-    let about = std::fs::metadata(path).ok()?;
-    Some((about.len(), about.modified().ok()))
-}
-
 fn tail(path: &Path) -> Option<String> {
     let mut file = File::open(path).ok()?;
     let size = file.metadata().ok()?.len();
@@ -155,7 +150,7 @@ fn working(id: &str) -> bool {
     }
     let since = holder(id)["started_ms"].as_u64().unwrap_or_default();
     let path = sessions().join(format!("{id}.jsonl"));
-    let Some(now) = stamp(&path) else {
+    let Some(now) = stamp(id) else {
         return false;
     };
     let known = || KNOWN.lock().unwrap_or_else(|e| e.into_inner());
@@ -191,7 +186,7 @@ fn midway(text: &str, since: u64) -> bool {
 
 pub fn sight(id: &str) -> Sight {
     Sight {
-        stamp: stamp(&sessions().join(format!("{id}.jsonl"))),
+        stamp: stamp(id),
         working: held(id).then(|| working(id)),
     }
 }
