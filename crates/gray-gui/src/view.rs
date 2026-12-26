@@ -1676,6 +1676,17 @@ impl Gray {
                 menu
             }));
         }
+        if self.settings.is_some() {
+            tabs = tabs.child(
+                h_flex()
+                    .h_full()
+                    .flex_none()
+                    .px(px(14.))
+                    .bg(ink.page)
+                    .text_color(ink.text)
+                    .child("Settings"),
+            );
+        }
         let seat = if over_art {
             ink.page.opacity(0.6)
         } else {
