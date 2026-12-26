@@ -265,6 +265,7 @@ pub(crate) fn list_commands(sess: &Session, cwd: &std::path::Path, id: &Value) {
         }
         out.push(row);
     }
+    let sign_ins = crate::repl::commands::provider_shortcuts();
     for (cmd, desc, args) in crate::plugin_cli::command_entries() {
         let name = cmd.trim_start_matches('/').to_string();
         if seen.insert(name.clone()) {
@@ -275,6 +276,12 @@ pub(crate) fn list_commands(sess: &Session, cwd: &std::path::Path, id: &Value) {
             });
             if !args.is_empty() {
                 row["args"] = Value::Array(arg_rows(args));
+            }
+            if sign_ins
+                .iter()
+                .any(|(short, _, _)| row["name"] == short.as_str())
+            {
+                row["sign_in"] = Value::Bool(true);
             }
             out.push(row);
         }

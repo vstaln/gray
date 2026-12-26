@@ -17,7 +17,7 @@ use crate::flash;
 use crate::git;
 use crate::icons::GIcon;
 use crate::remote;
-use crate::slash::{self, Route};
+use crate::slash::Route;
 use crate::theme::{ink, px};
 
 #[derive(Clone)]
@@ -188,9 +188,9 @@ impl Gray {
     pub fn isolating(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let conv = self.conv();
         let (key, cwd) = (conv.key, conv.cwd.clone());
-        let local = text.strip_prefix('/').is_some_and(|line| {
-            matches!(slash::route(line, &self.commands), Some(Route::Window(_)))
-        });
+        let local = text
+            .strip_prefix('/')
+            .is_some_and(|line| matches!(self.route(line), Some(Route::Window(_))));
         if local {
             return false;
         }
@@ -417,12 +417,7 @@ impl Gray {
                     .into_any_element(),
             );
         }
-        let far = remote::far(&conv.cwd);
-        let repo = match far {
-            true => side == 0 && self.branch.is_some(),
-            false => git::top(&conv.cwd).is_some(),
-        };
-        if !repo || !conv.blank() {
+        if !conv.blank() || remote::far(&conv.cwd) || git::top(&conv.cwd).is_none() {
             return None;
         }
         if conv.creating {
@@ -463,10 +458,7 @@ impl Gray {
             })
             .when(!on, |s| s.child(Icon::new(GIcon::Plus).size(px(15.))))
             .child("New worktree")
-            .on_click(cx.listener(move |this, _, window, cx| {
-                if far {
-                    return complain(remote::NOT_YET.into(), window, cx);
-                }
+            .on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(conv) = this.by_key(key) {
                     conv.isolate = !conv.isolate;
                 }

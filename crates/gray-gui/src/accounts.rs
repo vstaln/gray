@@ -19,6 +19,7 @@ use crate::settings::{nothing, row};
 use crate::theme::{Ink, ink, px};
 use crate::view::spinner;
 
+const OUTDATED: &str = "Update Gray to manage accounts here.";
 const STALE: Duration = Duration::from_secs(600);
 
 #[derive(Default)]
@@ -31,6 +32,14 @@ pub struct Accounts {
     changing: Option<String>,
     leaving: Option<(String, String)>,
     trouble: Option<String>,
+}
+
+impl Accounts {
+    pub fn none(&self) -> bool {
+        self.list
+            .iter()
+            .all(|p| rows(&p["accounts"]).next().is_none())
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -723,9 +732,7 @@ impl Gray {
                     self.accounts.trouble = None;
                     return true;
                 }
-                Some(row) if text_of(row, "error").starts_with("unknown") => {
-                    "Update Gray to manage accounts here.".into()
-                }
+                Some(row) if text_of(row, "error").starts_with("unknown") => OUTDATED.into(),
                 Some(row) => text_of(row, "error"),
                 None => "Gray did not answer".into(),
             },
@@ -892,6 +899,15 @@ impl Gray {
                     false => Account::Auto(id),
                 },
             ));
+        }
+        if out.is_empty() && !self.accounts.loading {
+            out.push(Choice {
+                icon: GIcon::Plus,
+                title: "Add an account".into(),
+                detail: "No other account to switch to".into(),
+                group: "",
+                act: Act::Tab(Tab::Accounts),
+            });
         }
         out
     }
@@ -1153,7 +1169,14 @@ impl Gray {
                 div()
                     .py(ink.gap(28.))
                     .text_color(ink.warn)
-                    .child(trouble.clone()),
+                    .child(trouble.clone())
+                    .when(trouble == OUTDATED && self.accounts.of.is_none(), |s| {
+                        s.child(
+                            h_flex()
+                                .pt(ink.gap(12.))
+                                .child(self.update_button(cx).outline()),
+                        )
+                    }),
             );
         }
         out.when(self.accounts.list.is_empty(), |s| {

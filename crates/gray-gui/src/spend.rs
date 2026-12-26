@@ -15,6 +15,7 @@ use crate::charts;
 use crate::dither::{self, Moves, Paint};
 use crate::engine::query;
 use crate::model::text_of;
+use crate::remote;
 use crate::settings::{nothing, section};
 use crate::theme::{Ink, px};
 use crate::usage::tokens;
@@ -27,6 +28,7 @@ const RANGES: [(&str, &str, i64); 4] = [
     ("All", "all", 0),
 ];
 const BY: [(&str, &str); 2] = [("Model", "model"), ("Account", "account")];
+const OUTDATED: &str = "Update Gray to see what your chats used.";
 const LISTED: usize = 12;
 const WEEKS: i64 = 53;
 const DAYS_AS_BARS: i64 = 45;
@@ -88,6 +90,10 @@ impl Sum {
         }
         sum
     }
+
+    fn unpriced(&self) -> bool {
+        self.priced == 0 && self.cost == 0. && self.tokens > 0
+    }
 }
 
 fn used(row: &Value) -> Option<Used> {
@@ -140,9 +146,9 @@ fn dollars(cost: f64) -> String {
 }
 
 fn worth(sum: &Sum) -> String {
-    match (sum.priced, sum.tokens) {
-        (0, 1..) => "No price".into(),
-        _ => dollars(sum.cost),
+    match sum.unpriced() {
+        true => "No price".into(),
+        false => dollars(sum.cost),
     }
 }
 
@@ -282,7 +288,7 @@ impl Gray {
                     return spend.left > 0;
                 }
                 Some(row) if text_of(row, "error").starts_with("unknown") => {
-                    spend.trouble = Some("Update Gray to see what your chats used.".into());
+                    spend.trouble = Some(OUTDATED.into());
                 }
                 Some(row) => spend.trouble = Some(text_of(row, "error")),
                 None => spend.trouble = Some("Gray did not answer".into()),
@@ -326,7 +332,14 @@ impl Gray {
             return div()
                 .py(ink.gap(28.))
                 .text_color(ink.warn)
-                .child(trouble.clone());
+                .child(trouble.clone())
+                .when(trouble == OUTDATED && !remote::far(&spend.of), |s| {
+                    s.child(
+                        h_flex()
+                            .pt(ink.gap(12.))
+                            .child(self.update_button(cx).outline()),
+                    )
+                });
         }
         if !spend.read {
             return h_flex()
@@ -372,8 +385,10 @@ impl Gray {
                 .child(nothing("Nothing used in this time", ink))
                 .child(self.year(today, ink, cx));
         }
+        let priced = !Sum::of(rows.iter().copied()).unpriced();
+        let bars = priced.then(|| self.skyline(&rows, from, today, ink, cx));
         out.child(self.total(&rows, ink))
-            .child(self.skyline(&rows, from, today, ink, cx))
+            .children(bars)
             .child(self.counts(&rows, ink))
             .child(self.shares(&rows, ink, cx))
             .child(self.year(today, ink, cx))
@@ -381,6 +396,12 @@ impl Gray {
 
     fn total(&self, rows: &[&Used], ink: &Ink) -> Div {
         let sum = Sum::of(rows.iter().copied());
+        if sum.unpriced() {
+            return div()
+                .pt(ink.gap(26.))
+                .text_color(ink.text)
+                .child("No cost is shown, because these models have no known price.");
+        }
         let part = |plan: Option<bool>| {
             let of = rows.iter().copied().filter(|r| r.plan == plan);
             Sum::of(of).cost
@@ -518,12 +539,13 @@ impl Gray {
             (grouped(sum.turns), "turns"),
             (share(sum.helpers, sum.cost), "of cost by helpers"),
         ];
+        let shown = figures.len() - usize::from(sum.unpriced());
         h_flex()
             .pt(ink.gap(22.))
             .flex_wrap()
             .gap_x(px(36.))
             .gap_y(ink.gap(14.))
-            .children(figures.map(|(figure, about)| {
+            .children(figures.into_iter().take(shown).map(|(figure, about)| {
                 v_flex()
                     .child(
                         div()
@@ -556,7 +578,12 @@ impl Gray {
             let by_cost = y.cost.total_cmp(&x.cost);
             by_cost.then(y.tokens.cmp(&x.tokens)).then(a.cmp(b))
         });
-        let most = list.first().map_or(1., |(_, (s, _))| s.cost.max(0.01));
+        let bare = Sum::of(rows.iter().copied()).unpriced();
+        let size = |sum: &Sum| match bare {
+            true => sum.tokens as f64,
+            false => sum.cost,
+        };
+        let most = list.first().map_or(1., |(_, (s, _))| size(s).max(0.01));
         let rest = list.len().saturating_sub(LISTED);
         let mut paint = self.strokes(ink, cx);
         paint.ends.1 = paint.ends.0;
@@ -575,19 +602,21 @@ impl Gray {
                     .child(div().relative().flex_1().min_w(px(40.)).h(px(10.)).child(
                         dither::gauge(
                             SharedString::from(id),
-                            (sum.cost / most) as f32,
+                            (size(&sum) / most) as f32,
                             paint,
                             self.growing(ink),
                         ),
                     ))
-                    .child(
-                        div()
-                            .w(px(84.))
-                            .flex_none()
-                            .text_right()
-                            .when(sum.priced == 0, |s| s.text_color(ink.mute))
-                            .child(worth(&sum)),
-                    )
+                    .when(!bare, |s| {
+                        s.child(
+                            div()
+                                .w(px(84.))
+                                .flex_none()
+                                .text_right()
+                                .when(sum.priced == 0, |s| s.text_color(ink.mute))
+                                .child(worth(&sum)),
+                        )
+                    })
                     .child(
                         div()
                             .w(px(64.))
@@ -655,18 +684,21 @@ impl Gray {
             })
         });
         let (now, best) = streaks(&days, today);
+        let bare = Sum::of(&self.spend.rows).unpriced();
         let line = match over {
             Some(day) => {
                 let said = day.format("%A, %b %-d").to_string();
                 let sum = days.get(&day).cloned().unwrap_or_default();
                 let what = match sum.turns {
                     0 => "Nothing".into(),
-                    turns => format!(
-                        "{}, {} tokens, {}",
-                        worth(&sum),
-                        tokens(sum.tokens as f64),
-                        many(turns, "turn")
-                    ),
+                    turns => {
+                        let used = tokens(sum.tokens as f64);
+                        let used = format!("{used} tokens, {}", many(turns, "turn"));
+                        match bare {
+                            true => used,
+                            false => format!("{}, {used}", worth(&sum)),
+                        }
+                    }
                 };
                 h_flex()
                     .justify_between()
