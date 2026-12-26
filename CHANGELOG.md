@@ -13,6 +13,7 @@
 - **The effort slider has no marks on its track.**
 - **Folded steps show icons with counts** in the desktop app, the same way a finished reply does. Point at them for the words.
 - **Chats run right down to the message box** in the desktop app. The worktree, subagents and background jobs moved from their own row above the box to the status line below it.
+- **The usage popup shows every account.** The accounts of the provider a chat uses are open with all their limits, and the other providers are folded under them. The bars no longer drift while limits are checked.
 
 ### Fixed
 - **Plugin pages in the desktop app line up,** whole rows can be clicked, and links from one inner page to another open. A page can keep a search field open with `"open": true`.

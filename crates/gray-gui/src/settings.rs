@@ -276,7 +276,11 @@ impl Gray {
             })
             .collect();
         let chosen = self.skin(dark).map(|s| s.id.clone());
-        let mut tiles = div().grid().grid_cols(TILES as u16).gap(px(12.)).py(px(16.));
+        let mut tiles = div()
+            .grid()
+            .grid_cols(TILES as u16)
+            .gap(px(12.))
+            .py(px(16.));
         let all: Vec<&Skin> = self.skins.iter().filter(|s| s.dark == dark).collect();
         let mut few: Vec<&Skin> = all.iter().copied().take(TILES).collect();
         if let Some(own) = all.iter().find(|s| Some(&s.id) == chosen.as_ref())

@@ -2,7 +2,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Disableable, Icon, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -229,11 +229,9 @@ impl Gray {
             unlit: ink.mute.opacity(0.22),
             solid: !self.prefs.dithered(),
         };
-        let moves = match (ink.moves, wide) {
-            (false, _) => Moves::Never,
-            (true, Some(_)) => Moves::Follow,
-            (true, None) if self.accounts.loading => Moves::Drift,
-            (true, None) => Moves::Grow,
+        let moves = match ink.moves {
+            true => Moves::Follow,
+            false => Moves::Never,
         };
         div()
             .relative()
@@ -490,11 +488,14 @@ impl Gray {
         &self,
         side: usize,
         provider: &Value,
+        mine: bool,
         ink: &Ink,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let id = text_of(provider, "id");
         let name = named(provider);
+        let place = format!("limits/{id}");
+        let open = mine || self.pages.unfolded.contains(&place);
         let mut accounts: Vec<&Value> = rows(&provider["accounts"]).collect();
         let conv = self.conv_at(side);
         let now = text_of(active(provider, conv)?, "label");
@@ -529,26 +530,62 @@ impl Gray {
         let auto = provider["pinned"] != true;
         let from = id.clone();
         let serving = now.clone();
+        let tight = active(provider, conv).and_then(tightest).map(|window| {
+            let (share, word) = self.count(window);
+            let color = match left(window) <= 10. {
+                true => ink.warn,
+                false => ink.mute,
+            };
+            (
+                format!("{}, {share:.0}% {word}", text_of(window, "label")),
+                color,
+            )
+        });
+        let ring = cx.theme().ring;
+        let title = h_flex()
+            .id(SharedString::from(place.clone()))
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .gap(px(8.))
+            .child(brands::logo(brands::provider(&id, &name), 15., ink))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(name),
+            )
+            .when(!mine, |s| {
+                s.child(Self::fold(open))
+                    .border_1()
+                    .border_color(transparent_black())
+                    .focus_visible(|s| s.border_color(ring))
+                    .tab_index(0)
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| this.page_fold(place.clone(), cx)))
+            })
+            .when(!open, |s| {
+                s.child(div().flex_1()).children(tight.map(|(said, color)| {
+                    div()
+                        .flex_none()
+                        .text_size(ink.size(13.))
+                        .text_color(color)
+                        .child(said)
+                }))
+            });
         let mut out = v_flex().child(
             h_flex()
                 .h(ink.row(30.))
                 .gap(px(8.))
-                .child(brands::logo(brands::provider(&id, &name), 15., ink))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(name),
-                )
+                .child(title)
                 .when(self.accounts.changing.as_ref() == Some(&id), |s| {
                     s.child(spinner(ink.mute))
                 })
-                .when(owned, |s| {
+                .when(owned && open, |s| {
                     s.child(press("Use default", Account::Chat(id.clone(), None), cx).ghost())
                 })
-                .when(many && !per_chat, |s| {
+                .when(many && !per_chat && open, |s| {
                     s.child(
                         div()
                             .text_size(ink.size(13.))
@@ -570,27 +607,19 @@ impl Gray {
                             })),
                     )
                 })
-                .when(provider["add"] == true, |s| {
+                .when(provider["add"] == true && open, |s| {
                     s.child(press("Add", Account::Add(id.clone()), cx).ghost())
                 }),
         );
-        for account in accounts {
+        for account in accounts.into_iter().filter(|_| open) {
             let label = text_of(account, "label");
             let gone = account["signed_out"] == true;
-            let used = label == now;
-            let state = standing(account, used, ink).or_else(|| {
-                let window = tightest(account)?;
-                let (share, word) = self.count(window);
-                let color = if left(window) <= 10. {
-                    ink.warn
-                } else {
-                    ink.mute
-                };
-                Some((
-                    format!("{}, {share:.0}% {word}", text_of(window, "label")),
-                    color,
-                ))
-            });
+            let state = standing(account, mine && label == now, ink)
+                .or_else(|| (label == now).then(|| ("Default".into(), ink.mute)));
+            let (name, pick) = match mine || !per_chat {
+                true => ("Use", self.picking(&id, &label)),
+                false => ("Make default", Account::Use(id.clone(), label.clone())),
+            };
             let head = h_flex()
                 .min_h(ink.row(30.))
                 .gap(px(8.))
@@ -620,10 +649,10 @@ impl Gray {
                 })
                 .when(
                     !gone && label != now && (per_chat || account["pinned"] != true),
-                    |s| s.child(press("Use", self.picking(&id, &label), cx)),
+                    |s| s.child(press(name, pick, cx)),
                 );
             let of = format!("limits-{side}-{}", key(provider, account));
-            let windows = rows(&account["windows"]).filter(|_| used);
+            let windows = rows(&account["windows"]);
             out = out
                 .child(head)
                 .children(windows.map(|w| self.meter(&of, w, ink, cx)));
@@ -634,11 +663,12 @@ impl Gray {
     fn limits_panel(&self, side: usize, cx: &mut Context<Self>) -> AnyElement {
         let ink = ink(cx);
         let own = self.metering(side).map(|p| text_of(p, "id"));
-        let list = self.accounts.list.iter();
-        let list = list.filter(|p| own.as_ref().is_none_or(|own| text_of(p, "id") == *own));
-        let mut body = v_flex().gap(ink.gap(18.));
+        let mut list: Vec<&Value> = self.accounts.list.iter().collect();
+        list.sort_by_key(|p| own.as_deref() != p["id"].as_str());
+        let mut body = v_flex().gap(ink.gap(8.));
         for provider in list {
-            body = body.children(self.limits_group(side, provider, &ink, cx));
+            let mine = own.as_deref() == provider["id"].as_str();
+            body = body.children(self.limits_group(side, provider, mine, &ink, cx));
         }
         v_flex()
             .w(px(540.))
@@ -656,9 +686,6 @@ impl Gray {
                     .gap(px(8.))
                     .text_size(ink.size(13.))
                     .text_color(ink.mute)
-                    .when(self.accounts.loading, |s| {
-                        s.child(spinner(ink.mute)).child("Checking")
-                    })
                     .children(self.accounts.trouble.clone())
                     .child(div().flex_1())
                     .child(

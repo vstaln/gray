@@ -2225,7 +2225,7 @@ impl Gray {
             .children(more)
     }
 
-    fn fold(open: bool) -> Icon {
+    pub fn fold(open: bool) -> Icon {
         Icon::new(if open {
             GIcon::ChevronDown
         } else {

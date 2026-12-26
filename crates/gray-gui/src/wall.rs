@@ -311,7 +311,12 @@ impl Gray {
         let said = chosen.as_ref().map(|p| p.picture.to_lowercase());
         let themed = skin.recipe.wallpaper.clone();
         let themed = themed.unwrap_or_else(|| Wallpaper::new(ART[0]));
-        let mut cards = div().grid().grid_cols(3).gap(px(12.)).pt(px(12.)).pb(px(8.));
+        let mut cards = div()
+            .grid()
+            .grid_cols(3)
+            .gap(px(12.))
+            .pt(px(12.))
+            .pb(px(8.));
         cards = cards.child(self.wall_card(
             &match ART.contains(&themed.picture.as_str()) {
                 true => format!("{} (theme)", titled(&themed.picture)),
