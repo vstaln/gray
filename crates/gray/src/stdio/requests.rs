@@ -96,7 +96,7 @@ pub(crate) fn jobs(id: &Value) {
 pub(crate) fn stop_job(v: &Value, id: &Value) {
     let job = v.get("job").and_then(|j| j.as_str()).unwrap_or_default();
     let Some((exec, ctx, hooks)) = crate::host::background_source() else {
-        let error = format!("job {job} is not running");
+        let error = "That job is no longer running.";
         return emit_result(id, false, json!({"error": error}));
     };
     if exec.cancel_background(&ctx, job) {
