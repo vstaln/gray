@@ -1153,6 +1153,7 @@ const MODEL_HINTS: &[&str] = &[
     "Read more: ",
     "Search all ",
     "[took ",
+    "[timeout ",
     "The user moved this to the background.",
 ];
 
