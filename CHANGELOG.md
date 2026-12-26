@@ -33,6 +33,8 @@
 - **The desktop app says what a monitor is watching.** Its description and running time sit above the message box. Click it for the output and a Stop button.
 
 ### Changed
+- **Subagents stopped by a usage limit continue as soon as any account is free,** instead of checking every 15 minutes.
+- **Subagents in the desktop app show their model's logo,** in the list, above the message box and in the side panel.
 - **`/continue` stays in the same chat.** Earlier messages remain on screen, but only a short note is sent to the model from then on. In a blank chat it reopens the chat it continues. Needs the matching essentials plugin.
 - **Running commands are easier to read.** A script is titled by the command it runs instead of the file it writes first, and a command that only writes a file reads `Wrote notes.md`. Live output sits behind a thin line in a lighter gray, and long times read `18m 40s` instead of `1120.8s`. The speed is hidden while a command runs, because the model is not writing then.
 - **Long chat lists and large chats open much faster.** Saved chat summaries are kept between runs instead of being read again from every file, and runs started by subagents are skipped after their first line.
@@ -51,6 +53,12 @@
 - **The voice waveform is mirrored and has twice the detail.** It fades at both ends and glows brighter the louder you speak. With text already in the input box, it gets its own row below the text instead of being squeezed against the edge.
 
 ### Fixed
+- **Typing no longer answers a question that appears in the desktop app.** The next space could press the first option, even Allow on a permission request. What you were typing stays in the message box.
+- **You can type your own answer on a question card** in the desktop app.
+- **A message sent with no model connected goes back to the message box,** and Stop returns queued messages in the order you sent them.
+- **Find goes to the right message in very long chats** in the desktop app.
+- **Very long provider errors show what the provider said** instead of only the status code.
+- **`/plugin install` refuses plugins from unverified addresses.**
 - **Parallel Bash commands no longer race to set the next working directory.** A single command still remembers `cd`. In `--bare`, every command starts in the original directory.
 - **Restoring or deleting project rules updates the conversation.** Gray used to ignore a restored rule if it had appeared anywhere earlier in the chat.
 - **`gray --bare -p` returns a quota error to the caller instead of waiting for a reset.** Temporary rate limits still retry.

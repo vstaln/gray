@@ -88,6 +88,7 @@ fn account(provider: &str, row: &Value, serving: bool, usage: Option<&Value>) ->
         "serving": serving,
         "pinned": row["pinned"] == true,
         "cooling": row["cooling"] == true,
+        "partly_cooling": row["cooldowns"].as_object().is_some_and(|c| !c.is_empty()),
         "cooling_until": until,
         "signed_out": row["health"]["state"] == "signed_out",
         "error": error,
@@ -157,6 +158,20 @@ fn from_cli(
     out["per_chat"] = json!(doc["per_chat"] == true);
     out["accounts"] = json!(accounts);
     Some(out)
+}
+
+pub(crate) fn any_free(provider: &str) -> Option<bool> {
+    let plugin = provider.split(':').next()?;
+    let found = read(false, Some(plugin)).ok()?;
+    let row = found
+        .iter()
+        .find(|p| p["provider"] == provider && p["add"] == true)?;
+    let accounts = row["accounts"].as_array().filter(|a| !a.is_empty())?;
+    Some(
+        accounts.iter().any(|a| {
+            a["cooling"] != true && a["partly_cooling"] != true && a["signed_out"] != true
+        }),
+    )
 }
 
 fn from_vault(installed: &InstalledProvider, pool: &PluginAuthPool) -> Value {
