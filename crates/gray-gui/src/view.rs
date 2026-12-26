@@ -2,7 +2,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use gpui_kit::base::TextViewStyle;
+use gpui_kit::base::{TextViewMotion, TextViewStyle};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::diff::{Diff, DiffChangeIndicator};
 use gpui_kit::component::input::{Input, MoveDown, MoveLeft, MoveRight, MoveUp, Textarea};
@@ -33,7 +33,7 @@ use crate::aside;
 use crate::brands;
 use crate::browser;
 use crate::connect::OFFERS;
-use crate::dither::{Dial, Paint, dial};
+use crate::dither::{Dial, Paint, between, dial};
 use crate::files::Shown;
 use crate::find;
 use crate::flash;
@@ -95,6 +95,15 @@ fn reading(ink: &Ink, cx: &App) -> TextViewStyle {
         .with_dark(theme.mode.is_dark())
 }
 
+fn settling(moves: bool) -> TextViewMotion {
+    match moves {
+        true => TextViewMotion::default()
+            .with_stream_fade(Duration::from_millis(360))
+            .with_stream_fade_stagger(Duration::from_millis(24)),
+        false => TextViewMotion::default(),
+    }
+}
+
 fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, drawn: bool, cx: &App) -> Div {
     let ink = ink(cx);
     let heads = [19., 17., 15., 14.].map(|size| ink.size(size));
@@ -147,6 +156,7 @@ fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, drawn: bool, cx: &Ap
                 None => table.clone(),
             };
             let code = find::text(&id, n, piece.to_string(), cx)
+                .motion(settling(ink.moves))
                 .style(style.clone().with_table(table))
                 .on_link_click(follow_link)
                 .code_block_actions(move |block, _, _| {
@@ -558,6 +568,32 @@ fn risen(
             false => s,
         },
     )
+}
+
+fn swept(id: impl Into<ElementId>, said: String, ink: &Ink) -> AnyElement {
+    let (dim, bright) = (ink.mute, ink.text);
+    let long = said.chars().count().max(1) as f32;
+    div()
+        .with_animation(
+            id,
+            Animation::new(Duration::from_millis(2400))
+                .repeat_synced()
+                .with_max_fps(30.),
+            move |s, at| {
+                let light = (at / 0.7).min(1.) * 1.6 - 0.3;
+                let runs = said.char_indices().enumerate().map(|(i, (from, letter))| {
+                    let away = ((i as f32 + 0.5) / long - light).abs();
+                    let lit = (1. - away / 0.28).max(0.);
+                    let style = HighlightStyle {
+                        color: Some(between(dim, bright, lit)),
+                        ..Default::default()
+                    };
+                    (from..from + letter.len_utf8(), style)
+                });
+                s.child(StyledText::new(said.clone()).with_highlights(runs))
+            },
+        )
+        .into_any_element()
 }
 
 fn pulsing(said: String, ink: &Ink) -> AnyElement {
@@ -2019,7 +2055,14 @@ impl Gray {
                 false => ink.mute,
             })
             .when(turn.running && !waiting, |s| s.child(spinner(ink.mute)))
-            .child(div().flex_none().child(said))
+            .child(
+                div()
+                    .flex_none()
+                    .child(match turn.running && !waiting && ink.moves {
+                        true => swept(("live", t), said, ink),
+                        false => said.into_any_element(),
+                    }),
+            )
             .when(!subject.is_empty(), |s| {
                 s.child(
                     div()
