@@ -6604,6 +6604,7 @@ impl Conv {
                 }
             }
         }
+        crate::limits::go_on(self.session.as_deref(), &mut self.turns, &mut turn);
         self.turns.push(turn);
     }
 
@@ -6647,6 +6648,11 @@ impl Conv {
         }
         if level == Level::Info && crate::limits::carried_on(&mut self.turns, &text) {
             crate::limits::remember(self.session.as_deref(), &self.turns);
+            return;
+        }
+        if level == Level::Info
+            && crate::limits::took_over(self.session.as_deref(), &mut self.turns, &text)
+        {
             return;
         }
         let turn = self.turn();
