@@ -226,12 +226,13 @@ impl JsonlSessionStore {
         let marker = Message::system(
             "compaction boundary: entries before this point are superseded; replay starts after it",
         );
+        let now = now_millis();
         for (index, msg) in std::iter::once(&marker).chain(replacement).enumerate() {
             let boundary = index == 0;
             let (timestamp, usage, duration_ms) = carry_key(msg)
                 .and_then(|k| carried.get_mut(&k)?.pop_front())
                 .filter(|_| !boundary)
-                .unwrap_or((now_millis(), None, None));
+                .unwrap_or((now, None, None));
             let entry = SessionEntry {
                 compaction_boundary: boundary,
                 entry_id: next_id,
