@@ -293,9 +293,10 @@ pub struct Conv {
     rewriting: bool,
     pub spoke: bool,
     pub jobs: Jobs,
-    stale: bool,
+    pub stale: bool,
+    pub late: Option<&'static str>,
     pub running: bool,
-    worked: bool,
+    pub worked: bool,
     halting: bool,
     jumping: bool,
     fresh: bool,
@@ -449,6 +450,7 @@ pub enum Act {
     Wear(String, bool),
     Theme(Do),
     Basic(&'static str, bool),
+    Budget(&'static str, Option<u64>),
     Look(Option<String>),
     SaveLook,
     Clear,
@@ -3298,6 +3300,9 @@ impl Gray {
                             }
                         }
                     }
+                    Some("context") => {
+                        conv.post("status", json!({"type": "status"}));
+                    }
                     Some("chat_account") if ok => conv.account = row["account"].clone(),
                     Some("status") if ok => {
                         let status = &row["status"];
@@ -5007,6 +5012,7 @@ impl Gray {
                     }
                 }
             }
+            Act::Budget(key, size) => self.budget(key, size, window, cx),
             Act::Look(name) => {
                 self.save(&["look"], name.map(|n| json!(n)), window, cx);
             }
@@ -6413,6 +6419,7 @@ impl Conv {
         self.engine = None;
         self.halting = false;
         self.stale = false;
+        self.late = None;
         self.ready = false;
         self.generation = 0;
         self.aside = None;
@@ -6615,7 +6622,10 @@ impl Conv {
             self.spoke = true;
             return;
         }
-        let quiet = self.pending.values().any(|k| *k == "set_model");
+        let quiet = self
+            .pending
+            .values()
+            .any(|k| matches!(*k, "set_model" | "context"));
         if quiet && level == Level::Info {
             return;
         }
