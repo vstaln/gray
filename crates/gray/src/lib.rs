@@ -956,6 +956,9 @@ pub enum PluginCmd {
     Parts {
         #[arg(value_name = "BUNDLE")]
         bundle: String,
+
+        #[arg(long, help = "Print the list as JSON")]
+        json: bool,
     },
 
     #[command(about = "Remove an installed plugin")]

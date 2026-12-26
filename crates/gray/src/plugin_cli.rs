@@ -89,7 +89,7 @@ pub(crate) fn plugin_description(home: &Path, name: &str) -> Option<String> {
     blurb(&metadata(home, name).ok()?)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct PartInfo {
     pub name: String,
     pub default: bool,
@@ -156,12 +156,16 @@ fn unknown_part(bundle: &str, part: &str, parts: &[PartInfo]) -> anyhow::Error {
     )
 }
 
-pub fn print_parts(home: &Path, target: &str) -> anyhow::Result<()> {
+pub fn print_parts(home: &Path, target: &str, json: bool) -> anyhow::Result<()> {
     let bundle = &installed_name(&load_lock(home)?, target);
     ensure_installed(home, bundle)?;
     let parts = parts_of(home, bundle);
     if parts.is_empty() {
         return Err(unknown_part(bundle, "", &parts));
+    }
+    if json {
+        println!("{}", serde_json::to_string(&parts)?);
+        return Ok(());
     }
     let name_w = parts.iter().map(|p| p.name.len()).max().unwrap_or(0).max(4);
     let desc_w = parts

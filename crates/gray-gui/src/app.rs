@@ -618,6 +618,7 @@ pub struct Gray {
     pub busy: BTreeSet<String>,
     pub settings: Option<Tab>,
     pub optioned: BTreeSet<String>,
+    pub parts: HashMap<String, Vec<plugins::Part>>,
     pub offers: Vec<plugins::Offer>,
     left: Option<Instant>,
     pub shelf: bool,
@@ -1092,6 +1093,7 @@ impl Gray {
             busy: BTreeSet::new(),
             settings: None,
             optioned: BTreeSet::new(),
+            parts: HashMap::new(),
             offers: Vec::new(),
             shelf: false,
             confirm: None,
@@ -2103,10 +2105,35 @@ impl Gray {
                     Err(e) => complain(e, window, cx),
                 }
                 this.reload(window, cx);
+                this.load_parts(&name, window, cx);
                 let asks = |p: &plugins::Plugin| p.name == name && !p.asks.is_empty();
                 if added && this.plugins.iter().any(asks) {
                     this.confirm = Some(("capabilities", name));
                 }
+            });
+        })
+        .detach();
+    }
+
+    fn load_parts(&self, of: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((plugin, _)) = of.split_once('/') else {
+            return;
+        };
+        let plugin = plugin.to_string();
+        let target = plugin.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { plugins::parts(&target) });
+        cx.spawn_in(window, async move |this, cx| {
+            let said = task.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                match said {
+                    Ok(parts) => {
+                        this.parts.insert(plugin, parts);
+                    }
+                    Err(e) => complain(e, window, cx),
+                }
+                cx.notify();
             });
         })
         .detach();
@@ -5099,6 +5126,7 @@ impl Gray {
             Act::Unset(id) => self.save(&["keys", &id], None, window, cx),
             Act::Options(name) => {
                 if !self.optioned.remove(&name) {
+                    self.load_parts(&name, window, cx);
                     self.optioned.insert(name);
                 }
                 cx.notify();

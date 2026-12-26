@@ -125,7 +125,7 @@ pub(crate) async fn handle_plugin_command(raw: &str, tui: Option<&crate::compose
             Err(e) => say_err(tui, &format!("disable failed: {e:#}")),
         },
         PluginAction::Parts(bundle) => match crate::plugin_cli::home() {
-            Ok(home) => match crate::plugin_cli::print_parts(&home, &bundle) {
+            Ok(home) => match crate::plugin_cli::print_parts(&home, &bundle, false) {
                 Ok(()) => {}
                 Err(e) => say_err(tui, &format!("{e:#}")),
             },

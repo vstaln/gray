@@ -1077,6 +1077,67 @@ impl Gray {
         out.when(!any, |s| s.child(nothing("No plugins found", ink)))
     }
 
+    fn plugin_parts(&self, plugin: &str, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        let fold = format!("{plugin}/");
+        let open = self.optioned.contains(&fold);
+        let ring = cx.theme().ring;
+        let chevron = match open {
+            true => GIcon::ChevronDown,
+            false => GIcon::ChevronRight,
+        };
+        let out = v_flex().child(
+            h_flex()
+                .id(SharedString::from(format!("parts-{plugin}")))
+                .min_h(ink.row(44.))
+                .gap(px(8.))
+                .border_1()
+                .border_color(transparent_black())
+                .tab_index(0)
+                .cursor_pointer()
+                .focus_visible(|s| s.border_color(ring))
+                .child("Parts")
+                .child(Icon::new(chevron).size(px(15.)).text_color(ink.mute))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.act(Act::Options(fold.clone()), window, cx)
+                })),
+        );
+        if !open {
+            return out;
+        }
+        let parts = self.parts.get(plugin).into_iter().flatten();
+        out.children(parts.map(|part| {
+            let id = format!("{plugin}/{}", part.name);
+            let busy = self.busy.contains(&id);
+            let switch = Switch::new(SharedString::from(format!("part-{id}")))
+                .checked(part.on)
+                .disabled(busy)
+                .accessibility_label(part.title.clone())
+                .on_change(cx.listener(move |this, on: &bool, window, cx| {
+                    let verb = if *on { "enable" } else { "disable" };
+                    this.act(Act::Change(verb, id.clone()), window, cx)
+                }));
+            h_flex()
+                .min_h(ink.row(48.))
+                .py(ink.gap(6.))
+                .gap(px(16.))
+                .border_b(ink.edge)
+                .border_color(ink.line)
+                .child(v_flex().flex_1().min_w_0().child(part.title.clone()).when(
+                    !part.about.is_empty(),
+                    |s| {
+                        s.child(
+                            div()
+                                .text_size(ink.size(13.))
+                                .text_color(ink.mute)
+                                .child(part.about.clone()),
+                        )
+                    },
+                ))
+                .when(busy, |s| s.child(spinner(ink.mute)))
+                .child(switch)
+        }))
+    }
+
     fn plugins(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
         let find = self.finder.read(cx).value().trim().to_lowercase();
         let places = [("Installed", false), ("Browse", true)]
@@ -1291,6 +1352,9 @@ impl Gray {
                         .child(self.placed(&id, &title, on, act, cx));
                     out = out.child(row(title, control, ink).pl(px(34.)));
                 }
+            }
+            if plugin.parted && plugin.enabled {
+                out = out.child(self.plugin_parts(&plugin.name, ink, cx).pl(px(34.)));
             }
             let act = |verb| Act::Confirm(Some((verb, plugin.name.clone())));
             out = out.child(
