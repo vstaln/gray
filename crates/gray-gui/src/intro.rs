@@ -226,16 +226,7 @@ fn mark(at: f32, color: Hsla) -> Canvas<()> {
                         [w[1][0] - nx, w[1][1] - ny],
                         [ax - nx, ay - ny],
                     ];
-                    paint_poly(
-                        quad,
-                        &pens.hull,
-                        origin,
-                        x0,
-                        y0,
-                        scale,
-                        color,
-                        window,
-                    );
+                    paint_poly(quad, &pens.hull, origin, x0, y0, scale, color, window);
                 }
                 for &pt in &path {
                     paint_poly(
