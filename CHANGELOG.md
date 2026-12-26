@@ -38,6 +38,8 @@
 - **Move the parts of the message box and the lines around it** with arrows in Settings > Layout, or with `order` in the settings file. A plugin's button can have its own place too.
 - **More parts of the desktop app can be hidden:** the minimap, your message at the top while scrolling, the bookmark and Zen buttons, the worktree line and the changed lines beside the tabs.
 - **`gray --dump-customization` prints the guide to changing Gray,** including what cannot be changed, so a model can read it before it edits anything.
+- **A sound for replies and questions while the desktop app is in the background.** Turn it on in Settings > General.
+- **Open project rules** in the desktop app's palette opens the `AGENTS.md` or `CLAUDE.md` that applies to the chat.
 
 ### Changed
 - **The line above a finished reply in the desktop app is shorter.** Icons with counts replace the long sentence, which shows when you point at them. The cache miss note is quieter and rounds the cost to cents.

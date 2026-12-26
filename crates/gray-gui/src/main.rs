@@ -14,6 +14,7 @@ mod browser;
 mod cdp;
 mod changes;
 mod charts;
+mod chime;
 mod command_ui;
 mod connect;
 mod content;

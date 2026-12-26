@@ -559,6 +559,16 @@ impl Gray {
                 ink,
             ))
             .child(row(
+                "Play a sound for replies and questions",
+                self.switch(
+                    "Play a sound for replies and questions",
+                    vec!["sound"],
+                    self.prefs.flag(&["sound"], false),
+                    cx,
+                ),
+                ink,
+            ))
+            .child(row(
                 "Warn before sending a large chat again",
                 self.switch(
                     "Warn before sending a large chat again",

@@ -323,6 +323,7 @@ fn defaults() -> Map<String, Value> {
         },
         "zoom": 100,
         "notify": true,
+        "sound": false,
         "warn_cold": true,
         "keep_awake": true,
         "loading_logo": true,
