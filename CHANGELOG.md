@@ -11,6 +11,7 @@
 ### Changed
 - **Queued messages have a small Send now arrow** next to when they will go out, so the row no longer jumps around.
 - **The effort slider has no marks on its track.**
+- **Folded steps show icons with counts** in the desktop app, the same way a finished reply does. Point at them for the words.
 - **Chats run right down to the message box** in the desktop app. The worktree, subagents and background jobs moved from their own row above the box to the status line below it.
 
 ### Fixed

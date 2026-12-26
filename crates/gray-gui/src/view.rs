@@ -43,7 +43,7 @@ use crate::lens;
 use crate::math;
 use crate::mermaid;
 use crate::model::{
-    self, Item, Kind, Level, Picture, READS, Report, Row, SEARCHES, Tool, ago, text_of, took,
+    self, Item, Kind, Level, Picture, READS, Report, Row, SEARCHES, Tally, Tool, ago, text_of, took,
 };
 use crate::named;
 use crate::pages;
@@ -851,6 +851,24 @@ pub fn lanes_column(ink: &Ink) -> Stateful<Div> {
 
 const HEADS_UP: &str = "Heads up";
 const CACHE_MISS: &str = "Cache miss";
+
+fn counted(id: ElementId, tally: &Tally, ink: &Ink) -> Stateful<Div> {
+    let said = tally.said();
+    h_flex()
+        .id(id)
+        .min_w_0()
+        .overflow_hidden()
+        .gap(px(12.))
+        .text_size(ink.size(13.))
+        .children(tally.parts().into_iter().map(|(icon, n, _)| {
+            h_flex()
+                .flex_none()
+                .gap(px(5.))
+                .child(Icon::new(icon).size(px(13.)))
+                .child(n.to_string())
+        }))
+        .tooltip(whole(said))
+}
 
 impl Gray {
     fn sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -2310,32 +2328,13 @@ impl Gray {
                     true => String::new(),
                     false => tally.said(),
                 };
-                let counts = tally.parts().into_iter().map(|(icon, n, _)| {
-                    h_flex()
-                        .flex_none()
-                        .gap(px(5.))
-                        .child(Icon::new(icon).size(px(13.)))
-                        .child(n.to_string())
-                });
                 let (added, removed) = turn
                     .edited
                     .files
                     .iter()
                     .fold((0usize, 0usize), |(a, d), (_, add, del)| (a + add, d + del));
                 s.when(!said.is_empty(), |s| {
-                    s.child(
-                        h_flex()
-                            .id(("tally", t))
-                            .min_w_0()
-                            .overflow_hidden()
-                            .pl(px(6.))
-                            .gap(px(12.))
-                            .text_size(ink.size(13.))
-                            .children(counts)
-                            .tooltip(move |window, cx| {
-                                Tooltip::new(said.clone()).build(window, cx)
-                            }),
-                    )
+                    s.child(counted(("tally", t).into(), &tally, ink).pl(px(6.)))
                 })
                 .when(bad > 0, |s| s.child(faulted(format!("{bad} failed"), ink)))
                 .when(!turn.edited.files.is_empty(), |s| {
@@ -2397,10 +2396,10 @@ impl Gray {
             .spent(&group)
             .filter(|_| !turn.running || self.conv_at(side).ask.is_none());
         let reports = !turn.reports(i).is_empty();
-        let said = match tally.said() {
-            _ if reports => turn.reports_said(&group),
-            said if said.is_empty() => "Working".to_string(),
-            said => said,
+        let said = match tally.parts().is_empty() {
+            _ if reports => Some(turn.reports_said(&group)),
+            true => Some("Working".to_string()),
+            false => None,
         };
         let images: Vec<Picture> = group
             .iter()
@@ -2432,7 +2431,13 @@ impl Gray {
                     .justify_center()
                     .child(Self::fold(open)),
             )
-            .child(div().min_w_0().truncate().child(said))
+            .child(match said {
+                Some(said) => div().min_w_0().truncate().child(said).into_any_element(),
+                None => {
+                    let id = SharedString::from(format!("counts-{t}-{i}"));
+                    counted(id.into(), &tally, ink).into_any_element()
+                }
+            })
             .when(tally.failed > 0, |s| {
                 s.child(
                     div()

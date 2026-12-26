@@ -161,10 +161,10 @@ each one.
 | `attach` | the paperclip in the message box; dropping and pasting files still works |
 | `model`, `effort` | the model and effort buttons in the message box; Ctrl+K still changes both |
 | `plugin_buttons` | buttons that plugins add to the message box |
-| `worktree` | the name of the worktree a chat works in, above the message box |
+| `worktree` | the name of the worktree a chat works in, on the line under the message box |
 | `context` | how full the chat is; point at it for the cache, the cost and the subscription |
 | `status` | the line under the message box |
-| `subagents`, `jobs` | the counts of subagents and background jobs above the message box |
+| `subagents`, `jobs` | the counts of subagents and background jobs on the line under the message box |
 | `logo` | the Gray logo in an empty chat |
 | `folder` | the folder and branch buttons in an empty chat |
 | `new_tab`, `split`, `zen` | the buttons at the end of the tabs |
