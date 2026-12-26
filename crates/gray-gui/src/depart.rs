@@ -94,7 +94,7 @@ impl Gray {
         dock.child(
             div()
                 .absolute()
-                .top(px(-10.))
+                .bottom(relative(1.))
                 .left_0()
                 .right_0()
                 .flex()

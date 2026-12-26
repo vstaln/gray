@@ -4463,7 +4463,7 @@ impl Gray {
             .when_some(conv.away.clone(), |s, away| s.child(line(ink.warn, away)));
         let mut under = false;
         let order = self.prefs.order("around", &AROUND);
-        let shared: Vec<_> = order
+        let mut shared: Vec<_> = order
             .iter()
             .filter(|id| self.prefs.shows(id))
             .filter_map(|id| match id.as_str() {
@@ -4474,17 +4474,6 @@ impl Gray {
             })
             .collect();
         let steady = !self.talks[side].rows.is_empty();
-        let mut above = (steady || !shared.is_empty()).then(|| {
-            h_flex()
-                .h(ink.size(22.))
-                .px(px(14.))
-                .gap(px(18.))
-                .min_w_0()
-                .text_size(ink.size(13.))
-                .text_color(ink.mute)
-                .children(shared)
-                .into_any_element()
-        });
         for id in order {
             let shown = self.prefs.shows(&id);
             let piece = match id.as_str() {
@@ -4498,15 +4487,27 @@ impl Gray {
                             .into_any_element()
                     })
                 }
-                "worktree" | "subagents" | "jobs" => std::mem::take(&mut above),
                 "message_box" => Some(asking.take().unwrap_or_else(|| self.composer(side, cx))),
                 "status" => {
                     let status = self.status_line(side, &ink).filter(|_| shown && !asked);
-                    (steady || status.is_some()).then(|| {
-                        div()
+                    let shared = std::mem::take(&mut shared);
+                    (steady || status.is_some() || !shared.is_empty()).then(|| {
+                        h_flex()
                             .min_h(ink.row(26.))
+                            .min_w_0()
                             .when(under, |s| s.mt(px(2.) - ink.gap(6.)))
-                            .children(status)
+                            .when(!shared.is_empty(), |s| {
+                                s.child(
+                                    h_flex()
+                                        .px(px(14.))
+                                        .gap(px(18.))
+                                        .min_w_0()
+                                        .text_size(ink.size(13.))
+                                        .text_color(ink.mute)
+                                        .children(shared),
+                                )
+                            })
+                            .children(status.map(|status| div().flex_1().min_w_0().child(status)))
                             .into_any_element()
                     })
                 }

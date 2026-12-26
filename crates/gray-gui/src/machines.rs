@@ -942,7 +942,7 @@ impl Gray {
         v_flex()
             .child(section("Other machines", ink))
             .children(rows)
-            .child(h_flex().py(ink.gap(8.)).child(add))
+            .child(h_flex().py(ink.gap(8.)).ml(px(-8.)).child(add))
     }
 }
 

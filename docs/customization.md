@@ -178,7 +178,8 @@ each one.
 
 `order.message_box` lists the row at the bottom of the message box from left to
 right, and `order.around` lists the message box and the lines around it from top
-to bottom. `worktree`, `subagents` and `jobs` share one line, in the order given.
+to bottom. `worktree`, `subagents` and `jobs` share the status line, in the order
+given, wherever `status` is placed.
 Settings > Layout moves them with arrows. These are the usual orders:
 
 ```json

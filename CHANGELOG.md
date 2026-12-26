@@ -11,10 +11,12 @@
 ### Changed
 - **Queued messages have a small Send now arrow** next to when they will go out, so the row no longer jumps around.
 - **The effort slider has no marks on its track.**
+- **Chats run right down to the message box** in the desktop app. The worktree, subagents and background jobs moved from their own row above the box to the status line below it.
 
 ### Fixed
 - **Spend in the desktop app shows each model once, by its proper name,** "Show more" lists the rest, and the page scrolls with less work.
 - **The selected chat shows what it is doing on the same chip as the others.**
+- **Settings in the desktop app line up.** Wallpapers and themes fill the page, and Plugins sits at the top of General.
 - **Pages from newly installed plugins show up in a sidebar you have customised.** Pages you removed stay removed.
 - **Plugin pages, buttons and settings update without a restart** when the plugin changes them.
 

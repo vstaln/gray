@@ -8,7 +8,7 @@ use gpui_kit::component::{Disableable, Sizable, v_flex};
 use gpui_kit::*;
 use serde_json::{Value, json};
 
-use crate::app::{Act, Gray};
+use crate::app::{Act, Gray, Tab};
 use crate::editor;
 use crate::prefs::{gray_home, read_object, write_object};
 use crate::settings::{row, section};
@@ -140,9 +140,17 @@ impl Gray {
         let told = self.prefs.notify() || self.prefs.flag(&["sound"], false);
         let editors = editor::installed();
         let version = concat!("Version ", env!("CARGO_PKG_VERSION"));
+        let plugins = Button::new("open-plugins")
+            .ghost()
+            .small()
+            .label("Open")
+            .on_click(
+                cx.listener(|this, _, window, cx| this.act(Act::Tab(Tab::Plugins), window, cx)),
+            );
         v_flex()
             .child(section("Gray", ink))
             .child(row(version, update, ink))
+            .child(row("Plugins", plugins, ink))
             .children(engine)
             .child(section("While you work", ink))
             .child(row(
