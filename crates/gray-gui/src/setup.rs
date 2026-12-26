@@ -178,7 +178,7 @@ impl Gray {
             .flatten();
         let Some(project) = project else {
             let note = Notification::new()
-                .message("Setup commands need a Git repository on this computer.");
+                .message("Setup commands need a Git repository on this machine.");
             return window.push_notification(note, cx);
         };
         let Some(at) = project.to_str().map(str::to_string) else {

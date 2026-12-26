@@ -3862,7 +3862,7 @@ impl Gray {
             choice(
                 GIcon::ExternalLink,
                 "/machines",
-                "Open another computer",
+                "Open another machine",
                 Act::Pick(Kinds::Machines),
             ),
             choice(GIcon::Search, "/find", "Find in chat", Act::Run("find")),
@@ -4537,7 +4537,7 @@ impl Gray {
                 Kinds::Folders => "Folder",
                 Kinds::Extra => "Folder to add",
                 Kinds::Branches => "Branch",
-                Kinds::Machines => "Machine, or user@host",
+                Kinds::Machines => "user@host",
                 Kinds::Roam => "Folder on the machine",
                 Kinds::Password => "Password",
                 Kinds::TextFonts | Kinds::CodeFonts => "Font",
