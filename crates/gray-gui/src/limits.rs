@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::accounts;
 use crate::app::{Act, Gray, Kinds};
 use crate::dither::{self, Moves, Paint};
-use crate::model::{self, Kind, Level, Turn};
+use crate::model::{self, Kind, Level, SWITCHED, Turn};
 use crate::theme::{Ink, px};
 
 const HIT: [&str; 2] = [
@@ -17,6 +17,8 @@ const HIT: [&str; 2] = [
     "\u{2717} Usage limit reached",
 ];
 const CONTINUING: &str = "\u{203b} Continuing ";
+const TOOK_OVER: &str = "Limit reached. Continuing with ";
+const GO_ON: &str = "Continue where you left off.";
 
 pub fn reached(text: &str) -> bool {
     HIT.iter().any(|head| text.starts_with(head))
@@ -84,6 +86,52 @@ pub fn carried_on(turns: &mut [Turn], said: &str) -> bool {
     false
 }
 
+pub fn took_over(session: Option<&str>, turns: &mut [Turn], said: &str) -> bool {
+    let Some(name) = said.strip_prefix(TOOK_OVER) else {
+        return false;
+    };
+    let hit = turns.iter_mut().rev().take(2).find(|t| t.broke());
+    let Some((turn, last)) = hit.and_then(|t| Some((t.started, t.items.last_mut()?))) else {
+        return false;
+    };
+    last.kind = Kind::Notice {
+        level: Level::Info,
+        text: format!("{SWITCHED}{}", name.trim_end().trim_end_matches('.')),
+    };
+    if let Some((path, mut saved)) = session.and_then(kept) {
+        saved.retain(|row| row["at"] != turn);
+        write(path, &saved);
+    }
+    true
+}
+
+fn goes_on(turn: &Turn) -> bool {
+    matches!(
+        turn.items.first().map(|i| &i.kind),
+        Some(Kind::User { text, files }) if files.is_empty() && text.trim() == GO_ON
+    )
+}
+
+pub fn go_on(session: Option<&str>, turns: &mut [Turn], next: &mut Turn) {
+    let Some(before) = turns.last_mut().filter(|_| goes_on(next)) else {
+        return;
+    };
+    let switched = before
+        .items
+        .pop_if(|i| matches!(&i.kind, Kind::Notice { text, .. } if text.starts_with(SWITCHED)));
+    let Some(switched) = switched else {
+        return;
+    };
+    before.failed = false;
+    if let Some((path, mut saved)) = session.and_then(kept)
+        && let Kind::Notice { text, .. } = &switched.kind
+    {
+        saved.push(json!({"at": next.started, "text": text}));
+        write(path, &saved);
+    }
+    next.items[0] = switched;
+}
+
 pub fn counting(turns: &[Turn]) -> bool {
     let recent = turns.iter().rev().take(2);
     recent
@@ -125,10 +173,14 @@ pub fn remember(session: Option<&str>, turns: &[Turn]) {
         .unwrap_or_else(|| model::now().saturating_sub(turn.started));
     saved.retain(|row| row["at"] != turn.started);
     saved.push(json!({"at": turn.started, "duration": duration, "text": text}));
+    write(path, &saved);
+}
+
+fn write(path: PathBuf, saved: &[Value]) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    if let Ok(bytes) = serde_json::to_vec(&saved) {
+    if let Ok(bytes) = serde_json::to_vec(saved) {
         let _ = std::fs::write(path, bytes);
     }
 }
@@ -141,11 +193,20 @@ pub fn restore(session: Option<&str>, turns: &mut [Turn]) {
         let (Some(at), Some(text)) = (row["at"].as_u64(), row["text"].as_str()) else {
             continue;
         };
+        let switched = text.starts_with(SWITCHED);
         let near = turns
             .iter_mut()
+            .filter(|t| !switched || goes_on(t))
             .filter(|t| t.started.abs_diff(at) < NEAR_MS)
             .min_by_key(|t| t.started.abs_diff(at));
-        if let Some(turn) = near.filter(|t| said(t).is_none()) {
+        if switched {
+            if let Some(turn) = near {
+                turn.items[0].kind = Kind::Notice {
+                    level: Level::Info,
+                    text: text.to_string(),
+                };
+            }
+        } else if let Some(turn) = near.filter(|t| said(t).is_none()) {
             turn.duration = turn.duration.or_else(|| row["duration"].as_u64());
             turn.push(Kind::Notice {
                 level: Level::Error,

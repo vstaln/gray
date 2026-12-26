@@ -295,9 +295,10 @@ pub struct Conv {
     rewriting: bool,
     pub spoke: bool,
     pub jobs: Jobs,
-    stale: bool,
+    pub stale: bool,
+    pub late: Option<&'static str>,
     pub running: bool,
-    worked: bool,
+    pub worked: bool,
     halting: bool,
     jumping: bool,
     fresh: bool,
@@ -439,7 +440,6 @@ pub enum Act {
     Jump(usize),
     Rename(String),
     Renamed,
-    Setup(String),
     Archive(String),
     Archived,
     Snooze(String, Option<u64>),
@@ -453,6 +453,7 @@ pub enum Act {
     Wear(String, bool),
     Theme(Do),
     Basic(&'static str, bool),
+    Budget(&'static str, Option<u64>),
     Look(Option<String>),
     SaveLook,
     Clear,
@@ -2166,6 +2167,7 @@ impl Gray {
         let empty = self.inbox().is_empty();
         let typed = !self.typed_in(0, cx).trim().is_empty();
         self.boxed = self.pages.open.is_none() && (empty || self.boxed && typed);
+        self.home &= !self.boxed || self.conv_at(0).blank();
         self.snapshot(cx);
         cx.notify();
     }
@@ -2399,15 +2401,14 @@ impl Gray {
     }
 
     fn go_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.conv_at(0).blank() {
-            let cwd = self.conv_at(0).cwd.clone();
-            self.open_blank(0, cwd, window, cx);
+        if self.inbox().is_empty() {
+            return flash::show("Nothing new in Activity", cx);
         }
         self.at = 0;
         self.home = true;
         self.pages.open = None;
         self.settings = None;
-        self.boxed = self.inbox().is_empty();
+        self.boxed = false;
         self.refocus(window, cx);
         window.set_window_title("Gray");
     }
@@ -3053,6 +3054,7 @@ impl Gray {
                 self.drafts.insert(new, text);
                 self.keep(cx);
             }
+            self.save_window();
         }
         let tells = self.prefs.shows("cache_misses");
         let modal = self.command_picker.as_ref().is_some_and(|p| p.key == key)
@@ -3362,6 +3364,9 @@ impl Gray {
                                 self.keep(cx);
                             }
                         }
+                    }
+                    Some("context") => {
+                        conv.post("status", json!({"type": "status"}));
                     }
                     Some("chat_account") if ok => conv.account = row["account"].clone(),
                     Some("status") if ok => {
@@ -5045,11 +5050,6 @@ impl Gray {
                 }
             }
             Act::Aside(job, id) => return self.aside(id, job, window, cx),
-            Act::Setup(id) => {
-                if let Some(session) = self.sessions.iter().find(|s| s.id == id) {
-                    self.ask_setup(session.cwd.clone(), window, cx);
-                }
-            }
             Act::Archive(id) => {
                 let back = self.archived.remove(&id);
                 if !back {
@@ -5116,6 +5116,7 @@ impl Gray {
                     }
                 }
             }
+            Act::Budget(key, size) => self.budget(key, size, window, cx),
             Act::Look(name) => {
                 self.save(&["look"], name.map(|n| json!(n)), window, cx);
             }
@@ -6211,7 +6212,7 @@ impl Gray {
         }
     }
 
-    fn rename(&mut self, id: &str, said: &str, cx: &mut Context<Self>) {
+    pub fn rename(&mut self, id: &str, said: &str, cx: &mut Context<Self>) {
         let title: String = said.split_whitespace().collect::<Vec<_>>().join(" ");
         let title: String = title.chars().take(80).collect();
         let Some(session) = self.sessions.iter_mut().find(|s| s.id == id) else {
@@ -6559,6 +6560,7 @@ impl Conv {
         self.engine = None;
         self.halting = false;
         self.stale = false;
+        self.late = None;
         self.ready = false;
         self.generation = 0;
         self.aside = None;
@@ -6744,6 +6746,7 @@ impl Conv {
                 }
             }
         }
+        crate::limits::go_on(self.session.as_deref(), &mut self.turns, &mut turn);
         self.turns.push(turn);
     }
 
@@ -6760,7 +6763,10 @@ impl Conv {
             self.spoke = true;
             return;
         }
-        let quiet = self.pending.values().any(|k| *k == "set_model");
+        let quiet = self
+            .pending
+            .values()
+            .any(|k| matches!(*k, "set_model" | "context"));
         if quiet && level == Level::Info {
             return;
         }
@@ -6787,6 +6793,11 @@ impl Conv {
         }
         if level == Level::Info && crate::limits::carried_on(&mut self.turns, &text) {
             crate::limits::remember(self.session.as_deref(), &self.turns);
+            return;
+        }
+        if level == Level::Info
+            && crate::limits::took_over(self.session.as_deref(), &mut self.turns, &text)
+        {
             return;
         }
         let turn = self.turn();

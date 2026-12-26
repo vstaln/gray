@@ -106,6 +106,18 @@ pub(super) async fn fork(hub: &Hub, asked: &Value) -> anyhow::Result<Value> {
     for entry in &entries {
         store.append(&fresh, &entry.message).await?;
     }
+    let beside = |id: &SessionId| {
+        store
+            .root_dir()
+            .join(format!("{}.system.json", id.as_str()))
+    };
+    let saved = std::fs::read(beside(&id)).ok();
+    if let Some(mut saved) = saved.and_then(|raw| serde_json::from_slice::<Value>(&raw).ok()) {
+        if let Some(row) = saved.as_object_mut() {
+            row.remove("system");
+        }
+        std::fs::write(beside(&fresh), saved.to_string())?;
+    }
     Ok(json!({"session": fresh.as_str()}))
 }
 

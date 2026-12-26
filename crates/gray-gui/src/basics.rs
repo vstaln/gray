@@ -74,11 +74,22 @@ pub fn on(key: &str, usual: bool) -> bool {
     set.unwrap_or(usual)
 }
 
+pub fn saved(key: &str) -> Option<Value> {
+    read_object(&config()).ok()?.remove(key)
+}
+
 pub fn save(key: &str, on: bool) -> Result<(), String> {
+    put(key, Some(Value::Bool(on)))
+}
+
+pub fn put(key: &str, value: Option<Value>) -> Result<(), String> {
     let path = config();
     let _held = lock(&path)?;
     let mut saved = read_object(&path)?;
-    saved.insert(key.to_string(), Value::Bool(on));
+    match value {
+        Some(value) => saved.insert(key.to_string(), value),
+        None => saved.remove(key),
+    };
     write_object(&path, &saved)
 }
 

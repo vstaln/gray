@@ -891,10 +891,12 @@ impl Gray {
                         h_flex()
                             .id("home-mark")
                             .gap(px(9.))
-                            .cursor_pointer()
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.act(Act::Home, window, cx)),
-                            )
+                            .when(!self.inbox().is_empty(), |s| {
+                                s.cursor_pointer()
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.act(Act::Home, window, cx)
+                                    }))
+                            })
                             .child(
                                 svg()
                                     .path("icons/gray-logo.svg")
@@ -1126,7 +1128,10 @@ impl Gray {
         } else if conv.is_some_and(|c| c.running) || self.open_elsewhere(session) == Some(true) {
             Some(spinner(ink.mute).into_any_element())
         } else if self.unread.contains(session) {
-            Some(dot(ink.add).into_any_element())
+            let listed = self.sessions.iter().find(|s| s.id == session);
+            let last = conv.and_then(|c| c.turns.last());
+            let broke = listed.is_some_and(|s| s.cut) || last.is_some_and(|t| t.broke());
+            Some(dot(if broke { ink.del } else { ink.add }).into_any_element())
         } else if self.open_elsewhere(session).is_some() {
             Some(dot(ink.mute).into_any_element())
         } else {
@@ -1146,8 +1151,6 @@ impl Gray {
         let archived = self.archived.contains(&id);
         let asleep = self.snoozed.contains_key(&id);
         let here = |s: &&app::Session| s.id == id;
-        let local = self.sessions.iter().find(here);
-        let local = local.is_some_and(|s| !remote::far(&s.cwd));
         let tree = self.sessions.iter().find(here);
         let tree = tree.and_then(|s| worktree::of(&s.cwd));
         let tree = tree.is_some_and(|w| w.root.is_dir());
@@ -1157,7 +1160,6 @@ impl Gray {
             };
             menu.item(item("Open in new tab", GIcon::Plus, Act::Tabbed))
                 .item(item("Open beside", GIcon::Columns, Act::Beside))
-                .item(item("Open below", GIcon::Rows, Act::Below))
                 .separator()
                 .item(item(
                     if pinned { "Unpin" } else { "Pin" },
@@ -1165,13 +1167,6 @@ impl Gray {
                     Act::Pin,
                 ))
                 .item(item("Rename", GIcon::Compose, Act::Rename))
-                .when(local, |menu| {
-                    menu.item(item(
-                        "Worktree setup command…",
-                        GIcon::SquareTerminal,
-                        Act::Setup,
-                    ))
-                })
                 .when(!archived, |menu| {
                     snooze::items(menu, &me, &id, asleep, window, cx)
                 })
@@ -1180,10 +1175,12 @@ impl Gray {
                     GIcon::Archive,
                     Act::Archive,
                 ))
-                .separator()
-                .map(|menu| aside::items(menu, &me, &id))
                 .when(tree, |menu| {
-                    menu.item(item("Remove worktree", GIcon::Branch, Act::RemoveWorktree))
+                    menu.separator().item(item(
+                        "Remove worktree",
+                        GIcon::Branch,
+                        Act::RemoveWorktree,
+                    ))
                 })
         }
     }
@@ -1294,11 +1291,11 @@ impl Gray {
             (Some(said), _) => Some(pulsing(said, &ink)),
             (None, Some(said)) => Some(pulsing(said, &ink)),
             (None, None) => when.map(|when| {
-                let broke = conv.and_then(|c| c.turns.last()).is_some_and(|t| t.broke());
-                let ended = if broke { "Failed" } else { "Interrupted" };
                 h_flex()
                     .gap(px(6.))
-                    .when(cut, |s| s.child(div().text_color(ink.warn).child(ended)))
+                    .when(cut, |s| {
+                        s.child(div().text_color(ink.warn).child("Unfinished"))
+                    })
                     .child(when)
                     .into_any_element()
             }),
@@ -1588,7 +1585,7 @@ impl Gray {
         let blank = ink.side.opacity(if over_art { 0. } else { 1. });
         let mut tabs = h_flex()
             .id("tabs")
-            .flex_1()
+            .flex_shrink_1()
             .min_w_0()
             .h_full()
             .overflow_x_scroll()
@@ -1608,13 +1605,14 @@ impl Gray {
             let mark = conv.session.as_ref().and_then(|id| self.mark(id, &ink));
             let asks = conv.ask.is_some();
             let title = self.title_of(conv);
-            let room = title.chars().count() as f32 * 8.5 + 68.;
+            let room = title.chars().count() as f32 * 8.5 + if mark.is_some() { 64. } else { 48. };
             let held = format!("tab-{key}");
             let tab = h_flex()
                 .id(("tab", key))
                 .group("tab")
                 .h_full()
-                .w(ink.size(room.clamp(96., 220.)))
+                .w(ink.size(room.clamp(96., 360.)))
+                .relative()
                 .flex_shrink_1()
                 .min_w(px(110.))
                 .pl(px(14.))
@@ -1664,18 +1662,27 @@ impl Gray {
                 }))
                 .children(mark)
                 .child(
-                    Button::new(("close-tab", key))
-                        .ghost()
-                        .size(px(22.))
-                        .p_0()
+                    h_flex()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .right_0()
+                        .pr(px(6.))
+                        .bg(over)
                         .invisible()
                         .group_hover("tab", |s| s.visible())
-                        .child(Icon::new(GIcon::Close).size(px(13.)))
-                        .tooltip("Close tab")
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.act(Act::CloseTab(key), window, cx)
-                        })),
+                        .child(
+                            Button::new(("close-tab", key))
+                                .ghost()
+                                .size(px(22.))
+                                .p_0()
+                                .child(Icon::new(GIcon::Close).size(px(13.)))
+                                .tooltip("Close tab")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.act(Act::CloseTab(key), window, cx)
+                                })),
+                        ),
                 )
                 .on_click(
                     cx.listener(move |this, _, window, cx| this.act(Act::Show(key), window, cx)),
@@ -1752,6 +1759,7 @@ impl Gray {
                     cx,
                 )))
             })
+            .child(div().flex_1().h_full().bg(blank))
             .when(
                 front && self.stats != (0, 0) && self.prefs.shows("changed_lines"),
                 |s| {
@@ -4032,15 +4040,15 @@ impl Gray {
                         .when(
                             sub.is_none() && conv.model.is_empty() && self.has_offers(),
                             |s| {
-                                let name = "Connect a model".to_string();
-                                s.child(self.chip(
-                                    ("model", side),
-                                    None,
-                                    name,
-                                    Kinds::Models,
-                                    &ink,
-                                    cx,
-                                ))
+                                s.child(
+                                    Button::new(("model", side))
+                                        .primary()
+                                        .small()
+                                        .label("Connect a model")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.open_picker(Kinds::Models, window, cx)
+                                        })),
+                                )
                             },
                         )
                         .children(self.model_menu(side, &ink, cx)),
@@ -4341,7 +4349,6 @@ impl Gray {
     pub fn dock(&self, side: usize, cx: &mut Context<Self>) -> Div {
         let ink = ink(cx);
         let conv = self.conv_at(side);
-        let setup = self.unconfigured && conv.trouble.is_none();
         let approval = conv.ask.as_ref().is_some_and(|ask| ask.approval());
         let asking = self.question(conv.key, cx).map(|question| {
             v_flex()
@@ -4384,8 +4391,7 @@ impl Gray {
             .when_some(conv.trouble.clone(), |s, trouble| {
                 s.child(line(ink.del, trouble))
             })
-            .when_some(conv.away.clone(), |s, away| s.child(line(ink.warn, away)))
-            .when(setup, |s| s.child(line(ink.warn, NO_MODEL.into())));
+            .when_some(conv.away.clone(), |s, away| s.child(line(ink.warn, away)));
         let mut under = false;
         let order = self.prefs.order("around", &AROUND);
         let shared: Vec<_> = order

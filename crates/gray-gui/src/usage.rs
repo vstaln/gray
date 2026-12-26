@@ -1,16 +1,24 @@
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Sizable, h_flex, v_flex};
+use gpui_kit::component::{Disableable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use serde_json::Value;
-use std::time::{Duration, Instant};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
 
-use crate::app::Gray;
+use crate::app::{Act, Gray, complain};
+use crate::basics;
+use crate::prefs::gray_home;
+use crate::remote;
+use crate::settings::row;
 use crate::theme::{Ink, ink, px};
 use crate::view::whole_only;
 
+const WINDOW: &str = "context_window";
+const COMPACT_AT: &str = "compact_at_tokens";
 const HUGE: f64 = 80_000.;
 
 fn named(model: &str) -> u64 {
@@ -261,34 +269,77 @@ impl Usage {
             .is_some()
     }
 
-    pub fn rows(&self) -> Vec<(&'static str, String)> {
+    pub fn rows(&self) -> Vec<String> {
         if !self.known() {
             return Vec::new();
         }
-        let context = format!("{} of {}", tokens(self.used), tokens(self.window));
-        let mut rows = vec![
-            ("Context", context),
-            (
-                "Used",
-                match self.full() * 100. {
-                    full if full > 0. && full < 1. => "<1%".into(),
-                    full => format!("{full:.0}%"),
-                },
-            ),
-        ];
-        rows.extend(self.cached.map(|c| ("Cached", format!("{c:.1}%"))));
+        let share = match self.full() * 100. {
+            full if full > 0. && full < 1. => "<1%".into(),
+            full => format!("{full:.0}%"),
+        };
+        let (used, window) = (tokens(self.used), tokens(self.window));
+        let mut rows = vec![format!("{used} of {window} ({share})")];
+        rows.extend(self.cached.map(|c| format!("{c:.0}% from cache")));
+        rows.extend(self.left().map(|s| format!("Cache expires in {}", span(s))));
+        rows.extend(self.cost.map(|c| format!("Cost {}", dollars(c))));
         if self.misses > 0 {
-            rows.push(("Cache misses", self.misses.to_string()));
+            let many = if self.misses == 1 { "miss" } else { "misses" };
             let cost = match self.rebilled >= 0.01 {
-                true => format!(" (~{})", dollars(self.rebilled)),
+                true => format!(", about {}", dollars(self.rebilled)),
                 false => String::new(),
             };
-            rows.push(("Billed again", format!("{}{cost}", tokens(self.missed))));
+            rows.push(format!("{} cache {many}{cost}", self.misses));
         }
-        rows.extend(self.left().map(|s| ("Cache expires in", span(s))));
-        rows.extend(self.cost.map(|c| ("Cost", dollars(c))));
         rows
     }
+}
+
+fn size(saved: &Value) -> Option<u64> {
+    saved.as_u64().or_else(|| {
+        let text = saved.as_str()?.trim().to_lowercase();
+        match text.strip_suffix('k') {
+            Some(short) => Some((short.parse::<f64>().ok()? * 1000.) as u64),
+            None => text.parse().ok(),
+        }
+    })
+}
+
+fn most(model: &str) -> Option<u64> {
+    type Known = (Option<SystemTime>, HashMap<String, u64>);
+    static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
+    let path = gray_home().join("models.json");
+    let written = path.metadata().and_then(|m| m.modified()).ok();
+    let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    if known.as_ref().is_none_or(|(at, _)| *at != written) {
+        let read = std::fs::read(&path).unwrap_or_default();
+        *known = Some((written, serde_json::from_slice(&read).unwrap_or_default()));
+    }
+    let (_, sizes) = known.as_ref()?;
+    let names = [Some(model), model.rsplit_once('/').map(|(_, name)| name)];
+    let mut found = names
+        .into_iter()
+        .flatten()
+        .filter_map(|name| sizes.get(name).or_else(|| sizes.get(&name.to_lowercase())));
+    found.next().copied().filter(|size| *size > 0)
+}
+
+fn sizes(steps: &[u64], below: u64, now: Option<u64>) -> Vec<u64> {
+    let mut sizes: Vec<u64> = steps.iter().copied().filter(|n| *n < below).collect();
+    sizes.drain(..sizes.len().saturating_sub(4));
+    sizes.extend(now.filter(|n| !sizes.contains(n)));
+    sizes.sort_unstable();
+    sizes
+}
+
+fn figures(rows: &[String], ink: &Ink) -> Div {
+    v_flex()
+        .gap(ink.gap(4.))
+        .text_size(ink.size(14.))
+        .children(rows.iter().enumerate().map(|(i, said)| {
+            div()
+                .when(i > 0, |s| s.text_color(ink.mute))
+                .child(said.clone())
+        }))
 }
 
 impl Gray {
@@ -345,8 +396,7 @@ impl Gray {
         if !usage.known() {
             return None;
         }
-        let mut rows = usage.rows();
-        rows.extend(self.limit_said(side).map(|said| ("Subscription", said)));
+        let rows = usage.rows();
         let full = usage.full();
         let color = if full > 0.95 {
             on.del
@@ -382,21 +432,7 @@ impl Gray {
                         .child(context),
                 ),
             );
-        let card = move |cx: &mut App| {
-            let ink = ink(cx);
-            v_flex()
-                .min_w(px(200.))
-                .gap(ink.gap(6.))
-                .text_size(ink.size(14.))
-                .children(rows.iter().map(|(name, value)| {
-                    h_flex()
-                        .justify_between()
-                        .gap(px(24.))
-                        .child(div().text_color(ink.mute).child(*name))
-                        .child(value.clone())
-                }))
-        };
-        let hover = card.clone();
+        let me = cx.weak_entity();
         let detail = Popover::new(("usage-detail", side))
             .anchor(Anchor::BottomRight)
             .rounded(on.round)
@@ -410,19 +446,169 @@ impl Gray {
                 }
                 cx.notify();
             }))
-            .content(move |_, _, cx| card(cx));
+            .content(move |_, _, cx| match me.upgrade() {
+                Some(gray) => gray.update(cx, |gray, cx| gray.context_card(side, cx)),
+                None => div().into_any_element(),
+            });
         Some(
             div()
                 .id(("usage-tip", side))
                 .min_w_0()
                 .when(self.detail != Some(side), |s| {
                     s.tooltip(move |window, cx| {
-                        let hover = hover.clone();
-                        Tooltip::element(move |_, cx| hover(cx)).build(window, cx)
+                        let rows = rows.clone();
+                        Tooltip::element(move |_, cx| figures(&rows, &ink(cx))).build(window, cx)
                     })
                 })
                 .child(detail)
                 .into_any_element(),
         )
+    }
+
+    fn context_card(&self, side: usize, cx: &mut Context<Self>) -> AnyElement {
+        let ink = ink(cx);
+        let conv = self.conv_at(side);
+        let idle = !conv.running && conv.compacting.is_none() && !conv.turns.is_empty();
+        let compact = Button::new("compact-now")
+            .outline()
+            .small()
+            .label("Compact now")
+            .disabled(!idle)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.at = side;
+                this.detail = None;
+                this.act(Act::Slash("compact".into()), window, cx)
+            }));
+        let mut body = v_flex()
+            .w(px(480.))
+            .text_size(ink.size(14.))
+            .child(
+                h_flex()
+                    .items_start()
+                    .justify_between()
+                    .child(figures(&conv.usage.rows(), &ink))
+                    .child(compact),
+            )
+            .child(div().mt(ink.gap(12.)).h(px(1.)).bg(ink.line));
+        if !remote::far(&conv.cwd) {
+            let most = most(&conv.model);
+            let window = basics::saved(WINDOW).as_ref().and_then(size);
+            let window = window.filter(|w| most.is_none_or(|most| *w < most));
+            let full = window.or(most).unwrap_or(conv.usage.window as u64);
+            let at = basics::saved(COMPACT_AT).as_ref().and_then(size);
+            let choices = |key, usual: String, now: Option<u64>, sizes: Vec<u64>| {
+                let mut all = vec![(usual, now.is_none(), Act::Budget(key, None))];
+                all.extend(sizes.into_iter().map(|n| {
+                    let act = Act::Budget(key, Some(n));
+                    (tokens(n as f64), now == Some(n), act)
+                }));
+                all
+            };
+            let steps = [50_000, 100_000, 150_000, 200_000, 400_000, 600_000];
+            let ats = choices(COMPACT_AT, "Auto".into(), at, sizes(&steps, full, at));
+            let usual = match most {
+                Some(most) => format!("Maximum, {}", tokens(most as f64)),
+                None => "Maximum".into(),
+            };
+            let steps = [100_000, 200_000, 400_000];
+            let limit = most.unwrap_or(256_000);
+            let mut windows = choices(WINDOW, usual, window, sizes(&steps, limit, window));
+            windows.rotate_left(1);
+            body = body
+                .child(row(
+                    "Compact at",
+                    self.segments(COMPACT_AT.into(), ats, &ink, cx),
+                    &ink,
+                ))
+                .child(row(
+                    "Context size",
+                    self.segments(WINDOW.into(), windows, &ink, cx),
+                    &ink,
+                ))
+                .when_some(conv.late, |s, late| {
+                    s.child(
+                        div()
+                            .pt(ink.gap(8.))
+                            .text_size(ink.size(13.))
+                            .text_color(ink.mute)
+                            .child(format!("{late} changes in this chat after a restart.")),
+                    )
+                });
+        }
+        body = body
+            .child(
+                div()
+                    .pt(ink.gap(14.))
+                    .text_color(ink.mute)
+                    .child("Beside the message box"),
+            )
+            .child(row(
+                "Context use",
+                self.switch(
+                    "Context use",
+                    vec!["show", "context"],
+                    self.prefs.shows("context"),
+                    cx,
+                ),
+                &ink,
+            ));
+        if self.metered(side) {
+            let on = |key: &str| self.prefs.flag(&["usage", key], true);
+            let parts = [
+                ("Subscription use", "shown"),
+                ("Account name", "account"),
+                ("Reset time", "resets"),
+            ];
+            let kept = if on("shown") { parts.len() } else { 1 };
+            body = body.children(parts[..kept].iter().map(|(name, key)| {
+                row(
+                    *name,
+                    self.switch(name, vec!["usage", key], on(key), cx),
+                    &ink,
+                )
+            }));
+        }
+        body.into_any_element()
+    }
+
+    pub fn budget(
+        &mut self,
+        key: &'static str,
+        size: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(e) = basics::put(key, size.map(|n| json!(n))) {
+            return complain(e, window, cx);
+        }
+        let mut told = Vec::new();
+        for conv in &mut self.convs {
+            if remote::far(&conv.cwd) {
+                continue;
+            }
+            let used = conv.live() && conv.worked;
+            conv.stale |= conv.live();
+            if used && (key != WINDOW || conv.running) {
+                conv.late = Some(match key {
+                    WINDOW => "Context size",
+                    _ => "Compact at",
+                });
+                continue;
+            }
+            if key == WINDOW {
+                if let Some(full) = size.or_else(|| most(&conv.model)) {
+                    conv.usage.window = full as f64;
+                }
+                if used {
+                    told.push(conv.key);
+                }
+            }
+        }
+        let size = size.map_or("auto".into(), |n| n.to_string());
+        for chat in told {
+            let row = json!({"type": "command", "line": format!("/context {size}")});
+            self.send(chat, "context", row, window, cx);
+        }
+        cx.notify();
     }
 }

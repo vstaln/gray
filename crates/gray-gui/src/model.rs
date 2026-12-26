@@ -1302,9 +1302,10 @@ pub fn unmarked(text: String, files: usize) -> String {
 const LIMIT_PROMPT: &str = "Your usage limit has reset. Continue the task where you left off.";
 pub const RESET: &str = "Limit reset, continuing";
 pub const RESUMED: &str = "Continued by the ";
+pub const SWITCHED: &str = "Limit reached, continuing with ";
 
 pub fn is_resume(text: &str) -> bool {
-    text == RESET || text.starts_with(RESUMED)
+    text == RESET || text.starts_with(RESUMED) || text.starts_with(SWITCHED)
 }
 
 fn woken(label: &str) -> Option<String> {
