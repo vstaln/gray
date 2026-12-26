@@ -1020,6 +1020,7 @@ fn export_conversation(
 
 const LAST_TURN_TOOL_TABS: usize = 8;
 const LAST_TURN_PAGE_LINES: usize = 4000;
+const LAST_TURN_TAB_CHARS: usize = 18;
 
 fn last_turn_lines(
     text: &str,
@@ -1044,6 +1045,29 @@ fn last_turn_lines(
             )
         })
         .collect()
+}
+
+fn last_turn_tab(name: &str, args: Option<&serde_json::Value>) -> String {
+    use gray_tools::shell::label::{core_command, headline};
+    let arg = |key: &str| args.and_then(|a| a.get(key)).and_then(|v| v.as_str());
+    let label = match (name, arg("command"), arg("path")) {
+        ("bash", Some(full), _) => core_command(headline(full)).command.to_string(),
+        (_, _, Some(path)) => {
+            let file = std::path::Path::new(path).file_name();
+            format!("{name} {}", file.unwrap_or_default().to_string_lossy())
+        }
+        _ => String::new(),
+    };
+    let label = label.lines().next().unwrap_or_default().trim();
+    if label.is_empty() {
+        return name.to_string();
+    }
+    let short: String = label.chars().take(LAST_TURN_TAB_CHARS).collect();
+    if short.len() < label.len() {
+        format!("{}…", short.trim_end())
+    } else {
+        short
+    }
 }
 
 fn last_turn_pages(messages: &[Message]) -> Vec<super::pager::PagerPage> {
@@ -1080,7 +1104,7 @@ fn last_turn_pages(messages: &[Message]) -> Vec<super::pager::PagerPage> {
         for block in &message.content {
             match block {
                 ContentBlock::ToolUse { id, name, args, .. } => {
-                    calls.insert(id.as_str(), (name.as_str(), args.to_string()));
+                    calls.insert(id.as_str(), (name.as_str(), args));
                 }
                 ContentBlock::ToolResult {
                     id,
@@ -1090,8 +1114,9 @@ fn last_turn_pages(messages: &[Message]) -> Vec<super::pager::PagerPage> {
                 } => {
                     let (name, args) = calls
                         .get(id.as_str())
-                        .map_or(("tool", ""), |(n, a)| (n, a.as_str()));
-                    let mut lines = last_turn_lines(args, width, theme.text_dim);
+                        .map_or(("tool", None), |(n, a)| (*n, Some(*a)));
+                    let shown = args.map(ToString::to_string).unwrap_or_default();
+                    let mut lines = last_turn_lines(&shown, width, theme.text_dim);
                     lines.push(Line::default());
                     let color = if *is_error {
                         theme.error
@@ -1099,7 +1124,7 @@ fn last_turn_pages(messages: &[Message]) -> Vec<super::pager::PagerPage> {
                         theme.text_body
                     };
                     lines.extend(last_turn_lines(content, width, color));
-                    tools.push((name.to_string(), lines));
+                    tools.push((last_turn_tab(name, args), lines));
                 }
                 _ => {}
             }

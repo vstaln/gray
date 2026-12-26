@@ -148,8 +148,18 @@ pub(crate) fn draw_pager(
     };
 
     let mut tabs: Vec<Span> = Vec::new();
-    for (i, p) in pages.iter().enumerate() {
-        if i > 0 {
+    let room = (inner.width as usize).saturating_sub(4);
+    let tab_w = |p: &PagerPage| Span::raw(p.tab.as_str()).width() + 4;
+    let first = (0..page)
+        .find(|&i| pages[i..=page].iter().map(tab_w).sum::<usize>() <= room + 2)
+        .unwrap_or(page);
+    let mut used = 0;
+    for (i, p) in pages.iter().enumerate().skip(first) {
+        used += tab_w(p);
+        if i > page && used > room + 2 {
+            break;
+        }
+        if i > first {
             tabs.push(Span::styled("  ", Style::default().bg(box_bg)));
         }
         tabs.push(Span::styled(
@@ -164,7 +174,7 @@ pub(crate) fn draw_pager(
             },
         ));
     }
-    let tabs_w: usize = tabs.iter().map(|s| s.content.chars().count()).sum();
+    let tabs_w: usize = tabs.iter().map(Span::width).sum();
     tabs.push(Span::styled(
         " ".repeat((inner.width as usize).saturating_sub(tabs_w + 3)),
         Style::default().bg(box_bg),
