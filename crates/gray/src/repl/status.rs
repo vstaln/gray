@@ -247,20 +247,18 @@ pub(crate) async fn handle_context_window(
                 emit(changes.join("  "), tui, true);
             }
         } else {
-            emit(
-                context_breakdown_text(config, &collect_parts(cwd, agent, tui)),
+            say(
                 tui,
-                false,
+                &context_breakdown_text(config, &collect_parts(cwd, agent, tui)),
             );
         }
         return;
     };
     let lower = val.trim().to_lowercase();
     if lower.is_empty() || lower == "status" || lower == "show" {
-        emit(
-            context_breakdown_text(config, &collect_parts(cwd, agent, tui)),
+        say(
             tui,
-            false,
+            &context_breakdown_text(config, &collect_parts(cwd, agent, tui)),
         );
         return;
     }
