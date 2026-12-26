@@ -52,6 +52,7 @@
 - **Plugins can add to more of the desktop app:** a tab in the side pane, a section under the chat list, something under an empty chat or a reply, an entry in a message's menu or the palette, and a section in Settings. Settings > Layout hides and moves them.
 - **Plugins have their own page in the desktop app.** Open a plugin to sign in, switch accounts, see what is left of your usage and change its settings. A plugin made of several parts has a switch for each.
 - **A reply in the terminal ends with the files it changed,** and `/undo` puts them back.
+- **Links in replies have an icon.** Known sites such as GitHub show their logo, other sites a globe, and links to files the same icon as file names.
 
 ### Changed
 - **The desktop app does about half the drawing work while a chat is busy.**
