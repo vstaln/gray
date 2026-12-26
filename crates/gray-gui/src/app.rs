@@ -127,6 +127,7 @@ fn lane_name(provider: &Value) -> String {
 }
 
 const LIVE_ENGINES: usize = 4;
+const SETTLE: Duration = Duration::from_millis(700);
 const EDITING: [&str; 6] = [
     "secondary-a",
     "secondary-c",
@@ -233,6 +234,7 @@ pub struct Ask {
     answers: Map<String, Value>,
     pub reply: Entity<InputState>,
     pub focus: FocusHandle,
+    disturbed: Instant,
     _sub: Subscription,
 }
 
@@ -3089,6 +3091,7 @@ impl Gray {
                     answers: Map::new(),
                     reply,
                     focus: cx.focus_handle(),
+                    disturbed: Instant::now(),
                     _sub: sub,
                 };
                 ask.preselect();
@@ -5647,7 +5650,7 @@ impl Gray {
     pub fn ask_key(
         &mut self,
         key: usize,
-        stroke: &Keystroke,
+        ev: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -5655,6 +5658,28 @@ impl Gray {
             return;
         };
         if !ask.focus.is_focused(window) {
+            return;
+        }
+        let stroke = &ev.keystroke;
+        let held = stroke.modifiers;
+        let plain = !(held.control || held.alt || held.platform);
+        let typed = stroke
+            .key_char
+            .clone()
+            .filter(|t| plain && !t.chars().any(char::is_control));
+        let steers = matches!(stroke.key.as_str(), "up" | "down" | "left" | "right");
+        if !steers && (ev.is_held || ask.disturbed.elapsed() < SETTLE) {
+            ask.disturbed = Instant::now();
+            if let Some((typed, side)) = typed.zip(self.side_of(key)) {
+                let text = self.typed_in(side, cx) + &typed;
+                self.talks[side].composer.update(cx, |c, cx| {
+                    c.set_value(text.clone(), window, cx);
+                    c.set_selected_range(text.len()..text.len(), cx);
+                });
+                if let Some(slot) = self.known(key).map(Conv::slot) {
+                    self.redraft(slot, text, cx);
+                }
+            }
             return;
         }
         let question = ask.question();
@@ -5679,11 +5704,7 @@ impl Gray {
                 if let Some(label) = picked.and_then(label) {
                     return self.toggle_answer(key, &label, window, cx);
                 }
-                let held = stroke.modifiers;
-                let typed = stroke.key_char.clone().filter(|_| {
-                    !(held.control || held.alt || held.platform) && question["no_other"] != true
-                });
-                if let Some(typed) = typed.filter(|t| !t.chars().any(char::is_control)) {
+                if let Some(typed) = typed.filter(|_| question["no_other"] != true) {
                     ask.reply.clone().update(cx, |r, cx| {
                         let text = format!("{}{typed}", r.value());
                         r.set_value(text.clone(), window, cx);
