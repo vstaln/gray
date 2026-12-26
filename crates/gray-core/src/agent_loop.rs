@@ -130,11 +130,12 @@ fn quota_flavored(e: &ProviderError) -> bool {
     QUOTA_WINDOW_HINTS.iter().any(|h| lower.contains(h))
 }
 
-const HOPELESS_HINTS: [&str; 7] = [
+const HOPELESS_HINTS: [&str; 8] = [
     "weekly usage",
     "weekly quota",
     "monthly usage",
     "monthly quota",
+    "subscription sharing usage limit",
     "content policy",
     "provider refusal",
     "usage polic",
