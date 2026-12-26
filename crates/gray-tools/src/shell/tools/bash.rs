@@ -186,7 +186,17 @@ impl Tool for BashTool {
 
     async fn execute(&self, ctx: &ToolContext, args: Value) -> ToolOutput {
         let ignored = ignored_arguments(&args);
+        let millis = args
+            .get("timeout")
+            .and_then(Value::as_u64)
+            .filter(|n| in_milliseconds(*n));
         let mut out = self.run(ctx, args).await;
+        if let Some(n) = millis {
+            out.content.push_str(&format!(
+                "\n[timeout {n} was read as milliseconds: {}s]",
+                timeout_seconds(n)
+            ));
+        }
         if let Some(names) = ignored {
             out.content
                 .push_str(&format!("\n[ignored unknown arguments: {names}]"));
@@ -199,6 +209,19 @@ fn accepted_arguments() -> String {
     format!(
         "Accepted: `command` (string, required), `timeout` (integer seconds, 1 to {MAX_TIMEOUT_SECS})"
     )
+}
+
+fn in_milliseconds(timeout: u64) -> bool {
+    timeout >= 10_000 && timeout.is_multiple_of(1000)
+}
+
+fn timeout_seconds(timeout: u64) -> u64 {
+    let secs = if in_milliseconds(timeout) {
+        timeout / 1000
+    } else {
+        timeout
+    };
+    secs.min(MAX_TIMEOUT_SECS)
 }
 
 fn ignored_arguments(args: &Value) -> Option<String> {
@@ -245,7 +268,7 @@ impl BashTool {
         }
         let explicit = match get_opt_u64(&args, "timeout") {
             Ok(Some(0)) => return bad_arguments("invalid argument 'timeout': must be at least 1"),
-            Ok(v) => v.map(|s| s.min(MAX_TIMEOUT_SECS)),
+            Ok(v) => v.map(timeout_seconds),
             Err(e) => return bad_arguments(&e.content),
         };
         if ctx.cancel.is_cancelled() {
