@@ -867,6 +867,7 @@ fn run_picker_sync(
 
                 let sel_running = filtered.get(sel).is_some_and(|&i| {
                     session_state(&summaries[i], &running) == SessionState::Running
+                        && store.open_holder_pid(&summaries[i].id) != Some(std::process::id())
                 });
                 let keys = if takeover.is_some() {
                     vec![("enter", "take over", true), ("esc", "back", true)]
