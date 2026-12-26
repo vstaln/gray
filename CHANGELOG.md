@@ -14,6 +14,7 @@
 - **Mermaid diagrams in replies are drawn in the desktop app,** in the colours of the theme. Choose Source under a diagram to read and copy its text.
 
 ### Changed
+- **The line above a finished reply in the desktop app is shorter.** Icons with counts replace the long sentence, which shows when you point at them. The cache miss note is quieter and rounds the cost to cents.
 - **The desktop app says what a monitor is watching.** Its description and running time sit above the message box, in place of "1 monitor" below it. Click it for the output and a Stop button.
 
 ## [0.3.0] - 2026-12-25

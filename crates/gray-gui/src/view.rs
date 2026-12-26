@@ -423,7 +423,7 @@ fn verb_icon(verb: Verb) -> GIcon {
         Verb::View => GIcon::File,
         Verb::List => GIcon::Folder,
         Verb::Search => GIcon::Search,
-        Verb::Edit | Verb::Write => GIcon::FileText,
+        Verb::Edit | Verb::Write => GIcon::Compose,
         Verb::Delete => GIcon::Minus,
         Verb::Fetch => GIcon::ExternalLink,
         Verb::Commit => GIcon::Check,
@@ -679,6 +679,7 @@ pub fn lanes_column(ink: &Ink) -> Stateful<Div> {
 }
 
 const HEADS_UP: &str = "Heads up";
+const CACHE_MISS: &str = "Cache miss";
 
 impl Gray {
     fn sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -2031,18 +2032,38 @@ impl Gray {
                     true => String::new(),
                     false => tally.said(),
                 };
+                let counts = tally.parts().into_iter().map(|(icon, n, _)| {
+                    h_flex()
+                        .flex_none()
+                        .gap(px(5.))
+                        .child(Icon::new(icon).size(px(13.)))
+                        .child(n.to_string())
+                });
                 let (added, removed) = turn
                     .edited
                     .files
                     .iter()
                     .fold((0usize, 0usize), |(a, d), (_, add, del)| (a + add, d + del));
                 s.when(!said.is_empty(), |s| {
-                    s.child(div().min_w_0().truncate().child(said))
+                    s.child(
+                        h_flex()
+                            .id(("tally", t))
+                            .min_w_0()
+                            .overflow_hidden()
+                            .pl(px(6.))
+                            .gap(px(12.))
+                            .text_size(ink.size(13.))
+                            .children(counts)
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(said.clone()).build(window, cx)
+                            }),
+                    )
                 })
                 .when(!turn.edited.files.is_empty(), |s| {
                     s.child(
                         h_flex()
                             .flex_none()
+                            .pl(px(4.))
                             .gap(px(5.))
                             .text_size(ink.size(12.))
                             .child(div().text_color(ink.add).child(format!("+{added}")))
@@ -2551,6 +2572,28 @@ impl Gray {
                 card(id("card").into(), text, ink, cx).into_any_element()
             }
             Kind::Notice { text, .. } if model::is_resume(text) => ruled(text.clone(), ink),
+            Kind::Notice { text, .. } if text.starts_with(CACHE_MISS) => {
+                let lit = self.find_lit(side, (t, i), text, ink);
+                h_flex()
+                    .items_start()
+                    .gap(px(8.))
+                    .text_size(ink.size(13.))
+                    .line_height(ink.size(20.))
+                    .text_color(ink.mute)
+                    .child(
+                        h_flex()
+                            .h(ink.size(20.))
+                            .flex_none()
+                            .text_color(ink.warn)
+                            .child(Icon::new(GIcon::Refresh).size(px(13.))),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .child(StyledText::new(text.clone()).with_highlights(lit)),
+                    )
+                    .into_any_element()
+            }
             Kind::Notice { level, text } => div()
                 .text_size(ink.size(14.))
                 .line_height(ink.size(22.))

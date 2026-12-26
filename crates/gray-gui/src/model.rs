@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use crate::app::IMAGES;
 use crate::git::Marks;
+use crate::icons::GIcon;
 use crate::shell::{self, Deeds, Verb};
 use crate::view::first_line;
 
@@ -1192,22 +1193,37 @@ impl Tally {
         }
     }
 
-    pub fn said(&self) -> String {
+    pub fn parts(&self) -> Vec<(GIcon, usize, &'static str)> {
         let parts = [
-            (self.thoughts, "thought", "thoughts"),
-            (self.commands, "command", "commands"),
-            (self.read, "file read", "files read"),
-            (self.edited, "file edit", "file edits"),
-            (self.commits, "commit", "commits"),
-            (self.searches, "search", "searches"),
-            (self.fetched, "page fetched", "pages fetched"),
-            (self.listed, "folder listed", "folders listed"),
-            (self.others, "other tool", "other tools"),
+            (GIcon::Effort, self.thoughts, "thought", "thoughts"),
+            (GIcon::SquareTerminal, self.commands, "command", "commands"),
+            (GIcon::File, self.read, "file read", "files read"),
+            (GIcon::Compose, self.edited, "file edit", "file edits"),
+            (GIcon::Check, self.commits, "commit", "commits"),
+            (GIcon::Search, self.searches, "search", "searches"),
+            (
+                GIcon::ExternalLink,
+                self.fetched,
+                "page fetched",
+                "pages fetched",
+            ),
+            (
+                GIcon::Folder,
+                self.listed,
+                "folder listed",
+                "folders listed",
+            ),
+            (GIcon::Settings, self.others, "other tool", "other tools"),
         ];
-        let parts = parts.iter().filter(|(n, ..)| *n > 0);
-        let parts: Vec<String> = parts
-            .map(|(n, one, many)| format!("{n} {}", if *n == 1 { one } else { many }))
-            .collect();
+        let parts = parts.into_iter().filter(|(_, n, ..)| *n > 0);
+        parts
+            .map(|(icon, n, one, many)| (icon, n, if n == 1 { one } else { many }))
+            .collect()
+    }
+
+    pub fn said(&self) -> String {
+        let parts = self.parts().into_iter();
+        let parts: Vec<String> = parts.map(|(_, n, what)| format!("{n} {what}")).collect();
         parts.join(", ")
     }
 }
