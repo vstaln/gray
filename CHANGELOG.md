@@ -43,14 +43,19 @@
 - **A sound for replies and questions while the desktop app is in the background.** Turn it on in Settings > General.
 - **Open project rules** in the desktop app's palette opens the `AGENTS.md` or `CLAUDE.md` that applies to the chat.
 - **Another model can take over when a usage limit is reached.** List the models in order in Settings > Accounts. The list starts empty, so nothing switches unless you add one. Limited accounts can also switch before the limit where the plugin supports it.
-- **Move a long command to the background** in the desktop app with the button beside Stop, which appears after 3 seconds.
+- **Move a long command to the background** in the desktop app with "Run in background" on the running step.
+- **Set the context limits from the message box in the desktop app.** Click the context figure to compact now, or to choose when a chat compacts and how large its context is.
 - **Math in replies is drawn in the desktop app.** Dollar amounts stay as text.
 - **Point at a link in a reply to see its address,** and search the list in Settings > Shortcuts.
 - **Steps that use a connected service show its logo in the desktop app**, for about 30 known names such as Neon, GitHub and Apify.
 - **Plugins can add to more of the desktop app:** a tab in the side pane, a section under the chat list, something under an empty chat or a reply, an entry in a message's menu or the palette, and a section in Settings. Settings > Layout hides and moves them.
-- **Plugins have their own page in the desktop app.** Open a plugin to sign in, switch accounts, see what is left of your usage and change its settings.
+- **Plugins have their own page in the desktop app.** Open a plugin to sign in, switch accounts, see what is left of your usage and change its settings. A plugin made of several parts has a switch for each.
+- **A reply in the terminal ends with the files it changed,** and `/undo` puts them back.
 
 ### Changed
+- **The desktop app does about half the drawing work while a chat is busy.**
+- **Commands that sign in to a provider open Settings > Accounts in the desktop app.** They used to send you to the terminal.
+- **`/copy` works without a clipboard tool.** It copies through the terminal, also inside tmux.
 - **The line above a finished reply in the desktop app is shorter.** Icons with counts replace the long sentence, which shows when you point at them. The cache miss note is quieter and rounds the cost to cents.
 - **The usage limit card in the desktop app matches the rest of Gray.** It is a flat panel with a hexagon gauge that fills until the limit resets.
 - **Failed commands are reported to the model as errors.** A non-zero exit, a kill or a timeout used to be marked as a successful call, with only the text saying otherwise. A search that finds nothing, a `diff` that finds a difference and a `test` that is false are answers and stay successful, also inside a pipe. The chat shows them as before.
