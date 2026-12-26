@@ -244,9 +244,13 @@ pub(crate) async fn begin(cwd: &Path, session: Option<&str>, at: usize) -> Optio
     .flatten()
 }
 
-pub(crate) async fn finish(start: Start, session: Option<&str>, messages: &[Message]) {
+pub(crate) async fn finish(
+    start: Start,
+    session: Option<&str>,
+    messages: &[Message],
+) -> Vec<String> {
     let Some(at) = (start.at..messages.len()).find(|&i| is_prompt(&messages[i])) else {
-        return;
+        return Vec::new();
     };
     let prompt = messages[at].text_content();
     let session = session.map(str::to_string);
@@ -258,6 +262,16 @@ pub(crate) async fn finish(start: Start, session: Option<&str>, messages: &[Mess
     .await;
     match files {
         Ok(Ok((start, end, files))) if !files.is_empty() => {
+            let scope = Path::new(&start.repo.scope);
+            let shown = files
+                .iter()
+                .map(|file| {
+                    Path::new(file)
+                        .strip_prefix(scope)
+                        .unwrap_or(Path::new(file))
+                })
+                .map(|file| file.display().to_string())
+                .collect();
             TURNS.lock().expect("undo lock").push(Turn {
                 session,
                 at,
@@ -267,10 +281,12 @@ pub(crate) async fn finish(start: Start, session: Option<&str>, messages: &[Mess
                 end,
                 files,
             });
+            return shown;
         }
         Ok(Err(e)) => log::warn!("snapshot capture failed: {e}"),
         _ => {}
     }
+    Vec::new()
 }
 
 pub(crate) struct Undo {
