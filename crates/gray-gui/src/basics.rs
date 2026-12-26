@@ -2,7 +2,7 @@ use std::fs::{File, OpenOptions, TryLockError, create_dir_all};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable, Sizable, v_flex};
 use gpui_kit::*;
@@ -23,29 +23,19 @@ const fn basic(key: &'static str, title: &'static str, usual: bool) -> Basic {
     Basic { key, title, usual }
 }
 
-const ENGINE: [Basic; 5] = [
+const ENGINE: [Basic; 4] = [
     basic(
         "commit_attribution",
         "Add a Co-Authored-By line to commits",
         false,
     ),
     basic("auto_update", "Auto-update after a restart", true),
-    basic("memory_auto", "Automatic memory after a restart", true),
     basic(
         "background_compaction",
         "Background compaction after a restart",
         true,
     ),
     basic("intro", "Play the intro", true),
-];
-
-const TERMINAL: [Basic; 2] = [
-    basic("terminal_title", "Show status in the terminal title", true),
-    basic(
-        "terminal_progress",
-        "Progress bar in the terminal tab",
-        true,
-    ),
 ];
 
 fn config() -> PathBuf {
@@ -116,6 +106,7 @@ impl Gray {
                 })
                 .collect()
         };
+        let engine = rows(&ENGINE);
         let busy = self.busy.contains("update");
         let update = Button::new("update-gray")
             .small()
@@ -126,7 +117,7 @@ impl Gray {
         v_flex()
             .child(section("Gray", ink))
             .child(row(version, update, ink))
-            .children(rows(&ENGINE))
+            .children(engine)
             .child(section("While you work", ink))
             .child(row(
                 "Notifications",
@@ -165,8 +156,6 @@ impl Gray {
                     ink,
                 )
             }))
-            .child(section("Terminal", ink))
-            .children(rows(&TERMINAL))
             .child(self.machine_rows(ink, cx))
     }
 }
