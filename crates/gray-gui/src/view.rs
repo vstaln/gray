@@ -2552,13 +2552,8 @@ impl Gray {
                     Button::new(("retry", t))
                         .ghost()
                         .xsmall()
-                        .child(
-                            div()
-                                .text_size(ink.size(12.))
-                                .text_color(ink.mute)
-                                .child("Retry"),
-                        )
-                        .tooltip("Run this turn again")
+                        .child(Icon::new(GIcon::Refresh).size(px(14.)).text_color(ink.mute))
+                        .tooltip("Try again")
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.at = side;
                             this.act(Act::Slash("retry".into()), window, cx)
