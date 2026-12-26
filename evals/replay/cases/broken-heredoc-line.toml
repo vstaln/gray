@@ -1,0 +1,2 @@
+calls = ["echo first\necho second\nif then\necho third"]
+want = ['first', 'second', 'line 3: syntax error', 'exit 2']

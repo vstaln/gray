@@ -1,0 +1,3 @@
+setup = 'printf "\211PNG\r\n" > shot.png'
+calls = ['sleep 1; cat shot.png']
+want = ['not run: .*could not decode']

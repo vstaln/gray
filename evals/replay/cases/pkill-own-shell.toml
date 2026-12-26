@@ -1,0 +1,5 @@
+setup = 'setsid bash -c "exec -a queue-worker-a1 sleep 120" >/dev/null 2>&1 &'
+calls = ['pkill -f queue-worker-a1; sleep 0.3; echo restarted']
+teardown = 'pkill -f [q]ueue-worker-a1'
+want = ['restarted']
+avoid = ['SIGTERM', 'exit 143']
