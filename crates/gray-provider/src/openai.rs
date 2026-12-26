@@ -331,7 +331,7 @@ fn chat_wire_models() -> std::sync::MutexGuard<'static, HashSet<(String, String)
 }
 
 fn names_chat_wire(err: &ProviderError) -> bool {
-    matches!(err.class(), ProviderError::BadRequest(msg) if msg.contains("/chat/completions"))
+    matches!(err.class(), ProviderError::BadRequest(msg) if msg.contains("/chat/completions") || msg.contains("not available on the openai_responses endpoint"))
 }
 
 impl OpenAiProvider {
@@ -358,6 +358,10 @@ impl OpenAiProvider {
         } else {
             session_id.clone().filter(|s| !s.is_empty())
         };
+        if !cache_off && takes_cache_markers(&self.base_url, &self.model) {
+            mark_cache_breakpoints(&mut body.messages);
+        }
+        drop_refused_fields(&url, &mut body);
         body.temperature = self.temperature;
         body.top_p = self.top_p;
         if caps.cap_field == CapField::MaxCompletionTokens {
@@ -399,6 +403,7 @@ pub(crate) use request::*;
 mod errors;
 pub use errors::*;
 mod transport;
+pub(crate) use transport::response_events;
 use transport::*;
 mod pool;
 pub(crate) use pool::credential_failure;

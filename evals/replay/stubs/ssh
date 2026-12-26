@@ -1,0 +1,5 @@
+#!/bin/bash
+while [[ $1 == -* ]]; do case $1 in -o|-p|-i|-l) shift 2;; *) shift;; esac; done
+shift
+[[ "$*" =~ (pkill|pgrep)\ -[a-z]*f[a-z]*\ [\'\"]?[a-zA-Z] ]] && [ "${BASH_REMATCH[1]}" = pkill ] && exit 255
+exec bash -c "$*"

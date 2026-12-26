@@ -129,6 +129,8 @@ pub struct Config {
 
     pub max_wall_secs: Option<u64>,
 
+    pub trajectory: Option<std::path::PathBuf>,
+
     pub bare: bool,
 
     pub background_compaction: bool,
@@ -397,11 +399,17 @@ impl Config {
             max_turns,
             max_cost_micros,
             max_wall_secs,
+            trajectory: cli.trajectory.clone(),
             bare,
             background_compaction,
             compaction_model,
         };
-        log::info!(target: "gray_config", "config resolved: model={:?}, base_url={}, api_key={}, context_window={:?}, bare={}, background_compaction={}", config.model, scrub_url(&config.base_url), config.api_key.as_deref().map(|_| "set").unwrap_or("unset"), config.context_window, config.bare, config.background_compaction);
+        let level = if bare {
+            log::Level::Debug
+        } else {
+            log::Level::Info
+        };
+        log::log!(target: "gray_config", level, "config resolved: model={:?}, base_url={}, api_key={}, context_window={:?}, bare={}, background_compaction={}", config.model, scrub_url(&config.base_url), config.api_key.as_deref().map(|_| "set").unwrap_or("unset"), config.context_window, config.bare, config.background_compaction);
         Ok(config)
     }
 

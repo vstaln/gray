@@ -62,21 +62,74 @@ impl RowShape {
     }
 }
 
-static SHAPES: OnceLock<RwLock<HashMap<String, Arc<RowShape>>>> = OnceLock::new();
+#[derive(Debug, Default, Clone)]
+pub(crate) struct ModelFacts {
+    pub shape: Option<Arc<RowShape>>,
+    pub efforts: Option<Vec<String>>,
+    pub reasoning: Option<bool>,
+    pub price_cliff: Option<u32>,
+}
 
-pub(crate) fn cache_row_shape(id: &str, variants: Vec<ModelVariant>, slots: Vec<ModelSlot>) {
-    let Ok(mut map) = SHAPES.get_or_init(Default::default).write() else {
-        return;
-    };
-    if variants.is_empty() && slots.is_empty() {
-        map.remove(id);
+type FactsByProvider = HashMap<String, HashMap<String, ModelFacts>>;
+
+static FACTS: OnceLock<RwLock<FactsByProvider>> = OnceLock::new();
+
+pub(crate) fn models_scope(config: &crate::Config) -> String {
+    if config.uses_plugin_credentials() {
+        super::catalog::plugin_models_key(&config.provider_id)
     } else {
-        map.insert(id.to_string(), Arc::new(RowShape { variants, slots }));
+        config.base_url.clone()
     }
 }
 
-pub(crate) fn row_shape(id: &str) -> Option<Arc<RowShape>> {
-    SHAPES.get()?.read().ok()?.get(id).cloned()
+pub(crate) fn note_facts(scope: &str, id: &str, note: impl FnOnce(&mut ModelFacts)) {
+    let scope = super::catalog::normalize_custom_base_url(scope);
+    if let Ok(mut all) = FACTS.get_or_init(Default::default).write() {
+        note(
+            all.entry(scope)
+                .or_default()
+                .entry(id.to_string())
+                .or_default(),
+        );
+    }
+}
+
+pub(crate) fn register_rows(scope: &str, rows: &[CachedRow]) {
+    let key = super::catalog::normalize_custom_base_url(scope);
+    if let Ok(mut all) = FACTS.get_or_init(Default::default).write() {
+        all.entry(key).or_default();
+    }
+    for row in rows {
+        row.register(scope);
+    }
+}
+
+pub(crate) fn model_facts(scope: &str, id: &str) -> Option<ModelFacts> {
+    let scope = super::catalog::normalize_custom_base_url(scope);
+    if scope.is_empty() {
+        return None;
+    }
+    let known = FACTS
+        .get_or_init(Default::default)
+        .read()
+        .ok()?
+        .contains_key(&scope);
+    if !known {
+        super::context::load_provider_model_list(&scope);
+    }
+    let all = FACTS.get()?.read().ok()?;
+    let rows = all.get(&scope)?;
+    rows.get(id)
+        .or_else(|| {
+            rows.iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(id))
+                .map(|(_, f)| f)
+        })
+        .cloned()
+}
+
+pub(crate) fn row_shape(scope: &str, id: &str) -> Option<Arc<RowShape>> {
+    model_facts(scope, id)?.shape
 }
 
 fn norm_level(level: &str) -> &str {
@@ -262,17 +315,23 @@ impl CachedRow {
         }
     }
 
-    pub(crate) fn register(&self) {
+    fn register(&self, scope: &str) {
         let CachedRow::Full(m) = self else {
             return;
         };
-        if m.declared {
-            if !m.reasoning_efforts.is_empty() {
-                super::context::cache_model_efforts(&m.id, m.reasoning_efforts.clone());
+        note_facts(scope, &m.id, |facts| {
+            if m.declared {
+                facts.reasoning = Some(!m.reasoning_efforts.is_empty());
+                facts.efforts =
+                    (!m.reasoning_efforts.is_empty()).then(|| m.reasoning_efforts.clone());
             }
-            super::context::cache_model_reasoning(&m.id, !m.reasoning_efforts.is_empty());
-        }
-        cache_row_shape(&m.id, m.variants.clone(), m.slots.clone());
-        super::context::cache_model_price_cliff(&m.id, m.price_cliff_tokens);
+            facts.shape = (!m.variants.is_empty() || !m.slots.is_empty()).then(|| {
+                Arc::new(RowShape {
+                    variants: m.variants.clone(),
+                    slots: m.slots.clone(),
+                })
+            });
+            facts.price_cliff = m.price_cliff_tokens;
+        });
     }
 }

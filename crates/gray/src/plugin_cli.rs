@@ -582,12 +582,8 @@ enum TrustGate {
 }
 
 fn native_on_path(name: &str) -> Option<PathBuf> {
-    native_in(&std::env::var_os("PATH")?, name)
-}
-
-fn native_in(paths: &std::ffi::OsStr, name: &str) -> Option<PathBuf> {
     let file = format!("gray-{name}{}", std::env::consts::EXE_SUFFIX);
-    std::env::split_paths(paths)
+    std::env::split_paths(&std::env::var_os("PATH")?)
         .map(|dir| dir.join(&file))
         .find(|candidate| candidate.is_file())
 }
@@ -801,21 +797,23 @@ async fn install_spec_body(
         }
     }
 
-    if let gray_pkg::ops::NameOrUrl::Name(name) = &parsed
-        && let Some(entry) = index_entry(name).await
-        && !entry.trusted()
-    {
+    let (name, unverified) = match &parsed {
+        gray_pkg::ops::NameOrUrl::Name(name) => {
+            let entry = index_entry(name).await;
+            (name, entry.is_some_and(|entry| !entry.trusted()))
+        }
+        gray_pkg::ops::NameOrUrl::Url(url) => {
+            (url, matches!(gate, TrustGate::Lines | TrustGate::Consent))
+        }
+    };
+    if unverified {
         let warning = format!(
             "warning: '{name}' is an unverified community plugin — installing runs third-party code with your permissions"
         );
         match gate {
-            TrustGate::Lines => {
-                lines.push(warning);
-                lines.push(
-                    "  (unverified — use `gray plugin install --yes <name>` in the CLI to confirm)"
-                        .to_string(),
-                );
-            }
+            TrustGate::Lines => anyhow::bail!(
+                "'{name}' is an unverified community plugin and nothing was installed. It would run third-party code with your permissions; to accept that, run `gray plugin install --yes {name}` on the command line"
+            ),
             TrustGate::Quiet => eprintln!("{warning}"),
             TrustGate::Consent => {
                 let reply = crate::ask::handle_ask(serde_json::json!({
@@ -1682,20 +1680,6 @@ async fn lazy_adopt(home: &Path, name: &str, lock: &mut LockFile) {
     }
 }
 
-pub(crate) fn forwardable_names() -> std::collections::BTreeSet<String> {
-    let mut names = std::collections::BTreeSet::new();
-    let Ok(home) = home() else {
-        return names;
-    };
-    if let Ok(lock) = load_lock(&home) {
-        names.extend(lock.plugins.into_keys());
-    }
-    if let Some((_, lock)) = user_home_lock(&home) {
-        names.extend(lock.plugins.into_keys());
-    }
-    names
-}
-
 fn alias_cli_target(
     home: &Path,
     lock: &LockFile,
@@ -2233,7 +2217,12 @@ pub async fn capture_slash(name: &str, args: &[String]) -> anyhow::Result<Option
     command
         .args(args)
         .env("GRAY_BIN", crate::update::exe_watch::on_disk_exe()?);
-    let bytes = match capture(command, std::time::Duration::from_secs(10)).await {
+    let ran = capture_output(command, std::time::Duration::from_secs(10)).await;
+    let ran = ran.and_then(|output| match output.refusal() {
+        Some(said) => Ok(said.into_bytes()),
+        None => output.checked(),
+    });
+    let bytes = match ran {
         Ok(bytes) => bytes,
         Err(e) => match &conflict_note {
             Some(note) => anyhow::bail!("{note}\n{e:#}"),
@@ -2450,6 +2439,47 @@ fn completion_table<'a>(
     cache.table.as_ref()
 }
 
+type CommandEntry = (String, String, Vec<(String, String)>);
+
+pub(crate) fn command_entries() -> Vec<CommandEntry> {
+    if slash_commands_off() {
+        return Vec::new();
+    }
+    let Ok(home) = home() else { return Vec::new() };
+    let user_home = gray_core::paths::gray_user_home();
+    let mut out = Vec::new();
+    let Ok(mut guard) = COMPLETIONS.lock() else {
+        return out;
+    };
+    let Some(table) = completion_table(&home, user_home.as_deref(), &mut guard) else {
+        return Vec::new();
+    };
+    for (_, name, desc) in gray_plugin::dynamic_commands() {
+        if !crate::repl::is_builtin_command(&name)
+            && !table.rows.iter().any(|r| r.command == name)
+            && !out
+                .iter()
+                .any(|(n, _, _): &(String, String, Vec<(String, String)>)| *n == name)
+        {
+            out.push((name, desc, Vec::new()));
+        }
+    }
+    for row in &table.rows {
+        let desc = row
+            .description
+            .clone()
+            .or_else(|| row.plugin_description.clone())
+            .unwrap_or_default();
+        let args = row
+            .args
+            .iter()
+            .map(|(arg, d)| (arg.clone(), d.clone().unwrap_or_default()))
+            .collect();
+        out.push((row.command.clone(), desc, args));
+    }
+    out
+}
+
 pub(crate) fn completions(query: &str) -> Vec<(String, String)> {
     if slash_commands_off() {
         return Vec::new();
@@ -2506,6 +2536,22 @@ pub(crate) struct PluginOutput {
 }
 
 impl PluginOutput {
+    fn refusal(&self) -> Option<String> {
+        if self.status.success() || !self.stdout.trim_ascii().is_empty() {
+            return None;
+        }
+        let said = String::from_utf8_lossy(&self.stderr);
+        let said = said.trim().strip_prefix("Error: ")?;
+        let mut chars = said.chars();
+        let first = chars.next().filter(|_| !said.contains('\n'))?;
+        Some(first.to_uppercase().chain(chars).collect())
+    }
+
+    fn checked(self) -> anyhow::Result<Vec<u8>> {
+        anyhow::ensure!(self.status.success(), "{}", self.failure());
+        Ok(self.stdout)
+    }
+
     pub(crate) fn failure(&self) -> String {
         fn tail(bytes: &[u8]) -> String {
             let text = String::from_utf8_lossy(bytes);
@@ -2598,13 +2644,4 @@ pub(crate) async fn capture_output(
             }
         }
     }
-}
-
-pub(crate) async fn capture(
-    command: tokio::process::Command,
-    ttl: std::time::Duration,
-) -> anyhow::Result<Vec<u8>> {
-    let output = capture_output(command, ttl).await?;
-    anyhow::ensure!(output.status.success(), "{}", output.failure());
-    Ok(output.stdout)
 }

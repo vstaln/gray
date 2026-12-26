@@ -108,8 +108,10 @@ pub(crate) fn continue_ghost(
 }
 
 pub(crate) fn footer_badge_visible(model: &str, snapshot: Option<bool>) -> bool {
-    snapshot
-        .unwrap_or_else(|| crate::setup::context::model_supports_reasoning(model) != Some(false))
+    snapshot.unwrap_or_else(|| {
+        let scope = crate::setup::context::active_models_scope();
+        crate::setup::context::model_supports_reasoning(&scope, model) != Some(false)
+    })
 }
 
 pub(crate) fn draw(tui: &mut Tui) -> anyhow::Result<()> {
@@ -203,7 +205,10 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
 
     let stream_tail: Vec<Line<'static>> = tui.stream_tail_rows(w);
     let needs_seam = needs_seam(&tui.transcript) && !tail_starts_blank(&stream_tail);
-    let dock_live = tui.status.is_some() || tui.hint_active().is_some();
+    let hint = tui.hint_active().map(str::to_string);
+    let dock_live = tui.status.is_some() || hint.is_some();
+    let status_hint_h =
+        u16::from(tui.status.is_some() && hint.is_some() && tui.hint_line.is_none());
     let tail_gap = tail_gap_h(dock_live, &stream_tail);
     let thinking_gap =
         tui.status.is_some() && stream_tail.is_empty() && tui.between_thinking_lines();
@@ -212,7 +217,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
     } else if tui.ask_modal.is_some() {
         u16::from(needs_seam)
     } else {
-        status_dock_h(dock_live, needs_seam, thinking_gap)
+        status_dock_h(dock_live, needs_seam, thinking_gap, status_hint_h)
     };
 
     let seam_h: u16 = u16::from(needs_seam);
@@ -222,9 +227,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
     } else {
         1 + n.min(3) as u16 + u16::from(n > 3) + 1
     };
-    let search_h: u16 = u16::from(
-        tui.search.is_some() || !matches!(tui.action, crate::composer::action::ActionState::Idle),
-    );
+    let search_h: u16 = u16::from(tui.search.is_some());
 
     let ask_est: u16 = tui
         .ask_modal
@@ -250,7 +253,13 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
 
     let chips = attachment_cells(&tui.attachments, &text);
     let bottom_notes: Option<String> = home.and_then(|h| h.quality_of_life).map(str::to_string);
-    let ibox = build_input_box(
+    let action_banner = tui.action.banner();
+    let action_inline = action_banner.is_some() && text.is_empty() && chips.is_empty();
+    let ghost = ghost.filter(|_| !action_inline);
+    let action_glyph = tui.action.prompt_glyph();
+    let inline_glyph = action_glyph.filter(|_| action_inline);
+    let action_below = action_banner.is_some() && !action_inline;
+    let mut ibox = build_input_box(
         &text,
         cursor,
         w,
@@ -260,8 +269,11 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
             ..h
         }),
         &chips,
-        tui.action.prompt_glyph(),
+        inline_glyph,
     );
+    if action_below {
+        ibox.add_action_row();
+    }
     let viewport = tui.terminal.viewport_area;
     let viewport_y = viewport.y;
     let notes_at_bottom = bottom_notes.is_some()
@@ -270,15 +282,11 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
     let ibox = if bottom_notes.is_none() || notes_at_bottom {
         ibox
     } else {
-        build_input_box(
-            &text,
-            cursor,
-            w,
-            ghost,
-            home,
-            &chips,
-            tui.action.prompt_glyph(),
-        )
+        let mut ibox = build_input_box(&text, cursor, w, ghost, home, &chips, inline_glyph);
+        if action_below {
+            ibox.add_action_row();
+        }
+        ibox
     };
     let asking = tui.ask_modal.is_some();
     let ask_gap = u16::from(asking);
@@ -407,7 +415,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
             uncached.map(|t| {
                 (
                     format!(
-                        "~{} uncached \u{b7} /continue to start fresh",
+                        "~{} uncached  /continue to start fresh",
                         crate::setup::format_context_length(t)
                     ),
                     crate::theme::theme().hue_orange,
@@ -526,28 +534,55 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
             };
             let mut spans = shimmer_spans(&label_text, elapsed);
 
+            let tool_running = tui.live_tools.iter().any(|t| t.running);
             let tps_suffix = match compaction_elapsed {
                 Some(_) => String::new(),
+                None if tool_running => String::new(),
                 None => super::live_tps_suffix(pill_turn_output, pill_streamed, tui.turn_stream_ms),
             };
-            let elapsed_str = format!("{:.1}s", elapsed.as_secs_f64());
-            let suffix = format!(" {elapsed_str}{pill_tok_suffix}{tps_suffix} (esc to interrupt)");
+            let elapsed_str = super::fmt_elapsed_compact(elapsed.as_secs());
+            let can_background = tui
+                .live_tools
+                .iter()
+                .any(|t| t.running && t.started.is_some_and(|s| s.elapsed().as_secs() >= 3))
+                && crate::host::background_source()
+                    .is_some_and(|(exec, ..)| exec.has_foreground_command());
+            let keys = if can_background {
+                "esc to interrupt  ctrl+b to background"
+            } else {
+                "esc to interrupt"
+            };
+            let room = (area.width as usize)
+                .saturating_sub(spans.iter().map(|s| display_width(&s.content)).sum());
+            let candidates = [
+                format!(" {elapsed_str}{pill_tok_suffix}{tps_suffix}  {keys}"),
+                format!(" {elapsed_str}{pill_tok_suffix}  {keys}"),
+                format!(" {elapsed_str}  {keys}"),
+                format!("  {keys}"),
+            ];
+            let suffix = candidates.into_iter().find(|c| display_width(c) <= room);
+            if suffix.is_none() {
+                spans.clear();
+            }
             spans.push(Span::styled(
-                suffix,
+                suffix.unwrap_or_else(|| format!(" {keys}")),
                 Style::default().fg(crate::theme::theme().tool_dim),
             ));
+            let y = status_y + seam_h + tail_h + u16::from(thinking_gap);
+            if let Some(hint) = hint.as_ref().filter(|_| status_hint_h > 0) {
+                frame.render_widget(
+                    Paragraph::new(Span::styled(
+                        format!(" {hint}"),
+                        Style::default().fg(crate::theme::theme().tool_dim),
+                    )),
+                    Rect::new(area.x, y, area.width, 1),
+                );
+            }
             frame.render_widget(
                 Paragraph::new(Line::from(spans)),
-                Rect::new(
-                    area.x,
-                    status_y + seam_h + tail_h + u16::from(thinking_gap),
-                    area.width,
-                    1,
-                ),
+                Rect::new(area.x, y + status_hint_h, area.width, 1),
             );
-        } else if let Some((shown, hint)) = &tui.hint
-            && shown.elapsed() < super::HINT_TTL
-        {
+        } else if let Some(hint) = &hint {
             let mut line = tui.hint_line.clone().unwrap_or_else(|| {
                 Line::from(Span::styled(
                     hint.clone(),
@@ -688,7 +723,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
                     }
                 }
             }
-            if let Some(badge) = tui.input_badge.as_deref() {
+            if let Some(badge) = tui.input_badge.as_deref().filter(|_| !action_inline) {
                 let badge = format!(" {badge} ");
                 let badge = badge.as_str();
                 let bw = display_width(badge) as u16;
@@ -723,42 +758,30 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
             }
         }
 
-        if let Some(banner) = tui.action.banner() {
-            let th = crate::theme::theme();
-            let (text, style) = match banner {
-                crate::composer::action::ActionBanner::Error(e) => {
-                    (format!(" {e}"), Style::default().fg(th.error))
-                }
-                crate::composer::action::ActionBanner::Running { text, hint } => {
-                    let hint_w = hint.chars().count();
-                    let hint_y = box_y + ibox.cur_row as u16;
-                    if !asking && ibox.cur_col + hint_w + 4 < ibox.width && hint_y < area.bottom() {
-                        let hint_x = area.x + (ibox.x + ibox.width - hint_w - 2) as u16;
-                        frame.render_widget(
-                            Paragraph::new(Span::styled(hint, Style::default().fg(th.text_dim))),
-                            Rect::new(hint_x, hint_y, hint_w as u16, 1),
-                        );
-                    }
-                    (format!(" {text}"), Style::default().fg(th.accent))
-                }
+        if let Some(banner) = action_banner.as_ref().filter(|_| !asking) {
+            let row = if action_inline {
+                ibox.cur_row
+            } else {
+                ibox.lead_h + ibox.band_h - 2
             };
-            let text: String = text.chars().take(ibox.width).collect();
-            let y = box_y.saturating_sub(1);
-            if y < area.bottom() {
-                let row = Rect::new(area.x, y, area.width, 1);
-                frame.render_widget(ratatui::widgets::Clear, row);
+            let y = box_y + row as u16;
+            let x = area.x + ibox.x as u16 + 3;
+            if let Some(glyph) = action_glyph.filter(|_| action_below && y < area.bottom()) {
                 frame.render_widget(
-                    Block::default().style(Style::default().bg(crate::theme::theme().surface_bg)),
-                    row,
+                    Paragraph::new(Span::styled(
+                        glyph,
+                        Style::default()
+                            .fg(crate::theme::theme().text_soft)
+                            .add_modifier(Modifier::BOLD),
+                    )),
+                    Rect::new(x - 2, y, 1, 1),
                 );
+            }
+            let w = ibox.width.saturating_sub(5);
+            if y < area.bottom() {
                 frame.render_widget(
-                    chrome_row(Line::from(Span::styled(text, style))),
-                    Rect::new(
-                        area.x + (ibox.x as u16).min(area.width),
-                        y,
-                        (ibox.width as u16).min(area.width),
-                        1,
-                    ),
+                    Paragraph::new(widgets::action_line(banner, w)),
+                    Rect::new(x, y, (w as u16).min(area.right().saturating_sub(x)), 1),
                 );
             }
         }
@@ -811,8 +834,9 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
             }
             let pop_w = (item_w as u16 + pad_x * 2)
                 .min(area.width.saturating_sub(4))
-                .max(30);
-            let inner_w = (pop_w - pad_x * 2) as usize;
+                .max(30)
+                .min(area.width);
+            let inner_w = pop_w.saturating_sub(pad_x * 2) as usize;
             let pop_h = panel_rows as u16;
             let pop_x = (area.x + ibox.x as u16).min(area.right().saturating_sub(pop_w));
             let pop_y = if home_drop {
@@ -850,10 +874,13 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
                 let item_y = pop_y + (i - start) as u16;
                 popup_hits.push((item_y, rect.x, rect.right(), i));
                 let is_sel = i == tui.sel;
-                let cmd_str = format!(" /{name} ");
-                let desc_str = format!(" {} ", brief(desc));
+                let cmd_str = row_label(name);
                 let swatch = theme_row_swatch(name);
-                let used_len = match_row_width(name, desc);
+                let swatch_w = swatch
+                    .iter()
+                    .flatten()
+                    .map(|s| display_width(&s.content))
+                    .sum::<usize>();
 
                 let marker = match (
                     i == start && hidden_above > 0,
@@ -864,7 +891,10 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
                     (false, true) => "↓",
                     (false, false) => "",
                 };
-                let pad_len = inner_w.saturating_sub(used_len + display_width(marker));
+                let room = inner_w
+                    .saturating_sub(display_width(&cmd_str) + swatch_w + display_width(marker));
+                let desc_str = crate::text_width::fit_chars(&format!(" {} ", brief(desc)), room);
+                let pad_len = room.saturating_sub(display_width(&desc_str));
                 let line_bg = if is_sel {
                     crate::theme::theme().accent
                 } else {
@@ -1107,6 +1137,9 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
                     break;
                 }
             }
+            if seg_width(&right_segs) + 2 > w {
+                right_segs = crate::statusline::clip(right_segs, w.saturating_sub(2));
+            }
             let left_segs =
                 crate::statusline::clip(left_segs, w.saturating_sub(seg_width(&right_segs) + 5));
             let left_len = 1 + seg_width(&left_segs);
@@ -1160,7 +1193,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
                 (box_y + ibox.cur_row as u16).min(area.y + area.height.saturating_sub(1)),
             )
         };
-        if !asking {
+        if !asking && !(action_inline && tui.search.is_none()) {
             frame.set_cursor_position(Position::new(cur_x, cur_y));
         }
         if let Some(alpha) = reveal {
@@ -1200,13 +1233,26 @@ fn chrome_row(line: Line<'static>) -> Paragraph<'static> {
         .block(Block::default().style(Style::default().bg(crate::theme::theme().surface_bg)))
 }
 
+fn row_label(name: &str) -> String {
+    const MAX: usize = 60;
+    let Some(path) = name.strip_prefix('@') else {
+        return format!(" /{name} ");
+    };
+    let chars = path.chars().count();
+    if chars <= MAX {
+        return format!(" {path} ");
+    }
+    let tail: String = path.chars().skip(chars - MAX + 1).collect();
+    format!(" …{tail} ")
+}
+
 fn match_row_width(name: &str, desc: &str) -> usize {
     let swatch = theme_row_swatch(name).map_or(0, |sw| {
         sw.iter()
             .map(|sp| display_width(sp.content.as_ref()))
             .sum::<usize>()
     });
-    display_width(&format!(" /{name} ")) + display_width(&format!(" {} ", brief(desc))) + swatch
+    display_width(&row_label(name)) + display_width(&format!(" {} ", brief(desc))) + swatch
 }
 
 fn brief(desc: &str) -> String {

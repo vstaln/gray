@@ -1,8 +1,8 @@
 use futures::StreamExt as _;
 
 use crate::agent::{
-    Agent, InputSubmit, ProviderError, ToolBefore, ToolContext, ToolOutput, salvage_partial_text,
-    thinking_block,
+    Agent, InputSubmit, LateContext, ProviderError, ToolBefore, ToolContext, ToolOutput,
+    salvage_partial_text, thinking_block,
 };
 use crate::agent_compact::{needs_pre_turn_compact, needs_soft_elide};
 use crate::agent_tools::{PendingToolCall, answer_pending_tools};
@@ -10,11 +10,17 @@ use crate::error::CoreError;
 use crate::event::{AgentEvent, CompactReason, StopReason, StreamEvent, Usage};
 use crate::message::{ChatRequest, ContentBlock, Message, Role, ThoughtSignature};
 
+const STEERS_PER_STEP: usize = 32;
+
 const MAX_CUTOFFS: u8 = 3;
+
+const PROJECT_CONTEXT: &str = "project-context";
+
+const CONTEXT_WAIT: std::time::Duration = std::time::Duration::from_millis(150);
 
 const CUTOFF_NUDGE: &str = "Your last response hit the output token limit. Do not apologize, recap, or repeat yourself. Break the remaining work into smaller pieces.";
 
-const OUTPUT_ROOM_CAP: usize = 32_000;
+const OUTPUT_ROOM_CAP: usize = 64_000;
 
 fn repair_args(schema: &serde_json::Value, args: serde_json::Value) -> serde_json::Value {
     use serde_json::Value;
@@ -68,14 +74,28 @@ const MAX_TURN_RETRIES: u8 = 8;
 
 const MAX_STREAM_STALL_RETRIES: u8 = 2;
 
+const STALL_HINTS: [&str; 3] = ["stream stalled", "request idle", "sent nothing"];
+
+fn retries_allowed(e: &ProviderError) -> u8 {
+    match silent_stall(e) {
+        true => MAX_STREAM_STALL_RETRIES,
+        false => MAX_TURN_RETRIES,
+    }
+}
+
 fn silent_stall(e: &ProviderError) -> bool {
-    matches!(e.class(), ProviderError::Stream(m) if m.contains("stream stalled"))
+    matches!(e.class(), ProviderError::Stream(m) if STALL_HINTS.iter().any(|h| m.contains(h)))
 }
 
 const MAX_TURN_RETRY_WAIT: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 
 fn retry_budget() -> std::time::Duration {
     std::time::Duration::from_secs(60)
+}
+
+fn waits_out_rate_limit(detail: &str) -> bool {
+    detail.starts_with("rate limited")
+        && !crate::agent::INTERACTIVE_SESSION.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 fn retry_give_up(detail: &str, retries: u8, waited: Option<std::time::Duration>) -> CoreError {
@@ -277,20 +297,38 @@ fn turn_retry_detail(e: &ProviderError, attempt: u8, already_shown: bool) -> Str
     } else {
         e.to_string()
     };
-    let mut detail = format!("{what} · retry {attempt}/{MAX_TURN_RETRIES}");
+    let mut detail = format!("{what} · retry {attempt}/{}", retries_allowed(e));
     if attempt >= MAX_STREAM_STALL_RETRIES && silent_stall(e) {
-        detail.push_str(
-            " — provider is holding the request but sending nothing; try /model to another route",
-        );
+        detail
+            .push_str(" — the provider accepted the request but sends nothing; try another model");
     }
     detail.chars().take(300).collect()
 }
 
-fn turn_retry_wait(e: &ProviderError, attempt: u8) -> Option<std::time::Duration> {
+fn turn_retry_wait(
+    e: &ProviderError,
+    attempt: u8,
+    retry_quota: bool,
+) -> Option<std::time::Duration> {
+    if !retry_quota && (matches!(e.class(), ProviderError::Quota { .. }) || quota_flavored(e)) {
+        return None;
+    }
     if attempt >= MAX_TURN_RETRIES {
         return None;
     }
     if silent_stall(e) && attempt >= MAX_STREAM_STALL_RETRIES {
+        return None;
+    }
+    if matches!(e.class(), ProviderError::Quota { .. })
+        && crate::agent::FALLBACK_READY.load(std::sync::atomic::Ordering::Relaxed)
+    {
+        return None;
+    }
+    let long_quota = matches!(
+        e.class(),
+        ProviderError::Quota { resets_in: Some(wait), .. } if *wait > retry_budget()
+    );
+    if long_quota && crate::agent::INTERACTIVE_SESSION.load(std::sync::atomic::Ordering::Relaxed) {
         return None;
     }
     if reset_clock_wait(&e.to_string()).is_some_and(|wait| wait > retry_budget()) {
@@ -315,6 +353,10 @@ pub(crate) const CONTAMINATED_SCRUB_MARKER: &str =
 
 const MASK_STALE_ROUNDS: usize = 10;
 
+const MASK_MIN_BYTES: usize = 2_048;
+
+const MASK_MIN_SAVED_TOKENS: usize = 4_096;
+
 impl Agent {
     pub(crate) fn scrubbed_messages(&self) -> Vec<Message> {
         if self.masked_prefix == 0 && self.contaminated.is_empty() {
@@ -330,37 +372,52 @@ impl Agent {
                 if idx >= self.masked_prefix {
                     return message.clone();
                 }
-                let content = message
-                    .content
-                    .iter()
-                    .map(|block| match block {
-                        ContentBlock::ToolResult {
-                            id,
-                            content,
-                            is_error,
-                            ..
-                        } if content.len() >= crate::compact::ARC_STUB_MIN_BYTES => {
-                            ContentBlock::ToolResult {
-                                id: id.clone(),
-                                content: crate::compact::tool_result_stub(
-                                    id,
-                                    content.len(),
-                                    self.session_id.as_deref(),
-                                ),
-                                is_error: *is_error,
-                                elapsed_ms: None,
-                            }
-                        }
-                        _ => block.clone(),
-                    })
-                    .collect();
-                Message {
-                    role: message.role,
-                    injected: message.injected,
-                    content,
-                }
+                self.masked(message)
             })
             .collect()
+    }
+
+    fn masked(&self, message: &Message) -> Message {
+        let content = message
+            .content
+            .iter()
+            .map(|block| match block {
+                ContentBlock::ToolResult {
+                    id,
+                    content,
+                    is_error,
+                    ..
+                } if content.len() >= MASK_MIN_BYTES => ContentBlock::ToolResult {
+                    id: id.clone(),
+                    content: crate::compact::tool_result_stub(
+                        id,
+                        content.len(),
+                        self.session_id.as_deref(),
+                    ),
+                    is_error: *is_error,
+                    elapsed_ms: None,
+                },
+                _ => block.clone(),
+            })
+            .collect();
+        Message {
+            role: message.role,
+            injected: message.injected,
+            content,
+        }
+    }
+
+    pub(crate) fn restore_mask(&mut self) {
+        use crate::prefix_guard::message_digest;
+        let Some(sent) = self.prefix_guard.last() else {
+            return;
+        };
+        let masked = self.messages.iter().enumerate().rposition(|(i, message)| {
+            sent.message_digest_at(i).is_some_and(|was| {
+                was != message_digest(message) && was == message_digest(&self.masked(message))
+            })
+        });
+        self.masked_prefix = masked.map_or(0, |i| i + 1);
     }
 
     fn stale_boundary(&self) -> usize {
@@ -374,12 +431,24 @@ impl Agent {
             .sum()
     }
 
-    pub fn mask_stale_tool_output(&mut self) {
+    pub fn mask_stale_tool_output(&mut self) -> usize {
         let boundary = self.stale_boundary();
-        if boundary > self.masked_prefix {
-            self.prefix_guard.expect_change("stale output mask");
+        if boundary <= self.masked_prefix {
+            return 0;
         }
-        self.masked_prefix = self.masked_prefix.max(boundary);
+        let stale = &self.messages[self.masked_prefix..boundary];
+        let kept: Vec<Message> = stale.iter().map(|m| self.masked(m)).collect();
+        let saved = crate::agent_compact::est_tokens(stale)
+            .saturating_sub(crate::agent_compact::est_tokens(&kept));
+        if saved < MASK_MIN_SAVED_TOKENS {
+            return 0;
+        }
+        let measured = self.estimate_tokens();
+        self.prefix_guard.expect_change("stale output mask");
+        self.masked_prefix = boundary;
+        self.context_usage = Some((measured.saturating_sub(saved), self.messages.len()));
+        self.warm_run = None;
+        saved
     }
 }
 
@@ -390,7 +459,112 @@ fn is_blank_input(msg: &Message) -> bool {
     })
 }
 
+fn context_prefix(source: &str) -> String {
+    if source == PROJECT_CONTEXT {
+        "[Context update]\n[project-context: replaces earlier project rules]\n".to_owned()
+    } else {
+        format!("[Context update]\n[{source}]\n")
+    }
+}
+
 impl Agent {
+    async fn gather_context(&mut self) {
+        self.place_late_context().await;
+        let deadline = tokio::time::Instant::now() + CONTEXT_WAIT;
+        let asked: Vec<_> = self
+            .hooks
+            .iter()
+            .filter(|h| h.is_global())
+            .filter(|h| {
+                !self
+                    .late_context
+                    .iter()
+                    .any(|late| late.source == h.context_source())
+            })
+            .map(|h| {
+                let source = h.context_source().to_owned();
+                let may_be_late =
+                    h.claims("prompt/context") && self.last_context(&source).is_some();
+                let hook = h.clone();
+                let answer = tokio::spawn(async move { hook.prompt_context().await });
+                (source, may_be_late, answer)
+            })
+            .collect();
+        for (source, may_be_late, mut answer) in asked {
+            let note = if may_be_late {
+                match tokio::time::timeout_at(deadline, &mut answer).await {
+                    Ok(note) => note,
+                    Err(_) => {
+                        self.late_context.push(LateContext {
+                            source,
+                            session: self.session_id.clone(),
+                            answer,
+                        });
+                        continue;
+                    }
+                }
+            } else {
+                answer.await
+            };
+            self.place_context(&source, note.ok().flatten());
+        }
+    }
+
+    async fn place_late_context(&mut self) {
+        for late in std::mem::take(&mut self.late_context) {
+            if late.session != self.session_id {
+                continue;
+            }
+            if late.answer.is_finished() {
+                let note = late.answer.await.ok().flatten();
+                self.place_context(&late.source, note);
+            } else {
+                self.late_context.push(late);
+            }
+        }
+    }
+
+    fn last_context(&self, source: &str) -> Option<&str> {
+        let prefix = context_prefix(source);
+        self.messages
+            .iter()
+            .rev()
+            .filter(|m| m.injected)
+            .flat_map(|m| m.content.iter().rev())
+            .find_map(|b| {
+                let ContentBlock::Text { text } = b else {
+                    return None;
+                };
+                text.strip_prefix(&prefix).or_else(|| {
+                    text.strip_prefix("[Context update]\n").filter(|old| {
+                        source == PROJECT_CONTEXT
+                            && old.starts_with("Project rules, outermost directory first")
+                    })
+                })
+            })
+    }
+
+    fn place_context(&mut self, source: &str, note: Option<String>) {
+        let project = source == PROJECT_CONTEXT;
+        let body = note.as_deref().unwrap_or_default().trim_end();
+        if !project && body.is_empty() {
+            return;
+        }
+        let previous = self.last_context(source);
+        if previous.is_none() && body.is_empty() {
+            return;
+        }
+        let body = if body.is_empty() {
+            "No project rules remain."
+        } else {
+            body
+        };
+        if previous != Some(body) {
+            let text = format!("{}{body}", context_prefix(source));
+            self.messages.push(Message::user_injected(text));
+        }
+    }
+
     fn collect_background_notifications(&mut self, ctx: &ToolContext) -> bool {
         let notices = self.executor.drain_notifications(ctx);
         let any = !notices.is_empty();
@@ -616,55 +790,7 @@ impl Agent {
         if let Some(hook) = self.checkpoint.clone() {
             hook(&self.messages, self.history_revision()).await;
         }
-        let notes = futures::future::join_all(
-            self.hooks
-                .iter()
-                .filter(|hook| hook.is_global())
-                .map(|hook| hook.prompt_context()),
-        )
-        .await;
-        for note in notes {
-            if let Some(text) = note
-                && !text.trim().is_empty()
-            {
-                let body = text.trim_end();
-                let sent = self.messages.iter().any(|message| {
-                    message.content.iter().any(|block| {
-                        matches!(block, ContentBlock::Text { text: seen }
-                        if seen
-                            .strip_prefix("[Context update]\n")
-                            .is_some_and(|old| {
-                                let old = old.trim_end();
-                                old == body || old.contains(body)
-                            }))
-                    })
-                });
-                if !sent {
-                    let seen: std::collections::HashSet<&str> = self
-                        .messages
-                        .iter()
-                        .flat_map(|m| m.content.iter())
-                        .filter_map(|b| match b {
-                            ContentBlock::Text { text } => text.strip_prefix("[Context update]\n"),
-                            _ => None,
-                        })
-                        .flat_map(str::lines)
-                        .map(str::trim)
-                        .filter(|l| l.len() >= 80)
-                        .collect();
-                    let fresh: Vec<&str> =
-                        body.lines().filter(|l| !seen.contains(l.trim())).collect();
-                    let note = fresh
-                        .iter()
-                        .any(|l| !l.trim().is_empty())
-                        .then(|| fresh.join("\n"));
-                    if let Some(note) = note {
-                        self.messages
-                            .push(Message::user_injected(format!("[Context update]\n{note}")));
-                    }
-                }
-            }
-        }
+        self.gather_context().await;
 
         for hook in &self.hooks {
             if let Some(text) = hook.agent_before_start().await {
@@ -688,16 +814,20 @@ impl Agent {
                 )));
             }
 
+            self.place_late_context().await;
             self.collect_background_notifications(&ctx);
             if std::mem::take(&mut jobs_note_due) {
                 self.surface_running_jobs(&ctx);
             }
 
-            if let Some(steer) = self.steer.clone()
-                && let Some(text) = steer()
-            {
-                emit!(AgentEvent::Steered { text: text.clone() });
-                self.messages.push(Message::user(text));
+            if let Some(steer) = self.steer.clone() {
+                for _ in 0..STEERS_PER_STEP {
+                    let Some(text) = steer() else {
+                        break;
+                    };
+                    emit!(AgentEvent::Steered { text: text.clone() });
+                    self.messages.push(Message::user(text));
+                }
             }
 
             if let Some(hook) = self.checkpoint.clone() {
@@ -747,6 +877,7 @@ impl Agent {
                     )
                 {
                     let before = (self.estimate_tokens(), self.messages.len());
+                    emit!(AgentEvent::Compacting);
                     match self.try_compact_pre_turn().await {
                         Ok(true) => {
                             let reason = self.ceiling_reason(before.0);
@@ -755,7 +886,8 @@ impl Agent {
                                 self.estimate_tokens(),
                                 before.1,
                                 self.messages.len(),
-                                reason
+                                reason,
+                                crate::agent_compact::last_summary(&self.messages)
                             ));
                             jobs_note_due = true;
                             continue;
@@ -1067,7 +1199,9 @@ impl Agent {
                         }
 
                         Ok(StreamEvent::StreamError { message, details }) => {
-                            retry_clock.get_or_insert_with(tokio::time::Instant::now);
+                            if !waits_out_rate_limit(&details) {
+                                retry_clock.get_or_insert_with(tokio::time::Instant::now);
+                            }
                             last_retry_err = Some(if details.is_empty() {
                                 message.clone()
                             } else {
@@ -1077,13 +1211,17 @@ impl Agent {
                         }
                         Err(e) => {
                             if !ctx.cancel.is_cancelled()
-                                && let Some(delay) = turn_retry_wait(&e, turn_retries)
+                                && let Some(delay) =
+                                    turn_retry_wait(&e, turn_retries, self.retry_quota)
                             {
-                                let reset_wait = provider_reset_hint(&e).is_some();
-                                if reset_wait {
+                                let fresh_clock = provider_reset_hint(&e).is_some()
+                                    || silent_stall(&e)
+                                    || waits_out_rate_limit(&e.to_string());
+                                let allowed = retries_allowed(&e);
+                                if fresh_clock {
                                     retry_clock = None;
                                 }
-                                let waited = if reset_wait {
+                                let waited = if fresh_clock {
                                     std::time::Duration::ZERO
                                 } else {
                                     retry_clock
@@ -1091,7 +1229,7 @@ impl Agent {
                                         .elapsed()
                                 };
                                 let remaining = retry_budget().saturating_sub(waited);
-                                if !reset_wait && remaining.is_zero() {
+                                if !fresh_clock && remaining.is_zero() {
                                     if !text_parts.is_empty() {
                                         salvage_partial_text(
                                             &mut self.messages,
@@ -1111,14 +1249,14 @@ impl Agent {
                                 }
                                 turn_retries += 1;
                                 last_retry_err = Some(e.to_string());
-                                let wait = if reset_wait {
+                                let wait = if fresh_clock {
                                     delay
                                 } else {
                                     delay.min(remaining)
                                 };
                                 log::warn!(
                                     target: "gray_agent",
-                                    "turn failed retryably; whole-turn retry {turn_retries}/{MAX_TURN_RETRIES} in {wait:?}: {e}"
+                                    "turn failed retryably; whole-turn retry {turn_retries}/{allowed} in {wait:?}: {e}"
                                 );
                                 let already_shown = matches!(
                                     events.last(),
@@ -1126,7 +1264,7 @@ impl Agent {
                                         if *details == e.to_string().chars().take(200).collect::<String>()
                                 );
                                 emit!(AgentEvent::stream_error(
-                                    format!("Retrying turn... {turn_retries}/{MAX_TURN_RETRIES}"),
+                                    format!("Retrying turn... {turn_retries}/{allowed}"),
                                     turn_retry_detail(&e, turn_retries, already_shown)
                                 ));
                                 if !wait.is_zero() {
@@ -1156,6 +1294,7 @@ impl Agent {
 
                             if e.should_compress() {
                                 let before = (self.estimate_tokens(), self.messages.len());
+                                emit!(AgentEvent::Compacting);
                                 match self.try_compact_budgeted().await {
                                     Ok(true) => {
                                         emit!(AgentEvent::compacted(
@@ -1163,7 +1302,8 @@ impl Agent {
                                             self.estimate_tokens(),
                                             before.1,
                                             self.messages.len(),
-                                            CompactReason::Overflow
+                                            CompactReason::Overflow,
+                                            crate::agent_compact::last_summary(&self.messages)
                                         ));
                                         jobs_note_due = true;
                                         continue 'turn;
@@ -1302,13 +1442,15 @@ impl Agent {
                     self.messages.pop();
                 }
                 let before = (self.estimate_tokens(), self.messages.len());
+                emit!(AgentEvent::Compacting);
                 if let Ok(true) = self.try_compact_budgeted().await {
                     emit!(AgentEvent::compacted(
                         before.0,
                         self.estimate_tokens(),
                         before.1,
                         self.messages.len(),
-                        CompactReason::Overflow
+                        CompactReason::Overflow,
+                        crate::agent_compact::last_summary(&self.messages)
                     ));
                     jobs_note_due = true;
                     if overflow_retry {
@@ -1387,7 +1529,8 @@ impl Agent {
                 }
                 self.emit_turn_end(&billed).await;
                 return Err(CoreError::Provider(format!(
-                    "model ended its turn with no text or tool call (stop={stop_reason:?})"
+                    "{} (stop={stop_reason:?})",
+                    crate::error::EMPTY_REPLY
                 )));
             }
 
@@ -1400,6 +1543,12 @@ impl Agent {
                 }
             } else {
                 cutoffs = 0;
+            }
+
+            if !tool_uses.is_empty()
+                && let Some(hook) = self.checkpoint.clone()
+            {
+                hook(&self.messages, self.history_revision()).await;
             }
 
             if tool_uses.is_empty() {
@@ -1555,11 +1704,7 @@ impl Agent {
                                 for hook in &self.hooks {
                                     hook.post_tool(name, &output).await;
                                 }
-                                emit!(AgentEvent::tool_result(
-                                    id.clone(),
-                                    output.content.clone(),
-                                    output.is_error,
-                                ));
+                                emit!(AgentEvent::tool_output(id.clone(), &output));
                                 self.messages.push(Message {
                                     role: Role::User,
                                     injected: false,
@@ -1654,11 +1799,7 @@ impl Agent {
                         for hook in &self.hooks {
                             hook.post_tool(name, &report).await;
                         }
-                        emit!(AgentEvent::tool_result(
-                            id.clone(),
-                            report.content.clone(),
-                            report.is_error,
-                        ));
+                        emit!(AgentEvent::tool_output(id.clone(), &report));
                         self.messages.push(Message {
                             role: Role::User,
                             injected: false,
@@ -1681,11 +1822,7 @@ impl Agent {
                     hook.post_tool(name, &output).await;
                 }
 
-                emit!(AgentEvent::tool_result(
-                    id.clone(),
-                    output.content.clone(),
-                    output.is_error,
-                ));
+                emit!(AgentEvent::tool_output(id.clone(), &output));
                 self.messages.push(Message {
                     role: Role::User,
                     injected: false,

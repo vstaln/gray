@@ -5,6 +5,12 @@ name: release
 # gray-stable-* and creates a GitHub Release. Tags containing '-' (e.g.
 # v0.2.0-beta.1) deploy the beta file instead — a pinned, named beta.
 #
+# dry run: push a dry-run/<name> branch, or start the workflow by hand. Every
+# build runs and keeps its artifacts; nothing is staged, promoted or published.
+#
+# A failed macOS desktop build leaves out only the macOS desktop files. The run
+# is marked failed, but the rest is still released.
+#
 # Matrix mirrors codex-rs: macos runner builds both darwin targets,
 # linux x86_64 via musl-tools, linux aarch64 via cross (docker).
 #
@@ -14,21 +20,23 @@ name: release
 # tarball + manifest over HTTP — readers never see a manifest pointing at a
 # half-published set after the manifest swap. Downloads during promotion may retry.
 #
-# Rollback: re-point the manifest at the previous set. Old tarballs are never
-# deleted by deploy, so: echo '<prev-ver>' | ssh <host> "tee
-# /var/www/gray/dl/latest-<channel>.txt". Manual single-leg uploads are
+# Rollback: file names carry no version, so a deploy overwrites the last set.
+# The finalize job first copies that set to dl/previous/<channel>/. To go back:
+# ssh <host> "cp -p /var/www/gray/dl/previous/<channel>/* /var/www/gray/dl/".
+# Installers are not in that copy. Manual single-leg uploads are
 # NOT atomic — re-run the finalize job after any manual upload.
 
 on:
   push:
-    branches: [main]
+    branches: [main, "dry-run/**"]
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-deploy
+  group: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && 'release-deploy' || format('release-dry-run-{0}', github.ref) }}
   cancel-in-progress: false
 
 jobs:
@@ -36,6 +44,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       channel: ${{ steps.meta.outputs.channel }}
+      deploy: ${{ steps.meta.outputs.deploy }}
     steps:
       - uses: actions/checkout@v4
       - name: resolve channel + version guard
@@ -43,6 +52,11 @@ jobs:
         shell: bash
         run: |
           CARGO_VER=$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)"/\1/')
+          GUI_VER=$(grep -m1 '^version' crates/gray-gui/Cargo.toml | sed 's/.*"\(.*\)"/\1/')
+          if [ "$GUI_VER" != "$CARGO_VER" ]; then
+            echo "::error::desktop app version $GUI_VER does not match $CARGO_VER"
+            exit 1
+          fi
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             TAG="${GITHUB_REF_NAME#v}"
             if [ "$TAG" != "$CARGO_VER" ]; then
@@ -53,6 +67,11 @@ jobs:
           else
             echo "channel=beta" >> "$GITHUB_OUTPUT"
           fi
+          DEPLOY=false
+          if [[ "$GITHUB_EVENT_NAME" == push && ( "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/tags/v* ) ]]; then
+            DEPLOY=true
+          fi
+          echo "deploy=$DEPLOY" >> "$GITHUB_OUTPUT"
 
   build-deploy:
     needs: meta
@@ -133,7 +152,7 @@ jobs:
         shell: bash
         run: |
           TAR=gray-${{ needs.meta.outputs.channel }}-${{ matrix.plat }}.tar.gz
-          tar czf "$TAR" -C target/${{ matrix.target }}/release gray
+          tar czf "$TAR" -C target/${{ matrix.target }}/release gray -C "$PWD" LICENSE THIRD_PARTY_NOTICES.md
           sha256sum "$TAR" > "SHA256SUMS-${{ matrix.plat }}"
           echo "TAR=$TAR" >> "$GITHUB_ENV"
 
@@ -145,10 +164,12 @@ jobs:
             SHA256SUMS-*
 
       - uses: ./.github/actions/deploy-key
+        if: needs.meta.outputs.deploy == 'true'
         with:
           key: ${{ secrets.DEPLOY_KEY }}
 
       - name: stage tarball on gray.alignment.id (manifest swaps last, in finalize)
+        if: needs.meta.outputs.deploy == 'true'
         shell: bash
         run: |
           CHANNEL="${{ needs.meta.outputs.channel }}"
@@ -221,10 +242,12 @@ jobs:
             SHA256SUMS-*
 
       - uses: ./.github/actions/deploy-key
+        if: needs.meta.outputs.deploy == 'true'
         with:
           key: ${{ secrets.DEPLOY_KEY }}
 
       - name: stage zip on gray.alignment.id (manifest swaps last, in finalize)
+        if: needs.meta.outputs.deploy == 'true'
         shell: bash
         run: |
           CHANNEL="${{ needs.meta.outputs.channel }}"
@@ -236,30 +259,137 @@ jobs:
             && rm -f /tmp/$TAR /tmp/SHA256SUMS-x86_64-windows"
 
 
+  # Desktop app. These jobs only upload workflow artifacts and never touch the
+  # server: finalize stages their files itself. It waits for the macOS legs but
+  # does not require them.
+  desktop-linux:
+    needs: [meta, build-deploy]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/gray-gui
+          key: desktop
+      - name: install GPUI build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libx11-xcb-dev libxcb1-dev libxcb-xkb-dev libfontconfig1-dev libfreetype-dev \
+            libvulkan-dev libegl1 libssl-dev libzstd-dev libasound2-dev clang
+      - name: build
+        working-directory: crates/gray-gui
+        run: cargo build --locked --release
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-x86_64-linux
+          path: cli
+      - name: package
+        run: |
+          mkdir -p cli/bin
+          tar -xzf cli/gray-*.tar.gz -C cli/bin gray
+          TAR=gray-gui-${{ needs.meta.outputs.channel }}-x86_64-linux.tar.gz
+          dist/desktop/package-linux.sh crates/gray-gui/target/release/gray-gui cli/bin/gray "$TAR" "${{ github.sha }}"
+          sha256sum "$TAR" > SHA256SUMS-gui-x86_64-linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-x86_64-linux
+          path: |
+            gray-gui-*.tar.gz
+            SHA256SUMS-gui-*
+
+  desktop-macos:
+    needs: [meta, build-deploy]
+    runs-on: macos-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            plat: aarch64-darwin
+          - target: x86_64-apple-darwin
+            plat: x86_64-darwin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/gray-gui
+          key: desktop-${{ matrix.target }}
+      - name: build
+        working-directory: crates/gray-gui
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+        run: cargo build --locked --release --target ${{ matrix.target }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-${{ matrix.plat }}
+          path: cli
+      - name: package (signs and notarises when the secrets exist)
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          mkdir -p cli/bin
+          tar -xzf cli/gray-*.tar.gz -C cli/bin gray
+          ZIP=gray-gui-${{ needs.meta.outputs.channel }}-${{ matrix.plat }}.zip
+          VER=$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)"/\1/')
+          dist/desktop/package-macos.sh crates/gray-gui/target/${{ matrix.target }}/release/gray-gui cli/bin/gray "$ZIP" "$VER"
+          shasum -a 256 "$ZIP" > SHA256SUMS-gui-${{ matrix.plat }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.plat }}
+          path: |
+            gray-gui-*.zip
+            SHA256SUMS-gui-*
+
   finalize:
-    needs: [meta, build-deploy, windows-release]
+    needs: [meta, build-deploy, windows-release, desktop-linux, desktop-macos]
     # No tag gate: beta (every main push) needs the manifest swap too.
+    if: >-
+      !cancelled() && needs.meta.outputs.deploy == 'true' &&
+      needs.build-deploy.result == 'success' && needs.windows-release.result == 'success' &&
+      needs.desktop-linux.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/deploy-key
         with:
           key: ${{ secrets.DEPLOY_KEY }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          path: desktop
+          merge-multiple: true
+      - name: stage desktop files beside the terminal ones
+        shell: bash
+        run: |
+          CHANNEL="${{ needs.meta.outputs.channel }}"
+          scp -i ~/.config/gray-deploy/key -o StrictHostKeyChecking=yes -o BatchMode=yes desktop/* opc@168.110.210.65:/var/www/gray/dl/.staging/$CHANNEL/${{ github.run_id }}/
       - name: promote staged set live, swap manifest last
         shell: bash
         run: |
           CHANNEL="${{ needs.meta.outputs.channel }}"
           VER=$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)"/\1/')
           SSH="ssh -i ~/.config/gray-deploy/key -o StrictHostKeyChecking=yes -o BatchMode=yes opc@168.110.210.65"
+          $SSH "cd /var/www/gray/dl && if [ -f latest-$CHANNEL-build.txt ] && [ \"\$(cat latest-$CHANNEL-build.txt)\" != '${{ github.sha }}' ]; then rm -rf previous/$CHANNEL && mkdir -p previous/$CHANNEL && cp -p gray-$CHANNEL-* SHA256SUMS-$CHANNEL latest-$CHANNEL.txt latest-$CHANNEL-build.txt previous/$CHANNEL/ && { cp -p gray-gui-$CHANNEL-* previous/$CHANNEL/ 2>/dev/null || true; }; fi"
           $SSH "cd /var/www/gray/dl/.staging/$CHANNEL/${{ github.run_id }} && cat SHA256SUMS-* > /tmp/SHA256SUMS-$CHANNEL && sha256sum -c /tmp/SHA256SUMS-$CHANNEL && install -m 644 /tmp/SHA256SUMS-$CHANNEL /var/www/gray/dl/SHA256SUMS-$CHANNEL"
           $SSH "cp /var/www/gray/dl/.staging/$CHANNEL/${{ github.run_id }}/gray-$CHANNEL-*.tar.gz /var/www/gray/dl/ && cp /var/www/gray/dl/.staging/$CHANNEL/${{ github.run_id }}/gray-$CHANNEL-*.zip /var/www/gray/dl/"
+          $SSH "rm -f /var/www/gray/dl/gray-gui-$CHANNEL-*-darwin.zip && cp /var/www/gray/dl/.staging/$CHANNEL/${{ github.run_id }}/gray-gui-$CHANNEL-* /var/www/gray/dl/"
           # install.ps1 fetches install-native.ps1 from beside itself on the site.
           scp -i ~/.config/gray-deploy/key -o StrictHostKeyChecking=yes -o BatchMode=yes dist/install.sh dist/install-core.sh dist/install.ps1 dist/install-core.ps1 dist/install-native.ps1 opc@168.110.210.65:/tmp/
           $SSH "cat /tmp/install.sh > /var/www/gray/install.sh && cat /tmp/install-core.sh > /var/www/gray/install-core.sh && cat /tmp/install.ps1 > /var/www/gray/install.ps1 && cat /tmp/install-core.ps1 > /var/www/gray/install-core.ps1 && cat /tmp/install-native.ps1 > /var/www/gray/install-native.ps1"
           echo "${{ github.sha }}" | $SSH "tee /var/www/gray/dl/latest-$CHANNEL-build.txt > /dev/null"
           echo "$VER" | $SSH "tee /var/www/gray/dl/latest-$CHANNEL.txt > /dev/null"
           echo "✓ latest-$CHANNEL.txt = $VER"
-          for f in ../install.sh ../install.ps1 ../install-native.ps1 ../install-core.sh ../install-core.ps1 gray-$CHANNEL-x86_64-linux.tar.gz gray-$CHANNEL-aarch64-linux.tar.gz gray-$CHANNEL-aarch64-darwin.tar.gz gray-$CHANNEL-x86_64-darwin.tar.gz gray-$CHANNEL-x86_64-windows.zip latest-$CHANNEL.txt SHA256SUMS-$CHANNEL latest-$CHANNEL-build.txt; do
+          for f in ../install.sh ../install.ps1 ../install-native.ps1 ../install-core.sh ../install-core.ps1 gray-$CHANNEL-x86_64-linux.tar.gz gray-$CHANNEL-aarch64-linux.tar.gz gray-$CHANNEL-aarch64-darwin.tar.gz gray-$CHANNEL-x86_64-darwin.tar.gz gray-$CHANNEL-x86_64-windows.zip $(cd desktop && ls gray-gui-*) latest-$CHANNEL.txt SHA256SUMS-$CHANNEL latest-$CHANNEL-build.txt; do
             if ! code=$(curl -sI -o /dev/null -w "%{http_code}" --retry 3 --retry-all-errors --max-time 30 "https://gray.alignment.id/dl/$f"); then
               echo "deploy published but verification failed: $f (curl transport error)"; exit 1
             fi
@@ -268,8 +398,10 @@ jobs:
           echo "✓ live: https://gray.alignment.id/dl/latest-$CHANNEL.txt"
 
   publish:
-    needs: [build-deploy, windows-release, finalize]
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [meta, finalize]
+    if: >-
+      !cancelled() && needs.meta.outputs.deploy == 'true' &&
+      startsWith(github.ref, 'refs/tags/v') && needs.finalize.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write

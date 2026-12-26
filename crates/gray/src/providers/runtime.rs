@@ -85,6 +85,9 @@ impl ProviderRuntime {
                 anyhow::anyhow!("provider {:?} failed to start: {e:#}", installed.plugin)
             })?;
         plugin.set_capabilities(vec![super::registry::PROVIDER_CAPABILITY.to_string()]);
+        plugin
+            .set_host_handler(crate::host::provider_handler())
+            .await;
         let rpc = SidecarProviderRpc::new(installed.clone(), plugin);
         Ok(Self { installed, rpc })
     }

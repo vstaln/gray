@@ -6,7 +6,7 @@ use crate::compact::{
 };
 use crate::error::CoreError;
 use crate::event::Usage;
-use crate::message::{ContentBlock, Message, ToolDef};
+use crate::message::{Message, ToolDef};
 
 pub fn summary_with_records(summary: &str, records: &crate::records::Records) -> Message {
     if records.is_empty() {
@@ -24,6 +24,20 @@ pub fn summary_message(summary: &str) -> Message {
     Message::user_injected(format!(
         "{SUMMARY_ENVELOPE_PREFIX}\n\n<summary>\n{s}\n</summary>"
     ))
+}
+
+pub fn summary_in(message: &Message) -> Option<String> {
+    let text = crate::records::text_of(message);
+    let (_, rest) = text
+        .strip_prefix(SUMMARY_ENVELOPE_PREFIX)?
+        .split_once("<summary>\n")?;
+    let end = rest.rfind("\n</summary>").unwrap_or(rest.len());
+    Some(rest[..end].to_string())
+}
+
+pub fn last_summary(messages: &[Message]) -> String {
+    let mut found = messages.iter().rev().filter_map(summary_in);
+    found.next().unwrap_or_default()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,17 +169,25 @@ impl Agent {
         &mut self,
         summary: &str,
         anchor: Option<Message>,
-        tail: Vec<Message>,
+        mut tail: Vec<Message>,
         cut: usize,
+        keep: Option<usize>,
     ) -> bool {
         if summary.trim().is_empty() {
             return false;
         }
-        let mut next = Vec::with_capacity(tail.len() + 2);
-        if let Some(anchor) = anchor {
-            next.push(anchor);
-        }
         let cut = cut.min(self.messages.len());
+        let own = crate::own_messages::carry(
+            &self.messages,
+            cut,
+            &tail,
+            anchor.is_some(),
+            crate::own_messages::budget(keep, self.context_window, self.compact_ceiling),
+        );
+        tail.retain(|m| !crate::own_messages::is_carrier(m));
+        let mut next = Vec::with_capacity(tail.len() + 3);
+        next.extend(anchor);
+        next.extend(own);
         let records = crate::records::build(&self.messages[..cut]);
         let at = next.len();
         next.push(summary_with_records(summary, &records));
@@ -219,7 +241,13 @@ impl Agent {
                         let apply_started = std::time::Instant::now();
                         let tail = self.messages[held.covered..].to_vec();
                         if self
-                            .apply_compaction(&summary, held.anchor.clone(), tail, held.covered)
+                            .apply_compaction(
+                                &summary,
+                                held.anchor.clone(),
+                                tail,
+                                held.covered,
+                                self.compact_keep,
+                            )
                             .await
                         {
                             log::info!(
@@ -280,7 +308,7 @@ impl Agent {
         let (summary, spent) = run_compaction_summary(prepared.request).await?;
         self.unbilled.accumulate(&spent);
         if self
-            .apply_compaction(&summary, prepared.anchor, tail, cut)
+            .apply_compaction(&summary, prepared.anchor, tail, cut, retained_budget)
             .await
         {
             Ok(Some(summary))
@@ -365,6 +393,8 @@ pub(crate) async fn run_compaction_summary(
     .await
 }
 
+const CLIP_LEVELS: [usize; 3] = [4_000, 800, 200];
+
 async fn fallback_compaction_summary(
     provider: Arc<dyn Provider>,
     session_id: Option<String>,
@@ -374,43 +404,40 @@ async fn fallback_compaction_summary(
     instructions: Option<String>,
     records_index: Option<String>,
 ) -> Result<(String, Usage), CoreError> {
-    let mut messages = candidate.clone();
-    messages.push(crate::compact::trigger_message_with(
-        instructions.as_deref(),
-        records_index.as_deref(),
-    ));
-    match complete_isolated_detached(
-        provider.clone(),
-        session_id.clone(),
-        system.clone(),
-        messages,
-        tools.clone(),
-        false,
-    )
-    .await
-    {
-        Err(error)
-            if matches!(error.class(), CoreError::ContextOverflow(_))
-                && candidate
-                    .iter()
-                    .flat_map(|message| &message.content)
-                    .any(|block| {
-                        matches!(
-                            block,
-                            ContentBlock::Image { .. } | ContentBlock::Media { .. }
-                        )
-                    }) =>
-        {
-            let mut text_only = candidate;
-            crate::compact::stub_all_media(&mut text_only);
-            text_only.push(crate::compact::trigger_message_with(
-                instructions.as_deref(),
-                records_index.as_deref(),
-            ));
-            complete_isolated_detached(provider, session_id, system, text_only, tools, false).await
-        }
-        result => result,
+    let ask = |mut messages: Vec<Message>| {
+        messages.push(crate::compact::trigger_message_with(
+            instructions.as_deref(),
+            records_index.as_deref(),
+        ));
+        complete_isolated_detached(
+            provider.clone(),
+            session_id.clone(),
+            system.clone(),
+            messages,
+            tools.clone(),
+            false,
+        )
+    };
+    let too_long = |result: &Result<(String, Usage), CoreError>| matches!(result, Err(error) if matches!(error.class(), CoreError::ContextOverflow(_)));
+    let mut result = ask(candidate.clone()).await;
+    if !too_long(&result) {
+        return result;
     }
+    let mut shorter = candidate;
+    if crate::compact::stub_all_media(&mut shorter) > 0 {
+        result = ask(shorter.clone()).await;
+    }
+    for most in CLIP_LEVELS {
+        if !too_long(&result) {
+            break;
+        }
+        if crate::compact::clip_long_text(&mut shorter, most) == 0 {
+            continue;
+        }
+        log::info!(target: "gray_agent", "compaction: summary request too long, clipped to {most} characters per block");
+        result = ask(shorter.clone()).await;
+    }
+    result
 }
 
 pub fn estimate_message_tokens(m: &Message) -> usize {

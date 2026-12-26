@@ -1,13 +1,15 @@
 pub(crate) mod events;
+pub(crate) mod history;
 pub mod protocol;
 mod requests;
+mod rewind;
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
 
@@ -20,7 +22,10 @@ use gray_core::agent::Agent;
 use gray_core::event::Usage;
 use gray_core::message::Message;
 
-pub(crate) use events::{emit, emit_ask, emit_say, emit_say_lines};
+pub(crate) use events::{
+    emit, emit_ask, emit_panel, emit_picker, emit_say, emit_say_card, emit_say_in_turn,
+    emit_say_lines, feed_output,
+};
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 pub(crate) static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -35,6 +40,115 @@ pub(crate) static CURRENT_REQ: Mutex<Option<Value>> = Mutex::new(None);
 pub(crate) static TURN_STATE_SLOT: Mutex<StdioTurnState> = Mutex::new(StdioTurnState::Idle);
 pub(crate) static CURRENT_SESSION: Mutex<Option<String>> = Mutex::new(None);
 pub(crate) static LAST_USAGE: Mutex<Option<Usage>> = Mutex::new(None);
+static CACHED_AT: Mutex<Option<SystemTime>> = Mutex::new(None);
+static LAST_SENT: Mutex<Option<(SystemTime, Option<String>, String)>> = Mutex::new(None);
+static WARMED: Mutex<Option<gray_core::cache_warm::WarmRefreshed>> = Mutex::new(None);
+
+type Tracked = (Option<String>, crate::cache::CacheTracker);
+static TRACKED: Mutex<Option<Tracked>> = Mutex::new(None);
+
+fn tracked<T>(with: impl FnOnce(&mut crate::cache::CacheTracker) -> T) -> T {
+    let session = lock(&CURRENT_SESSION).clone();
+    let mut held = lock(&TRACKED);
+    if held.as_ref().is_none_or(|(of, _)| *of != session) {
+        *held = None;
+    }
+    let (_, tracker) = held.get_or_insert_with(|| (session, Default::default()));
+    with(tracker)
+}
+
+pub(crate) fn note_cached(usage: &Usage, model: &str) -> Option<crate::cache::CacheMiss> {
+    let sid = lock(&CURRENT_SESSION).clone();
+    *lock(&LAST_SENT) = Some((SystemTime::now(), sid, model.to_string()));
+    if usage.is_context_only() {
+        return None;
+    }
+    let now = std::time::Instant::now();
+    *lock(&CACHED_AT) = usage.reports_cache().then(SystemTime::now);
+    let warmed = lock(&WARMED).as_ref().and_then(|cell| *lock(cell));
+    let rate = crate::setup::get_model_rate(model);
+    tracked(|tracker| {
+        if let Some(at) = warmed {
+            tracker.note_warm(at);
+        }
+        tracker.note(usage, model, rate, now)
+    })
+}
+
+pub(crate) fn note_prefix_change(cause: &str) {
+    tracked(|tracker| tracker.note_prefix_change(cause.to_string()));
+}
+
+static COMPACTING: AtomicBool = AtomicBool::new(false);
+
+fn begin_compaction() {
+    COMPACTING.store(true, Ordering::Relaxed);
+    emit(Event::Compacting, json!({}));
+}
+
+pub(crate) fn end_compaction() {
+    if COMPACTING.swap(false, Ordering::Relaxed) {
+        emit(Event::CompactSkipped, json!({}));
+    }
+}
+
+pub(crate) fn compacting(messages: &[gray_core::Message]) -> (usize, usize) {
+    if is_active() {
+        begin_compaction();
+    }
+    let tokens = crate::compact::estimate_context_tokens(messages, None);
+    (tokens, messages.len())
+}
+
+pub(crate) fn compacted(
+    before: (usize, usize),
+    messages: &[gray_core::Message],
+    reason: &'static str,
+) {
+    if !is_active() {
+        return;
+    }
+    COMPACTING.store(false, Ordering::Relaxed);
+    forget_cached();
+    let summary = gray_core::agent_compact::last_summary(messages);
+    events::emit(
+        protocol::Event::Compacted,
+        json!({
+            "tokens_before": before.0,
+            "tokens_after": crate::compact::estimate_context_tokens(messages, None),
+            "messages_before": before.1,
+            "messages_after": messages.len(),
+            "reason": reason,
+            "summary": events::disclose(&summary, events::SUMMARY_CAP),
+        }),
+    );
+}
+
+pub(crate) fn forget_cached() {
+    tracked(|tracker| tracker.reset());
+}
+
+pub(crate) fn set_warm_source(cell: gray_core::cache_warm::WarmRefreshed) {
+    *lock(&WARMED) = Some(cell);
+}
+
+pub(crate) fn cache_left() -> Option<std::time::Duration> {
+    let used = (*lock(&CACHED_AT))?;
+    let warmed = lock(&WARMED).as_ref().and_then(|cell| *lock(cell));
+    let idle = used.elapsed().unwrap_or_default();
+    crate::cache::cache_ttl()
+        .checked_sub(warmed.map_or(idle, |warmed| idle.min(warmed.elapsed())))
+        .filter(|left| !left.is_zero())
+}
+
+pub(crate) fn cache_warmed() {
+    *lock(&CACHED_AT) = Some(SystemTime::now());
+    tracked(|tracker| tracker.note_warm(std::time::Instant::now()));
+    emit(
+        Event::Cache,
+        json!({"cache_left_ms": cache_left().map(|left| left.as_millis() as u64)}),
+    );
+}
 
 pub(crate) fn is_turn_active() -> bool {
     matches!(*lock(&TURN_STATE_SLOT), StdioTurnState::Running { .. })
@@ -78,11 +192,17 @@ pub(crate) fn is_active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }
 
+fn is_command(text: &str) -> bool {
+    text.starts_with('/')
+        && !crate::composer::transcript::is_command_prompt(text)
+        && !matches!(repl::parse_command(text), repl::ReplCommand::Prompt(_))
+}
+
 pub(crate) fn take_steer() -> Option<String> {
     let item = {
         let mut q = lock(&STEER_QUEUE);
         match q.front() {
-            Some((_, images, _)) if images.is_empty() => q.pop_front(),
+            Some((text, images, _)) if images.is_empty() && !is_command(text) => q.pop_front(),
             _ => None,
         }
     };
@@ -93,6 +213,22 @@ pub(crate) fn take_steer() -> Option<String> {
     }
     emit_result(&req, true, json!({"steered": true}));
     Some(text)
+}
+
+fn unqueue(v: &Value, id: &Value) {
+    let asked = v["requests"].as_array().cloned().unwrap_or_default();
+    let mut removed = Vec::new();
+    lock(&STEER_QUEUE).retain(|(_, _, req)| {
+        let back = asked.contains(req);
+        if back {
+            removed.push(req.clone());
+        }
+        !back
+    });
+    for req in &removed {
+        emit_result(req, true, json!({"unqueued": true}));
+    }
+    emit_result(id, true, json!({"removed": removed}));
 }
 
 fn push_queued(text: String, images: Vec<PathBuf>, req: Value) {
@@ -109,6 +245,7 @@ pub(crate) struct Session {
     pub hide_thinking: bool,
     pub resumable: bool,
     pub quit: bool,
+    expiry_tried: Option<SystemTime>,
 }
 
 impl Session {
@@ -123,6 +260,7 @@ impl Session {
             hide_thinking,
             resumable: false,
             quit: false,
+            expiry_tried: None,
         }
     }
 
@@ -131,6 +269,10 @@ impl Session {
             .as_ref()
             .map(|s| s.session_id.as_str().to_string())
     }
+}
+
+pub(crate) fn set_session(id: &str) {
+    *lock(&CURRENT_SESSION) = Some(id.to_string());
 }
 
 fn sync_session(sess: &Session) {
@@ -153,12 +295,21 @@ fn parse_attachments(v: &Value) -> Vec<PathBuf> {
 fn command_line(v: &Value) -> String {
     let line = v.get("line").and_then(|l| l.as_str()).unwrap_or("").trim();
     if line.is_empty() {
-        String::new()
-    } else if line.starts_with('/') {
+        return String::new();
+    }
+    let mut base = if line.starts_with('/') {
         line.to_string()
     } else {
         format!("/{line}")
+    };
+    if let Some(pick) = v.get("pick").and_then(|p| p.as_str()) {
+        let quoted = shlex::try_quote(pick)
+            .map(|q| q.into_owned())
+            .unwrap_or_else(|_| format!("'{}'", pick.replace('\'', "'\\''")));
+        base.push_str(" --pick ");
+        base.push_str(&quoted);
     }
+    base
 }
 
 fn emit_result(id: &Value, ok: bool, extra: Value) {
@@ -181,6 +332,7 @@ fn route_incoming(tx: &tokio::sync::mpsc::UnboundedSender<Value>, v: Value) {
     match Request::parse(&ty) {
         Some(Request::Interrupt) => requests::interrupt(&id),
         Some(Request::Approve) => requests::approve(&v, &id),
+        Some(Request::Unqueue) => unqueue(&v, &id),
         Some(Request::Steer) => {
             let text = v
                 .get("text")
@@ -194,6 +346,21 @@ fn route_incoming(tx: &tokio::sync::mpsc::UnboundedSender<Value>, v: Value) {
             }
             push_queued(text, images, id.clone());
             emit_result(&id, true, json!({"queued": true}));
+        }
+        Some(Request::Jobs) => requests::jobs(&id),
+        Some(Request::StopJob) => requests::stop_job(&v, &id),
+        Some(Request::Accounts) => requests::accounts(v, id),
+        Some(Request::Account) => requests::account(v, id),
+        Some(Request::ChatAccount) => requests::chat_account(&v, &id),
+        Some(Request::Spend) => requests::spend(id),
+        Some(Request::Fallbacks) => requests::fallbacks(&v, &id),
+        Some(Request::Background) => requests::background(&id),
+        Some(Request::Rewind) if is_turn_active() => {
+            emit_result(
+                &id,
+                false,
+                json!({"error": "a turn is running; stop it first"}),
+            );
         }
         Some(req @ (Request::Prompt | Request::Command)) if is_turn_active() => {
             let text = if req == Request::Prompt {
@@ -209,6 +376,14 @@ fn route_incoming(tx: &tokio::sync::mpsc::UnboundedSender<Value>, v: Value) {
             } else {
                 Vec::new()
             };
+            if text.trim().is_empty() && images.is_empty() {
+                let error = match req {
+                    Request::Prompt => "prompt needs text",
+                    _ => "command needs line",
+                };
+                emit_result(&id, false, json!({"error": error}));
+                return;
+            }
             push_queued(text, images, id.clone());
             emit_result(&id, true, json!({"queued": true}));
         }
@@ -236,10 +411,18 @@ async fn run_turn(
     let turn_cancel = repl::TurnCancel::arm();
     begin_turn_state(turn_id.clone());
 
-    emit(
-        Event::TurnStart,
-        json!({"turn_id": turn_id, "prompt": text}),
-    );
+    let mut start = json!({"turn_id": turn_id, "prompt": text});
+    if req.is_null() || crate::composer::transcript::is_command_prompt(&text) {
+        let mut files = images.clone();
+        for path in repl::attachments::extract_inline_image_paths(&text, cwd) {
+            if !files.contains(&path) {
+                files.push(path);
+            }
+        }
+        let files = files.iter().map(|p| p.display().to_string()).collect();
+        start["items"] = json!(history::asked(&text, files));
+    }
+    emit(Event::TurnStart, start);
 
     if config.model.is_none() && sess.agent.is_none() {
         emit_say(
@@ -274,6 +457,7 @@ async fn run_turn(
     ))
     .await;
 
+    end_compaction();
     let interrupted = end_turn_state();
     turn_cancel.release();
     if let Err(e) = &r {
@@ -289,11 +473,14 @@ async fn run_turn(
             "usage": usage,
         }),
     );
-    emit_result(&req, r.is_ok(), json!({"turn_id": turn_id}));
+    let mut said = json!({"turn_id": turn_id});
+    if let Err(e) = &r {
+        said["error"] = json!(format!("{e:#}"));
+    }
+    emit_result(&req, r.is_ok(), said);
     *lock(&CURRENT_REQ) = None;
     sync_session(sess);
-    r?;
-    Ok(())
+    r.map(|_| ())
 }
 
 async fn drain_queued(
@@ -301,27 +488,22 @@ async fn drain_queued(
     config: &mut Config,
     cwd: &std::path::Path,
     tui: &repl::TuiOpt,
-) -> anyhow::Result<()> {
+) {
     for _ in 0..16 {
         let next = lock(&STEER_QUEUE).pop_front();
         let Some((text, images, req)) = next else {
             break;
         };
-        let cmd = repl::parse_command(&text);
-        match cmd {
-            repl::ReplCommand::Empty => {}
+        match repl::parse_command(&text) {
+            repl::ReplCommand::Empty => {
+                let _ = run_turn(sess, config, cwd, tui, req, text, images).await;
+            }
             repl::ReplCommand::Prompt(text) => {
-                run_turn(sess, config, cwd, tui, req, text, images).await?
+                let _ = run_turn(sess, config, cwd, tui, req, text, images).await;
             }
-            other => {
-                *lock(&CURRENT_REQ) = Some(req.clone());
-                dispatch(sess, config, cwd, tui, other).await?;
-                *lock(&CURRENT_REQ) = None;
-                drain_pending(sess, config, cwd, tui).await?;
-            }
+            _ => run_command(sess, config, cwd, tui, req, text).await,
         }
     }
-    Ok(())
 }
 
 async fn dispatch(
@@ -395,10 +577,12 @@ async fn idle_tick(
 
     let sid = sess.sid();
     crate::host::set_live_session(sid.as_deref());
+    crate::host::set_live_provider(sess.agent.as_ref().map(|a| a.provider_handle()));
     crate::host::set_background_source(sess.agent.as_ref().map(|a| {
         (
             a.executor_handle(),
             repl::jobs::session_ctx(cwd, sid.as_deref()),
+            a.hooks().to_vec(),
         )
     }));
 
@@ -407,40 +591,108 @@ async fn idle_tick(
     else {
         return Ok(());
     };
+    let capped = crate::turn_caps::check_caps(config, sess.totals.turns, sess.totals.cost);
     for card in &cards {
         match card {
-            repl::notice::WakeCard::Job(j) => emit_say(
-                "info",
-                &format!(
+            repl::notice::WakeCard::Job(j) => {
+                let text = format!(
                     "background job {} finished ({}) after {} · log {}",
                     j.id, j.outcome, j.elapsed, j.log
-                ),
-            ),
-            repl::notice::WakeCard::Cron(c) => emit_say(
-                "info",
-                &format!(
+                );
+                match capped {
+                    None => emit_say_in_turn(&text),
+                    Some(_) => emit_say("info", &text),
+                }
+            }
+            repl::notice::WakeCard::Monitor(m) => {
+                let text = format!("monitor · {}", m.name);
+                match capped {
+                    None => emit_say_in_turn(&text),
+                    Some(_) => emit_say("info", &text),
+                }
+            }
+            repl::notice::WakeCard::Cron(c) => {
+                let text = format!(
                     "cron: {}",
                     repl::notice::format_delivery_plain(&c.name, &c.body, c.reminder, c.failed)
-                ),
-            ),
+                );
+                if capped.is_none() && c.name.starts_with("subagent/") {
+                    emit_say_in_turn(&text);
+                } else {
+                    emit_say("info", &text);
+                }
+            }
             repl::notice::WakeCard::Spec(spec) => {
                 emit_say("info", repl::notice::spec_card_plain(spec).trim_end())
             }
             repl::notice::WakeCard::Text(t) => emit_say("info", t),
         }
     }
-    if let Some(msg) = crate::turn_caps::check_caps(config, sess.totals.turns, sess.totals.cost) {
+    if let Some(msg) = capped {
         emit_say("warn", &msg);
         crate::session_send::hold_back(&sends);
         return Ok(());
     }
     let mut images = Vec::new();
     for m in &sends {
-        emit_say("info", &crate::session_send::prompt_for(&m.from, &m.text));
+        emit_say_in_turn(&crate::session_send::prompt_for(&m.from, &m.text));
         images.extend(m.attachments.iter().cloned());
     }
     crate::session_send::mark_delivered(&sends);
     run_turn(sess, config, cwd, tui, Value::Null, prompt, images).await
+}
+
+async fn compact_before_expiry(sess: &mut Session, config: &Config, cwd: &std::path::Path) {
+    let Some((sent, sent_in, sent_to)) = lock(&LAST_SENT).clone() else {
+        return;
+    };
+    let warmed = lock(&WARMED)
+        .as_ref()
+        .and_then(|cell| *lock(cell))
+        .and_then(|at| SystemTime::now().checked_sub(at.elapsed()));
+    let fresh = [*lock(&CACHED_AT), warmed]
+        .into_iter()
+        .flatten()
+        .fold(sent, SystemTime::max);
+    let life = crate::cache::idle_life();
+    let left = life.saturating_sub(fresh.elapsed().unwrap_or_default());
+    if sess.expiry_tried == Some(sent) || left.is_zero() || left > life / 20 {
+        return;
+    }
+    sess.expiry_tried = Some(sent);
+    let sid = sess.sid();
+    let Some(agent) = sess.agent.as_mut() else {
+        return;
+    };
+    if (sent_in, Some(sent_to)) != (sid, config.model.clone())
+        || agent.estimate_tokens() < crate::compact::effective_compact_ceiling(config) / 2
+    {
+        return;
+    }
+    let Some(keep) = crate::compact::expiry_keep_for(agent) else {
+        return;
+    };
+    let before = compacting(agent.messages());
+    match crate::compact::compact_with_keep(agent, None, keep).await {
+        Ok(Some(_)) => {
+            compacted(before, agent.messages(), "expiry");
+            repl::session::persist_compaction_tail(agent, config, &mut sess.state, cwd, None).await;
+        }
+        Ok(None) => {
+            end_compaction();
+            emit_say("info", "nothing to compact before the cache expires");
+        }
+        Err(e) => {
+            end_compaction();
+            emit_say(
+                "warn",
+                &format!(
+                    "compaction before cache expiry failed: {}",
+                    repl::format::short_core_error(&e)
+                ),
+            );
+        }
+    }
 }
 
 async fn run_command(
@@ -450,27 +702,28 @@ async fn run_command(
     tui: &repl::TuiOpt,
     req: Value,
     line: String,
-) -> anyhow::Result<()> {
-    *lock(&CURRENT_REQ) = Some(req.clone());
-    let cmd = repl::parse_command(&line);
-    match cmd {
-        repl::ReplCommand::Empty => {
-            *lock(&CURRENT_REQ) = None;
-            emit_result(&req, true, Value::Object(Default::default()));
-        }
+) {
+    let ran = match repl::parse_command(&line) {
+        repl::ReplCommand::Empty => Ok(()),
         repl::ReplCommand::Prompt(text) => {
-            *lock(&CURRENT_REQ) = None;
-            run_turn(sess, config, cwd, tui, req, text, Vec::new()).await?;
+            let _ = run_turn(sess, config, cwd, tui, req, text, Vec::new()).await;
+            return;
         }
         other => {
-            dispatch(sess, config, cwd, tui, other).await?;
+            *lock(&CURRENT_REQ) = Some(req.clone());
+            let ran = dispatch(sess, config, cwd, tui, other).await;
             *lock(&CURRENT_REQ) = None;
-            drain_pending(sess, config, cwd, tui).await?;
-            emit_result(&req, true, Value::Object(Default::default()));
+            match ran {
+                Ok(_) => drain_pending(sess, config, cwd, tui).await,
+                Err(e) => Err(e),
+            }
         }
+    };
+    match ran {
+        Ok(()) => emit_result(&req, true, json!({})),
+        Err(e) => emit_result(&req, false, json!({"error": format!("{e:#}")})),
     }
     sync_session(sess);
-    Ok(())
 }
 
 pub async fn run_stdio_mode(
@@ -485,7 +738,7 @@ pub async fn run_stdio_mode(
     crate::setup::set_user_context_window(config.context_window);
     crate::setup::set_user_reserve_tokens(config.context_reserve);
     crate::setup::set_user_keep_recent_tokens(config.context_keep);
-    crate::setup::set_active_model_provider(&config.base_url);
+    crate::setup::set_active_model_provider(config);
 
     if !config.bare {
         tokio::spawn(crate::setup::fetch_openrouter_catalog());
@@ -604,15 +857,22 @@ pub async fn run_stdio_mode(
             "cwd": cwd.display().to_string(),
             "model": config.model,
             "effort": config.thinking_effort,
+            "fast": crate::setup::runs_fast(config),
             "provider_id": config.provider_id,
+            "account": crate::auth::chat_account::current(),
             "base_url": config.base_url,
             "unconfigured": sess.unconfigured,
+            "context_window": config.model.as_deref().and_then(|model| {
+                config.context_window.or_else(|| crate::setup::context::known_model_context(model))
+            }),
         }),
     );
 
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
     let ptx = tx.clone();
+    let runtime = tokio::runtime::Handle::current();
     std::thread::spawn(move || {
+        let _runtime = runtime.enter();
         let stdin = std::io::stdin();
         let mut reader = BufReader::new(stdin.lock());
         let mut line = String::new();
@@ -644,9 +904,7 @@ pub async fn run_stdio_mode(
         if let Err(e) = idle_tick(&mut sess, config, &cwd, &tui).await {
             emit_say("error", &format!("{e:#}"));
         }
-        if let Err(e) = drain_queued(&mut sess, config, &cwd, &tui).await {
-            emit_say("error", &format!("{e:#}"));
-        }
+        drain_queued(&mut sess, config, &cwd, &tui).await;
         if let Err(e) = drain_pending(&mut sess, config, &cwd, &tui).await {
             emit_say("error", &format!("{e:#}"));
         }
@@ -655,7 +913,10 @@ pub async fn run_stdio_mode(
         }
         match tokio::time::timeout(Duration::from_millis(500), rx.recv()).await {
             Ok(None) => break,
-            Err(_) => continue,
+            Err(_) => {
+                compact_before_expiry(&mut sess, config, &cwd).await;
+                continue;
+            }
             Ok(Some(v)) => {
                 let id = v.get("id").cloned().unwrap_or(Value::Null);
                 let ty = v
@@ -674,7 +935,7 @@ pub async fn run_stdio_mode(
                             emit_result(&id, false, json!({"error": "prompt needs text"}));
                             Ok(())
                         } else {
-                            run_turn(
+                            let _ = run_turn(
                                 &mut sess,
                                 config,
                                 &cwd,
@@ -683,7 +944,8 @@ pub async fn run_stdio_mode(
                                 text,
                                 parse_attachments(&v),
                             )
-                            .await
+                            .await;
+                            Ok(())
                         }
                     }
                     Some(Request::Command) => {
@@ -692,37 +954,34 @@ pub async fn run_stdio_mode(
                             emit_result(&id, false, json!({"error": "command needs line"}));
                             Ok(())
                         } else {
-                            run_command(&mut sess, config, &cwd, &tui, id.clone(), line).await
+                            run_command(&mut sess, config, &cwd, &tui, id.clone(), line).await;
+                            Ok(())
                         }
-                    }
-                    Some(Request::Steer) => {
-                        let text = v
-                            .get("text")
-                            .and_then(|t| t.as_str())
-                            .unwrap_or_default()
-                            .to_string();
-                        push_queued(text, parse_attachments(&v), id.clone());
-                        emit_result(&id, true, json!({"queued": true}));
-                        Ok(())
-                    }
-                    Some(Request::Interrupt) => {
-                        requests::interrupt(&id);
-                        Ok(())
-                    }
-                    Some(Request::Approve) => {
-                        requests::approve(&v, &id);
-                        Ok(())
                     }
                     Some(Request::Status) => {
                         requests::status(&mut sess, config, &cwd, &id);
                         Ok(())
                     }
                     Some(Request::ListCommands) => {
-                        requests::list_commands(&sess, &id);
+                        requests::list_commands(&sess, &cwd, &id);
+                        Ok(())
+                    }
+                    Some(Request::Spend) => {
+                        requests::spend(id.clone());
                         Ok(())
                     }
                     Some(Request::ListModels) => {
                         requests::list_models(config, &v, &id).await;
+                        Ok(())
+                    }
+                    Some(Request::Connect) => {
+                        requests::connected(&id, crate::setup::offers::connect(config, &v).await);
+                        Ok(())
+                    }
+                    Some(Request::Disconnect) => {
+                        let gone = v["provider"].as_str().unwrap_or_default();
+                        let said = crate::setup::offers::disconnect(config, gone).await;
+                        requests::connected(&id, said);
                         Ok(())
                     }
                     Some(Request::SetModel) => {
@@ -730,8 +989,16 @@ pub async fn run_stdio_mode(
                         Ok(())
                     }
                     Some(Request::ListSessions) => requests::list_sessions(&v, &id).await,
+                    Some(Request::History) => requests::history(&sess, config, &v, &id).await,
                     Some(Request::Resume) => {
                         requests::resume(&mut sess, config, &cwd, &tui, &v, &id).await;
+                        Ok(())
+                    }
+                    Some(Request::Rewind) => rewind::rewind(&mut sess, &v, &id).await,
+                    Some(Request::Returned) => {
+                        crate::presence::returned(v["away_secs"].as_u64().unwrap_or(0));
+                        crate::presence::announce_return(sess.agent.as_ref());
+                        emit_result(&id, true, json!({}));
                         Ok(())
                     }
                     Some(Request::Shutdown) => {
@@ -739,6 +1006,19 @@ pub async fn run_stdio_mode(
                         emit_result(&id, true, json!({"bye": true}));
                         Ok(())
                     }
+                    Some(
+                        Request::Steer
+                        | Request::Unqueue
+                        | Request::Interrupt
+                        | Request::Approve
+                        | Request::Jobs
+                        | Request::StopJob
+                        | Request::Accounts
+                        | Request::Account
+                        | Request::ChatAccount
+                        | Request::Fallbacks
+                        | Request::Background,
+                    ) => unreachable!("route_incoming answers `{ty}`"),
                     None if ty.is_empty() => {
                         emit_result(&id, false, json!({"error": "missing request type"}));
                         Ok(())

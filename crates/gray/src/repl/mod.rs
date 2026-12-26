@@ -159,6 +159,8 @@ async fn spawn_ctrl_c_policy() {
     }
 }
 
+static HUNG_UP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 #[cfg(unix)]
 async fn spawn_hangup_policy() {
     use tokio::signal::unix::{SignalKind, signal};
@@ -172,6 +174,7 @@ async fn spawn_hangup_policy() {
         _ = hup.recv() => 129,
         _ = term.recv() => 143,
     };
+    HUNG_UP.store(true, std::sync::atomic::Ordering::Relaxed);
     if let Some(t) = TURN_STATE.lock().ok().and_then(|mut g| g.take()) {
         t.cancel();
     }
@@ -189,6 +192,7 @@ pub mod attachments;
 pub mod commands;
 mod customize;
 pub(crate) mod dispatch;
+pub(crate) mod fallback;
 pub mod format;
 pub(crate) mod handlers;
 pub(crate) mod jobs;
@@ -255,6 +259,9 @@ pub(crate) fn say_spec_card(
             let mut t = shared.lock().expect("tui lock");
             let (header, body) = notice::spec_card_lines(spec, t.width());
             t.push_tool_box(header, body);
+        }
+        None if crate::stdio::is_active() => {
+            crate::stdio::emit_say_card(spec, notice::spec_card_plain(spec).trim_end());
         }
         None => say(None, notice::spec_card_plain(spec).trim_end()),
     }
@@ -339,7 +346,11 @@ pub(crate) fn clamp_thinking_to_model_name(
     if current.is_empty() {
         return None;
     }
-    let clamped = crate::setup::clamp_thinking_level(model, &current);
+    let clamped = crate::setup::clamp_thinking_level(
+        &crate::setup::variants::models_scope(config),
+        model,
+        &current,
+    );
     if clamped == current {
         return None;
     }
@@ -381,7 +392,7 @@ pub(crate) fn push_provider_connected(
     tui: &TuiOpt,
     hide_thinking: Option<&mut bool>,
 ) {
-    crate::setup::set_active_model_provider(&config.base_url);
+    crate::setup::set_active_model_provider(config);
     let clamped = clamp_thinking_to_model(config);
     if let Some(h) = hide_thinking {
         *h = config.reasoning_hidden();
@@ -435,7 +446,14 @@ pub(crate) fn model_receipt_label(config: &Config) -> Option<String> {
                 format!("{composite} · Fast")
             }
             (_, Some(composite)) => composite,
-            (Some(eff), None) if crate::setup::supported_thinking_levels(m).len() > 1 => {
+            (Some(eff), None)
+                if crate::setup::supported_thinking_levels(
+                    &crate::setup::variants::models_scope(config),
+                    m,
+                )
+                .len()
+                    > 1 =>
+            {
                 format!("{m} · {}", crate::setup::effort_chip(eff, config))
             }
             _ => m.clone(),
@@ -611,7 +629,7 @@ pub async fn run_repl_mode(
     crate::setup::set_user_reserve_tokens(config.context_reserve);
     crate::setup::set_user_keep_recent_tokens(config.context_keep);
     crate::compact::init_auto_compact_from_env();
-    crate::setup::set_active_model_provider(&config.base_url);
+    crate::setup::set_active_model_provider(config);
 
     let custom_base = crate::setup::normalize_custom_base_url(&config.base_url)
         != crate::setup::normalize_custom_base_url(crate::config::DEFAULT_BASE_URL);
@@ -653,7 +671,7 @@ pub async fn run_repl_mode(
             );
         }
         print!("\r\n");
-        crate::setup::set_active_model_provider(&config.base_url);
+        crate::setup::set_active_model_provider(config);
 
         crate::setup::set_user_context_window(config.context_window);
         crate::setup::set_user_reserve_tokens(config.context_reserve);
@@ -891,7 +909,7 @@ pub async fn run_repl_mode(
                 if ticker_stop.load(AtomicOrdering::Relaxed) {
                     break;
                 }
-                tokio::time::sleep(std::time::Duration::from_millis(16)).await;
+                tokio::time::sleep(crate::composer::FRAME_INTERVAL).await;
                 if ticker_stop.load(AtomicOrdering::Relaxed) {
                     break;
                 }
@@ -911,7 +929,7 @@ pub async fn run_repl_mode(
                             && exe_notified != w.disk_id()
                         {
                             exe_notified = w.disk_id();
-                            let notice = "gray was updated — /restart to load it".to_string();
+                            let notice = "Gray was updated — /restart to load it".to_string();
                             if t.is_home() {
                                 t.set_home_update(Some(notice));
                             } else {
@@ -1044,16 +1062,8 @@ pub async fn run_repl_mode(
     loop {
         crate::host::clear_wake();
         crate::term_signals::idle(&cwd);
-        if interactive
-            && let Some(away_secs) = crate::presence::take_return()
-            && let Some(a) = agent.as_ref()
-        {
-            let hooks = a.hooks().to_vec();
-            tokio::spawn(async move {
-                for h in hooks {
-                    h.user_return(away_secs).await;
-                }
-            });
+        if interactive {
+            crate::presence::announce_return(agent.as_ref());
         }
 
         session::remember_exit_session(session_state.as_ref().map(|s| s.session_id.as_str()));
@@ -1062,8 +1072,8 @@ pub async fn run_repl_mode(
             say_block(tui.as_ref().map(|(s, _)| s), block);
         }
 
-        if let Some(resume) = crate::host::take_restart_request() {
-            maintenance::restart_with(&tui, resume).await;
+        if let Some(restart) = crate::host::take_restart_request() {
+            maintenance::restart_with(&tui, restart.resume, restart.cwd.as_deref()).await;
         }
 
         if interactive && pending_command.is_none() {
@@ -1072,16 +1082,20 @@ pub async fn run_repl_mode(
                 .map(|s| s.session_id.as_str().to_string());
             crate::host::set_live_session(sid.as_deref());
             crate::host::set_live_provider(agent.as_ref().map(|a| a.provider_handle()));
-            crate::host::set_background_source(
-                agent
-                    .as_ref()
-                    .map(|a| (a.executor_handle(), jobs::session_ctx(&cwd, sid.as_deref()))),
-            );
+            crate::host::set_background_source(agent.as_ref().map(|a| {
+                let ctx = jobs::session_ctx(&cwd, sid.as_deref());
+                (a.executor_handle(), ctx, a.hooks().to_vec())
+            }));
             if let Some(h) = bg_wake.take() {
                 h.abort();
             }
             if let Some(h) = ttl_wake.take() {
                 h.abort();
+            }
+
+            if let Some(text) = crate::host::take_new_session(sid.as_deref()) {
+                pending_command = Some(ReplCommand::New(Some(text)));
+                continue;
             }
 
             bg_wake = notice::arm_background_wake(agent.as_ref(), sid.as_deref(), &cwd);
@@ -1098,6 +1112,13 @@ pub async fn run_repl_mode(
                         (notice::WakeCard::Job(j), Some((shared, _))) => {
                             let (header, body) = notice::job_card_lines(j);
                             shared.lock().expect("tui lock").push_tool_box(header, body);
+                        }
+                        (notice::WakeCard::Monitor(m), Some((shared, _))) => {
+                            let (header, body) = notice::monitor_card_lines(m);
+                            shared.lock().expect("tui lock").push_tool_box(header, body);
+                        }
+                        (notice::WakeCard::Monitor(m), None) => {
+                            say(None, &format!("monitor \u{b7} {}", m.name))
                         }
                         (notice::WakeCard::Spec(spec), tui) => {
                             say_spec_card(tui.map(|(s, _)| s), spec);
@@ -1189,7 +1210,7 @@ pub async fn run_repl_mode(
             if let Some(agent) = agent.as_mut() {
                 let remaining = tui
                     .as_ref()
-                    .and_then(|(s, _)| s.lock().ok().and_then(|t| t.cache_remaining()));
+                    .and_then(|(s, _)| s.lock().ok().and_then(|mut t| t.cache_remaining()));
                 match remaining {
                     Some(r) if r > EXPIRY_LEAD => {
                         expiry_compact_tried = false;
@@ -1206,6 +1227,7 @@ pub async fn run_repl_mode(
                     {
                         expiry_compact_tried = true;
                         if let Some(keep) = crate::compact::expiry_keep_for(agent) {
+                            let before = crate::stdio::compacting(agent.messages());
                             let compaction_id =
                                 format!("expiry-{}", uuid::Uuid::new_v4().as_simple());
                             if let Some((shared, _)) = tui.as_ref() {
@@ -1257,6 +1279,7 @@ pub async fn run_repl_mode(
                                         &crate::composer::fmt_elapsed_compact(elapsed.as_secs()),
                                         "before cache expiry",
                                     );
+                                    crate::stdio::compacted(before, agent.messages(), "expiry");
                                     session::persist_compaction_tail(
                                         agent,
                                         config,
@@ -1469,7 +1492,10 @@ pub async fn run_repl_mode(
             other => {
                 if matches!(
                     other,
-                    ReplCommand::New(_) | ReplCommand::Resume(_) | ReplCommand::Compact(_)
+                    ReplCommand::New(_)
+                        | ReplCommand::Carry(_)
+                        | ReplCommand::Resume(_)
+                        | ReplCommand::Compact(_)
                 ) {
                     last_turn_resumable = false;
                 }

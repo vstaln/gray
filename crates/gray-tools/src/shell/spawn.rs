@@ -6,6 +6,8 @@ use tokio::process::Command;
 use super::contract::Spawned;
 
 pub const EXEC_PREFIX_ENV: &str = "GRAY_EXEC_PREFIX";
+#[cfg(not(windows))]
+const COMMAND_ENV: &str = "GRAY_COMMAND";
 
 pub fn split_prefix(raw: &str) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
@@ -90,6 +92,7 @@ const RESERVED_ENV: &[&str] = &[
     "GRAY_SESSION_ID",
     "GRAY_CWD_REPORT",
     "GRAY_PS_REPORT",
+    "GRAY_COMMAND",
     "GRAY_KIT_SOCK",
     "GRAY_KIT_TOKEN",
     "GRAY_BIN",
@@ -162,6 +165,8 @@ fn shell_env(
         ("MANPAGER", "cat"),
         ("GIT_PAGER", "cat"),
         ("SYSTEMD_PAGER", "cat"),
+        ("PIP_PROGRESS_BAR", "off"),
+        ("TQDM_DISABLE", "1"),
     ];
     if let Some(session) = session.filter(|s| !s.trim().is_empty()) {
         env.push(("GRAY_SESSION_ID", session.trim()));
@@ -312,9 +317,15 @@ pub fn spawn_with_prefix(
             }
         }
         None => {
+            #[cfg(windows)]
+            cmd.arg("-c").arg(command);
+            #[cfg(not(windows))]
             cmd.arg("-c")
-                .arg(command)
-                .stdin(std::process::Stdio::null());
+                .arg(format!(
+                    "__gray_c=${COMMAND_ENV}; unset {COMMAND_ENV}; eval \"$__gray_c\""
+                ))
+                .env(COMMAND_ENV, command);
+            cmd.stdin(std::process::Stdio::null());
             spawn_child(&mut cmd)
         }
     }

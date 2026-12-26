@@ -73,7 +73,6 @@ pub(super) fn write_open_holder(file: &mut std::fs::File, path: &Path) {
     let _ = file.set_len(0);
     let _ = file.write_all(json.as_bytes());
     let _ = file.write_all(b"\n");
-    let _ = file.sync_all();
     #[cfg(windows)]
     {
         let hint_path = path.with_extension("open-holder");

@@ -46,11 +46,46 @@ pub(crate) const REGISTRY: &[CmdDef] = &[
         surface: CmdSurface::Text,
     },
     CmdDef {
+        name: "machines",
+        desc: "open the sessions on another computer",
+        aliases: &["machine", "remote"],
+        scope: CmdScope::Global,
+        surface: CmdSurface::Local,
+    },
+    CmdDef {
         name: "new",
         desc: "new conversation",
         aliases: &["clear", "reset"],
         scope: CmdScope::Conversation,
         surface: CmdSurface::Text,
+    },
+    CmdDef {
+        name: "fork",
+        desc: "continue this conversation in a new session",
+        aliases: &[],
+        scope: CmdScope::Conversation,
+        surface: CmdSurface::Local,
+    },
+    CmdDef {
+        name: "copy",
+        desc: "copy the last reply (or `code` block)",
+        aliases: &["cp"],
+        scope: CmdScope::Conversation,
+        surface: CmdSurface::Local,
+    },
+    CmdDef {
+        name: "export",
+        desc: "save the conversation as Markdown",
+        aliases: &[],
+        scope: CmdScope::Conversation,
+        surface: CmdSurface::Local,
+    },
+    CmdDef {
+        name: "last",
+        desc: "page through the last turn's tool output and reply",
+        aliases: &["view"],
+        scope: CmdScope::Conversation,
+        surface: CmdSurface::Local,
     },
     CmdDef {
         name: "compact",
@@ -67,6 +102,13 @@ pub(crate) const REGISTRY: &[CmdDef] = &[
         surface: CmdSurface::Text,
     },
     CmdDef {
+        name: "rewind",
+        desc: "pick an earlier message and go back to it (/undo pick)",
+        aliases: &[],
+        scope: CmdScope::Conversation,
+        surface: CmdSurface::Local,
+    },
+    CmdDef {
         name: "redo",
         desc: "bring back the turn /undo dropped",
         aliases: &[],
@@ -75,14 +117,14 @@ pub(crate) const REGISTRY: &[CmdDef] = &[
     },
     CmdDef {
         name: "retry",
-        desc: "drop the last exchange and ask again",
+        desc: "drop the last turn and ask again",
         aliases: &[],
         scope: CmdScope::Conversation,
         surface: CmdSurface::Text,
     },
     CmdDef {
         name: "update",
-        desc: "install a new gray build",
+        desc: "install a new Gray build",
         aliases: &["upgrade"],
         scope: CmdScope::Global,
         surface: CmdSurface::Text,
@@ -102,6 +144,20 @@ pub(crate) const REGISTRY: &[CmdDef] = &[
         surface: CmdSurface::Text,
     },
     CmdDef {
+        name: "effort",
+        desc: "set thinking effort",
+        aliases: &[],
+        scope: CmdScope::Conversation,
+        surface: CmdSurface::Local,
+    },
+    CmdDef {
+        name: "theme",
+        desc: "pick or apply a color theme",
+        aliases: &[],
+        scope: CmdScope::Global,
+        surface: CmdSurface::Local,
+    },
+    CmdDef {
         name: "reload",
         desc: "re-read theme and keybindings",
         aliases: &[],
@@ -117,7 +173,7 @@ pub(crate) const REGISTRY: &[CmdDef] = &[
     },
     CmdDef {
         name: "settings",
-        desc: "core toggles & plugin options",
+        desc: "settings and plugin options",
         aliases: &[],
         scope: CmdScope::Global,
         surface: CmdSurface::Interactive,
@@ -261,7 +317,9 @@ pub(crate) fn completion_matches_dyn(
                 after.to_string()
             };
             let mut matches = complete_command_args(&cmd.to_lowercase(), &full_after, cwd);
-            matches.extend(crate::plugin_cli::completions(inner));
+            if !resolve(cmd).is_some_and(|d| d.name == "export") {
+                matches.extend(crate::plugin_cli::completions(inner));
+            }
             return matches;
         }
         let mut matches: Vec<_> = completion_matches(inner)
@@ -280,7 +338,7 @@ pub(crate) fn completion_matches_dyn(
         matches.extend(
             crate::plugin_cli::completions(inner)
                 .into_iter()
-                .filter(|(n, _)| !shortcuts.iter().any(|(s, _, _)| s == n)),
+                .filter(|(n, _)| resolve(n).is_none() && !shortcuts.iter().any(|(s, _, _)| s == n)),
         );
         rank_by_name(&mut matches, &f);
         return matches;
@@ -314,8 +372,16 @@ pub(crate) fn complete_command_args(
         "context" => complete_context_args(arg_text),
         "plugin" | "plugins" => complete_plugin_args(cmd, arg_text, cwd),
         "sessions" | "resume" => complete_resume_args(cmd, arg_text),
+        "machines" | "machine" | "remote" => {
+            let known = crate::machines::known().into_iter();
+            known
+                .filter(|(name, _)| name.contains(arg_text.trim()))
+                .map(|(name, _)| (format!("{cmd} {name}"), "open its sessions".to_string()))
+                .collect()
+        }
         "agentsmd" | "sys" => complete_agentsmd_args(cmd, arg_text),
         "models" => complete_model_args(cmd, arg_text),
+        "effort" => complete_effort_args(cmd, arg_text),
         _ => Vec::new(),
     };
     if arg_text.trim().is_empty()
@@ -353,6 +419,17 @@ fn complete_agentsmd_args(cmd: &str, arg_text: &str) -> Vec<(String, String)> {
     complete_from_table(cmd, arg_text, SUBS)
 }
 
+fn complete_effort_args(cmd: &str, arg_text: &str) -> Vec<(String, String)> {
+    const LEVELS: &[(&str, &str)] = &[
+        ("low", "light reasoning"),
+        ("medium", "moderate reasoning"),
+        ("high", "deep reasoning"),
+        ("xhigh", "very deep reasoning"),
+        ("off", "no reasoning"),
+    ];
+    complete_from_table(cmd, arg_text, LEVELS)
+}
+
 fn complete_model_args(cmd: &str, arg_text: &str) -> Vec<(String, String)> {
     let f = arg_text.to_lowercase();
     crate::setup::cached_model_ids()
@@ -382,7 +459,7 @@ fn complete_plugin_args(
 
 fn complete_context_args(arg_text: &str) -> Vec<(String, String)> {
     const L1: &[(&str, &str)] = &[
-        ("[number]", "set window"),
+        ("200k", "set window, or type any size"),
         ("auto", "clear override → auto"),
         ("status", "show breakdown"),
         ("reserve", "set reserve…"),
@@ -460,9 +537,27 @@ pub enum ReplCommand {
 
     Resume(ResumeArgs),
 
+    Machines(Option<String>),
+
+    Carry(String),
+
     Compact(Option<String>),
 
     Undo,
+
+    UndoPick,
+
+    Copy(Option<String>),
+
+    Export(Option<std::path::PathBuf>),
+
+    Last,
+
+    Effort(Option<String>),
+
+    Theme(Option<String>),
+
+    Fork,
 
     Redo,
 
@@ -505,6 +600,7 @@ impl ReplCommand {
             ReplCommand::Prompt(_)
                 | ReplCommand::Empty
                 | ReplCommand::Compact(_)
+                | ReplCommand::Carry(_)
                 | ReplCommand::Retry
                 | ReplCommand::Unknown(_)
                 | ReplCommand::ProviderCommand { .. }
@@ -563,7 +659,7 @@ pub fn parse_command(line: &str) -> ReplCommand {
     if t.is_empty() {
         return ReplCommand::Empty;
     }
-    if !t.starts_with('/') {
+    if !t.starts_with('/') || crate::composer::transcript::is_command_prompt(t) {
         return ReplCommand::Prompt(t.to_string());
     }
     let (cmd, rest) = match t.split_once(' ') {
@@ -590,9 +686,21 @@ pub fn parse_command(line: &str) -> ReplCommand {
             "reset" => ReplCommand::Sys(SysAction::Reset),
             _ => ReplCommand::Unknown(t.to_string()),
         },
-        Some("new") => ReplCommand::New(opt(rest)),
+        Some("machines") => ReplCommand::Machines(opt(rest)),
+        Some("new") => match rest.strip_prefix("--here ") {
+            Some(note) => ReplCommand::Carry(note.trim().to_string()),
+            None => ReplCommand::New(opt(rest)),
+        },
         Some("compact") => ReplCommand::Compact(opt(rest)),
+        Some("undo") if rest == "pick" => ReplCommand::UndoPick,
         Some("undo") => ReplCommand::Undo,
+        Some("rewind") => ReplCommand::UndoPick,
+        Some("copy") => ReplCommand::Copy(opt(rest)),
+        Some("export") => ReplCommand::Export(opt(rest).map(std::path::PathBuf::from)),
+        Some("last") => ReplCommand::Last,
+        Some("effort") => ReplCommand::Effort(opt(rest)),
+        Some("theme") => ReplCommand::Theme(opt(rest)),
+        Some("fork") => ReplCommand::Fork,
         Some("redo") => ReplCommand::Redo,
         Some("retry") => ReplCommand::Retry,
         Some("context") => ReplCommand::ContextWindow(opt(rest)),

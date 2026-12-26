@@ -1,0 +1,287 @@
+use gpui_kit::*;
+use serde_json::{Value, json};
+
+use crate::app::{Act, Choice, Gray, Kinds, plainly, reading_dir};
+use crate::engine::query;
+use crate::icons::GIcon;
+use crate::model::text_of;
+use crate::remote;
+
+pub const OFFERS: &str = "offers";
+
+#[derive(Clone, Copy, PartialEq)]
+enum Ask {
+    Address,
+    Key,
+    Nothing,
+}
+
+pub struct Joining {
+    id: String,
+    name: String,
+    link: Option<String>,
+    base: Option<String>,
+    ask: Ask,
+    doing: bool,
+    wrong: Option<String>,
+}
+
+fn choice(icon: GIcon, title: String, act: Act) -> Choice {
+    Choice {
+        icon,
+        title,
+        detail: String::new(),
+        group: "",
+        act,
+    }
+}
+
+impl Gray {
+    fn offers(&self) -> impl Iterator<Item = &Value> {
+        let offers = self.catalog["offers"].as_array().into_iter().flatten();
+        offers.filter(|o| !self.providers().any(|p| p["id"] == o["id"]))
+    }
+
+    pub fn removable(&self, id: &str) -> bool {
+        self.providers()
+            .any(|p| p["id"] == id && p["removable"] == true)
+    }
+
+    pub fn has_offers(&self) -> bool {
+        self.catalog["offers"].is_array()
+    }
+
+    pub fn offer_choices(&self) -> Vec<Choice> {
+        if !self.has_offers() {
+            return Vec::new();
+        }
+        let mut out: Vec<Choice> = self
+            .offers()
+            .map(|o| {
+                let mut row = choice(
+                    GIcon::Plus,
+                    text_of(o, "name"),
+                    Act::Connect(text_of(o, "id")),
+                );
+                row.detail = "Not connected".into();
+                row
+            })
+            .collect();
+        out.push(choice(
+            GIcon::Plus,
+            "Custom server".into(),
+            Act::Connect(String::new()),
+        ));
+        out
+    }
+
+    pub fn connect(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let offer = self.offers().find(|o| o["id"] == id.as_str()).cloned();
+        let offer = offer.unwrap_or_default();
+        let ask = match offer["needs"].as_str() {
+            _ if id.is_empty() => Ask::Address,
+            Some("key") => Ask::Key,
+            _ => Ask::Nothing,
+        };
+        self.joining = Some(Joining {
+            name: match id.is_empty() {
+                true => "server".into(),
+                false => text_of(&offer, "name"),
+            },
+            link: offer["key_url"].as_str().map(str::to_string),
+            base: None,
+            id,
+            ask,
+            doing: false,
+            wrong: None,
+        });
+        self.picker = None;
+        self.open_picker(Kinds::Connect, window, cx);
+        if ask == Ask::Nothing {
+            self.join(String::new(), window, cx);
+        }
+    }
+
+    pub fn join_choices(&self) -> Vec<Choice> {
+        let Some(j) = &self.joining else {
+            return Vec::new();
+        };
+        match j.ask {
+            Ask::Key => {
+                let link = j.link.clone();
+                link.map(|url| choice(GIcon::ExternalLink, "Get a key".into(), Act::Link(url)))
+                    .into_iter()
+                    .collect()
+            }
+            Ask::Nothing if j.wrong.is_some() => {
+                let act = Act::Join(String::new());
+                vec![choice(GIcon::Undo, "Try again".into(), act)]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn join_hint(&self) -> String {
+        match &self.joining {
+            Some(j) if j.ask == Ask::Address => "https://address/v1".into(),
+            Some(j) if j.ask == Ask::Key => format!("{} API key", j.name),
+            Some(j) => j.name.clone(),
+            None => String::new(),
+        }
+    }
+
+    pub fn join_secret(&self) -> bool {
+        self.joining.as_ref().is_some_and(|j| j.ask == Ask::Key)
+    }
+
+    pub fn join_said(&self) -> Option<String> {
+        let j = self.joining.as_ref()?;
+        match (&j.wrong, j.doing, j.ask) {
+            (Some(wrong), ..) => Some(wrong.clone()),
+            (_, true, Ask::Nothing) => Some(format!(
+                "Connecting to {}. Approve it in your browser if it asks.",
+                j.name
+            )),
+            (_, true, _) => Some(format!("Connecting to {}", j.name)),
+            _ => None,
+        }
+    }
+
+    pub fn typed_join(&mut self, typed: &str) {
+        let Some(j) = &self.joining else { return };
+        let Some(picker) = self.picker.as_mut().filter(|p| p.kind == Kinds::Connect) else {
+            return;
+        };
+        if j.doing {
+            picker.shown.clear();
+        } else if j.ask != Ask::Nothing && !typed.trim().is_empty() {
+            let title = format!("Connect {}", j.name);
+            picker.shown = vec![choice(GIcon::Check, title, Act::Join(typed.trim().into()))];
+        }
+    }
+
+    pub fn join(&mut self, typed: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.picker.is_none() {
+            self.open_picker(Kinds::Connect, window, cx);
+        }
+        let Some(j) = self.joining.as_mut().filter(|j| !j.doing) else {
+            return;
+        };
+        let mut row = json!({"type": "connect"});
+        match (j.ask, &j.base) {
+            (Ask::Address, _) => {
+                j.base = Some(typed.clone());
+                row["base_url"] = json!(typed);
+            }
+            (Ask::Key, Some(base)) => {
+                row["base_url"] = json!(base);
+                row["key"] = json!(typed);
+            }
+            (Ask::Key, None) => {
+                row["provider"] = json!(j.id);
+                row["key"] = json!(typed);
+            }
+            (Ask::Nothing, _) => row["provider"] = json!(j.id),
+        }
+        j.doing = true;
+        j.wrong = None;
+        let id = j.id.clone();
+        if let Some(picker) = &mut self.picker {
+            picker.shown.clear();
+        }
+        let dir = reading_dir(&self.conv().cwd);
+        let task = cx
+            .background_executor()
+            .spawn(async move { query(&dir, &[row]) });
+        cx.spawn_in(window, async move |this, cx| {
+            let said = task.await.map(|(_, mut answers)| answers.remove(0));
+            let _ = this.update_in(cx, |this, window, cx| this.joined(id, said, window, cx));
+        })
+        .detach();
+        self.sync(cx);
+    }
+
+    fn joined(
+        &mut self,
+        id: String,
+        said: Result<Value, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let here = self
+            .picker
+            .as_ref()
+            .is_some_and(|p| p.kind == Kinds::Connect);
+        let Some(j) = self
+            .joining
+            .as_mut()
+            .filter(|j| here && j.doing && j.id == id)
+        else {
+            return self.load_catalog(cx);
+        };
+        j.doing = false;
+        let row = match said {
+            Ok(row) if row["ok"] == true => row,
+            Ok(row) => {
+                j.wrong = Some(plainly(text_of(&row, "error")));
+                return self.ask_join(window, cx);
+            }
+            Err(e) => {
+                j.wrong = Some(plainly(e));
+                return self.ask_join(window, cx);
+            }
+        };
+        if let Some(run) = row["run"].as_array() {
+            let words = run.iter().filter_map(Value::as_str).map(remote::quote);
+            let line = words.collect::<Vec<_>>().join(" ");
+            self.signing = Some(id);
+            self.joining = None;
+            self.picker = None;
+            return self.type_in_terminal(format!("{line}\r"), window, cx);
+        }
+        if row["needs"] == "key" {
+            j.ask = Ask::Key;
+            if let Some(base) = row["base_url"].as_str() {
+                j.base = Some(base.to_string());
+            }
+            return self.ask_join(window, cx);
+        }
+        self.joining = None;
+        self.wanted_lane = Some(text_of(&row, "provider"));
+        self.picker = None;
+        self.open_picker(Kinds::Models, window, cx);
+    }
+
+    fn ask_join(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.picker = None;
+        self.open_picker(Kinds::Connect, window, cx);
+        let address = self.joining.as_ref().filter(|j| j.ask == Ask::Address);
+        if let Some(typed) = address.and_then(|j| j.base.clone()) {
+            self.search
+                .update(cx, |s, cx| s.set_value(typed.clone(), window, cx));
+            self.narrow(&typed, cx);
+        }
+    }
+
+    pub fn disconnect(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let dir = reading_dir(&self.conv().cwd);
+        let task = cx
+            .background_executor()
+            .spawn(async move { query(&dir, &[json!({"type": "disconnect", "provider": id})]) });
+        cx.spawn_in(window, async move |this, cx| {
+            let said = task.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let wrong = match said {
+                    Ok((_, answers)) if answers[0]["ok"] == true => None,
+                    Ok((_, answers)) => Some(text_of(&answers[0], "error")),
+                    Err(e) => Some(e),
+                };
+                if let Some(wrong) = wrong {
+                    crate::app::complain(wrong, window, cx);
+                }
+                this.load_catalog(cx);
+            });
+        })
+        .detach();
+    }
+}

@@ -44,13 +44,6 @@ fn read_lock() -> anyhow::Result<LockFile> {
 const REGISTRY_LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 pub fn hold_registry_lock_in(plugins_dir: &Path) -> anyhow::Result<Option<std::fs::File>> {
-    hold_registry_lock_timeout_in(plugins_dir, REGISTRY_LOCK_TIMEOUT)
-}
-
-fn hold_registry_lock_timeout_in(
-    plugins_dir: &Path,
-    timeout: std::time::Duration,
-) -> anyhow::Result<Option<std::fs::File>> {
     let path = plugins_dir.join(".registry.lock");
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -66,7 +59,7 @@ fn hold_registry_lock_timeout_in(
         f.set_permissions(std::fs::Permissions::from_mode(0o600))
             .ok();
     }
-    let deadline = std::time::Instant::now() + timeout;
+    let deadline = std::time::Instant::now() + REGISTRY_LOCK_TIMEOUT;
     loop {
         match f.try_lock() {
             Ok(()) => return Ok(Some(f)),
@@ -91,7 +84,7 @@ fn hold_registry_lock_timeout_in(
 }
 
 pub fn hold_registry_lock() -> anyhow::Result<Option<std::fs::File>> {
-    hold_registry_lock_timeout_in(&crate::plugins_dir(), REGISTRY_LOCK_TIMEOUT)
+    hold_registry_lock_in(&crate::plugins_dir())
 }
 
 fn write_lock(lock: &LockFile) -> anyhow::Result<()> {
@@ -988,7 +981,7 @@ async fn update_inner(target: &str, check: bool) -> anyhow::Result<Vec<UpdateRow
                 UpdateRow::new(
                     name,
                     UpdateAction::NeedsUpdate(format!(
-                        "registered executable {} is not gray's copy — reinstall it from the index to let gray update it",
+                        "registered executable {} is not Gray's copy — reinstall it from the index to let Gray update it",
                         exe.display()
                     )),
                 )

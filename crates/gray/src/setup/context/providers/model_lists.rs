@@ -1,6 +1,7 @@
 #[derive(Default)]
 pub(super) struct ProviderModels {
     pub(super) active: String,
+    pub(super) scope: String,
     pub(super) ids: std::collections::HashMap<String, Vec<String>>,
 }
 
@@ -11,10 +12,19 @@ pub(super) fn provider_models_cell() -> &'static std::sync::RwLock<ProviderModel
     PROVIDER_MODELS.get_or_init(|| std::sync::RwLock::new(ProviderModels::default()))
 }
 
-pub fn set_active_model_provider(base_url: &str) {
+pub fn set_active_model_provider(config: &crate::Config) {
     if let Ok(mut cache) = provider_models_cell().write() {
-        cache.active = base_url.trim_end_matches('/').to_string();
+        cache.active = config.base_url.trim_end_matches('/').to_string();
+        cache.scope = crate::setup::variants::models_scope(config);
     }
+}
+
+pub(crate) fn active_models_scope() -> String {
+    provider_models_cell()
+        .read()
+        .ok()
+        .map(|cache| cache.scope.clone())
+        .unwrap_or_default()
 }
 
 pub(super) fn active_provider_base_url() -> String {
@@ -208,9 +218,7 @@ pub(crate) fn load_provider_model_list(base_url: &str) -> Vec<(String, String)> 
     let mut rows = load_provider_model_rows_at(&home, base_url);
     let base = crate::setup::catalog::normalize_custom_base_url(base_url);
     crate::setup::composite_rows::extend_with_composites(&home, &base, &mut rows);
-    for row in &rows {
-        row.register();
-    }
+    crate::setup::variants::register_rows(&base, &rows);
     rows.iter().map(|r| r.pair()).collect()
 }
 
@@ -222,8 +230,6 @@ pub(crate) fn provider_model_list_in(
     let base = crate::setup::catalog::normalize_custom_base_url(base_url);
     let mut rows = lists.get(&base).cloned().unwrap_or_default();
     crate::setup::composite_rows::extend_with_composites_in(home, lists, &base, &mut rows);
-    for row in &rows {
-        row.register();
-    }
+    crate::setup::variants::register_rows(&base, &rows);
     rows.iter().map(|r| r.pair()).collect()
 }

@@ -18,6 +18,7 @@ const SYNTHETIC_USER_PREFIXES: &[&str] = &[
     crate::composer::transcript::CONTEXT_UPDATE_MARKER,
     "<system-reminder>",
     crate::composer::transcript::SUBAGENT_DONE_MARKER,
+    crate::composer::transcript::MONITOR_OPEN,
     "[Harness note]",
     "The conversation history before this point was compacted",
 ];
@@ -34,11 +35,18 @@ pub(crate) fn real_user_text(message: &Message) -> Option<String> {
         return None;
     }
     let text = user_summary_text(message);
-    let head = text.trim_start();
-    if head.is_empty() || SYNTHETIC_USER_PREFIXES.iter().any(|p| head.starts_with(p)) {
+    if text.trim().is_empty() || is_synthetic_user_text(&text) {
         return None;
     }
     Some(text)
+}
+
+pub(crate) fn is_synthetic_user_text(text: &str) -> bool {
+    let head = text.trim_start();
+    SYNTHETIC_USER_PREFIXES.iter().any(|p| head.starts_with(p))
+        || text
+            .lines()
+            .any(|l| l.starts_with(crate::composer::transcript::WAKE_MARKER))
 }
 
 pub(super) fn user_summary_text(message: &Message) -> String {
@@ -56,13 +64,79 @@ pub(super) fn user_summary_text(message: &Message) -> String {
     }
 }
 
+pub(super) fn is_helper_run(path: &Path) -> bool {
+    let mut line = String::new();
+    std::fs::File::open(path)
+        .and_then(|file| std::io::BufRead::read_line(&mut std::io::BufReader::new(file), &mut line))
+        .is_ok()
+        && serde_json::from_str::<Header>(&line).is_ok_and(|header| header.origin.is_some())
+}
+
+fn read_model(root: &Path, id: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Saved {
+        model: String,
+    }
+    let saved = std::fs::read(root.join(format!("{id}.system.json"))).ok()?;
+    let saved: Saved = serde_json::from_slice(&saved).ok()?;
+    Some(saved.model).filter(|model| !model.is_empty())
+}
+
 pub(super) fn summarize_session_file(
     root: &Path,
     path: &Path,
     cwd: Option<&Path>,
+    cache: &SummaryCache,
 ) -> Option<SessionFileRead> {
-    let slices = read_session_ends(path, cwd)?;
     let stem = path.file_stem().and_then(|s| s.to_str())?;
+    let now = std::fs::metadata(path).ok().as_ref().and_then(stamp);
+    let core = match now.and_then(|now| cache.get(stem, now)) {
+        Some(core) => core,
+        None => match read_summary_core(path, stem)? {
+            Ok(core) => {
+                if let Some(now) = now {
+                    cache.put(stem, now, &core);
+                }
+                core
+            }
+            Err(corrupt) => return Some(SessionFileRead::Corrupt(corrupt)),
+        },
+    };
+    if let Some(cwd) = cwd
+        && core.cwd != cwd
+        && core.cwd.canonicalize().ok().as_deref() != Some(cwd)
+    {
+        return None;
+    }
+
+    let mut last_end = core.end;
+    if last_end != SessionEnd::Done
+        && read_turn_end(root, stem).is_some_and(|at| at >= core.last_message_at)
+    {
+        last_end = SessionEnd::Done;
+    }
+
+    Some(SessionFileRead::Summary(SessionSummary {
+        id: SessionId::new(stem),
+        started_at: core.started_at,
+        last_message_at: core.last_message_at,
+        cwd: core.cwd,
+        first_user_text: core.first,
+        last_user_text: core.last,
+        last_end,
+        dismissed_at: if last_end == SessionEnd::Done {
+            None
+        } else {
+            read_dismissal(root, stem)
+        },
+        title: read_title(root, stem),
+        model: read_model(root, stem).unwrap_or(core.model),
+        origin: core.origin,
+    }))
+}
+
+fn read_summary_core(path: &Path, stem: &str) -> Option<std::result::Result<SummaryCore, PathBuf>> {
+    let slices = read_session_ends(path)?;
 
     let complete_first_line = slices.head.contains('\n');
 
@@ -80,7 +154,7 @@ pub(super) fn summarize_session_file(
             log::warn!("skipping corrupt header in {}: {}", path.display(), e);
 
             if complete_first_line {
-                return Some(SessionFileRead::Corrupt(path.to_path_buf()));
+                return Some(Err(path.to_path_buf()));
             }
             return None;
         }
@@ -137,28 +211,17 @@ pub(super) fn summarize_session_file(
         last_message_at = last_message_at.max(slices.modified_ms);
     }
 
-    if last_end != SessionEnd::Done
-        && read_turn_end(root, stem).is_some_and(|at| at >= last_message_at)
-    {
-        last_end = SessionEnd::Done;
-    }
-
-    Some(SessionFileRead::Summary(SessionSummary {
-        id: header.id,
+    let core = SummaryCore {
         started_at: header.timestamp,
         last_message_at,
         cwd: header.cwd,
-        first_user_text,
-        last_user_text,
-        last_end,
-        dismissed_at: if last_end == SessionEnd::Done {
-            None
-        } else {
-            read_dismissal(root, stem)
-        },
-        title: read_title(root, stem),
+        first: first_user_text,
+        last: last_user_text,
+        end: last_end,
+        model: header.model,
         origin: header.origin,
-    }))
+    };
+    Some(Ok(core.capped()))
 }
 
 pub(super) async fn scan_session_dir(
@@ -212,36 +275,53 @@ pub(super) async fn scan_session_dir(
         });
     }
 
+    let cache = {
+        let root = root.clone();
+        tokio::task::spawn_blocking(move || SummaryCache::open(&root)).await
+    };
+    let Ok(cache) = cache.map(std::sync::Arc::new) else {
+        let _ = tx.send(SessionScanEvent::Done);
+        return;
+    };
     use futures::StreamExt as _;
-    let mut reads = futures::stream::iter(paths)
-        .map(|(_, path)| {
-            let root = root.clone();
-            let cwd = cwd.clone();
+    let batches: Vec<Vec<PathBuf>> = paths
+        .chunks(SCAN_BATCH)
+        .map(|batch| batch.iter().map(|(_, path)| path.clone()).collect())
+        .collect();
+    let mut reads = futures::stream::iter(batches)
+        .map(|batch| {
+            let (root, cwd, cache) = (root.clone(), cwd.clone(), cache.clone());
             async move {
                 tokio::task::spawn_blocking(move || {
-                    summarize_session_file(&root, &path, cwd.as_deref())
+                    let read = |path: &PathBuf| {
+                        summarize_session_file(&root, path, cwd.as_deref(), &cache)
+                    };
+                    batch.iter().filter_map(read).collect::<Vec<_>>()
                 })
                 .await
             }
         })
-        .buffered(64);
+        .buffered(16);
     while let Some(joined) = reads.next().await {
-        let Ok(Some(read)) = joined else {
-            continue;
-        };
-        match read {
-            SessionFileRead::Summary(s) => {
-                if tx.send(SessionScanEvent::Summary(s)).is_err() {
-                    return;
+        for read in joined.unwrap_or_default() {
+            match read {
+                SessionFileRead::Summary(s) => {
+                    if tx.send(SessionScanEvent::Summary(s)).is_err() {
+                        return;
+                    }
                 }
-            }
-            SessionFileRead::Corrupt(path) => {
-                JsonlSessionStore::quarantine_corrupt_file(&path).await;
+                SessionFileRead::Corrupt(path) => {
+                    JsonlSessionStore::quarantine_corrupt_file(&path).await;
+                }
             }
         }
     }
+    drop(reads);
+    let _ = tokio::task::spawn_blocking(move || cache.save(&root)).await;
     let _ = tx.send(SessionScanEvent::Done);
 }
+
+const SCAN_BATCH: usize = 32;
 
 pub(super) const SUMMARY_END_BYTES: u64 = 16 * 1024;
 
@@ -343,7 +423,7 @@ fn cut_line_user_text(line: &[u8]) -> Option<String> {
     Some(text)
 }
 
-pub(super) fn read_session_ends(path: &Path, cwd: Option<&Path>) -> Option<SessionSlices> {
+pub(super) fn read_session_ends(path: &Path) -> Option<SessionSlices> {
     use std::io::{Read, Seek, SeekFrom};
 
     let mut file = std::fs::File::open(path).ok().or_else(|| {
@@ -365,14 +445,6 @@ pub(super) fn read_session_ends(path: &Path, cwd: Option<&Path>) -> Option<Sessi
     let head_len = SUMMARY_END_BYTES.min(len);
     let mut head_bytes = vec![0u8; head_len as usize];
     file.read_exact(&mut head_bytes).ok()?;
-    if let Some(cwd) = cwd
-        && let Some(end) = head_bytes.iter().position(|b| *b == b'\n')
-        && let Ok(header) = serde_json::from_slice::<Header>(&head_bytes[..end])
-        && header.cwd != cwd
-        && header.cwd.canonicalize().ok().as_deref() != Some(cwd)
-    {
-        return None;
-    }
     if head_len < len && !head_bytes.last().is_some_and(|b| *b == b'\n') {
         std::io::BufRead::read_until(
             &mut std::io::BufReader::new((&mut file).take(SUMMARY_LINE_CAP)),

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Gray
+Comment=A coding agent
+Exec="@APP@" %f
+Icon=gray-gui
+Terminal=false
+Categories=Development;
+StartupWMClass=gray-gui

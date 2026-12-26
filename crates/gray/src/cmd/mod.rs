@@ -51,7 +51,7 @@ impl CmdError {
     fn local(name: &str) -> Self {
         Self(
             "local_only",
-            format!("'/{name}' needs the interactive TUI — run it in a gray session"),
+            format!("'/{name}' needs the interactive TUI — run it in a Gray session"),
         )
     }
     fn args(msg: impl Into<String>) -> Self {
@@ -200,9 +200,12 @@ fn model_result(config: &mut Config, home: &Path, rest: &str) -> Result<CommandR
         .map(|i| i / MAX_SELECT_OPTIONS)
         .unwrap_or(0);
 
+    let scope = crate::setup::variants::models_scope(config);
     let mut shapes = BTreeMap::new();
     for (id, _) in &models {
-        if let Some(shape) = crate::setup::variants::row_shape(id).filter(|s| s.is_composite()) {
+        if let Some(shape) =
+            crate::setup::variants::row_shape(&scope, id).filter(|s| s.is_composite())
+        {
             shapes.insert(id.clone(), (*shape).clone());
         }
     }
@@ -250,11 +253,13 @@ fn model_direct(config: &mut Config, home: &Path, raw: &str) -> Result<CommandRe
         }
     }
     let prev = config.model.clone();
+    let scope = crate::setup::variants::models_scope(config);
     if picks.is_empty() {
         let applied = handlers::apply_model_selection_at(config, id, None, None, Some(&path))
             .map_err(CmdError::args)?;
 
-        let shape = crate::setup::variants::row_shape(&applied.model).filter(|s| s.is_composite());
+        let shape =
+            crate::setup::variants::row_shape(&scope, &applied.model).filter(|s| s.is_composite());
         let parts = shape
             .as_ref()
             .map(|s| opening_parts(prev.as_deref(), config, home, &applied.model, s))
@@ -265,13 +270,16 @@ fn model_direct(config: &mut Config, home: &Path, raw: &str) -> Result<CommandRe
         return Ok(CommandResult::text(model_set_text(&applied, &name)));
     }
 
-    let (id, shape) = match crate::setup::variants::row_shape(id).filter(|s| s.is_composite()) {
+    let (id, shape) = match crate::setup::variants::row_shape(&scope, id)
+        .filter(|s| s.is_composite())
+    {
         Some(shape) => (id.to_string(), shape),
         None => {
             let models = model_list_for(config);
             let canonical =
                 crate::setup::validate_direct_model_id(id, &models).map_err(CmdError::args)?;
-            match crate::setup::variants::row_shape(&canonical).filter(|s| s.is_composite()) {
+            match crate::setup::variants::row_shape(&scope, &canonical).filter(|s| s.is_composite())
+            {
                 Some(shape) => (canonical, shape),
                 None => {
                     return Err(CmdError::args(format!("'{canonical}' has no slots to set")));
@@ -584,6 +592,7 @@ fn jobs_result(home: &Path, rest: &str) -> Result<CommandResult, CmdError> {
             let wakes = crate::repl::jobs::load_wakes(home, sid.as_deref());
             Ok(CommandResult::text(crate::repl::jobs::dashboard(
                 &[],
+                &[],
                 &wakes,
                 gray_core::time::now_secs() as i64,
             )))
@@ -645,10 +654,10 @@ async fn update_result(rest: &str) -> Result<CommandResult, CmdError> {
                 env!("GRAY_BUILD_ID"),
             ) {
                 Ok(CommandResult::text(format!(
-                    "gray {latest} available (you have {current}) — /update install to take it"
+                    "Gray {latest} available (you have {current}) — /update install to take it"
                 )))
             } else {
-                Ok(CommandResult::text(format!("gray {current} is current")))
+                Ok(CommandResult::text(format!("Gray {current} is current")))
             }
         }
         "install" | "now" | "run" => {
@@ -667,7 +676,7 @@ async fn update_result(rest: &str) -> Result<CommandResult, CmdError> {
             let text = String::from_utf8_lossy(&out.stdout).trim_end().to_string();
             if out.status.success() {
                 Ok(CommandResult::text(if text.is_empty() {
-                    "updated — restart gray (and this bridge) to run it".to_string()
+                    "updated — restart Gray (and this bridge) to run it".to_string()
                 } else {
                     text
                 }))

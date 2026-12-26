@@ -1,0 +1,1352 @@
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::color_picker::ColorPicker;
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconNamed, Sizable, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+
+use crate::theme::px;
+use serde_json::{Value, json};
+
+use crate::app::{Act, Gray, Kinds, Tab};
+use crate::gallery::miniature;
+use crate::icons::GIcon;
+use crate::model::Fold;
+use crate::pages;
+use crate::plugins::{self, Field};
+use crate::prefs::{
+    AROUND, CODE_SIZE, DENSITIES, KINDS, MESSAGE_BOX, PIECES, Part, TEXT_SIZE, WIDTHS, ZOOM, label,
+    looks, number,
+};
+use crate::theme::{Ink, Mode, Skin, hex, ink, titled};
+use crate::view::spinner;
+use crate::views::{self, Place};
+
+const TABS: [(&str, Tab); 7] = [
+    ("General", Tab::General),
+    ("Layout", Tab::Layout),
+    ("Appearance", Tab::Appearance),
+    ("Shortcuts", Tab::Shortcuts),
+    ("Accounts", Tab::Accounts),
+    ("Spend", Tab::Spend),
+    ("Plugins", Tab::Plugins),
+];
+
+const TILES: usize = 4;
+
+pub fn row(title: impl Into<SharedString>, control: impl IntoElement, ink: &Ink) -> Div {
+    h_flex()
+        .min_h(ink.row(44.))
+        .py(ink.gap(4.))
+        .flex_wrap()
+        .gap_x(px(16.))
+        .gap_y(ink.gap(6.))
+        .border_b(ink.edge)
+        .border_color(ink.line)
+        .child(div().flex_1().min_w(px(96.)).child(title.into()))
+        .child(div().max_w_full().child(control))
+}
+
+pub fn section(title: &'static str, ink: &Ink) -> Div {
+    div()
+        .pt(ink.gap(28.))
+        .pb(ink.gap(6.))
+        .text_size(ink.size(16.))
+        .font_weight(FontWeight::MEDIUM)
+        .child(title)
+}
+
+fn mark(name: &str, size: f32, ink: &Ink) -> Div {
+    let path = match plugins::drawing(name) {
+        Some(_) => format!("plugins/{name}").into(),
+        None => GIcon::Plug.path(),
+    };
+    div()
+        .flex_none()
+        .size(px(size))
+        .child(svg().path(path).size(px(size)).text_color(ink.text))
+}
+
+fn matches(find: &str, texts: &[&str]) -> bool {
+    texts.iter().any(|t| t.to_lowercase().contains(find))
+}
+
+pub fn browse(cx: &mut Context<Gray>) -> Div {
+    h_flex().child(
+        Button::new("browse-plugins")
+            .label("Browse plugins")
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.act(Act::Tab(Tab::Plugins), window, cx);
+                this.act(Act::Shelf(true), window, cx);
+            })),
+    )
+}
+
+pub fn nothing(said: &'static str, ink: &Ink) -> Div {
+    div().py(ink.gap(28.)).text_color(ink.mute).child(said)
+}
+
+fn shown(value: &Value) -> String {
+    value.as_str().map_or_else(|| value.to_string(), Into::into)
+}
+
+fn sought(input: &Entity<InputState>, label: &'static str, ink: &Ink) -> Div {
+    h_flex()
+        .flex_1()
+        .pl(px(12.))
+        .rounded(ink.round)
+        .bg(ink.frame)
+        .child(Icon::new(GIcon::Search).size(px(16.)).text_color(ink.mute))
+        .child(Input::new(input).appearance(false).aria_label(label))
+}
+
+impl Gray {
+    pub fn segments(
+        &self,
+        id: String,
+        options: Vec<(String, bool, Act)>,
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let ring = cx.theme().ring;
+        let mut out = h_flex()
+            .flex_wrap()
+            .p(px(3.))
+            .gap(px(2.))
+            .rounded(ink.round)
+            .bg(ink.code);
+        for (name, on, act) in options {
+            out = out.child(
+                h_flex()
+                    .id(SharedString::from(format!("{id}-{name}")))
+                    .h(ink.row(28.))
+                    .rounded(ink.round)
+                    .px(px(12.))
+                    .tab_index(0)
+                    .border_1()
+                    .border_color(transparent_black())
+                    .focus_visible(|s| s.border_color(ring))
+                    .text_size(ink.size(13.))
+                    .cursor_pointer()
+                    .text_color(if on { ink.text } else { ink.mute })
+                    .when(on, |s| s.bg(ink.pick))
+                    .when(!on, |s| s.hover(|s| s.text_color(ink.text)))
+                    .child(name)
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)),
+                    ),
+            );
+        }
+        out
+    }
+
+    pub fn options(
+        &self,
+        at: Vec<&'static str>,
+        now: &str,
+        options: &[(&str, &str)],
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let id = at.join("-");
+        let options = options
+            .iter()
+            .map(|(name, value)| {
+                let act = Act::Set(at.clone(), Some(json!(value)));
+                (name.to_string(), value.eq_ignore_ascii_case(now), act)
+            })
+            .collect();
+        self.segments(id, options, ink, cx)
+    }
+
+    pub fn switch(
+        &self,
+        name: &'static str,
+        at: Vec<&'static str>,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) -> Switch {
+        Switch::new(name)
+            .checked(on)
+            .accessibility_label(name)
+            .on_change(cx.listener(move |this, on: &bool, window, cx| {
+                this.act(Act::Set(at.clone(), Some(json!(on))), window, cx)
+            }))
+    }
+
+    pub fn stepper(
+        &self,
+        key: &'static str,
+        size: f32,
+        (low, high, by): (f32, f32, f32),
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let step = |sign: &'static str, by: f32| {
+            let to = size + by;
+            Button::new(SharedString::from(format!("{key}{sign}")))
+                .ghost()
+                .small()
+                .label(sign)
+                .disabled(!(low..=high).contains(&to))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.act(Act::Set(vec![key], Some(number(to))), window, cx)
+                }))
+        };
+        h_flex()
+            .gap(px(4.))
+            .child(step("−", -by))
+            .child(
+                div()
+                    .w(px(40.))
+                    .text_center()
+                    .text_color(ink.text)
+                    .child(match key {
+                        "zoom" | "art_strength" => format!("{size}%"),
+                        _ => format!("{size}"),
+                    }),
+            )
+            .child(step("+", by))
+    }
+
+    fn font(
+        &self,
+        kind: Kinds,
+        name: SharedString,
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ring = cx.theme().ring;
+        h_flex()
+            .id(SharedString::from(format!("{kind:?}")))
+            .tab_index(0)
+            .border_1()
+            .border_color(transparent_black())
+            .focus_visible(|s| s.border_color(ring))
+            .h(ink.size(28.))
+            .px(px(8.))
+            .gap(px(6.))
+            .rounded(ink.round)
+            .cursor_pointer()
+            .text_color(ink.text)
+            .hover(|s| s.bg(ink.hover))
+            .font_family(name.clone())
+            .child(name)
+            .child(Icon::new(GIcon::ChevronDown).size(px(10.)))
+            .on_click(cx.listener(move |this, _, window, cx| this.open_picker(kind, window, cx)))
+            .into_any_element()
+    }
+
+    fn tile(&self, skin: &Skin, on: bool, ink: &Ink, cx: &mut Context<Self>) -> impl IntoElement {
+        let ring = cx.theme().ring;
+        let act = skin.wear();
+        let edge = if on { ink.text } else { hex(skin.shade.line) };
+        v_flex()
+            .id(SharedString::from(format!("theme-{}", skin.id)))
+            .w(px(161.))
+            .gap(px(6.))
+            .cursor_pointer()
+            .tab_index(0)
+            .border_1()
+            .border_color(transparent_black())
+            .focus_visible(|s| s.border_color(ring))
+            .hover(|s| s.opacity(0.85))
+            .on_click(cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)))
+            .child(miniature(skin, self.wall_of(skin), 104., edge))
+            .child(
+                div()
+                    .px(px(2.))
+                    .truncate()
+                    .text_size(ink.size(12.))
+                    .text_color(if on { ink.text } else { ink.mute })
+                    .child(skin.name.clone()),
+            )
+    }
+
+    fn appearance(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        let dark = cx.theme().mode.is_dark();
+        let mode = self.prefs.mode();
+        let modes = Mode::ALL
+            .into_iter()
+            .map(|m| {
+                let act = Act::Set(vec!["mode"], Some(json!(m.name().to_lowercase())));
+                (m.name().to_string(), m == mode, act)
+            })
+            .collect();
+        let chosen = self.skin(dark).map(|s| s.id.clone());
+        let mut tiles = h_flex().flex_wrap().items_start().gap(px(12.)).py(px(16.));
+        let all: Vec<&Skin> = self.skins.iter().filter(|s| s.dark == dark).collect();
+        let mut few: Vec<&Skin> = all.iter().copied().take(TILES).collect();
+        if let Some(own) = all.iter().find(|s| Some(&s.id) == chosen.as_ref())
+            && !few.iter().any(|s| s.id == own.id)
+        {
+            few.pop();
+            few.push(own);
+        }
+        for skin in few {
+            let on = chosen.as_ref().is_some_and(|c| *c == skin.id);
+            tiles = tiles.child(self.tile(skin, on, ink, cx));
+        }
+        let mut colors = h_flex()
+            .flex_wrap()
+            .justify_end()
+            .gap_x(px(16.))
+            .gap_y(px(8.));
+        if !self.colors(cx).is_empty() {
+            colors = colors.child(
+                Button::new("uncolor")
+                    .ghost()
+                    .small()
+                    .label("Reset")
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.act(Act::Uncolor, window, cx)),
+                    ),
+            );
+        }
+        for (name, state) in &self.swatches {
+            let title = match *name {
+                "side" => "Sidebar".into(),
+                "code" => "Code blocks".into(),
+                name => titled(name),
+            };
+            colors = colors.child(
+                h_flex()
+                    .gap(px(8.))
+                    .text_color(ink.text)
+                    .child(
+                        div().p(px(2.)).bg(ink.pick).child(
+                            ColorPicker::new(state)
+                                .small()
+                                .anchor(Anchor::TopRight)
+                                .accessibility_label(title.clone()),
+                        ),
+                    )
+                    .child(title),
+            );
+        }
+        let walls = (!self.prefs.plain())
+            .then(|| self.wall_rows(ink, cx))
+            .flatten()
+            .map(|rows| div().child(section("Wallpaper", ink)).child(rows));
+        let themes: Vec<Div> = self
+            .theme_rows(all.len(), cx)
+            .into_iter()
+            .map(|(title, control)| row(title, control, ink))
+            .collect();
+        v_flex()
+            .child(section("Look", ink))
+            .child(self.look(ink, cx))
+            .children(walls)
+            .child(section("Colors", ink))
+            .child(row(
+                "Mode",
+                self.segments("mode".into(), modes, ink, cx),
+                ink,
+            ))
+            .child(tiles)
+            .children(themes)
+            .child(row("Your colors", colors, ink))
+            .child(section("Text", ink))
+            .child(row(
+                "Zoom",
+                self.stepper("zoom", self.prefs.zoom(), (ZOOM.0, ZOOM.1, 10.), ink, cx),
+                ink,
+            ))
+            .child(row(
+                "Font",
+                h_flex()
+                    .gap(px(8.))
+                    .child(self.font(Kinds::TextFonts, self.prefs.text_font(), ink, cx))
+                    .child(self.stepper(
+                        "text_size",
+                        self.prefs.size("text_size", TEXT_SIZE),
+                        (10., 22., 1.),
+                        ink,
+                        cx,
+                    )),
+                ink,
+            ))
+            .child(row(
+                "Code",
+                h_flex()
+                    .gap(px(8.))
+                    .child(self.font(Kinds::CodeFonts, self.prefs.code_font(), ink, cx))
+                    .child(self.stepper(
+                        "code_size",
+                        self.prefs.size("code_size", CODE_SIZE),
+                        (10., 22., 1.),
+                        ink,
+                        cx,
+                    )),
+                ink,
+            ))
+            .child(section("Shapes", ink))
+            .child(row(
+                "Rounded corners",
+                self.stepper("corners", self.prefs.corners(), (0., 24., 1.), ink, cx),
+                ink,
+            ))
+            .child(row(
+                "Motion",
+                self.switch("Motion", vec!["motion"], self.prefs.moves(), cx),
+                ink,
+            ))
+            .child(row(
+                "Divider lines",
+                self.switch(
+                    "Divider lines",
+                    vec!["lines"],
+                    self.prefs.flag(&["lines"], false),
+                    cx,
+                ),
+                ink,
+            ))
+    }
+
+    fn look(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        let worn = self.prefs.look();
+        let name = worn.unwrap_or("None").to_string();
+        let ring = cx.theme().ring;
+        let picker = h_flex()
+            .id("looks")
+            .tab_index(0)
+            .border_1()
+            .border_color(transparent_black())
+            .focus_visible(|s| s.border_color(ring))
+            .h(ink.row(28.))
+            .px(px(8.))
+            .gap(px(6.))
+            .rounded(ink.round)
+            .cursor_pointer()
+            .hover(|s| s.bg(ink.hover))
+            .child(name)
+            .child(Icon::new(GIcon::ChevronDown).size(px(12.)))
+            .on_click(
+                cx.listener(|this, _, window, cx| this.open_picker(Kinds::Looks, window, cx)),
+            );
+        let typed = !self.look_name.read(cx).value().trim().is_empty();
+        let save = h_flex()
+            .gap(px(8.))
+            .child(
+                div()
+                    .w(px(220.))
+                    .rounded(ink.round)
+                    .bg(ink.frame)
+                    .child(Input::new(&self.look_name).appearance(false)),
+            )
+            .child(
+                Button::new("save-look")
+                    .label("Save look")
+                    .disabled(!typed)
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.act(Act::SaveLook, window, cx)),
+                    ),
+            );
+        let reset = match worn {
+            Some(name) => format!("Undo changes made on top of {name}"),
+            None => "Go back to Gray's own look".into(),
+        };
+        let plain = self.prefs.plain();
+        let style = if plain { "plain" } else { "gray" };
+        v_flex()
+            .child(row(
+                "Style",
+                self.options(
+                    vec!["style"],
+                    style,
+                    &[("Gray", "gray"), ("Plain", "plain")],
+                    ink,
+                    cx,
+                ),
+                ink,
+            ))
+            .when(!plain, |s| {
+                s.child(row(
+                    "Wallpaper behind chats",
+                    self.options(
+                        vec!["art_in_chats"],
+                        if self.prefs.art_in_chats() {
+                            "dimmed"
+                        } else {
+                            "off"
+                        },
+                        &[("Dimmed", "dimmed"), ("Off", "off")],
+                        ink,
+                        cx,
+                    ),
+                    ink,
+                ))
+            })
+            .when(worn.is_some() || !looks().is_empty(), |s| {
+                s.child(row("Saved look", picker, ink))
+            })
+            .child(row("Save this look", save, ink))
+            .when(self.prefs.differs(), |s| {
+                s.child(row(
+                    reset,
+                    Button::new("clear").ghost().label("Reset").on_click(
+                        cx.listener(|this, _, window, cx| this.act(Act::Clear, window, cx)),
+                    ),
+                    ink,
+                ))
+            })
+    }
+
+    fn layout(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        let homes: Vec<(&str, &str)> = [("New chat", "new"), ("Last chat", "last")].into();
+        let widths = WIDTHS.map(|(name, _)| (name, name));
+        let sizes = DENSITIES.map(|(name, _)| (name, name));
+        let lower =
+            |at: &'static str, options: &[(&str, &str)], now: &str, cx: &mut Context<Self>| {
+                let options = options
+                    .iter()
+                    .map(|(name, value)| {
+                        let act = Act::Set(vec![at], Some(json!(value.to_lowercase())));
+                        (name.to_string(), *value == now, act)
+                    })
+                    .collect();
+                self.segments(at.into(), options, ink, cx)
+            };
+        let sides = [("Left", "left"), ("Right", "right")];
+        let side = if self.prefs.sidebar_left() {
+            "left"
+        } else {
+            "right"
+        };
+        let pane = if self.prefs.pane_right() {
+            "right"
+        } else {
+            "left"
+        };
+        let steps = self.prefs.steps();
+        let shown = |mode| match mode {
+            Fold::Hidden => "hidden",
+            Fold::Folded => "folded",
+            Fold::Listed => "listed",
+            Fold::Open => "open",
+        };
+        let modes = [
+            ("Hidden", "hidden"),
+            ("Folded", "folded"),
+            ("Listed", "listed"),
+            ("Open", "open"),
+        ];
+        let thoughts = [modes[0], modes[1], modes[3]];
+        let asked = if self.prefs.headline() {
+            "headline"
+        } else {
+            "bubble"
+        };
+        let width = lower("width", &widths, self.prefs.width().0, cx);
+        let density = lower("density", &sizes, self.prefs.density().0, cx);
+        v_flex()
+            .child(section("Window", ink))
+            .child(row(
+                "Gray opens on",
+                self.options(vec!["home"], self.prefs.home(), &homes, ink, cx),
+                ink,
+            ))
+            .child(row("Spacing", density, ink))
+            .child(row(
+                "Side pane",
+                self.options(vec!["pane", "side"], pane, &sides, ink, cx),
+                ink,
+            ))
+            .child(row(
+                "Notifications",
+                self.switch("Notifications", vec!["notify"], self.prefs.notify(), cx),
+                ink,
+            ))
+            .child(row(
+                "Gray logo while a chat loads",
+                self.switch(
+                    "Gray logo while a chat loads",
+                    vec!["loading_logo"],
+                    self.prefs.flag(&["loading_logo"], true),
+                    cx,
+                ),
+                ink,
+            ))
+            .child(row(
+                "Play a sound for replies and questions",
+                self.switch(
+                    "Play a sound for replies and questions",
+                    vec!["sound"],
+                    self.prefs.flag(&["sound"], false),
+                    cx,
+                ),
+                ink,
+            ))
+            .child(row(
+                "Warn before sending a large chat again",
+                self.switch(
+                    "Warn before sending a large chat again",
+                    vec!["warn_cold"],
+                    self.prefs.flag(&["warn_cold"], true),
+                    cx,
+                ),
+                ink,
+            ))
+            .children((!cfg!(windows)).then(|| {
+                row(
+                    "Keep the computer awake while a reply runs",
+                    self.switch(
+                        "Keep the computer awake while a reply runs",
+                        vec!["keep_awake"],
+                        self.prefs.flag(&["keep_awake"], true),
+                        cx,
+                    ),
+                    ink,
+                )
+            }))
+            .child(section("Conversation", ink))
+            .child(row(
+                "Your messages",
+                self.options(
+                    vec!["question"],
+                    asked,
+                    &[("Bubble", "bubble"), ("Headline", "headline")],
+                    ink,
+                    cx,
+                ),
+                ink,
+            ))
+            .child(row(
+                "Up and Down go through",
+                self.options(
+                    vec!["recall"],
+                    match self.prefs.recalls_all() {
+                        true => "all",
+                        false => "chat",
+                    },
+                    &[("This chat", "chat"), ("All chats", "all")],
+                    ink,
+                    cx,
+                ),
+                ink,
+            ))
+            .child(row("Width", width, ink))
+            .child(row(
+                "Thinking",
+                self.options(vec!["thinking"], shown(steps.thinking), &thoughts, ink, cx),
+                ink,
+            ))
+            .child(row(
+                "Tools",
+                self.options(vec!["tools"], shown(steps.tools), &modes, ink, cx),
+                ink,
+            ))
+            .child(section("Shown in chats", ink))
+            .children(KINDS.map(|(name, key, _)| {
+                let on = self.prefs.shows(key);
+                row(name, self.switch(name, vec!["show", key], on, cx), ink)
+            }))
+            .children(
+                [
+                    ("First lines of what was read", "previews"),
+                    ("Cache misses", "cache_misses"),
+                ]
+                .map(|(name, key)| {
+                    let on = self.prefs.shows(key);
+                    row(name, self.switch(name, vec!["show", key], on, cx), ink)
+                }),
+            )
+            .child(section("In the message box", ink))
+            .child(self.ordered("message_box", &MESSAGE_BOX, ink, cx))
+            .child(section("Around the message box", ink))
+            .child(self.ordered("around", &AROUND, ink, cx))
+            .child(section("Shown in the window", ink))
+            .children(PIECES.map(|(name, key)| {
+                let on = self.prefs.shows(key);
+                row(name, self.switch(name, vec!["show", key], on, cx), ink)
+            }))
+            .child(section("Sidebar", ink))
+            .child(row(
+                "Side",
+                self.options(vec!["sidebar", "side"], side, &sides, ink, cx),
+                ink,
+            ))
+            .child(row(
+                "Group chats by",
+                self.options(
+                    vec!["sidebar", "group"],
+                    self.prefs.group(),
+                    &[
+                        ("Date", "date"),
+                        ("Project", "project"),
+                        ("Nothing", "none"),
+                    ],
+                    ink,
+                    cx,
+                ),
+                ink,
+            ))
+            .child(row(
+                "Icons",
+                self.switch(
+                    "Icons",
+                    vec!["sidebar", "icons"],
+                    self.prefs.flag(&["sidebar", "icons"], true),
+                    cx,
+                ),
+                ink,
+            ))
+            .child(row(
+                "Files",
+                self.switch(
+                    "Files",
+                    vec!["sidebar", "files"],
+                    self.prefs.flag(&["sidebar", "files"], false),
+                    cx,
+                ),
+                ink,
+            ))
+            .child(self.entries(ink, cx))
+    }
+
+    fn ordered(
+        &self,
+        area: &'static str,
+        parts: &'static [Part],
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let order = self.prefs.order(area, parts);
+        let mut out = v_flex();
+        for (i, id) in order.iter().enumerate() {
+            let part = parts.iter().find(|p| p.id == id);
+            let title = match part {
+                Some(part) => part.title.to_string(),
+                None => {
+                    let action = crate::actions::all().into_iter().find(|a| a.id == *id);
+                    action
+                        .and_then(|a| a.title)
+                        .unwrap_or_else(|| id.to_string())
+                }
+            };
+            let arrow = |way: &str, icon, about: &'static str, to: Option<usize>| {
+                let act = to.map(|to| {
+                    let mut order = order.clone();
+                    order.swap(i, to);
+                    Act::Set(vec!["order", area], Some(json!(order)))
+                });
+                Button::new(SharedString::from(format!("{way}-{area}-{i}")))
+                    .ghost()
+                    .small()
+                    .icon(icon)
+                    .tooltip(about)
+                    .disabled(act.is_none())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Some(act) = &act {
+                            this.act(act.clone(), window, cx)
+                        }
+                    }))
+            };
+            let up = arrow("up", GIcon::ArrowUp, "Move up", i.checked_sub(1));
+            let down = arrow(
+                "down",
+                GIcon::ArrowDown,
+                "Move down",
+                Some(i + 1).filter(|n| *n < order.len()),
+            );
+            let switch = part.and_then(|part| {
+                let at = part.switch?;
+                let on = self.prefs.flag(&at, true);
+                Some(self.switch(part.title, at.to_vec(), on, cx))
+            });
+            let control = h_flex()
+                .gap(px(6.))
+                .child(up)
+                .child(down)
+                .child(h_flex().w(px(40.)).justify_end().children(switch));
+            out = out.child(row(title, control, ink));
+        }
+        out
+    }
+
+    fn entries(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        let items = self.prefs.items();
+        let store = |items: Vec<String>| Act::Set(vec!["sidebar", "items"], Some(json!(items)));
+        let mut out = v_flex().pt(ink.gap(8.));
+        for (i, item) in items.iter().enumerate() {
+            let page = pages::find(item).map(|p| p.title);
+            let title = match (&page, views::find(item, Place::Sidebar)) {
+                (Some(page), _) => page.as_str(),
+                (None, Some(view)) => view.title,
+                (None, None) => item.as_str(),
+            };
+            let moved = |to: usize| {
+                let mut items = items.clone();
+                if to < items.len() {
+                    items.swap(i, to);
+                }
+                store(items)
+            };
+            let mut less = items.clone();
+            less.remove(i);
+            let arrow = |way: &str, icon, about: &'static str, to: Option<usize>| {
+                let act = to.map(moved);
+                Button::new(SharedString::from(format!("{way}-{item}")))
+                    .ghost()
+                    .small()
+                    .icon(icon)
+                    .tooltip(about)
+                    .disabled(act.is_none())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Some(act) = &act {
+                            this.act(act.clone(), window, cx)
+                        }
+                    }))
+            };
+            let up = arrow("up", GIcon::ArrowUp, "Move up", i.checked_sub(1));
+            let down = arrow(
+                "down",
+                GIcon::ArrowDown,
+                "Move down",
+                Some(i + 1).filter(|n| *n < items.len()),
+            );
+            let control = h_flex()
+                .gap(px(6.))
+                .child(up)
+                .child(down)
+                .child(self.placed(item, title, true, store(less), cx));
+            out = out.child(row(title.to_string(), control, ink));
+        }
+        let views = views::at(Place::Sidebar).map(|v| (v.id.to_string(), v.title.to_string()));
+        let pages = pages::all().into_iter().map(|p| (p.id, p.title));
+        for (id, title) in views.chain(pages) {
+            if items.contains(&id) {
+                continue;
+            }
+            let mut more = items.clone();
+            more.push(id.clone());
+            let control = self.placed(&id, &title, false, store(more), cx);
+            out = out.child(row(title, control, ink).text_color(ink.mute));
+        }
+        out.child(
+            h_flex().py(ink.gap(8.)).ml(px(-8.)).child(
+                Button::new("place")
+                    .ghost()
+                    .small()
+                    .icon(GIcon::Plus)
+                    .label("Add a command to the sidebar")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_picker(Kinds::Placeable, window, cx)
+                    })),
+            ),
+        )
+    }
+
+    fn placed(&self, id: &str, title: &str, on: bool, act: Act, cx: &mut Context<Self>) -> Switch {
+        Switch::new(SharedString::from(format!("item-{id}")))
+            .checked(on)
+            .accessibility_label(title.to_string())
+            .on_change(
+                cx.listener(move |this, _: &bool, window, cx| this.act(act.clone(), window, cx)),
+            )
+    }
+
+    fn shortcuts(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        let find = self.key_finder.read(cx).value().trim().to_lowercase();
+        let mut any = false;
+        let mut out = v_flex()
+            .pt(ink.gap(16.))
+            .child(h_flex().pb(ink.gap(8.)).child(sought(
+                &self.key_finder,
+                "Search shortcuts",
+                ink,
+            )));
+        let mut listed = self.prefs.shortcuts();
+        if let Some(id) = &self.recording
+            && listed.iter().all(|s| s.id != *id)
+        {
+            listed.push(crate::prefs::Shortcut {
+                id: id.clone(),
+                title: id.clone(),
+                keys: None,
+                changed: false,
+            });
+        }
+        for shortcut in listed {
+            let live = self.recording.as_ref() == Some(&shortcut.id);
+            let keys = shortcut.keys.as_deref().map(label);
+            let shown = keys.clone().unwrap_or_default();
+            if !live && !matches(&find, &[&shortcut.title, &shortcut.id, &shown]) {
+                continue;
+            }
+            any = true;
+            let (record, unset) = (shortcut.id.clone(), shortcut.id.clone());
+            let command = shortcut.id.starts_with('/');
+            let chip = h_flex()
+                .id(SharedString::from(format!("keys-{}", shortcut.id)))
+                .h(ink.size(28.))
+                .flex_none()
+                .whitespace_nowrap()
+                .min_w(ink.size(116.))
+                .px(px(10.))
+                .justify_center()
+                .rounded(ink.round)
+                .bg(if live { ink.pick } else { ink.frame })
+                .text_size(ink.size(13.))
+                .text_color(if keys.is_some() && !live {
+                    ink.text
+                } else {
+                    ink.mute
+                })
+                .cursor_pointer()
+                .hover(|s| s.bg(ink.hover))
+                .child(match keys {
+                    _ if live => "Press keys, or Esc".into(),
+                    Some(keys) => keys,
+                    None => "None".into(),
+                })
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.act(Act::Record(record.clone()), window, cx)
+                }));
+            let control = h_flex()
+                .gap(px(6.))
+                .when(shortcut.changed && !live, |s| {
+                    s.child(
+                        Button::new(SharedString::from(format!("unset-{}", shortcut.id)))
+                            .ghost()
+                            .small()
+                            .label(if command { "Remove" } else { "Reset" })
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.act(Act::Unset(unset.clone()), window, cx)
+                            })),
+                    )
+                })
+                .child(chip);
+            out = out.child(row(shortcut.title, control, ink));
+        }
+        if !any {
+            out = out.child(nothing("No shortcuts found", ink));
+        }
+        out.child(
+            h_flex().py(px(14.)).ml(px(-8.)).child(
+                Button::new("bind")
+                    .ghost()
+                    .small()
+                    .icon(GIcon::Plus)
+                    .label("Shortcut for a command")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_picker(Kinds::Bindable, window, cx)
+                    })),
+            ),
+        )
+    }
+
+    fn consent(&self, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {
+        let (verb, name) = self.confirm.clone()?;
+        let plugin = self.plugins.iter().find(|p| p.name == name);
+        let offer = self.offers.iter().find(|o| o.name == name);
+        let title = match (plugin, offer) {
+            (Some(plugin), _) => &plugin.title,
+            (_, Some(offer)) => &offer.title,
+            _ => return None,
+        };
+        let (heading, lines, yes, no) = match verb {
+            "remove" => (format!("Remove {title}?"), Vec::new(), "Remove", "Cancel"),
+            "install" => (
+                format!("Install {title}?"),
+                vec![
+                    "Gray has not checked this plugin, and it can do anything you can do on this computer.",
+                ],
+                "Install",
+                "Cancel",
+            ),
+            _ => (
+                format!("Allow {title} to:"),
+                plugin?.asks.iter().map(|a| plugins::power(a)).collect(),
+                "Allow",
+                "Not now",
+            ),
+        };
+        let words = v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap(ink.gap(4.))
+            .child(div().font_weight(FontWeight::MEDIUM).child(heading))
+            .children(lines.into_iter().map(|line| div().child(line.to_string())));
+        Some(
+            h_flex()
+                .items_end()
+                .w_full()
+                .max_w(px(820.))
+                .gap(px(12.))
+                .p(px(16.))
+                .rounded(ink.round)
+                .bg(ink.frame)
+                .child(words)
+                .child(Button::new("confirm-no").ghost().label(no).on_click(
+                    cx.listener(|this, _, window, cx| this.act(Act::Confirm(None), window, cx)),
+                ))
+                .child(
+                    Button::new("confirm-yes")
+                        .primary()
+                        .label(yes)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.act(Act::Change(verb, name.clone()), window, cx)
+                        })),
+                ),
+        )
+    }
+
+    fn shelves(&self, find: &str, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        let mut out = v_flex();
+        let mut any = false;
+        for (id, title) in plugins::categories() {
+            let mut tiles = div().flex().flex_wrap().mx(px(-12.));
+            let mut filled = false;
+            for offer in self.offers.iter().filter(|o| o.category == id) {
+                if !matches(find, &[&offer.name, &offer.title, &offer.summary]) {
+                    continue;
+                }
+                filled = true;
+                let name = offer.name.clone();
+                let owned = |p: &plugins::Plugin| plugins::covers(&p.name, &name);
+                let end =
+                    if self.busy.contains(&name) {
+                        spinner(ink.mute).into_any_element()
+                    } else if self.plugins.iter().any(owned) {
+                        Icon::new(GIcon::Check)
+                            .size(px(17.))
+                            .text_color(ink.mute)
+                            .into_any_element()
+                    } else {
+                        let act = match offer.trusted {
+                            true => Act::Change("install", name.clone()),
+                            false => Act::Confirm(Some(("install", name.clone()))),
+                        };
+                        Button::new(SharedString::from(format!("install-{name}")))
+                            .small()
+                            .label("Install")
+                            .accessibility_label(format!("Install {}", offer.title))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.act(act.clone(), window, cx)
+                            }))
+                            .into_any_element()
+                    };
+                tiles = tiles.child(
+                    h_flex()
+                        .w(relative(0.5))
+                        .min_w(px(300.))
+                        .min_h(ink.row(60.))
+                        .px(px(12.))
+                        .gap(px(14.))
+                        .child(mark(&offer.name, 24., ink))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().truncate().child(offer.title.clone()))
+                                .child(
+                                    div()
+                                        .text_size(ink.size(12.5))
+                                        .text_color(ink.mute)
+                                        .child(offer.summary.clone()),
+                                ),
+                        )
+                        .child(div().flex_none().child(end)),
+                );
+            }
+            if filled {
+                any = true;
+                out = out.child(section(title, ink)).child(tiles);
+            }
+        }
+        out.when(!any, |s| s.child(nothing("No plugins found", ink)))
+    }
+
+    fn plugins(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        let find = self.finder.read(cx).value().trim().to_lowercase();
+        let places = [("Installed", false), ("Browse", true)]
+            .map(|(name, on)| (name.to_string(), self.shelf == on, Act::Shelf(on)));
+        let mut out = v_flex().pt(ink.gap(16.)).child(
+            h_flex()
+                .pb(ink.gap(8.))
+                .gap(px(12.))
+                .child(sought(&self.finder, "Search plugins", ink))
+                .child(self.segments("shelf".into(), places.into(), ink, cx)),
+        );
+        if self.shelf {
+            return out.child(self.shelves(&find, ink, cx));
+        }
+        let ring = cx.theme().ring;
+        let mut models = false;
+        let mut any = false;
+        for plugin in &self.plugins {
+            if !matches(&find, &[&plugin.name, &plugin.title]) {
+                continue;
+            }
+            any = true;
+            let name = plugin.name.clone();
+            let busy = self.busy.contains(&plugin.name);
+            if plugin.models && !models {
+                models = true;
+                out = out.child(section("Model providers", ink));
+            }
+            let open = self.optioned.contains(&plugin.name);
+            let unfold = Act::Options(plugin.name.clone());
+            let chevron = match open {
+                true => GIcon::ChevronDown,
+                false => GIcon::ChevronRight,
+            };
+            let press = |id: &str, text: &'static str, act: Act, cx: &mut Context<Self>| {
+                Button::new(SharedString::from(format!("{id}-{}", plugin.name)))
+                    .small()
+                    .label(text)
+                    .disabled(busy)
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)),
+                    )
+            };
+            out = out.child(
+                h_flex()
+                    .min_h(ink.row(48.))
+                    .gap(px(16.))
+                    .border_b(ink.edge)
+                    .border_color(ink.line)
+                    .child(
+                        h_flex()
+                            .id(SharedString::from(format!("unfold-{name}")))
+                            .flex_1()
+                            .min_w_0()
+                            .h(ink.row(36.))
+                            .gap(px(8.))
+                            .border_1()
+                            .border_color(transparent_black())
+                            .tab_index(0)
+                            .cursor_pointer()
+                            .focus_visible(|s| s.border_color(ring))
+                            .child(
+                                mark(&name, 20., ink)
+                                    .mr(px(6.))
+                                    .when(!plugin.enabled, |s| s.opacity(0.45)),
+                            )
+                            .child(div().min_w_0().truncate().child(plugin.title.clone()))
+                            .child(Icon::new(chevron).size(px(15.)).text_color(ink.mute))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.act(unfold.clone(), window, cx)
+                            })),
+                    )
+                    .when(busy, |s| s.child(spinner(ink.mute)))
+                    .when(plugin.newer, |s| {
+                        s.child(press(
+                            "update",
+                            "Update",
+                            Act::Change("update", name.clone()),
+                            cx,
+                        ))
+                    })
+                    .child(
+                        Switch::new(SharedString::from(format!("plugin-{name}")))
+                            .checked(plugin.enabled)
+                            .disabled(busy)
+                            .accessibility_label(plugin.title.clone())
+                            .on_change(cx.listener(move |this, on: &bool, window, cx| {
+                                let verb = if *on { "enable" } else { "disable" };
+                                this.act(Act::Change(verb, name.clone()), window, cx)
+                            })),
+                    ),
+            );
+            if !open {
+                continue;
+            }
+            for option in plugin.options.iter().filter(|_| plugin.enabled) {
+                let id = format!("{}-{}", plugin.name, option.key);
+                let act = {
+                    let (plugin, key) = (plugin.name.clone(), option.key.clone());
+                    move |value: Value| Act::Choose(plugin.clone(), key.clone(), value)
+                };
+                let field = (plugin.name.clone(), option.key.clone());
+                let control = if let Some(input) = self
+                    .fields
+                    .get(&field)
+                    .filter(|_| option.field == Field::Timer)
+                {
+                    let off = option.choices.first().cloned().unwrap_or_default();
+                    let unit = option.unit.clone();
+                    let usual = option.number().unwrap_or(1);
+                    let typed = input.clone();
+                    h_flex()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .w(px(64.))
+                                .rounded(ink.round)
+                                .bg(ink.frame)
+                                .when(option.off(), |s| s.opacity(0.45))
+                                .child(
+                                    Input::new(input)
+                                        .appearance(false)
+                                        .disabled(option.off())
+                                        .aria_label(format!("{}, {unit}", option.label)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .w(px(34.))
+                                .text_color(ink.mute)
+                                .child(option.unit.clone()),
+                        )
+                        .child(
+                            Switch::new(SharedString::from(id))
+                                .checked(!option.off())
+                                .accessibility_label(option.label.clone())
+                                .on_change(cx.listener(move |this, on: &bool, window, cx| {
+                                    let mine =
+                                        json!(format!("{} {unit}", typed.read(cx).value().trim()));
+                                    let value = match (*on, plugins::amount(&mine, &unit)) {
+                                        (false, _) => off.clone(),
+                                        (true, Some(_)) => mine,
+                                        (true, None) => json!(format!("{usual} {unit}")),
+                                    };
+                                    this.act(act(value), window, cx)
+                                })),
+                        )
+                        .into_any_element()
+                } else if let Some(input) = self.fields.get(&field) {
+                    div()
+                        .w(px(260.))
+                        .rounded(ink.round)
+                        .bg(ink.frame)
+                        .child(
+                            Input::new(input)
+                                .appearance(false)
+                                .aria_label(option.label.clone()),
+                        )
+                        .into_any_element()
+                } else if let Value::Bool(on) = option.value {
+                    Switch::new(SharedString::from(id))
+                        .checked(on)
+                        .accessibility_label(option.label.clone())
+                        .on_change(cx.listener(move |this, on: &bool, window, cx| {
+                            this.act(act(json!(on)), window, cx)
+                        }))
+                        .into_any_element()
+                } else {
+                    let options = option
+                        .choices
+                        .iter()
+                        .map(|c| (shown(c), *c == option.value, act(c.clone())))
+                        .collect();
+                    self.segments(id, options, ink, cx).into_any_element()
+                };
+                out = out.child(
+                    row(option.label.clone(), control, ink)
+                        .pl(px(34.))
+                        .text_color(ink.text),
+                );
+            }
+            let pages = match plugin.enabled {
+                true => pages::of(&plugin.name),
+                false => Vec::new(),
+            };
+            for page in pages.iter().filter(|p| p.inside) {
+                out = out.child(self.page_inside(page, ink, cx).pl(px(34.)));
+            }
+            let act = |verb| Act::Confirm(Some((verb, plugin.name.clone())));
+            let mut ways = Vec::new();
+            for page in pages.iter().filter(|p| !p.inside) {
+                let act = Act::Page(page.id.clone());
+                ways.push(press(&page.id, "", act, cx).label(page.title.clone()));
+            }
+            for (command, about) in plugin.commands.iter().filter(|_| plugin.enabled) {
+                let act = Act::Draft(format!("{command} "));
+                let way = press(command, "", act, cx).label(command.clone());
+                ways.push(match about.is_empty() {
+                    true => way,
+                    false => way.tooltip(about.clone()),
+                });
+            }
+            out = out.child(
+                h_flex()
+                    .flex_wrap()
+                    .py(ink.gap(10.))
+                    .pl(px(34.))
+                    .gap(px(8.))
+                    .border_b(ink.edge)
+                    .border_color(ink.line)
+                    .children(ways)
+                    .when(!plugin.asks.is_empty(), |s| {
+                        s.child(press("allow", "Permissions", act("capabilities"), cx))
+                    })
+                    .child(press("remove", "Remove", act("remove"), cx)),
+            );
+        }
+        let none = match self.plugins.is_empty() {
+            true => "No plugins installed",
+            false => "No plugins found",
+        };
+        out.when(!any, |s| {
+            s.child(nothing(none, ink))
+                .when(self.plugins.is_empty(), |s| s.child(browse(cx)))
+        })
+    }
+
+    pub fn settings(&self, hidden: bool, cx: &mut Context<Self>) -> AnyElement {
+        let ink = ink(cx);
+        let tab = self.settings.unwrap_or(Tab::General);
+        let tabs = TABS
+            .into_iter()
+            .map(|(name, t)| (name.to_string(), t == tab, Act::Tab(t)))
+            .collect();
+        let body = match tab {
+            Tab::General => self.basics(&ink, cx),
+            Tab::Layout => self.layout(&ink, cx),
+            Tab::Appearance => self.appearance(&ink, cx),
+            Tab::Shortcuts => self.shortcuts(&ink, cx),
+            Tab::Accounts => self
+                .accounts_tab(&ink, cx)
+                .child(section("Usage under the message box", &ink))
+                .child(self.usage_options(&ink, cx)),
+            Tab::Spend => self.spend_tab(&ink, cx),
+            Tab::Plugins => self.plugins(&ink, cx),
+        };
+        v_flex()
+            .track_focus(&self.settings_focus)
+            .size_full()
+            .child(
+                self.topbar(
+                    Some(h_flex().child(self.segments("tab".into(), tabs, &ink, cx))),
+                    hidden,
+                    cx,
+                )
+                .h_auto()
+                .min_h(ink.row(52.))
+                .py(px(8.))
+                .child(self.icon_button(
+                    "close-settings",
+                    GIcon::Close,
+                    "Close",
+                    Act::Settings,
+                    cx,
+                )),
+            )
+            .child(
+                div()
+                    .id(SharedString::from(format!("settings-{tab:?}")))
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .justify_center()
+                    .items_start()
+                    .px(px(24.))
+                    .pb(px(32.))
+                    .child(body.w_full().max_w(px(match tab == Tab::Plugins {
+                        true => 820.,
+                        false => 680.,
+                    }))),
+            )
+            .when(tab == Tab::Plugins, |s| {
+                s.children(
+                    self.consent(&ink, cx)
+                        .map(|q| h_flex().flex_none().justify_center().p(px(20.)).child(q)),
+                )
+            })
+            .into_any_element()
+    }
+}

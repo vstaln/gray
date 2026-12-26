@@ -7,7 +7,7 @@ pub struct CoreCommand<'a> {
 pub fn core_command(full: &str) -> CoreCommand<'_> {
     let mut rest = full.lines().next().unwrap_or("").trim();
     let mut cwd = None;
-    while let Some((head, tail)) = rest.split_once(" && ") {
+    while let Some((head, tail)) = first_step(rest) {
         let head = head.trim();
         if let Some(dir) = head.strip_prefix("cd ").map(str::trim)
             && plain(dir)
@@ -23,6 +23,75 @@ pub fn core_command(full: &str) -> CoreCommand<'_> {
         command: peel_wrappers(rest),
         cwd,
     }
+}
+
+fn first_step(line: &str) -> Option<(&str, &str)> {
+    let and = line.split_once(" && ");
+    let semi = line.split_once("; ");
+    match (and, semi) {
+        (Some(a), Some(s)) => Some(if a.0.len() < s.0.len() { a } else { s }),
+        (a, s) => a.or(s),
+    }
+}
+
+pub struct FileWrite<'a> {
+    pub target: &'a str,
+    delimiter: &'a str,
+}
+
+pub fn file_write(line: &str) -> Option<FileWrite<'_>> {
+    let rest = line.trim().strip_prefix("cat ")?;
+    let (before, after) = rest.split_once("<<")?;
+    let after = after.strip_prefix('-').unwrap_or(after).trim_start();
+    let (tag, tail) = after.split_once(' ').unwrap_or((after, ""));
+    let delimiter = tag.trim_matches(['\'', '"']);
+    let redirect = match (before.trim(), tail.trim()) {
+        (redirect, "") | ("", redirect) => redirect,
+        _ => return None,
+    };
+    let target = redirect
+        .strip_prefix('>')?
+        .trim_start_matches('>')
+        .trim()
+        .trim_matches(['\'', '"']);
+    (plain(delimiter) && plain(target) && !target.contains(' '))
+        .then_some(FileWrite { target, delimiter })
+}
+
+pub fn headline(full: &str) -> &str {
+    let mut rest = full;
+    while !rest.trim().is_empty() {
+        let (line, after) = rest.split_once('\n').unwrap_or((rest, ""));
+        let step = core_command(line).command.trim();
+        if let Some(write) = file_write(step) {
+            let mut left = after;
+            loop {
+                if left.is_empty() {
+                    return full;
+                }
+                let (body, more) = left.split_once('\n').unwrap_or((left, ""));
+                left = more;
+                if body.trim() == write.delimiter {
+                    break;
+                }
+            }
+            rest = left;
+            continue;
+        }
+        let setup = step.is_empty()
+            || step.starts_with('#')
+            || step
+                .strip_prefix("cd ")
+                .is_some_and(|dir| plain(dir.trim()))
+            || is_assignment(step)
+            || is_export(step)
+            || is_set(step);
+        if !setup {
+            return rest.trim_start();
+        }
+        rest = after;
+    }
+    full
 }
 
 fn plain(word: &str) -> bool {

@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Severity {
     Note,
 
@@ -58,18 +58,17 @@ pub struct Report {
 }
 
 impl Report {
+    fn count(&self, severity: Severity) -> usize {
+        self.findings
+            .iter()
+            .filter(|f| f.severity == severity)
+            .count()
+    }
+
     pub fn verdict(&self) -> Verdict {
-        if self
-            .findings
-            .iter()
-            .any(|f| f.severity == Severity::Critical)
-        {
+        if self.count(Severity::Critical) > 0 {
             Verdict::Dangerous
-        } else if self
-            .findings
-            .iter()
-            .any(|f| f.severity == Severity::Caution)
-        {
+        } else if self.count(Severity::Caution) > 0 {
             Verdict::Caution
         } else {
             Verdict::Safe
@@ -87,21 +86,9 @@ impl Report {
     }
 
     pub fn summary(&self) -> String {
-        let critical = self
-            .findings
-            .iter()
-            .filter(|f| f.severity == Severity::Critical)
-            .count();
-        let caution = self
-            .findings
-            .iter()
-            .filter(|f| f.severity == Severity::Caution)
-            .count();
-        let note = self
-            .findings
-            .iter()
-            .filter(|f| f.severity == Severity::Note)
-            .count();
+        let critical = self.count(Severity::Critical);
+        let caution = self.count(Severity::Caution);
+        let note = self.count(Severity::Note);
         if self.findings.is_empty() {
             return format!("{} files scanned, no findings", self.files);
         }
@@ -251,7 +238,7 @@ const MAX_FILE_BYTES: u64 = 1024 * 1024;
 
 const MAX_PER_RULE_PER_FILE: usize = 5;
 
-const MAX_FINDINGS: usize = 300;
+const MAX_PER_SEVERITY: usize = 300;
 
 fn rm_invocation(line: &str) -> Option<(String, String)> {
     let tokens: Vec<&str> = line.split_whitespace().collect();
@@ -565,9 +552,6 @@ pub fn scan_tree(root: &Path) -> anyhow::Result<Report> {
                 stack.push(path);
                 continue;
             }
-            if report.findings.len() >= MAX_FINDINGS {
-                break;
-            }
             scan_file(root, &path, &mut report);
         }
     }
@@ -601,7 +585,7 @@ fn scan_file(root: &Path, path: &Path, report: &mut Report) {
     let class = classify(Path::new(&rel));
     report.files += 1;
 
-    let mut per_rule: std::collections::HashMap<&'static str, usize> =
+    let mut per_rule: std::collections::HashMap<(&'static str, Severity), usize> =
         std::collections::HashMap::new();
     for (idx, line) in text.lines().enumerate() {
         let trimmed = line.trim();
@@ -612,14 +596,15 @@ fn scan_file(root: &Path, path: &Path, report: &mut Report) {
             if !(rule.test)(trimmed) {
                 continue;
             }
-            let seen = per_rule.entry(rule.id).or_insert(0);
-            if *seen >= MAX_PER_RULE_PER_FILE {
+            let severity = adjust(rule, class, &rel, trimmed);
+            let seen = per_rule.entry((rule.id, severity)).or_insert(0);
+            if *seen >= MAX_PER_RULE_PER_FILE || report.count(severity) >= MAX_PER_SEVERITY {
                 continue;
             }
             *seen += 1;
             report.findings.push(Finding {
                 rule: rule.id,
-                severity: adjust(rule, class, &rel, trimmed),
+                severity,
                 path: rel.clone(),
                 line: idx + 1,
                 detail: truncate(trimmed),

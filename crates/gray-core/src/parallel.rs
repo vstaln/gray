@@ -40,6 +40,14 @@ pub fn plan_segments(
 
 pub const CANCEL_REPORT_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
 
+tokio::task_local! {
+    static IN_BATCH: ();
+}
+
+pub fn in_batch() -> bool {
+    IN_BATCH.try_with(|_| ()).is_ok()
+}
+
 pub async fn join_ordered(
     futs: Vec<(usize, BoxFuture<'static, ToolOutput>)>,
     cancel: &tokio_util::sync::CancellationToken,
@@ -50,7 +58,10 @@ pub async fn join_ordered(
     let mut set: JoinSet<(usize, ToolOutput)> = JoinSet::new();
     for (idx, fut) in futs {
         set.spawn(async move {
-            match AssertUnwindSafe(fut).catch_unwind().await {
+            match AssertUnwindSafe(IN_BATCH.scope((), fut))
+                .catch_unwind()
+                .await
+            {
                 Ok(out) => (idx, out),
                 Err(id) => {
                     let msg = id

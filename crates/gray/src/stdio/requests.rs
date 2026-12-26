@@ -4,6 +4,8 @@ use serde_json::{Value, json};
 
 use crate::config::Config;
 use crate::session_store::{JsonlSessionStore, default_root};
+use crate::setup::accounts;
+use crate::setup::catalog::Fallback;
 
 use super::{
     CURRENT_REQ, LAST_USAGE, Session, emit_result, emit_say, lock, mark_turn_interrupted,
@@ -47,15 +49,152 @@ pub(crate) fn approve(v: &Value, id: &Value) {
     }
 }
 
-pub(crate) fn status(sess: &mut Session, config: &Config, cwd: &std::path::Path, id: &Value) {
-    let last = *lock(&LAST_USAGE);
-    let window = config
+const JOB_TAIL: u64 = 16 * 1024;
+
+fn job_output(log: &std::path::Path) -> std::io::Result<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(log)?;
+    let from = file.metadata()?.len().saturating_sub(JOB_TAIL);
+    file.seek(SeekFrom::Start(from))?;
+    let mut bytes = Vec::new();
+    file.take(JOB_TAIL).read_to_end(&mut bytes)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let whole = match text.split_once('\n') {
+        Some((_, rest)) if from > 0 => rest,
+        _ => &text,
+    };
+    Ok(super::events::strip_ansi(whole))
+}
+
+pub(crate) fn jobs(id: &Value) {
+    let (running, watches) = crate::host::background_source()
+        .map(|(exec, ctx, _)| {
+            let watches = crate::repl::jobs::watch_rows(ctx.session_id.as_deref());
+            (exec.background_jobs(&ctx), watches)
+        })
+        .unwrap_or_default();
+    let jobs: Vec<Value> = running
+        .iter()
+        .map(|job| {
+            json!({
+                "id": job.id,
+                "command": gray_tools::shell::label::core_command(
+                    gray_tools::shell::label::headline(&job.command),
+                )
+                .command,
+                "elapsed_ms": job.elapsed.as_millis() as u64,
+                "stopping": job.stopping,
+                "log": job.log.display().to_string(),
+                "output": job_output(&job.log).unwrap_or_default(),
+            })
+        })
+        .chain(watches)
+        .collect();
+    emit_result(id, true, json!({"jobs": jobs}));
+}
+
+pub(crate) fn stop_job(v: &Value, id: &Value) {
+    let job = v.get("job").and_then(|j| j.as_str()).unwrap_or_default();
+    let Some((exec, ctx, hooks)) = crate::host::background_source() else {
+        let error = format!("job {job} is not running");
+        return emit_result(id, false, json!({"error": error}));
+    };
+    if exec.cancel_background(&ctx, job) {
+        return emit_result(id, true, json!({}));
+    }
+    let (id, job) = (id.clone(), job.to_string());
+    tokio::spawn(async move {
+        match crate::repl::jobs::end_watch(&hooks, &job, ctx.session_id.as_deref()).await {
+            Ok(()) => emit_result(&id, true, json!({})),
+            Err(e) => emit_result(&id, false, json!({"error": e.to_string()})),
+        }
+    });
+}
+
+fn answer_accounts(id: &Value, read: Result<Vec<Value>, String>) {
+    match read {
+        Ok(providers) => emit_result(id, true, json!({"providers": providers})),
+        Err(e) => emit_result(id, false, json!({"error": e})),
+    }
+}
+
+pub(crate) fn accounts(v: Value, id: Value) {
+    std::thread::spawn(move || {
+        let read = accounts::read(v["live"] == true, v["provider"].as_str());
+        answer_accounts(&id, read);
+    });
+}
+
+pub(crate) fn account(v: Value, id: Value) {
+    std::thread::spawn(move || {
+        let provider = v["provider"].as_str().unwrap_or_default();
+        let action = v["action"].as_str().unwrap_or_default();
+        let read = accounts::change(provider, action, v["value"].as_str());
+        answer_accounts(&id, read);
+    });
+}
+
+pub(crate) fn background(id: &Value) {
+    let moved = crate::host::background_source()
+        .is_some_and(|(exec, ..)| exec.background_foreground_commands());
+    emit_result(id, true, json!({"moved": moved}));
+}
+
+fn swap_fallbacks(wanted: Option<&Value>) -> anyhow::Result<Vec<Fallback>> {
+    let path = crate::setup::saved_config_path()?;
+    let Some(wanted) = wanted else {
+        return Ok(crate::setup::load_saved_config_at(&path).fallbacks);
+    };
+    let models: Vec<Fallback> = serde_json::from_value(wanted.clone())?;
+    let _lock = crate::setup::lock_saved_config_at(&path)?;
+    let mut saved = crate::setup::load_saved_config_at(&path);
+    saved.fallbacks = models.clone();
+    crate::setup::save_saved_config_at(&path, &saved)?;
+    Ok(models)
+}
+
+pub(crate) fn fallbacks(v: &Value, id: &Value) {
+    match swap_fallbacks(v.get("models")) {
+        Ok(models) => emit_result(id, true, json!({"models": models})),
+        Err(e) => emit_result(id, false, json!({"error": format!("{e:#}")})),
+    }
+}
+
+pub(crate) fn spend(id: Value) {
+    tokio::spawn(async move {
+        match crate::spend::read().await {
+            Ok(said) => emit_result(&id, true, said),
+            Err(e) => emit_result(&id, false, json!({"error": e})),
+        }
+    });
+}
+
+pub(crate) fn chat_account(v: &Value, id: &Value) {
+    let Some(provider) = v["provider"].as_str().filter(|p| !p.is_empty()) else {
+        return emit_result(id, false, json!({"error": "chat_account needs provider"}));
+    };
+    let account = crate::auth::chat_account::choose(provider, v["account"].as_str());
+    emit_result(id, true, json!({"account": account}));
+}
+
+pub(crate) fn context_window(config: &Config) -> usize {
+    config
         .model
         .as_deref()
         .map(crate::setup::resolve_model_context_length)
-        .unwrap_or(0);
+        .unwrap_or(0)
+}
+
+pub(crate) fn status(sess: &mut Session, config: &Config, cwd: &std::path::Path, id: &Value) {
+    let last = *lock(&LAST_USAGE);
+    let used = match &sess.agent {
+        Some(agent) => agent.estimate_tokens(),
+        None => crate::compact::estimate_context_tokens(&sess.pending_history, None),
+    };
+    let window = context_window(config);
     let t = &sess.totals;
-    let cache_pct = (t.cache_input > 0).then(|| t.cache_read as f64 * 100.0 / t.cache_input as f64);
+    let cache_pct =
+        (t.cache_input > 0).then_some(t.cache_read as f64 * 100.0 / t.cache_input as f64);
     emit_result(
         id,
         true,
@@ -67,9 +206,11 @@ pub(crate) fn status(sess: &mut Session, config: &Config, cwd: &std::path::Path,
                 "model_label": crate::setup::composite_label_for(config)
                     .or_else(|| crate::setup::selected_model_label(config)),
                 "effort": config.thinking_effort,
+                "fast": crate::setup::runs_fast(config),
                 "fast_mode": config.fast_mode,
                 "show_reasoning": config.show_reasoning,
                 "provider_id": config.provider_id,
+                "account": crate::auth::chat_account::current(),
                 "base_url": config.base_url,
                 "credential_source": config.credential_source,
                 "bare": config.bare,
@@ -78,8 +219,11 @@ pub(crate) fn status(sess: &mut Session, config: &Config, cwd: &std::path::Path,
                 "queued_inputs": lock(&super::STEER_QUEUE).len(),
                 "context_window": window,
                 "compact_ceiling": crate::compact::effective_compact_ceiling(config),
-                "context_used": last.as_ref().map(|u| u.input_tokens),
+                "context_used": used,
                 "last_turn_usage": last,
+                "cache_ttl_ms": crate::cache::cache_ttl().as_millis() as u64,
+                "cache_left_ms": super::cache_left().map(|left| left.as_millis() as u64),
+                "statuses": crate::statusline::statuses(),
                 "totals": {
                     "turns": t.turns,
                     "input_tokens": t.input,
@@ -95,28 +239,49 @@ pub(crate) fn status(sess: &mut Session, config: &Config, cwd: &std::path::Path,
     );
 }
 
-pub(crate) fn list_commands(sess: &Session, id: &Value) {
+pub(crate) fn list_commands(sess: &Session, cwd: &std::path::Path, id: &Value) {
+    let arg_rows = |args: Vec<(String, String)>| -> Vec<Value> {
+        args.into_iter()
+            .map(|(arg, description)| json!({"arg": arg, "description": description}))
+            .collect()
+    };
     let mut out: Vec<Value> = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     for d in crate::repl::commands::REGISTRY.iter() {
         seen.insert(d.name.to_string());
-        out.push(json!({
+        let prefix = format!("{} ", d.name);
+        let args: Vec<(String, String)> =
+            crate::repl::commands::complete_command_args(d.name, "", cwd)
+                .into_iter()
+                .filter_map(|(full, desc)| {
+                    full.strip_prefix(&prefix).map(|a| (a.to_string(), desc))
+                })
+                .collect();
+        let mut row = json!({
             "name": d.name,
             "description": d.desc,
             "aliases": d.aliases,
             "scope": d.scope,
             "surface": d.surface,
             "source": "builtin",
-        }));
+        });
+        if !args.is_empty() {
+            row["args"] = Value::Array(arg_rows(args));
+        }
+        out.push(row);
     }
-    for (cmd, desc) in crate::plugin_cli::completions("") {
+    for (cmd, desc, args) in crate::plugin_cli::command_entries() {
         let name = cmd.trim_start_matches('/').to_string();
         if seen.insert(name.clone()) {
-            out.push(json!({
+            let mut row = json!({
                 "name": name,
                 "description": desc,
                 "source": "plugin",
-            }));
+            });
+            if !args.is_empty() {
+                row["args"] = Value::Array(arg_rows(args));
+            }
+            out.push(row);
         }
     }
     for h in sess
@@ -156,6 +321,13 @@ pub(crate) async fn list_models(config: &Config, v: &Value, id: &Value) {
     }
 }
 
+pub(crate) fn connected(id: &Value, said: Result<Value, String>) {
+    match said {
+        Ok(answer) => emit_result(id, true, answer),
+        Err(e) => emit_result(id, false, json!({"error": e})),
+    }
+}
+
 pub(crate) async fn set_model(
     sess: &mut Session,
     config: &mut Config,
@@ -167,11 +339,13 @@ pub(crate) async fn set_model(
     let provider = v.get("provider").and_then(|p| p.as_str());
     let model = v.get("model").and_then(|m| m.as_str());
     let effort = v.get("effort").and_then(|e| e.as_str());
-    if provider.is_none() && model.is_none() {
+    let fast = v.get("fast").and_then(|f| f.as_bool());
+    let tuned = effort.is_some() || fast.is_some();
+    if provider.is_none() && (model.is_none() && !tuned || config.model.is_none()) {
         emit_result(
             id,
             false,
-            json!({"error": "set_model needs provider and/or model"}),
+            json!({"error": "set_model needs provider, model, effort or fast"}),
         );
         return;
     }
@@ -183,9 +357,12 @@ pub(crate) async fn set_model(
     }
     let target = model
         .map(str::to_string)
-        .or_else(|| effort.and_then(|_| config.model.clone()));
+        .or_else(|| config.model.clone().filter(|_| tuned));
+    let effort = effort
+        .map(str::to_string)
+        .or_else(|| config.thinking_effort.clone().filter(|_| model.is_none()));
     if let Some(m) = target {
-        match crate::repl::handlers::apply_model_selection(config, &m, effort, None) {
+        match crate::repl::handlers::apply_model_selection(config, &m, effort.as_deref(), fast) {
             Ok(applied) => {
                 emit_say("info", &format!("✓ Model set to {}", applied.model));
                 if let Some((old, new)) = &applied.clamped {
@@ -203,6 +380,10 @@ pub(crate) async fn set_model(
             }
         }
     }
+    if fast == Some(true) && !crate::setup::offers_fast(config) {
+        let name = config.model.as_deref().unwrap_or("this model");
+        emit_say("warn", &format!("{name} has no fast mode"));
+    }
     crate::config::export_provider_env(config);
     let sid = sess.sid();
     crate::repl::handlers::switch_agent_model(
@@ -213,6 +394,12 @@ pub(crate) async fn set_model(
         tui.as_ref().map(|(s, _)| s),
     )
     .await;
+    if let Some(agent) = sess.agent.as_mut()
+        && agent.messages().is_empty()
+        && !sess.pending_history.is_empty()
+    {
+        agent.set_messages(crate::repl::take_pending_history(&mut sess.pending_history));
+    }
     sess.unconfigured = config.model.is_none();
     emit_result(
         id,
@@ -220,6 +407,7 @@ pub(crate) async fn set_model(
         json!({
             "model": config.model,
             "effort": config.thinking_effort,
+            "fast": crate::setup::runs_fast(config),
             "provider_id": config.provider_id,
             "base_url": config.base_url,
             "credential_source": config.credential_source,
@@ -234,8 +422,104 @@ pub(crate) async fn list_sessions(v: &Value, id: &Value) -> anyhow::Result<()> {
         return Ok(());
     };
     let store = JsonlSessionStore::new(root);
-    let summaries = crate::resume::recent_summaries(&store, all).await;
+    let summaries = match v.get("limit").and_then(Value::as_u64) {
+        Some(limit) => {
+            let cwd = if all {
+                None
+            } else {
+                Some(std::env::current_dir()?)
+            };
+            store
+                .latest_chats(cwd, limit as usize, |s| {
+                    !crate::resume::is_empty_session(s) && !crate::resume::is_auxiliary_session(s)
+                })
+                .await
+        }
+        None => crate::resume::recent_summaries(&store, all).await,
+    };
     emit_result(id, true, json!({"sessions": summaries}));
+    Ok(())
+}
+
+pub(crate) async fn history(
+    sess: &Session,
+    config: &Config,
+    v: &Value,
+    id: &Value,
+) -> anyhow::Result<()> {
+    let target = v
+        .get("session")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| sess.sid());
+    let Some(target) = target else {
+        anyhow::bail!("history needs session");
+    };
+    let root = default_root().ok_or_else(|| anyhow::anyhow!("session store unavailable"))?;
+    let sid = crate::session_store::SessionId::new(&target);
+    let interrupts = crate::session_store::read_interrupts(&root, &sid);
+    let frozen = std::fs::read(root.join(format!("{target}.system.json")))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .unwrap_or_default();
+    let kept = |key: &str| {
+        let value = frozen[key].as_str().filter(|value| !value.is_empty());
+        value.map(str::to_string)
+    };
+    let current = kept("model");
+    let chosen = kept("effort").filter(|_| current.is_some());
+    let served = kept("provider_id").filter(|_| current.is_some());
+    let (first, entries) = JsonlSessionStore::new(root.clone())
+        .read_transcript_with_model(&sid)
+        .await?;
+    let model = current.or(first);
+    let account = crate::auth::chat_account::saved(&root, &target);
+    let items = super::history::items(&entries, &interrupts);
+    let mut payload = super::history::saved_limits(config, &entries);
+    payload["context_used"] = json!(super::history::context_used(&entries));
+    payload["session"] = json!(target);
+    payload["account"] = account;
+    payload["items"] = json!(items);
+    if let Some(model) = model {
+        let plain = model
+            .rsplit_once('-')
+            .filter(|(_, tier)| crate::setup::VARIANT_EFFORT_WORDS.contains(tier))
+            .map_or(model.as_str(), |(base, _)| base);
+        let ours = config.model.as_deref();
+        let (provider_id, effort) = if ours == Some(model.as_str()) || ours == Some(plain) {
+            (
+                (!config.provider_id.is_empty()).then(|| config.provider_id.clone()),
+                config.thinking_effort.clone(),
+            )
+        } else {
+            let exact = format!("|{model}");
+            let base = format!("|{plain}");
+            let saved = crate::setup::catalog::saved_config_locked();
+            let mut found: Option<(Option<String>, String)> = None;
+            for (k, effort) in &saved.effort_memory {
+                if let Some(scope) = k.strip_suffix(&exact).or_else(|| k.strip_suffix(&base)) {
+                    let provider = scope.strip_prefix("plugin:").map(str::to_string);
+                    let better = found.is_none()
+                        || (provider.is_some() && found.as_ref().is_some_and(|(p, _)| p.is_none()));
+                    if better {
+                        found = Some((provider, effort.clone()));
+                    }
+                }
+            }
+            match found {
+                Some((provider, effort)) => (provider, Some(effort)),
+                None => (None, None),
+            }
+        };
+        payload["model"] = json!(model);
+        if let Some(provider_id) = served.or(provider_id) {
+            payload["provider_id"] = json!(provider_id);
+        }
+        if let Some(effort) = chosen.or(effort) {
+            payload["effort"] = json!(effort);
+        }
+    }
+    emit_result(id, true, payload);
     Ok(())
 }
 

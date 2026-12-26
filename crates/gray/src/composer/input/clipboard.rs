@@ -103,7 +103,9 @@ pub(crate) fn read_system_clipboard_text_with_paths(paths: &str) -> Option<Strin
             continue;
         };
 
-        let out = output_with_timeout(&full, &args)?;
+        let Some(out) = output_with_timeout(&full, &args) else {
+            continue;
+        };
         if !out.status.success() {
             continue;
         }
@@ -114,6 +116,82 @@ pub(crate) fn read_system_clipboard_text_with_paths(paths: &str) -> Option<Strin
         return Some(text);
     }
     None
+}
+
+fn clipboard_write_candidates() -> Vec<(&'static str, &'static [&'static str])> {
+    #[cfg(target_os = "macos")]
+    {
+        vec![("pbcopy", &[])]
+    }
+    #[cfg(target_os = "windows")]
+    {
+        vec![("clip.exe", &[])]
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let mut out: Vec<(&'static str, &'static [&'static str])> = vec![
+            ("wl-copy", &[]),
+            ("xclip", &["-selection", "clipboard", "-i"]),
+            ("xsel", &["--clipboard", "--input"]),
+            ("pbcopy", &[]),
+            ("clip.exe", &[]),
+        ];
+        if std::env::var_os("WAYLAND_DISPLAY").is_none() {
+            let wl = out.remove(0);
+            out.insert(2, wl);
+        }
+        out
+    }
+}
+
+fn pipe_with_timeout(full: &std::path::Path, args: &[&str], input: Vec<u8>) -> bool {
+    use std::io::Write as _;
+    use std::process::Stdio;
+
+    let Ok(mut child) = std::process::Command::new(full)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    let stdin = child.stdin.take();
+    let writer = std::thread::spawn(move || stdin.is_some_and(|mut s| s.write_all(&input).is_ok()));
+    let deadline = std::time::Instant::now() + CLIPBOARD_CMD_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success() && writer.join().unwrap_or(false),
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
+}
+
+pub(crate) fn write_system_clipboard_text(text: &str) -> bool {
+    let paths = std::env::var_os("PATH").unwrap_or_default();
+    let paths = paths.to_string_lossy();
+    clipboard_write_candidates().into_iter().any(|(cmd, args)| {
+        let Some(full) = resolve_in(cmd, &paths) else {
+            return false;
+        };
+        let input = if cmd == "clip.exe" {
+            std::iter::once(0xfeff)
+                .chain(text.encode_utf16())
+                .flat_map(u16::to_le_bytes)
+                .collect()
+        } else {
+            text.as_bytes().to_vec()
+        };
+        pipe_with_timeout(&full, args, input)
+    })
 }
 
 pub(crate) fn paste_from_system_clipboard(tui: &mut Tui) -> bool {

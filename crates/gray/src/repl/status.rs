@@ -86,18 +86,18 @@ pub(crate) fn turn_footer(
     );
     let rate = streamed_ms
         .and_then(|ms| turn_tokens_per_second(usage.output_tokens, ms))
-        .map(|t| format!(" · {t} tps"))
+        .map(|t| format!("  {t} tps"))
         .unwrap_or_default();
     let time = duration_ms
-        .map(|ms| format!(" · {}", crate::repl::format::fmt_duration_ms(ms)))
+        .map(|ms| format!("  {}", crate::repl::format::fmt_duration_ms(ms)))
         .unwrap_or_default();
     match crate::setup::turn_cost(usage, model) {
         Some(c) if totals.turns > 1 => format!(
-            "{base}{rate}{time} · {} ({} session)",
+            "{base}{rate}{time}  {} ({} session)",
             crate::setup::format_cost(c),
             crate::setup::format_cost(totals.cost)
         ),
-        Some(c) => format!("{base}{rate}{time} · {}", crate::setup::format_cost(c)),
+        Some(c) => format!("{base}{rate}{time}  {}", crate::setup::format_cost(c)),
         None => format!("{base}{rate}{time}"),
     }
 }
@@ -244,7 +244,7 @@ pub(crate) async fn handle_context_window(
                     shared.lock().expect("tui lock").ensure_gap();
                 }
             } else {
-                emit(changes.join(" · "), tui, true);
+                emit(changes.join("  "), tui, true);
             }
         } else {
             emit(
@@ -343,20 +343,24 @@ pub(crate) fn context_breakdown_text(
     let f = crate::setup::format_context_length;
     let model_label = if model.is_empty() { "no model" } else { model };
     format!(
-        "Context Usage · {model_label}\n\
+        "Context Usage  {model_label}\n\
          {}/{} tokens ({}%) — source: {source} (max {})\n\
          \n\
          Estimated usage by category:\n\
-           · System prompt:      {} tokens ({}%)\n\
-           · Project context:    {} tokens ({}%)\n\
-           · System tools:       {} tokens ({}%)\n\
-           · Messages:           {} tokens ({}%)\n\
-           · Free space:         {} ({}%)\n\
-           · Autocompact buffer: {} tokens ({}%)\n\
-           · Compacts at:         {} tokens ({}%)\n\
+           \x20 System prompt:      {} tokens ({}%)\n\
+           \x20 Project context:    {} tokens ({}%)\n\
+           \x20 System tools:       {} tokens ({}%)\n\
+           \x20 Messages:           {} tokens ({}%)\n\
+           \x20 Free space:         {} tokens ({}%)\n\
+           \x20 Autocompact buffer: {} tokens ({}%)\n\
+           \x20 Compacts at:        {} tokens ({}%)\n\
          \n\
          Settings: reserve: {}  keep: {}\n\
-         Commands: /context <size> | /context reserve <size> | /context keep <size> | /context auto",
+         Commands:\n\
+           \x20 /context <size>\n\
+           \x20 /context reserve <size>\n\
+           \x20 /context keep <size>\n\
+           \x20 /context auto",
         f(used),
         f(window),
         pct(used),
@@ -505,12 +509,13 @@ pub(super) fn push_compaction_card(
 ) {
     match tui {
         Some(shared) => {
-            shared.lock().expect("tui lock").push_action(
-                "Context compacted",
-                Some(&format!("{elapsed} \u{b7} {detail}")),
-            );
+            shared
+                .lock()
+                .expect("tui lock")
+                .push_action("Context compacted", Some(&format!("{elapsed}  {detail}")));
         }
-        None => say(None, &format!("Context compacted · {elapsed} · {detail}\n")),
+        None if crate::stdio::is_active() => {}
+        None => say(None, &format!("Context compacted  {elapsed}  {detail}\n")),
     }
 }
 
@@ -543,21 +548,19 @@ pub(crate) async fn handle_compact(
 
     let messages = ag.messages().to_vec();
     if messages.is_empty() {
-        if let Some(shared) = tui {
-            super::notice::push_notice(
-                &mut shared.lock().expect("tui lock"),
-                "Nothing to compact",
-                "conversation is empty",
-                false,
-            );
-        } else {
-            say(None, "nothing to compact (conversation is empty)");
-        }
+        super::notice::tell(
+            tui,
+            "Nothing to compact",
+            "(conversation is empty)",
+            false,
+            "nothing to compact (conversation is empty)",
+        );
         return;
     }
 
     let msg_count = messages.len();
 
+    let before = crate::stdio::compacting(&messages);
     let compaction_id = format!("manual-{}", uuid::Uuid::new_v4().as_simple());
     if let Some(shared) = tui {
         shared
@@ -602,6 +605,10 @@ pub(crate) async fn handle_compact(
         .unwrap_or_default();
     let elapsed_str = crate::composer::fmt_elapsed_compact(elapsed.as_secs());
 
+    if !matches!(compact_res, Some(Ok(Some(_)))) {
+        crate::stdio::end_compaction();
+    }
+
     let Some(compact_res) = compact_res else {
         if let Some(shared) = tui {
             let mut t = shared.lock().expect("tui lock");
@@ -640,52 +647,36 @@ pub(crate) async fn handle_compact(
                 t.reset_cache();
             }
 
+            let detail = format!("{elapsed_str}  {msg_count} messages \u{2192} summary");
             if let Some(shared) = tui {
                 let mut tui = shared.lock().expect("tui lock");
-                tui.push_action(
-                    "Context compacted",
-                    Some(&format!(
-                        "{elapsed_str} \u{b7} {msg_count} messages \u{2192} summary"
-                    )),
-                );
+                tui.push_action("Context compacted", Some(&detail));
                 tui.push_compaction_summary(&summary);
                 tui.ensure_gap();
+            } else if crate::stdio::is_active() {
+                crate::stdio::compacted(before, ag.messages(), "asked");
             } else {
-                say(
-                    None,
-                    &format!(
-                        "Context compacted · {elapsed_str} ({msg_count} messages -> summary)\n"
-                    ),
-                );
+                say(None, &format!("Context compacted  {detail}\n"));
                 say(None, &format!("{summary}\n"));
             }
         }
         Ok(None) => {
-            if let Some(shared) = tui {
-                super::notice::push_notice(
-                    &mut shared.lock().expect("tui lock"),
-                    "Nothing to compact",
-                    "a summary would not be smaller than the history it replaces",
-                    false,
-                );
-            } else {
-                say(
-                    None,
-                    "nothing to compact (a summary would not be smaller than the history it replaces)",
-                );
-            }
+            super::notice::tell(
+                tui,
+                "Nothing to compact",
+                "(a summary would not be smaller than the history it replaces)",
+                false,
+                "nothing to compact (a summary would not be smaller than the history it replaces)",
+            );
         }
         Err(e) => {
-            if let Some(shared) = tui {
-                super::notice::push_notice(
-                    &mut shared.lock().expect("tui lock"),
-                    "Compaction failed",
-                    &e.to_string(),
-                    true,
-                );
-            } else {
-                say(None, &format!("compaction failed: {e}"));
-            }
+            super::notice::tell(
+                tui,
+                "Compaction failed",
+                &e.to_string(),
+                true,
+                &format!("compaction failed: {e}"),
+            );
         }
     }
 }

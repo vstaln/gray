@@ -1,143 +1,409 @@
-use crate::provider;
-use std::process::Command;
-use std::sync::mpsc::Sender;
-use std::thread;
+use std::io::Read;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::LazyLock;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
-#[derive(Clone, Debug)]
-pub struct HubEntry {
-    pub name: String,
-    pub kind: String,
-    pub version: String,
-    pub description: String,
-    pub author: String,
-    pub official: bool,
-    pub verified: bool,
+use serde_json::{Map, Value};
+
+use crate::engine;
+use crate::follow::last_line;
+use crate::model::text_of;
+use crate::prefs::{gray_home, read_object, write_object};
+use crate::subagents::PLUGIN;
+
+const LIMIT: Duration = Duration::from_secs(20);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Field {
+    Pick,
+    Text,
+    Number,
+    Timer,
 }
 
-#[derive(Clone, Debug)]
-pub struct Installed {
+pub struct Choices {
+    pub field: Field,
+    pub key: String,
+    pub label: String,
+    pub choices: Vec<Value>,
+    pub value: Value,
+    pub unit: String,
+}
+
+pub fn amount(value: &Value, unit: &str) -> Option<u32> {
+    let number = value.as_str()?.strip_suffix(unit)?.trim();
+    number.parse().ok().filter(|n| (1..=9999).contains(n))
+}
+
+impl Choices {
+    pub fn off(&self) -> bool {
+        self.field == Field::Timer && self.choices.first() == Some(&self.value)
+    }
+
+    pub fn number(&self) -> Option<u32> {
+        amount(&self.value, &self.unit).or_else(|| {
+            let middle = self.choices.get(self.choices.len() / 2)?;
+            amount(middle, &self.unit)
+        })
+    }
+}
+
+pub struct Plugin {
     pub name: String,
-    pub version: String,
+    pub title: String,
     pub enabled: bool,
+    pub models: bool,
+    pub options: Vec<Choices>,
+    pub asks: Vec<String>,
+    pub commands: Vec<(String, String)>,
+    pub newer: bool,
 }
 
-pub enum PluginMsg {
-    Hub(Result<Vec<HubEntry>, String>),
-    Installed(Vec<Installed>),
-    Done(String, Result<String, String>),
+pub struct Offer {
+    pub name: String,
+    pub title: String,
+    pub summary: String,
+    pub category: String,
+    pub trusted: bool,
 }
 
-pub const DEFAULT_HUB: &str = "https://gray.alignment.id/hub/index.json";
+static CATALOG: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../assets/plugins.json")).unwrap_or(Value::Null)
+});
 
-pub fn hub_url() -> String {
-    std::env::var("GRAY_HUB_INDEX").unwrap_or_else(|_| DEFAULT_HUB.into())
+fn stem(name: &str) -> &str {
+    name.strip_suffix("-sub").unwrap_or(name)
 }
 
-fn read_hub(url: &str) -> Result<String, String> {
-    if let Some(path) = url.strip_prefix("file://") {
-        return std::fs::read_to_string(path).map_err(|e| e.to_string());
+fn known(name: &str) -> &'static Value {
+    let all = &CATALOG["plugins"];
+    match all.get(name) {
+        Some(entry) => entry,
+        None => &all[stem(name)],
     }
-    if std::path::Path::new(url).is_file() {
-        return std::fs::read_to_string(url).map_err(|e| e.to_string());
-    }
-    let out = Command::new("curl")
-        .args(["-fsSL", "--max-time", "15", url])
-        .output()
-        .map_err(|e| format!("curl: {e}"))?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).to_string())
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
-    }
 }
 
-pub fn parse_hub(text: &str) -> Result<Vec<HubEntry>, String> {
-    let v: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
-    let map = v
-        .get("plugins")
-        .and_then(|p| p.as_object())
-        .ok_or("index has no plugins")?;
-    let s = |e: &serde_json::Value, k: &str| {
-        e.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string()
-    };
-    let b = |e: &serde_json::Value, k: &str| e.get(k).and_then(|x| x.as_bool()).unwrap_or(false);
-    let mut out: Vec<HubEntry> = map
-        .iter()
-        .map(|(name, e)| HubEntry {
-            name: name.clone(),
-            kind: Some(s(e, "kind"))
-                .filter(|k| !k.is_empty())
-                .unwrap_or_else(|| "plugin".into()),
-            version: s(e, "version"),
-            description: s(e, "description"),
-            author: s(e, "author"),
-            official: b(e, "official"),
-            verified: b(e, "verified"),
-        })
-        .collect();
-    out.sort_by(|a, b| b.official.cmp(&a.official).then(a.name.cmp(&b.name)));
-    Ok(out)
+pub fn drawing(name: &str) -> Option<&'static str> {
+    known(name)["icon"].as_str()
 }
 
-pub fn parse_list(text: &str) -> Vec<Installed> {
-    text.lines()
-        .filter(|l| !l.trim().is_empty() && !l.starts_with("no plugins"))
-        .filter_map(|l| {
-            let mut parts = l.split_whitespace();
-            let name = parts.next()?.to_string();
-            let version = parts.next().unwrap_or("").to_string();
-            Some(Installed {
-                name,
-                version,
-                enabled: !l.contains("[disabled]"),
-            })
-        })
+fn titled(name: &str) -> String {
+    known(name)["title"]
+        .as_str()
+        .map_or_else(|| readable(name), Into::into)
+}
+
+fn version(text: &Value) -> Vec<u64> {
+    let text = text.as_str().unwrap_or_default();
+    text.split(['.', '-', '+'])
+        .map_while(|part| part.parse().ok())
         .collect()
 }
 
-fn list() -> Vec<Installed> {
-    Command::new(provider::gray_bin())
-        .args(["plugin", "list"])
+fn index() -> Value {
+    let cache = gray_home().join("plugins").join("hub-index-cache.json");
+    object(&cache)["index"]["plugins"].take()
+}
+
+pub fn categories() -> impl Iterator<Item = (&'static str, &'static str)> {
+    CATALOG["categories"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| Some((c["id"].as_str()?, c["title"].as_str()?)))
+}
+
+pub fn offers() -> Vec<Offer> {
+    let index = index();
+    let listed: Vec<String> = match index.as_object() {
+        Some(all) => all
+            .iter()
+            .filter(|(_, e)| e["superseded_by"].as_array().is_none_or(|s| s.is_empty()))
+            .filter(|(name, _)| known(name)["listed"] != false)
+            .map(|(name, _)| name.clone())
+            .collect(),
+        None => CATALOG["plugins"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(_, e)| e["listed"] != false)
+            .map(|(name, _)| name.clone())
+            .collect(),
+    };
+    let mut out: Vec<Offer> = listed
+        .into_iter()
+        .map(|name| {
+            let known = known(&name);
+            let summary = known["summary"]
+                .as_str()
+                .or(index[&name]["description"].as_str());
+            let vouched = |by: &str| index[&name][by] == true;
+            Offer {
+                trusted: index.is_null() || vouched("official") || vouched("verified"),
+                title: titled(&name),
+                summary: summary.unwrap_or_default().to_string(),
+                category: known["category"].as_str().unwrap_or("life").to_string(),
+                name,
+            }
+        })
+        .collect();
+    out.sort_by_key(|o| o.title.to_lowercase());
+    out
+}
+
+pub fn covers(installed: &str, offered: &str) -> bool {
+    stem(installed) == offered
+}
+
+pub fn power(id: &str) -> &str {
+    match id {
+        "host.turn" => "Run Gray with your model and your usage",
+        "host.ask" => "Ask you questions while it works",
+        "host.say" => "Post messages in the chat and send notifications",
+        "host.links" => "Turn text in the chat into links",
+        "host.restart" => "Restart Gray",
+        "host.sessions" => "See which chats are running",
+        "session.read" => "Read the chat",
+        "session.write" => "Name the chat",
+        "composer.ghost" => "Suggest text while you type",
+        "plugins.manage" => "Install other plugins",
+        "tool.override" => "Replace Gray's built-in tools",
+        "widget.override" => "Show a panel above the message box",
+        "provider.credentials" => "Add models and use the keys you saved for them",
+        "shell.env" => "Change the environment commands run in",
+        other => other,
+    }
+}
+
+fn object(path: &Path) -> Value {
+    read_object(path).map_or(Value::Null, Value::Object)
+}
+
+fn values(plugin: &str) -> std::path::PathBuf {
+    gray_home()
+        .join("plugin-settings")
+        .join(format!("{plugin}.json"))
+}
+
+fn option(declared: &Value, saved: &Map<String, Value>) -> Option<Choices> {
+    let unit = declared["custom"].as_str().unwrap_or_default().to_string();
+    let field = match declared["type"].as_str()? {
+        "choice" if !unit.is_empty() => Field::Timer,
+        "bool" | "choice" => Field::Pick,
+        "string" | "text" => Field::Text,
+        "number" | "integer" => Field::Number,
+        _ => return None,
+    };
+    let key = declared["key"].as_str()?.to_string();
+    let label = declared["label"].as_str().unwrap_or(&key).to_string();
+    let choices = match declared["type"].as_str()? {
+        "bool" => vec![Value::Bool(false), Value::Bool(true)],
+        "choice" => declared["choices"].as_array()?.clone(),
+        _ => Vec::new(),
+    };
+    let known = |v: &&Value| match field {
+        Field::Pick => choices.contains(v),
+        Field::Text => v.is_string(),
+        Field::Number => v.is_number(),
+        Field::Timer => choices.contains(v) || amount(v, &unit).is_some(),
+    };
+    let value = saved
+        .get(&key)
+        .filter(known)
+        .or(Some(&declared["default"]).filter(known))
+        .cloned();
+    let value = match field {
+        Field::Pick | Field::Timer => value.or(choices.first().cloned())?,
+        _ => value.unwrap_or(Value::Null),
+    };
+    Some(Choices {
+        field,
+        label,
+        key,
+        value,
+        choices,
+        unit,
+    })
+}
+
+fn readable(name: &str) -> String {
+    let words = name.replace(['-', '_'], " ");
+    if !words.contains(['a', 'e', 'i', 'o', 'u', 'y', ' ']) {
+        return words.to_uppercase();
+    }
+    crate::model::capital(&words)
+}
+
+pub fn list() -> Vec<Plugin> {
+    let dir = gray_home().join("plugins");
+    let lock = object(&dir.join("lock.json"));
+    let index = index();
+    let mut out: Vec<Plugin> = lock["plugins"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, entry)| entry["removed"] != true)
+        .map(|(name, entry)| {
+            let manifest = object(&dir.join(format!("{name}-manifest.json")));
+            let saved = read_object(&values(name)).unwrap_or_default();
+            let granted = entry["granted_capabilities"].as_array();
+            let asked = entry["capabilities_hash"].is_string();
+            let wanted = manifest["capabilities"].as_array().filter(|_| asked);
+            Plugin {
+                asks: wanted
+                    .into_iter()
+                    .flatten()
+                    .filter(|w| !granted.is_some_and(|g| g.contains(w)))
+                    .filter_map(|w| w.as_str().map(Into::into))
+                    .collect(),
+                newer: version(&index[name]["version"]) > version(&entry["version"]),
+                name: name.clone(),
+                commands: manifest["commands"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|c| {
+                        let said = &manifest["command_descriptions"][c.as_str()?];
+                        Some((c.as_str()?.into(), said.as_str().unwrap_or_default().into()))
+                    })
+                    .collect(),
+                title: manifest["display_name"]
+                    .as_str()
+                    .filter(|_| known(name).is_null())
+                    .map_or_else(|| titled(name), Into::into),
+                enabled: entry["enabled"] != false,
+                models: manifest["providers"]
+                    .as_array()
+                    .is_some_and(|p| !p.is_empty()),
+                options: manifest["settings"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|d| option(d, &saved))
+                    .collect(),
+            }
+        })
+        .collect();
+    out.sort_by_key(|p| (p.models, p.options.is_empty(), p.title.to_lowercase()));
+    out
+}
+
+pub fn choose(plugin: &str, key: &str, value: Value) -> Result<(), String> {
+    let path = values(plugin);
+    let mut saved = read_object(&path)?;
+    saved.insert(key.to_string(), value);
+    write_object(&path, &saved)
+}
+
+pub fn change(verb: &str, name: &str) -> Result<(), String> {
+    let mut args = vec!["plugin", verb, name];
+    if verb == "capabilities" {
+        args.push("--all");
+    }
+    let out = Command::new(engine::binary())
+        .args(args)
+        .stdin(Stdio::null())
         .output()
-        .map(|o| parse_list(&String::from_utf8_lossy(&o.stdout)))
-        .unwrap_or_default()
+        .map_err(|e| format!("Gray did not start: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let said = String::from_utf8_lossy(&out.stderr);
+    let last = said.lines().rev().find(|l| !l.trim().is_empty());
+    Err(last.map_or_else(
+        || format!("{} could not be changed", titled(name)),
+        |l| l.trim().to_string(),
+    ))
 }
 
-pub fn refresh(tx: Sender<PluginMsg>) {
-    thread::spawn(move || {
-        let _ = tx.send(PluginMsg::Installed(list()));
-        let _ = tx.send(PluginMsg::Hub(
-            read_hub(&hub_url()).and_then(|t| parse_hub(&t)),
-        ));
-    });
+pub fn widget_name() -> Option<String> {
+    let dir = gray_home().join("plugins");
+    let name = text_of(&object(&dir.join("widgets.json")), "name");
+    if name.is_empty() {
+        return None;
+    }
+    let manifest = object(&dir.join(format!("{name}-manifest.json")));
+    let title = manifest["display_name"].as_str().map(String::from);
+    Some(title.unwrap_or_else(|| titled(&name)))
 }
 
-pub fn run(tx: Sender<PluginMsg>, label: String, args: Vec<String>) {
-    thread::spawn(move || {
-        let result = Command::new(provider::gray_bin())
-            .arg("plugin")
-            .args(&args)
-            .output()
-            .map_err(|e| e.to_string())
-            .and_then(|o| {
-                let text = format!(
-                    "{}{}",
-                    String::from_utf8_lossy(&o.stdout),
-                    String::from_utf8_lossy(&o.stderr)
-                );
-                let line = text
-                    .lines()
-                    .rev()
-                    .find(|l| !l.trim().is_empty())
-                    .unwrap_or("")
-                    .to_string();
-                if o.status.success() {
-                    Ok(line)
-                } else {
-                    Err(line)
-                }
-            });
-        let _ = tx.send(PluginMsg::Done(label, result));
-        let _ = tx.send(PluginMsg::Installed(list()));
-    });
+fn argv(name: &str, cwd: &Path) -> Option<Vec<String>> {
+    let dir = gray_home().join("plugins");
+    let lock = object(&dir.join("lock.json"));
+    let here = object(&cwd.join(".gray").join("plugins.json"));
+    let entry = lock["plugins"].get(name)?;
+    if entry["enabled"] == false || here["plugins"][name]["enabled"] == false {
+        return None;
+    }
+    entry["cli_argv"]
+        .as_array()
+        .or(entry["argv"].as_array())?
+        .iter()
+        .map(|a| a.as_str().map(String::from))
+        .collect()
+}
+
+pub fn ask(
+    name: &str,
+    cwd: &Path,
+    session: Option<&str>,
+    words: &[&str],
+) -> Result<String, String> {
+    let argv = argv(name, cwd).ok_or_else(|| format!("The {name} plugin is off"))?;
+    let (program, args) = argv.split_first().ok_or("The plugin has no program")?;
+    let mut command = Command::new(program);
+    match session {
+        Some(id) => command.env("GRAY_SESSION_ID", id),
+        None => command.env_remove("GRAY_SESSION_ID"),
+    };
+    let mut child = command
+        .args(args)
+        .args(words)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let (out, err) = (drain(child.stdout.take()), drain(child.stderr.take()));
+    let until = Instant::now() + LIMIT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("The {name} plugin did not answer"));
+            }
+        }
+    };
+    if !status.success() {
+        let said = last_line(&err.join().unwrap_or_default());
+        return Err(said.unwrap_or_else(|| format!("The {name} plugin failed")));
+    }
+    Ok(String::from_utf8_lossy(&out.join().unwrap_or_default()).into_owned())
+}
+
+fn drain(from: Option<impl Read + Send + 'static>) -> JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut from) = from {
+            let _ = from.read_to_end(&mut bytes);
+        }
+        bytes
+    })
+}
+
+pub fn widget(cwd: &Path, session: Option<&str>) -> Option<String> {
+    let dir = gray_home().join("plugins");
+    let name = text_of(&object(&dir.join("widgets.json")), "name");
+    if name.is_empty() || name == PLUGIN {
+        return None;
+    }
+    let said: Value = serde_json::from_str(&ask(&name, cwd, session, &["widget"]).ok()?).ok()?;
+    let text = said["text"].as_str()?.trim_end();
+    (said["version"] == 1 && !text.trim().is_empty()).then(|| text.to_string())
 }

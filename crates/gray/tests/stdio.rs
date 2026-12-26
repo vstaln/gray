@@ -328,7 +328,7 @@ fn stdio_roundtrip() {
     );
     assert!(
         rows.iter()
-            .any(|v| v["type"] == "say" && v["text"].as_str().is_some_and(|t| t.contains("help"))),
+            .any(|v| v["type"] == "picker" && v["command"] == "/help"),
         "no help output: {rows:?}"
     );
 

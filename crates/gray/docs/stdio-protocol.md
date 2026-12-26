@@ -31,23 +31,38 @@ Requests are `{"type": "…", "id": <any JSON>}`. Every request gets exactly one
 `result`; a line that is not JSON gets an `error` row with code `bad_json`.
 Requests *queued* mid-turn first get `{"queued": true}`, then a second
 `result` when their work completes: `{"turn_id": …}` if they ran as their own
-turn, `{"steered": true}` if the running turn consumed them.
+turn, `{"steered": true}` if the running turn consumed them, or
+`{"unqueued": true}` if `unqueue` took them back.
 
 ## Requests
 
 | type | fields | behavior |
 |------|--------|----------|
 | `prompt` | `text`, `attachments?` | a turn, like typing in the REPL (`@mentions` resolve the same way) |
-| `command` | `line` | any slash command through the real dispatcher; `/` added if missing; output as `say` |
+| `command` | `line`, `pick?` | any slash command through the real dispatcher; `/` added if missing; optional `pick` passes `--pick <id>`; output as `say`, `picker`, or `panel` |
 | `steer` | `text`, `attachments?` | queue input for the running turn |
+| `unqueue` | `requests` | take queued inputs back by the ids that sent them; `removed` lists the ones not used yet |
 | `interrupt` | — | cancel the running turn, as SIGINT does |
 | `approve` | `ask_id`, `answers` | answer an `ask`; `answers` = `{question_id: [label, …]}`; fails if no such ask is open |
 | `list_commands` | — | builtin registry + plugin commands |
 | `list_models` | `live?` | the catalog schema of `gray --dump-models`, with this session's effort levels |
-| `set_model` | `provider?`, `model?`, `effort?` | `/models` semantics, incl. variant suffixes and clamping |
-| `status` | — | session/model/context/usage snapshot, `turn_in_flight`, `queued_inputs` |
-| `list_sessions` | `all?` | saved sessions for this cwd |
+| `connect` | `provider` or `base_url`, `key?` | connect a provider from the catalog's `offers`, or a server at `base_url`, without switching to it; answers with the connected `provider`, or with `needs`: `key` (ask again with one) or `terminal` (`run` = the sign-in command to run in a terminal); a browser sign-in can take 5 minutes |
+| `disconnect` | `provider` | forget a connected provider's key or sign-in |
+| `set_model` | `provider?`, `model?`, `effort?`, `fast?` | `/models` semantics, incl. variant suffixes and clamping; at least one field. `fast` is saved as the default, like `effort` |
+| `status` | — | session/model/context/usage snapshot, `turn_in_flight`, `queued_inputs`, `cache_ttl_ms`, `cache_left_ms`, `statuses` |
+| `list_sessions` | `all?`, `limit?` | saved sessions for this cwd, newest first |
+| `history` | `session?` | a saved session as ordered `items` (`user`, `thinking`, `text`, `tool`, `relay`, `report`, `notice`, `compacted`, `turn_end` with `interrupted` when the turn was stopped), compacted turns included, with your `context_window?`, `cache_ttl_ms` and `cache_left_ms`; reads the file without opening the session |
 | `resume` | `session`, `last?`, `all?` | `/resume` through the real handler |
+| `rewind` | `text`, `skip?`, `files?`, `ask?` | `/undo` back to a chosen message, dropping it and everything after it; see Rewind |
+| `jobs` | — | running background jobs and what plugins are watching, also during a turn: `jobs` = `[{id, command, elapsed_ms, stopping, log?, output, title?, status?}]`, where a watch has a `title` and the key of the `statuses` entry that counts it, `command` is the shell line without setup steps and `output` is the end of the log |
+| `stop_job` | `job` | stop one running background job or watch, also during a turn; fails if it is not running |
+| `accounts` | `live?`, `provider?` | the accounts behind each installed provider, also during a turn: `providers` = `[{id, provider, name, strategy, pinned, ambient, add, error?, accounts}]`, where each account has its `label`, `email`, `org`, `plan`, `serving`, `pinned`, `cooling`, `cooling_until`, `signed_out`, `error`, `checked_at` and quota `windows`; without `live` the windows are the last ones seen, with it each provider is asked, which can take 25 s |
+| `account` | `provider`, `action`, `value?` | change one provider's accounts, also during a turn: `provider` is an `id` from `accounts`; `action` is `use` (pin the account `value`), `auto` (drop the pin), `strategy` (`auto`, `fill_first` or `least_used`) or `remove`; answers with that provider's `providers` row |
+| `chat_account` | `provider`, `account?` | the account this chat uses, saved with it, also during a turn and from the next request on: `provider` is an `id` from `accounts` whose row has `per_chat`, `account` one of its labels; without `account` the chat goes back to the provider's own choice, which also serves while the chat's account cannot; answers with `account` = `{provider, label}` or null, as `hello`, `status` and `history` do |
+| `spend` | — | what every saved chat used, also during a turn: `rows` = `[{day, model, provider, provider_name, plan, account, helper, turns, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, cost_usd}]`, one for each combination on each local day. `cost_usd` is an estimate at today's API prices, null when no price is known; `plan` is true where a subscription served the turns, so nothing was charged for them, and null where the chat did not record its provider. Reads saved chats for about 1.5 s at a time, newest first: ask again while `left`, the chats still to read, is above 0 |
+| `fallbacks` | `models?` | the models that take over, in order, when a turn ends at a usage limit, also during a turn: `models` = `[{provider, model}]` replaces the list; answers with `models` |
+| `background` | — | move the shell commands the turn is waiting on to the background, as ctrl+b does; `moved` says whether any were running |
+| `returned` | `away_secs` | the user came back to the window after this long; plugins hear it as `user_return` |
 | `shutdown` | — | graceful exit: hooks then shell tasks; `quit` is an alias |
 
 ## Events
@@ -56,20 +71,27 @@ Turn-local events carry `turn_id` + `req`; ambient ones carry `req: null`.
 
 | type | fields |
 |------|--------|
-| `hello` | `gray_version`, `cwd`, `model`, `effort`, `provider_id`, `base_url`, `unconfigured` (always the first row) |
-| `turn_start` | `prompt` |
+| `hello` | `gray_version`, `cwd`, `model`, `effort`, `provider_id`, `base_url`, `unconfigured`, `context_window` (always the first row) |
+| `turn_start` | `prompt`, `items?` (background turns and plugin commands: the prompt as `history` items) |
 | `text` | `delta` |
 | `thinking` | `delta` |
 | `tool_start` | `id`, `name` |
 | `tool_progress` | `id`, `name`, `args_so_far` |
 | `tool_call` | `id`, `name`, `args` |
-| `tool_result` | `id`, `name`, `output`, `is_error` (output ~8K, secrets redacted) |
-| `usage` | `step: true`, `usage` |
+| `tool_output` | `id`, `lines` (the last few lines a running command printed, secrets redacted; each row replaces the one before) |
+| `tool_result` | `id`, `name`, `args`, `output`, `exit?`, `is_error`, `images` (output ~8K, secrets redacted; `images` = paths of the pictures the tool returned) |
+| `usage` | `step: true`, `usage`, `context_window`, `cache_ttl_ms` |
 | `turn_usage` | `usage`, `stop_reason` |
-| `steered` | `text` |
-| `compacted` | `tokens_before/after`, `messages_before/after`, `reason` |
+| `statuses` | `statuses` = `{key: text}`, what plugins put in the status line; sent when one changes |
+| `cache` | `cache_left_ms`; sent when a plugin renewed the idle prompt cache |
+| `steered` | `text`, `items` (the text as `history` items) |
+| `compacting` | earlier messages are being summarized; ends with `compacted` or `compact_skipped` |
+| `compacted` | `tokens_before/after`, `messages_before/after`, `reason`, `summary` |
+| `compact_skipped` | the last `compacting` ended without a summary: it failed, was stopped or had nothing to gain, and the context is unchanged |
 | `notice` | `kind`, `cause` |
-| `say` | `level`, `text`, `kind?` — anything the REPL would print |
+| `say` | `level`, `text`, `kind?`, `card?` — anything the REPL would print; `in_turn` repeats in the next `turn_start` `items` |
+| `picker` | `command`, `argv`, `spec` — interactive plugin picker; answer by re-sending `command` with `pick` |
+| `panel` | `command`, `argv`, `spec` — tabbed styled plugin panel |
 | `ask` | `ask_id`, `questions` — answer with `approve` |
 | `turn_end` | `ok`, `interrupted`, `usage`, `error?` (errors arrive as `say` before it) |
 | `result` | `id`, `ok`, `error?` and the payload keys inline; `req` equals `id`, `turn_id` is set only when the result closes that turn |
@@ -83,6 +105,25 @@ sent mid-turn are queued: the running turn may consume them as a steer,
 leftovers run in order after it, and the deferred `turn_start` carries their
 original `req`. Background work (jobs, cron, mailbox) emits `say` and may run
 auto-turns between requests — poll `status` to tell idle from busy.
+
+## Rewind
+
+`rewind` names the message by its `text`, as `history` shows it; `skip` passes
+over that many later messages with the same text. It fails, changing nothing,
+when a turn is running or the message is no longer in context.
+
+Without `files`, a rewind that could restore files changes nothing and answers
+`{"rewound": false, "files": [{"path", "edited"}]}`: the files changed by the
+dropped turns, relative to the top of the git worktree, with `edited` true when
+one was also changed outside those turns. Name them to the user, then send the
+request again with `files` set to the paths to restore, or `[]` to rewind the
+conversation only. When there is nothing to restore, the first request rewinds,
+unless it has `ask: true`, which answers with an empty list instead.
+
+A rewind answers `{"rewound": true, "text", "restored", "restore_error"}`, and
+`/redo` brings back the messages and the files it replaced, until the next
+prompt. File changes are known only to the process that ran the turns, so after
+a restart a rewind changes the conversation only.
 
 ## Client notes
 

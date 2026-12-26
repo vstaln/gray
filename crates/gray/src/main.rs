@@ -93,8 +93,16 @@ async fn run() -> anyhow::Result<()> {
     if let Some(gray::Commands::Spill { cmd }) = &cli.command {
         return gray::spill::run_cli(cmd);
     }
+    #[cfg(unix)]
+    if let Some(gray::Commands::Serve { cmd }) = &cli.command {
+        return gray::serve::run_cli(cmd.as_ref()).await;
+    }
     if cli.dump_protocol {
         print!("{}", gray::stdio::protocol::render());
+        return Ok(());
+    }
+    if cli.dump_customization {
+        print!("{}", include_str!("../../../docs/customization.md"));
         return Ok(());
     }
     if cli.dump_manifest {
@@ -288,11 +296,12 @@ async fn run() -> anyhow::Result<()> {
             gray::Commands::Plugin { cmd } => {
                 return run_plugin(cmd).await;
             }
-            gray::Commands::Send { .. } => {
-                unreachable!("send dispatch happens before configuration")
-            }
-            gray::Commands::Read { .. } => {
-                unreachable!("read dispatch happens before configuration")
+            gray::Commands::Machines { machine } => {
+                match machine {
+                    Some(machine) => gray::machines::open(&machine)?,
+                    None => gray::machines::list(),
+                }
+                return Ok(());
             }
             gray::Commands::Trust { dir, revoke } => {
                 return gray::project_trust::run_cli(dir, revoke);
@@ -303,16 +312,15 @@ async fn run() -> anyhow::Result<()> {
             gray::Commands::Cmd { cmd } => {
                 return gray::cmd::run_cli(cmd, &mut config).await;
             }
-
-            gray::Commands::External(_) | gray::Commands::Install { .. } => {
-                unreachable!("plugin CLI dispatch happens before configuration")
-            }
-            gray::Commands::Kit { .. } | gray::Commands::Gateway { .. } => {
-                unreachable!("gateway CLI dispatch happens before configuration")
-            }
-            gray::Commands::Spill { .. } => {
-                unreachable!("spill CLI dispatch happens before configuration")
-            }
+            gray::Commands::Send { .. }
+            | gray::Commands::Read { .. }
+            | gray::Commands::External(_)
+            | gray::Commands::Install { .. }
+            | gray::Commands::Kit { .. }
+            | gray::Commands::Gateway { .. }
+            | gray::Commands::Spill { .. } => unreachable!("dispatched before configuration"),
+            #[cfg(unix)]
+            gray::Commands::Serve { .. } => unreachable!("dispatched before configuration"),
         }
     }
 
@@ -642,7 +650,7 @@ async fn run_sessions(cmd: gray::SessionsCmd) -> anyhow::Result<()> {
                 Some(std::env::current_dir()?)
             };
             let sessions = store
-                .latest_where(cwd, limit, |s| {
+                .latest_chats(cwd, limit, |s| {
                     !gray::resume::is_empty_session(s) && !gray::resume::is_auxiliary_session(s)
                 })
                 .await;

@@ -19,10 +19,6 @@ pub fn mem_tail_bytes() -> usize {
     gray_core::tool_out::inline_bytes() - mem_head_bytes()
 }
 
-pub fn inline_budget_bytes() -> usize {
-    gray_core::tool_out::inline_bytes()
-}
-
 pub const PUMP_DRAIN_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub const DETACHED_DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
@@ -36,6 +32,7 @@ pub struct ExitReport {
     pub label: String,
     pub note: Option<String>,
     pub code: i32,
+    pub failed: bool,
 }
 
 pub struct View {

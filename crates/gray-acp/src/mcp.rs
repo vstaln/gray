@@ -1,4 +1,3 @@
-use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
@@ -7,6 +6,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::chat::TOOL_PREFIX;
+use crate::http::{read_request, write_json};
 
 const PARK_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const MAX_BODY: usize = 64 << 20;
@@ -106,87 +106,28 @@ impl McpPark {
     }
 }
 
-fn write_http(s: &mut std::net::TcpStream, code: u16, body: &[u8], content_type: &str) {
-    let reason = match code {
-        200 => "OK",
-        202 => "Accepted",
-        400 => "Bad Request",
-        404 => "Not Found",
-        405 => "Method Not Allowed",
-        _ => "Internal Server Error",
-    };
-    let head = format!(
-        "HTTP/1.1 {code} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
-    let _ = s.write_all(head.as_bytes());
-    let _ = s.write_all(body);
-    let _ = s.flush();
-}
-
 fn handle_conn(s: &mut std::net::TcpStream, shared: &Arc<Mutex<Shared>>) {
     let _ = s.set_read_timeout(Some(Duration::from_secs(120)));
-    let mut buf = vec![0u8; 65536];
-    let mut head = Vec::new();
-    loop {
-        let Ok(n) = s.read(&mut buf) else { return };
-        if n == 0 {
-            return;
-        }
-        head.extend_from_slice(&buf[..n]);
-        if head.windows(4).any(|w| w == b"\r\n\r\n") {
-            break;
-        }
-        if head.len() > 1_048_576 {
-            return;
-        }
-    }
-    let head_str = String::from_utf8_lossy(&head).into_owned();
-    let mut lines = head_str.lines();
-    let request_line = lines.next().unwrap_or("").to_string();
-    let mut len = 0usize;
-    for line in lines {
-        let line = line.trim_end();
-        if line.is_empty() {
-            break;
-        }
-        let Some((name, v)) = line.split_once(':') else {
-            continue;
-        };
-        if name.eq_ignore_ascii_case("content-length") {
-            len = v.trim().parse().unwrap_or(0);
-        }
-    }
-    let header_end = head
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .map(|i| i + 4)
-        .unwrap_or(head.len());
-    let mut body = head[header_end..].to_vec();
-    while body.len() < len.min(MAX_BODY) {
-        let Ok(n) = s.read(&mut buf) else { return };
-        if n == 0 {
-            break;
-        }
-        body.extend_from_slice(&buf[..n]);
-    }
-    if request_line.starts_with("GET ") {
-        write_http(s, 405, b"", "application/json");
+    let Some(request) = read_request(s, MAX_BODY) else {
+        return;
+    };
+    if request.line.starts_with("GET ") {
+        write_json(s, 405, b"");
         return;
     }
-    if !request_line.starts_with("POST ") {
-        write_http(s, 404, b"not found", "application/json");
+    if !request.line.starts_with("POST ") {
+        write_json(s, 404, b"not found");
         return;
     }
-    let msg: Value = match serde_json::from_slice(&body) {
+    let msg: Value = match serde_json::from_slice(&request.body) {
         Ok(v) => v,
         Err(_) => {
-            write_http(s, 400, b"bad json", "application/json");
+            write_json(s, 400, b"bad json");
             return;
         }
     };
     if msg.get("id").is_none() {
-        write_http(s, 202, b"", "application/json");
+        write_json(s, 202, b"");
         return;
     }
     let id = msg["id"].clone();
@@ -197,12 +138,7 @@ fn handle_conn(s: &mut std::net::TcpStream, shared: &Arc<Mutex<Shared>>) {
         Err((code, message)) => json!({"jsonrpc": "2.0", "id": id,
             "error": {"code": code, "message": message}}),
     };
-    write_http(
-        s,
-        200,
-        serde_json::to_string(&out).unwrap_or_default().as_bytes(),
-        "application/json",
-    );
+    write_json(s, 200, out.to_string().as_bytes());
 }
 
 fn handle_rpc(

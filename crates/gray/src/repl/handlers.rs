@@ -114,6 +114,28 @@ fn file_summary(files: &[String]) -> String {
     }
 }
 
+pub(crate) async fn rewind_to(
+    cut: usize,
+    messages: &[Message],
+    files: Option<&[String]>,
+    draft: &str,
+    agent: &mut Option<Agent>,
+    session_state: &Option<SessionState>,
+    pending_history: &mut std::sync::Arc<Vec<Message>>,
+) -> anyhow::Result<crate::snapshot::Undo> {
+    if let Some(state) = session_state {
+        state.store.rewind(&state.session_id, cut).await?;
+    }
+    if let Some(agent) = agent {
+        agent.set_messages(messages[..cut].to_vec());
+    }
+    std::sync::Arc::make_mut(pending_history).truncate(cut);
+    let sid = session_state
+        .as_ref()
+        .map(|s| s.session_id.as_str().to_string());
+    Ok(crate::snapshot::undo(sid.as_deref(), cut, messages, files, draft).await)
+}
+
 pub(crate) async fn handle_undo(
     retry: bool,
     agent: &mut Option<Agent>,
@@ -121,32 +143,213 @@ pub(crate) async fn handle_undo(
     pending_history: &mut std::sync::Arc<Vec<Message>>,
     tui: Option<&crate::composer::SharedTui>,
 ) -> Option<String> {
-    let Some(ag) = agent.as_mut() else {
+    let messages = agent
+        .as_ref()
+        .map_or(pending_history.as_slice(), |a| a.messages())
+        .to_vec();
+    if messages.is_empty() {
         say(tui, "nothing to undo (no conversation yet)");
         return None;
-    };
-    let messages = ag.messages().to_vec();
+    }
     let Some(cut) = undo_cut(&messages) else {
         say(tui, "nothing to undo (no turn of your own to drop)");
         return None;
     };
-    let kept: Vec<Message> = messages[..cut].to_vec();
+    drop_from(
+        cut,
+        retry,
+        &messages,
+        agent,
+        session_state,
+        pending_history,
+        tui,
+    )
+    .await
+}
 
-    if let Some(state) = session_state
-        && let Err(e) = state.store.rewind(&state.session_id, kept.len()).await
-    {
-        say_err(tui, &format!("undo failed: {e}"));
-        return None;
+fn turn_label(message: &Message) -> String {
+    let text = message.text_content();
+    let typed = text
+        .split_once("\n<command-prompt>\n")
+        .map_or(text.as_str(), |(line, _)| line);
+    let flat = crate::tui::sanitize_user_text(typed)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if flat.is_empty() {
+        return "(attachment only)".to_string();
     }
-    ag.set_messages(kept.clone());
-    std::sync::Arc::make_mut(pending_history).truncate(kept.len());
-    let sid = session_state
-        .as_ref()
-        .map(|s| s.session_id.as_str().to_string());
+    if flat.chars().count() > 90 {
+        return format!("{}\u{2026}", flat.chars().take(90).collect::<String>());
+    }
+    flat
+}
+
+pub(crate) async fn handle_undo_pick(
+    agent: &mut Option<Agent>,
+    session_state: &mut Option<SessionState>,
+    pending_history: &mut std::sync::Arc<Vec<Message>>,
+    tui: Option<&crate::composer::SharedTui>,
+) {
+    let Some(shared) = tui else {
+        say(tui, "/undo pick needs the interactive terminal");
+        return;
+    };
+    let Some(ag) = agent.as_ref() else {
+        say(tui, "nothing to undo (no conversation yet)");
+        return;
+    };
+    let messages = ag.messages().to_vec();
+    let items: Vec<(usize, String)> = messages
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, m)| crate::snapshot::is_prompt(m))
+        .map(|(at, m)| (at, turn_label(m)))
+        .collect();
+    if items.is_empty() {
+        say(tui, "nothing to undo (no turn of your own to drop)");
+        return;
+    }
+    let bg = shared.lock().expect("tui lock").snapshot();
+    let mut picker = super::picker::ListPicker {
+        title: "Go back to before",
+        items: &items,
+        label: Box::new(|(_, label): &(usize, String)| label.as_str()),
+        trailing: None,
+        footer: None,
+        on_highlight: None,
+        gap_before: None,
+        selected: 0,
+        current: None,
+    };
+    let picked = with_modal_sync(tui, || super::picker::run_list_picker(&mut picker, &bg));
+    let _ = shared.lock().expect("tui lock").draw();
+    match picked {
+        Ok(Some(i)) => {
+            drop_from(
+                items[i].0,
+                false,
+                &messages,
+                agent,
+                session_state,
+                pending_history,
+                tui,
+            )
+            .await;
+        }
+        Ok(None) => {}
+        Err(e) => say_err(tui, &format!("turn picker failed: {e}")),
+    }
+}
+
+fn last_code_block(text: &str) -> Option<String> {
+    let mut found = None;
+    let mut open: Option<(char, usize, usize, Vec<&str>)> = None;
+    for line in text.lines() {
+        let body = line.trim_start();
+        let indent = line.len() - body.len();
+        match open.as_mut() {
+            Some((mark, len, strip, lines)) => {
+                let run = body.chars().take_while(|c| c == mark).count();
+                if run >= *len && body[run..].trim().is_empty() {
+                    found = Some(lines.join("\n"));
+                    open = None;
+                } else {
+                    lines.push(&line[indent.min(*strip)..]);
+                }
+            }
+            None => {
+                let Some(mark) = body.chars().next().filter(|c| matches!(c, '`' | '~')) else {
+                    continue;
+                };
+                let len = body.chars().take_while(|c| *c == mark).count();
+                if len >= 3 && !(mark == '`' && body[len..].contains('`')) {
+                    open = Some((mark, len, indent, Vec::new()));
+                }
+            }
+        }
+    }
+    found
+}
+
+pub(crate) fn copy_reply(
+    messages: &[Message],
+    arg: Option<&str>,
+    tui: Option<&crate::composer::SharedTui>,
+) {
+    let code = match arg {
+        None => false,
+        Some("code") => true,
+        Some(_) => {
+            say(tui, "usage: /copy [code]");
+            return;
+        }
+    };
+    let mut replies = messages
+        .iter()
+        .rev()
+        .filter(|m| m.role == gray_core::message::Role::Assistant)
+        .map(Message::text_content)
+        .filter(|t| !t.trim().is_empty());
+    let found = if code {
+        replies.find_map(|t| last_code_block(&t))
+    } else {
+        replies.next()
+    };
+    let Some(text) = found else {
+        say(
+            tui,
+            if code {
+                "nothing to copy (no code block in any reply)"
+            } else {
+                "nothing to copy (no reply yet)"
+            },
+        );
+        return;
+    };
+    if crate::composer::input::write_system_clipboard_text(&text) {
+        let what = if code { "code block" } else { "reply" };
+        let n = text.lines().count();
+        let s = if n == 1 { "" } else { "s" };
+        say(tui, &format!("\u{2713} copied {what} ({n} line{s})"));
+    } else {
+        say_err(
+            tui,
+            "copy failed: no clipboard tool worked (install wl-clipboard, xclip or xsel)",
+        );
+    }
+}
+
+async fn drop_from(
+    cut: usize,
+    retry: bool,
+    messages: &[Message],
+    agent: &mut Option<Agent>,
+    session_state: &mut Option<SessionState>,
+    pending_history: &mut std::sync::Arc<Vec<Message>>,
+    tui: Option<&crate::composer::SharedTui>,
+) -> Option<String> {
     let draft = tui
         .map(|t| t.lock().expect("tui lock").textarea.text().to_string())
         .unwrap_or_default();
-    let undone = crate::snapshot::undo(sid.as_deref(), cut, &messages, &draft).await;
+    let undone = match rewind_to(
+        cut,
+        messages,
+        None,
+        &draft,
+        agent,
+        session_state,
+        pending_history,
+    )
+    .await
+    {
+        Ok(undone) => undone,
+        Err(e) => {
+            say_err(tui, &format!("undo failed: {e}"));
+            return None;
+        }
+    };
     say(
         tui,
         &format!(
@@ -191,7 +394,7 @@ pub(crate) async fn handle_redo(
     let Some(redo) = crate::snapshot::redo(sid.as_deref(), ag.messages().len()).await else {
         say(
             tui,
-            "nothing to redo (send a new prompt and the undone turn is gone)",
+            "nothing to redo (/redo only works after /undo, before your next message)",
         );
         return;
     };
@@ -367,6 +570,7 @@ pub(crate) fn apply_model_selection_at(
     }
     let clamped = super::clamp_thinking_to_model(config);
     if let Some(saved) = saved.as_mut() {
+        crate::setup::save_provider(config, saved);
         saved.model = Some(m.clone());
     }
     if let (Some(path), Some(saved)) = (saved_path, saved.as_ref()) {

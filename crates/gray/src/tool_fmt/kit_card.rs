@@ -96,7 +96,7 @@ pub(super) fn hide_program(script: &str) -> String {
         .lines()
         .map(|line| {
             let mut out = line.strip_prefix("kit ").unwrap_or(line).to_string();
-            for sep in ["; ", "&& ", "|| ", "| "] {
+            for sep in ["; ", "&& ", "|| ", "| ", "("] {
                 out = out.replace(&format!("{sep}kit "), sep);
             }
             out

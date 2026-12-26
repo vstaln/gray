@@ -42,7 +42,7 @@ impl KeyPoolSource {
 
     async fn reset_secs(&self) -> Option<u64> {
         let now = gray_core::time::now_secs();
-        let pool = self.pool(|_| true).await;
+        let pool = self.pool().await;
         let earliest = pool
             .keys
             .iter()
@@ -52,13 +52,13 @@ impl KeyPoolSource {
         Some(earliest.saturating_sub(now))
     }
 
-    async fn pool(&self, keep: impl Fn(&KeyPool) -> bool) -> KeyPool {
+    async fn pool(&self) -> KeyPool {
         let entry = self
             .store
             .load()
             .ok()
             .and_then(|s| s.get(&self.provider_id).cloned());
-        let pool = match entry {
+        match entry {
             Some(AuthEntry::Key(key)) => KeyPool::from_key(&key),
             Some(AuthEntry::KeyPool(pool)) => pool,
             _ => KeyPool {
@@ -67,16 +67,6 @@ impl KeyPoolSource {
                 strategy: String::new(),
                 keys: Vec::new(),
             },
-        };
-        if keep(&pool) {
-            pool
-        } else {
-            KeyPool {
-                version: 1,
-                selected: None,
-                strategy: String::new(),
-                keys: Vec::new(),
-            }
         }
     }
 
@@ -115,7 +105,7 @@ fn cooldown_secs(failure: CredentialFailure) -> u64 {
 impl CredentialSource for KeyPoolSource {
     async fn acquire(&self) -> Result<CredentialLease, CredentialError> {
         let now = gray_core::time::now_secs();
-        let pool = self.pool(|_| true).await;
+        let pool = self.pool().await;
         if pool.keys.is_empty() {
             return Err(CredentialError::ReauthRequired(self.provider_id.clone()));
         }

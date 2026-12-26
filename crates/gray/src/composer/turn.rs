@@ -171,7 +171,7 @@ impl Tui {
 
         let elapsed = self.turn_started.take().map(|s| s.elapsed());
         let had_thinking = self.turn_had_thinking;
-        self.last_retry_detail = None;
+        self.outage_shown = false;
         self.turn_had_thinking = false;
         if self.thinking {
             self.end_thinking_run(true);
@@ -274,6 +274,8 @@ impl Tui {
             false
         };
         let cache_ticking = self.cache_remaining().is_some();
+        let cache_expired =
+            std::mem::replace(&mut self.cache_was_warm, cache_ticking) && !cache_ticking;
         let footer_changed = crate::statusline::version() != self.status_line_seen;
         if self.intro_started.is_none() {
             self.tick_replay();
@@ -284,6 +286,7 @@ impl Tui {
             && !self.plugin_widget.active()
             && !widget_changed
             && !cache_ticking
+            && !cache_expired
             && !footer_changed
             && !hint_cleared
         {

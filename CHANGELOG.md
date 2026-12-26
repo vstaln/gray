@@ -2,8 +2,69 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
+### Added
+- **A desktop app for Linux and macOS.** Chats with tabs and split panes, subagents, goals, routines, a Changes pane for staging and committing, and chats that work in their own Git worktree. The macOS app is not signed by Apple; the README says how to open it.
+- **Steps in the desktop app fold into one line that says what was done**, like `2 thoughts, 5 commands, 3 files read`. It opens in place, and a finished reply shows the same counts as icons; point at them for the full sentence. Tools are folded by default, and Settings can list them instead.
+- **The desktop app shows which files a reply changed** and can undo them after asking.
+- **Snooze a chat in the desktop app** until later today, tomorrow or next week.
+- **Set a half-written message aside with Ctrl+S** and bring it back later, even after a restart.
+- **Open a project or file in your editor,** and add selected command output to your message.
+- **Pictures the model looks at show in the chat.** The desktop app draws them under the step that opened them, live and in old chats. Click one to open it.
+- **Antigravity models show the Antigravity logo** beside the message box, and the Claude and Antigravity logos are in their own colors.
+- **Plugin timers in the desktop app take any number.** A setting with a time shows a box for it next to its switch.
+- **The desktop app can run chats on another machine over SSH.** Choose the folder button, then "Add a machine". A turn keeps running there when the connection drops or the window closes, and the window catches up when it is back. The other machine needs this version of gray.
+- **`gray serve` keeps those chats running.** The desktop app starts it over SSH when it is needed, it opens no network port, and it ends by itself when nothing is running.
+- **Chats on another machine can be renamed, copied, exported, forked and given attachments,** and their subagents can be watched, messaged and stopped.
+- **Plugins can fill an `@` list in the input box** with the `input/mention` hook. The essentials plugin uses it to pick files and folders.
+- **Neon's AI Gateway works with tools.** OpenAI models use its Responses endpoint, and the other models use chat completions.
+- **Plugins can start a new conversation** with `host/new_session`.
+- **`gray -p --trajectory FILE` records the run** as an ATIF 1.7 file, the format Harbor and the Harness Leaderboard read. The file is replaced after every tool call, so a run that is killed keeps its steps.
+- **The desktop app shows when an idle chat is kept warm.** A line under the message box says how often its cache was renewed and how long it lasts.
+- **Fast mode in the desktop app.** Models that offer it have a Fast switch in the Effort menu.
+- **The desktop app draws the Gray logo while a chat loads.** Turn it off in Settings to get the small spinner back.
+- **Hide any part of the desktop app you don't use.** Settings > Layout has a switch for each button in the message box, the lines around it, the logo, the folder row and the tab buttons.
+- **The computer stays awake while the desktop app is running a reply.** The screen may still turn off, and the hold ends a minute after the last reply. Turn it off in Settings. Linux needs `systemd-inhibit` or `elogind-inhibit`.
+- **Show or fold every step in a chat with Ctrl+Shift+O** (Cmd+Shift+O on macOS) in the desktop app. The shortcut can be changed.
+- **Up and Down in the desktop app go through the messages of the chat you are in.** Settings can switch them back to the messages of every chat, and Ctrl+R still searches them all.
+- **A very large paste becomes an attached file in the desktop app,** so the message box stays usable. This happens from 32 KiB, or when the message would pass 120,000 characters. Ctrl+Shift+V (Cmd+Shift+V on macOS) pastes the text into the box instead.
+- **A project can have a setup command for new worktrees,** such as `pnpm install`. Set it from a chat's right-click menu or the palette under "Worktree setup command…". The desktop app runs it before the first message is sent, and Skip stops waiting for it.
+- **Mermaid diagrams in replies are drawn in the desktop app,** in the colours of the theme. Choose Source under a diagram to read and copy its text.
+- **The desktop app says what a monitor is watching.** Its description and running time sit above the message box. Click it for the output and a Stop button.
+- **See what your chats would cost in the desktop app.** Settings > Spend, or `/spend`, adds up tokens and an estimate at API prices by day, model and account, for 7, 30 or 90 days or all of it. It says how much of that a subscription covered, and shows a year of use. Which account paid is only known for turns from this version on.
+- **The hexagons in the desktop app move.** Gauges fill in when they appear and drift while they load, the effort dial drifts faster the higher it is set, and the Effort and Model menus rise into place. Turn it off with "Motion" in Settings > Appearance. It also stops when the computer asks for less motion.
+- **New words fade in as a reply is written,** and light passes over the line that says what the model is doing.
+- **Changing the theme spreads across the window in hexagons** from where you clicked.
+- **Move the parts of the message box and the lines around it** with arrows in Settings > Layout, or with `order` in the settings file. A plugin's button can have its own place too.
+- **More parts of the desktop app can be hidden:** the minimap, your message at the top while scrolling, the bookmark and Zen buttons, the worktree line and the changed lines beside the tabs.
+- **`gray --dump-customization` prints the guide to changing Gray,** including what cannot be changed, so a model can read it before it edits anything.
+- **A sound for replies and questions while the desktop app is in the background.** Turn it on in Settings > General.
+- **Open project rules** in the desktop app's palette opens the `AGENTS.md` or `CLAUDE.md` that applies to the chat.
+- **Another model can take over when a usage limit is reached.** List the models in order in Settings > Accounts. The list starts empty, so nothing switches unless you add one. Limited accounts can also switch before the limit where the plugin supports it.
+- **Move a long command to the background** in the desktop app with the button beside Stop, which appears after 3 seconds.
+- **Math in replies is drawn in the desktop app.** Dollar amounts stay as text.
+- **Point at a link in a reply to see its address,** and search the list in Settings > Shortcuts.
+- **Steps that use a connected service show its logo in the desktop app**, for about 30 known names such as Neon, GitHub and Apify.
+
 ### Changed
-- **`gray --bare` stops a command after 300 seconds unless it asks for longer.** There was no limit before, so one stuck command could hang a whole run. Bare mode also shows 12 KiB of long output instead of 32 KiB, and its prompt asks the model to check every stated requirement before stopping, edit files in a way that fails when the old text is missing, and run independent commands together.
+- **The line above a finished reply in the desktop app is shorter.** Icons with counts replace the long sentence, which shows when you point at them. The cache miss note is quieter and rounds the cost to cents.
+- **The usage limit card in the desktop app matches the rest of Gray.** It is a flat panel with a hexagon gauge that fills until the limit resets.
+- **Failed commands are reported to the model as errors.** A non-zero exit, a kill or a timeout used to be marked as a successful call, with only the text saying otherwise. A search that finds nothing, a `diff` that finds a difference and a `test` that is false are answers and stay successful, also inside a pipe. The chat shows them as before.
+- **Wrong arguments to `bash` say what is accepted.** `timeout: 0` used to become one second, and unknown arguments were dropped without a word.
+- **A long line without a line break is no longer labelled "no output".**
+- **Viewing a file that is missing or unreadable says so.** `cat shot.png` used to fall back to the plain shell command. The tool description now says that PDFs and images need no conversion, and that calls sent together must not wait for each other.
+- **Cut-off output shows how to search the whole log**, and commands of 30 seconds or more tell the model how long they took. `pip` and `tqdm` progress bars are off.
+- **Your own messages survive every summary word for word.** After a second summary they used to be left only as a paraphrase. The newest are kept first, up to 20,000 tokens.
+- **Less waiting around each request.** Gray no longer waits for the disk or a slow plugin before it sends a message, and it reuses its connection to the model between steps. After a power cut, the last moments of a chat can be missing.
+- **A `bash` timeout given in milliseconds is read as milliseconds.** `120000` used to become an hour. The result says how it was read.
+- **Subagents stopped by a usage limit continue as soon as any account is free,** instead of checking every 15 minutes.
+- **Subagents in the desktop app show their model's logo,** in the list, above the message box and in the side panel.
+- **`/continue` stays in the same chat.** Earlier messages remain on screen, but only a short note is sent to the model from then on. In a blank chat it reopens the chat it continues. Needs the matching essentials plugin.
+- **Running commands are easier to read.** A script is titled by the command it runs instead of the file it writes first, and a command that only writes a file reads `Wrote notes.md`. Live output sits behind a thin line in a lighter gray, and long times read `18m 40s` instead of `1120.8s`. The speed is hidden while a command runs, because the model is not writing then.
+- **Long chat lists and large chats open much faster.** Saved chat summaries are kept between runs instead of being read again from every file, and runs started by subagents are skipped after their first line.
+- **Ctrl+B moves running commands to the background.** The turn carries on at once, and you hear when the command ends. `/jobs` now shows the command itself, opens its live output with enter and stops it with `u`.
+- **`gray --bare` stops a command after 300 seconds unless it asks for longer.** There was no limit before, so one stuck command could hang a whole run.
 - **Shortened output keeps more of the beginning.** One third now comes from the start and two thirds from the end, instead of one tenth and nine tenths, so first errors stay visible.
 - **Images are saved as files next to the session, not as text inside it.** Each picture, video or audio clip goes into `~/.gray/sessions/<id>.media/` once, and the log points at it. Logs with images inside still open, and pruning a session deletes its media. Versions up to 0.2.63 cannot show images from logs written by this version.
 - **`gray sessions list` stops reading once it has enough sessions.** It used to read every saved session before applying `--limit`. It now also leaves out sessions started by subagents, `-p` runs and other tools, as the resume picker does.
@@ -13,9 +74,31 @@
 - **`bash` is the only tool the model gets.** Plugins could ask for up to three tools of their own next to it with `direct_tool`. That field is now ignored, and those tools run as `kit <name>` commands like every other plugin tool.
 - **Plugin commands look like tools in the chat.** `kit web_search --query "rust news"` shows as `Searched "rust news"`, using the title each plugin already declares, and `kit` no longer appears. Web results show the title, link and a short snippet instead of raw JSON. This also covers commands that are piped, chained or given JSON.
 - **MCP servers work like commands.** `kit photocraft` lists that server's tools and `kit photocraft doc_new --width 100` runs one. Lists and help use these names instead of `mcp__photocraft__doc_new`, which still works. A wrong tool name now shows what the server has.
-- **gray shows the model a file edit that fails when the old text is missing,** in normal mode and `--bare`. It also asks the model to trust the facts in the task over its own assumptions.
+- **The whole default system prompt is "You are gray. Be ambitious about the outcome, conservative about complexity."** This applies in normal mode and `--bare`. The working-style rules, editing example, model name, working directory and list of plugin commands that gray used to add are gone. Project `AGENTS.md` files and plugins still add their own context in normal mode, and a system prompt you edited yourself is kept.
+- **The voice waveform is mirrored and has twice the detail.** It fades at both ends and glows brighter the louder you speak. With text already in the input box, it gets its own row below the text instead of being squeezed against the edge.
 
 ### Fixed
+- **Typing no longer answers a question that appears in the desktop app.** The next space could press the first option, even Allow on a permission request. What you were typing stays in the message box.
+- **A picture that cannot be found says so** in the desktop app instead of leaving a gap.
+- **You can type your own answer on a question card** in the desktop app.
+- **Pictures on your computer show in replies** in the desktop app. They used to leave an empty gap.
+- **Changing the model of a reopened chat before sending keeps the conversation** in the desktop app. The model used to start with none of it.
+- **Retry warns before sending a large chat that is no longer cached** in the desktop app, as a new message does.
+- **A failed reply offers Retry** in the desktop app, and a reached limit offers Change model.
+- **Diffs in the desktop app use your code text size.** They were drawn smaller than other code.
+- **Commands that leave a program running no longer hold up the reply for 30 seconds.**
+- **A message sent with no model connected goes back to the message box,** and Stop returns queued messages in the order you sent them.
+- **Find goes to the right message in very long chats** in the desktop app.
+- **Very long provider errors show what the provider said** instead of only the status code.
+- **`/plugin install` refuses plugins from unverified addresses.**
+- **Parallel Bash commands no longer race to set the next working directory.** A single command still remembers `cd`. In `--bare`, every command starts in the original directory.
+- **Restoring or deleting project rules updates the conversation.** Gray used to ignore a restored rule if it had appeared anywhere earlier in the chat.
+- **`gray --bare -p` returns a quota error to the caller instead of waiting for a reset.** Temporary rate limits still retry.
+- **Tables are redrawn when the window changes width.** Their borders used to be cut and wrapped.
+- **Chats with many images no longer get stuck on "an image in the conversation could not be processed".** Images wider or taller than 2000 pixels are now shrunk before they are sent.
+- **Multi-line pastes no longer auto-send every line.** Terminals that deliver pasted text as rapid keystrokes instead of a bracketed paste (such as Windows terminals) used to submit the first line and queue the rest as separate follow-up messages. Rapid bursts with newlines are now coalesced into a single paste.
+- **Voice stays inside the input box.** The recording and transcribing row was painted across the whole window and covered the line above the box. The timer and waveform now take the placeholder's place, or the box's bottom row when you have typed something.
+- **Commands that run at the same time each show their own duration.** Every card used to show the time of the slowest one.
 - **Servers started with `&` keep working after the command returns.** gray closed their output pipe after 2 seconds, so a server that logs to the terminal answered once and then failed. They now also keep working after gray exits.
 - Links in long chats stay clickable in Ghostty. gray used one link slot per letter and per image cell, so Ghostty ran out and dropped the rest.
 - Links also work on text printed while a menu window was open, on wrapped lines that contain bullets or curly quotes, and on paths with a line number such as `main.rs:12`.
@@ -25,15 +108,27 @@
 - **The claude, cursor, grok, muse and opencode plugins no longer start with every session.** Their manifest name differs from their install name, so gray ignored the cached manifest and started all five each time. They now start when you use them.
 - **Plan mode and goal reminders reach the model.** Plugins send them through `agent/before_start`, which lean mode skipped, and lean mode was on by default.
 - **Old session lock files no longer slow every message.** gray never deleted `<id>.open`, so a busy home collected thousands of them and every check for running sessions opened each one. They now go away when a session closes, and the resume picker clears leftovers. Plugins are also asked for their prompt notes together.
+- **Command output, code and diffs refit when the window is resized.** They kept the line breaks of the width they were first shown at.
+- **Vim mode works before the first message.** Plugins only saw key presses once a conversation had started.
+- **The cache timer clears when the cache expires.** It used to freeze on the last second, and it did not notice when gray had refreshed the cache in the background. It also shows for ACP providers that report zero cached tokens.
+- **`gray --bare` tells the model to start servers in their own command.** A timeout stops everything the stuck command started, and nothing warned the model to keep servers apart.
+- **A long run survives when its summary does not fit either.** The request for the summary could overflow like the conversation it was meant to shorten, and the run ended. Long blocks in it are now cut until it fits.
+- **`gray -p` asks again after an empty reply,** at most twice, instead of failing.
+- **The chosen effort is kept when a provider rejects the extra reasoning fields.** Only those fields are dropped now, and `reasoning_effort` stays unless it is refused as well.
+- **A long error from a plugin provider no longer crashes the turn** when it is cut in the middle of a character.
+- **`/plugin install` no longer installs an unverified community plugin without asking.** It stops and names the command that accepts the risk.
+- **The plugin scanner reads every file.** A plugin with many harmless findings could hide a serious one in a later file.
+- **`/redo` repairs an `/undo` that failed partway,** so files that had already changed are put back.
+- **Deleting or pruning a chat also deletes its saved system prompt and account name.**
+- **A composer action that prints a lot no longer hangs.** Its output is read while it runs.
+- **Programs that drive Gray over stdio get one final result for every request,** including commands and empty prompts sent during a turn.
+- **Stdio clients are told when a compaction ends without a summary,** with a `compact_skipped` row, instead of waiting for ever.
+- **`gray update` no longer says "updated" when the installer could not be downloaded.** It reports the error instead.
+- **A cache miss after compaction is labeled as one.** It used to say the history was rewritten.
 
 ### Removed
 - **Lean mode is no longer a setting.** It was already the default. `--lean` is still accepted and does nothing; the `lean` config field and `GRAY_LEAN` are ignored.
 - **Environment variables that duplicated a flag or config field, or that nothing used:** `GRAY_BASH_TIMEOUT_SECS`, `GRAY_CONTEXT_KEEP`, `GRAY_CONTEXT_RESERVE`, `GRAY_FAST`, `GRAY_MAX_COST_USD`, `GRAY_MAX_TURNS`, `GRAY_NO_RESUME`, `GRAY_NO_SPILL` and `GRAY_REASONING_REPLAY`.
-
-## [0.2.63] - 2026-12-20
-
-### Fixed
-- **Compaction cache misses are now labeled honestly.** `apply_compaction` now overrides `prefix_guard`'s expected change reason to `"compacted"` instead of leaving `"history rewrite"` from `set_messages`, so cache misses immediately after manual, inline, background, or idle-expiry compaction report `Cache miss (compacted)` instead of `Cache miss (history rewritten)`.
 
 ## [0.2.62] - 2026-12-20
 

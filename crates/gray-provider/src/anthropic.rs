@@ -2,7 +2,6 @@ use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
-use eventsource_stream::Eventsource;
 use futures::stream::{self, BoxStream, StreamExt};
 use gray_core::agent::{Provider, ProviderError, current_isolated_stream};
 use gray_core::credential::{API_KEY_SECRET, CredentialError, CredentialLease, CredentialSource};
@@ -67,7 +66,7 @@ impl AnthropicProvider {
         let base_url = Url::parse(&raw).map_err(|e| format!("invalid base_url '{raw}': {e}"))?;
         let http = reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
-            .read_timeout(Duration::from_secs(120))
+            .read_timeout(Duration::from_secs(300))
             .build()
             .expect("reqwest client with timeouts");
         Ok(Self {
@@ -101,6 +100,15 @@ impl AnthropicProvider {
 }
 
 const DEFAULT_MAX_TOKENS: u32 = 32_000;
+const ADAPTIVE_MAX_TOKENS: u32 = 64_000;
+
+fn default_max_tokens(model: &str) -> u32 {
+    if adaptive_thinking(model) {
+        ADAPTIVE_MAX_TOKENS
+    } else {
+        DEFAULT_MAX_TOKENS
+    }
+}
 
 fn thinking_budget(effort: Option<&str>) -> Option<u32> {
     match effort? {
@@ -176,7 +184,7 @@ pub(crate) fn map_request(
     top_p: Option<f32>,
 ) -> Result<Value, ProviderError> {
     let cache_off = current_isolated_stream().is_some_and(|i| i.cache_off);
-    let max_tokens = req.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS);
+    let max_tokens = req.max_tokens.unwrap_or_else(|| default_max_tokens(model));
 
     let budget = derived_budget(reasoning_effort, max_tokens);
 
@@ -264,7 +272,13 @@ pub(crate) fn map_request(
             Role::User | Role::System => Role::User,
         };
         if !blocks.is_empty() {
-            messages.push((role, blocks));
+            if let Some((prev_role, prev_blocks)) = messages.last_mut()
+                && *prev_role == role
+            {
+                prev_blocks.extend(blocks);
+            } else {
+                messages.push((role, blocks));
+            }
         }
     }
     pair_tool_results(&mut messages);
@@ -631,6 +645,30 @@ struct State {
     tried: Vec<String>,
 }
 
+const IMAGE_REFUSED: &str = "(image omitted: the provider refused it)";
+
+fn strip_anthropic_images(body: &mut Value) -> bool {
+    let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
+        return false;
+    };
+    let mut stripped = false;
+    for msg in messages {
+        let Some(parts) = msg.get_mut("content").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        for part in parts.iter_mut() {
+            if matches!(
+                part.get("type").and_then(Value::as_str),
+                Some("image" | "document")
+            ) {
+                *part = json!({"type": "text", "text": IMAGE_REFUSED});
+                stripped = true;
+            }
+        }
+    }
+    stripped
+}
+
 async fn connect(
     http: &reqwest::Client,
     url: &Url,
@@ -638,6 +676,7 @@ async fn connect(
     body: &Value,
     pooled: bool,
 ) -> Result<Sse, ProviderError> {
+    let mut body = body.clone();
     let mut attempt = 1;
     loop {
         let sent = http
@@ -645,12 +684,12 @@ async fn connect(
             .header("x-api-key", api_key)
             .header("anthropic-version", API_VERSION)
             .header("content-type", "application/json")
-            .json(body)
+            .json(&body)
             .send()
             .await;
         let (err, retry_after) = match sent {
             Ok(resp) if resp.status().is_success() => {
-                return Ok(resp.bytes_stream().eventsource().boxed());
+                return Ok(crate::openai::response_events(resp));
             }
             Ok(resp) => {
                 let status = resp.status();
@@ -660,18 +699,13 @@ async fn connect(
                     .get("request-id")
                     .and_then(|v| v.to_str().ok())
                     .map(str::to_string);
-                let snippet: String = resp
-                    .text()
-                    .await
-                    .unwrap_or_default()
-                    .chars()
-                    .take(800)
-                    .collect();
+                let text = resp.text().await.unwrap_or_default();
 
                 let err = if status.as_u16() == 529 {
+                    let snippet: String = text.chars().take(800).collect();
                     ProviderError::ServerError(format!("status 529 overloaded: {snippet}"))
                 } else {
-                    classify_http_error(status, &snippet, None, req_id.as_deref())
+                    classify_http_error(status, &text, None, req_id.as_deref())
                 };
                 (err, retry_after)
             }
@@ -684,6 +718,11 @@ async fn connect(
                 None,
             ),
         };
+        if matches!(err.class(), ProviderError::BadRequest(_)) && strip_anthropic_images(&mut body)
+        {
+            log::warn!(target: "gray_provider", "anthropic retrying without images after refusal: {err}");
+            continue;
+        }
         if !err.retryable()
             || attempt >= MAX_ATTEMPTS
             || (pooled
@@ -763,7 +802,9 @@ impl Provider for AnthropicProvider {
     }
 
     fn warm_output_cap(&self, req: &ChatRequest) -> u32 {
-        let max = req.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS);
+        let max = req
+            .max_tokens
+            .unwrap_or_else(|| default_max_tokens(&self.model));
         derived_budget(self.reasoning_effort.as_deref(), max)
             .map(|b| b + 1024)
             .unwrap_or(1)

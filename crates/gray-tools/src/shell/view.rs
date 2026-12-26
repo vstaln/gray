@@ -23,10 +23,6 @@ pub fn fmt_num(mut n: usize) -> String {
     out
 }
 
-fn fmt_num_u64(n: u64) -> String {
-    fmt_num(n as usize)
-}
-
 pub fn format_elapsed(d: Duration) -> String {
     let secs = d.as_secs();
     if secs < 1 {
@@ -45,10 +41,10 @@ pub fn format_elapsed(d: Duration) -> String {
 fn sanitize(log: &[u8]) -> String {
     let filtered: Vec<u8> = log
         .iter()
-        .filter(|&&b| b == 0x09 || b == 0x0A || b == 0x0D || b >= 0x20)
+        .filter(|&&b| b == 0x09 || b == 0x0A || b == 0x0D || b == 0x1B || b >= 0x20)
         .copied()
         .collect();
-    String::from_utf8_lossy(&filtered)
+    strip_ansi(&String::from_utf8_lossy(&filtered))
         .replace("\r\n", "\n")
         .split('\n')
         .map(|line| line.rsplit('\r').find(|s| !s.is_empty()).unwrap_or(""))
@@ -94,7 +90,7 @@ pub fn binary_notice(
     Some(View {
         body: format!(
             "[binary output, {} bytes suppressed; raw bytes in {}. To view an image, run `cat <path>` as the whole command]",
-            fmt_num_u64(total_bytes),
+            fmt_num(total_bytes as usize),
             log_path.display(),
         ),
         shown_lines: (0, 0),
@@ -294,8 +290,8 @@ pub fn resume_hint(view: &View) -> String {
     if view.omitted_lines == 0 {
         return format!(
             "[\u{2026} bytes {}\u{2013}{} omitted]",
-            fmt_num_u64(a),
-            fmt_num_u64(b)
+            fmt_num(a as usize),
+            fmt_num(b as usize)
         );
     }
     let first = view.shown_lines.0 + 1;
@@ -315,11 +311,10 @@ pub fn header(report: &ExitReport, view: Option<&View>) -> String {
     } else if report.code != 0 {
         parts.push(report.label.clone());
     }
-    let total = view.map(|v| v.total_lines).unwrap_or(0);
     if view.is_some_and(|v| v.has_cr) {
         parts.push("CR folded for display".to_string());
     }
-    if total == 0 {
+    if view.is_none_or(|v| v.total_lines == 0 && v.body.is_empty()) {
         parts.push("no output".to_string());
     }
     parts.join(" \u{00b7} ")

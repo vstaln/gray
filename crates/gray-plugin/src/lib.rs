@@ -407,20 +407,31 @@ fn glob(pattern: &str, text: &str) -> bool {
     rest.ends_with(last)
 }
 
-pub use gray_core::agent::{CommandOutcome, InputSubmit, KeyPress, KeyReply, ToolBefore};
+pub use gray_core::agent::{CommandOutcome, InputSubmit, KeyPress, KeyReply, Mention, ToolBefore};
 
 static INPUT_KEY_HOOKS: std::sync::Mutex<Vec<Arc<dyn PluginHooks>>> =
     std::sync::Mutex::new(Vec::new());
+static INPUT_MENTION_HOOKS: std::sync::Mutex<Vec<Arc<dyn PluginHooks>>> =
+    std::sync::Mutex::new(Vec::new());
 static INPUT_KEY_ANY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-pub fn set_input_key_hooks(hooks: &[Arc<dyn PluginHooks>]) {
-    let claiming: Vec<Arc<dyn PluginHooks>> = hooks
-        .iter()
-        .filter(|h| h.claims("input/key"))
-        .cloned()
-        .collect();
+pub fn set_input_hooks(hooks: &[Arc<dyn PluginHooks>]) {
+    let claimed_by = |hook: &str| -> Vec<Arc<dyn PluginHooks>> {
+        hooks.iter().filter(|h| h.claims(hook)).cloned().collect()
+    };
+    let claiming = claimed_by("input/key");
     INPUT_KEY_ANY.store(!claiming.is_empty(), std::sync::atomic::Ordering::Relaxed);
     *INPUT_KEY_HOOKS.lock().unwrap_or_else(|e| e.into_inner()) = claiming;
+    *INPUT_MENTION_HOOKS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = claimed_by("input/mention");
+}
+
+pub fn input_mention_hooks() -> Vec<Arc<dyn PluginHooks>> {
+    INPUT_MENTION_HOOKS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
 }
 
 pub fn has_input_key_hook() -> bool {
@@ -471,6 +482,10 @@ pub trait Plugin: Send + Sync {
 
     async fn input_key(&self, _press: &KeyPress) -> Option<KeyReply> {
         None
+    }
+
+    async fn input_mention(&self, _query: &str) -> Vec<Mention> {
+        Vec::new()
     }
 
     async fn agent_before_start(&self) -> Option<String> {
@@ -563,6 +578,7 @@ pub fn dynamic_commands() -> Vec<(String, String, String)> {
 }
 
 pub struct PluginHookAdapter {
+    name: String,
     plugin: Arc<dyn Plugin>,
     cwd: String,
 }
@@ -570,6 +586,7 @@ pub struct PluginHookAdapter {
 impl PluginHookAdapter {
     pub fn new(plugin: Arc<dyn Plugin>, cwd: impl Into<String>) -> Self {
         Self {
+            name: plugin.manifest().name,
             plugin,
             cwd: cwd.into(),
         }
@@ -580,7 +597,7 @@ impl PluginHookAdapter {
             .iter()
             .map(|p| Arc::new(Self::new(p.clone(), cwd)) as Arc<dyn PluginHooks>)
             .collect();
-        set_input_key_hooks(&hooks);
+        set_input_hooks(&hooks);
         hooks
     }
 }
@@ -595,6 +612,9 @@ impl PluginHooks for PluginHookAdapter {
     }
     fn is_global(&self) -> bool {
         self.plugin.is_global()
+    }
+    fn context_source(&self) -> &str {
+        &self.name
     }
     async fn prompt_context(&self) -> Option<String> {
         self.plugin.prompt_context(&self.cwd).await
@@ -675,6 +695,9 @@ impl PluginHooks for PluginHookAdapter {
     }
     async fn input_key(&self, press: &KeyPress) -> Option<KeyReply> {
         self.plugin.input_key(press).await
+    }
+    async fn input_mention(&self, query: &str) -> Vec<Mention> {
+        self.plugin.input_mention(query).await
     }
     async fn agent_before_start(&self) -> Option<String> {
         self.plugin.agent_before_start().await

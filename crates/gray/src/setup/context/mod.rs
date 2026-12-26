@@ -1,9 +1,9 @@
 mod providers;
 
 pub(crate) use providers::{
-    EndpointProbe, LocalEndpointSuggestion, cache_model_efforts, cache_model_price_cliff,
-    ensure_disk_loaded, fetch_plugin_provider_models, load_provider_model_list, ollama_last_seen,
-    ollama_running, plugin_catalog_rows, probe_custom_endpoint_detached, probe_local_endpoints,
+    EndpointProbe, LocalEndpointSuggestion, active_models_scope, ensure_disk_loaded,
+    fetch_plugin_provider_models, load_provider_model_list, ollama_last_seen, ollama_running,
+    plugin_catalog_rows, probe_custom_endpoint_detached, probe_local_endpoints,
     provider_model_list_in, provider_model_lists, save_provider_model_rows,
     warm_plugin_model_context, warm_rates_from_disk_cache,
 };
@@ -12,10 +12,10 @@ pub use providers::{
     cache_model_context_if_absent, cache_model_meta, cache_model_reasoning, cached_model_ids,
     clamp_thinking_level, context_source, curated_recommended, fetch_live_provider_models,
     fetch_openrouter_catalog, fetch_provider_metadata, fetch_recommended_models, format_cost,
-    friendly_model_name, get_cached_model_context, get_cached_model_price_cliff, get_model_rate,
-    load_models_cache_to_memory, model_meta, model_supports_reasoning, provider_meta,
-    save_models_cache_to_disk, set_active_model_provider, supported_efforts,
-    supported_thinking_levels, turn_cost, uncached_cost, verify_api_key,
+    friendly_model_name, get_cached_model_context, get_model_rate, load_models_cache_to_memory,
+    model_meta, model_supports_reasoning, provider_meta, save_models_cache_to_disk,
+    set_active_model_provider, supported_efforts, supported_thinking_levels, turn_cost,
+    uncached_cost, verify_api_key,
 };
 
 static USER_CONTEXT_WINDOW: std::sync::OnceLock<std::sync::RwLock<Option<usize>>> =
@@ -266,9 +266,9 @@ pub fn resolve_model_context_length(model_name: &str) -> usize {
     model_max_context(model_name)
 }
 
-pub fn model_price_cliff(model_name: &str) -> Option<u32> {
-    ensure_disk_loaded();
-    get_cached_model_price_cliff(model_name)
+pub fn model_price_cliff(config: &crate::Config) -> Option<u32> {
+    let scope = crate::setup::variants::models_scope(config);
+    crate::setup::variants::model_facts(&scope, config.model.as_deref()?)?.price_cliff
 }
 
 pub fn model_max_context(model_name: &str) -> usize {

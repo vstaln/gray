@@ -21,13 +21,69 @@ pub(crate) struct ModelCaps {
 impl ModelCaps {
     pub(crate) fn for_host(base_url: &Url) -> Self {
         Self {
-            prefer_responses: base_url.as_str().contains("commandcode.ai"),
+            prefer_responses: base_url.as_str().contains("commandcode.ai")
+                || is_neon_gateway(base_url),
             cap_field: if names_cap_max_completion_tokens(base_url) {
                 CapField::MaxCompletionTokens
             } else {
                 CapField::MaxTokens
             },
         }
+    }
+}
+
+fn is_neon_gateway(base_url: &Url) -> bool {
+    base_url
+        .host_str()
+        .is_some_and(|host| host.contains("-api.ai.") && host.ends_with(".neon.tech"))
+}
+
+pub(super) fn takes_cache_markers(base_url: &Url, model: &str) -> bool {
+    model.to_lowercase().contains("claude")
+        && (is_neon_gateway(base_url)
+            || base_url
+                .host_str()
+                .is_some_and(|host| host == "openrouter.ai"))
+}
+
+pub(super) fn mark_cache_breakpoints(messages: &mut [OpenAiMessageRequest]) {
+    let system = messages.iter().position(|m| m.role == "system");
+    let last = messages
+        .iter()
+        .rposition(|m| m.role != "system" && has_text(m));
+    for idx in [system, last].into_iter().flatten() {
+        mark_last_text(&mut messages[idx]);
+    }
+}
+
+fn has_text(message: &OpenAiMessageRequest) -> bool {
+    match &message.content {
+        Some(Value::String(text)) => !text.trim().is_empty(),
+        Some(Value::Array(parts)) => parts.iter().any(is_text_part),
+        _ => false,
+    }
+}
+
+fn is_text_part(part: &Value) -> bool {
+    part.get("text")
+        .and_then(Value::as_str)
+        .is_some_and(|text| !text.trim().is_empty())
+}
+
+fn mark_last_text(message: &mut OpenAiMessageRequest) {
+    let marker = serde_json::json!({"type": "ephemeral"});
+    match message.content.as_mut() {
+        Some(Value::String(text)) if !text.trim().is_empty() => {
+            message.content = Some(serde_json::json!([
+                {"type": "text", "text": std::mem::take(text), "cache_control": marker}
+            ]));
+        }
+        Some(Value::Array(parts)) => {
+            if let Some(part) = parts.iter_mut().rev().find(|part| is_text_part(part)) {
+                part["cache_control"] = marker;
+            }
+        }
+        _ => {}
     }
 }
 
@@ -512,8 +568,12 @@ pub(super) fn map_usage(u: &OpenAiUsageChunk) -> Usage {
     let cache_reported = read.is_some() || write.is_some() || u.prompt_cache_miss_tokens.is_some();
     let cache_read = read.unwrap_or_default();
     let cache_write = write.unwrap_or_default();
-    let is_anthropic_shape = u.cache_creation_input_tokens.unwrap_or_default() != 0
-        || u.cache_read_input_tokens.unwrap_or_default() != 0;
+    let already_inclusive = u.total_tokens != 0
+        && u.total_tokens == u.prompt_tokens + u.completion_tokens
+        && cache_read + cache_write <= u.prompt_tokens;
+    let is_anthropic_shape = !already_inclusive
+        && (u.cache_creation_input_tokens.unwrap_or_default() != 0
+            || u.cache_read_input_tokens.unwrap_or_default() != 0);
     let (input_inclusive, non_cached) = if is_anthropic_shape {
         let inclusive = u.prompt_tokens + cache_read + cache_write;
         (inclusive, u.prompt_tokens)
@@ -554,6 +614,10 @@ pub(super) fn chat_completions_url(base_url: &Url) -> Result<Url, ProviderError>
 
 pub(super) fn responses_url(base_url: &Url) -> Result<Url, ProviderError> {
     let mut url_str = base_url.as_str().trim_end_matches('/').to_string();
+    if is_neon_gateway(base_url) && url_str.ends_with("/v1") && !url_str.ends_with("/openai/v1") {
+        url_str.truncate(url_str.len() - "/v1".len());
+        url_str.push_str("/openai/v1");
+    }
     url_str.push_str("/responses");
     Url::parse(&url_str)
         .map_err(|e| ProviderError::BadRequest(format!("invalid base URL '{base_url}': {e}")))
@@ -889,10 +953,58 @@ pub(crate) fn chat_has_reasoning_params(body: &OpenAiChatRequest) -> bool {
     body.reasoning_effort.is_some() || body.reasoning.is_some() || body.thinking.is_some()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum RefusableField {
+    CacheKey,
+    Reasoning,
+    ReasoningEffort,
+}
+
+type RefusedFields = HashSet<(String, String, RefusableField)>;
+
+fn refused_fields() -> std::sync::MutexGuard<'static, RefusedFields> {
+    static REFUSED: std::sync::LazyLock<std::sync::Mutex<RefusedFields>> =
+        std::sync::LazyLock::new(Default::default);
+    REFUSED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub(super) fn drop_refused_fields(url: &Url, body: &mut OpenAiChatRequest) {
+    let refused = refused_fields();
+    let is_refused = |field| refused.contains(&(url.to_string(), body.model.clone(), field));
+    let cache_key = is_refused(RefusableField::CacheKey);
+    let reasoning = is_refused(RefusableField::Reasoning);
+    let effort = is_refused(RefusableField::ReasoningEffort);
+    if cache_key {
+        body.prompt_cache_key = None;
+    }
+    if reasoning {
+        body.reasoning = None;
+        body.thinking = None;
+    }
+    if effort {
+        body.reasoning_effort = None;
+    }
+}
+
+pub(super) fn remember_refused_field(url: &Url, model: &str, snippet: &str, field: RefusableField) {
+    const REFUSES_THE_FIELD: [&str; 5] = [
+        "not permitted",
+        "unknown name",
+        "unknown parameter",
+        "unrecognized",
+        "unsupported parameter",
+    ];
+    let lower = snippet.to_lowercase();
+    if REFUSES_THE_FIELD.iter().any(|h| lower.contains(h)) {
+        refused_fields().insert((url.to_string(), model.to_string(), field));
+    }
+}
+
 pub(crate) fn strip_chat_reasoning_params(body: &mut OpenAiChatRequest) {
-    body.reasoning_effort = None;
-    body.reasoning = None;
-    body.thinking = None;
+    let extra = body.reasoning.take().is_some() | body.thinking.take().is_some();
+    if !extra {
+        body.reasoning_effort = None;
+    }
 }
 
 pub(crate) fn responses_has_reasoning(body: &ResponsesRequest) -> bool {
@@ -974,6 +1086,26 @@ pub(crate) fn should_retry_without_cache_key(status: u16, snippet: &str) -> bool
     status == 400
         && lower.contains("prompt_cache_key")
         && REJECTION_HINTS.iter().any(|h| lower.contains(h))
+}
+
+const IMAGE_REFUSED: &str = "(image omitted: the provider refused it)";
+
+pub(crate) fn strip_chat_images(body: &mut OpenAiChatRequest) -> bool {
+    let mut stripped = false;
+    for message in &mut body.messages {
+        let Some(Value::Array(parts)) = &mut message.content else {
+            continue;
+        };
+        for part in parts.iter_mut().filter(|p| p["type"] == "image_url") {
+            *part = serde_json::json!({"type":"text","text": IMAGE_REFUSED});
+            stripped = true;
+        }
+        if parts.iter().all(|p| p["type"] == "text") {
+            let texts: Vec<&str> = parts.iter().filter_map(|p| p["text"].as_str()).collect();
+            message.content = Some(Value::String(texts.join("\n")));
+        }
+    }
+    stripped
 }
 
 pub(crate) fn reasoning_conflict_hint(model: &str, snippet: &str) -> String {

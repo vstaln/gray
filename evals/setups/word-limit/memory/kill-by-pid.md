@@ -1,0 +1,1 @@
+Stopping processes: kill only by a PID saved from $!, never pkill -f, killall or kill $(pgrep -f …). The pattern also matches the shell or subagent running the command and kills it. Say so in every subagent brief.

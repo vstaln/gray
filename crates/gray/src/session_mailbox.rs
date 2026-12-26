@@ -36,6 +36,33 @@ pub(crate) fn write_entry(dir: &std::path::Path, body: &str) -> anyhow::Result<(
     crate::util::write_private(dir, &name, body)
 }
 
+fn stop_file(session: &str) -> Option<PathBuf> {
+    let home = crate::setup::gray_home().ok()?;
+    Some(session_inbox(&home, session)?.join(".stop"))
+}
+
+pub struct StopWatch(tokio::task::JoinHandle<()>);
+
+impl Drop for StopWatch {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+pub fn watch_stop(session: &str, cancel: tokio_util::sync::CancellationToken) -> Option<StopWatch> {
+    let asked = stop_file(session)?;
+    let _ = std::fs::remove_file(&asked);
+    Some(StopWatch(tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            if std::fs::remove_file(&asked).is_ok() {
+                crate::stdio::mark_turn_interrupted();
+                return cancel.cancel();
+            }
+        }
+    })))
+}
+
 pub fn session_inbox_pending(home: &std::path::Path, session: &str) -> bool {
     session_inbox(home, session)
         .and_then(|d| std::fs::read_dir(d).ok())
@@ -90,13 +117,20 @@ pub fn drain_session_inbox(home: &std::path::Path, session: &str) -> Vec<Session
                     reminder: v.get("reminder").and_then(|r| r.as_bool()).unwrap_or(false),
                     elapsed_ms: v.get("elapsed_ms").and_then(|e| e.as_u64()).unwrap_or(0),
                 });
+                let card = field("card")?;
+                let spec: Option<gray_core::agent::CardSpec> = v
+                    .get("spec")
+                    .and_then(|c| serde_json::from_value(c.clone()).ok());
+                let shown = spec.as_ref().map(crate::repl::notice::spec_card_plain);
+                let prompt = crate::composer::transcript::wake_prompt(
+                    shown.as_deref().unwrap_or(&card),
+                    field("prompt")?,
+                );
                 Some(SessionDelivery {
-                    card: field("card")?,
-                    prompt: field("prompt")?,
+                    card,
+                    prompt,
                     cron,
-                    spec: v
-                        .get("spec")
-                        .and_then(|c| serde_json::from_value(c.clone()).ok()),
+                    spec,
                 })
             });
         match parsed {
