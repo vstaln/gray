@@ -341,6 +341,11 @@ impl Gray {
             .gap(px(12.))
             .pt(px(12.))
             .pb(px(8.));
+        let none = own.is_none()
+            && chosen
+                .as_ref()
+                .is_some_and(|p| p.source(&skin.recipe).is_none());
+        cards = cards.child(self.wall_card("None", Some(json!("none")), None, none, ink, cx));
         cards = cards.child(self.wall_card(
             &match ART.contains(&themed.picture.as_str()) {
                 true => format!("{} (theme)", titled(&themed.picture)),
@@ -367,11 +372,6 @@ impl Gray {
             cards =
                 cards.child(self.wall_card(OWN, value, own.source(&skin.recipe), true, ink, cx));
         }
-        let none = own.is_none()
-            && chosen
-                .as_ref()
-                .is_some_and(|p| p.source(&skin.recipe).is_none());
-        cards = cards.child(self.wall_card("None", Some(json!("none")), None, none, ink, cx));
         let pictures: Vec<&'static Picture> =
             COLLECTIONS.iter().flat_map(|c| &c.pictures).collect();
         let far = pictures

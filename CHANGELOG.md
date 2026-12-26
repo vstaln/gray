@@ -15,6 +15,7 @@
 - **The effort slider has no marks on its track.**
 - **Retry under a reply is an icon** in the desktop app, like Copy beside it.
 - **API keys show their provider's logo** in Settings > Accounts.
+- **None comes first among the wallpapers** in Settings > Appearance.
 - **The browser pane is no longer a white sheet before a page is open.** It says how to open one, and which shortcut shows or hides the pane.
 - **Folded steps show icons with counts** in the desktop app, the same way a finished reply does. Point at them for the words.
 - **Chats run right down to the message box** in the desktop app. The worktree, subagents and background jobs moved from their own row above the box to the status line below it.
