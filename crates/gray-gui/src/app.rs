@@ -415,6 +415,7 @@ pub enum Act {
     Go(isize),
     Folder(PathBuf),
     Branch(String, bool),
+    Isolate,
     Browse,
     Machine(String),
     Place(Option<String>),
@@ -3949,6 +3950,16 @@ impl Gray {
                     })
                     .collect();
                 out.sort_by_key(|c| c.icon != GIcon::Check);
+                let conv = self.conv_at(0);
+                if conv.blank() && worktree::of(&conv.cwd).is_none() {
+                    let icon = if conv.isolate {
+                        GIcon::Check
+                    } else {
+                        GIcon::Plus
+                    };
+                    let about = "Without your edits";
+                    out.push(choice(icon, "New worktree", about, Act::Isolate));
+                }
                 out
             }
             Kinds::Models => {
@@ -4749,6 +4760,13 @@ impl Gray {
                     let id = self.trail[to].clone();
                     self.show_session(0, &id, window, cx)
                 }
+            }
+            Act::Isolate => {
+                let key = self.talks[0].key;
+                if let Some(conv) = self.by_key(key) {
+                    conv.isolate = !conv.isolate;
+                }
+                cx.notify();
             }
             Act::Branch(name, create) => {
                 if self.branch.as_ref() == Some(&name) {
