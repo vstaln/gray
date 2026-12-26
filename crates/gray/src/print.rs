@@ -1602,6 +1602,12 @@ async fn run_print_inner(
     } else {
         initial_count.max(checkpointed.load(std::sync::atomic::Ordering::Relaxed))
     };
+    crate::spend::record(
+        session_id.as_str(),
+        &config.provider_id,
+        agent.provider_handle().model_id(),
+        turn_usage,
+    );
     let persist_result = append_new_messages(
         &store,
         &session_id,

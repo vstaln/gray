@@ -46,6 +46,7 @@ pub fn route(line: &str, known: &[(String, String)]) -> Option<Route> {
         "machines" | "machine" | "remote" => Route::Window(Act::Pick(Kinds::Machines)),
         "settings" => Route::Window(Act::Tab(Tab::General)),
         "accounts" | "account" if bare => Route::Window(Act::Tab(Tab::Accounts)),
+        "spend" | "cost" if bare => Route::Window(Act::Tab(Tab::Spend)),
         "usage" | "limits" | "usage-limits" if bare => Route::Window(Act::Run("limits")),
         "plugins" if bare => Route::Window(Act::Tab(Tab::Plugins)),
         "quit" | "exit" => Route::Window(Act::Run("quit")),

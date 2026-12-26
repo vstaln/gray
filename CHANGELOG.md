@@ -31,8 +31,17 @@
 - **A project can have a setup command for new worktrees,** such as `pnpm install`. Set it from a chat's right-click menu or the palette under "Worktree setup command…". The desktop app runs it before the first message is sent, and Skip stops waiting for it.
 - **Mermaid diagrams in replies are drawn in the desktop app,** in the colours of the theme. Choose Source under a diagram to read and copy its text.
 - **The desktop app says what a monitor is watching.** Its description and running time sit above the message box. Click it for the output and a Stop button.
+- **See what your chats would cost in the desktop app.** Settings > Spend, or `/spend`, adds up tokens and an estimate at API prices by day, model and account, for 7, 30 or 90 days or all of it. It says how much of that a subscription covered, and shows a year of use. Which account paid is only known for turns from this version on.
+- **The hexagons in the desktop app move.** Gauges fill in when they appear and drift while they load, the effort dial drifts faster the higher it is set, and the Effort and Model menus rise into place. Turn it off with "Moving hexagons" in Settings > Appearance. It also stops when the computer asks for less motion.
+- **New words fade in as a reply is written,** and light passes over the line that says what the model is doing.
+- **Changing the theme spreads across the window in hexagons** from where you clicked.
+- **Move the parts of the message box and the lines around it** with arrows in Settings > Layout, or with `order` in the settings file. A plugin's button can have its own place too.
+- **More parts of the desktop app can be hidden:** the minimap, your message at the top while scrolling, the bookmark and Zen buttons, the worktree line and the changed lines beside the tabs.
+- **`gray --dump-customization` prints the guide to changing Gray,** including what cannot be changed, so a model can read it before it edits anything.
 
 ### Changed
+- **The line above a finished reply in the desktop app is shorter.** Icons with counts replace the long sentence, which shows when you point at them. The cache miss note is quieter and rounds the cost to cents.
+- **The usage limit card in the desktop app matches the rest of Gray.** It is a flat panel with a hexagon gauge that fills until the limit resets.
 - **Failed commands are reported to the model as errors.** A non-zero exit, a kill or a timeout used to be marked as a successful call, with only the text saying otherwise. A search that finds nothing, a `diff` that finds a difference and a `test` that is false are answers and stay successful, also inside a pipe. The chat shows them as before.
 - **Wrong arguments to `bash` say what is accepted.** `timeout: 0` used to become one second, and unknown arguments were dropped without a word.
 - **A long line without a line break is no longer labelled "no output".**

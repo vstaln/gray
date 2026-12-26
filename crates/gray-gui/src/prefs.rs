@@ -52,7 +52,7 @@ const fn command(
 
 pub const DENSITIES: [(&str, f32); 3] = [("Compact", 0.75), ("Normal", 1.), ("Roomy", 1.3)];
 
-pub const COMMANDS: [Command; 47] = [
+pub const COMMANDS: [Command; 48] = [
     command("main", "Open General chat", "", GIcon::Message),
     command("inbox", "Open Activity", "secondary-i", GIcon::Inbox),
     command("search", "Search", "secondary-k", GIcon::Search),
@@ -123,6 +123,7 @@ pub const COMMANDS: [Command; 47] = [
     command("fork-chat", "Fork chat", "", GIcon::Branch),
     command("jobs", "Background jobs", "", GIcon::Working),
     command("accounts", "Switch account", "", GIcon::Bot),
+    command("spend", "Open Spend", "", GIcon::Chart),
     command("usage", "Context used", "", GIcon::Chart),
     command("limits", "Subscription usage", "", GIcon::Clock),
     command("stop", "Stop", "secondary-.", GIcon::Square),
@@ -221,19 +222,64 @@ pub const KINDS: [(&str, &str, u8); 5] = [
     ("Other tools", "other_tools", model::OTHERS),
 ];
 
-pub const PIECES: [(&str, &str); 12] = [
-    ("Attach button", "attach"),
-    ("Model", "model"),
-    ("Effort", "effort"),
-    ("Plugin buttons", "plugin_buttons"),
-    ("Context use", "context"),
-    ("Status line", "status"),
-    ("Subagents line", "subagents"),
-    ("Background jobs line", "jobs"),
+pub const PIECES: [(&str, &str); 9] = [
     ("Logo in empty chats", "logo"),
     ("Folder and branch", "folder"),
+    ("Your message at the top while scrolling", "sticky_prompt"),
+    ("Minimap", "minimap"),
+    ("Bookmark button", "bookmark"),
     ("New chat button", "new_tab"),
+    ("Changed lines beside the tabs", "changed_lines"),
     ("Split button", "split"),
+    ("Zen mode button", "zen"),
+];
+
+pub struct Part {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub switch: Option<[&'static str; 2]>,
+}
+
+const fn part(id: &'static str, title: &'static str) -> Part {
+    Part {
+        id,
+        title,
+        switch: Some(["show", id]),
+    }
+}
+
+const fn fixed(id: &'static str, title: &'static str) -> Part {
+    Part {
+        id,
+        title,
+        switch: None,
+    }
+}
+
+pub const GAP: &str = "gap";
+
+pub const MESSAGE_BOX: [Part; 8] = [
+    part("attach", "Attach button"),
+    part("model", "Model"),
+    part("effort", "Effort"),
+    fixed(GAP, "Empty space"),
+    Part {
+        id: "limits",
+        title: "Subscription use",
+        switch: Some(["usage", "shown"]),
+    },
+    part("context", "Context use"),
+    part("plugin_buttons", "Plugin buttons"),
+    fixed("send", "Send button"),
+];
+
+pub const AROUND: [Part; 6] = [
+    fixed("widget", "Plugin widget"),
+    part("worktree", "Worktree line"),
+    part("subagents", "Subagents line"),
+    part("jobs", "Background jobs line"),
+    fixed("message_box", "Message box"),
+    part("status", "Status line"),
 ];
 
 fn defaults() -> Map<String, Value> {
@@ -259,15 +305,21 @@ fn defaults() -> Map<String, Value> {
             "attach": true,
             "model": true,
             "effort": true,
-            "plugin_buttons": true,
             "context": true,
-            "status": true,
+            "plugin_buttons": true,
+            "worktree": true,
             "subagents": true,
             "jobs": true,
+            "status": true,
             "logo": true,
             "folder": true,
+            "sticky_prompt": true,
+            "minimap": true,
+            "bookmark": true,
             "new_tab": true,
+            "changed_lines": true,
             "split": true,
+            "zen": true,
         },
         "zoom": 100,
         "notify": true,
@@ -280,11 +332,16 @@ fn defaults() -> Map<String, Value> {
         "recall": "chat",
         "density": "normal",
         "corners": 0,
+        "motion": true,
         "art": THEMED,
         "art_in_chats": "dimmed",
         "style": "gray",
         "lines": false,
         "pane": {"side": "right"},
+        "order": {
+            "message_box": MESSAGE_BOX.map(|p| p.id),
+            "around": AROUND.map(|p| p.id),
+        },
         "usage": {
             "shown": true,
             "count": "left",
@@ -295,6 +352,7 @@ fn defaults() -> Map<String, Value> {
             "limits": {},
         },
         "accounts": {"emails": true},
+        "spend": {"range": "30", "by": "model"},
     });
     all.as_object().cloned().unwrap_or_default()
 }
@@ -515,6 +573,10 @@ impl Prefs {
         self.flag(&["accounts", "emails"], true)
     }
 
+    pub fn moves(&self) -> bool {
+        self.flag(&["motion"], true)
+    }
+
     pub fn dithered(&self) -> bool {
         !self.plain()
     }
@@ -573,6 +635,26 @@ impl Prefs {
         }
         if listed.is_none() {
             out.extend(pages::all().into_iter().map(|p| p.id));
+        }
+        out
+    }
+
+    pub fn order(&self, area: &str, parts: &[Part]) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for id in self.at(&["order", area]).as_array().into_iter().flatten() {
+            let Some(id) = id.as_str() else { continue };
+            let known = parts.iter().any(|p| p.id == id) || id.starts_with("plugin.");
+            if known && (id == GAP || !out.iter().any(|o| o == id)) {
+                out.push(id.into());
+            }
+        }
+        for (i, part) in parts.iter().enumerate() {
+            if out.iter().any(|o| o == part.id) {
+                continue;
+            }
+            let before = |o: &String| parts[..i].iter().any(|p| p.id == o);
+            let at = out.iter().rposition(before).map_or(0, |at| at + 1);
+            out.insert(at, part.id.into());
         }
         out
     }

@@ -473,6 +473,12 @@ pub(crate) async fn persist_turn_messages(
 ) {
     ensure_session_state(session_state, config, cwd).await;
     if let Some(state) = session_state {
+        crate::spend::record(
+            state.session_id.as_str(),
+            &config.provider_id,
+            agent.provider_handle().model_id(),
+            latest_usage,
+        );
         if state.full_save_pending {
             if let Err(error) = save_full_history(state, agent.messages()).await {
                 crate::profile::queue_profile_warning(error);

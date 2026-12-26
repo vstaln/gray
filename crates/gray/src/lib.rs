@@ -38,6 +38,7 @@ pub(crate) mod settings;
 pub mod setup;
 pub mod shell_drain;
 pub(crate) mod snapshot;
+mod spend;
 pub mod spill;
 pub mod statusline;
 pub mod stdio;
@@ -581,6 +582,12 @@ pub struct Cli {
         help = "Print the `gray --stdio` protocol reference as markdown and exit"
     )]
     pub dump_protocol: bool,
+
+    #[arg(
+        long = "dump-customization",
+        help = "Print the guide to changing how Gray looks and behaves, as markdown, and exit"
+    )]
+    pub dump_customization: bool,
 
     #[arg(
         long = "dump-models",

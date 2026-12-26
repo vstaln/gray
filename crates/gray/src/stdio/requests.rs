@@ -133,6 +133,15 @@ pub(crate) fn account(v: Value, id: Value) {
     });
 }
 
+pub(crate) fn spend(id: Value) {
+    tokio::spawn(async move {
+        match crate::spend::read().await {
+            Ok(said) => emit_result(&id, true, said),
+            Err(e) => emit_result(&id, false, json!({"error": e})),
+        }
+    });
+}
+
 pub(crate) fn chat_account(v: &Value, id: &Value) {
     let Some(provider) = v["provider"].as_str().filter(|p| !p.is_empty()) else {
         return emit_result(id, false, json!({"error": "chat_account needs provider"}));

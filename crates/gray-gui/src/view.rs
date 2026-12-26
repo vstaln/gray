@@ -1,7 +1,8 @@
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use gpui_kit::base::TextViewStyle;
+use gpui_kit::base::{TextViewMotion, TextViewStyle};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::diff::{Diff, DiffChangeIndicator};
 use gpui_kit::component::input::{Input, MoveDown, MoveLeft, MoveRight, MoveUp, Textarea};
@@ -32,7 +33,7 @@ use crate::aside;
 use crate::brands;
 use crate::browser;
 use crate::connect::OFFERS;
-use crate::dither::gauge;
+use crate::dither::{Dial, Paint, between, dial};
 use crate::files::Shown;
 use crate::find;
 use crate::flash;
@@ -46,7 +47,7 @@ use crate::model::{
 };
 use crate::pages;
 use crate::plugins;
-use crate::prefs;
+use crate::prefs::{self, AROUND, GAP, MESSAGE_BOX};
 use crate::shell::Verb;
 use crate::studio::WIDE;
 use crate::subagents::Subagent;
@@ -118,6 +119,15 @@ fn reading(ink: &Ink, cx: &App) -> TextViewStyle {
         .with_dark(theme.mode.is_dark())
 }
 
+fn settling(moves: bool) -> TextViewMotion {
+    match moves {
+        true => TextViewMotion::default()
+            .with_stream_fade(Duration::from_millis(360))
+            .with_stream_fade_stagger(Duration::from_millis(24)),
+        false => TextViewMotion::default(),
+    }
+}
+
 fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, cwd: Option<&Path>, cx: &App) -> Div {
     let drawn = cwd.is_some();
     let base = cwd.unwrap_or(Path::new("")).to_path_buf();
@@ -172,6 +182,7 @@ fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, cwd: Option<&Path>, 
                 None => table.clone(),
             };
             let code = find::text(&id, n, piece.to_string(), cx)
+                .motion(settling(ink.moves))
                 .style(style.clone().with_table(table))
                 .on_link_click(follow_link)
                 .image_source({
@@ -571,6 +582,47 @@ pub fn spinner(color: Hsla) -> Spinner {
 
 pub fn bone(color: Hsla) -> Skeleton {
     Skeleton::new().rounded(px(3.)).bg(color)
+}
+
+fn risen(
+    id: impl Into<ElementId>,
+    panel: impl IntoElement + Styled + 'static,
+    moves: bool,
+) -> impl IntoElement {
+    panel.with_animation(
+        id,
+        Animation::new(Duration::from_millis(140)).with_easing(ease_out_quint()),
+        move |s, along| match moves {
+            true => s.opacity(along).mt(px(5. * (1. - along))),
+            false => s,
+        },
+    )
+}
+
+fn swept(id: impl Into<ElementId>, said: String, ink: &Ink) -> AnyElement {
+    let (dim, bright) = (ink.mute, ink.text);
+    let long = said.chars().count().max(1) as f32;
+    div()
+        .with_animation(
+            id,
+            Animation::new(Duration::from_millis(2400))
+                .repeat_synced()
+                .with_max_fps(30.),
+            move |s, at| {
+                let light = (at / 0.7).min(1.) * 1.6 - 0.3;
+                let runs = said.char_indices().enumerate().map(|(i, (from, letter))| {
+                    let away = ((i as f32 + 0.5) / long - light).abs();
+                    let lit = (1. - away / 0.28).max(0.);
+                    let style = HighlightStyle {
+                        color: Some(between(dim, bright, lit)),
+                        ..Default::default()
+                    };
+                    (from..from + letter.len_utf8(), style)
+                });
+                s.child(StyledText::new(said.clone()).with_highlights(runs))
+            },
+        )
+        .into_any_element()
 }
 
 fn pulsing(said: String, ink: &Ink) -> AnyElement {
@@ -1624,29 +1676,32 @@ impl Gray {
                     cx,
                 )))
             })
-            .when(front && self.stats != (0, 0), |s| {
-                let (added, removed) = self.stats;
-                let active = self.pane == Some("changes");
-                s.child(
-                    Button::new("strip-changes")
-                        .ghost()
-                        .flex_none()
-                        .h_full()
-                        .px(px(10.))
-                        .bg(if active { ink.pick } else { seat })
-                        .tooltip("Toggle changes")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.act(Act::Pane("changes"), window, cx)
-                        }))
-                        .child(
-                            h_flex()
-                                .gap(px(5.))
-                                .text_size(ink.size(12.))
-                                .child(div().text_color(ink.add).child(format!("+{added}")))
-                                .child(div().text_color(ink.del).child(format!("−{removed}"))),
-                        ),
-                )
-            })
+            .when(
+                front && self.stats != (0, 0) && self.prefs.shows("changed_lines"),
+                |s| {
+                    let (added, removed) = self.stats;
+                    let active = self.pane == Some("changes");
+                    s.child(
+                        Button::new("strip-changes")
+                            .ghost()
+                            .flex_none()
+                            .h_full()
+                            .px(px(10.))
+                            .bg(if active { ink.pick } else { seat })
+                            .tooltip("Toggle changes")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.act(Act::Pane("changes"), window, cx)
+                            }))
+                            .child(
+                                h_flex()
+                                    .gap(px(5.))
+                                    .text_size(ink.size(12.))
+                                    .child(div().text_color(ink.add).child(format!("+{added}")))
+                                    .child(div().text_color(ink.del).child(format!("−{removed}"))),
+                            ),
+                    )
+                },
+            )
             .when(front && self.prefs.shows("split"), |s| {
                 s.child(square(self.icon_button(
                     "split",
@@ -1656,7 +1711,7 @@ impl Gray {
                     cx,
                 )))
             })
-            .when(front, |s| {
+            .when(front && self.prefs.shows("zen"), |s| {
                 s.child(square(self.icon_button(
                     "zen",
                     GIcon::Zen,
@@ -2063,7 +2118,14 @@ impl Gray {
                 false => ink.mute,
             })
             .when(turn.running && !waiting, |s| s.child(spinner(ink.mute)))
-            .child(div().flex_none().child(said))
+            .child(
+                div()
+                    .flex_none()
+                    .child(match turn.running && !waiting && ink.moves {
+                        true => swept(("live", t), said, ink),
+                        false => said.into_any_element(),
+                    }),
+            )
             .when(!subject.is_empty(), |s| {
                 s.child(
                     div()
@@ -2260,49 +2322,47 @@ impl Gray {
         let last = t + 1 == conv.turns.len();
         let again = last && !conv.running && self.subagent(conv).is_none();
         let card = self.edited_card(side, t, ink, cx);
-        let line =
-            h_flex()
-                .min_h(ink.size(24.))
-                .flex_wrap()
-                .gap_x(px(12.))
-                .text_color(ink.mute)
-                .when(changed > 0 && turn.edited.files.is_empty(), |s| {
-                    let files = if changed == 1 { "file" } else { "files" };
-                    s.child(
-                        h_flex()
-                            .id(("changed", t))
-                            .gap(px(6.))
-                            .child(format!("{changed} {files} changed"))
-                            .when(side == 0, |s| {
-                                s.cursor_pointer()
-                                    .hover(|s| s.text_color(ink.text))
-                                    .child(Self::fold(false))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        if this.pane != Some("changes") {
-                                            this.act(Act::Pane("changes"), window, cx)
-                                        }
-                                    }))
-                            }),
-                    )
-                })
-                .when(!answer.is_empty(), |s| {
-                    s.child(
-                        div()
-                            .ml(px(-6.))
-                            .when(!last && !pointed, |s| s.invisible())
-                            .child(
-                                Button::new(("copy", t))
-                                    .ghost()
-                                    .xsmall()
-                                    .child(
-                                        Icon::new(GIcon::Copy).size(px(14.)).text_color(ink.mute),
-                                    )
-                                    .tooltip("Copy")
-                                    .on_click(move |_, _, cx| flash::copy(answer.clone(), cx)),
-                            ),
-                    )
-                })
-                .child({
+        let line = h_flex()
+            .min_h(ink.size(24.))
+            .flex_wrap()
+            .gap_x(px(12.))
+            .text_color(ink.mute)
+            .when(changed > 0 && turn.edited.files.is_empty(), |s| {
+                let files = if changed == 1 { "file" } else { "files" };
+                s.child(
+                    h_flex()
+                        .id(("changed", t))
+                        .gap(px(6.))
+                        .child(format!("{changed} {files} changed"))
+                        .when(side == 0, |s| {
+                            s.cursor_pointer()
+                                .hover(|s| s.text_color(ink.text))
+                                .child(Self::fold(false))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    if this.pane != Some("changes") {
+                                        this.act(Act::Pane("changes"), window, cx)
+                                    }
+                                }))
+                        }),
+                )
+            })
+            .when(!answer.is_empty(), |s| {
+                s.child(
+                    div()
+                        .ml(px(-6.))
+                        .when(!last && !pointed, |s| s.invisible())
+                        .child(
+                            Button::new(("copy", t))
+                                .ghost()
+                                .xsmall()
+                                .child(Icon::new(GIcon::Copy).size(px(14.)).text_color(ink.mute))
+                                .tooltip("Copy")
+                                .on_click(move |_, _, cx| flash::copy(answer.clone(), cx)),
+                        ),
+                )
+            })
+            .when(self.prefs.shows("bookmark"), |s| {
+                s.child({
                     let starred = conv.bookmarks.contains(&turn.started);
                     div()
                         .when(!starred && !last && !pointed, |s| s.invisible())
@@ -2329,24 +2389,25 @@ impl Gray {
                                 })),
                         )
                 })
-                .when(again, |s| {
-                    s.child(
-                        Button::new(("retry", t))
-                            .ghost()
-                            .xsmall()
-                            .child(
-                                div()
-                                    .text_size(ink.size(12.))
-                                    .text_color(ink.mute)
-                                    .child("Retry"),
-                            )
-                            .tooltip("Run this turn again")
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.at = side;
-                                this.act(Act::Slash("retry".into()), window, cx)
-                            })),
-                    )
-                });
+            })
+            .when(again, |s| {
+                s.child(
+                    Button::new(("retry", t))
+                        .ghost()
+                        .xsmall()
+                        .child(
+                            div()
+                                .text_size(ink.size(12.))
+                                .text_color(ink.mute)
+                                .child("Retry"),
+                        )
+                        .tooltip("Run this turn again")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.at = side;
+                            this.act(Act::Slash("retry".into()), window, cx)
+                        })),
+                )
+            });
         v_flex()
             .gap(px(8.))
             .children(card)
@@ -3430,7 +3491,7 @@ impl Gray {
         let menu = anchored()
             .anchor(Anchor::BottomLeft)
             .snap_to_window_with_margin(px(8.))
-            .child(panel);
+            .child(risen(("models-in", side), panel, ink.moves));
         Some(
             div()
                 .absolute()
@@ -3473,9 +3534,42 @@ impl Gray {
         let efforts = self.efforts_of(conv);
         let (at, count) = (picker.at, efforts.len());
         let steps = count.saturating_sub(1).max(1) as f32;
-        let full = if count > 1 { at as f32 / steps } else { 1. };
-        let solid = !self.prefs.dithered();
-        let ends = self.ends(ink, cx);
+        let level = efforts.get(at);
+        let full = level.map(|_| if count > 1 { at as f32 / steps } else { 1. });
+        let moves = ink.moves;
+        let name = match level {
+            Some(level) => effort_name(level),
+            None if conv.effort.is_empty() => "Standard".into(),
+            None => effort_name(&conv.effort),
+        };
+        let name = div()
+            .relative()
+            .font_weight(FontWeight::MEDIUM)
+            .child(name)
+            .with_animation(
+                ("effort-name", at),
+                Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()),
+                move |s, along| match moves {
+                    true => s.opacity(along).top(px(5. * (1. - along))),
+                    false => s,
+                },
+            );
+        let track = dial(
+            ("dial", side),
+            Dial {
+                at: full,
+                levels: count,
+                paint: Paint {
+                    ends: self.ends(ink, cx),
+                    unlit: ink.mute.opacity(0.35),
+                    solid: !self.prefs.dithered(),
+                },
+                thumb: ink.text,
+                floor: ink.pick,
+                rounded: ink.round,
+                moves,
+            },
+        );
         let stops = (0..count).map(|i| {
             div()
                 .id(("stop", i))
@@ -3494,14 +3588,6 @@ impl Gray {
                     }
                 }))
         });
-        let handle = div()
-            .absolute()
-            .top_0()
-            .h_full()
-            .w(px(9.))
-            .left(relative(full))
-            .ml(px(-9. * full))
-            .bg(ink.text);
         let panel = v_flex()
             .id("dial")
             .track_focus(&self.dial_focus)
@@ -3513,6 +3599,7 @@ impl Gray {
             .bg(ink.pick)
             .on_key_down(cx.listener(move |this, key: &KeyDownEvent, window, cx| {
                 match key.keystroke.key.as_str() {
+                    "left" | "down" | "right" | "up" if at >= count => this.turn_dial(0, cx),
                     "left" | "down" => this.turn_dial(at.saturating_sub(1), cx),
                     "right" | "up" => this.turn_dial(at + 1, cx),
                     "home" => this.turn_dial(0, cx),
@@ -3537,17 +3624,26 @@ impl Gray {
                     h_flex()
                         .justify_between()
                         .child(div().text_color(ink.mute).child("Effort"))
-                        .child(efforts.get(at).map(|e| effort_name(e)).unwrap_or_default()),
+                        .child(name),
                 )
                 .child(
                     div()
                         .relative()
                         .h(px(30.))
                         .cursor_pointer()
-                        .child(gauge(full, ends, ink.mute.opacity(0.35), solid))
-                        .child(handle)
+                        .child(track)
                         .child(h_flex().relative().size_full().children(stops)),
                 )
+                .when(count > 1, |s| {
+                    s.child(
+                        h_flex()
+                            .justify_between()
+                            .text_size(ink.size(12.))
+                            .text_color(ink.mute)
+                            .child("Faster")
+                            .child("Smarter"),
+                    )
+                })
             })
             .when(self.has_fast(conv), |s| {
                 s.child(
@@ -3572,9 +3668,33 @@ impl Gray {
                 )
             });
         Some(
-            deferred(div().absolute().bottom(ink.row(36.)).left_0().child(panel))
-                .with_priority(1)
-                .into_any_element(),
+            deferred(div().absolute().bottom(ink.row(36.)).left_0().child(risen(
+                ("dial-in", side),
+                panel,
+                moves,
+            )))
+            .with_priority(1)
+            .into_any_element(),
+        )
+    }
+
+    fn action_button(
+        &self,
+        action: actions::Action,
+        side: usize,
+        cx: &mut Context<Self>,
+    ) -> Option<Button> {
+        let title = action.title.clone()?;
+        Some(
+            Button::new(SharedString::from(action.id.clone()))
+                .ghost()
+                .size(px(28.))
+                .p_0()
+                .child(action.icon().size(px(17.)))
+                .tooltip(title)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.start_job(&action.id, side, window, cx)
+                })),
         )
     }
 
@@ -3712,108 +3832,113 @@ impl Gray {
                     ),
             );
         }
-        let plugin_buttons = self.prefs.shows("plugin_buttons");
-        let bar = h_flex()
-            .overflow_hidden()
-            .p(px(8.))
-            .gap(px(4.))
-            .when(self.prefs.shows("attach"), |s| {
-                s.child(self.icon_button(("attach", side), GIcon::Clip, "Attach", Act::Attach, cx))
-            })
-            .child(
-                div()
-                    .relative()
-                    .min_w_0()
-                    .when(
-                        sub.is_none() && !conv.model.is_empty() && self.prefs.shows("model"),
-                        |s| {
-                            let name = self.model_name(conv);
-                            let brand = brands::serving(&conv.model, &name, &conv.provider);
-                            let logo = brands::logo(brand, 14., &ink);
-                            s.child(self.chip(
-                                ("model", side),
-                                Some(logo),
-                                name,
-                                Kinds::Models,
-                                &ink,
-                                cx,
-                            ))
-                        },
-                    )
-                    .when(
-                        sub.is_none() && conv.model.is_empty() && self.has_offers(),
-                        |s| {
-                            let name = "Connect a model".to_string();
-                            s.child(self.chip(("model", side), None, name, Kinds::Models, &ink, cx))
-                        },
-                    )
-                    .children(self.model_menu(side, &ink, cx)),
-            )
-            .when(
-                sub.is_none() && self.prefs.shows("effort") && self.tunes(conv),
-                |s| {
-                    s.child(
-                        div()
-                            .relative()
-                            .min_w_0()
-                            .child(self.chip(
-                                ("effort", side),
-                                None,
-                                self.tuning(conv),
-                                Kinds::Efforts,
-                                &ink,
-                                cx,
-                            ))
-                            .children(self.dial(side, &ink, cx)),
-                    )
-                },
-            )
-            .child(self.figures(side, &ink, cx))
-            .children(actions::all().into_iter().filter_map(|action| {
-                let title = action.title.clone().filter(|_| plugin_buttons)?;
-                Some(
-                    Button::new(SharedString::from(action.id.clone()))
-                        .ghost()
-                        .size(px(28.))
+        let order = self.prefs.order("message_box", &MESSAGE_BOX);
+        let mut bar = h_flex().overflow_hidden().p(px(8.)).gap(px(4.));
+        for id in &order {
+            let shown = self.prefs.shows(id);
+            bar = match id.as_str() {
+                GAP => bar.child(div().flex_1()),
+                "attach" if shown => bar.child(self.icon_button(
+                    ("attach", side),
+                    GIcon::Clip,
+                    "Attach",
+                    Act::Attach,
+                    cx,
+                )),
+                "model" => bar.child(
+                    div()
+                        .relative()
+                        .min_w_0()
+                        .when(
+                            sub.is_none() && !conv.model.is_empty() && self.prefs.shows("model"),
+                            |s| {
+                                let name = self.model_name(conv);
+                                let brand = brands::serving(&conv.model, &name, &conv.provider);
+                                let logo = brands::logo(brand, 14., &ink);
+                                s.child(self.chip(
+                                    ("model", side),
+                                    Some(logo),
+                                    name,
+                                    Kinds::Models,
+                                    &ink,
+                                    cx,
+                                ))
+                            },
+                        )
+                        .when(
+                            sub.is_none() && conv.model.is_empty() && self.has_offers(),
+                            |s| {
+                                let name = "Connect a model".to_string();
+                                s.child(self.chip(
+                                    ("model", side),
+                                    None,
+                                    name,
+                                    Kinds::Models,
+                                    &ink,
+                                    cx,
+                                ))
+                            },
+                        )
+                        .children(self.model_menu(side, &ink, cx)),
+                ),
+                "effort" if shown && sub.is_none() && self.tunes(conv) => bar.child(
+                    div()
+                        .relative()
+                        .min_w_0()
+                        .child(self.chip(
+                            ("effort", side),
+                            None,
+                            self.tuning(conv),
+                            Kinds::Efforts,
+                            &ink,
+                            cx,
+                        ))
+                        .children(self.dial(side, &ink, cx)),
+                ),
+                "limits" => bar.children(self.limits_piece(side, &ink, cx)),
+                "context" if shown => bar.children(self.usage(side, &ink, cx)),
+                "plugin_buttons" if shown => {
+                    let rest = actions::all()
+                        .into_iter()
+                        .filter(|action| !order.contains(&action.id));
+                    bar.children(rest.filter_map(|action| self.action_button(action, side, cx)))
+                }
+                "send" => bar.child(div().w(px(4.))).child({
+                    let idle = empty && !stop;
+                    let (icon, tip) = if stop {
+                        (GIcon::Square, "Stop")
+                    } else {
+                        (GIcon::ArrowUp, "Send")
+                    };
+                    let go = Button::new(("send", side))
+                        .flex_none()
+                        .size(px(32.))
                         .p_0()
-                        .child(action.icon().size(px(17.)))
-                        .tooltip(title)
+                        .border_0()
+                        .rounded(ink.round)
+                        .child(pressable(icon, !idle, &ink))
+                        .accessibility_label(tip)
+                        .disabled(idle)
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.start_job(&action.id, side, window, cx)
-                        })),
-                )
-            }))
-            .child(div().w(px(4.)))
-            .child({
-                let idle = empty && !stop;
-                let (icon, tip) = if stop {
-                    (GIcon::Square, "Stop")
-                } else {
-                    (GIcon::ArrowUp, "Send")
-                };
-                let go = Button::new(("send", side))
-                    .flex_none()
-                    .size(px(32.))
-                    .p_0()
-                    .border_0()
-                    .rounded(ink.round)
-                    .child(pressable(icon, !idle, &ink))
-                    .accessibility_label(tip)
-                    .disabled(idle)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.at = side;
-                        if stop {
-                            this.act(Act::Stop, window, cx)
-                        } else {
-                            this.submit(window, cx)
-                        }
-                    }));
-                div()
-                    .id(("send-tip", side))
-                    .flex_none()
-                    .tooltip(whole(tip.into()))
-                    .child(go)
-            });
+                            this.at = side;
+                            if stop {
+                                this.act(Act::Stop, window, cx)
+                            } else {
+                                this.submit(window, cx)
+                            }
+                        }));
+                    div()
+                        .id(("send-tip", side))
+                        .flex_none()
+                        .tooltip(whole(tip.into()))
+                        .child(go)
+                }),
+                id => {
+                    let action = actions::all().into_iter().find(|action| action.id == id);
+                    bar.children(action.and_then(|action| self.action_button(action, side, cx)))
+                }
+            };
+        }
         let bar = self.job_bar(side, &ink, cx).unwrap_or(bar);
         let inline = self.at == side
             && self
@@ -3852,9 +3977,6 @@ impl Gray {
                     )
                     .child(bar),
             )
-            .when(self.prefs.shows("status"), |s| {
-                s.children(self.status_line(side, &ink))
-            })
             .when(inline, |s| {
                 s.child(
                     div()
@@ -4064,7 +4186,9 @@ impl Gray {
                 .text_color(color)
                 .child(said)
         };
-        v_flex()
+        let mut asking = asking;
+        let asked = asking.is_some();
+        let mut dock = v_flex()
             .w_full()
             .max_w(px(self.prefs.width().1))
             .gap(ink.gap(10.))
@@ -4072,27 +4196,41 @@ impl Gray {
                 s.child(line(ink.del, trouble))
             })
             .when_some(conv.away.clone(), |s, away| s.child(line(ink.warn, away)))
-            .when(setup, |s| s.child(line(ink.warn, NO_MODEL.into())))
-            .when(
-                side == 0 && !conv.blank() && self.pane != Some("widget"),
-                |s| {
-                    s.children(self.widget.as_ref().map(|text| {
+            .when(setup, |s| s.child(line(ink.warn, NO_MODEL.into())));
+        let mut under = false;
+        for id in self.prefs.order("around", &AROUND) {
+            let shown = self.prefs.shows(&id);
+            let piece = match id.as_str() {
+                "widget" if side == 0 && !blank && self.pane != Some("widget") => {
+                    self.widget.as_ref().map(|text| {
                         printed(text, &ink)
                             .id("widget")
                             .px(px(14.))
                             .max_h(px(160.))
                             .overflow_y_scroll()
-                    }))
-                },
-            )
-            .children(self.worktree_line(side, cx))
-            .when(self.prefs.shows("subagents"), |s| {
-                s.children(self.subagent_line(side, cx))
-            })
-            .when(self.prefs.shows("jobs"), |s| {
-                s.children(self.jobs_line(side, &ink, cx))
-            })
-            .child(asking.unwrap_or_else(|| self.composer(side, cx)))
+                            .into_any_element()
+                    })
+                }
+                "worktree" if shown => self
+                    .worktree_line(side, cx)
+                    .map(IntoElement::into_any_element),
+                "subagents" if shown => self.subagent_line(side, cx),
+                "jobs" if shown => self.jobs_line(side, &ink, cx),
+                "message_box" => Some(asking.take().unwrap_or_else(|| self.composer(side, cx))),
+                "status" if shown && !asked => self.status_line(side, &ink).map(|status| {
+                    div()
+                        .when(under, |s| s.mt(px(4.) - ink.gap(10.)))
+                        .child(status)
+                        .into_any_element()
+                }),
+                _ => None,
+            };
+            if piece.is_some() {
+                under = id == "message_box";
+            }
+            dock = dock.children(piece);
+        }
+        dock
     }
 
     fn conversation(&mut self, side: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -4127,8 +4265,14 @@ impl Gray {
             0
         };
         let running = self.conv_at(side).running;
-        let sticky = self.sticky_prompt(side, &ink, cx);
-        let map = self.minimap(side, &ink, cx);
+        let sticky = match self.prefs.shows("sticky_prompt") {
+            true => self.sticky_prompt(side, &ink, cx),
+            false => None,
+        };
+        let map = match self.prefs.shows("minimap") {
+            true => self.minimap(side, &ink, cx),
+            false => None,
+        };
         v_flex()
             .flex_1()
             .min_h_0()
@@ -5075,6 +5219,7 @@ impl Render for Gray {
             .children(self.command_panel_view(cx))
             .children(self.undo_view(cx))
             .children(self.lens_view(window, cx))
+            .children(self.spreading(window))
             .child(flash::view(cx))
     }
 }

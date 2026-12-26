@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use crate::app::{Act, Choice, Conv, Gray, Kinds, Tab, plainly, reading_dir};
 use crate::brands;
-use crate::dither;
+use crate::dither::{self, Moves, Paint};
 use crate::engine::query;
 use crate::icons::GIcon;
 use crate::model::text_of;
@@ -197,13 +197,23 @@ impl Gray {
         self.prefs.hidden_accounts().iter().any(|k| k == key)
     }
 
-    fn bar(&self, window: &Value, wide: Option<f32>, ink: &Ink, cx: &App) -> Div {
+    fn bar(&self, id: SharedString, window: &Value, wide: Option<f32>, ink: &Ink, cx: &App) -> Div {
         let left = left(window);
         let ends = match left <= 10. {
             true => (ink.warn, ink.warn),
             false => (self.ends(ink, cx).0, self.ends(ink, cx).0),
         };
-        let unlit = ink.mute.opacity(0.22);
+        let paint = Paint {
+            ends,
+            unlit: ink.mute.opacity(0.22),
+            solid: !self.prefs.dithered(),
+        };
+        let moves = match (ink.moves, wide) {
+            (false, _) => Moves::Never,
+            (true, Some(_)) => Moves::Follow,
+            (true, None) if self.accounts.loading => Moves::Drift,
+            (true, None) => Moves::Grow,
+        };
         div()
             .relative()
             .h(px(10.))
@@ -211,17 +221,13 @@ impl Gray {
                 Some(wide) => s.w(px(wide)).flex_none(),
                 None => s.flex_1(),
             })
-            .child(dither::gauge(
-                self.count(window).0 / 100.,
-                ends,
-                unlit,
-                !self.prefs.dithered(),
-            ))
+            .child(dither::gauge(id, self.count(window).0 / 100., paint, moves))
     }
 
-    fn meter(&self, window: &Value, ink: &Ink, cx: &App) -> Div {
+    fn meter(&self, of: &str, window: &Value, ink: &Ink, cx: &App) -> Div {
         let left = left(window);
         let (share, word) = self.count(window);
+        let id = format!("{of}/{}", text_of(window, "id")).into();
         h_flex()
             .min_h(ink.row(24.))
             .gap(px(12.))
@@ -233,7 +239,7 @@ impl Gray {
                     .min_w(px(96.))
                     .child(text_of(window, "label")),
             )
-            .child(self.bar(window, None, ink, cx))
+            .child(self.bar(id, window, None, ink, cx))
             .child(
                 div()
                     .w(px(68.))
@@ -339,7 +345,8 @@ impl Gray {
                     .gap(px(7.))
                     .child(brands::logo(brand, 13., on))
                     .when(show("bar"), |s| {
-                        s.child(self.bar(window, Some(44.), on, cx))
+                        let id = format!("chip-{side}-{}", key(provider, account));
+                        s.child(self.bar(id.into(), window, Some(44.), on, cx))
                     })
                     .child(said.join(", ")),
             );
@@ -570,9 +577,10 @@ impl Gray {
                     !gone && label != now && (per_chat || account["pinned"] != true),
                     |s| s.child(press("Use", self.picking(&id, &label), cx)),
                 );
+            let of = format!("limits-{side}-{}", key(provider, account));
             out = out
                 .child(head)
-                .children(rows(&account["windows"]).map(|w| self.meter(w, ink, cx)));
+                .children(rows(&account["windows"]).map(|w| self.meter(&of, w, ink, cx)));
         }
         Some(out)
     }
@@ -1004,12 +1012,13 @@ impl Gray {
                 ),
         };
         let error = plainly(text_of(account, "error"));
+        let of = format!("accounts-{}", key(provider, account));
         v_flex()
             .py(ink.gap(8.))
             .border_b(ink.edge)
             .border_color(ink.line)
             .child(head)
-            .children(rows(&account["windows"]).map(|w| self.meter(w, ink, cx)))
+            .children(rows(&account["windows"]).map(|w| self.meter(&of, w, ink, cx)))
             .when(
                 !error.is_empty() && account["signed_out"] != true && !waits(account),
                 |s| {

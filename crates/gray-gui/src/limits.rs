@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use crate::accounts;
 use crate::app::{Act, Gray, Kinds};
+use crate::dither::{self, Moves, Paint};
 use crate::model::{self, Kind, Level, Turn};
 use crate::theme::{Ink, px};
 
@@ -183,74 +184,106 @@ impl Gray {
         };
         let left = accounts::until(&back.into());
         let line = match (&left, clock(back)) {
-            (Some(left), Some(at)) => {
+            (Some(_), Some(at)) => {
                 let then = match limit.carries_on {
                     true => {
                         " Gray will continue by itself then, or sooner if another account is free."
                     }
                     false => "",
                 };
-                format!("Back in {left}, {at}.{then}")
+                format!("Back {at}.{then}")
             }
             _ => "The limit has reset.".into(),
         };
+        let remains = back.saturating_sub(model::now() / 1000) as f32;
+        let waited = 1. - remains / limit.secs.max(1) as f32;
         let id = |what: &str| SharedString::from(format!("limit-{what}-{side}-{t}-{i}"));
         let button = |what: &str, label: &'static str| {
             Button::new(id(what))
+                .ghost()
                 .small()
                 .rounded(ink.round)
                 .label(label)
         };
         v_flex()
-            .px(px(14.))
-            .py(px(12.))
-            .gap(ink.gap(6.))
-            .border_1()
-            .border_color(ink.warn.opacity(0.45))
+            .w_full()
+            .px(px(18.))
+            .py(ink.gap(14.))
+            .gap(ink.gap(10.))
             .rounded(ink.round)
-            .bg(ink.page.opacity(0.85))
+            .bg(ink.frame)
             .text_size(ink.size(14.))
             .line_height(ink.size(22.))
             .child(
                 h_flex()
-                    .gap(px(8.))
-                    .child(div().flex_none().size(px(7.)).rounded_full().bg(ink.warn))
-                    .child(div().font_weight(FontWeight::MEDIUM).child(title)),
+                    .justify_between()
+                    .gap(px(16.))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(title),
+                    )
+                    .children(left.clone().map(|left| div().flex_none().child(left))),
             )
-            .child(div().text_color(ink.mute).child(line))
-            .children(
-                provider
-                    .sooner
-                    .map(|said| div().text_color(ink.warn).child(said)),
-            )
+            .when(left.is_some(), |s| {
+                s.child(div().relative().w_full().h(px(16.)).child(dither::gauge(
+                    id("wait"),
+                    waited.clamp(0., 1.),
+                    Paint {
+                        ends: self.ends(ink, cx),
+                        unlit: ink.mute.opacity(0.22),
+                        solid: !self.prefs.dithered(),
+                    },
+                    match ink.moves {
+                        true => Moves::Follow,
+                        false => Moves::Never,
+                    },
+                )))
+            })
             .child(
                 h_flex()
                     .flex_wrap()
-                    .pt(ink.gap(4.))
-                    .gap(px(8.))
-                    .child(button("model", "Change model").on_click(cx.listener(
-                        move |this, _, window, cx| {
-                            this.at = side;
-                            this.act(Act::Pick(Kinds::Models), window, cx)
-                        },
-                    )))
-                    .when_some(provider.switch, |s, (from, to)| {
-                        s.child(
-                            button("account", "Switch account")
-                                .tooltip(format!("Use {to}"))
-                                .on_click(cx.listener(move |this, _, window, cx| {
+                    .justify_between()
+                    .gap_x(px(16.))
+                    .gap_y(ink.gap(6.))
+                    .text_color(ink.mute)
+                    .child(
+                        v_flex()
+                            .min_w_0()
+                            .child(line)
+                            .children(provider.sooner.map(|said| div().child(said))),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_wrap()
+                            .mx(px(-8.))
+                            .gap(px(4.))
+                            .child(button("model", "Change model").on_click(cx.listener(
+                                move |this, _, window, cx| {
                                     this.at = side;
-                                    let what = this.picking(&from, &to);
-                                    this.act(Act::Account(what), window, cx)
-                                })),
-                        )
-                    })
-                    .child(button("limits", "See limits").ghost().on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            this.show_limits(side, cx);
-                            cx.notify();
-                        },
-                    ))),
+                                    this.act(Act::Pick(Kinds::Models), window, cx)
+                                },
+                            )))
+                            .when_some(provider.switch, |s, (from, to)| {
+                                s.child(
+                                    button("account", "Switch account")
+                                        .tooltip(format!("Use {to}"))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.at = side;
+                                            let what = this.picking(&from, &to);
+                                            this.act(Act::Account(what), window, cx)
+                                        })),
+                                )
+                            })
+                            .child(button("limits", "See limits").on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.show_limits(side, cx);
+                                    cx.notify();
+                                },
+                            ))),
+                    ),
             )
             .into_any_element()
     }
