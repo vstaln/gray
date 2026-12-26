@@ -35,6 +35,10 @@ const TABS: [(&str, Tab); 6] = [
 const TILES: usize = 4;
 
 pub fn row(title: impl Into<SharedString>, control: impl IntoElement, ink: &Ink) -> Div {
+    headed(div().child(title.into()), control, ink)
+}
+
+pub fn headed(title: Div, control: impl IntoElement, ink: &Ink) -> Div {
     h_flex()
         .min_h(ink.row(44.))
         .py(ink.gap(4.))
@@ -43,7 +47,7 @@ pub fn row(title: impl Into<SharedString>, control: impl IntoElement, ink: &Ink)
         .gap_y(ink.gap(6.))
         .border_b(ink.edge)
         .border_color(ink.line)
-        .child(div().flex_1().min_w(px(96.)).child(title.into()))
+        .child(title.flex_1().min_w(px(96.)))
         .child(div().max_w_full().child(control))
 }
 

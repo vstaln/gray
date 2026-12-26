@@ -15,7 +15,7 @@ use crate::engine::query;
 use crate::icons::GIcon;
 use crate::model::text_of;
 use crate::remote;
-use crate::settings::{nothing, row, section};
+use crate::settings::{nothing, headed, row, section};
 use crate::theme::{Ink, ink, px};
 use crate::view::spinner;
 
@@ -1270,7 +1270,11 @@ impl Gray {
                                 this.act(act.clone(), window, cx)
                             }))
                     });
-                row(name.clone(), h_flex().children(leave), ink)
+                let title = h_flex()
+                    .gap(px(10.))
+                    .child(brands::logo(brands::provider(&id, &name), 18., ink))
+                    .child(name);
+                headed(title, h_flex().children(leave), ink)
             })
             .collect();
         (!rows.is_empty()).then(|| v_flex().child(section("API keys", ink)).children(rows))
