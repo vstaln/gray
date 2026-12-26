@@ -6075,7 +6075,7 @@ impl Gray {
         }
     }
 
-    fn rename(&mut self, id: &str, said: &str, cx: &mut Context<Self>) {
+    pub fn rename(&mut self, id: &str, said: &str, cx: &mut Context<Self>) {
         let title: String = said.split_whitespace().collect::<Vec<_>>().join(" ");
         let title: String = title.chars().take(80).collect();
         let Some(session) = self.sessions.iter_mut().find(|s| s.id == id) else {

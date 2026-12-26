@@ -254,6 +254,35 @@ impl Gray {
         true
     }
 
+    fn model_of(&self, id: &str) -> String {
+        let open = self.of_session(id).map(|c| c.model.clone());
+        let listed = self.sessions.iter().find(|s| s.id == id);
+        open.filter(|model| !model.is_empty())
+            .or_else(|| listed.map(|s| s.model.clone()))
+            .unwrap_or_default()
+    }
+
+    fn keep_model(&self, from: &str, to: &str) {
+        if [from, to].iter().any(|id| id.contains(['/', '\\'])) {
+            return;
+        }
+        let dir = gray_home().join("sessions");
+        let open = self.of_session(from).filter(|c| !c.model.is_empty());
+        let row = match open {
+            Some(c) => json!({"model": c.model, "provider_id": c.provider, "effort": c.effort}),
+            None => {
+                let saved = std::fs::read(dir.join(format!("{from}.system.json"))).ok();
+                let saved = saved.and_then(|raw| serde_json::from_slice::<Value>(&raw).ok());
+                let Some(mut saved) = saved else { return };
+                if let Some(row) = saved.as_object_mut() {
+                    row.remove("system");
+                }
+                saved
+            }
+        };
+        let _ = std::fs::write(dir.join(format!("{to}.system.json")), row.to_string());
+    }
+
     fn aside_done(
         &mut self,
         id: &str,
@@ -266,18 +295,28 @@ impl Gray {
             Ok(Done::Exported(to)) => flash::show(format!("Exported to {to}"), cx),
             Ok(Done::Forked(fork)) => {
                 if let Some((cwd, title)) = self.source_of(id) {
+                    let far = remote::far(&cwd);
+                    if !far {
+                        self.keep_model(id, &fork);
+                    }
+                    let model = self.model_of(id);
+                    let title: String = title.chars().take(70).collect();
+                    let named = format!("{title} (fork)");
                     self.forked_far(&fork, &title, &cwd, cx);
                     self.sessions.insert(
                         0,
                         Session {
                             id: fork.clone(),
                             cwd,
-                            title: format!("{title} (fork)"),
-                            model: String::new(),
+                            title,
+                            model,
                             at: model::now(),
                             cut: false,
                         },
                     );
+                    if !self.rename_far(&fork, &named, window, cx) {
+                        self.rename(&fork, &named, cx);
+                    }
                     self.act(Act::Tabbed(fork), window, cx);
                     self.refresh_sessions(cx);
                 }
