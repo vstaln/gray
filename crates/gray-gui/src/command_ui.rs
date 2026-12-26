@@ -190,7 +190,10 @@ fn parse_desc(raw: Option<&str>) -> ParsedDesc {
         };
     };
     let normalized = normalize_desc(raw);
-    let (body, chevron) = match normalized.strip_suffix(" ›").or_else(|| normalized.strip_suffix('›')) {
+    let (body, chevron) = match normalized
+        .strip_suffix(" ›")
+        .or_else(|| normalized.strip_suffix('›'))
+    {
         Some(rest) => (rest.trim_end().to_string(), true),
         None => (normalized, false),
     };
@@ -230,7 +233,13 @@ fn parse_desc(raw: Option<&str>) -> ParsedDesc {
 }
 
 fn strip_disabled(text: &str) -> (String, bool) {
-    for suffix in [" [disabled]", "[disabled]", " · disabled", " · off", " (off)"] {
+    for suffix in [
+        " [disabled]",
+        "[disabled]",
+        " · disabled",
+        " · off",
+        " (off)",
+    ] {
         if let Some(rest) = text.strip_suffix(suffix) {
             return (rest.trim_end().to_string(), true);
         }
@@ -276,9 +285,7 @@ fn row_key_applicable(command: &str, item: &PickerItem, key: &PickerKey) -> bool
         ("secrets", "n") => false,
         ("mcp", "r") => false,
         ("essentials" | "qol", "?") => false,
-        ("essentials" | "qol", "d") => {
-            item.id == "interrupted" || item.id.starts_with("tool.")
-        }
+        ("essentials" | "qol", "d") => item.id == "interrupted" || item.id.starts_with("tool."),
         _ => matches!(key.key.as_str(), " " | "d"),
     }
 }
@@ -311,10 +318,7 @@ fn filter_items(items: &[PickerItem], query: &str) -> Vec<usize> {
         let desc = item.description.as_deref().unwrap_or("").to_lowercase();
         if words.iter().all(|w| label.contains(w)) {
             primary.push(i);
-        } else if words
-            .iter()
-            .all(|w| label.contains(w) || desc.contains(w))
-        {
+        } else if words.iter().all(|w| label.contains(w) || desc.contains(w)) {
             secondary.push(i);
         }
     }
@@ -364,7 +368,10 @@ impl CommandPicker {
 
 impl CommandPanel {
     fn page(&self) -> Option<&PanelPage> {
-        self.spec.pages.get(self.tab).or_else(|| self.spec.pages.first())
+        self.spec
+            .pages
+            .get(self.tab)
+            .or_else(|| self.spec.pages.first())
     }
 
     fn plain_page_text(&self) -> String {
@@ -373,12 +380,7 @@ impl CommandPanel {
         };
         page.lines
             .iter()
-            .map(|spans| {
-                spans
-                    .iter()
-                    .map(|s| s.text.as_str())
-                    .collect::<String>()
-            })
+            .map(|spans| spans.iter().map(|s| s.text.as_str()).collect::<String>())
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -818,9 +820,7 @@ impl Gray {
                                 .children(action_buttons)
                                 .when(selected, |s| {
                                     s.child(
-                                        Icon::new(GIcon::Check)
-                                            .size(px(14.))
-                                            .text_color(ink.text),
+                                        Icon::new(GIcon::Check).size(px(14.)).text_color(ink.text),
                                     )
                                 }),
                         )
@@ -901,11 +901,7 @@ impl Gray {
                             )
                         })
                         .when(selected, |s| {
-                            s.child(
-                                Icon::new(GIcon::Check)
-                                    .size(px(14.))
-                                    .text_color(ink.text),
-                            )
+                            s.child(Icon::new(GIcon::Check).size(px(14.)).text_color(ink.text))
                         })
                         .into_any_element()
                 };
@@ -942,11 +938,7 @@ impl Gray {
             rows.into_any_element()
         };
 
-        let enter_label = picker
-            .spec
-            .enter
-            .clone()
-            .unwrap_or_else(|| "select".into());
+        let enter_label = picker.spec.enter.clone().unwrap_or_else(|| "select".into());
 
         let footer = h_flex()
             .flex_none()
@@ -1051,8 +1043,8 @@ impl Gray {
                                 return;
                             };
                             let key = ev.keystroke.key.as_str();
-                            let empty_search = !p.searchable()
-                                || p.search.read(cx).value().is_empty();
+                            let empty_search =
+                                !p.searchable() || p.search.read(cx).value().is_empty();
                             if key == "enter" && !p.searchable() {
                                 cx.stop_propagation();
                                 this.command_picker_pick(None, window, cx);
@@ -1364,7 +1356,10 @@ fn panel_line_bg(spans: &[PanelSpan], ink: &Ink) -> Option<Hsla> {
     None
 }
 
-fn build_panel_line(spans: &[PanelSpan], ink: &Ink) -> (String, Vec<(Range<usize>, HighlightStyle)>) {
+fn build_panel_line(
+    spans: &[PanelSpan],
+    ink: &Ink,
+) -> (String, Vec<(Range<usize>, HighlightStyle)>) {
     let mut text = String::new();
     let mut highlights = Vec::new();
     for span in spans {
@@ -1439,13 +1434,7 @@ pub fn card_view(spec: &CardSpec, ink: &Ink) -> Div {
                         .rounded_full()
                         .bg(ink.pick)
                         .overflow_hidden()
-                        .child(
-                            div()
-                                .h_full()
-                                .w(relative(pct))
-                                .rounded_full()
-                                .bg(ink.text),
-                        ),
+                        .child(div().h_full().w(relative(pct)).rounded_full().bg(ink.text)),
                 )
                 .child(
                     div()
@@ -1609,11 +1598,7 @@ pub fn notice_card(key: SharedString, text: &str, ink: &Ink) -> Div {
             mono = mono.child(
                 div()
                     .whitespace_nowrap()
-                    .text_color(if t.ends_with(':') {
-                        ink.mute
-                    } else {
-                        ink.text
-                    })
+                    .text_color(if t.ends_with(':') { ink.mute } else { ink.text })
                     .when(is_heading, |s| s.font_weight(FontWeight::SEMIBOLD))
                     .child(preserved),
             );
@@ -1629,11 +1614,13 @@ pub fn notice_card(key: SharedString, text: &str, ink: &Ink) -> Div {
 
         if title.is_none() {
             card = card.child(
-                div()
-                    .relative()
-                    .w_full()
-                    .child(scroller)
-                    .child(div().absolute().top(px(6.)).right(px(6.)).child(make_copy_btn())),
+                div().relative().w_full().child(scroller).child(
+                    div()
+                        .absolute()
+                        .top(px(6.))
+                        .right(px(6.))
+                        .child(make_copy_btn()),
+                ),
             );
         } else {
             card = card.child(scroller);
@@ -1666,29 +1653,25 @@ pub fn notice_card(key: SharedString, text: &str, ink: &Ink) -> Div {
             }
             if let Some((left, right)) = t.split_once(" — ") {
                 let left = left.trim_start_matches(['·', '-', '•', ' ']).trim();
-                rows = rows.child(
-                    div()
-                        .w_full()
-                        .child(
-                            StyledText::new(format!("{left} — {right}")).with_highlights([
-                                (
-                                    0..left.len(),
-                                    HighlightStyle {
-                                        color: Some(ink.text),
-                                        font_weight: Some(FontWeight::MEDIUM),
-                                        ..Default::default()
-                                    },
-                                ),
-                                (
-                                    left.len()..(left.len() + " — ".len() + right.len()),
-                                    HighlightStyle {
-                                        color: Some(ink.mute),
-                                        ..Default::default()
-                                    },
-                                ),
-                            ]),
+                rows = rows.child(div().w_full().child(
+                    StyledText::new(format!("{left} — {right}")).with_highlights([
+                        (
+                            0..left.len(),
+                            HighlightStyle {
+                                color: Some(ink.text),
+                                font_weight: Some(FontWeight::MEDIUM),
+                                ..Default::default()
+                            },
                         ),
-                );
+                        (
+                            left.len()..(left.len() + " — ".len() + right.len()),
+                            HighlightStyle {
+                                color: Some(ink.mute),
+                                ..Default::default()
+                            },
+                        ),
+                    ]),
+                ));
                 continue;
             }
             rows = rows.child(div().text_color(ink.text).child(t.to_string()));
@@ -1703,11 +1686,13 @@ pub fn notice_card(key: SharedString, text: &str, ink: &Ink) -> Div {
 
         if title.is_none() {
             card = card.child(
-                div()
-                    .relative()
-                    .w_full()
-                    .child(scroller)
-                    .child(div().absolute().top(px(6.)).right(px(6.)).child(make_copy_btn())),
+                div().relative().w_full().child(scroller).child(
+                    div()
+                        .absolute()
+                        .top(px(6.))
+                        .right(px(6.))
+                        .child(make_copy_btn()),
+                ),
             );
         } else {
             card = card.child(scroller);

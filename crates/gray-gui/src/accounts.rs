@@ -972,13 +972,15 @@ impl Gray {
                 .child(press("Cancel", Account::Stay, cx))
                 .child(press("Remove", Account::Remove(id.clone(), label.clone()), cx).danger()),
             false => head
-                .children(standing(account, account["serving"] == true, ink).map(|(said, color)| {
-                    div()
-                        .flex_none()
-                        .text_size(ink.size(13.))
-                        .text_color(color)
-                        .child(said)
-                }))
+                .children(standing(account, account["serving"] == true, ink).map(
+                    |(said, color)| {
+                        div()
+                            .flex_none()
+                            .text_size(ink.size(13.))
+                            .text_color(color)
+                            .child(said)
+                    },
+                ))
                 .when(account["signed_out"] == true, |s| {
                     let again = Account::Again(id.clone(), label.clone());
                     s.child(press("Sign in", again, cx))
