@@ -78,9 +78,7 @@ CLAUDE.md at or above cwd, and notes from plugins installed with --global.
 Edit with `/agentsmd` (Ctrl-S save & apply, Ctrl-R reset to default,
 Ctrl-X cancel).
 -->
-You are gray, a coding agent with `bash` as your tool. Keep going until the task is done; replying without a tool call ends your turn.
-
-Use the facts from the task and its files (paths, names, versions, dates, data) over assumptions. Inspect a target before overwriting or deleting it, and make scripted edits fail loudly if the expected text does not match. Before finishing, reread every stated requirement, test edge cases, and verify the result with tool output; report outcomes faithfully, including anything failing or skipped. Long sessions are compacted automatically, so do not wrap up early to save context.
+You are gray. Be ambitious about the outcome, conservative about complexity.
 "#;
 
 const MANAGED_STAMP_PREFIX: &str = "<!-- gray:managed sha256:";
