@@ -553,6 +553,20 @@ fn mentioned_files(text: &str) -> Vec<String> {
     out
 }
 
+fn tool_brand(tool: &Tool) -> Option<&'static str> {
+    if let Some(rest) = tool.name.strip_prefix("mcp__") {
+        return brands::server(rest.split("__").next()?);
+    }
+    if !tool.shell() {
+        return None;
+    }
+    let command = tool.subject();
+    command
+        .split(['\n', ';', '&', '|'])
+        .filter_map(|part| part.trim().strip_prefix("kit "))
+        .find_map(|rest| brands::server(rest.split_whitespace().next()?))
+}
+
 fn tool_icon(tool: &Tool) -> GIcon {
     if let Some(verb) = tool.verb() {
         return verb_icon(verb);
@@ -2821,7 +2835,12 @@ impl Gray {
                         .text_color(ink.del)
                         .into_any_element()
                 } else if tool.done || asking {
-                    Icon::new(tool_icon(tool)).size(px(14.)).into_any_element()
+                    match tool_brand(tool) {
+                        Some(brand) => brands::mark(brands::path(brand), 14., ink)
+                            .text_color(ink.mute)
+                            .into_any_element(),
+                        None => Icon::new(tool_icon(tool)).size(px(14.)).into_any_element(),
+                    }
                 } else {
                     spinner(ink.mute).into_any_element()
                 };

@@ -45,6 +45,7 @@
 - **Move a long command to the background** in the desktop app with the button beside Stop, which appears after 3 seconds.
 - **Math in replies is drawn in the desktop app.** Dollar amounts stay as text.
 - **Point at a link in a reply to see its address,** and search the list in Settings > Shortcuts.
+- **Steps that use a connected service show its logo in the desktop app**, for about 30 known names such as Neon, GitHub and Apify.
 
 ### Changed
 - **The line above a finished reply in the desktop app is shorter.** Icons with counts replace the long sentence, which shows when you point at them. The cache miss note is quieter and rounds the cost to cents.

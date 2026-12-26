@@ -45,10 +45,19 @@ impl Gray {
             move |bounds, window, cx| {
                 let area = cx.try_global::<Behind>().map_or(bounds, |behind| behind.0);
                 let each = bounds.size.height / STEPS as f32;
+                let scale = window.scale_factor();
+                let edge = |step: usize| {
+                    let at = f32::from(bounds.origin.y + each * step as f32) * scale;
+                    let past = if step == STEPS { 2. } else { 0. };
+                    gpui_kit::px((at.round() + past + 0.02) / scale)
+                };
                 let strip = |step: usize| {
-                    let origin = point(bounds.origin.x, bounds.origin.y + each * step as f32);
+                    let (top, end) = (edge(step), edge(step + 1));
                     ContentMask {
-                        bounds: Bounds::new(origin, size(bounds.size.width, each)),
+                        bounds: Bounds::new(
+                            point(bounds.origin.x, top),
+                            size(bounds.size.width, end - top - gpui_kit::px(0.05 / scale)),
+                        ),
                     }
                 };
                 let step = |step: usize| {

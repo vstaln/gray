@@ -20,20 +20,49 @@ macro_rules! drawings {
 }
 
 drawings![
+    "airtable",
+    "apify",
+    "atlassian",
     "aws",
     "baai",
+    "blender",
+    "cloudflare",
     "cohere",
+    "discord",
+    "docker",
+    "figma",
+    "github",
+    "gitlab",
+    "gmail",
+    "googledrive",
     "groq",
     "huggingface",
     "hunyuan",
+    "jira",
+    "linear",
     "meta",
     "microsoft",
     "minimax",
     "mistral",
+    "mongodb",
     "neon",
+    "notion",
     "nvidia",
+    "obsidian",
     "openrouter",
     "perplexity",
+    "postgresql",
+    "posthog",
+    "redis",
+    "sentry",
+    "shopify",
+    "slack",
+    "stripe",
+    "supabase",
+    "telegram",
+    "todoist",
+    "unity",
+    "vercel",
     "voyage",
 ];
 
@@ -99,6 +128,43 @@ const PROVIDERS: &[(&str, &[&str])] = &[
     ("ollama", &["ollama"]),
 ];
 
+const SERVERS: &[(&str, &[&str])] = &[
+    ("airtable", &["airtable"]),
+    ("apify", &["apify"]),
+    ("atlassian", &["atlassian", "confluence"]),
+    ("aws", &["aws"]),
+    ("blender", &["blender"]),
+    ("cloudflare", &["cloudflare"]),
+    ("discord", &["discord"]),
+    ("docker", &["docker"]),
+    ("figma", &["figma"]),
+    ("github", &["github"]),
+    ("gitlab", &["gitlab"]),
+    ("gmail", &["gmail"]),
+    ("googledrive", &["googledrive", "gdrive", "google-drive"]),
+    ("gray", &["gray"]),
+    ("huggingface", &["huggingface", "hf"]),
+    ("jira", &["jira"]),
+    ("linear", &["linear"]),
+    ("mongodb", &["mongodb"]),
+    ("neon", &["neon"]),
+    ("notion", &["notion"]),
+    ("obsidian", &["obsidian"]),
+    ("perplexity", &["perplexity"]),
+    ("postgresql", &["postgres", "postgresql"]),
+    ("posthog", &["posthog"]),
+    ("redis", &["redis"]),
+    ("sentry", &["sentry"]),
+    ("shopify", &["shopify"]),
+    ("slack", &["slack"]),
+    ("stripe", &["stripe"]),
+    ("supabase", &["supabase"]),
+    ("telegram", &["telegram"]),
+    ("todoist", &["todoist"]),
+    ("unity", &["unity"]),
+    ("vercel", &["vercel"]),
+];
+
 fn known(table: &[(&'static str, &[&str])], text: &str) -> Option<&'static str> {
     let text = text.to_lowercase();
     let named = |(_, words): &&(&str, &[&str])| words.iter().any(|w| text.contains(w));
@@ -123,6 +189,13 @@ pub fn serving(id: &str, name: &str, from: &str) -> Option<&'static str> {
         .or_else(|| model(id, name, from))
 }
 
+pub fn server(name: &str) -> Option<&'static str> {
+    let name = name.to_lowercase();
+    let name = name.trim_end_matches("-mcp").trim_start_matches("mcp-");
+    let named = |(_, words): &&(&str, &[&str])| words.contains(&name);
+    SERVERS.iter().find(named).map(|(brand, _)| *brand)
+}
+
 pub fn logo(brand: Option<&str>, size: f32, ink: &Ink) -> AnyElement {
     if brand == Some("antigravity") {
         return img("brands/antigravity-color")
@@ -130,15 +203,18 @@ pub fn logo(brand: Option<&str>, size: f32, ink: &Ink) -> AnyElement {
             .size(px(size))
             .into_any_element();
     }
-    let path = match brand {
-        Some("gray") => "icons/gray-logo.svg".into(),
-        Some(name) => format!("brands/{name}").into(),
-        None => GIcon::Bot.path(),
-    };
+    let path = brand.map_or_else(|| GIcon::Bot.path(), path);
     let drawn = mark(path, size, ink);
     match brand {
         Some("claude") => drawn.text_color(rgb(0xd97757)).into_any_element(),
         _ => drawn.into_any_element(),
+    }
+}
+
+pub fn path(brand: &str) -> SharedString {
+    match brand {
+        "gray" => "icons/gray-logo.svg".into(),
+        name => format!("brands/{name}").into(),
     }
 }
 
