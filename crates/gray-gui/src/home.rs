@@ -185,6 +185,14 @@ impl Gray {
                 .into_any_element();
             column = column.child(self.entry(self.live_entry(conv), body, roomy, &ink, cx));
         }
+        if inbox.waiting.is_empty() && inbox.finished.is_empty() && inbox.working.is_empty() {
+            column = column.child(
+                div()
+                    .pt(ink.gap(24.))
+                    .text_color(ink.mute)
+                    .child("Nothing is running or waiting for you"),
+            );
+        }
         v_flex()
             .size_full()
             .track_focus(&self.home_focus)

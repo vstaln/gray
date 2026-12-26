@@ -22,7 +22,7 @@
 - **Neon's AI Gateway works with tools.** OpenAI models use its Responses endpoint, and the other models use chat completions.
 - **Plugins can start a new conversation** with `host/new_session`.
 - **`gray -p --trajectory FILE` records the run** as an ATIF 1.7 file, the format Harbor and the Harness Leaderboard read. The file is replaced after every tool call, so a run that is killed keeps its steps.
-- **The desktop app shows when an idle chat is kept warm.** A line under the message box says how often its cache was renewed and how long it lasts.
+- **The desktop app shows when an idle chat is kept warm.** A line under the message box says how often its cache was renewed.
 - **Fast mode in the desktop app.** Models that offer it have a Fast switch in the Effort menu.
 - **The desktop app draws the Gray logo while a chat loads.** Turn it off in Settings to get the small spinner back.
 - **Hide any part of the desktop app you don't use.** Settings > Layout has a switch for each button in the message box, the lines around it, the logo, the folder row and the tab buttons.
@@ -32,13 +32,13 @@
 - **A very large paste becomes an attached file in the desktop app,** so the message box stays usable. This happens from 32 KiB, or when the message would pass 120,000 characters. Ctrl+Shift+V (Cmd+Shift+V on macOS) pastes the text into the box instead.
 - **A project can have a setup command for new worktrees,** such as `pnpm install`. Set it from a chat's right-click menu or the palette under "Worktree setup command…". The desktop app runs it before the first message is sent, and Skip stops waiting for it.
 - **Mermaid diagrams in replies are drawn in the desktop app,** in the colours of the theme. Choose Source under a diagram to read and copy its text.
-- **The desktop app says what a monitor is watching.** Its description and running time sit above the message box. Click it for the output and a Stop button.
+- **The desktop app says what a monitor is watching.** A count of background jobs sits above the message box. Click it for each description, running time and output, and a Stop button.
 - **See what your chats would cost in the desktop app.** Settings > Spend, or `/spend`, adds up tokens and an estimate at API prices by day, model and account, for 7, 30 or 90 days or all of it. It says how much of that a subscription covered, and shows a year of use. Which account paid is only known for turns from this version on.
 - **The hexagons in the desktop app move.** Gauges fill in when they appear and drift while they load, the effort dial drifts faster the higher it is set, and the Effort and Model menus rise into place. Turn it off with "Motion" in Settings > Appearance. It also stops when the computer asks for less motion.
 - **New words fade in as a reply is written,** and light passes over the line that says what the model is doing.
 - **Changing the theme spreads across the window in hexagons** from where you clicked.
 - **Move the parts of the message box and the lines around it** with arrows in Settings > Layout, or with `order` in the settings file. A plugin's button can have its own place too.
-- **More parts of the desktop app can be hidden:** the minimap, your message at the top while scrolling, the bookmark and Zen buttons, the worktree line and the changed lines beside the tabs.
+- **More parts of the desktop app can be hidden:** the bookmark and Zen buttons, the worktree line and the changed lines beside the tabs.
 - **`gray --dump-customization` prints the guide to changing Gray,** including what cannot be changed, so a model can read it before it edits anything.
 - **A sound for replies and questions while the desktop app is in the background.** Turn it on in Settings > General.
 - **Open project rules** in the desktop app's palette opens the `AGENTS.md` or `CLAUDE.md` that applies to the chat.
@@ -60,7 +60,7 @@
 - **Less waiting around each request.** Gray no longer waits for the disk or a slow plugin before it sends a message, and it reuses its connection to the model between steps. After a power cut, the last moments of a chat can be missing.
 - **A `bash` timeout given in milliseconds is read as milliseconds.** `120000` used to become an hour. The result says how it was read.
 - **Subagents stopped by a usage limit continue as soon as any account is free,** instead of checking every 15 minutes.
-- **Subagents in the desktop app show their model's logo,** in the list, above the message box and in the side panel.
+- **Subagents in the desktop app show their model's logo,** in the list and in the side panel.
 - **`/continue` stays in the same chat.** Earlier messages remain on screen, but only a short note is sent to the model from then on. In a blank chat it reopens the chat it continues. Needs the matching essentials plugin.
 - **Running commands are easier to read.** A script is titled by the command it runs instead of the file it writes first, and a command that only writes a file reads `Wrote notes.md`. Live output sits behind a thin line in a lighter gray, and long times read `18m 40s` instead of `1120.8s`. The speed is hidden while a command runs, because the model is not writing then.
 - **Long chat lists and large chats open much faster.** Saved chat summaries are kept between runs instead of being read again from every file, and runs started by subagents are skipped after their first line.

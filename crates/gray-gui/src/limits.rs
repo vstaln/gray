@@ -18,13 +18,17 @@ const HIT: [&str; 2] = [
 ];
 const CONTINUING: &str = "\u{203b} Continuing ";
 
+pub fn reached(text: &str) -> bool {
+    HIT.iter().any(|head| text.starts_with(head))
+}
+
 pub struct Limit {
     secs: u64,
     carries_on: bool,
 }
 
 pub fn parse(text: &str) -> Option<Limit> {
-    if !HIT.iter().any(|head| text.starts_with(head)) {
+    if !reached(text) {
         return None;
     }
     let lower = text.to_ascii_lowercase();

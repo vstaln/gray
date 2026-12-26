@@ -5,7 +5,7 @@ use crate::hexart;
 use crate::theme::{ink, px};
 use crate::wallpaper::Source;
 
-pub const HEIGHT: f32 = 32.;
+const HEIGHT: f32 = 32.;
 const STEPS: usize = 16;
 
 #[derive(Clone, Copy)]
