@@ -117,12 +117,16 @@ pub fn menu<E: ParentElement + InteractiveElement + IntoElement + Styled + 'stat
     on: E,
     folder: PathBuf,
     cx: &mut Context<Gray>,
-) -> impl IntoElement + use<E> {
+) -> AnyElement {
     use gpui_kit::component::menu::ContextMenuExt;
+    if remote::far(&folder) {
+        return on.into_any_element();
+    }
     let me = cx.weak_entity();
     on.context_menu(move |menu, _, _| {
         menu.item(choice(&me, "Open in editor", Act::Edit(folder.clone())))
     })
+    .into_any_element()
 }
 
 impl Gray {
@@ -134,11 +138,10 @@ impl Gray {
             return complain(format!("{} no longer exists.", path.display()), window, cx);
         }
         if !(asked(path) || preferred(path) || known(path)) {
-            complain(
-                "No editor was found. Set VISUAL to your editor's command and restart Gray.".into(),
-                window,
-                cx,
-            );
+            if !cfg!(target_os = "macos") && !found("xdg-open") {
+                return complain("No app was found to open this.".into(), window, cx);
+            }
+            cx.open_with_system(path);
         }
     }
 }

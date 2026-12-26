@@ -1298,6 +1298,7 @@ impl Gray {
             Tab::Layout => self.layout(&ink, cx),
             Tab::Appearance => self.appearance(&ink, cx),
             Tab::Shortcuts => self.shortcuts(&ink, cx),
+            Tab::Accounts if self.accounts.none() => self.accounts_tab(&ink, cx),
             Tab::Accounts => self
                 .accounts_tab(&ink, cx)
                 .child(section("Usage under the message box", &ink))

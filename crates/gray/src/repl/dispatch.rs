@@ -572,7 +572,7 @@ pub(crate) async fn dispatch_command(
             if crate::stdio::is_active() {
                 say(
                     tui.as_ref().map(|(s, _)| s),
-                    "provider sign-in is interactive-only — connect it in the terminal REPL once, then set_model works here",
+                    "provider sign-in needs Gray in a terminal: sign in there once, then choose the model here",
                 );
                 return Ok(Flow::Continue);
             }

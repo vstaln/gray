@@ -93,6 +93,15 @@ pub fn save(key: &str, on: bool) -> Result<(), String> {
 }
 
 impl Gray {
+    pub fn update_button(&self, cx: &mut Context<Self>) -> Button {
+        let busy = self.busy.contains("update");
+        Button::new("update-gray")
+            .small()
+            .label(if busy { "Updating" } else { "Update" })
+            .disabled(busy)
+            .on_click(cx.listener(|this, _, window, cx| this.act(Act::Run("update"), window, cx)))
+    }
+
     pub fn basics(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
         let saved = match read_object(&config()) {
             Ok(saved) => saved,
@@ -102,6 +111,7 @@ impl Gray {
                     .child(div().text_color(ink.del).child(e));
             }
         };
+        let update = self.update_button(cx).ghost();
         let rows = |all: &'static [Basic]| -> Vec<Div> {
             all.iter()
                 .map(|c| {
@@ -116,13 +126,6 @@ impl Gray {
                 })
                 .collect()
         };
-        let busy = self.busy.contains("update");
-        let update = Button::new("update-gray")
-            .ghost()
-            .small()
-            .label(if busy { "Updating" } else { "Update" })
-            .disabled(busy)
-            .on_click(cx.listener(|this, _, window, cx| this.act(Act::Run("update"), window, cx)));
         let version = concat!("Version ", env!("CARGO_PKG_VERSION"));
         v_flex()
             .child(section("Gray", ink))

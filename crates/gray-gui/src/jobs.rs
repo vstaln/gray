@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use crate::app::{Act, Conv, Gray};
 use crate::icons::GIcon;
 use crate::model::{Kind, text_of};
+use crate::remote;
 use crate::theme::{Ink, px};
 use crate::view;
 
@@ -181,13 +182,17 @@ impl Gray {
                 true => "This version of Gray cannot list background jobs",
                 false => "No background jobs",
             };
-            return div()
+            let here = !remote::far(&self.conv_at(side).cwd);
+            return v_flex()
                 .flex_1()
-                .flex()
                 .items_center()
                 .justify_center()
+                .gap(ink.gap(12.))
                 .text_color(ink.mute)
                 .child(said)
+                .when(jobs.refused && here, |s| {
+                    s.child(self.update_button(cx).outline())
+                })
                 .into_any_element();
         }
         let single = jobs.list.len() == 1;

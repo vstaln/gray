@@ -1,4 +1,5 @@
-use gpui_kit::component::{ActiveTheme, Icon, v_flex};
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -14,6 +15,7 @@ struct Entry {
     title: String,
     about: String,
     act: Act,
+    done: Option<String>,
 }
 
 fn heading(name: &'static str, color: Hsla, first: bool, ink: &Ink) -> Div {
@@ -34,11 +36,31 @@ impl Gray {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let act = entry.act;
+        let slim = if entry.done.is_some() { 80. } else { 48. };
+        let end = match entry.done {
+            Some(id) => Button::new("done")
+                .ghost()
+                .small()
+                .label("Done")
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.unread.remove(&id);
+                    this.keep(cx);
+                    this.sync(cx);
+                    this.refocus(window, cx);
+                }))
+                .into_any_element(),
+            None => Icon::new(GIcon::ChevronRight)
+                .size(px(17.))
+                .mt(px(4.))
+                .text_color(ink.mute)
+                .into_any_element(),
+        };
         div()
             .id(SharedString::from(entry.id))
             .relative()
             .flex()
-            .when(!roomy, |s| s.flex_col().gap(ink.gap(10.)).pr(px(48.)))
+            .when(!roomy, |s| s.flex_col().gap(ink.gap(10.)).pr(px(slim)))
             .when(roomy, |s| s.gap(px(32.)).pr(px(16.)))
             .mx(px(-16.))
             .pl(px(16.))
@@ -79,12 +101,7 @@ impl Gray {
                 div()
                     .when(!roomy, |s| s.absolute().right(px(16.)).top(ink.gap(16.)))
                     .flex_none()
-                    .pt(px(4.))
-                    .child(
-                        Icon::new(GIcon::ChevronRight)
-                            .size(px(17.))
-                            .text_color(ink.mute),
-                    ),
+                    .child(end),
             )
     }
 
@@ -94,6 +111,7 @@ impl Gray {
             title: self.title_of(conv),
             about: format!("{}, {}", folder_name(&conv.cwd), self.when(conv)),
             act: Act::Show(conv.key),
+            done: None,
         }
     }
 
@@ -158,6 +176,7 @@ impl Gray {
                     crate::model::clock(session.at)
                 ),
                 act: Act::Open(id.clone()),
+                done: Some(id.clone()),
             };
             column = column.child(self.entry(entry, body, roomy, &ink, cx));
         }

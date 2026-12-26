@@ -557,6 +557,7 @@ pub struct Gray {
     pub wanted_lane: Option<String>,
     pub fallbacks: Fallbacks,
     pub commands: Vec<(String, String)>,
+    pub sign_ins: Vec<String>,
     pub command_args: HashMap<String, Vec<(String, String)>>,
     command_stamps: Vec<(PathBuf, Option<std::time::SystemTime>)>,
     pub unconfigured: bool,
@@ -1024,6 +1025,7 @@ impl Gray {
             wanted_lane: None,
             fallbacks: Fallbacks::default(),
             commands: Vec::new(),
+            sign_ins: Vec::new(),
             command_args: HashMap::new(),
             command_stamps: prefs::command_stamps(),
             left: None,
@@ -1878,6 +1880,10 @@ impl Gray {
             }
             "undo" if !self.home && self.settings.is_none() => Act::Pick(Kinds::Undo),
             "project-rules" => return self.open_rules(window, cx),
+            "system-prompt" if remote::far(&self.conv().cwd) => {
+                return complain(remote::NOT_YET.into(), window, cx);
+            }
+            "system-prompt" => Act::File(prefs::gray_home().join("AGENTS.md")),
             "zoom-in" => return self.zoom(10., window, cx),
             "zoom-out" => return self.zoom(-10., window, cx),
             "zoom-reset" => Act::Set(vec!["zoom"], None),
@@ -2030,23 +2036,23 @@ impl Gray {
                     let said = Notification::new().message("Gray is up to date.");
                     return window.push_notification(said, cx);
                 }
-                let me = cx.entity().downgrade();
-                let said =
-                    Notification::new()
-                        .message("Gray was updated.")
-                        .action(move |_, _, _| {
-                            let me = me.clone();
-                            Button::new("restart").label("Restart").on_click(
-                                move |_, window, cx| {
-                                    let _ =
-                                        me.update(cx, |this, cx| this.run("restart", window, cx));
-                                },
-                            )
-                        });
-                window.push_notification(said, cx);
+                this.offer_restart("Gray was updated.", window, cx);
             });
         })
         .detach();
+    }
+
+    fn offer_restart(&self, said: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        let me = cx.entity().downgrade();
+        let said = Notification::new().message(said).action(move |_, _, _| {
+            let me = me.clone();
+            Button::new("restart")
+                .label("Restart")
+                .on_click(move |_, window, cx| {
+                    let _ = me.update(cx, |this, cx| this.run("restart", window, cx));
+                })
+        });
+        window.push_notification(said, cx);
     }
 
     fn change_plugin(
@@ -2089,10 +2095,8 @@ impl Gray {
             conv.stale = conv.engine.is_some();
         }
         if self.convs.iter().any(|c| c.stale && c.worked) {
-            window.push_notification(
-                Notification::new().message("Chats already in use change after you restart Gray."),
-                cx,
-            );
+            let said = "Chats already in use change after you restart Gray.";
+            self.offer_restart(said, window, cx);
         }
         self.load_catalog(cx);
     }
@@ -2682,6 +2686,12 @@ impl Gray {
     fn apply_commands(&mut self, answer: &Value) {
         const HIDDEN: [&str; 6] = ["new", "sessions", "update", "reload", "agentsmd", "help"];
         let rows = answer["commands"].as_array();
+        self.sign_ins = rows
+            .into_iter()
+            .flatten()
+            .filter(|c| c["sign_in"] == true)
+            .map(|c| text_of(c, "name"))
+            .collect();
         self.commands = rows
             .into_iter()
             .flatten()
@@ -4502,6 +4512,7 @@ impl Gray {
         }
         if kind == Kinds::Accounts {
             self.load_accounts(cx);
+            self.refill(kind, cx);
         }
         let join_hint = self.join_hint();
         let secret = kind == Kinds::Connect && self.join_secret();
@@ -5091,7 +5102,7 @@ impl Gray {
                 self.at = self.jobs_side;
                 self.conv_mut().stop_job(&id);
             }
-            Act::Slash(line) => match slash::route(&line, &self.commands) {
+            Act::Slash(line) => match self.route(&line) {
                 Some(Route::Window(act)) => return self.act(act, window, cx),
                 Some(Route::Terminal) => {
                     let said = slash::needs_terminal(&line);
@@ -5338,7 +5349,7 @@ impl Gray {
             return;
         }
         self.keep_note(cx);
-        let named = |line: &str| slash::route(line, &self.commands).is_some();
+        let named = |line: &str| self.route(line).is_some();
         let typed = self.typed_in(self.at, cx).trim().to_string();
         let exact = typed.strip_prefix('/').is_some_and(named);
         let arg_empty = typed.split_once(char::is_whitespace).is_none();
@@ -5376,7 +5387,7 @@ impl Gray {
         if let Some(line) = text.strip_prefix('/') {
             let name = line.split_whitespace().next().unwrap_or_default();
             let asked = !name.is_empty() && !name.contains('/');
-            let route = slash::route(line, &self.commands);
+            let route = self.route(line);
             if let Some(route) = route.or(asked.then_some(Route::Engine)) {
                 if matches!(route, Route::Engine) {
                     let key = self.talks[self.at].key;
@@ -6676,5 +6687,12 @@ fn retry_reason(details: &str) -> String {
         Some(quota) => quota.rsplit_once(": ").map_or(quota, |(_, why)| why),
         None => details,
     };
-    why.trim().to_string()
+    let why = why.trim();
+    let why = why
+        .strip_suffix("; send another message to retry")
+        .unwrap_or(why);
+    match why.starts_with("stream stalled") {
+        true => "The model stopped answering.".into(),
+        false => why.to_string(),
+    }
 }

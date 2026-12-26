@@ -1,4 +1,4 @@
-use crate::app::{Act, Kinds, Tab};
+use crate::app::{Act, Gray, Kinds, Tab};
 use crate::model::{Kind, Level, Turn};
 
 pub enum Route {
@@ -25,7 +25,20 @@ pub fn input(value: &str, cursor: usize) -> Option<(Option<String>, String)> {
     }
 }
 
-pub fn route(line: &str, known: &[(String, String)]) -> Option<Route> {
+impl Gray {
+    pub fn route(&self, line: &str) -> Option<Route> {
+        let mut words = line.split_whitespace();
+        let bare_sign_in = words
+            .next()
+            .is_some_and(|name| self.sign_ins.iter().any(|s| s == name));
+        match bare_sign_in && words.next().is_none() {
+            true => Some(Route::Window(Act::Tab(Tab::Accounts))),
+            false => route(line, &self.commands),
+        }
+    }
+}
+
+fn route(line: &str, known: &[(String, String)]) -> Option<Route> {
     let mut words = line.split_whitespace();
     let name = words.next()?;
     let bare = words.next().is_none();
@@ -52,6 +65,7 @@ pub fn route(line: &str, known: &[(String, String)]) -> Option<Route> {
         "quit" | "exit" => Route::Window(Act::Run("quit")),
         "update" | "upgrade" => Route::Window(Act::Run("update")),
         "restart" | "reboot" => Route::Window(Act::Run("restart")),
+        "agentsmd" | "sys" if bare => Route::Window(Act::Run("system-prompt")),
         "agentsmd" | "sys" | "hehe" => Route::Terminal,
         "models" | "model" | "provider" | "plugins" | "compress" | "help" | "reload" => {
             Route::Engine

@@ -1864,8 +1864,7 @@ impl Gray {
         }
         let resend = conv.warned?;
         let said = self.cold(side)?;
-        let carries =
-            resend == Resend::Message && crate::slash::route("continue", &self.commands).is_some();
+        let carries = resend == Resend::Message && self.route("continue").is_some();
         Some(
             strip
                 .child(
@@ -3193,14 +3192,7 @@ impl Gray {
                 kind if kind.inline() => return None,
                 Kinds::Models if self.cataloguing => "Loading models…".to_string(),
                 Kinds::Models if self.search.read(cx).value().trim().is_empty() => NO_MODEL.into(),
-                Kinds::Accounts if self.search.read(cx).value().trim().is_empty() => {
-                    match self.accounts.loading {
-                        true => "Loading accounts…".into(),
-                        false => {
-                            "No other account to switch to. Add one in Settings > Accounts.".into()
-                        }
-                    }
-                }
+                Kinds::Accounts if self.accounts.loading => "Loading accounts…".into(),
                 Kinds::Bindable | Kinds::Placeable if self.commands.is_empty() => {
                     "Start a chat to use slash commands".into()
                 }
