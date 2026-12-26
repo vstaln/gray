@@ -7,6 +7,7 @@ use std::rc::Rc;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -17,6 +18,7 @@ use crate::icons::GIcon;
 use crate::prefs::{colors_key, theme_key, write_object};
 use crate::recipe::{self, Recipe, faint, free_name, slug, tones};
 use crate::theme::{self, Ink, Skin, built_in, find, hex, ink, is_dark, px, rgb_of, scale};
+use crate::view::choice;
 use crate::wallpaper::sweep;
 use crate::{openvsx, vscode};
 use shop::{Shop, origin};
@@ -1386,35 +1388,52 @@ impl Gray {
         let worn = self.skin(cx.theme().mode.is_dark());
         let own = worn.is_some_and(|s| s.own);
         let name = worn.map(|s| s.name.clone()).unwrap_or_default();
-        vec![
-            (
-                format!("{name} theme"),
-                line()
-                    .child(button(if own { "Edit" } else { "Edit a copy" }, Do::Edit))
-                    .when(own, |s| {
-                        s.child(button("Duplicate", Do::Copy))
-                            .child(button("Rename", Do::Rename))
-                    })
-                    .child(button("Export", Do::Export))
-                    .when(own, |s| s.child(button("Delete", Do::Delete))),
-            ),
-            (
-                "More themes".into(),
-                line()
-                    .child(button("New", Do::New))
-                    .child(button("Import", Do::Import))
-                    .child(button("Find online", Do::Find))
-                    .child(
-                        Button::new("all-themes")
-                            .ghost()
-                            .small()
-                            .label(format!("Browse all {all}"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.act(Act::Pick(crate::app::Kinds::Themes), window, cx)
-                            })),
-                    ),
-            ),
-        ]
+        let me = cx.weak_entity();
+        let wall = self.wall(cx).is_some();
+        let more = Button::new("themes-more")
+            .ghost()
+            .small()
+            .icon(GIcon::More)
+            .tooltip("More for themes")
+            .disabled(self.studio.is_some())
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                let item = |name, what| choice(&me, name, Act::Theme(what));
+                let from = me.clone();
+                let pictured = PopupMenuItem::new("Make a theme from the wallpaper")
+                    .disabled(!wall)
+                    .on_click(move |_, window, cx| {
+                        let _ = from.update(cx, |this, cx| this.theme_from_wall(window, cx));
+                    });
+                let menu = menu
+                    .item(item("New", Do::New))
+                    .item(pictured)
+                    .item(item("Import", Do::Import))
+                    .item(item("Find online", Do::Find))
+                    .separator()
+                    .item(item("Export", Do::Export));
+                match own {
+                    true => menu
+                        .item(item("Duplicate", Do::Copy))
+                        .item(item("Rename", Do::Rename))
+                        .item(item("Delete", Do::Delete)),
+                    false => menu,
+                }
+            });
+        let browse = Button::new("all-themes")
+            .ghost()
+            .small()
+            .label(format!("Browse all {all}"))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.act(Act::Pick(crate::app::Kinds::Themes), window, cx)
+            }));
+        let edit = if own { "Edit" } else { "Edit a copy" };
+        vec![(
+            format!("{name} theme"),
+            line()
+                .child(browse)
+                .child(button(edit, Do::Edit))
+                .child(more),
+        )]
     }
 
     pub fn studio_panel(&self, docked: bool, ink: &Ink) -> Option<AnyElement> {
