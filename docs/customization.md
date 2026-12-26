@@ -155,16 +155,14 @@ each one.
 | `attach` | the paperclip in the message box; dropping and pasting files still works |
 | `model`, `effort` | the model and effort buttons in the message box; Ctrl+K still changes both |
 | `plugin_buttons` | buttons that plugins add to the message box |
-| `worktree` | the line that names the worktree a chat works in |
+| `worktree` | the name of the worktree a chat works in, above the message box |
 | `context` | how full the chat is; the subscription figure beside it is `usage.shown` |
 | `status` | the line under the message box |
-| `subagents`, `jobs` | the lines above the message box for subagents and background commands |
+| `subagents`, `jobs` | the counts of subagents and background jobs above the message box |
 | `logo` | the Gray logo in an empty chat |
 | `folder` | the folder and branch buttons in an empty chat |
 | `new_tab`, `split`, `zen` | the buttons at the end of the tabs |
 | `changed_lines` | the count of added and removed lines beside the tabs |
-| `sticky_prompt` | your message, kept at the top while you scroll through its reply |
-| `minimap` | the marks at the edge of a chat, one for each message |
 | `bookmark` | the star under a reply |
 | `commands`, `reading`, `searches`, `edits`, `other_tools` | steps of that kind in a chat |
 | `previews` | the first lines of what was read |
@@ -174,7 +172,8 @@ each one.
 
 `order.message_box` lists the row at the bottom of the message box from left to
 right, and `order.around` lists the message box and the lines around it from top
-to bottom. Settings > Layout moves them with arrows. These are the usual orders:
+to bottom. `worktree`, `subagents` and `jobs` share one line, in the order given.
+Settings > Layout moves them with arrows. These are the usual orders:
 
 ```json
 "order": {

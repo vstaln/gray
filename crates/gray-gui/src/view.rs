@@ -1818,7 +1818,7 @@ impl Gray {
             .px(px(20.))
             .pt(ink.gap(if ix == 0 { 20. } else { gap }))
             .when(ix + 1 == rows.len(), |s| {
-                s.pb(ink.gap(32.).max(px(crate::fade::HEIGHT + 4.)) + self.talks[side].slack)
+                s.pb(ink.gap(12.) + self.talks[side].slack)
             })
             .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                 let here = Some((side, ix));
@@ -4249,7 +4249,28 @@ impl Gray {
             .when_some(conv.away.clone(), |s, away| s.child(line(ink.warn, away)))
             .when(setup, |s| s.child(line(ink.warn, NO_MODEL.into())));
         let mut under = false;
-        for id in self.prefs.order("around", &AROUND) {
+        let order = self.prefs.order("around", &AROUND);
+        let shared: Vec<_> = order
+            .iter()
+            .filter(|id| self.prefs.shows(id))
+            .filter_map(|id| match id.as_str() {
+                "worktree" => self.worktree_line(side, cx),
+                "subagents" => self.subagent_line(side, cx),
+                "jobs" => self.jobs_line(side, &ink, cx),
+                _ => None,
+            })
+            .collect();
+        let mut above = (!shared.is_empty()).then(|| {
+            h_flex()
+                .px(px(14.))
+                .gap(px(18.))
+                .min_w_0()
+                .text_size(ink.size(13.))
+                .text_color(ink.mute)
+                .children(shared)
+                .into_any_element()
+        });
+        for id in order {
             let shown = self.prefs.shows(&id);
             let piece = match id.as_str() {
                 "widget" if side == 0 && !blank && self.pane != Some("widget") => {
@@ -4262,11 +4283,7 @@ impl Gray {
                             .into_any_element()
                     })
                 }
-                "worktree" if shown => self
-                    .worktree_line(side, cx)
-                    .map(IntoElement::into_any_element),
-                "subagents" if shown => self.subagent_line(side, cx),
-                "jobs" if shown => self.jobs_line(side, &ink, cx),
+                "worktree" | "subagents" | "jobs" => std::mem::take(&mut above),
                 "message_box" => Some(asking.take().unwrap_or_else(|| self.composer(side, cx))),
                 "status" if shown && !asked => self.status_line(side, &ink).map(|status| {
                     div()
@@ -4316,14 +4333,6 @@ impl Gray {
             0
         };
         let running = self.conv_at(side).running;
-        let sticky = match self.prefs.shows("sticky_prompt") {
-            true => self.sticky_prompt(side, &ink, cx),
-            false => None,
-        };
-        let map = match self.prefs.shows("minimap") {
-            true => self.minimap(side, &ink, cx),
-            false => None,
-        };
         v_flex()
             .flex_1()
             .min_h_0()
@@ -4340,10 +4349,8 @@ impl Gray {
                         .size_full()
                         .when(self.finds(side), |s| s.pt(px(52.))),
                     )
-                    .child(self.fade_out(cx))
+                    .when(away, |s| s.child(self.fade_out(cx)))
                     .vertical_scrollbar(&list_state)
-                    .children(sticky)
-                    .children(map)
                     .children(self.find_bar(side, cx))
                     .when(away, |s| {
                         let turn = self.conv_at(side).turns.last();

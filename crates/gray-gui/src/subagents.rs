@@ -22,7 +22,6 @@ pub const PLUGIN: &str = "subagents";
 const TICK: Duration = Duration::from_secs(1);
 const ACTIVE: Duration = Duration::from_secs(2);
 const TIMES: u32 = 4;
-const SHOWN: usize = 3;
 pub const ASKS: Duration = Duration::from_secs(4);
 
 #[derive(Clone, PartialEq, Debug)]
@@ -364,11 +363,9 @@ impl Gray {
         };
         let line = h_flex()
             .id(("subagents", side))
-            .px(px(14.))
+            .flex_none()
             .gap(px(8.))
             .cursor_pointer()
-            .text_size(ink.size(13.))
-            .text_color(ink.mute)
             .hover(|s| s.text_color(ink.text))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.at = side;
@@ -380,54 +377,7 @@ impl Gray {
             })
             .child(said)
             .child(Icon::new(GIcon::ChevronRight).size(px(12.)));
-        let rows = mine.iter().filter(|s| s.running).take(SHOWN).map(|s| {
-            let run = s.run.clone();
-            h_flex()
-                .id(SharedString::from(format!("bone-{side}-{run}")))
-                .h(ink.row(26.))
-                .px(px(14.))
-                .gap(px(12.))
-                .cursor_pointer()
-                .rounded(ink.round)
-                .text_size(ink.size(13.))
-                .text_color(ink.mute)
-                .hover(|s| s.bg(ink.hover).text_color(ink.text))
-                .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
-                    this.at = side;
-                    if ev.modifiers().shift {
-                        this.act(Act::Subagent(run.clone()), window, cx)
-                    } else {
-                        this.inspect_subagent(&run, window, cx)
-                    }
-                }))
-                .child(brands::logo(s.brand(), 14., &ink))
-                .child(
-                    div()
-                        .flex_none()
-                        .max_w(relative(0.35))
-                        .truncate()
-                        .text_color(ink.text)
-                        .child(s.name.clone()),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .opacity(0.75)
-                        .child(s.live_activity()),
-                )
-                .child(div().flex_none().child(s.short_model()))
-                .child(div().flex_none().child(s.time.clone()))
-        });
-        let rows: Vec<_> = rows.collect();
-        Some(
-            v_flex()
-                .gap(px(2.))
-                .child(line)
-                .children(rows)
-                .into_any_element(),
-        )
+        Some(line.into_any_element())
     }
 
     pub fn open_subagent(&mut self, run: &str, window: &mut Window, cx: &mut Context<Self>) {

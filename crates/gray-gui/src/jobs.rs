@@ -147,27 +147,22 @@ impl Gray {
         if jobs.is_empty() || showing && self.jobs_side == side {
             return None;
         }
-        let longest = jobs.iter().map(|j| j.elapsed).max().unwrap_or_default();
-        let said = match jobs.as_slice() {
-            [job] => job.name().to_string(),
-            all => format!("{} background jobs", all.len()),
+        let said = match jobs.len() {
+            1 => "1 background job".to_string(),
+            n => format!("{n} background jobs"),
         };
         let line = h_flex()
             .id(("jobs-line", side))
-            .px(px(14.))
+            .flex_none()
             .gap(px(8.))
-            .min_w_0()
             .cursor_pointer()
-            .text_size(ink.size(13.))
-            .text_color(ink.mute)
             .hover(|s| s.text_color(ink.text))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.at = side;
                 this.act(Act::Pane("jobs"), window, cx)
             }))
             .child(Icon::new(GIcon::SquareTerminal).size(px(14.)).flex_none())
-            .child(div().min_w_0().truncate().child(said))
-            .child(div().flex_none().child(ran(longest)))
+            .child(said)
             .child(Icon::new(GIcon::ChevronRight).size(px(12.)).flex_none());
         Some(line.into_any_element())
     }

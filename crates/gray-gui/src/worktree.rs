@@ -383,20 +383,17 @@ impl Gray {
         .detach();
     }
 
-    pub fn worktree_line(&self, side: usize, cx: &mut Context<Self>) -> Option<Div> {
-        let ink = ink(cx);
+    pub fn worktree_line(&self, side: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
         let conv = self.conv_at(side);
         let empty = self.talks[side].rows.is_empty();
         let said = titled(&conv.cwd).filter(|_| !empty)?;
         Some(
             h_flex()
                 .min_w_0()
-                .px(px(14.))
-                .gap(px(6.))
-                .text_size(ink.size(12.))
-                .text_color(ink.mute)
-                .child(Icon::new(GIcon::Branch).size(px(13.)))
-                .child(div().min_w_0().truncate().child(said)),
+                .gap(px(8.))
+                .child(Icon::new(GIcon::Branch).size(px(14.)).flex_none())
+                .child(div().min_w_0().truncate().child(said))
+                .into_any_element(),
         )
     }
 
