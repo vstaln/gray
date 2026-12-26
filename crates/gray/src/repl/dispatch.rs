@@ -1196,19 +1196,28 @@ async fn handle_effort(
     session_id: Option<&str>,
     hide_thinking: &mut bool,
 ) {
-    const USAGE: &str = "usage: /effort [low|medium|high|xhigh|off]";
+    let accepted = crate::setup::row_levels(
+        &crate::setup::variants::models_scope(config),
+        config.model.as_deref().unwrap_or_default(),
+        config.fast_mode == Some(true),
+        &config.model_parts,
+    );
+    let usage = format!("usage: /effort [{}]", accepted.join("|"));
     let Some(level) = level.map(|l| l.to_lowercase()) else {
         let current = config.thinking_effort.as_deref().unwrap_or("default");
-        say(tui, &format!("thinking effort: {current}\n{USAGE}"));
+        say(tui, &format!("thinking effort: {current}\n{usage}"));
         return;
     };
-    if !["low", "medium", "high", "xhigh", "off"].contains(&level.as_str()) {
-        say(tui, USAGE);
+    if !accepted.contains(&level.as_str()) {
+        let model = config.model.as_deref().unwrap_or("this model");
+        say(
+            tui,
+            &format!("{model} does not take effort {level}\n{usage}"),
+        );
         return;
     }
-    config.thinking_effort = Some(level.clone());
-    let clamped = super::clamp_thinking_to_model(config);
-    let effort = config.thinking_effort.clone().unwrap_or(level);
+    let effort = level;
+    config.thinking_effort = Some(effort.clone());
     if std::env::var_os("GRAY_THINKING_EFFORT").is_none() {
         let saved = crate::setup::saved_config_path()
             .map_err(|e| format!("{e:#}"))
@@ -1232,18 +1241,12 @@ async fn handle_effort(
         }
     }
     *hide_thinking = config.reasoning_hidden();
-    let message = match clamped {
-        Some((old, new)) => {
-            format!("Thinking effort clamped from {old} to {new} (not supported by this model)")
-        }
-        None => format!("✓ Thinking effort set to {effort}"),
-    };
     if let Some(shared) = tui {
         let mut t = shared.lock().expect("tui lock");
         t.set_thinking_effort(crate::setup::effort_chip(&effort, config));
         t.set_hide_thinking(*hide_thinking);
     }
-    say(tui, &message);
+    say(tui, &format!("✓ Thinking effort set to {effort}"));
     if agent.is_some() {
         super::handlers::switch_agent_model(agent, config, cwd, session_id, tui).await;
     }

@@ -384,6 +384,7 @@ pub(crate) async fn set_model(
         let name = config.model.as_deref().unwrap_or("this model");
         emit_say("warn", &format!("{name} has no fast mode"));
     }
+    crate::setup::set_active_model_provider(config);
     crate::config::export_provider_env(config);
     let sid = sess.sid();
     crate::repl::handlers::switch_agent_model(
