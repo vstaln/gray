@@ -3119,14 +3119,17 @@ impl Gray {
                 let turn = conv.turn();
                 let took = model::now().saturating_sub(turn.started);
                 let took = row["duration_ms"].as_u64().unwrap_or(took);
-                if row["error"] == "no_provider" {
-                    turn.push(Kind::Notice {
-                        level: Level::Error,
-                        text: NO_MODEL.into(),
-                    });
-                }
                 turn.finish(ok, interrupted, Some(took));
                 let broke = turn.broke();
+                let mut unsent = Vec::new();
+                if row["error"] == "no_provider"
+                    && let Some(turn) = conv.turns.pop()
+                {
+                    unsent.extend(turn.items.into_iter().filter_map(|item| match item.kind {
+                        Kind::User { text, files } => Some(Prompt::new(text, files)),
+                        _ => None,
+                    }));
+                }
                 conv.running = false;
                 conv.ask = None;
                 conv.post("status", json!({"type": "status"}));
@@ -3147,6 +3150,7 @@ impl Gray {
                 {
                     self.focus_composer(self.at, window, cx);
                 }
+                self.put_back(key, unsent, window, cx);
                 self.after_turn(key, ok && !interrupted && !broke, window, cx);
                 if !interrupted && !self.known(key).is_some_and(|c| c.running) {
                     let said = if ok && !broke { "Finished" } else { "Failed" };
