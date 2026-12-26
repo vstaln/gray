@@ -550,6 +550,7 @@ pub struct Gray {
     pub machines: Machines,
     pub catalog: Value,
     pub cataloguing: bool,
+    pub near: bool,
     catalog_load: Option<Task<()>>,
     pub accounts: Accounts,
     pub ripple: Option<Ripple>,
@@ -1018,6 +1019,7 @@ impl Gray {
             machines: Machines::load(),
             catalog: Value::Null,
             cataloguing: false,
+            near: false,
             catalog_load: None,
             accounts: Accounts::default(),
             ripple: None,
@@ -2634,9 +2636,9 @@ impl Gray {
         self.cataloguing = true;
         let signing = self.signing.clone();
         let place = dir.clone();
-        let commands = cx.background_executor().spawn(async move {
-            query_with_plugins(&place, &[json!({"type": "list_commands"})])
-        });
+        let commands = cx
+            .background_executor()
+            .spawn(async move { query_with_plugins(&place, &[json!({"type": "list_commands"})]) });
         let models = cx.background_executor().spawn(async move {
             let mut asks = vec![json!({"type": "list_models"})];
             if let Some(id) = signing {
@@ -4510,6 +4512,7 @@ impl Gray {
             self.dial_focus.focus(window, cx);
             return self.sync(cx);
         }
+        self.near = false;
         if kind == Kinds::Folders && self.picker.is_none() {
             self.settle_place();
         }

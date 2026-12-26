@@ -191,12 +191,7 @@ impl Gray {
             false => Act::Machine(at.clone()),
         };
         let mut seen = HashSet::new();
-        let mut out = vec![choice(
-            GIcon::FolderOpen,
-            "Browse".into(),
-            String::new(),
-            browse,
-        )];
+        let mut out = Vec::new();
         for session in &self.sessions {
             let cwd = &session.cwd;
             let (machine, path) = match remote::split(cwd) {
@@ -220,14 +215,17 @@ impl Gray {
                 Act::Folder(cwd.clone()),
             ));
         }
+        out.push(choice(
+            GIcon::FolderOpen,
+            "Browse".into(),
+            String::new(),
+            browse,
+        ));
         out
     }
 
     pub fn place_kind(kind: Kinds) -> bool {
-        matches!(
-            kind,
-            Kinds::Folders | Kinds::Roam | Kinds::Password
-        )
+        matches!(kind, Kinds::Folders | Kinds::Roam | Kinds::Password)
     }
 
     pub fn place_at(&self, kind: Kinds) -> &str {
