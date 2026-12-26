@@ -2286,18 +2286,12 @@ impl Gray {
         let steps = self.prefs.steps();
         let conv = self.conv();
         let rows = model::rows(&conv.turns, steps);
-        let hint = if rows.is_empty() && !conv.loading {
-            "Ask Gray"
-        } else {
-            "Message"
-        };
         let talk = &mut self.talks[side];
         talk.rows = rows;
         talk.slack = px(0.);
         self.arrive(side, cx);
         let talk = &mut self.talks[side];
         talk.composer.update(cx, |c, cx| {
-            c.set_placeholder(hint, window, cx);
             let end = draft.len();
             c.set_value(draft, window, cx);
             c.set_selected_range(end..end, cx);
@@ -2652,7 +2646,6 @@ impl Gray {
         self.catalog_load = Some(cx.spawn(async move |this, cx| {
             let models = models.await;
             let _ = this.update(cx, |this, cx| {
-                this.cataloguing = false;
                 if this.machines.catalog_of != machine {
                     return;
                 }
@@ -3452,6 +3445,13 @@ impl Gray {
 
     pub fn put_back(
         &mut self,
+        key: usize,
+        unsent: Vec<Prompt>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let side = self.side_of(key);
+        let Some(conv) = self.by_key(key) else { return };
         let slot = conv.slot();
         let typed = match side {
             Some(side) => self.typed_in(side, cx),
@@ -3464,13 +3464,6 @@ impl Gray {
             let said = format!("{} did not run.", prompt.text);
             window.push_notification(Notification::new().message(said), cx);
         }
-        let Some(conv) = self.by_key(key) else { return };
-        key: usize,
-        unsent: Vec<Prompt>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let side = self.side_of(key);
         let Some(conv) = self.by_key(key) else { return };
         let mut texts = Vec::new();
         for prompt in unsent {
@@ -3830,13 +3823,13 @@ impl Gray {
                 Act::Tab(Tab::Plugins),
             ),
             choice(
-                GIcon::Account,
+                GIcon::Settings,
                 "/settings",
                 "Open settings",
                 Act::Tab(Tab::General),
             ),
             choice(
-                GIcon::Settings,
+                GIcon::Account,
                 "/accounts",
                 "Manage accounts",
                 Act::Tab(Tab::Accounts),
@@ -5450,8 +5443,6 @@ impl Gray {
         }
         self.sync(cx);
         let talk = &mut self.talks[side];
-        talk.composer
-            .update(cx, |c, cx| c.set_placeholder("Message", window, cx));
         talk.slack = px(0.);
         talk.place = None;
         talk.list.set_follow_mode(FollowMode::Tail);
@@ -5592,11 +5583,6 @@ impl Gray {
         self.sync(cx);
     }
 
-        let command = self.conv().queued.get(q).is_some_and(|p| p.command);
-        if command && !self.typed_in(side, cx).trim().is_empty() {
-            let said = "Send or clear the message in the box first.";
-            return window.push_notification(Notification::new().message(said), cx);
-        }
     pub fn edit_queued(
         &mut self,
         side: usize,
@@ -5606,6 +5592,11 @@ impl Gray {
     ) {
         self.at = side;
         let key = self.talks[side].key;
+        let command = self.conv().queued.get(q).is_some_and(|p| p.command);
+        if command && !self.typed_in(side, cx).trim().is_empty() {
+            let said = "Send or clear the message in the box first.";
+            return window.push_notification(Notification::new().message(said), cx);
+        }
         self.conv_mut().recall(&[q], Back::Edit);
         if let Some(prompt) = self.unsent(q) {
             self.put_back(key, vec![prompt], window, cx);
