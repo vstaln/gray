@@ -546,6 +546,20 @@ impl Gray {
         for account in accounts {
             let label = text_of(account, "label");
             let gone = account["signed_out"] == true;
+            let used = label == now;
+            let state = standing(account, used, ink).or_else(|| {
+                let window = tightest(account)?;
+                let (share, word) = self.count(window);
+                let color = if left(window) <= 10. {
+                    ink.warn
+                } else {
+                    ink.mute
+                };
+                Some((
+                    format!("{}, {share:.0}% {word}", text_of(window, "label")),
+                    color,
+                ))
+            });
             let head = h_flex()
                 .min_h(ink.row(30.))
                 .gap(px(8.))
@@ -559,7 +573,7 @@ impl Gray {
                         .text_color(ink.mute)
                         .child(text_of(account, "plan")),
                 )
-                .children(standing(account, label == now, ink).map(|(said, color)| {
+                .children(state.map(|(said, color)| {
                     div()
                         .flex_none()
                         .text_size(ink.size(13.))
@@ -578,9 +592,10 @@ impl Gray {
                     |s| s.child(press("Use", self.picking(&id, &label), cx)),
                 );
             let of = format!("limits-{side}-{}", key(provider, account));
+            let windows = rows(&account["windows"]).filter(|_| used);
             out = out
                 .child(head)
-                .children(rows(&account["windows"]).map(|w| self.meter(&of, w, ink, cx)));
+                .children(windows.map(|w| self.meter(&of, w, ink, cx)));
         }
         Some(out)
     }
@@ -588,8 +603,8 @@ impl Gray {
     fn limits_panel(&self, side: usize, cx: &mut Context<Self>) -> AnyElement {
         let ink = ink(cx);
         let own = self.metering(side).map(|p| text_of(p, "id"));
-        let mut list: Vec<&Value> = self.accounts.list.iter().collect();
-        list.sort_by_key(|p| Some(text_of(p, "id")) != own);
+        let list = self.accounts.list.iter();
+        let list = list.filter(|p| own.as_ref().is_none_or(|own| text_of(p, "id") == *own));
         let mut body = v_flex().gap(ink.gap(18.));
         for provider in list {
             body = body.children(self.limits_group(side, provider, &ink, cx));
@@ -615,6 +630,16 @@ impl Gray {
                     })
                     .children(self.accounts.trouble.clone())
                     .child(div().flex_1())
+                    .child(
+                        Button::new("limits-spend")
+                            .ghost()
+                            .small()
+                            .label("Spend")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.limits = None;
+                                this.act(Act::Tab(Tab::Spend), window, cx)
+                            })),
+                    )
                     .child(
                         Button::new("limits-accounts")
                             .ghost()
