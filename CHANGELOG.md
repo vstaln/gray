@@ -91,6 +91,7 @@
 - **The voice waveform is mirrored and has twice the detail.** It fades at both ends and glows brighter the louder you speak. With text already in the input box, it gets its own row below the text instead of being squeezed against the edge.
 
 ### Fixed
+- **`/redo` works right after you resume a chat.** It used to say there was nothing to redo until you had sent a message.
 - **Typing no longer answers a question that appears in the desktop app.** The next space could press the first option, even Allow on a permission request. What you were typing stays in the message box.
 - **A picture that cannot be found says so** in the desktop app instead of leaving a gap.
 - **You can type your own answer on a question card** in the desktop app.

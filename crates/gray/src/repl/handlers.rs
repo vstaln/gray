@@ -382,14 +382,14 @@ pub(crate) async fn handle_redo(
     pending_history: &mut std::sync::Arc<Vec<Message>>,
     tui: Option<&crate::composer::SharedTui>,
 ) {
-    let Some(ag) = agent.as_mut() else {
-        say(tui, "nothing to redo");
-        return;
-    };
+    let mut messages = agent
+        .as_ref()
+        .map_or(pending_history.as_slice(), |a| a.messages())
+        .to_vec();
     let sid = session_state
         .as_ref()
         .map(|s| s.session_id.as_str().to_string());
-    let Some(redo) = crate::snapshot::redo(sid.as_deref(), ag.messages().len()).await else {
+    let Some(redo) = crate::snapshot::redo(sid.as_deref(), messages.len()).await else {
         say(
             tui,
             "nothing to redo (/redo only works after /undo, before your next message)",
@@ -404,10 +404,11 @@ pub(crate) async fn handle_redo(
             }
         }
     }
-    let mut messages = ag.messages().to_vec();
     messages.extend(redo.dropped.iter().cloned());
     std::sync::Arc::make_mut(pending_history).extend(redo.dropped.iter().cloned());
-    ag.set_messages(messages);
+    if let Some(agent) = agent {
+        agent.set_messages(messages);
+    }
     let files = match redo.files {
         0 => String::new(),
         1 => " · put 1 file back".to_string(),
