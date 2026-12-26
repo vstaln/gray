@@ -59,7 +59,7 @@ build() {
             RUSTFLAGS='-L /usr/lib' nice -n 19 cargo zigbuild --release --locked --target x86_64-unknown-linux-gnu.2.39 >&2
             ln $src/target/x86_64-unknown-linux-gnu/release/gray-gui $src/out/
         fi
-        tar -C $src/out -cf - ." > "$2/build.tar" || { rm -f "$2/build.tar"; return 1; }
+        tar -C $src/out -I 'zstd -T0 -12' -cf - ." > "$2/build.tar" || { rm -f "$2/build.tar"; return 1; }
     tar -C "$2" -xf "$2/build.tar" && rm "$2/build.tar"
 }
 
