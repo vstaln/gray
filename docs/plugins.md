@@ -74,6 +74,11 @@ v1 methods (unclaimed = no IPC):
 
 - `input/submit` — `{"text","session"}` → `{text}` rewrite,
   `{handled: true}` swallow (no turn, nothing recorded), else pass.
+- `input/mention` — `{"query","session"}` → `{"items": [{"label", "detail"?,
+  "insert"?}]}`. Asked when the word at the caret starts with `@`; `query` is
+  that word without the `@`. gray lists the items in the given order, and
+  accepting one replaces the word with `insert` (default `label`). A `label`
+  that is the path of an image, PDF, video or audio file is attached instead.
 - `agent/before_start` — `{"session"}` → `{text}` appended to history as a
   user message before the turn's first request.
 - `context/build` — `{"messages","session"}` → `{"messages":[...]}`
@@ -93,10 +98,16 @@ capability, which the user grants at install (`gray plugin capabilities`):
   (`host/notice`, `host/notify`).
 - `host/run`: run an agent turn as the user, with their model, credentials
   and budget; `host/complete` completes text with their model and
-  `host/inject` puts a message in the conversation.
+  `host/inject` puts a message in the conversation. `host/new_session` leaves
+  an idle conversation (its id in `session`) for a new one that starts with
+  `text`; it answers `{"ok": false}` if that conversation is no longer open.
+- `host/status`: set this plugin's status text (`key`, `text`). An optional
+  `items` list replaces what the plugin shows in `/jobs`: each has `id`,
+  `title` and `started_at` (Unix seconds), and may have `session`,
+  `updated_at`, `detail`, `output` and `stop`, the slash command that ends it.
 - `host/sessions`: list running gray sessions (ids, pids, cwd and title).
 - `host/restart`: restart gray on the binary on disk, resuming the
-  conversation.
+  conversation. `cwd` (an absolute path) restarts it in that directory.
 - `host/link_rules` (capability `host.links`): turn matching transcript
   text into links; a rule's URL must start with `http://` or `https://`.
 
@@ -235,13 +246,171 @@ A manifest can bind keys in the input box to a plugin command:
 ```
 
 Pressing a key runs the plugin's CLI argv followed by `argv`. While it runs,
-the input box shows `busy` above it and a blinking prompt glyph, and Esc
-kills it. Trimmed stdout is inserted at the caret. A non-zero exit or empty
+the input box shows `busy` in place of the placeholder (or on its own row below
+the draft) and a blinking prompt glyph, and Esc kills it. The last
+stderr line replaces `busy`: `text<TAB>hint`, where trailing `▁`–`█` characters
+in `text` are drawn as a mirrored waveform, two per cell. Trimmed stdout is inserted at the caret. A non-zero exit or empty
 output shows the last line of stderr as an error. Keys already bound in
 `keybindings.json` win over plugin keys. An action with `"on": "turn_end"`
 also starts by itself after each finished answer, with the answer text in
 `GRAY_TURN_TEXT`; it ends silently on exit 0, and any key press kills it. The plugin needs a CLI entry
 (`cli_argv` in the lock), and actions load at startup.
+
+The desktop app runs the same actions, except `turn_end`. An action with an
+`id` and a `title` gets a button in the message box, drawn from `icon`, the
+text of an SVG whose shape is used and whose colors are ignored. A leading `●`
+in the status draws a steady mark; without it a spinner turns. The app sends
+`stop` on stdin when the user finishes. It cannot report key releases and says
+so with `GRAY_ACTION_PRESS=1`.
+
+## Pages
+
+A plugin can add pages to the desktop app. Each one gets a row in the sidebar,
+which can be moved or switched off under Settings, Layout:
+
+```json
+"pages": [
+  {"id": "today", "title": "Today", "description": "Your todos, events and habits",
+   "icon": "check", "argv": ["page", "today"]}
+]
+```
+
+The app runs the plugin's CLI argv followed by `argv`, every 3 seconds while the
+page is open and every minute otherwise, and draws the JSON it prints:
+
+```json
+{"version": 1, "about": "Thursday 24 December", "badge": 2, "notice": "Two things are due",
+ "seen": ["page", "seen"],
+ "actions": [{"label": "Add", "draft": "Add a todo: "}],
+ "sections": [{"title": "Today", "empty": "Nothing planned for today.", "rows": [
+   {"id": "t1", "title": "Call the bank", "detail": "due 15:00", "tone": "warn",
+    "text": "Longer text, as markdown", "on": true, "toggle": ["page", "off", "t1"],
+    "actions": [{"label": "Delete", "argv": ["page", "drop", "t1"], "confirm": "Delete for good"}]}]}]}
+```
+
+An action runs `argv`, starts a new chat with `draft` typed in, or opens the chat
+named by `session`. `confirm` asks for a second click and `primary` makes the
+button stand out. `badge` is the number beside the sidebar row. When it rises
+while the app is in the background, `notice` is sent as a notification. `seen`
+runs when the page is opened. Every call must finish within 20 seconds.
+
+A row can start with a picture. `"logo"` names a brand the app has a drawing for,
+such as `claude`, `grok` or `openclaw`, and `"icon"` names one of the app's own
+icons, which is also used when the app does not know the logo.
+
+With `"place": "settings"` the page is drawn where the plugin is opened on the
+Plugins page, and gets no sidebar row. It only runs while that is open. On any
+page, `"fold": true` on a section with a `title` starts
+it closed, and an action with `"edit": "current text"` opens a text box and adds
+what was typed to the end of `argv`. The box stays open if the command fails.
+
+`"chat": ["page", "chat"]` runs with `GRAY_SESSION_ID` set for each open chat and
+can answer `{"version": 1, "strip": {"icon": "check", "title": "Goal", "count":
+"2 of 5", "step": "Now: tests", "rows": [], "actions": []}}`, drawn as a folded
+strip above the message box. With `"chat_in": "general"` it is only asked for the
+General chat.
+
+### Other places
+
+`place` puts a page somewhere else in the window. All of them are drawn from the
+same JSON.
+
+| `place` | Where | Session and folder |
+| --- | --- | --- |
+| none | a page with a row in the sidebar | none, home folder |
+| `settings` | inside the plugin on the Plugins page | none, home folder |
+| `settings:general`, `settings:layout`, `settings:appearance`, `settings:accounts` | at the end of that tab of Settings, under the plugin's name | none, home folder |
+| `sidebar` | a folded section under the chat list | none, home folder |
+| `pane` | a tab in the side pane | those of the chat |
+| `welcome` | under the message box of an empty chat | those of the chat |
+| `reply` | one line under the last finished reply: `about` and `actions` | those of the chat |
+
+"Those of the chat" means that `GRAY_SESSION_ID` is set, once the chat has one,
+and that the program runs in the chat's folder. A chat on another machine runs
+it in the home folder. A `reply` page is asked once for each reply, when it ends
+or when an old chat is opened. The others run only while they can be seen. One
+that fails, hangs or prints something else shows nothing. Only a `pane` tab says
+so, because you opened it yourself. `badge`, `notice` and `seen` belong to
+sidebar pages.
+
+`"message": 3` on a row or an action jumps to your third message in the chat.
+
+A `composer_actions` entry can have a `place` too. `"message"` puts it in the
+menu of each message and gives it that message's text on stdin. `"command"`
+lists it in the palette (Ctrl+K). Anything it prints goes into the message box.
+
+Everyone can hide or move all of these under Settings, Layout, or by id,
+`plugin.<plugin>.<id>`, with `show` and `order` in `settings.json`.
+
+### Example: your messages in the side pane
+
+This one file lists what you wrote in the chat and jumps to a message when you
+click it. Save it as `gray-mine`, run `chmod +x gray-mine`, then
+`gray plugin install ./gray-mine`.
+
+```python
+#!/usr/bin/env python3
+import json, os, subprocess, sys
+
+MANIFEST = {
+    "name": "mine", "display_name": "My messages", "version": "0.1.0",
+    "protocol": "1.0", "tools": [], "hooks": [],
+    "pages": [{"id": "list", "title": "Mine", "icon": "message",
+               "place": "pane", "argv": ["page"]}],
+}
+
+def messages():
+    session = os.environ.get("GRAY_SESSION_ID")
+    if not session:
+        return []
+    ask = json.dumps({"type": "history", "id": 1, "session": session})
+    said = subprocess.run(["gray", "--stdio", "--bare"], input=ask + "\n",
+                          capture_output=True, text=True).stdout
+    for row in map(json.loads, said.splitlines()):
+        if row["type"] == "result":
+            return [i["text"] for i in row["items"] if i["kind"] == "user"]
+    return []
+
+if sys.argv[1:] == ["manifest"]:
+    print(json.dumps(MANIFEST))
+elif sys.argv[1:] == ["page"]:
+    rows = [{"id": str(n), "title": " ".join(text.split())[:80], "message": n}
+            for n, text in enumerate(messages(), 1)]
+    print(json.dumps({"version": 1, "sections": [
+        {"title": "Your messages", "empty": "Nothing sent yet.", "rows": rows}]}))
+else:
+    for line in sys.stdin:
+        ask = json.loads(line)
+        if ask.get("method") == "plugin/shutdown":
+            break
+        if "id" in ask:
+            known = ask["method"] == "plugin/manifest"
+            answer = {"result": MANIFEST} if known else {
+                "error": {"code": -32601, "message": "unknown method"}}
+            print(json.dumps({"id": ask["id"], **answer}), flush=True)
+```
+
+### Changing Gray's own look and layout
+
+The desktop app reads `~/.gray/gui/settings.json` again when it changes, so a
+plugin changes the theme, the sidebar or anything else listed in
+[customization.md](customization.md) by writing that file. Read it first and keep
+what you do not change, then replace it in one step:
+
+```python
+import json, os, pathlib
+
+path = pathlib.Path.home() / ".gray/gui/settings.json"
+prefs = json.loads(path.read_text()) if path.exists() else {}
+prefs.setdefault("show", {})["edits"] = False
+new = path.with_suffix(".new")
+new.write_text(json.dumps(prefs, indent=2))
+os.replace(new, path)
+```
+
+Which plugins are trusted and what they are allowed to do is not in this file.
+Only the person using Gray changes that, on the Plugins page or with
+`gray plugin`.
 
 ## Settings
 

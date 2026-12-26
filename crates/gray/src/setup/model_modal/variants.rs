@@ -102,8 +102,9 @@ pub(crate) fn wire_model_for(config: &Config) -> Option<String> {
     let model = config.model.as_deref()?;
 
     let rows = canonical_model_rows(config);
+    let scope = super::super::variants::models_scope(config);
     let fast = config.fast_mode == Some(true);
-    if let Some(shape) = super::super::variants::row_shape(model)
+    if let Some(shape) = super::super::variants::row_shape(&scope, model)
         && !shape.variants.is_empty()
     {
         let parts = selection_parts(&shape, &config.model_parts);
@@ -140,7 +141,8 @@ pub(crate) fn composite_label_for(config: &Config) -> Option<String> {
 
 pub(crate) fn composite_label_parts_for(config: &Config) -> Option<Vec<(String, Option<usize>)>> {
     let model = config.model.as_deref()?;
-    let shape = super::super::variants::row_shape(model)?;
+    let scope = super::super::variants::models_scope(config);
+    let shape = super::super::variants::row_shape(&scope, model)?;
     let name = load_provider_names(config)
         .into_iter()
         .find(|(id, _)| id == model)
@@ -161,6 +163,7 @@ pub(super) fn load_provider_names(config: &Config) -> Vec<(String, String)> {
 }
 
 pub(super) fn variant_owner(
+    scope: &str,
     wire: &str,
     known: &[(String, String)],
 ) -> Option<(String, ModelVariantRef)> {
@@ -169,7 +172,7 @@ pub(super) fn variant_owner(
     }
     let alt = wire.replace('+', "--");
     known.iter().find_map(|(id, _)| {
-        let shape = super::super::variants::row_shape(id)?;
+        let shape = super::super::variants::row_shape(scope, id)?;
         let v = shape
             .variants
             .iter()
@@ -231,7 +234,9 @@ pub(crate) fn canonicalize_effort_variant(
 ) -> Option<(String, Option<String>, bool)> {
     let model = config.model.clone()?;
 
-    if let Some((row, v)) = variant_owner(&model, known) {
+    if let Some((row, v)) =
+        variant_owner(&super::super::variants::models_scope(config), &model, known)
+    {
         config.model = Some(row.clone());
         if let Some(e) = &v.effort
             && std::env::var_os("GRAY_THINKING_EFFORT").is_none()

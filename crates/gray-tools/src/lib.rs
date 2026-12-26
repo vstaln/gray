@@ -72,9 +72,11 @@ static ALIASES: &[(&str, &str)] = &[
     ("script", "command"),
     ("shell_command", "command"),
     ("command_line", "command"),
+    ("timeout_sec", "timeout"),
     ("timeout_secs", "timeout"),
     ("timeout_seconds", "timeout"),
     ("timeoutSec", "timeout"),
+    ("timeoutSeconds", "timeout"),
     ("duration", "seconds"),
     ("secs", "seconds"),
 ];
@@ -274,6 +276,14 @@ impl ToolExecutor for Registry {
 
     fn cancel_background(&self, ctx: &ToolContext, id: &str) -> bool {
         self.bash().is_some_and(|bash| bash.cancel_job(ctx, id))
+    }
+
+    fn has_foreground_command(&self) -> bool {
+        self.bash().is_some_and(|bash| bash.has_foreground())
+    }
+
+    fn background_foreground_commands(&self) -> bool {
+        self.bash().is_some_and(|bash| bash.background_foreground())
     }
 
     fn execute(

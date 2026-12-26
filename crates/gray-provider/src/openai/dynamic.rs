@@ -152,7 +152,7 @@ pub(super) async fn send_dynamic_json_once(
         {
             snippet.push_str(&String::from_utf8_lossy(&chunk));
             if snippet.len() > MAX_DYNAMIC_ERROR_BYTES {
-                snippet.truncate(MAX_DYNAMIC_ERROR_BYTES);
+                snippet.truncate(snippet.floor_char_boundary(MAX_DYNAMIC_ERROR_BYTES));
                 break;
             }
         }

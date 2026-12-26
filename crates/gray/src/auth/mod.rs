@@ -1,4 +1,5 @@
 pub mod broker;
+pub mod chat_account;
 pub mod keys;
 pub mod store;
 

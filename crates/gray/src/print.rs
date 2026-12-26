@@ -185,7 +185,9 @@ pub fn render_event_with_context<W: Write>(
             }
             w.flush()
         }
-        AgentEvent::StepUsage { .. } | AgentEvent::PrefixChanged { .. } => Ok(()),
+        AgentEvent::StepUsage { .. }
+        | AgentEvent::PrefixChanged { .. }
+        | AgentEvent::Compacting => Ok(()),
 
         AgentEvent::Compacted {
             tokens_before,
@@ -193,6 +195,7 @@ pub fn render_event_with_context<W: Write>(
             messages_before,
             messages_after,
             reason,
+            ..
         } => {
             meta(
                 w,
@@ -693,6 +696,7 @@ impl JsonOutput {
                 id,
                 output,
                 is_error,
+                ..
             } => {
                 if let Some(name) = self.tools.remove(id) {
                     row["label"] = self.display_name(&name).into();
@@ -962,8 +966,35 @@ const QUOTA_PROBE_EVERY: Duration = Duration::from_secs(15 * 60);
 
 const MAX_QUOTA_PROBES: u16 = 1000;
 
-const CONTINUE_AFTER_QUOTA: &str =
-    "Your usage limit has reset. Continue the task where you left off.";
+const ACCOUNT_CHECK_EVERY: Duration = Duration::from_secs(15);
+
+const EARLY_RESUME_GAP: Duration = Duration::from_secs(10 * 60);
+
+async fn account_freed(provider: &str, last: Option<std::time::Instant>) {
+    let mut were_out = false;
+    loop {
+        tokio::time::sleep(ACCOUNT_CHECK_EVERY).await;
+        let id = provider.to_string();
+        let free = tokio::task::spawn_blocking(move || crate::setup::accounts::any_free(&id)).await;
+        match free {
+            Ok(Some(true))
+                if were_out || last.is_none_or(|at| at.elapsed() >= EARLY_RESUME_GAP) =>
+            {
+                return;
+            }
+            Ok(Some(true)) => {}
+            Ok(Some(false)) => were_out = true,
+            _ => std::future::pending().await,
+        }
+    }
+}
+
+const MAX_EMPTY_REPLIES: u8 = 2;
+
+const EMPTY_REPLY_NUDGE: &str =
+    "Your last reply was empty. Continue the task, or answer in text if it is finished.";
+
+const CONTINUE_AFTER_QUOTA: &str = "You can continue now. Pick up the task where you left off.";
 
 fn quota_resume_wait(error: &anyhow::Error) -> Option<Duration> {
     let core = error.downcast_ref::<gray_core::error::CoreError>()?;
@@ -974,6 +1005,22 @@ fn quota_resume_wait(error: &anyhow::Error) -> Option<Duration> {
         } => Some(*wait),
         _ => None,
     }
+}
+
+fn ends_with_text(messages: &[Message]) -> bool {
+    messages.last().is_some_and(|m| {
+        m.role == gray_core::message::Role::Assistant && !m.text_content().trim().is_empty()
+    })
+}
+
+fn is_empty_reply(error: &anyhow::Error) -> bool {
+    error.chain().any(|e| {
+        matches!(
+            e.downcast_ref::<gray_core::error::CoreError>(),
+            Some(gray_core::error::CoreError::Provider(why))
+                if why.starts_with(gray_core::error::EMPTY_REPLY)
+        )
+    })
 }
 
 fn is_cancelled(error: &anyhow::Error) -> bool {
@@ -1229,6 +1276,7 @@ async fn run_print_inner(
         }
     }
     agent.set_max_steps(config.max_turns);
+    agent.set_retry_quota(!config.bare);
     if let Some(meter) = meter {
         agent = agent.map_provider(|provider| meter.wrap(provider));
     }
@@ -1255,12 +1303,13 @@ async fn run_print_inner(
 
     let checkpointed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(initial_count));
     let checkpoint_failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let saved_revision = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(history_revision));
     agent.set_checkpoint(Some(session_checkpoint(
         store.clone(),
         session_id.clone(),
         checkpointed.clone(),
         checkpoint_failed.clone(),
-        history_revision,
+        saved_revision.clone(),
     )));
     if let Some(rx) = &steer_rx {
         let rx = rx.clone();
@@ -1293,6 +1342,23 @@ async fn run_print_inner(
         }
     }
     log::debug!(target: "gray_timing", "spawn_to_ready_ms={}", crate::turn_caps::process_start().elapsed().as_millis());
+
+    let trajectory = config.trajectory.as_ref().map(|path| {
+        std::sync::Mutex::new(crate::trajectory::Trajectory::new(
+            path.clone(),
+            session_id.as_str(),
+            config.model.as_deref(),
+            config.thinking_effort.clone(),
+            agent.system_prompt(),
+            agent.tool_defs(),
+        ))
+    });
+    let record_user = |message: &Message| {
+        if let Some(mut t) = trajectory.as_ref().and_then(|t| t.lock().ok()) {
+            t.user(message);
+        }
+    };
+    record_user(&user_msg);
 
     let sigint_cancel = cancel.clone();
     let sigint_task = tokio::spawn(async move {
@@ -1329,6 +1395,9 @@ async fn run_print_inner(
                 None => turn_usage = Some(*usage),
             }
         }
+        if let Some(mut t) = trajectory.as_ref().and_then(|t| t.lock().ok()) {
+            t.event(ev);
+        }
         if render_err.is_some() {
             return;
         }
@@ -1360,6 +1429,8 @@ async fn run_print_inner(
     let exec = agent.executor_handle();
     let mut quota_resumes: u8 = 0;
     let mut quota_probes: u16 = 0;
+    let mut freed_at = None;
+    let mut empty_replies: u8 = 0;
     loop {
         if cancel.is_cancelled() {
             break;
@@ -1370,8 +1441,25 @@ async fn run_print_inner(
             wall_expired.store(true, std::sync::atomic::Ordering::Relaxed);
             break;
         }
+        let empty = match &run_result {
+            Ok(events) => !events.is_empty() && !ends_with_text(agent.messages()),
+            Err(error) => is_empty_reply(error),
+        };
+        if empty && empty_replies < MAX_EMPTY_REPLIES {
+            empty_replies += 1;
+            let nudge = Message::user_injected(EMPTY_REPLY_NUDGE);
+            record_user(&nudge);
+            run_result = agent
+                .run_streaming(nudge, ctx.clone(), &mut on_event)
+                .await
+                .map_err(map_err);
+            continue;
+        }
         if let Err(error) = &run_result {
             observe_quota(&config.provider_id, error);
+            if config.bare {
+                break;
+            }
             let Some(reset_in) = quota_resume_wait(error) else {
                 break;
             };
@@ -1419,6 +1507,9 @@ async fn run_print_inner(
             }
             tokio::select! {
                 _ = tokio::time::sleep(wait) => {}
+                _ = account_freed(&config.provider_id, freed_at) => {
+                    freed_at = Some(std::time::Instant::now());
+                }
                 _ = cancel.cancelled() => break,
             }
             if json_turn.is_some() {
@@ -1433,12 +1524,10 @@ async fn run_print_inner(
             } else {
                 eprintln!("Usage limit reset \u{b7} continuing the session");
             }
+            let go_on = Message::user(CONTINUE_AFTER_QUOTA);
+            record_user(&go_on);
             run_result = agent
-                .run_streaming(
-                    gray_core::message::Message::user(CONTINUE_AFTER_QUOTA),
-                    ctx.clone(),
-                    &mut on_event,
-                )
+                .run_streaming(go_on, ctx.clone(), &mut on_event)
                 .await
                 .map_err(map_err);
             continue;
@@ -1473,12 +1562,10 @@ async fn run_print_inner(
             .map(|n| format!("{}\n{n}", crate::composer::transcript::BG_NOTICE_MARKER))
             .collect::<Vec<_>>()
             .join("\n\n");
+        let notice = Message::user_injected(text);
+        record_user(&notice);
         run_result = agent
-            .run_streaming(
-                gray_core::message::Message::user_injected(text),
-                ctx.clone(),
-                &mut on_event,
-            )
+            .run_streaming(notice, ctx.clone(), &mut on_event)
             .await
             .map_err(map_err);
     }
@@ -1506,12 +1593,21 @@ async fn run_print_inner(
     }
 
     let checkpoint_failed = checkpoint_failed.load(std::sync::atomic::Ordering::Relaxed);
-    let rewritten = agent.history_revision() != history_revision || checkpoint_failed;
+    let saved_revision = saved_revision.load(std::sync::atomic::Ordering::Relaxed);
+    let rewritten = agent.history_revision() != saved_revision || checkpoint_failed;
     let persist_from = if checkpoint_failed {
         0
+    } else if saved_revision != history_revision {
+        checkpointed.load(std::sync::atomic::Ordering::Relaxed)
     } else {
         initial_count.max(checkpointed.load(std::sync::atomic::Ordering::Relaxed))
     };
+    crate::spend::record(
+        session_id.as_str(),
+        &config.provider_id,
+        agent.provider_handle().model_id(),
+        turn_usage,
+    );
     let persist_result = append_new_messages(
         &store,
         &session_id,
@@ -1594,19 +1690,35 @@ fn session_checkpoint(
     sid: SessionId,
     done: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     failed: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    history_revision: u64,
+    saved: std::sync::Arc<std::sync::atomic::AtomicU64>,
 ) -> gray_core::agent::CheckpointHook {
     let store = std::sync::Arc::new(store);
     std::sync::Arc::new(move |msgs: &[Message], rev: u64| {
         use std::sync::atomic::Ordering::Relaxed;
-        let from = done.load(Relaxed);
-        let fresh = if rev == history_revision && !failed.load(Relaxed) && from <= msgs.len() {
+        let rewritten = rev != saved.load(Relaxed);
+        let from = if rewritten { 0 } else { done.load(Relaxed) };
+        let fresh = if !failed.load(Relaxed) && from <= msgs.len() {
             msgs[from..].to_vec()
         } else {
             Vec::new()
         };
         let (store, sid, done, failed) = (store.clone(), sid.clone(), done.clone(), failed.clone());
+        let saved = saved.clone();
         Box::pin(async move {
+            if rewritten {
+                if failed.load(Relaxed) {
+                    return;
+                }
+                let whole: Vec<Message> = fresh.iter().map(redact_message).collect();
+                match store.append_compaction_replacement(&sid, &whole).await {
+                    Ok(()) => {
+                        done.store(whole.len(), Relaxed);
+                        saved.store(rev, Relaxed);
+                    }
+                    Err(_) => failed.store(true, Relaxed),
+                }
+                return;
+            }
             for m in &fresh {
                 if store.append(&sid, &redact_message(m)).await.is_err() {
                     failed.store(true, Relaxed);

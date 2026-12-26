@@ -58,8 +58,13 @@ pub fn format_tool_result_plain_with_context(
     if lines.is_empty() {
         return String::new();
     }
+    let width = crossterm::terminal::size()
+        .map(|(w, _)| w as usize)
+        .unwrap_or(120)
+        .max(60)
+        .saturating_sub(2);
     let mut out = String::new();
-    for l in lines {
+    for l in lines.into_iter().flat_map(|l| wrap_body_line(l, width)) {
         out.push_str(&line_to_ansi(&l));
         out.push('\n');
     }

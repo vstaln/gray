@@ -390,7 +390,7 @@ impl Usage {
         let mut input = get("inputTokens", "input_tokens");
         let output = get("outputTokens", "output_tokens");
         let mut total = get("totalTokens", "total_tokens");
-        let cached = [
+        let cached_opt = [
             "cached_tokens",
             "cachedTokens",
             "cachedReadTokens",
@@ -403,8 +403,8 @@ impl Usage {
         .or_else(|| {
             v.pointer("/input_tokens_details/cached_tokens")
                 .and_then(Value::as_u64)
-        })
-        .unwrap_or(0);
+        });
+        let cached = cached_opt.unwrap_or(0);
         if input == 0 && output == 0 && total == 0 {
             if used == 0 {
                 return None;
@@ -415,7 +415,7 @@ impl Usage {
             input = input.saturating_add(cached);
         }
         let mut extra = v.clone();
-        if cached > 0 {
+        if let Some(cached) = cached_opt {
             if let Some(obj) = extra.as_object_mut() {
                 obj.insert("cached_tokens".to_string(), json!(cached));
             } else {
@@ -438,10 +438,7 @@ impl Usage {
     }
 
     pub fn set_cached_tokens(&mut self, cached: u64) {
-        if cached == 0 {
-            if let Some(obj) = self.extra.as_object_mut() {
-                obj.remove("cached_tokens");
-            }
+        if cached == 0 && self.extra.get("cached_tokens").is_none() {
             return;
         }
         if let Some(obj) = self.extra.as_object_mut() {

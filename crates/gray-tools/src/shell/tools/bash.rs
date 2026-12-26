@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use gray_core::agent::{Tool, ToolContext, ToolOutput};
 use gray_core::message::ToolDef;
+use gray_core::tool_out::inline_bytes;
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
@@ -14,7 +15,6 @@ use crate::shell::contract::EXIT_STDIO_GRACE_MS;
 use crate::shell::contract::{
     BARE_TIMEOUT_SECS, DEFAULT_TIMEOUT_SECS, DETACHED_DRAIN_TIMEOUT, MAX_TIMEOUT_SECS,
     PUMP_DRAIN_TIMEOUT, PumpSummary, SLEEP_SLACK_SECS, TERM_KILL_GRACE, VIEW_BUDGET_LINES, View,
-    inline_budget_bytes,
 };
 use crate::shell::exit::exit_report;
 use crate::shell::fence::fence;
@@ -26,7 +26,9 @@ use crate::shell::view::{
 };
 use crate::view::Attached;
 
-const READ_CHUNK: u64 = 4 * 1024;
+const READ_CHUNK: u64 = 16 * 1024;
+const DISK_VIEW_MAX_BYTES: u64 = 1024 * 1024;
+const SLOW_COMMAND: Duration = Duration::from_secs(30);
 use crate::{fail, get_opt_u64, get_str, resolve_path};
 
 mod jobs;
@@ -57,11 +59,23 @@ impl BashTool {
     pub fn cancel_job(&self, ctx: &ToolContext, id: &str) -> bool {
         self.jobs.cancel_running(ctx, id)
     }
+
+    pub fn has_foreground(&self) -> bool {
+        self.foreground.is_running()
+    }
+
+    pub fn background_foreground(&self) -> bool {
+        let any = self.foreground.is_running();
+        self.foreground.detach_all();
+        any
+    }
 }
 
 #[derive(Default)]
 pub struct BashTool {
     jobs: std::sync::Arc<jobs::Jobs>,
+
+    foreground: jobs::Foreground,
 
     cwd: Mutex<BTreeMap<String, (PathBuf, PathBuf)>>,
 
@@ -94,24 +108,26 @@ impl BashTool {
             .unwrap_or_else(|| ctx.cwd.clone())
     }
 
-    fn adopt_reported_cwd(&self, ctx: &ToolContext, report: &Path) {
+    fn reported_cwd(&self, ctx: &ToolContext, report: &Path, persist: bool) -> Option<PathBuf> {
         let reported = std::fs::read_to_string(report)
             .ok()
-            .map(|text| PathBuf::from(text.trim()));
-        if let Some(dir) = reported.filter(|p| p.is_dir()) {
+            .map(PathBuf::from)
+            .filter(|p| p.is_dir());
+        let _ = std::fs::remove_file(report);
+        if persist && let Some(dir) = &reported {
             self.cwd
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .insert(session_key(ctx), (ctx.cwd.clone(), dir));
+                .insert(session_key(ctx), (ctx.cwd.clone(), dir.clone()));
         }
-        let _ = std::fs::remove_file(report);
+        reported
     }
 }
 
 impl BashTool {
     fn claim_trailing_image(
         &self,
-        ctx: &ToolContext,
+        cwd: &Path,
         tail: &str,
         always: bool,
         earlier: ToolOutput,
@@ -135,21 +151,19 @@ impl BashTool {
                 .push_str(&format!("\n[not run: `{}` ({why})]", tail.trim()));
             return out;
         }
-        let cwd = self.session_cwd(ctx);
-        match image_paths(tail).and_then(|paths| claim_images(&paths, &cwd)) {
-            Some(mut shown) => {
+        match claim_images(&image_paths(tail).unwrap_or_default(), cwd) {
+            Ok(mut shown) => {
                 if earlier.content.trim() != "no output" {
                     shown.content.push_str("\n\n");
                     shown.content.push_str(&earlier.content);
                 }
                 shown
             }
-            None => {
+            Err(why) => {
                 let mut out = earlier;
-                out.content.push_str(&format!(
-                    "\n[not run: `{}` (no viewable file)]",
-                    tail.trim()
-                ));
+                out.content
+                    .push_str(&format!("\n[not run: `{}` ({why})]", tail.trim()));
+                out.is_error = true;
                 out
             }
         }
@@ -171,25 +185,101 @@ impl Tool for BashTool {
     }
 
     async fn execute(&self, ctx: &ToolContext, args: Value) -> ToolOutput {
+        let ignored = ignored_arguments(&args);
+        let millis = args
+            .get("timeout")
+            .and_then(Value::as_u64)
+            .filter(|n| in_milliseconds(*n));
+        let mut out = self.run(ctx, args).await;
+        if let Some(n) = millis {
+            out.content.push_str(&format!(
+                "\n[timeout {n} was read as milliseconds: {}s]",
+                timeout_seconds(n)
+            ));
+        }
+        if let Some(names) = ignored {
+            out.content
+                .push_str(&format!("\n[ignored unknown arguments: {names}]"));
+        }
+        out
+    }
+}
+
+fn accepted_arguments() -> String {
+    format!(
+        "Accepted: `command` (string, required), `timeout` (integer seconds, 1 to {MAX_TIMEOUT_SECS})"
+    )
+}
+
+fn in_milliseconds(timeout: u64) -> bool {
+    timeout >= 10_000 && timeout.is_multiple_of(1000)
+}
+
+fn timeout_seconds(timeout: u64) -> u64 {
+    let secs = if in_milliseconds(timeout) {
+        timeout / 1000
+    } else {
+        timeout
+    };
+    secs.min(MAX_TIMEOUT_SECS)
+}
+
+fn ignored_arguments(args: &Value) -> Option<String> {
+    let names: Vec<String> = args
+        .as_object()?
+        .keys()
+        .filter(|k| !matches!(k.as_str(), "command" | "timeout" | "description"))
+        .map(|k| format!("`{k}`"))
+        .collect();
+    (!names.is_empty()).then(|| names.join(", "))
+}
+
+fn bad_arguments(why: &str) -> ToolOutput {
+    fail(format!("{why}. {}", accepted_arguments()))
+}
+
+impl BashTool {
+    async fn run(&self, ctx: &ToolContext, args: Value) -> ToolOutput {
         if !args.is_object() {
-            return fail("bash arguments must be an object".into());
+            return bad_arguments("bash arguments must be an object");
+        }
+        if let Some(obj) = args.as_object() {
+            if let Some(key) = ["cwd", "workdir", "working_directory"]
+                .into_iter()
+                .find(|k| obj.contains_key(*k))
+            {
+                return bad_arguments(&format!(
+                    "unsupported argument '{key}': use `cd DIR && ...` inside `command`"
+                ));
+            }
+            if obj.get("run_in_background").and_then(Value::as_bool) == Some(true) {
+                return bad_arguments(
+                    "unsupported argument 'run_in_background': start detached processes in their own call with `nohup CMD > /tmp/name.log 2>&1 &`",
+                );
+            }
         }
         let command = match get_str(&args, "command") {
             Ok(c) if !c.trim().is_empty() => c,
-            Ok(_) => return fail("command must be non-empty".into()),
-            Err(e) => return e,
+            Ok(_) => return bad_arguments("command must be non-empty"),
+            Err(e) => return bad_arguments(&e.content),
         };
         if let Some(out) = self.jobs.intercept_stop(ctx, &command).await {
             return out;
         }
         let explicit = match get_opt_u64(&args, "timeout") {
-            Ok(v) => v.map(|s| s.clamp(1, MAX_TIMEOUT_SECS)),
-            Err(e) => return e,
+            Ok(Some(0)) => return bad_arguments("invalid argument 'timeout': must be at least 1"),
+            Ok(v) => v.map(timeout_seconds),
+            Err(e) => return bad_arguments(&e.content),
         };
         if ctx.cancel.is_cancelled() {
             return fail("command not started: cancelled".into());
         }
-        let cwd = self.session_cwd(ctx);
+        let detach = jobs_enabled();
+        let cwd = if detach {
+            self.session_cwd(ctx)
+        } else {
+            ctx.cwd.clone()
+        };
         if let Some(out) = image_command(&command, &cwd) {
             return out;
         }
@@ -201,7 +291,6 @@ impl Tool for BashTool {
             None => (command, None),
         };
 
-        let detach = jobs_enabled();
         let default = if detach {
             DEFAULT_TIMEOUT_SECS
         } else {
@@ -246,32 +335,37 @@ impl Tool for BashTool {
             spawned,
             #[cfg(not(windows))]
             guard,
-            detach.then_some(&*self.jobs),
+            detach.then_some((&*self.jobs, &self.foreground)),
             cwd_report.clone(),
             ps_report,
         )
         .await;
 
-        self.adopt_reported_cwd(ctx, &cwd_report);
-
+        let persist = detach && !gray_core::parallel::in_batch();
+        let final_cwd = self.reported_cwd(ctx, &cwd_report, persist);
         if let Some((tail, always)) = image_tail {
-            return self.claim_trailing_image(ctx, &tail, always, out);
+            return self.claim_trailing_image(
+                final_cwd.as_deref().unwrap_or(&cwd),
+                &tail,
+                always,
+                out,
+            );
         }
         out
     }
 }
 
 fn tool_def(jobs: bool) -> ToolDef {
-    const VIEW: &str =
-        "`cat` an image, video, PDF or audio path (as the whole command) to view it.";
+    const VIEW: &str = "Long output keeps its start and end with the full log path on disk. To see an image, PDF, video or audio file, run `cat PATH` as the whole command: the file itself is shown to you, with no conversion needed.";
     if !jobs {
         return ToolDef::new(
             "bash",
             format!(
-                "Run a shell command. At `timeout` it is stopped with everything it started. {VIEW}"
+                "Run a non-interactive shell command (no `-i` flags). Calls in one reply run concurrently, so put dependent steps in one command or a later reply; never `sleep` to wait for another call. Each starts in the original directory. `timeout` is in seconds (default {BARE_TIMEOUT_SECS}, max {MAX_TIMEOUT_SECS}): run builds and tests in the foreground with a larger `timeout` if needed; at `timeout` it is stopped with everything it started, so start background servers in their own call with `nohup CMD > /tmp/name.log 2>&1 &`. {VIEW}"
             ),
             json!({
                 "type": "object",
+                "required": ["command"],
                 "properties": {
                     "command": {"type": "string"},
                     "timeout": {"type": "integer", "description": format!("Seconds (default {BARE_TIMEOUT_SECS}, max {MAX_TIMEOUT_SECS})")}
@@ -284,11 +378,13 @@ fn tool_def(jobs: bool) -> ToolDef {
     ToolDef::new(
         "bash",
         format!(
-            "Run a shell command. Calls in one turn run concurrently. \
-             A command still running at `timeout` moves to the background; end your turn and you are woken when it finishes. {VIEW}"
+            "Run a non-interactive shell command (no `-i` flags). Calls in one reply run concurrently from the same directory, so put dependent steps in one command or a later reply; never `sleep` to wait for another call. Only a single call persists `cd`. \
+             The user watches the output live and long output is trimmed for you, so don't pipe a slow command through `tail` or `grep`. \
+             `timeout` is in seconds (default {default}, max {MAX_TIMEOUT_SECS}); a command still running at `timeout` moves to the background; end your turn and you are woken when it finishes. {VIEW}"
         ),
         json!({
             "type": "object",
+            "required": ["command"],
             "properties": {
                 "command": {"type": "string"},
                 "timeout": {"type": "integer", "description": format!("Seconds before backgrounding (default {default}, max {MAX_TIMEOUT_SECS})")}
@@ -532,10 +628,11 @@ pub fn split_image_tail(command: &str) -> Option<ImageTail<'_>> {
 }
 
 fn image_command(command: &str, cwd: &Path) -> Option<ToolOutput> {
-    claim_images(&image_paths(command)?, cwd)
+    let shown = claim_images(&image_paths(command)?, cwd);
+    Some(shown.unwrap_or_else(|why| fail(format!("nothing to view: {why}"))))
 }
 
-fn claim_images(paths: &[String], cwd: &Path) -> Option<ToolOutput> {
+fn claim_images(paths: &[String], cwd: &Path) -> Result<ToolOutput, String> {
     let mut files: Vec<PathBuf> = Vec::with_capacity(paths.len());
     let mut failed: Vec<String> = Vec::new();
     for raw in paths {
@@ -589,7 +686,7 @@ fn claim_images(paths: &[String], cwd: &Path) -> Option<ToolOutput> {
         }
     }
     if images.is_empty() && media.is_empty() && texts.is_empty() {
-        return None;
+        return Err(failed.join("; "));
     }
     let mut content = format!("Shown: {}", shown.join(", "));
     if capped {
@@ -604,7 +701,7 @@ fn claim_images(paths: &[String], cwd: &Path) -> Option<ToolOutput> {
         content.push_str("\n\n");
         content.push_str(&t);
     }
-    Some(ToolOutput {
+    Ok(ToolOutput {
         content,
         is_error: false,
         images,
@@ -652,6 +749,7 @@ async fn wait_or_pend(secs: Option<u64>, start: Instant) {
 }
 
 struct Handoff {
+    by_user: bool,
     spawned: crate::shell::contract::Spawned,
     #[cfg(not(windows))]
     guard: crate::shell::kill::GroupGuard,
@@ -676,7 +774,7 @@ async fn settle_command(
     mut spawned: crate::shell::contract::Spawned,
     #[cfg(not(windows))] mut guard: crate::shell::kill::GroupGuard,
     pump: tokio::task::JoinHandle<crate::shell::contract::PumpSummary>,
-    handoff: bool,
+    foreground: Option<&jobs::ForegroundEntry<'_>>,
     track_group: bool,
     ps_report: Option<&std::path::Path>,
     #[cfg(unix)] last: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -691,6 +789,7 @@ async fn settle_command(
     enum Cause {
         Exit,
         Timeout,
+        Detach,
         Cancel,
     }
     let mut exited: Option<std::process::ExitStatus> = None;
@@ -711,10 +810,18 @@ async fn settle_command(
                 _ => Cause::Timeout,
             }
         }
+        _ = async {
+            match foreground {
+                Some(entry) => entry.detached().await,
+                None => std::future::pending().await,
+            }
+        } => Cause::Detach,
         _ = ctx.cancel.cancelled() => Cause::Cancel,
     };
-    if handoff && matches!(cause, Cause::Timeout) {
+    let by_user = matches!(cause, Cause::Detach);
+    if by_user || foreground.is_some() && matches!(cause, Cause::Timeout) {
         return Settled::Stalled(Box::new(Handoff {
+            by_user,
             spawned,
             #[cfg(not(windows))]
             guard,
@@ -725,8 +832,6 @@ async fn settle_command(
     }
     #[cfg(unix)]
     let mut detached_group = false;
-    #[cfg(unix)]
-    let mut pipe_open = false;
     #[cfg(unix)]
     if matches!(cause, Cause::Exit) && (track_group || crate::shell::kill::group_alive(target)) {
         if track_group {
@@ -749,13 +854,10 @@ async fn settle_command(
                 }
             }
             detached_group = crate::shell::kill::group_alive(target);
-            pipe_open = !pump.is_finished();
         } else {
             detached_group = true;
         }
     }
-    #[cfg(not(unix))]
-    let pipe_open = false;
     #[cfg(not(unix))]
     let detached_group = false;
 
@@ -763,7 +865,7 @@ async fn settle_command(
     let first_line: Option<String> = match cause {
         Cause::Exit => None,
 
-        Cause::Timeout | Cause::Cancel => {
+        Cause::Timeout | Cause::Detach | Cause::Cancel => {
             match tokio::try_join!(term_then_kill(target, TERM_KILL_GRACE), async {
                 child
                     .wait()
@@ -796,7 +898,7 @@ async fn settle_command(
     guard.disarm();
     let status = exited.expect("every cause resolves a status");
     let pipe_stages = read_pipestatus(ps_report);
-    let drain_timeout = if detached_group || pipe_open {
+    let drain_timeout = if cfg!(unix) {
         DETACHED_DRAIN_TIMEOUT
     } else {
         PUMP_DRAIN_TIMEOUT
@@ -860,7 +962,7 @@ async fn run_command(
     spawned: crate::shell::contract::Spawned,
     #[cfg(not(windows))] guard: crate::shell::kill::GroupGuard,
 
-    adopt: Option<&jobs::Jobs>,
+    adopt: Option<(&jobs::Jobs, &jobs::Foreground)>,
 
     cwd_report: PathBuf,
     ps_report: Option<PathBuf>,
@@ -878,7 +980,8 @@ async fn run_command(
             output_sink,
         )
     };
-    match settle_command(
+    let entry = adopt.map(|(_, foreground)| foreground.enter());
+    let settled = settle_command(
         &command,
         &log_path,
         secs,
@@ -888,17 +991,19 @@ async fn run_command(
         #[cfg(not(windows))]
         guard,
         pump,
-        adopt.is_some(),
+        entry.as_ref(),
         false,
         ps_report.as_deref(),
         #[cfg(unix)]
         last,
     )
-    .await
-    {
+    .await;
+    drop(entry);
+    match settled {
         Settled::Done(out) => out,
         Settled::Stalled(hoff) => {
             let Handoff {
+                by_user,
                 spawned,
                 #[cfg(not(windows))]
                 guard,
@@ -906,7 +1011,7 @@ async fn run_command(
                 #[cfg(unix)]
                 last,
             } = *hoff;
-            let jobs = adopt.expect("a handoff is only armed on the jobs lane");
+            let (jobs, _) = adopt.expect("a handoff is only armed on the jobs lane");
 
             #[cfg(not(windows))]
             let stop = format!("kill -- -{}", spawned.pgid);
@@ -914,7 +1019,7 @@ async fn run_command(
             let stop = format!("taskkill /T /F /PID {}", spawned.pid);
             let (id, tx, worker_ctx) =
                 jobs.register(&ctx, &command, log_path.clone(), start, stop.clone());
-            let notice = handoff_notice(&id, &stop, &log_path);
+            let notice = handoff_notice(&id, &stop, &log_path, by_user);
             tokio::spawn(async move {
                 let out = match settle_command(
                     &command,
@@ -926,7 +1031,7 @@ async fn run_command(
                     #[cfg(not(windows))]
                     guard,
                     pump,
-                    false,
+                    None,
                     true,
                     ps_report.as_deref(),
                     #[cfg(unix)]
@@ -936,7 +1041,7 @@ async fn run_command(
                 {
                     Settled::Done(out) => out,
                     Settled::Stalled(_) => {
-                        std::unreachable!("handoff=false never returns Stalled")
+                        std::unreachable!("a background worker is never handed off")
                     }
                 };
                 let _ = std::fs::remove_file(&cwd_report);
@@ -947,11 +1052,14 @@ async fn run_command(
     }
 }
 
-fn handoff_notice(id: &str, stop: &str, log: &Path) -> ToolOutput {
+fn handoff_notice(id: &str, stop: &str, log: &Path, by_user: bool) -> ToolOutput {
     let mut text = format!(
         "still running \u{b7} job {id} \u{b7} log {} \u{b7} stop: `{stop}`",
         log.display()
     );
+    if by_user {
+        text.push_str("\nThe user moved this to the background. Carry on without waiting for it.");
+    }
     let summary = truncated_summary_from_disk(log);
     if summary.total_bytes > 0 {
         let view = build_view(log, &summary);
@@ -1028,7 +1136,12 @@ fn finish_inline(
     killed: Option<String>,
 ) -> ToolOutput {
     let elapsed = start.elapsed();
-    let report = exit_report(status, command, pipe_stages.as_deref());
+    let report = exit_report(
+        status,
+        command,
+        pipe_stages.as_deref(),
+        summary.total_bytes == 0,
+    );
     let mut view = build_view(log_path, summary);
 
     view.body = squeeze_view(&view.body);
@@ -1058,20 +1171,33 @@ fn finish_inline(
             format!("dd if={path} bs=1 skip={start} count={count} 2>/dev/null")
         };
         out.push_str(&format!("\nRead more: {command}"));
+        if view.omitted_lines > 0 {
+            out.push_str(&format!(
+                "\nSearch all {} lines: grep -n PATTERN {path}",
+                view.total_lines
+            ));
+        }
     }
+    let is_error = killed.is_some() || report.failed;
     if let Some(killed) = killed {
         out.push('\n');
         out.push_str(&killed);
+    } else if elapsed >= SLOW_COMMAND {
+        out.push_str(&format!("\n[took {}]", format_elapsed(elapsed)));
     }
     ToolOutput {
         elapsed_ms: Some(elapsed.as_millis() as u64),
+        is_error,
         ..ToolOutput::ok(out)
     }
 }
 
 fn small_log_on_disk(log_path: &std::path::Path, summary: &PumpSummary) -> bool {
-    let file_len = std::fs::metadata(log_path).map(|m| m.len()).unwrap_or(0);
-    summary.total_bytes <= inline_budget_bytes() as u64 && file_len <= inline_budget_bytes() as u64
+    let Ok(meta) = std::fs::metadata(log_path) else {
+        return false;
+    };
+    let file_len = meta.len();
+    summary.total_bytes <= DISK_VIEW_MAX_BYTES && file_len <= DISK_VIEW_MAX_BYTES
 }
 
 fn build_view(log_path: &std::path::Path, summary: &PumpSummary) -> View {
@@ -1087,7 +1213,7 @@ fn build_view(log_path: &std::path::Path, summary: &PumpSummary) -> View {
     let use_disk = small_log_on_disk(log_path, summary);
 
     if use_disk && let Ok(bytes) = std::fs::read(log_path) {
-        let mut view = middle_out(&bytes, inline_budget_bytes(), VIEW_BUDGET_LINES, 0);
+        let mut view = middle_out(&bytes, inline_bytes(), VIEW_BUDGET_LINES, 0);
         if view.omitted_range.is_some() {
             let hint = resume_hint(&view);
             view.body = view.body.replace("{{MARKER}}", &hint);
@@ -1095,27 +1221,60 @@ fn build_view(log_path: &std::path::Path, summary: &PumpSummary) -> View {
         return view;
     }
 
-    let head_part = middle_out(&summary.head, usize::MAX, usize::MAX, 0);
-    let tail_part = middle_out(&summary.tail, usize::MAX, usize::MAX, 0);
+    let head_slice = if summary.total_bytes > summary.head.len() as u64 {
+        summary
+            .head
+            .iter()
+            .rposition(|&b| b == b'\n')
+            .map(|i| &summary.head[..=i])
+            .unwrap_or(&summary.head)
+    } else {
+        &summary.head
+    };
+    let tail_slice = if summary.total_bytes > summary.tail.len() as u64 {
+        summary
+            .tail
+            .iter()
+            .position(|&b| b == b'\n')
+            .and_then(|i| summary.tail.get(i + 1..))
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&summary.tail)
+    } else {
+        &summary.tail
+    };
+    let head_lines_cap =
+        (VIEW_BUDGET_LINES as f32 * crate::shell::contract::VIEW_HEAD_FRACTION).floor() as usize;
+    let tail_lines_cap = VIEW_BUDGET_LINES.saturating_sub(head_lines_cap);
+    let mut head_part = middle_out(head_slice, usize::MAX, usize::MAX, 0);
+    if head_part.total_lines > head_lines_cap {
+        let kept: Vec<&str> = head_part.body.lines().take(head_lines_cap).collect();
+        head_part.total_lines = kept.len();
+        head_part.body = kept.join("\n");
+    }
+    let mut tail_part = middle_out(tail_slice, usize::MAX, usize::MAX, 0);
+    if tail_part.total_lines > tail_lines_cap {
+        let lines: Vec<&str> = tail_part.body.lines().collect();
+        let kept = &lines[lines.len() - tail_lines_cap..];
+        tail_part.total_lines = kept.len();
+        tail_part.body = kept.join("\n");
+    }
     let shown = (head_part.total_lines, tail_part.total_lines);
     let omitted_lines = summary.total_lines.saturating_sub(shown.0 + shown.1);
     let omitted_bytes = usize::try_from(
         summary
             .total_bytes
-            .saturating_sub((summary.head.len() + summary.tail.len()) as u64),
+            .saturating_sub((head_slice.len() + tail_slice.len()) as u64),
     )
     .unwrap_or(usize::MAX);
     if omitted_lines == 0 && omitted_bytes == 0 {
         let mut cat = summary.head.clone();
         cat.extend_from_slice(&summary.tail);
-        return middle_out(&cat, inline_budget_bytes(), VIEW_BUDGET_LINES, 0);
+        return middle_out(&cat, inline_bytes(), VIEW_BUDGET_LINES, 0);
     }
 
     let omitted_range = Some((
-        summary.head.len() as u64,
-        summary
-            .total_bytes
-            .saturating_sub(summary.tail.len() as u64),
+        head_slice.len() as u64,
+        summary.total_bytes.saturating_sub(tail_slice.len() as u64),
     ));
     let mut view = View {
         body: String::new(),

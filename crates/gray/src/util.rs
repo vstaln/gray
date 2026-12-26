@@ -23,6 +23,16 @@ pub fn replace_file(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()>
     tmp.persist(path).map(|_| ()).map_err(|e| e.error)
 }
 
+pub(crate) fn swap_json(path: &Path, value: &impl serde::Serialize) -> anyhow::Result<()> {
+    use std::io::Write as _;
+    let body = serde_json::to_vec(value)?;
+    std::fs::create_dir_all(parent_dir(path))?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent_dir(path))?;
+    tmp.write_all(&body)?;
+    tmp.persist(path)?;
+    Ok(())
+}
+
 pub fn write_private(dir: &Path, name: &str, body: &str) -> anyhow::Result<()> {
     if !dir.is_dir() {
         let mut builder = std::fs::DirBuilder::new();
@@ -32,6 +42,37 @@ pub fn write_private(dir: &Path, name: &str, body: &str) -> anyhow::Result<()> {
         builder.create(dir)?;
     }
     Ok(replace_file(&dir.join(name), body)?)
+}
+
+pub(crate) fn spread<T: Sync, R: Send>(items: &[T], read: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let work = || {
+        let mut done = Vec::new();
+        loop {
+            let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            match items.get(at) {
+                Some(item) => done.push((at, read(item))),
+                None => return done,
+            }
+        }
+    };
+    let mut done = std::thread::scope(|scope| {
+        let helpers: Vec<_> = (1..threads.min(items.len()))
+            .map(|_| scope.spawn(work))
+            .collect();
+        let mut done = work();
+        for helper in helpers {
+            done.extend(
+                helper
+                    .join()
+                    .unwrap_or_else(|e| std::panic::resume_unwind(e)),
+            );
+        }
+        done
+    });
+    done.sort_unstable_by_key(|(at, _)| *at);
+    done.into_iter().map(|(_, item)| item).collect()
 }
 
 pub const USER_AGENT: &str = concat!("gray/", env!("CARGO_PKG_VERSION"));

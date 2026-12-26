@@ -8,7 +8,7 @@ impl Tui {
     pub(crate) fn set_background(&mut self, path: Option<&std::path::Path>) -> anyhow::Result<()> {
         anyhow::ensure!(
             !matches!(self.background, BackgroundSlot::Closed),
-            "the gray session has closed"
+            "the Gray session has closed"
         );
         anyhow::ensure!(
             !self.modal_open,
@@ -90,6 +90,25 @@ impl Tui {
             self.draw_intro();
             return Ok(());
         }
+        if self.batch_depth == 0 {
+            self.last_frame = Some(Instant::now());
+            self.frame_due = false;
+        }
         draw::draw(self)
+    }
+
+    pub(crate) fn between_frames(&self) -> bool {
+        self.reveal_pacing
+            && self
+                .last_frame
+                .is_some_and(|at| at.elapsed() < FRAME_INTERVAL)
+    }
+
+    pub(crate) fn draw_paced(&mut self) {
+        if self.between_frames() {
+            self.frame_due = true;
+        } else {
+            let _ = self.draw();
+        }
     }
 }

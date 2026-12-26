@@ -47,6 +47,10 @@ pub(crate) fn kickoff(shared: crate::composer::SharedTui, handler: gray_plugin::
     };
     tokio::spawn(async move {
         let booted = boot.await;
+        if let Ok(plugins) = &booted {
+            let cwd = std::env::current_dir().unwrap_or_default();
+            gray_plugin::PluginHookAdapter::for_plugins(plugins, &cwd.to_string_lossy());
+        }
         if let Ok(mut t) = shared.lock() {
             t.set_plugin_stats(stats_line(false));
             if !t.modal_open {

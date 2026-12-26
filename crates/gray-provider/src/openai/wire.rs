@@ -143,11 +143,15 @@ pub(super) struct OpenAiFunctionChunk {
     pub(super) arguments: Option<String>,
 }
 
+fn null_as_zero<'de, D: serde::Deserializer<'de>>(d: D) -> Result<usize, D::Error> {
+    Ok(Option::<usize>::deserialize(d)?.unwrap_or_default())
+}
+
 #[derive(Debug, Deserialize)]
 pub(super) struct OpenAiUsageChunk {
-    #[serde(default, alias = "input_tokens")]
+    #[serde(default, deserialize_with = "null_as_zero", alias = "input_tokens")]
     pub(super) prompt_tokens: usize,
-    #[serde(default, alias = "output_tokens")]
+    #[serde(default, deserialize_with = "null_as_zero", alias = "output_tokens")]
     pub(super) completion_tokens: usize,
     #[serde(default, alias = "output_tokens_details")]
     pub(super) completion_tokens_details: Option<OpenAiCompletionDetails>,
@@ -177,7 +181,12 @@ pub(super) struct OpenAiUsageChunk {
     )]
     pub(super) cache_read_input_tokens: Option<usize>,
 
-    #[serde(default, alias = "total_tokens", alias = "totalTokens")]
+    #[serde(
+        default,
+        deserialize_with = "null_as_zero",
+        alias = "total_tokens",
+        alias = "totalTokens"
+    )]
     pub(super) total_tokens: usize,
 }
 

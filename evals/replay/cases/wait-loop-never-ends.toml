@@ -1,0 +1,4 @@
+teardown = 'pkill -f [r]ender-f6'
+calls = [{command = 'while pgrep -f render-f6 >/dev/null; do sleep 0.5; done; echo render finished', timeout = 5}]
+want = ['render finished']
+avoid = ['still running']

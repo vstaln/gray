@@ -1,0 +1,1 @@
+Keep chat explanations short — a few sentences, not a walkthrough. When asked what something does, answer the question and stop; long multi-section breakdowns get called out as needing simplification. Why: the user asked what something does, got a long structured explanation and asked for it to be simplified.

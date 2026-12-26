@@ -5,6 +5,7 @@ use gray_core::agent::{CommandOutcome, PanelSpan, PanelSpec};
 
 use crate::setup::BackgroundSnapshot;
 
+#[derive(PartialEq)]
 pub(crate) struct PagerPage {
     pub(crate) tab: String,
     pub(crate) lines: Vec<Line<'static>>,
@@ -148,8 +149,18 @@ pub(crate) fn draw_pager(
     };
 
     let mut tabs: Vec<Span> = Vec::new();
-    for (i, p) in pages.iter().enumerate() {
-        if i > 0 {
+    let room = (inner.width as usize).saturating_sub(4);
+    let tab_w = |p: &PagerPage| Span::raw(p.tab.as_str()).width() + 4;
+    let first = (0..page)
+        .find(|&i| pages[i..=page].iter().map(tab_w).sum::<usize>() <= room + 2)
+        .unwrap_or(page);
+    let mut used = 0;
+    for (i, p) in pages.iter().enumerate().skip(first) {
+        used += tab_w(p);
+        if i > page && used > room + 2 {
+            break;
+        }
+        if i > first {
             tabs.push(Span::styled("  ", Style::default().bg(box_bg)));
         }
         tabs.push(Span::styled(
@@ -164,7 +175,7 @@ pub(crate) fn draw_pager(
             },
         ));
     }
-    let tabs_w: usize = tabs.iter().map(|s| s.content.chars().count()).sum();
+    let tabs_w: usize = tabs.iter().map(Span::width).sum();
     tabs.push(Span::styled(
         " ".repeat((inner.width as usize).saturating_sub(tabs_w + 3)),
         Style::default().bg(box_bg),
@@ -187,18 +198,18 @@ pub(crate) fn draw_pager(
         put(2 + i as u16, line.clone());
     }
 
-    let footer = match (pages.len() > 1, refreshable) {
-        (true, true) => " ←/→ page · ↑↓ scroll · r refresh · esc close",
-        (true, false) => " ←/→ page · ↑↓ scroll · esc close",
-        (false, true) => " ↑↓ scroll · r refresh · esc close",
-        (false, false) => " ↑↓ scroll · esc close",
-    };
+    let mut keys = Vec::new();
+    if pages.len() > 1 {
+        keys.push(("←/→", "page", true));
+    }
+    keys.push(("↑↓", "scroll", true));
+    if refreshable {
+        keys.push(("r", "refresh", true));
+    }
+    keys.push(("esc", "close", true));
     put(
         inner.height.saturating_sub(1),
-        Line::from(Span::styled(
-            footer,
-            Style::default().fg(text_dim).bg(box_bg),
-        )),
+        crate::repl::picker::key_hints(keys, &["↑↓"], inner.width as usize),
     );
 }
 
@@ -206,6 +217,7 @@ pub(crate) fn run_pager<F>(
     initial: Vec<PagerPage>,
     refresh: Option<&mut F>,
     bg: &BackgroundSnapshot,
+    follow: bool,
 ) -> anyhow::Result<()>
 where
     F: FnMut() -> Vec<PagerPage> + ?Sized,
@@ -217,28 +229,55 @@ where
     let mut pages = initial;
     let mut refresh = refresh;
     let mut page = 0usize;
-    let mut scroll = 0usize;
+    let mut scroll = if follow { usize::MAX } else { 0 };
+    let mut at_end = follow;
 
     if pages.is_empty() {
         return Ok(());
     }
+    let mut dirty = true;
     loop {
         page = page.min(pages.len().saturating_sub(1));
-        terminal
-            .draw(|frame| draw_pager(frame, bg, &pages, page, &mut scroll, refresh.is_some()))?;
+        if std::mem::take(&mut dirty) {
+            terminal.draw(|frame| {
+                draw_pager(
+                    frame,
+                    bg,
+                    &pages,
+                    page,
+                    &mut scroll,
+                    refresh.is_some() && !follow,
+                )
+            })?;
+        }
 
         if crate::composer::input::stdin_gone() {
             return Ok(());
         }
         if !poll(Duration::from_millis(250))? {
+            if follow && let Some(f) = refresh.as_mut() {
+                let next = (**f)();
+                if next != pages {
+                    pages = next;
+                    dirty = true;
+                    if at_end {
+                        scroll = usize::MAX;
+                    }
+                }
+            }
             continue;
+        }
+        let event = read()?;
+        dirty = true;
+        if at_end && matches!(event, Event::Resize(..)) {
+            scroll = usize::MAX;
         }
         let Event::Key(KeyEvent {
             code,
             modifiers,
             kind,
             ..
-        }) = read()?
+        }) = event
         else {
             continue;
         };
@@ -260,9 +299,11 @@ where
             }
             KeyCode::Up | KeyCode::Char('k') => {
                 scroll = scroll.saturating_sub(1);
+                at_end = false;
             }
             KeyCode::Down | KeyCode::Char('j') => {
                 scroll += 1;
+                at_end = follow && scroll >= pages[page].lines.len().saturating_sub(1);
             }
             KeyCode::Char('r') => {
                 if let Some(f) = refresh.as_mut() {

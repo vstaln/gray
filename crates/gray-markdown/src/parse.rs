@@ -61,42 +61,37 @@ fn decode_html_entity(entity: &str) -> Option<String> {
 }
 
 pub fn decode_html_entities_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    for (range, decoded) in html_entities(text) {
+        out.push_str(&text[copied..range.start]);
+        out.push_str(&decoded);
+        copied = range.end;
+    }
+    out.push_str(&text[copied..]);
+    out
+}
+
+fn html_entities(text: &str) -> impl Iterator<Item = (Range<usize>, String)> + '_ {
     const MAX_ENTITY_LEN: usize = 33;
     let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let mut i = 0;
-    let mut literal_start = 0;
-    while let Some(&b) = bytes.get(i) {
-        if b != b'&' {
-            i += 1;
-            continue;
-        }
-        let max = (i + MAX_ENTITY_LEN).min(bytes.len());
-        let mut j = i + 1;
-        let end = loop {
-            if j >= max {
-                break None;
+    let mut from = 0;
+    std::iter::from_fn(move || {
+        loop {
+            let start = from + bytes.get(from..)?.iter().position(|b| *b == b'&')?;
+            from = start + 1;
+            let named = |b: &&u8| **b == b'#' || b.is_ascii_alphanumeric();
+            let name = bytes[from..].iter().take_while(named);
+            let end = from + name.take(MAX_ENTITY_LEN).count() + 1;
+            if end - start <= MAX_ENTITY_LEN
+                && bytes.get(end - 1) == Some(&b';')
+                && let Some(decoded) = decode_html_entity(&text[start..end])
+            {
+                from = end;
+                return Some((start..end, decoded));
             }
-            match bytes.get(j) {
-                Some(b';') => break Some(j),
-                Some(b'#' | b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9') => j += 1,
-                _ => break None,
-            }
-        };
-        if let Some(end) = end
-            && let Some(entity) = text.get(i..=end)
-            && let Some(decoded) = decode_html_entity(entity)
-        {
-            out.push_str(&text[literal_start..i]);
-            out.push_str(&decoded);
-            i = end + 1;
-            literal_start = i;
-            continue;
         }
-        i += 1;
-    }
-    out.push_str(&text[literal_start..]);
-    out
+    })
 }
 
 fn has_blank_line_after(text: &str, pos: usize) -> bool {
@@ -999,54 +994,21 @@ impl<'a, 'b, 'syn> MarkdownParser<'a, 'b, 'syn> {
             debug_assert!(false, "pulldown-cmark text range out of bounds");
             return;
         };
-        if !slice.contains('&') {
-            return;
-        }
-
-        const MAX_ENTITY_LEN: usize = 33;
-        let bytes = slice.as_bytes();
-        let mut i = 0;
-        while let Some(&b) = bytes.get(i) {
-            if b != b'&' {
-                i += 1;
-                continue;
+        for (found, decoded) in html_entities(slice) {
+            let abs = (range.start + found.start)..(range.start + found.end);
+            let overlaps = self
+                .buffers
+                .transforms
+                .iter()
+                .any(|t| t.range.start < abs.end && abs.start < t.range.end);
+            if !overlaps {
+                self.push_highlight(None, &abs);
+                self.buffers.transforms.push(Transform {
+                    range: abs,
+                    to: decoded,
+                    force: false,
+                });
             }
-
-            let max = (i + MAX_ENTITY_LEN).min(bytes.len());
-            let mut j = i + 1;
-            let end = loop {
-                if j >= max {
-                    break None;
-                }
-                match bytes.get(j) {
-                    Some(b';') => break Some(j),
-                    Some(b'#' | b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9') => j += 1,
-                    _ => break None,
-                }
-            };
-            if let Some(end) = end
-                && let Some(entity) = slice.get(i..=end)
-                && let Some(decoded) = decode_html_entity(entity)
-            {
-                let abs = (range.start + i)..(range.start + end + 1);
-
-                let overlaps = self
-                    .buffers
-                    .transforms
-                    .iter()
-                    .any(|t| t.range.start < abs.end && abs.start < t.range.end);
-                if !overlaps {
-                    self.push_highlight(None, &abs);
-                    self.buffers.transforms.push(Transform {
-                        range: abs,
-                        to: decoded,
-                        force: false,
-                    });
-                }
-                i = end + 1;
-                continue;
-            }
-            i += 1;
         }
     }
 

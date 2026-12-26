@@ -1,5 +1,5 @@
 pub mod agent;
-mod agent_compact;
+pub mod agent_compact;
 mod agent_loop;
 mod agent_tools;
 mod background_compact;
@@ -13,6 +13,7 @@ pub mod kit;
 pub mod kit_bridge;
 pub mod message;
 pub mod overflow;
+mod own_messages;
 pub mod parallel;
 pub mod paths;
 pub mod prefix_guard;

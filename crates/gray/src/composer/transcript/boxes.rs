@@ -128,6 +128,7 @@ impl Tui {
             by_line.entry(h.line_index).or_default().push(h);
         }
         let mut all_wrapped: Vec<(Line<'static>, Vec<HyperlinkTarget>)> = Vec::new();
+        let mut probe = super::linkify::PathProbe::default();
         for (idx, line) in lines.iter().enumerate() {
             let line_hyperlinks = by_line.get(&idx).cloned().unwrap_or_default();
             for (mut l, src_range) in wrap_styled_line_with_ranges(line.clone(), max_w) {
@@ -151,7 +152,7 @@ impl Tui {
                 if !l.spans.is_empty() {
                     l.spans.insert(0, left_pad());
                 }
-                let hl_owned = super::linkify::merge_file_links(&l, hl_owned);
+                let hl_owned = super::linkify::merge_file_links(&l, hl_owned, &mut probe);
                 all_wrapped.push((l, hl_owned));
             }
         }
@@ -172,6 +173,16 @@ impl Tui {
         hyperlinks: &[HyperlinkTarget],
         line_offset: usize,
     ) {
+        self.push_markdown_lines(lines, hyperlinks, line_offset, "");
+    }
+
+    pub(crate) fn push_markdown_lines(
+        &mut self,
+        lines: Vec<Line<'static>>,
+        hyperlinks: &[HyperlinkTarget],
+        line_offset: usize,
+        source: &str,
+    ) {
         if lines.is_empty() {
             return;
         }
@@ -182,6 +193,7 @@ impl Tui {
             .push(crate::composer::TranscriptEntry::StyledLines {
                 lines: lines.clone(),
                 hyperlinks: rebased.clone(),
+                table_source: has_table(source).then(|| source.to_string()),
             });
         self.emit_styled(lines, rebased);
         cap_history_entries(&mut self.history_entries);
@@ -237,7 +249,7 @@ impl Tui {
         if lines.is_empty() {
             return;
         }
-        self.push_styled_lines_with_hyperlinks(lines, &hyperlinks, 0);
+        self.push_markdown_lines(lines, &hyperlinks, 0, summary);
     }
 
     pub fn push_action(&mut self, text: &str, detail: Option<&str>) {
@@ -555,6 +567,15 @@ impl Tui {
                                 super::SyntheticNotice::Dim(line) => {
                                     self.push_dim(format!("\u{2b22} {line}"));
                                 }
+                                super::SyntheticNotice::Job(card) => {
+                                    let (header, body) = crate::repl::notice::job_card_lines(&card);
+                                    self.push_tool_box(header, body);
+                                }
+                                super::SyntheticNotice::Monitor(card) => {
+                                    let (header, body) =
+                                        crate::repl::notice::monitor_card_lines(&card);
+                                    self.push_tool_box(header, body);
+                                }
                                 super::SyntheticNotice::Subagent(card) => {
                                     let (header, body) =
                                         crate::repl::notice::cron_card_lines(&card, self.width());
@@ -618,10 +639,11 @@ impl Tui {
                                             Some(gray_markdown::get_syntect()),
                                             Some(tw),
                                         );
-                                    self.push_styled_lines_with_hyperlinks(
+                                    self.push_markdown_lines(
                                         output.lines,
                                         &output.hyperlinks,
                                         0,
+                                        &clean,
                                     );
                                 }
                             }
@@ -662,7 +684,7 @@ impl Tui {
     }
 }
 
-fn media_stub_saved_path(text: &str) -> Option<std::path::PathBuf> {
+pub(crate) fn media_stub_saved_path(text: &str) -> Option<std::path::PathBuf> {
     let t = text.trim();
     if !is_media_stub_text(t) {
         return None;
@@ -672,7 +694,7 @@ fn media_stub_saved_path(text: &str) -> Option<std::path::PathBuf> {
     (!path.is_empty()).then(|| std::path::PathBuf::from(path))
 }
 
-fn is_media_stub_text(text: &str) -> bool {
+pub(crate) fn is_media_stub_text(text: &str) -> bool {
     let t = text.trim();
     t.starts_with('[') && t.ends_with(']') && t.contains(" elided from context (")
 }
@@ -726,7 +748,7 @@ fn replay_tool_result(
             display.preview(&name),
         ),
     };
-    if is_error {
+    if crate::tool_fmt::shows_as_error(&name, content, is_error) {
         header.truncate(1);
     }
     if name == "bash" && !crate::tool_fmt::is_background_bash(&name, args.as_ref()) {
@@ -812,6 +834,37 @@ pub(crate) fn error_lines(msg: &str) -> Vec<Line<'static>> {
         .collect()
 }
 
+fn has_table(source: &str) -> bool {
+    source.lines().any(|line| {
+        line.contains('|')
+            && line.contains('-')
+            && line
+                .chars()
+                .all(|c| matches!(c, '|' | '-' | ':' | '>') || c.is_whitespace())
+    })
+}
+
+pub(crate) fn redraw_tables(
+    source: &str,
+    drawn: &[Line<'static>],
+    width: usize,
+) -> (Vec<Line<'static>>, Vec<HyperlinkTarget>) {
+    let blank = |line: &&Line<'static>| line.spans.iter().all(|s| s.content.trim().is_empty());
+    let above = drawn.iter().take_while(blank).count();
+    let below = drawn.iter().rev().take_while(blank).count();
+    let (body, mut links) = render_markdown_lines(source, Some(width));
+    let skipped = body.iter().take_while(blank).count();
+    let kept = body.len() - body.iter().rev().take_while(blank).count();
+    for link in &mut links {
+        link.line_index = (link.line_index + above).saturating_sub(skipped);
+    }
+    let lines = std::iter::repeat_n(Line::default(), above)
+        .chain(body.into_iter().take(kept).skip(skipped))
+        .chain(std::iter::repeat_n(Line::default(), below))
+        .collect();
+    (lines, links)
+}
+
 pub(crate) fn render_markdown_lines(
     text: &str,
     width: Option<usize>,
@@ -837,6 +890,7 @@ fn extract_tool_hyperlinks(lines: &[Line<'static>]) -> Vec<HyperlinkTarget> {
     use unicode_width::UnicodeWidthStr;
     let mut out = Vec::new();
     let mut next_id = 1u32;
+    let mut probe = super::linkify::PathProbe::default();
     for (line_index, line) in lines.iter().enumerate() {
         let content: String = line
             .spans
@@ -872,7 +926,9 @@ fn extract_tool_hyperlinks(lines: &[Line<'static>]) -> Vec<HyperlinkTarget> {
             {
                 Some(tok.to_string())
             } else if tok.len() > 1 && (tok.contains('/') || tok.contains('.')) {
-                super::linkify::existing_path(tok).map(|path| super::linkify::file_url(&path))
+                probe
+                    .existing(tok)
+                    .map(|path| super::linkify::file_url(&path))
             } else {
                 None
             };

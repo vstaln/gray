@@ -53,7 +53,7 @@ pub fn is_real_user(m: &Message) -> bool {
             .any(|b| matches!(b, ContentBlock::ToolResult { .. }))
 }
 
-fn text_of(m: &Message) -> String {
+pub(crate) fn text_of(m: &Message) -> String {
     m.content
         .iter()
         .filter_map(|b| match b {
@@ -64,7 +64,7 @@ fn text_of(m: &Message) -> String {
         .join("\n")
 }
 
-fn is_summary(m: &Message) -> bool {
+pub(crate) fn is_summary(m: &Message) -> bool {
     m.role == Role::User && m.injected && text_of(m).starts_with(SUMMARY_ENVELOPE_PREFIX)
 }
 

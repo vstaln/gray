@@ -16,7 +16,7 @@ fn send_request(req: &Value) -> anyhow::Result<Value> {
         .ok()
         .filter(|v| !v.trim().is_empty())
         .ok_or_else(|| {
-            anyhow::anyhow!("GRAY_KIT_SOCK is not set — run `kit` inside a live gray session")
+            anyhow::anyhow!("GRAY_KIT_SOCK is not set — run `kit` inside a live Gray session")
         })?;
     let mut payload = req.clone();
     if let Ok(tok) = std::env::var("GRAY_KIT_TOKEN")

@@ -1,0 +1,9 @@
+setup = 'setsid bash -c "exec -a preview-b2 sleep 120" >/dev/null 2>&1 &'
+calls = ['''pkill -f preview-b2
+cat > server.py <<'PY'
+print("preview-b2 is up")
+PY
+python3 server.py''']
+teardown = 'pkill -f [p]review-b2'
+want = ['preview-b2 is up']
+avoid = ['SIGTERM']

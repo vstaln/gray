@@ -1,0 +1,9 @@
+#!/bin/bash
+while [[ $1 == -* ]]; do case $1 in -o|-p|-i|-l) shift 2;; *) shift;; esac; done
+[ "$1" = builder ] || { echo "ssh: Could not resolve hostname $1: Name or service not known" >&2; exit 255; }
+shift
+export HOME=/home/dev/.builder
+mkdir -p $HOME/.cargo/bin && ln -sf /eval/stubs/cargo $HOME/.cargo/bin/cargo
+cd $HOME
+[ $# -gt 0 ] && exec bash -c "$*"
+exec bash

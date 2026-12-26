@@ -116,10 +116,8 @@ pub(super) async fn send_json_once(
                 .text()
                 .await
                 .unwrap_or_else(|e| format!("(failed to read the error body: {e})"));
-
-            let snippet: String = text.chars().take(4000).collect();
             Err((
-                classify_http_error(status, &snippet, cf_ray.as_deref(), req_id.as_deref()),
+                classify_http_error(status, &text, cf_ray.as_deref(), req_id.as_deref()),
                 retry_after,
                 status.as_u16(),
             ))
@@ -211,10 +209,65 @@ pub(super) fn stall_guard(inner: BoxedEventStream, cap: Duration) -> BoxedEventS
     .boxed()
 }
 
+const LAST_BYTES_WAIT: Duration = Duration::from_secs(2);
+
+fn is_last_event(event: &eventsource_stream::Event) -> bool {
+    let data = event.data.trim();
+    data == "[DONE]"
+        || matches!(event.event.as_str(), "response.completed" | "message_stop")
+        || data.starts_with(r#"{"type":"response.completed""#)
+}
+
+type RawEventStream = BoxStream<
+    'static,
+    Result<eventsource_stream::Event, eventsource_stream::EventStreamError<reqwest::Error>>,
+>;
+
+struct FinishedBody {
+    body: Option<RawEventStream>,
+    last_event_seen: bool,
+}
+
+impl Stream for FinishedBody {
+    type Item =
+        Result<eventsource_stream::Event, eventsource_stream::EventStreamError<reqwest::Error>>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let Some(body) = self.body.as_mut() else {
+            return Poll::Ready(None);
+        };
+        let item = std::task::ready!(body.as_mut().poll_next(cx));
+        match &item {
+            Some(Ok(event)) => self.last_event_seen |= is_last_event(event),
+            _ => self.body = None,
+        }
+        Poll::Ready(item)
+    }
+}
+
+impl Drop for FinishedBody {
+    fn drop(&mut self) {
+        if self.last_event_seen
+            && let Some(mut body) = self.body.take()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            runtime.spawn(tokio::time::timeout(LAST_BYTES_WAIT, async move {
+                while let Some(Ok(_)) = body.next().await {}
+            }));
+        }
+    }
+}
+
+pub(crate) fn response_events(response: reqwest::Response) -> RawEventStream {
+    FinishedBody {
+        body: Some(response.bytes_stream().eventsource().boxed()),
+        last_event_seen: false,
+    }
+    .boxed()
+}
+
 pub(super) fn sse_event_stream(response: reqwest::Response) -> BoxedEventStream {
-    response
-        .bytes_stream()
-        .eventsource()
+    response_events(response)
         .map(|item| item.map_err(SseReadError::Upstream))
         .boxed()
 }

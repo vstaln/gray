@@ -249,107 +249,22 @@ impl TextArea {
         self.preferred_col = None;
     }
 
-    fn display_width_of_range(&self, start: usize, end: usize) -> usize {
-        if start >= self.text.len() || end > self.text.len() || start >= end {
-            return 0;
-        }
-        crate::text_width::display_width(&self.text[start..end])
+    pub(crate) fn preferred_col(&self) -> Option<usize> {
+        self.preferred_col
     }
-    fn target_col_or_latch(&mut self, bol: usize) -> usize {
-        match self.preferred_col {
-            Some(c) => c,
-            None => {
-                let c = self.display_width_of_range(bol, self.cursor);
-                self.preferred_col = Some(c);
-                c
-            }
+    pub(crate) fn move_to_row_pos(&mut self, pos: usize, col: usize, down: bool) {
+        let mut pos = self.clamp_to_boundary(pos);
+        if down {
+            pos = pos.max(self.next_boundary(self.cursor));
         }
-    }
-    fn move_to_display_col_on_line(
-        &mut self,
-        line_start: usize,
-        line_end: usize,
-        target_col: usize,
-    ) {
-        if line_start > self.text.len() {
-            self.cursor = self.text.len();
-            return;
-        }
-        let line_end = line_end.min(self.text.len());
-        if line_start >= line_end {
-            self.cursor = line_start;
-            return;
-        }
-        let line = &self.text[line_start..line_end];
-        let mut width = 0usize;
-        let mut byte_pos = line_start;
-        for (idx, ch) in line.char_indices() {
-            let w = crate::text_width::char_width(ch);
-            if width + w > target_col {
-                break;
-            }
-
-            byte_pos = line_start + idx + ch.len_utf8();
-            width += w;
-            if width == target_col {
-                break;
-            }
-        }
-
-        if width < target_col {
-            byte_pos = line_end;
-        }
-        let mut new_pos = self.clamp_to_boundary(byte_pos);
-
         for el in &self.elements {
-            if new_pos > el.range.start && new_pos < el.range.end {
-                new_pos = el.range.end;
+            if pos > el.range.start && pos < el.range.end {
+                pos = if down { el.range.end } else { el.range.start };
                 break;
             }
         }
-        self.cursor = new_pos.min(self.text.len());
-    }
-    pub(crate) fn move_up(&mut self) {
-        let bol = self.text[..self.cursor]
-            .rfind('\n')
-            .map(|i| i + 1)
-            .unwrap_or(0);
-
-        let target_col = self.target_col_or_latch(bol);
-        if bol == 0 {
-            self.cursor = 0;
-            self.preferred_col = None;
-            return;
-        }
-        let prev_eol = bol - 1;
-        let prev_bol = self.text[..prev_eol]
-            .rfind('\n')
-            .map(|i| i + 1)
-            .unwrap_or(0);
-        let prev_line_end = prev_eol;
-        self.move_to_display_col_on_line(prev_bol, prev_line_end, target_col);
-    }
-    pub(crate) fn move_down(&mut self) {
-        let eol = self.text[self.cursor..]
-            .find('\n')
-            .map(|i| i + self.cursor)
-            .unwrap_or(self.text.len());
-        let bol = self.text[..self.cursor]
-            .rfind('\n')
-            .map(|i| i + 1)
-            .unwrap_or(0);
-        let target_col = self.target_col_or_latch(bol);
-        if eol >= self.text.len() {
-            self.cursor = self.text.len();
-            self.preferred_col = None;
-            return;
-        }
-        let next_bol = eol + 1;
-        let next_eol = self.text[next_bol..]
-            .find('\n')
-            .map(|i| i + next_bol)
-            .unwrap_or(self.text.len());
-        self.move_to_display_col_on_line(next_bol, next_eol, target_col);
+        self.cursor = pos;
+        self.preferred_col = Some(col);
     }
     pub(crate) fn move_to_end(&mut self) {
         self.cursor = self.text.len();

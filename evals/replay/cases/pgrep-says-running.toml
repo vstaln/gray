@@ -1,0 +1,2 @@
+calls = ['pgrep -f export-job-d4 >/dev/null && echo still going || echo finished']
+want = ['^finished$']

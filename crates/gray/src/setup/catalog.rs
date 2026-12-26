@@ -39,6 +39,12 @@ pub fn mask_key_pretty(key: &str) -> String {
     format!("{prefix}{}{suffix}", "•".repeat(4))
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Fallback {
+    pub provider: String,
+    pub model: String,
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct SavedConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -119,6 +125,9 @@ pub struct SavedConfig {
 
     #[serde(skip_serializing_if = "Option::is_none")]
     pub compaction_model: Option<String>,
+
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fallbacks: Vec<Fallback>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
     pub intro: Option<bool>,
@@ -247,6 +256,7 @@ fn partial_saved_config(obj: &serde_json::Map<String, serde_json::Value>) -> Sav
         terminal_progress: opt_field(obj, "terminal_progress"),
         commit_attribution: opt_field(obj, "commit_attribution"),
         compaction_model: opt_field(obj, "compaction_model"),
+        fallbacks: opt_field(obj, "fallbacks").unwrap_or_default(),
         intro: opt_field(obj, "intro"),
         theme: opt_field(obj, "theme"),
         status_line: opt_field(obj, "status_line"),
@@ -296,7 +306,7 @@ pub fn lock_saved_config_at(path: &Path) -> anyhow::Result<SavedConfigLock> {
             Err(std::fs::TryLockError::WouldBlock) => {
                 if std::time::Instant::now() >= deadline {
                     anyhow::bail!(
-                        "another gray process is writing the config ({}); try again",
+                        "another Gray process is writing the config ({}); try again",
                         lock_path.display()
                     );
                 }
@@ -720,10 +730,11 @@ impl ConnectItem {
                         || (config.credential_source == "plugin" && config.provider_id == self.id)
                 }
                 ConnectAuth::ApiKey => auth.contains_key(&self.id),
-                ConnectAuth::None => false,
+                ConnectAuth::None => is_custom_id(&self.id),
             })
-            || (normalize_custom_base_url(&config.base_url)
-                == normalize_custom_base_url(&self.base_url)
+            || (!matches!(self.auth, ConnectAuth::Plugin { .. })
+                && normalize_custom_base_url(&config.base_url)
+                    == normalize_custom_base_url(&self.base_url)
                 && (config.api_key.as_ref().is_some_and(|key| !key.is_empty()) || self.no_auth))
     }
 }
@@ -799,7 +810,7 @@ pub(crate) fn record_provider_turn(config: &crate::config::Config) {
     let count = history.entry(day).or_default().entry(key).or_default();
     *count = count.saturating_add(1);
     if let Ok(value) = serde_json::to_value(history) {
-        let _ = crate::util::atomic_write_json(&path, &value);
+        let _ = crate::util::swap_json(&path, &value);
     }
 }
 
@@ -861,7 +872,7 @@ impl SavedConfig {
         self.model_parts = parts.clone();
     }
 
-    pub(crate) fn sort_models(&self, base_url: &str, models: &mut [(String, String)]) {
+    pub(crate) fn sort_models(&self, scope: &str, base_url: &str, models: &mut [(String, String)]) {
         let base = normalize_custom_base_url(base_url);
         let current = self
             .base_url
@@ -870,7 +881,7 @@ impl SavedConfig {
             .and(self.model.as_deref());
         let recent = self.recent_models.get(&base);
         models.sort_by_key(|(id, _)| {
-            let composite = super::variants::row_shape(id).is_some_and(|s| s.is_composite());
+            let composite = super::variants::row_shape(scope, id).is_some_and(|s| s.is_composite());
             let rank = if current == Some(id.as_str()) {
                 0
             } else {
@@ -1121,8 +1132,10 @@ pub fn build_connect_items(
 
 pub fn default_thinking_effort(config: &mut crate::config::Config) -> anyhow::Result<()> {
     if config.thinking_effort.is_none()
-        && crate::setup::model_supports_reasoning(&config.model.clone().unwrap_or_default())
-            != Some(false)
+        && crate::setup::model_supports_reasoning(
+            &crate::setup::variants::models_scope(config),
+            &config.model.clone().unwrap_or_default(),
+        ) != Some(false)
     {
         config.thinking_effort = Some("high".to_string());
         if let Ok(path) = crate::setup::saved_config_path() {

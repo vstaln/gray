@@ -163,6 +163,11 @@ impl Tui {
     }
 
     pub fn end_turn(&mut self, stream_ms: u64) {
+        self.atomic(|t| t.settle_turn(stream_ms));
+        let _ = std::io::stdout().flush();
+    }
+
+    fn settle_turn(&mut self, stream_ms: u64) {
         self.rearm_cache();
 
         self.active_compaction = None;
@@ -171,7 +176,7 @@ impl Tui {
 
         let elapsed = self.turn_started.take().map(|s| s.elapsed());
         let had_thinking = self.turn_had_thinking;
-        self.last_retry_detail = None;
+        self.outage_shown = false;
         self.turn_had_thinking = false;
         if self.thinking {
             self.end_thinking_run(true);
@@ -185,8 +190,6 @@ impl Tui {
         self.status = None;
         self.turn_show_effort = None;
         crate::presence::activity();
-
-        let _ = self.draw();
 
         let turn_toks = self.turn_billed_output;
         self.turn_billed_output = None;
@@ -207,8 +210,6 @@ impl Tui {
             self.push_dim(line);
             self.ensure_gap();
         }
-        let _ = std::io::stdout().flush();
-        let _ = self.draw();
     }
 
     pub fn snapshot(&self) -> crate::setup::BackgroundSnapshot {
@@ -273,7 +274,19 @@ impl Tui {
         } else {
             false
         };
-        let cache_ticking = self.cache_remaining().is_some();
+        let cache_clock = self.cache_remaining().map(crate::cache::format_remaining);
+        let cache_changed = cache_clock != self.painted_cache_clock;
+        self.painted_cache_clock = cache_clock;
+        let widget_rows = if self.plugin_widget.active() {
+            self.plugin_widget.rows(
+                usize::from(draw::widget_row_cap(self.last_height)),
+                self.width(),
+            )
+        } else {
+            Vec::new()
+        };
+        let widget_animated = widget_rows != self.painted_widget;
+        self.painted_widget = widget_rows;
         let footer_changed = crate::statusline::version() != self.status_line_seen;
         if self.intro_started.is_none() {
             self.tick_replay();
@@ -281,9 +294,9 @@ impl Tui {
         if self.intro_started.is_none()
             && self.status.is_none()
             && self.live_tools.is_empty()
-            && !self.plugin_widget.active()
+            && !widget_animated
             && !widget_changed
-            && !cache_ticking
+            && !cache_changed
             && !footer_changed
             && !hint_cleared
         {

@@ -139,9 +139,9 @@ pub(crate) fn welcome_body_lines_at(
     body.push(Line::from(""));
 
     let mut title = match intro {
-        Some(elapsed) => draw::shimmer_spans("gray", elapsed),
+        Some(elapsed) => draw::shimmer_spans("Gray", elapsed),
         None => vec![Span::styled(
-            "gray",
+            "Gray",
             Style::default().bold().fg(theme.text_bright),
         )],
     };
@@ -154,7 +154,7 @@ pub(crate) fn welcome_body_lines_at(
         title.push(Span::raw(" "));
     }
     let title_w =
-        display_width(if safe { "gray \u{25c6} " } else { "gray " }) + display_width(&version);
+        display_width(if safe { "Gray \u{25c6} " } else { "Gray " }) + display_width(&version);
     title.push(Span::styled(version, Style::default().fg(theme.text_muted)));
     if title_alpha < 1.0 {
         for span in &mut title {

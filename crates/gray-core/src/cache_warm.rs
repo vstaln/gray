@@ -129,10 +129,11 @@ pub(crate) async fn keep_warm(
     let warm_output = provider.warm_output_cap(&req);
     req.max_tokens = Some(warm_output);
     let mut next = sent + delay;
+    let mut contact = std::time::SystemTime::now();
     loop {
         let deadline = next + (policy.ttl - delay) / 2;
         tokio::time::sleep_until(next).await;
-        if Instant::now() > deadline {
+        if Instant::now() > deadline || contact.elapsed().is_ok_and(|idle| idle >= policy.ttl) {
             log::debug!(target: "gray_agent", "cache warm: refresh deadline missed");
             return;
         }
@@ -143,7 +144,7 @@ pub(crate) async fn keep_warm(
         }
         let horizon = sent
             + if idle {
-                MAX_IDLE_WARMING_AGE
+                MAX_IDLE_WARMING_AGE.max(policy.ttl * 3)
             } else {
                 MAX_WARMING_AGE
             };
@@ -207,6 +208,7 @@ pub(crate) async fn keep_warm(
             }
         }
         next = Instant::now() + delay;
+        contact = std::time::SystemTime::now();
     }
 }
 

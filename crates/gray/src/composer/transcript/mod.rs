@@ -17,7 +17,9 @@ mod margins;
 pub(crate) mod rows;
 
 pub(crate) use crate::tui::strip_ansi;
-pub(crate) use boxes::render_markdown_lines;
+pub(crate) use boxes::{
+    is_media_stub_text, media_stub_saved_path, redraw_tables, render_markdown_lines,
+};
 pub(crate) use cards::{format_tool_box_lines, format_tool_box_lines_multi};
 pub(crate) use rows::{
     GUTTER, format_user_prompt_lines, left_pad, prose_width, thinking_fragment_rows,
@@ -30,6 +32,7 @@ pub(crate) fn paint_insert_rows(
     rows: &[crate::composer::BatchedInsert],
 ) {
     let area = buf.area;
+    let mut probe = linkify::PathProbe::default();
     for (i, (line, hls, bg)) in rows.iter().enumerate() {
         let row_area = ratatui::layout::Rect {
             x: area.x,
@@ -45,7 +48,7 @@ pub(crate) fn paint_insert_rows(
         for h in hls {
             let mut covered = 0usize;
             let mut inside = false;
-            let url = linkify::openable(&h.url);
+            let url = linkify::openable(&h.url, &mut probe);
             for col in h.column_range.clone() {
                 let padded_col = col + GUTTER;
                 if padded_col >= area.width as usize {
@@ -149,7 +152,17 @@ pub(crate) fn layout_history(
                     format_tool_box_lines_multi(header, body, links, w).0,
                 );
             }
-            TranscriptEntry::StyledLines { lines, .. } => place(&mut out, &mut owed, lines.clone()),
+            TranscriptEntry::StyledLines {
+                lines,
+                table_source,
+                ..
+            } => {
+                let rows = match table_source {
+                    Some(source) => redraw_tables(source, lines, w).0,
+                    None => lines.clone(),
+                };
+                place(&mut out, &mut owed, rows);
+            }
             TranscriptEntry::ThinkingRun(text) => {
                 place(
                     &mut out,
@@ -225,6 +238,7 @@ pub(crate) fn attach_stream_punctuation(
         entries.push(super::TranscriptEntry::StyledLines {
             lines: vec![Line::from(suffix.to_string())],
             hyperlinks: Vec::new(),
+            table_source: None,
         });
         cap_history_entries(entries);
         return None;
@@ -233,6 +247,7 @@ pub(crate) fn attach_stream_punctuation(
     entries.push(super::TranscriptEntry::StyledLines {
         lines: vec![Line::from(suffix.to_string())],
         hyperlinks: Vec::new(),
+        table_source: None,
     });
     cap_history_entries(entries);
     None
@@ -319,10 +334,6 @@ impl Tui {
         });
     }
 
-    pub(crate) fn emit_rows(&mut self, rows: Vec<Line<'static>>, bg: Color) {
-        self.emit_rows_with_hyperlinks(rows, Vec::new(), bg);
-    }
-
     pub(crate) fn emit_rows_with_hyperlinks(
         &mut self,
         rows: Vec<Line<'static>>,
@@ -386,7 +397,7 @@ impl Tui {
         let clean = strip_ansi(chunk);
         self.streamed_bytes = self.streamed_bytes.saturating_add(clean.len() as u64);
         if self.hide_thinking {
-            let _ = self.draw();
+            self.draw_paced();
             return;
         }
 
@@ -401,14 +412,18 @@ impl Tui {
 
         gray_core::event::append_thinking_chunk(&mut self.pending, &clean);
         self.live_width();
-        while let Some(idx) = self.pending.find('\n') {
-            let line: String = self.pending.drain(..=idx).collect();
-            let trimmed = line.trim_end_matches('\n').trim_end_matches('\r');
-
-            self.flush_thinking_fragment(trimmed, true);
+        if !self.pending.contains('\n') {
+            self.draw_paced();
+            return;
         }
+        self.atomic(|t| {
+            while let Some(idx) = t.pending.find('\n') {
+                let line: String = t.pending.drain(..=idx).collect();
+                let trimmed = line.trim_end_matches('\n').trim_end_matches('\r');
 
-        let _ = self.draw();
+                t.flush_thinking_fragment(trimmed, true);
+            }
+        });
     }
 
     pub fn set_hide_thinking(&mut self, hide: bool) {
@@ -429,18 +444,18 @@ impl Tui {
             );
             self.stream_round = super::StreamRoundState::Boundary { target };
             self.streamed_bytes = self.streamed_bytes.saturating_add(clean.len() as u64);
-            let _ = self.draw();
+            self.draw_paced();
             return;
         }
         if self.stream_round.is_boundary() && clean.trim().is_empty() {
             self.streamed_bytes = self.streamed_bytes.saturating_add(clean.len() as u64);
-            let _ = self.draw();
+            self.draw_paced();
             return;
         }
         if is_orphan_stream_punctuation(&clean) {
             self.streamed_bytes = self.streamed_bytes.saturating_add(clean.len() as u64);
             self.stream_punct_hold.push_str(&clean);
-            let _ = self.draw();
+            self.draw_paced();
             return;
         }
         self.stream_round = if !clean.trim().is_empty() {
@@ -457,7 +472,6 @@ impl Tui {
             clean = format!("{held}{clean}");
         }
         self.feed_stream_text(&clean);
-        let _ = self.draw();
     }
 
     pub(crate) fn enable_reveal_pacing(&mut self) {
@@ -467,9 +481,12 @@ impl Tui {
     fn feed_stream_text(&mut self, clean: &str) {
         if self.reveal_pacing {
             self.reveal_buf.push_str(clean);
-            self.tick_reveal();
+            self.reveal_steps += 1;
+            if !self.between_frames() {
+                self.tick_reveal();
+            }
         } else {
-            self.feed_markdown(clean);
+            self.atomic(|t| t.feed_markdown(clean));
         }
     }
 
@@ -484,24 +501,29 @@ impl Tui {
         if self.home_reveal.is_some() {
             let _ = self.draw();
         }
+        let steps = std::mem::take(&mut self.reveal_steps).max(1);
         if self.reveal_buf.is_empty() {
+            if self.frame_due {
+                let _ = self.draw();
+            }
             return;
         }
-        let chars: Vec<char> = self.reveal_buf.chars().collect();
-        let mut n = chars.len().div_ceil(20).max(3).min(chars.len());
-        if n < chars.len() && !chars[n - 1].is_whitespace() {
-            let mut end = n;
-            while end < chars.len() && !chars[end].is_whitespace() {
-                end += 1;
-            }
-            if end - n <= 8 {
-                n = end;
+        let total = self.reveal_buf.chars().count();
+        let n = (total.div_ceil(20).max(3) * steps).min(total);
+        let mut cut = self
+            .reveal_buf
+            .char_indices()
+            .nth(n)
+            .map_or(self.reveal_buf.len(), |(i, _)| i);
+        if n < total && !self.reveal_buf[..cut].ends_with(char::is_whitespace) {
+            let rest = &self.reveal_buf[cut..];
+            let word = &rest[..rest.find(char::is_whitespace).unwrap_or(rest.len())];
+            if word.chars().count() <= 8 {
+                cut += word.len();
             }
         }
-        let released: String = chars[..n].iter().collect();
-        self.reveal_buf.drain(..released.len());
-        self.feed_markdown(&released);
-        let _ = self.draw();
+        let released: String = self.reveal_buf.drain(..cut).collect();
+        self.atomic(|t| t.feed_markdown(&released));
     }
 
     pub(crate) fn drain_reveal(&mut self) {
@@ -533,7 +555,11 @@ impl Tui {
                 let hyperlinks = view.hyperlinks.to_vec();
                 let offset = t.committed_markdown_lines;
                 t.committed_markdown_lines = frozen_len;
-                t.push_styled_lines_with_hyperlinks(new_lines, &hyperlinks, offset);
+                let end = t.markdown_renderer.frozen_source_len();
+                let source =
+                    t.markdown_renderer.source()[t.committed_markdown_bytes..end].to_string();
+                t.committed_markdown_bytes = end;
+                t.push_markdown_lines(new_lines, &hyperlinks, offset, &source);
             });
         }
         self.feeding_markdown = was_feeding;
@@ -585,6 +611,7 @@ impl Tui {
         attached: &[std::path::PathBuf],
         trailing_gap: bool,
     ) {
+        let text = typed_part(text);
         if attached.is_empty() && crate::tui::sanitize_user_text(text).trim().is_empty() {
             return;
         }
@@ -618,6 +645,36 @@ fn is_notice_marker(line: &str) -> bool {
         || line.starts_with(SUBAGENT_DONE_MARKER)
 }
 
+const COMMAND_PROMPT_OPEN: &str = "\n<command-prompt>\n";
+
+pub(crate) fn command_prompt(line: &str, prompt: &str) -> String {
+    format!(
+        "{}{COMMAND_PROMPT_OPEN}{prompt}\n</command-prompt>",
+        line.trim()
+    )
+}
+
+pub(crate) const WAKE_MARKER: &str = "[Wake] ";
+
+pub(crate) fn wake_prompt(card: &str, prompt: String) -> String {
+    let head = prompt.trim_start();
+    if is_notice_marker(head) || NUDGE_LINE_PREFIXES.iter().any(|p| head.starts_with(p)) {
+        return prompt;
+    }
+    let mut lines = card.lines().map(str::trim).filter(|l| !l.is_empty());
+    let label: Vec<&str> = lines.by_ref().take(2).collect();
+    format!("{prompt}\n{WAKE_MARKER}{}", label.join(": "))
+}
+
+pub(crate) fn typed_part(text: &str) -> &str {
+    text.split_once(COMMAND_PROMPT_OPEN)
+        .map_or(text, |(typed, _)| typed)
+}
+
+pub(crate) fn is_command_prompt(text: &str) -> bool {
+    text.contains(COMMAND_PROMPT_OPEN)
+}
+
 pub(crate) const BG_JOBS_MARKER: &str = "[Background jobs still running]";
 
 pub(crate) const CONTEXT_UPDATE_MARKER: &str = "[Context update]";
@@ -629,6 +686,63 @@ const NUDGE_LINE_PREFIXES: &[&str] = &["Continue the pending user request"];
 pub(crate) enum SyntheticNotice {
     Dim(String),
     Subagent(Box<crate::session_mailbox::CronCard>),
+    Job(crate::repl::notice::JobCard),
+    Monitor(MonitorCard),
+}
+
+pub(crate) const MONITOR_OPEN: &str = "<monitor-event ";
+const MONITOR_CLOSE: &str = "</monitor-event>";
+const MONITOR_NOTE: &str = "This is output from the command you are monitoring";
+const MONITOR_WAKE: &str = "monitor \u{b7} ";
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct MonitorCard {
+    pub name: String,
+    pub body: String,
+    pub ended: Option<String>,
+}
+
+impl MonitorCard {
+    fn read(open: &str, lines: &[&str]) -> Self {
+        let attribute = |key: &str| {
+            let (_, rest) = open.split_once(&format!("{key}=\""))?;
+            let end = rest.find("\" id=\"").or_else(|| rest.rfind('"'))?;
+            Some(rest[..end].to_string())
+        };
+        let id = open
+            .rsplit_once(" id=\"")
+            .and_then(|(_, rest)| rest.split_once('"'))
+            .map_or("", |(id, _)| id);
+        let ending = format!("[monitor {id} ");
+        let ended = lines
+            .last()
+            .and_then(|l| l.strip_prefix(&ending)?.strip_suffix(']'))
+            .map(str::to_string);
+        let kept = lines.len() - usize::from(ended.is_some());
+        Self {
+            name: attribute("description").unwrap_or_else(|| id.to_string()),
+            body: lines[..kept].join("\n").trim().to_string(),
+            ended,
+        }
+    }
+
+    pub fn of(prompt: &str) -> Option<Self> {
+        let (_, notices) = split_synthetic_prompt(prompt);
+        notices.into_iter().find_map(|n| match n {
+            SyntheticNotice::Monitor(card) => Some(card),
+            _ => None,
+        })
+    }
+
+    pub fn summary(&self) -> &str {
+        self.ended.as_deref().unwrap_or("new update")
+    }
+
+    pub fn failed(&self) -> bool {
+        self.ended
+            .as_deref()
+            .is_some_and(|e| !matches!(e, "exited with code 0" | "stopped"))
+    }
 }
 
 pub(crate) fn split_synthetic_prompt(text: &str) -> (String, Vec<SyntheticNotice>) {
@@ -639,11 +753,31 @@ pub(crate) fn split_synthetic_prompt(text: &str) -> (String, Vec<SyntheticNotice
     let mut hidden = false;
     let mut in_kit_tag = false;
     let mut report: Option<Vec<&str>> = None;
+    let mut monitor: Option<(&str, Vec<&str>)> = None;
+    let closes = text.contains(MONITOR_CLOSE);
     for line in text.lines() {
         let trimmed = line.trim();
+        if let Some((open, mut lines)) = monitor.take() {
+            if trimmed == MONITOR_CLOSE {
+                notices.push(SyntheticNotice::Monitor(MonitorCard::read(open, &lines)));
+            } else {
+                lines.push(line);
+                monitor = Some((open, lines));
+            }
+            continue;
+        }
+        if closes && line.starts_with(MONITOR_OPEN) {
+            finish_report(&mut report, &mut notices);
+            in_notice = false;
+            monitor = Some((line, Vec::new()));
+            continue;
+        }
+        if closes && line.starts_with(MONITOR_NOTE) {
+            continue;
+        }
         if matches!(
             trimmed,
-            "<kit>" | "<kit-update>" | "<toolbox>" | "<toolbox-update>"
+            "<kit>" | "<kit-update>" | "<toolbox>" | "<toolbox-update>" | "<command-prompt>"
         ) {
             in_kit_tag = true;
             continue;
@@ -651,7 +785,11 @@ pub(crate) fn split_synthetic_prompt(text: &str) -> (String, Vec<SyntheticNotice
         if in_kit_tag {
             if matches!(
                 trimmed,
-                "</kit>" | "</kit-update>" | "</toolbox>" | "</toolbox-update>"
+                "</kit>"
+                    | "</kit-update>"
+                    | "</toolbox>"
+                    | "</toolbox-update>"
+                    | "</command-prompt>"
             ) {
                 in_kit_tag = false;
             }
@@ -665,6 +803,14 @@ pub(crate) fn split_synthetic_prompt(text: &str) -> (String, Vec<SyntheticNotice
             if line.starts_with(SUBAGENT_DONE_MARKER) {
                 report = Some(Vec::new());
             }
+            continue;
+        }
+        if let Some(card) = line.strip_prefix(WAKE_MARKER) {
+            if closes && card.starts_with(MONITOR_WAKE) {
+                continue;
+            }
+            visible.clear();
+            notices.push(SyntheticNotice::Dim(card.trim().to_string()));
             continue;
         }
         if NUDGE_LINE_PREFIXES.iter().any(|p| line.starts_with(p)) {
@@ -682,7 +828,10 @@ pub(crate) fn split_synthetic_prompt(text: &str) -> (String, Vec<SyntheticNotice
             lines.push(line);
         } else if in_notice {
             if !hidden && !captured && !line.trim().is_empty() {
-                notices.push(SyntheticNotice::Dim(line.trim().to_string()));
+                notices.push(match crate::repl::notice::parse_job_notice(line.trim()) {
+                    Some(job) => SyntheticNotice::Job(job),
+                    None => SyntheticNotice::Dim(line.trim().to_string()),
+                });
                 captured = true;
             }
         } else {

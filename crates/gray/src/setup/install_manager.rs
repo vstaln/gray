@@ -6,6 +6,7 @@ pub(crate) struct ManagerItem {
     pub row: String,
     pub lit: bool,
     pub read_only: bool,
+    pub open: bool,
 }
 
 pub(crate) struct ManagerSpec {
@@ -20,7 +21,8 @@ pub(crate) fn run_install_manager(
     spec: &ManagerSpec,
     load: impl Fn() -> Vec<ManagerItem>,
     remove: impl Fn(&str) -> anyhow::Result<()>,
-) -> anyhow::Result<bool> {
+    selected: Option<&str>,
+) -> anyhow::Result<(bool, Option<String>)> {
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, poll, read};
     use ratatui::layout::Rect;
     use ratatui::style::{Modifier, Style};
@@ -29,7 +31,10 @@ pub(crate) fn run_install_manager(
     use std::time::Duration;
 
     let mut items = load();
-    let mut sel = 0usize;
+    let mut sel = items
+        .iter()
+        .position(|i| Some(i.name.as_str()) == selected)
+        .unwrap_or(0);
     let mut changed = false;
     let mut op_err: Option<String> = None;
     let mut pending_remove: Option<String> = None;
@@ -42,7 +47,7 @@ pub(crate) fn run_install_manager(
         .cloned()
         .unwrap_or_else(BackgroundSnapshot::default_initial);
 
-    let result = (|| -> anyhow::Result<bool> {
+    let result = (|| -> anyhow::Result<(bool, Option<String>)> {
         loop {
             terminal.draw(|frame| {
                 let area = frame.area();
@@ -166,6 +171,7 @@ pub(crate) fn run_install_manager(
                     Paragraph::new(crate::repl::picker::key_hints(
                         vec![
                             ("↑↓", "move", !items.is_empty()),
+                            ("enter", "output", items.get(sel).is_some_and(|i| i.open)),
                             (
                                 "u",
                                 spec.action,
@@ -207,10 +213,16 @@ pub(crate) fn run_install_manager(
                     code: KeyCode::Char('c'),
                     modifiers,
                     ..
-                } if modifiers.contains(KeyModifiers::CONTROL) => return Ok(changed),
+                } if modifiers.contains(KeyModifiers::CONTROL) => return Ok((changed, None)),
                 KeyEvent {
                     code: KeyCode::Esc, ..
-                } => return Ok(changed),
+                } => return Ok((changed, None)),
+                KeyEvent {
+                    code: KeyCode::Enter,
+                    ..
+                } if items.get(sel).is_some_and(|item| item.open) => {
+                    return Ok((changed, Some(items[sel].name.clone())));
+                }
                 KeyEvent {
                     code: KeyCode::Char('u') | KeyCode::Delete,
                     ..

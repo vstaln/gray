@@ -20,6 +20,8 @@ pub(crate) enum KeyOutcome {
     Command(String),
 
     InlineCommand(String),
+
+    OpenEditor,
 }
 
 pub(crate) fn dispatch(tui: &mut Tui, ev: &KeyEvent) -> KeyOutcome {
@@ -93,12 +95,13 @@ pub(super) fn apply(tui: &mut Tui, a: Action) -> Option<KeyOutcome> {
             if !popup {
                 return None;
             }
-            tui.matches.clear();
-            tui.sel = 0;
-            tui.muted_text = Some(tui.textarea.text().to_string());
+            mute_completion(tui);
             edited
         }
         Action::Tab => {
+            if super::mention::accept(tui) {
+                return edited;
+            }
             let (name, _) = tui.matches.get(tui.sel)?.clone();
             let cur = tui.textarea.text();
             if let Some(mut range) = super::inline_slash(cur, tui.textarea.cursor()) {
@@ -139,6 +142,9 @@ pub(super) fn apply(tui: &mut Tui, a: Action) -> Option<KeyOutcome> {
             edited
         }
         Action::Submit => {
+            if super::mention::accept(tui) {
+                return edited;
+            }
             let cur = tui.textarea.text();
             if let Some(range) = super::inline_slash(cur, tui.textarea.cursor()) {
                 let before_cursor = &cur[range.start..tui.textarea.cursor()];
@@ -180,20 +186,24 @@ pub(super) fn apply(tui: &mut Tui, a: Action) -> Option<KeyOutcome> {
             edited
         }
         Action::CursorUp => {
-            let has_multiline = tui.textarea.text().contains('\n');
-            let at_top = tui.history_idx.is_some() || tui.textarea.cursor() == 0 || !has_multiline;
-            if at_top && !tui.history.is_empty() {
-                history_prev(tui);
-            } else {
-                tui.textarea.move_up();
+            if tui.is_task_running && tui.textarea.is_empty() && !tui.queued_inputs.is_empty() {
+                unqueue_latest(tui);
+            } else if !super::move_row(tui, false) {
+                if tui.history.is_empty() {
+                    tui.textarea.set_cursor(0);
+                } else {
+                    history_prev(tui);
+                }
             }
             edited
         }
         Action::CursorDown => {
-            if tui.history_idx.is_some() {
-                history_next(tui);
-            } else {
-                tui.textarea.move_down();
+            if !super::move_row(tui, true) {
+                if tui.history_idx.is_some() {
+                    history_next(tui);
+                } else {
+                    tui.textarea.move_to_end();
+                }
             }
             edited
         }
@@ -248,6 +258,7 @@ pub(super) fn apply(tui: &mut Tui, a: Action) -> Option<KeyOutcome> {
             };
             t.textarea.replace_range(cur..end, "");
         }),
+        Action::OpenEditor => (!tui.is_task_running).then_some(OpenEditor),
         Action::Yank => yank_killed(tui),
         Action::Undo => (!tui.is_task_running).then(|| InlineCommand("/undo".to_string())),
     }
@@ -331,6 +342,23 @@ fn restore_history(tui: &mut Tui, idx: usize) {
     );
 }
 
+fn unqueue_latest(tui: &mut Tui) {
+    let Some((text, attachments)) = tui.queued_inputs.pop_back() else {
+        return;
+    };
+    tui.textarea.set_text(&text);
+    tui.textarea.move_to_end();
+    tui.attachments.extend(attachments);
+    tui.history_idx = None;
+    mute_completion(tui);
+}
+
+fn mute_completion(tui: &mut Tui) {
+    tui.matches.clear();
+    tui.sel = 0;
+    tui.muted_text = Some(tui.textarea.text().to_string());
+}
+
 fn history_prev(tui: &mut Tui) {
     if tui.history.is_empty() {
         return;
@@ -344,6 +372,8 @@ fn history_prev(tui: &mut Tui) {
     {
         tui.history_idx = Some(idx - 1);
         restore_history(tui, idx - 1);
+        super::move_to_first_row_end(tui);
+        mute_completion(tui);
     }
 }
 
@@ -358,6 +388,7 @@ fn history_next(tui: &mut Tui) {
     } else {
         tui.history_idx = Some(idx + 1);
         restore_history(tui, idx + 1);
+        mute_completion(tui);
     }
 }
 
@@ -404,12 +435,23 @@ fn set_match(tui: &mut Tui, idx: Option<usize>) {
     }
 }
 
+fn history_matches(text: &str, query: &str) -> bool {
+    if query.chars().any(char::is_uppercase) {
+        text.contains(query)
+    } else {
+        text.to_lowercase().contains(query)
+    }
+}
+
 fn search_newest(tui: &mut Tui) {
     let Some(s) = &tui.search else {
         return;
     };
     let q = s.query.clone();
-    let idx = tui.history.iter().rposition(|h| h.text.contains(&q));
+    let idx = tui
+        .history
+        .iter()
+        .rposition(|h| history_matches(&h.text, &q));
     set_match(tui, idx);
 }
 
@@ -421,7 +463,7 @@ fn search_older(tui: &mut Tui) {
     let start = s.idx.unwrap_or(tui.history.len());
     if let Some(i) = tui.history[..start]
         .iter()
-        .rposition(|h| h.text.contains(&q))
+        .rposition(|h| history_matches(&h.text, &q))
     {
         set_match(tui, Some(i));
     }
@@ -437,7 +479,7 @@ fn search_newer(tui: &mut Tui) {
     let q = s.query.clone();
     let idx = tui.history[cur + 1..]
         .iter()
-        .position(|h| h.text.contains(&q))
+        .position(|h| history_matches(&h.text, &q))
         .map(|o| cur + 1 + o);
     if let Some(i) = idx {
         set_match(tui, Some(i));

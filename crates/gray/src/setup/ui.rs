@@ -352,19 +352,12 @@ fn paint_dimmed_background(
 
     let model_display = friendly_model_name(&bg.model_name);
 
-    let show_effort = super::context::model_supports_reasoning(&bg.model_name) != Some(false);
-    let right_text = if model_display.is_empty() {
-        if show_effort {
-            let effort_display = if bg.thinking_effort.is_empty() {
-                "high"
-            } else {
-                &bg.thinking_effort
-            };
-            effort_display.to_string()
-        } else {
-            String::new()
-        }
-    } else if show_effort {
+    let show_effort = !bg.model_name.is_empty()
+        && super::context::model_supports_reasoning(
+            &super::context::active_models_scope(),
+            &bg.model_name,
+        ) != Some(false);
+    let right_text = if show_effort {
         let effort_display = if bg.thinking_effort.is_empty() {
             "high"
         } else {

@@ -43,7 +43,12 @@ pub struct CapabilitySpec {
 const SPECS: &[CapabilitySpec] = &[
     CapabilitySpec {
         id: HOST_TURN,
-        host_methods: &["host/run", "host/complete", "host/inject"],
+        host_methods: &[
+            "host/run",
+            "host/complete",
+            "host/inject",
+            "host/new_session",
+        ],
         description: "run an agent turn as you (your model, your credentials, your budget), complete text with your model, or inject a message into the conversation",
     },
     CapabilitySpec {

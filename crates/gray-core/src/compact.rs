@@ -1,5 +1,6 @@
 use crate::agent::Agent;
 use crate::message::{ContentBlock, Message, Role};
+use crate::own_messages::OWN_MESSAGE_MAX_TOKENS;
 
 pub(crate) fn block_tokens(b: &ContentBlock) -> usize {
     match b {
@@ -174,13 +175,17 @@ fn drop_media_block(b: &mut ContentBlock) {
 }
 
 fn stub_large_media(group: &mut [Message]) {
+    stub_media(group, IMAGE_STUB_MIN_BYTES);
+}
+
+pub(crate) fn stub_media(group: &mut [Message], min_bytes: usize) {
     for m in group.iter_mut() {
         for b in m.content.iter_mut() {
             let (media_type, data) = match b {
                 ContentBlock::Image { media_type, data }
                 | ContentBlock::Media {
                     media_type, data, ..
-                } if data.len() >= IMAGE_STUB_MIN_BYTES => (media_type.clone(), data.clone()),
+                } if data.len() >= min_bytes => (media_type.clone(), data.clone()),
                 _ => continue,
             };
             let bytes = data.len();
@@ -275,8 +280,10 @@ pub(crate) fn build_retained_with_session(
             continue;
         };
         let cost = group_tokens(group).max(1);
-        if cost <= remaining {
-            remaining -= cost;
+        let own = cost <= OWN_MESSAGE_MAX_TOKENS
+            && matches!(group, [m] if crate::own_messages::is_own(m));
+        if cost <= remaining || own {
+            remaining = remaining.saturating_sub(cost);
             kept_reversed.push(group.to_vec());
         } else if let Some(truncated) = truncate_group_to_budget(group, remaining, session_id) {
             kept_reversed.push(truncated);
@@ -500,7 +507,7 @@ fn fit_group_to_budget(group: &[Message], budget: usize) -> Option<Vec<Message>>
     retained_billable.then_some(out)
 }
 
-fn truncate_text_to_budget(text: &str, max_tokens: usize) -> String {
+pub(crate) fn truncate_text_to_budget(text: &str, max_tokens: usize) -> String {
     if text.len() / 4 <= max_tokens {
         return text.to_string();
     }
@@ -509,6 +516,38 @@ fn truncate_text_to_budget(text: &str, max_tokens: usize) -> String {
         .saturating_sub(TRUNCATION_MARKER.len());
     let (head, tail) = split_head_tail(text, usable);
     format!("{head}{TRUNCATION_MARKER}{tail}")
+}
+
+fn clip(text: &mut String, most: usize) -> usize {
+    if text.len() <= most + most / 4 {
+        return 0;
+    }
+    let (head, tail) = split_head_tail(text, most);
+    let cut = text.len() - head.len() - tail.len();
+    *text = format!("{head}\n[… {cut} bytes omitted …]\n{tail}");
+    1
+}
+
+fn clip_args(value: &mut serde_json::Value, most: usize) -> usize {
+    match value {
+        serde_json::Value::String(text) => clip(text, most),
+        serde_json::Value::Array(items) => items.iter_mut().map(|v| clip_args(v, most)).sum(),
+        serde_json::Value::Object(map) => map.values_mut().map(|v| clip_args(v, most)).sum(),
+        _ => 0,
+    }
+}
+
+pub(crate) fn clip_long_text(messages: &mut [Message], most: usize) -> usize {
+    messages
+        .iter_mut()
+        .flat_map(|m| &mut m.content)
+        .map(|block| match block {
+            ContentBlock::Text { text } => clip(text, most),
+            ContentBlock::ToolResult { content, .. } => clip(content, most),
+            ContentBlock::ToolUse { args, .. } => clip_args(args, most),
+            _ => 0,
+        })
+        .sum()
 }
 
 pub(crate) fn split_head_tail(s: &str, usable: usize) -> (&str, &str) {
@@ -521,7 +560,10 @@ pub(crate) fn split_head_tail(s: &str, usable: usize) -> (&str, &str) {
 
 pub(crate) fn anchor_message(messages: &[Message]) -> Option<Message> {
     let first = messages.first()?;
-    if first.role != Role::User {
+    if first.role != Role::User
+        || crate::own_messages::is_carrier(first)
+        || crate::records::is_summary(first)
+    {
         return None;
     }
 

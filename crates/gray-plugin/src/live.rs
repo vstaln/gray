@@ -62,6 +62,14 @@ impl ToolExecutor for LiveRegistry {
         self.static_.cancel_background(ctx, id)
     }
 
+    fn has_foreground_command(&self) -> bool {
+        self.static_.has_foreground_command()
+    }
+
+    fn background_foreground_commands(&self) -> bool {
+        self.static_.background_foreground_commands()
+    }
+
     fn running_jobs_note(&self, ctx: &ToolContext) -> Option<String> {
         self.static_.running_jobs_note(ctx)
     }

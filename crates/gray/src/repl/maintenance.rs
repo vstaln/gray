@@ -29,7 +29,7 @@ pub(crate) async fn handle_update(tui: &TuiOpt, arg: Option<String>) {
     let current = env!("CARGO_PKG_VERSION");
     super::say(
         shared,
-        &format!("checking for a new gray ({})...", crate::update::CHANNEL),
+        &format!("checking for a new Gray ({})...", crate::update::CHANNEL),
     );
 
     let check = tokio::time::timeout(CHECK_TIMEOUT, crate::update::latest_version()).await;
@@ -54,13 +54,13 @@ pub(crate) async fn handle_update(tui: &TuiOpt, arg: Option<String>) {
         current,
         env!("GRAY_BUILD_ID"),
     ) {
-        super::say(shared, &format!("gray {current} is current"));
+        super::say(shared, &format!("Gray {current} is current"));
         return;
     }
 
     super::say(
         shared,
-        &format!("gray {latest} available (you have {current}). Install it? [y/N]"),
+        &format!("Gray {latest} available (you have {current}). Install it? [y/N]"),
     );
     if !confirm_yn().await {
         super::say(shared, "not updated");
@@ -81,10 +81,10 @@ pub(crate) async fn handle_update(tui: &TuiOpt, arg: Option<String>) {
 }
 
 pub(crate) async fn handle_restart(tui: &TuiOpt) {
-    restart_with(tui, true).await;
+    restart_with(tui, true, None).await;
 }
 
-pub(crate) async fn restart_with(tui: &TuiOpt, resume: bool) {
+pub(crate) async fn restart_with(tui: &TuiOpt, resume: bool, cwd: Option<&std::path::Path>) {
     let shared = tui.as_ref().map(|(s, _)| s);
 
     match restart_gateway().await {
@@ -105,7 +105,7 @@ pub(crate) async fn restart_with(tui: &TuiOpt, resume: bool) {
         Err(e) => {
             super::say(
                 shared,
-                &format!("cannot find the running binary ({e}) — restart gray yourself"),
+                &format!("cannot find the running binary ({e}) — restart Gray yourself"),
             );
             return;
         }
@@ -121,9 +121,9 @@ pub(crate) async fn restart_with(tui: &TuiOpt, resume: bool) {
     let _ = crossterm::terminal::disable_raw_mode();
     super::restore_viewport(shared);
     let line = if resumed {
-        "\r\nrestarting gray (new build, same conversation)…\r\n"
+        "\r\nrestarting Gray (new build, same conversation)…\r\n"
     } else {
-        "\r\nrestarting gray (new build)…\r\n"
+        "\r\nrestarting Gray (new build)…\r\n"
     };
     print!("{line}");
     use std::io::Write as _;
@@ -132,11 +132,18 @@ pub(crate) async fn restart_with(tui: &TuiOpt, resume: bool) {
     #[cfg(unix)]
     let spawned: std::io::Result<()> = {
         use std::os::unix::process::CommandExt as _;
-        Err(std::process::Command::new(&exe).args(&args).exec())
+        let mut cmd = std::process::Command::new(&exe);
+        if let Some(cwd) = cwd {
+            cmd.current_dir(cwd).env("PWD", cwd);
+        }
+        Err(cmd.args(&args).exec())
     };
     #[cfg(not(unix))]
     let spawned: std::io::Result<()> = {
         let mut cmd = std::process::Command::new(&exe);
+        if let Some(cwd) = cwd {
+            cmd.current_dir(cwd);
+        }
         cmd.args(&args).env(
             crate::session_store::RESTART_PARENT_ENV,
             std::process::id().to_string(),
@@ -177,11 +184,7 @@ fn scratch_gray_home() -> bool {
         return false;
     };
     let default = std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".gray"));
-    is_scratch_home(std::path::Path::new(&set), default.as_deref())
-}
-
-fn is_scratch_home(set: &std::path::Path, default: Option<&std::path::Path>) -> bool {
-    default != Some(set)
+    default.as_deref() != Some(std::path::Path::new(&set))
 }
 
 fn gateway_cmd(args: &[&str]) -> std::io::Result<std::process::Output> {

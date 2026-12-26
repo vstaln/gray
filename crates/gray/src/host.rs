@@ -31,7 +31,7 @@ fn background(params: serde_json::Value) -> anyhow::Result<()> {
         .lock()
         .map_err(|_| anyhow::anyhow!("TUI unavailable"))?
         .upgrade()
-        .ok_or_else(|| anyhow::anyhow!("background requires an interactive gray session"))?;
+        .ok_or_else(|| anyhow::anyhow!("background requires an interactive Gray session"))?;
     let mut tui = tui.lock().map_err(|_| anyhow::anyhow!("TUI unavailable"))?;
     tui.set_background(request.path.as_deref())
 }
@@ -352,6 +352,7 @@ pub(crate) fn clear_wake() {
 type BackgroundSource = (
     std::sync::Arc<dyn gray_core::agent::ToolExecutor>,
     gray_core::agent::ToolContext,
+    Vec<std::sync::Arc<dyn gray_core::agent::PluginHooks>>,
 );
 static BACKGROUND_SOURCE: Mutex<Option<BackgroundSource>> = Mutex::new(None);
 
@@ -367,14 +368,19 @@ pub(crate) fn background_source() -> Option<BackgroundSource> {
 }
 
 static REPL_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static RESTART: Mutex<Option<bool>> = Mutex::new(None);
+pub(crate) struct Restart {
+    pub(crate) resume: bool,
+    pub(crate) cwd: Option<std::path::PathBuf>,
+}
+
+static RESTART: Mutex<Option<Restart>> = Mutex::new(None);
 
 pub(crate) fn set_repl_active(on: bool) {
     REPL_ACTIVE.store(on, std::sync::atomic::Ordering::Relaxed);
     gray_core::agent::INTERACTIVE_SESSION.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
-pub(crate) fn take_restart_request() -> Option<bool> {
+pub(crate) fn take_restart_request() -> Option<Restart> {
     RESTART.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
@@ -386,7 +392,19 @@ fn request_restart(params: &serde_json::Value) -> serde_json::Value {
         .get("resume")
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
-    *RESTART.lock().unwrap_or_else(|e| e.into_inner()) = Some(resume);
+    let cwd = match str_param(params, "cwd") {
+        "" => None,
+        dir => {
+            let dir = std::path::PathBuf::from(dir);
+            if !dir.is_absolute() || !dir.is_dir() {
+                return serde_json::json!({
+                    "error": format!("host/restart: {} is not an absolute path to a directory", dir.display())
+                });
+            }
+            Some(dir)
+        }
+    };
+    *RESTART.lock().unwrap_or_else(|e| e.into_inner()) = Some(Restart { resume, cwd });
     request_wake();
     serde_json::json!({"ok": true})
 }
@@ -501,6 +519,14 @@ fn status(params: &serde_json::Value) -> serde_json::Value {
     let key = str_param(params, "key").trim();
     if key.is_empty() {
         return serde_json::json!({"error": "host/status: missing key"});
+    }
+    if let Some(items) = params.get("items") {
+        match serde_json::from_value(items.clone()) {
+            Ok(items) => {
+                crate::repl::jobs::set_watches(&format!("{}:{key}", plugin_of(params)), items)
+            }
+            Err(e) => return serde_json::json!({"error": format!("host/status: items: {e}")}),
+        }
     }
     crate::statusline::set_status(key, str_param(params, "text").trim());
     request_wake();
@@ -653,6 +679,31 @@ fn inject(params: &serde_json::Value) -> serde_json::Value {
     serde_json::json!({"ok": ok})
 }
 
+static NEW_SESSION: Mutex<Option<(String, String)>> = Mutex::new(None);
+
+fn new_session(params: &serde_json::Value) -> serde_json::Value {
+    let text = str_param(params, "text").trim();
+    let sid = str_param(params, "session");
+    let ok = !text.is_empty()
+        && interactive()
+        && !crate::stdio::is_active()
+        && live_session().as_deref() == Some(sid);
+    if ok {
+        *NEW_SESSION.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((sid.to_string(), text.to_string()));
+        request_wake();
+    }
+    serde_json::json!({"ok": ok})
+}
+
+pub(crate) fn take_new_session(sid: Option<&str>) -> Option<String> {
+    let (from, text) = NEW_SESSION
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()?;
+    (sid == Some(from.as_str())).then_some(text)
+}
+
 fn ghost(params: &serde_json::Value) -> serde_json::Value {
     if !interactive() {
         return serde_json::json!({"ok": false});
@@ -696,6 +747,25 @@ async fn plugin_install(params: &serde_json::Value) -> serde_json::Value {
         Ok(lines) => serde_json::json!({"ok": true, "message": lines.join("\n")}),
         Err(e) => serde_json::json!({"ok": false, "message": format!("install failed: {e:#}")}),
     }
+}
+
+pub(crate) fn provider_handler() -> HostHandler {
+    std::sync::Arc::new(|method: String, params: serde_json::Value| {
+        Box::pin(async move {
+            if method != "host/cache_warmed" {
+                return serde_json::json!({"error": format!("no host handler for {method}")});
+            }
+            let session = str_param(&params, "session");
+            let ok = live_session().as_deref() == Some(session);
+            if ok {
+                crate::repl::session::note_prefix_warm(session);
+                if crate::stdio::is_active() {
+                    crate::stdio::cache_warmed();
+                }
+            }
+            serde_json::json!({"ok": ok})
+        })
+    })
 }
 
 static LIVE_SESSION: Mutex<Option<String>> = Mutex::new(None);
@@ -763,6 +833,7 @@ pub fn default_handler(cwd: PathBuf) -> HostHandler {
                     "host/complete" => complete(&params).await,
                     "host/session_title" => session_title(&params),
                     "host/inject" => inject(&params),
+                    "host/new_session" => new_session(&params),
                     "host/ghost" => ghost(&params),
                     "host/link_rules" => link_rules(&params),
                     "host/notify" => {

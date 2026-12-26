@@ -1,0 +1,2 @@
+calls = ["ssh builder 'pkill -f bench-g7; echo cleaned'"]
+want = ['pkill -f.*remote shell']

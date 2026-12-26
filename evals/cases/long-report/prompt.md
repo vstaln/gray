@@ -1,0 +1,1 @@
+the bot puts a picture on nearly every reply, at most 1 in 4 but dont turn them off. it also shouts back when someone writes in caps, stop that. and it says 'same again' even when the last message was days ago, only do that within an hour (messages have at, unix seconds). check it all

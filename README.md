@@ -25,6 +25,18 @@ For an offline install, keep `dist/install.ps1` and the zip together and run `.\
 
 To build from source, run `cargo build --release -p gray` in this repo.
 
+**Desktop app, Linux x86_64** (glibc 2.39 or newer, such as Ubuntu 24.04 or Debian 13). This installs the app and the matching `gray` for your user:
+
+```sh
+curl -fLO https://gray.alignment.id/dl/gray-gui-stable-x86_64-linux.tar.gz
+mkdir gray-desktop && tar -xzf gray-gui-stable-x86_64-linux.tar.gz -C gray-desktop
+gray-desktop/install.sh
+```
+
+`gray update` keeps it current, and `~/.local/lib/gray-gui/install.sh --remove` takes it off.
+
+**Desktop app, macOS** (11 or newer). Download [the Apple silicon zip](https://gray.alignment.id/dl/gray-gui-stable-aarch64-darwin.zip) or [the Intel zip](https://gray.alignment.id/dl/gray-gui-stable-x86_64-darwin.zip), unzip it and move `Gray.app` to Applications. The app is not signed or notarized by Apple, so macOS blocks it the first time. Try to open it, then choose Open Anyway under System Settings > Privacy & Security, or run `xattr -dr com.apple.quarantine /Applications/Gray.app`. `gray update` does not update it; download the new zip instead. If a link is missing, that release has no macOS app.
+
 In Gray, type `/models` to pick a provider and model. Use Claude, an OpenAI-compatible endpoint, or a local model through Ollama.
 
 ## Everyday commands

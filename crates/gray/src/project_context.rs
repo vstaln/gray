@@ -2,6 +2,8 @@ use std::path::{Path, PathBuf};
 
 const PROJECT_RULES_NAMES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
 
+const SHARED_FILES_MAX: usize = 100;
+
 pub(crate) const PROJECT_RULES_MAX_CHARS: usize = 32_768;
 
 pub fn project_rules_files(cwd: &Path) -> Vec<PathBuf> {
@@ -70,11 +72,95 @@ fn rules_block(path: &Path) -> Option<String> {
     ))
 }
 
-pub fn project_context_block(cwd: &Path) -> Option<String> {
-    let blocks: Vec<String> = project_rules_files(cwd)
-        .iter()
-        .filter_map(|p| rules_block(p))
+fn main_checkout(cwd: &Path) -> Option<PathBuf> {
+    let root = cwd.ancestors().find(|d| d.join(".git").exists())?;
+    let said = std::fs::read_to_string(root.join(".git")).ok()?;
+    let inside = root.join(said.strip_prefix("gitdir:")?.trim());
+    let around = inside.parent()?;
+    let main = around
+        .ends_with(".git/worktrees")
+        .then(|| around.ancestors().nth(2))??;
+    Some(main.join(cwd.strip_prefix(root).ok()?))
+}
+
+fn extra_folders(cwd: &Path) -> Vec<PathBuf> {
+    let saved = crate::setup::gray_home()
+        .ok()
+        .and_then(|home| std::fs::read(home.join("projects.json")).ok())
+        .and_then(|b| {
+            serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&b).ok()
+        });
+    let Some(saved) = saved else {
+        return Vec::new();
+    };
+    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let listed = |at: &Path| {
+        let found = saved
+            .iter()
+            .find(|(key, _)| real(Path::new(key)) == real(at))?;
+        found.1.as_array()
+    };
+    listed(cwd)
+        .or_else(|| listed(&main_checkout(cwd)?))
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str())
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute() && p.is_dir())
+        .collect()
+}
+
+fn shared_files(cwd: &Path) -> Option<String> {
+    let real = |p: &Path| p.canonicalize().ok();
+    let shelf = real(&crate::setup::gray_home().ok()?.join("projects"))?;
+    let cwd = real(cwd)?;
+    if cwd.parent() != Some(shelf.as_path()) {
+        return None;
+    }
+    let mut names: Vec<String> = std::fs::read_dir(&cwd)
+        .ok()?
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| !n.starts_with('.') && !PROJECT_RULES_NAMES.contains(&n.as_str()))
         .collect();
+    if names.is_empty() {
+        return None;
+    }
+    names.sort();
+    let more = names.len().saturating_sub(SHARED_FILES_MAX);
+    names.truncate(SHARED_FILES_MAX);
+    if more > 0 {
+        names.push(format!("…and {more} more"));
+    }
+    Some(format!(
+        "Files shared with every chat in this project, in {}. Read the ones that matter to the request:\n{}",
+        cwd.display(),
+        names.join("\n")
+    ))
+}
+
+pub fn project_context_block(cwd: &Path) -> Option<String> {
+    let files = project_rules_files(cwd);
+    let mut blocks: Vec<String> = files.iter().filter_map(|p| rules_block(p)).collect();
+    blocks.extend(shared_files(cwd));
+    let extras = extra_folders(cwd);
+    if !extras.is_empty() {
+        let names: Vec<String> = extras.iter().map(|p| p.display().to_string()).collect();
+        blocks.push(format!(
+            "These folders are also part of this project:\n{}",
+            names.join("\n")
+        ));
+        let own = extras.iter().filter_map(|dir| {
+            PROJECT_RULES_NAMES
+                .iter()
+                .map(|name| dir.join(name))
+                .find(|candidate| candidate.is_file())
+        });
+        blocks.extend(
+            own.filter(|p| !files.contains(p))
+                .filter_map(|p| rules_block(&p)),
+        );
+    }
     if blocks.is_empty() {
         return None;
     }

@@ -47,7 +47,8 @@ impl Tui {
         self.cache.note_prefix_change(cause);
     }
 
-    pub fn cache_remaining(&self) -> Option<Duration> {
+    pub fn cache_remaining(&mut self) -> Option<Duration> {
+        self.sync_warm();
         self.cache.remaining(Instant::now())
     }
 

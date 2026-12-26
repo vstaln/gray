@@ -52,12 +52,20 @@ pub(crate) fn fetch_models_live(
     live
 }
 
-pub(crate) fn merge_models(base_url: &str, live: Vec<(String, String)>) -> Vec<(String, String)> {
+pub(crate) fn merge_models(
+    scope: &str,
+    base_url: &str,
+    live: Vec<(String, String)>,
+) -> Vec<(String, String)> {
     let mut models = live;
-    saved_config_locked().sort_models(base_url, &mut models);
+    saved_config_locked().sort_models(scope, base_url, &mut models);
     models
 }
 
 pub(crate) fn picker_models_for(base_url: &str, api_key: Option<&str>) -> Vec<(String, String)> {
-    merge_models(base_url, fetch_live_provider_models(base_url, api_key))
+    merge_models(
+        base_url,
+        base_url,
+        fetch_live_provider_models(base_url, api_key),
+    )
 }

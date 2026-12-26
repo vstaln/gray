@@ -13,8 +13,8 @@ use tokio::sync::{Mutex, oneshot};
 use tokio::time::{Duration, timeout};
 
 use gray_core::agent::{
-    CommandOutcome, InputSubmit, KeyPress, KeyReply, PanelSpec, PickerSpec, Tool, ToolContext,
-    ToolOutput,
+    CommandOutcome, InputSubmit, KeyPress, KeyReply, Mention, PanelSpec, PickerSpec, Tool,
+    ToolContext, ToolOutput,
 };
 use gray_core::credential::CredentialMaterial;
 use gray_core::message::{Message, ToolDef};
@@ -323,7 +323,7 @@ fn sidecar_stderr(prog: &str) -> std::process::Stdio {
         .open(&path)
     {
         Ok(mut f) => {
-            let _ = writeln!(f, "--- spawn {prog} (gray pid {})", std::process::id());
+            let _ = writeln!(f, "--- spawn {prog} (Gray pid {})", std::process::id());
             std::process::Stdio::from(f)
         }
         Err(_) => std::process::Stdio::inherit(),
@@ -402,7 +402,10 @@ fn spawn_reader(
                 && method.starts_with("host/")
             {
                 let mut params = v.get("params").cloned().unwrap_or(Value::Null);
-                if matches!(method, "host/notice" | "host/link_rules" | "host/inject") {
+                if matches!(
+                    method,
+                    "host/notice" | "host/link_rules" | "host/inject" | "host/new_session"
+                ) {
                     if params.is_null() {
                         params = json!({});
                     }
@@ -716,7 +719,7 @@ impl Transport {
                 log::warn!(target: "gray_plugin", "sidecar {name} respawn failed ({failures}/{RESPAWN_MAX_FAILURES}): {e}");
                 if failures == 1 || failures == RESPAWN_MAX_FAILURES {
                     let error = if failures == RESPAWN_MAX_FAILURES {
-                        format!("{e}; giving up after {failures} attempts until gray restarts")
+                        format!("{e}; giving up after {failures} attempts until Gray restarts")
                     } else {
                         format!("{e}")
                     };
@@ -1527,6 +1530,30 @@ impl Plugin for SidecarPlugin {
             .ok()?;
         KeyReply::from_result(&v)
     }
+    async fn input_mention(&self, query: &str) -> Vec<Mention> {
+        if !self.manifest.claims("input/mention") {
+            return Vec::new();
+        }
+        let Ok(live) = self.live().await else {
+            return Vec::new();
+        };
+        if !live.transport.ensure_alive(true).await {
+            return Vec::new();
+        }
+        let params =
+            json!({"query": query, "session": session_json(&self.pinned_sid(), &live.cwd)});
+        match live
+            .transport
+            .request("input/mention", Some(params), HOST_TTL)
+            .await
+        {
+            Ok(v) => Mention::list_from_result(&v),
+            Err(e) => {
+                log::warn!(target: "gray_plugin", "sidecar {} input/mention failed: {e}", self.manifest.name);
+                Vec::new()
+            }
+        }
+    }
     async fn agent_before_start(&self) -> Option<String> {
         if !self.manifest.claims("agent/before_start") {
             return None;
@@ -1653,7 +1680,7 @@ impl Plugin for SidecarPlugin {
                 )));
             }
         };
-        let params = json!({"name": name, "argv": argv, "raw": raw, "session": session_json(&self.pinned_sid(), &live.cwd)});
+        let params = json!({"name": name, "argv": argv, "raw": raw, "same_chat": true, "session": session_json(&self.pinned_sid(), &live.cwd)});
         let v = live
             .transport
             .request("command/run", Some(params), HOST_TTL)
@@ -1713,32 +1740,39 @@ impl Plugin for SidecarPlugin {
     }
 }
 
-fn scrub_media_for_frame(
-    messages: &[Message],
-) -> (
-    Vec<Message>,
-    Vec<Vec<(usize, gray_core::message::ContentBlock)>>,
-) {
+type PulledMedia<'a> = Vec<Vec<(usize, &'a gray_core::message::ContentBlock)>>;
+
+fn scrub_media_for_frame(messages: &[Message]) -> (Vec<Message>, PulledMedia<'_>) {
     let mut pulled_all = Vec::with_capacity(messages.len());
     let wire = messages
         .iter()
         .map(|m| {
-            let mut m = m.clone();
             let mut pulled = Vec::new();
-            for (i, b) in m.content.iter_mut().enumerate() {
-                if matches!(
-                    b,
-                    gray_core::message::ContentBlock::Image { .. }
-                        | gray_core::message::ContentBlock::Media { .. }
-                ) {
-                    pulled.push((i, b.clone()));
-                    *b = gray_core::message::ContentBlock::Text {
-                        text: "[media omitted from context/build payload]".to_string(),
-                    };
-                }
-            }
+            let content = m
+                .content
+                .iter()
+                .enumerate()
+                .map(|(i, b)| {
+                    if matches!(
+                        b,
+                        gray_core::message::ContentBlock::Image { .. }
+                            | gray_core::message::ContentBlock::Media { .. }
+                    ) {
+                        pulled.push((i, b));
+                        gray_core::message::ContentBlock::Text {
+                            text: "[media omitted from context/build payload]".to_string(),
+                        }
+                    } else {
+                        b.clone()
+                    }
+                })
+                .collect();
             pulled_all.push(pulled);
-            m
+            Message {
+                role: m.role,
+                content,
+                injected: m.injected,
+            }
         })
         .collect();
     (wire, pulled_all)
@@ -1746,14 +1780,14 @@ fn scrub_media_for_frame(
 
 fn restore_media(
     mut msgs: Vec<Message>,
-    media: &[Vec<(usize, gray_core::message::ContentBlock)>],
+    media: &[Vec<(usize, &gray_core::message::ContentBlock)>],
 ) -> Vec<Message> {
     if msgs.len() != media.len() {
         return msgs;
     }
     for (m, pulled) in msgs.iter_mut().zip(media.iter()) {
-        for (idx, block) in pulled {
-            let pos = (*idx).min(m.content.len());
+        for &(idx, block) in pulled {
+            let pos = idx.min(m.content.len());
             if matches!(
                 m.content.get(pos),
                 Some(gray_core::message::ContentBlock::Text { .. })
@@ -1925,10 +1959,6 @@ impl SidecarTool {
             timeout_secs,
         }
     }
-
-    fn transport_asks(&self) -> bool {
-        self.asks
-    }
 }
 
 #[async_trait]
@@ -1948,13 +1978,7 @@ impl Tool for SidecarTool {
         let ttl = self
             .timeout_secs
             .map(Duration::from_secs)
-            .unwrap_or_else(|| {
-                if self.transport_asks() {
-                    ASK_TOOL_TTL
-                } else {
-                    HOST_TTL
-                }
-            });
+            .unwrap_or_else(|| if self.asks { ASK_TOOL_TTL } else { HOST_TTL });
         let transport = self.transport.clone();
         let cancel = ctx.cancel.clone();
         let call =

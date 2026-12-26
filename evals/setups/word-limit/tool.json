@@ -1,0 +1,19 @@
+{
+  "name": "bash",
+  "description": "Run a shell command. Calls in one reply run concurrently from the same directory, so one can't use what another makes. Only a single call persists `cd`. The user watches the output live and long output is trimmed for you, so don't pipe a slow command through `tail` or `grep`. A command still running at `timeout` moves to the background; end your turn and you are woken when it finishes. `cat` an image, video, PDF or audio path (as the whole command) to view it.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "command": {
+        "type": "string"
+      },
+      "timeout": {
+        "description": "Seconds before backgrounding (default 120, max 3600)",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "command"
+    ]
+  }
+}

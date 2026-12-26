@@ -379,8 +379,10 @@ pub(crate) fn run_plugins_manager(bg: Option<&BackgroundSnapshot>) -> anyhow::Re
         .unwrap_or_else(BackgroundSnapshot::default_initial);
 
     (|| -> anyhow::Result<bool> {
+        let mut dirty = true;
         loop {
             while let Ok(anns) = check_rx.try_recv() {
+                dirty = true;
                 for (name, why) in anns {
                     if let Some(r) = rows.iter_mut().find(|r| r.name == name) {
                         r.stale = Some(why);
@@ -388,6 +390,7 @@ pub(crate) fn run_plugins_manager(bg: Option<&BackgroundSnapshot>) -> anyhow::Re
                 }
             }
             while let Ok((target, out)) = upd_rx.try_recv() {
+                dirty = true;
                 updating = None;
                 crate::plugin_status::drop_boot();
                 match out {
@@ -415,224 +418,231 @@ pub(crate) fn run_plugins_manager(bg: Option<&BackgroundSnapshot>) -> anyhow::Re
             let filtered = build_items(&rows, &query);
             sel = sel.min(filtered.len().saturating_sub(1));
 
-            terminal.draw(|frame| {
-                let th = crate::theme::theme();
-                let area = frame.area();
-                if area.width < 30 || area.height < 10 {
-                    return;
-                }
-                render_dimmed_background(frame, &bg_snapshot);
-                let modal_w = area.width.saturating_sub(4).min(110);
-                let modal_h = area.height.saturating_sub(4).min(28);
-                let modal = centered_modal(frame, area, modal_w, modal_h, th.surface_bg);
-                let (ix, iw) = (modal.x + 1, modal.width.saturating_sub(2));
-                let w = iw as usize;
-                let at = |y: u16| Rect::new(ix, y, iw, 1);
-                let top = modal.y + 1;
-                let note_y = modal.y + modal.height.saturating_sub(4);
-                let keys_y = note_y + 1;
-
-                if detail && let Some(name) = selected_name(&rows, &filtered, sel) {
-                    let Some(row) = rows.iter().find(|r| r.name == name) else {
+            if std::mem::take(&mut dirty) {
+                terminal.draw(|frame| {
+                    let th = crate::theme::theme();
+                    let area = frame.area();
+                    if area.width < 30 || area.height < 10 {
                         return;
-                    };
-                    let head = Line::from(vec![
-                        Span::styled(
-                            row.name.clone(),
-                            Style::default()
-                                .fg(th.text_bright)
-                                .add_modifier(Modifier::BOLD),
-                        ),
-                        Span::styled(
-                            format!("  {}", status_text(row)),
-                            Style::default().fg(th.text_dim),
-                        ),
-                    ]);
-                    frame.render_widget(Paragraph::new(head), at(top));
-                    let lines = detail_lines(row);
-                    let key_w = lines.iter().map(|(k, _)| k.len()).max().unwrap_or(0);
-                    for (i, (k, v)) in lines.iter().enumerate() {
-                        let y = top + 2 + i as u16;
-                        if y >= note_y {
-                            break;
-                        }
-                        frame.render_widget(
-                            Paragraph::new(Line::from(vec![
-                                Span::styled(
-                                    format!("{k:<key_w$}  "),
-                                    Style::default().fg(th.text_muted),
-                                ),
-                                Span::styled(v.clone(), Style::default().fg(th.text_body)),
-                            ])),
-                            at(y),
-                        );
                     }
-                } else {
-                    frame.render_widget(
-                        Paragraph::new(Line::from(Span::styled(
-                            "Plugins",
-                            Style::default()
-                                .fg(th.text_bright)
-                                .add_modifier(Modifier::BOLD),
-                        ))),
-                        at(top),
-                    );
-                    let filter = if query.is_empty() {
-                        Line::from(Span::styled(
-                            "type to filter",
-                            Style::default().fg(th.text_faint),
-                        ))
-                    } else {
-                        Line::from(vec![
-                            Span::styled("filter ", Style::default().fg(th.text_faint)),
+                    render_dimmed_background(frame, &bg_snapshot);
+                    let modal_w = area.width.saturating_sub(4).min(110);
+                    let modal_h = area.height.saturating_sub(4).min(28);
+                    let modal = centered_modal(frame, area, modal_w, modal_h, th.surface_bg);
+                    let (ix, iw) = (modal.x + 1, modal.width.saturating_sub(2));
+                    let w = iw as usize;
+                    let at = |y: u16| Rect::new(ix, y, iw, 1);
+                    let top = modal.y + 1;
+                    let note_y = modal.y + modal.height.saturating_sub(4);
+                    let keys_y = note_y + 1;
+
+                    if detail && let Some(name) = selected_name(&rows, &filtered, sel) {
+                        let Some(row) = rows.iter().find(|r| r.name == name) else {
+                            return;
+                        };
+                        let head = Line::from(vec![
                             Span::styled(
-                                query.clone(),
+                                row.name.clone(),
                                 Style::default()
                                     .fg(th.text_bright)
-                                    .add_modifier(Modifier::UNDERLINED),
+                                    .add_modifier(Modifier::BOLD),
                             ),
-                        ])
-                    };
-                    frame.render_widget(
-                        Paragraph::new(filter).alignment(ratatui::layout::Alignment::Right),
-                        at(top),
-                    );
-                    let list_y = top + 2;
-                    let list_h = (note_y.saturating_sub(list_y)) as usize;
-                    let start = sel
-                        .saturating_sub(list_h.saturating_sub(1))
-                        .min(filtered.len().saturating_sub(list_h));
-                    if filtered.is_empty() {
-                        let empty_msg = if query.is_empty() {
-                            "  no plugins installed — gray plugin install <name>"
-                        } else {
-                            "  no match"
-                        };
+                            Span::styled(
+                                format!("  {}", status_text(row)),
+                                Style::default().fg(th.text_dim),
+                            ),
+                        ]);
+                        frame.render_widget(Paragraph::new(head), at(top));
+                        let lines = detail_lines(row);
+                        let key_w = lines.iter().map(|(k, _)| k.len()).max().unwrap_or(0);
+                        for (i, (k, v)) in lines.iter().enumerate() {
+                            let y = top + 2 + i as u16;
+                            if y >= note_y {
+                                break;
+                            }
+                            frame.render_widget(
+                                Paragraph::new(Line::from(vec![
+                                    Span::styled(
+                                        format!("{k:<key_w$}  "),
+                                        Style::default().fg(th.text_muted),
+                                    ),
+                                    Span::styled(v.clone(), Style::default().fg(th.text_body)),
+                                ])),
+                                at(y),
+                            );
+                        }
+                    } else {
                         frame.render_widget(
                             Paragraph::new(Line::from(Span::styled(
-                                empty_msg,
-                                Style::default().fg(th.text_dim),
-                            ))),
-                            at(list_y),
-                        );
-                    }
-                    for (vi, item) in filtered.iter().enumerate().skip(start).take(list_h) {
-                        let y = list_y + (vi - start) as u16;
-                        let is_sel = vi == sel;
-                        let (row, mark, label, meta) = match item {
-                            Item::Bundle(ri) => {
-                                let row = &rows[*ri];
-                                (
-                                    row,
-                                    if !row.enabled {
-                                        "○"
-                                    } else if matches!(&row.start, Some(Err(_))) {
-                                        "✗"
-                                    } else {
-                                        "✓"
-                                    },
-                                    row.name.clone(),
-                                    format!(
-                                        "{} {}",
-                                        row.version,
-                                        match binary_parts(row) {
-                                            Some((on, all)) => format!("({on}/{all} parts)"),
-                                            None => status_text(row),
-                                        }
-                                    ),
-                                )
-                            }
-                            Item::Part(ri, pi) => {
-                                let row = &rows[*ri];
-                                let part = &row.parts[*pi];
-                                (
-                                    row,
-                                    if part.enabled { "✓" } else { "○" },
-                                    format!("  └ {}", part.name),
-                                    part.description.clone(),
-                                )
-                            }
-                        };
-                        let stale = row.stale.as_ref().map(|_| "  [update]").unwrap_or_default();
-                        let text = format!("{} {:<26} {:<32}{}", mark, label, meta, stale,);
-                        let text: String = text.chars().take(w).collect();
-                        let fill = w.saturating_sub(text.chars().count());
-                        let fg = if label.starts_with("  └") {
-                            if rows_label_on(&rows, item) {
-                                th.text_body
-                            } else {
-                                th.text_dim
-                            }
-                        } else if row.enabled {
-                            th.text_bright
-                        } else {
-                            th.text_dim
-                        };
-                        let line = if is_sel {
-                            Line::from(Span::styled(
-                                format!("{text}{}", " ".repeat(fill)),
+                                "Plugins",
                                 Style::default()
-                                    .fg(th.on_selection)
-                                    .bg(th.accent)
+                                    .fg(th.text_bright)
                                     .add_modifier(Modifier::BOLD),
+                            ))),
+                            at(top),
+                        );
+                        let filter = if query.is_empty() {
+                            Line::from(Span::styled(
+                                "type to filter",
+                                Style::default().fg(th.text_faint),
                             ))
                         } else {
                             Line::from(vec![
-                                Span::styled(text, Style::default().fg(fg).bg(th.surface_bg)),
-                                Span::styled(" ".repeat(fill), Style::default().bg(th.surface_bg)),
+                                Span::styled("filter ", Style::default().fg(th.text_faint)),
+                                Span::styled(
+                                    query.clone(),
+                                    Style::default()
+                                        .fg(th.text_bright)
+                                        .add_modifier(Modifier::UNDERLINED),
+                                ),
                             ])
                         };
-                        frame.render_widget(Paragraph::new(line), at(y));
+                        frame.render_widget(
+                            Paragraph::new(filter).alignment(ratatui::layout::Alignment::Right),
+                            at(top),
+                        );
+                        let list_y = top + 2;
+                        let list_h = (note_y.saturating_sub(list_y)) as usize;
+                        let start = sel
+                            .saturating_sub(list_h.saturating_sub(1))
+                            .min(filtered.len().saturating_sub(list_h));
+                        if filtered.is_empty() {
+                            let empty_msg = if query.is_empty() {
+                                "  no plugins installed — gray plugin install <name>"
+                            } else {
+                                "  no match"
+                            };
+                            frame.render_widget(
+                                Paragraph::new(Line::from(Span::styled(
+                                    empty_msg,
+                                    Style::default().fg(th.text_dim),
+                                ))),
+                                at(list_y),
+                            );
+                        }
+                        for (vi, item) in filtered.iter().enumerate().skip(start).take(list_h) {
+                            let y = list_y + (vi - start) as u16;
+                            let is_sel = vi == sel;
+                            let (row, mark, label, meta) = match item {
+                                Item::Bundle(ri) => {
+                                    let row = &rows[*ri];
+                                    (
+                                        row,
+                                        if !row.enabled {
+                                            "○"
+                                        } else if matches!(&row.start, Some(Err(_))) {
+                                            "✗"
+                                        } else {
+                                            "✓"
+                                        },
+                                        row.name.clone(),
+                                        format!(
+                                            "{} {}",
+                                            row.version,
+                                            match binary_parts(row) {
+                                                Some((on, all)) => format!("({on}/{all} parts)"),
+                                                None => status_text(row),
+                                            }
+                                        ),
+                                    )
+                                }
+                                Item::Part(ri, pi) => {
+                                    let row = &rows[*ri];
+                                    let part = &row.parts[*pi];
+                                    (
+                                        row,
+                                        if part.enabled { "✓" } else { "○" },
+                                        format!("  └ {}", part.name),
+                                        part.description.clone(),
+                                    )
+                                }
+                            };
+                            let stale =
+                                row.stale.as_ref().map(|_| "  [update]").unwrap_or_default();
+                            let text = format!("{} {:<26} {:<32}{}", mark, label, meta, stale,);
+                            let text: String = text.chars().take(w).collect();
+                            let fill = w.saturating_sub(text.chars().count());
+                            let fg = if label.starts_with("  └") {
+                                if rows_label_on(&rows, item) {
+                                    th.text_body
+                                } else {
+                                    th.text_dim
+                                }
+                            } else if row.enabled {
+                                th.text_bright
+                            } else {
+                                th.text_dim
+                            };
+                            let line = if is_sel {
+                                Line::from(Span::styled(
+                                    format!("{text}{}", " ".repeat(fill)),
+                                    Style::default()
+                                        .fg(th.on_selection)
+                                        .bg(th.accent)
+                                        .add_modifier(Modifier::BOLD),
+                                ))
+                            } else {
+                                Line::from(vec![
+                                    Span::styled(text, Style::default().fg(fg).bg(th.surface_bg)),
+                                    Span::styled(
+                                        " ".repeat(fill),
+                                        Style::default().bg(th.surface_bg),
+                                    ),
+                                ])
+                            };
+                            frame.render_widget(Paragraph::new(line), at(y));
+                        }
                     }
-                }
 
-                let note = if let Some(target) = &updating {
-                    format!("updating {target} …")
-                } else {
-                    op_msg.clone().unwrap_or_default()
-                };
-                frame.render_widget(
-                    Paragraph::new(Line::from(Span::styled(
-                        note,
-                        Style::default().fg(th.text_dim).bg(th.surface_bg),
-                    ))),
-                    at(note_y),
-                );
-                let hints: Vec<(&str, &str, bool)> = if detail {
-                    vec![
-                        ("space", "toggle", true),
-                        ("u", "update", true),
-                        ("U", "update all", true),
-                        ("esc", "back", true),
-                    ]
-                } else {
-                    vec![
-                        ("↑↓", "move", true),
-                        ("tab", "on/off", true),
-                        ("ctrl+u", "update", true),
-                        ("enter", "details", true),
-                        (
-                            "esc",
-                            if query.is_empty() { "close" } else { "clear" },
-                            true,
-                        ),
-                    ]
-                };
-                frame.render_widget(
-                    Paragraph::new(crate::repl::picker::key_hints(
-                        hints,
-                        &["ctrl+u", "enter"],
-                        w,
-                    ))
-                    .style(Style::default().bg(th.surface_bg)),
-                    at(keys_y),
-                );
-            })?;
+                    let note = if let Some(target) = &updating {
+                        format!("updating {target} …")
+                    } else {
+                        op_msg.clone().unwrap_or_default()
+                    };
+                    frame.render_widget(
+                        Paragraph::new(Line::from(Span::styled(
+                            note,
+                            Style::default().fg(th.text_dim).bg(th.surface_bg),
+                        ))),
+                        at(note_y),
+                    );
+                    let hints: Vec<(&str, &str, bool)> = if detail {
+                        vec![
+                            ("space", "toggle", true),
+                            ("u", "update", true),
+                            ("U", "update all", true),
+                            ("esc", "back", true),
+                        ]
+                    } else {
+                        vec![
+                            ("↑↓", "move", true),
+                            ("tab", "on/off", true),
+                            ("ctrl+u", "update", true),
+                            ("enter", "details", true),
+                            (
+                                "esc",
+                                if query.is_empty() { "close" } else { "clear" },
+                                true,
+                            ),
+                        ]
+                    };
+                    frame.render_widget(
+                        Paragraph::new(crate::repl::picker::key_hints(
+                            hints,
+                            &["ctrl+u", "enter"],
+                            w,
+                        ))
+                        .style(Style::default().bg(th.surface_bg)),
+                        at(keys_y),
+                    );
+                })?;
+            }
 
             if !poll(Duration::from_millis(100))? {
                 continue;
             }
             let ev = read()?;
+            dirty = true;
             if !detail
                 && let Event::Key(key) = ev
                 && key.kind == KeyEventKind::Press

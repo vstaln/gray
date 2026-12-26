@@ -20,7 +20,7 @@ pub(super) fn model_list_candidates(trimmed_base: &str) -> Vec<String> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EndpointProbe {
-    Up { models: usize },
+    Up,
     Auth,
     Down,
 }
@@ -39,31 +39,13 @@ pub(super) async fn probe_endpoint_async(base: String) -> EndpointProbe {
         };
         let status = resp.status();
         if status.is_success() {
-            let models = resp
-                .json::<serde_json::Value>()
-                .await
-                .ok()
-                .map(|json| count_models_json(&json))
-                .unwrap_or(0);
-            return EndpointProbe::Up { models };
+            return EndpointProbe::Up;
         }
         if matches!(status.as_u16(), 401 | 403) {
             return EndpointProbe::Auth;
         }
     }
     EndpointProbe::Down
-}
-
-pub(super) fn count_models_json(json: &serde_json::Value) -> usize {
-    if let Some(arr) = json.as_array() {
-        arr.len()
-    } else if let Some(arr) = json.get("data").and_then(|d| d.as_array()) {
-        arr.len()
-    } else {
-        json.get("models")
-            .and_then(|m| m.as_array())
-            .map_or(0, |a| a.len())
-    }
 }
 
 pub fn probe_custom_endpoint_detached(base_url: &str) -> std::sync::mpsc::Receiver<EndpointProbe> {
@@ -177,7 +159,9 @@ pub(super) async fn fetch_models_async(base: String, key: Option<String>) -> Vec
                             .map(|a| a.iter().any(|p| p.as_str() == Some("reasoning")))
                             .or_else(|| item.get("reasoning").and_then(|v| v.as_bool()))
                         {
-                            cache_model_reasoning(id_str, r);
+                            crate::setup::variants::note_facts(&base, id_str, |facts| {
+                                facts.reasoning = Some(r);
+                            });
                         }
 
                         let tool_call = item
@@ -239,9 +223,7 @@ pub fn fetch_live_provider_models(base_url: &str, api_key: Option<&str>) -> Vec<
             .into_iter()
             .map(|(id, name)| crate::setup::variants::CachedRow::Pair(id, name))
             .collect();
-        for row in &rows {
-            row.register();
-        }
+        crate::setup::variants::register_rows(base_url, &rows);
         return rows.iter().map(|r| r.pair()).collect();
     };
     let list_key = crate::setup::catalog::normalize_custom_base_url(base_url);
@@ -250,9 +232,7 @@ pub fn fetch_live_provider_models(base_url: &str, api_key: Option<&str>) -> Vec<
         .map(|(id, name)| crate::setup::variants::CachedRow::Pair(id, name))
         .collect();
     crate::setup::composite_rows::extend_with_composites(&home, &list_key, &mut rows);
-    for row in &rows {
-        row.register();
-    }
+    crate::setup::variants::register_rows(&list_key, &rows);
     rows.iter().map(|r| r.pair()).collect()
 }
 
@@ -386,9 +366,6 @@ pub(super) async fn plugin_models_on(
     };
 
     let rows = plugin_catalog_rows(&catalog);
-    for row in &rows {
-        row.register();
-    }
     save_models_cache_to_disk();
     let list_key = crate::setup::catalog::plugin_models_key(&installed.provider_id());
     if !rows.is_empty() {
@@ -399,8 +376,6 @@ pub(super) async fn plugin_models_on(
     if let Ok(home) = crate::setup::catalog::gray_home() {
         crate::setup::composite_rows::extend_with_composites(&home, &list_key, &mut rows);
     }
-    if let Some(last) = rows.last() {
-        last.register();
-    }
+    crate::setup::variants::register_rows(&list_key, &rows);
     rows.iter().map(|r| r.pair()).collect()
 }

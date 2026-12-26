@@ -62,6 +62,22 @@ fn mark_turn_ended(session_state: &Option<SessionState>) {
     }
 }
 
+fn mark_turn_cut(session_state: &Option<SessionState>) {
+    if let Some(state) = session_state {
+        let _ = crate::session_store::write_turn_cut(state.store.root_dir(), &state.session_id);
+    }
+}
+
+fn mark_turn_interrupted(session_state: &Option<SessionState>, duration_ms: Option<u64>) {
+    if let Some(state) = session_state {
+        let _ = crate::session_store::write_interrupt(
+            state.store.root_dir(),
+            &state.session_id,
+            duration_ms.unwrap_or_default(),
+        );
+    }
+}
+
 fn mark_turn_started(session_state: &Option<SessionState>) {
     if let Some(state) = session_state {
         crate::session_store::clear_turn_end(state.store.root_dir(), &state.session_id);
@@ -73,6 +89,13 @@ fn slow_turn_end_step(step: &str, since: std::time::Instant) {
     if took > std::time::Duration::from_secs(5) {
         log::warn!(target: "gray_turn", "turn end stalled: {step} took {took:?}");
     }
+}
+
+fn is_tool_event(ev: &AgentEvent) -> bool {
+    matches!(
+        ev,
+        AgentEvent::ToolCallStart { .. } | AgentEvent::ToolCallEnd { .. }
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -92,6 +115,7 @@ pub(crate) async fn run_prompt_turn(
     resumable: &mut bool,
 ) -> anyhow::Result<()> {
     super::session::clear_resume_trailer();
+    super::fallback::begin(&prompt_text, config);
     let shared = interactive.then(|| tui.as_ref().expect("interactive implies tui"));
     let tui_stream = shared.as_ref().map(|(s, _)| (*s).clone());
     if agent.is_none() {
@@ -126,16 +150,13 @@ pub(crate) async fn run_prompt_turn(
                     return Ok(());
                 }
                 Err(e) => {
-                    if let Some((shared, _)) = tui {
-                        super::notice::push_notice(
-                            &mut shared.lock().expect("tui lock"),
-                            "Provider error",
-                            &e.to_string(),
-                            true,
-                        );
-                    } else {
-                        say(None, &format!("provider error: {e}"));
-                    }
+                    super::notice::tell(
+                        tui.as_ref().map(|(shared, _)| shared),
+                        "Provider error",
+                        &e.to_string(),
+                        true,
+                        &format!("provider error: {e}"),
+                    );
                     return Ok(());
                 }
             }
@@ -167,6 +188,10 @@ pub(crate) async fn run_prompt_turn(
                 } else {
                     *agent = Some(built);
                 }
+                crate::host::set_background_source(agent.as_ref().map(|a| {
+                    let ctx = jobs::session_ctx(cwd, sid.as_deref());
+                    (a.executor_handle(), ctx, a.hooks().to_vec())
+                }));
             }
             Err(e) => {
                 if tui_stream.is_some() {
@@ -200,6 +225,9 @@ pub(crate) async fn run_prompt_turn(
         }));
         let out_tui = tui_stream.clone();
         ag.set_tool_output_hook(Some(std::sync::Arc::new(move |id: &str, chunk: &[u8]| {
+            if crate::stdio::is_active() {
+                crate::stdio::feed_output(id, chunk);
+            }
             if let Some(shared) = out_tui.as_ref()
                 && let Ok(mut t) = shared.lock()
             {
@@ -217,6 +245,9 @@ pub(crate) async fn run_prompt_turn(
     super::session::ensure_session_state(session_state, config, cwd).await;
     let ctx = turn_tool_context(cwd, &cancel, session_state);
     let turn_session_id = ctx.session_id.clone();
+    let _stop_watch = turn_session_id
+        .as_deref()
+        .and_then(|sid| crate::session_mailbox::watch_stop(sid, cancel.clone()));
     let mut images = std::mem::take(&mut *pending_images);
 
     let link_scan: String = {
@@ -249,6 +280,11 @@ pub(crate) async fn run_prompt_turn(
         removed: false,
         connect: None,
     }));
+    crate::host::set_background_source(Some((
+        agent.executor_handle(),
+        super::jobs::session_ctx(cwd, ctx.session_id.as_deref()),
+        agent.hooks().to_vec(),
+    )));
     let turn_locals = tui_stream
         .as_ref()
         .map(|shared| key_watcher::TurnLocalCommands {
@@ -273,18 +309,14 @@ pub(crate) async fn run_prompt_turn(
         }
     };
 
+    if crate::stdio::is_active() {
+        crate::stdio::set_warm_source(agent.warm_refreshed());
+    }
     if let Some(s) = &tui_stream {
         s.lock()
             .expect("tui lock")
             .set_warm_source(agent.warm_refreshed());
     }
-    if agent.prefix_rewrite_ok()
-        && let Some(s) = &tui_stream
-        && s.lock().expect("tui lock").cache_is_cold()
-    {
-        agent.mask_stale_tool_output();
-    }
-
     if let Some(s) = &tui_stream
         && !config.bare
         && let Some(rules) = crate::project_context::project_rules_label(cwd)
@@ -311,7 +343,6 @@ pub(crate) async fn run_prompt_turn(
     let mut stream_clock = super::session::TurnStreamClock::default();
     let history_revision = agent.history_revision();
 
-    super::session::ensure_session_state(&mut *session_state, config, cwd).await;
     mark_turn_started(&*session_state);
 
     if let Some(sid) = session_state.as_ref().map(|s| s.session_id.as_str()) {
@@ -319,29 +350,44 @@ pub(crate) async fn run_prompt_turn(
     }
     let checkpointed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(initial_count));
     let checkpoint_failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let saved_revision = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(history_revision));
     if let Some(state) = session_state.as_ref().filter(|s| !s.full_save_pending) {
         let store = std::sync::Arc::new(state.store.clone());
         let sid = state.session_id.clone();
         let (done, failed) = (checkpointed.clone(), checkpoint_failed.clone());
+        let saved = saved_revision.clone();
         agent.set_checkpoint(Some(std::sync::Arc::new(
             move |msgs: &[Message], rev: u64| {
                 use std::sync::atomic::Ordering::Relaxed;
-                let from = done.load(Relaxed);
-                let fresh =
-                    if rev == history_revision && !failed.load(Relaxed) && from <= msgs.len() {
-                        msgs[from..].to_vec()
-                    } else {
-                        Vec::new()
-                    };
+                let rewritten = rev != saved.load(Relaxed);
+                let from = if rewritten { 0 } else { done.load(Relaxed) };
+                let fresh = if !failed.load(Relaxed) && from <= msgs.len() {
+                    msgs[from..].to_vec()
+                } else {
+                    Vec::new()
+                };
+                let saved = saved.clone();
                 let (store, sid, done, failed) =
                     (store.clone(), sid.clone(), done.clone(), failed.clone());
                 Box::pin(async move {
-                    for m in &fresh {
-                        if store.append(&sid, m).await.is_err() {
-                            failed.store(true, Relaxed);
+                    if rewritten {
+                        if failed.load(Relaxed) {
                             return;
                         }
-                        done.fetch_add(1, Relaxed);
+                        match store.append_compaction_replacement(&sid, &fresh).await {
+                            Ok(()) => {
+                                done.store(fresh.len(), Relaxed);
+                                saved.store(rev, Relaxed);
+                            }
+                            Err(_) => failed.store(true, Relaxed),
+                        }
+                        return;
+                    }
+                    match store.append_many(&sid, &fresh).await {
+                        Ok(()) => {
+                            done.fetch_add(fresh.len(), Relaxed);
+                        }
+                        Err(_) => failed.store(true, Relaxed),
                     }
                 })
             },
@@ -355,6 +401,7 @@ pub(crate) async fn run_prompt_turn(
     if let Some(state) = session_state.as_ref() {
         super::session::freeze_system_prompt(agent, state);
         super::session::wire_prefix_fingerprint(agent, state);
+        super::session::trim_if_cold(agent, state);
     }
     agent.defer_turn_end();
     let snapshot_sid = session_state
@@ -363,8 +410,10 @@ pub(crate) async fn run_prompt_turn(
     let snapshot_start =
         crate::snapshot::begin(cwd, snapshot_sid.as_deref(), agent.messages().len()).await;
 
+    let mut ran_tools = false;
     let mut run_result = {
         let mut on_event = |ev: &AgentEvent| {
+            ran_tools |= is_tool_event(ev);
             dispatch_agent_event(
                 ev,
                 tui_stream.as_ref(),
@@ -409,6 +458,7 @@ pub(crate) async fn run_prompt_turn(
         }
         let ctx2 = turn_tool_context(cwd, &cancel, session_state);
         let mut on_event2 = |ev: &AgentEvent| {
+            ran_tools |= is_tool_event(ev);
             dispatch_agent_event(
                 ev,
                 tui_stream.as_ref(),
@@ -432,16 +482,24 @@ pub(crate) async fn run_prompt_turn(
     }
     turn_cancel.release();
     agent.set_checkpoint(None);
-    if let Some(start) = snapshot_start {
-        crate::snapshot::finish(start, snapshot_sid.as_deref(), agent.messages()).await;
-    }
+    let changed = match snapshot_start {
+        Some(start) if ran_tools => {
+            crate::snapshot::finish(start, snapshot_sid.as_deref(), agent.messages()).await
+        }
+        _ => Vec::new(),
+    };
+    let settled = matches!(&run_result, Ok(_) | Err(CoreError::Cancelled));
 
     if checkpoint_failed.load(std::sync::atomic::Ordering::Relaxed) {
         if let Some(state) = session_state.as_mut() {
             state.full_save_pending = true;
         }
     } else {
-        initial_count = initial_count.max(checkpointed.load(std::sync::atomic::Ordering::Relaxed));
+        let done = checkpointed.load(std::sync::atomic::Ordering::Relaxed);
+        initial_count = match saved_revision.load(std::sync::atomic::Ordering::Relaxed) {
+            rev if rev == history_revision => initial_count.max(done),
+            _ => done,
+        };
     }
 
     watch_stop.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -452,7 +510,7 @@ pub(crate) async fn run_prompt_turn(
         turn_duration_ms = Some(turn_start.elapsed().as_millis().min(u128::from(u64::MAX)) as u64);
     }
 
-    if agent.history_revision() != history_revision {
+    if agent.history_revision() != saved_revision.load(std::sync::atomic::Ordering::Relaxed) {
         super::session::persist_compaction_tail(
             agent,
             config,
@@ -464,8 +522,10 @@ pub(crate) async fn run_prompt_turn(
         initial_count = agent.messages().len();
     }
     let mut auth_relogin: Option<String> = None;
+    let mut limited = false;
     match run_result {
         Ok(_) => {
+            super::fallback::forget();
             crate::setup::catalog::record_provider_turn(config);
             *resumable = false;
             persist_turn_messages(
@@ -503,7 +563,12 @@ pub(crate) async fn run_prompt_turn(
                 turn_duration_ms,
             )
             .await;
-            mark_turn_ended(&*session_state);
+            mark_turn_interrupted(&*session_state, turn_duration_ms);
+            if super::HUNG_UP.load(std::sync::atomic::Ordering::Relaxed) {
+                mark_turn_cut(&*session_state);
+            } else {
+                mark_turn_ended(&*session_state);
+            }
             if interactive {
                 if let Some((shared, _)) = tui {
                     let mut t = shared.lock().expect("tui lock");
@@ -514,7 +579,7 @@ pub(crate) async fn run_prompt_turn(
                     t.ensure_gap();
                     t.push_dim(INTERRUPTED_NOTICE.to_string());
                 }
-            } else {
+            } else if !crate::stdio::is_active() {
                 say(None, "(interrupted — press Enter to continue)");
             }
         }
@@ -530,10 +595,11 @@ pub(crate) async fn run_prompt_turn(
                 turn_duration_ms,
             )
             .await;
-            mark_turn_ended(&*session_state);
+            mark_turn_cut(&*session_state);
             let msg = format_core_error(&e, &config.base_url);
             if let gray_core::error::CoreError::Quota { message, resets_in } = e.class() {
                 crate::usage_cache::note_quota(&config.provider_id, message, *resets_in);
+                limited = true;
             }
 
             let previous_key = config.api_key.clone();
@@ -581,7 +647,11 @@ pub(crate) async fn run_prompt_turn(
                     }
                 }
             } else {
-                say_err(None, &format!("{msg}\n(press Enter to continue)"));
+                let hint = match crate::stdio::is_active() {
+                    true => "",
+                    false => "\n(press Enter to continue)",
+                };
+                say_err(None, &format!("{msg}{hint}"));
                 if reloaded {
                     say_err(None, RELOADED);
                 }
@@ -594,6 +664,9 @@ pub(crate) async fn run_prompt_turn(
         s.lock()
             .expect("tui lock")
             .end_turn(stream_clock.streamed_ms().unwrap_or(0));
+        if settled && let Some(line) = changed_line(&changed) {
+            say(Some(s), &line);
+        }
     }
 
     let model_switch = {
@@ -605,6 +678,7 @@ pub(crate) async fn run_prompt_turn(
             connect: slot.connect.clone(),
         }
     };
+    let switched = model_switch.picked || model_switch.removed;
     super::handlers::apply_turn_model_switch(
         model_switch,
         config,
@@ -623,8 +697,47 @@ pub(crate) async fn run_prompt_turn(
     {
         *pending_command = Some(ReplCommand::ProviderLogin(id));
     }
+    if limited
+        && !switched
+        && super::fallback::take_over(
+            config,
+            cwd,
+            agent_slot,
+            tui_stream.as_ref(),
+            turn_session_id.as_deref(),
+        )
+        .await
+        && pending_command.is_none()
+    {
+        if let Some(t) = &tui_stream {
+            let mut t = t.lock().expect("tui lock");
+            t.push_user_prompt(super::fallback::CONTINUE, &[], true);
+        }
+        *pending_command = Some(ReplCommand::Prompt(super::fallback::CONTINUE.into()));
+    }
+    let _ = crate::host::take_new_session(None);
     crate::term_signals::turn_end(cwd);
     Ok(())
+}
+
+fn changed_line(files: &[String]) -> Option<String> {
+    const NAMED: usize = 3;
+    if files.is_empty() {
+        return None;
+    }
+    let mut line = format!("Changed {}", files[..files.len().min(NAMED)].join(", "));
+    line.retain(|c| !c.is_control());
+    if files.len() > NAMED {
+        line.push_str(&format!(" and {} more", files.len() - NAMED));
+    }
+    if crate::plugin_cli::completions("diff")
+        .iter()
+        .any(|(name, _)| name == "diff")
+    {
+        line.push_str(" · /diff");
+    }
+    line.push_str(" · /undo");
+    Some(line)
 }
 
 pub(crate) fn drain_queued_input(
@@ -674,7 +787,9 @@ fn take_steerable(
 ) -> Option<String> {
     loop {
         let (text, images) = queued.front()?;
-        if !images.is_empty() || text.starts_with('/') {
+        let command =
+            text.starts_with('/') && !crate::composer::transcript::is_command_prompt(text);
+        if !images.is_empty() || command {
             return None;
         }
         let (text, _) = queued.pop_front().expect("front checked above");
@@ -730,6 +845,18 @@ fn steer_inbox(tui: Option<&crate::composer::SharedTui>, sid: Option<&str>) -> O
         t.end_thinking();
     }
     for d in &delivered {
+        if let Some(card) = crate::composer::transcript::MonitorCard::of(&d.prompt)
+            && (tui.is_some() || crate::stdio::is_active())
+        {
+            match tui {
+                Some(shared) => {
+                    let (header, body) = super::notice::monitor_card_lines(&card);
+                    shared.lock().expect("tui lock").push_tool_box(header, body);
+                }
+                None => crate::stdio::emit_say_in_turn(&d.card),
+            }
+            continue;
+        }
         match (&d.cron, tui, &d.spec) {
             (Some(c), Some(shared), _) => {
                 let mut t = shared.lock().expect("tui lock");
@@ -740,6 +867,9 @@ fn steer_inbox(tui: Option<&crate::composer::SharedTui>, sid: Option<&str>) -> O
                 let mut t = shared.lock().expect("tui lock");
                 let (header, body) = super::notice::spec_card_lines(spec, t.width());
                 t.push_tool_box(header, body);
+            }
+            (Some(c), None, _) if crate::stdio::is_active() && c.name.starts_with("subagent/") => {
+                crate::stdio::emit_say_in_turn(&d.card)
             }
             _ => say(tui, &d.card),
         }

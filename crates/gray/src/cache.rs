@@ -14,6 +14,22 @@ pub fn set_cache_ttl(d: Duration) {
     CACHE_TTL_SECS.store(d.as_secs(), std::sync::atomic::Ordering::Relaxed);
 }
 
+pub const USUAL_LIFE: Duration = Duration::from_secs(30 * 60);
+
+pub fn default_ttl(model: &str) -> Duration {
+    if model.contains("gpt") {
+        USUAL_LIFE
+    } else if model.contains("gemini") {
+        Duration::from_secs(600)
+    } else {
+        Duration::from_secs(300)
+    }
+}
+
+pub fn idle_life() -> Duration {
+    cache_ttl().max(USUAL_LIFE)
+}
+
 const NOISE_FLOOR_TOKENS: usize = 1024;
 
 pub const WARN_MISS_TOKENS: usize = 20_000;
@@ -70,11 +86,8 @@ pub struct CacheMiss {
 }
 
 impl CacheMiss {
-    pub fn notice(&self) -> Option<String> {
-        if self.missed_tokens < WARN_MISS_TOKENS && self.missed_cost < WARN_MISS_COST {
-            return None;
-        }
-        let label = if self.model_changed {
+    pub fn label(&self) -> String {
+        if self.model_changed {
             "Cache miss after model switch".to_string()
         } else if let Some(cause) = &self.cause {
             format!("Cache miss ({cause})")
@@ -84,16 +97,60 @@ impl CacheMiss {
             format!("Cache miss after {}m idle", self.idle.as_secs() / 60)
         } else {
             "Cache miss".to_string()
-        };
+        }
+    }
+
+    pub fn notice(&self) -> Option<String> {
+        if self.missed_tokens < WARN_MISS_TOKENS && self.missed_cost < WARN_MISS_COST {
+            return None;
+        }
+        let label = self.label();
         let tokens = crate::setup::format_context_length(self.missed_tokens);
-        let mut notice = format!("{label}: {tokens} tokens re-billed");
+        let mut notice = format!("{label}: {tokens} tokens billed again");
         if self.missed_cost >= 0.01 {
-            notice.push_str(&format!(
-                " (~{})",
-                crate::setup::format_cost(self.missed_cost)
-            ));
+            notice.push_str(&format!(" (~${:.2})", self.missed_cost));
         }
         Some(notice)
+    }
+}
+
+const REQUEST_LOG_BYTES: u64 = 8 * 1024 * 1024;
+
+fn log_request(
+    model: &str,
+    usage: &Usage,
+    read: usize,
+    idle: Option<Duration>,
+    miss: Option<&CacheMiss>,
+) {
+    use std::io::Write;
+    let Some(dir) = crate::session_store::default_root()
+        .and_then(|root| root.parent().map(|home| home.join("logs")))
+    else {
+        return;
+    };
+    let path = dir.join("cache.jsonl");
+    if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > REQUEST_LOG_BYTES) {
+        let _ = std::fs::rename(&path, dir.join("cache.jsonl.1"));
+    }
+    let line = serde_json::json!({
+        "ts": chrono::Utc::now().timestamp(),
+        "session": std::env::var("GRAY_SESSION_ID").unwrap_or_default(),
+        "model": model,
+        "input": usage.input_tokens,
+        "cached": read,
+        "written": usage.cache_write_input_tokens,
+        "idle_secs": idle.map(|idle| idle.as_secs()),
+        "missed": miss.map(|miss| miss.missed_tokens),
+        "why": miss.map(CacheMiss::label),
+    });
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(mut file) = std::fs::File::options()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = file.write_all(format!("{line}\n").as_bytes());
     }
 }
 
@@ -175,6 +232,17 @@ impl CacheTracker {
         }
         .map(|miss| CacheMiss { cause, ..miss });
 
+        if prompt_tokens > 0 {
+            log_request(
+                model,
+                usage,
+                read,
+                self.last
+                    .as_ref()
+                    .map(|prev| miss_at.saturating_duration_since(prev.at)),
+                miss.as_ref(),
+            );
+        }
         if let Some(miss) = &miss {
             let session = std::env::var("GRAY_SESSION_ID").ok();
             log::info!(target: "gray_agent",

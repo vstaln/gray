@@ -1,0 +1,2 @@
+calls = ['sleep 1; cat shot.png']
+want = ['shot\.png: no such file']

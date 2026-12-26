@@ -22,6 +22,26 @@ pub struct SendMsg {
 
 pub(crate) const SEND_FROM_PREFIX: &str = "↳ from ";
 
+pub(crate) const FROM_WINDOW: &str = "Gray window";
+
+pub(crate) fn split_relayed(prompt: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for line in prompt.trim().lines() {
+        match (line.strip_prefix(SEND_FROM_PREFIX), out.last_mut()) {
+            (Some(from), _) => out.push((from.trim().to_string(), String::new())),
+            (None, Some((_, text))) => {
+                text.push_str(line);
+                text.push('\n');
+            }
+            (None, None) => return Vec::new(),
+        }
+    }
+    for (_, text) in &mut out {
+        *text = text.trim().to_string();
+    }
+    out
+}
+
 pub fn prompt_for(from: &str, text: &str) -> String {
     format!("{SEND_FROM_PREFIX}{from}\n{text}")
 }

@@ -160,7 +160,7 @@ impl CredentialStore {
     pub fn read_plugin(&self, auth_ref: &str) -> anyhow::Result<Option<StoredCredential>> {
         Ok(self.load()?.get(auth_ref).and_then(|entry| match entry {
             AuthEntry::Plugin(value) => Some(value.clone()),
-            AuthEntry::PluginPool(pool) => pick_account(pool)
+            AuthEntry::PluginPool(pool) => pick_account(auth_ref, pool)
                 .map(|(_, a)| a)
                 .or_else(|| pool.accounts.first())
                 .map(|a| pool.envelope_for(a)),
@@ -178,9 +178,8 @@ impl CredentialStore {
         };
         Ok(match entry {
             AuthEntry::Plugin(value) => Some(("default".to_string(), value.clone())),
-            AuthEntry::PluginPool(pool) => {
-                pick_account(pool).map(|(label, a)| (label.to_string(), pool.envelope_for(a)))
-            }
+            AuthEntry::PluginPool(pool) => pick_account(auth_ref, pool)
+                .map(|(label, a)| (label.to_string(), pool.envelope_for(a))),
             _ => None,
         })
     }
@@ -367,7 +366,10 @@ fn validate_parent(parent: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn pick_account(pool: &PluginAuthPool) -> Option<(&str, &PluginAccount)> {
+fn pick_account<'a>(
+    auth_ref: &str,
+    pool: &'a PluginAuthPool,
+) -> Option<(&'a str, &'a PluginAccount)> {
     let slots: Vec<catalog::PoolSlot<'_>> = pool
         .accounts
         .iter()
@@ -377,7 +379,9 @@ fn pick_account(pool: &PluginAuthPool) -> Option<(&str, &PluginAccount)> {
             last_used_at: a.last_used_at,
         })
         .collect();
-    let picked = catalog::pick_from_pool(pool.selected.as_deref(), &pool.strategy, &slots)?;
+    let own = super::chat_account::chosen(auth_ref);
+    let selected = own.as_deref().or(pool.selected.as_deref());
+    let picked = catalog::pick_from_pool(selected, &pool.strategy, &slots)?;
     pool.accounts
         .iter()
         .find(|a| a.label == picked.label)

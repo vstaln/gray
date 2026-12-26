@@ -1,7 +1,7 @@
 use std::io::Cursor;
 
 const MAX_B64_BYTES: usize = 5 * 1024 * 1024;
-const MAX_EDGE_PX: u32 = 8000;
+const MAX_EDGE_PX: u32 = 2000;
 const MAX_ENCODE_ATTEMPTS: u32 = 6;
 
 pub(crate) enum ImageFit {

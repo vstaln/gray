@@ -1,0 +1,4 @@
+#!/bin/bash
+args=()
+for a in "$@"; do case $a in -*) ;; builder:/*) args+=("${a#builder:}");; builder:*) p=${a#builder:}; args+=("/home/dev/.builder/${p#\~/}");; *) args+=("$a");; esac; done
+exec cp -r "${args[@]}"

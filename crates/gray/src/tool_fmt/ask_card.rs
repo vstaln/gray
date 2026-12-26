@@ -1,6 +1,5 @@
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use unicode_width::UnicodeWidthStr;
 
 const INDENT: &str = "  ";
 const ARROW_PAD: &str = "    ";
@@ -46,22 +45,15 @@ pub fn asked_lines(rows: &[AskedRow], fallback: &str) -> Vec<Line<'static>> {
         .fg(theme.tool_dim)
         .add_modifier(Modifier::ITALIC);
 
-    let term_w = crossterm::terminal::size()
-        .map(|(w, _)| w as usize)
-        .unwrap_or(100)
-        .max(40);
-    let q_w = term_w.saturating_sub(4 + INDENT.len()).max(20);
-    let a_w = term_w.saturating_sub(4 + ARROW_PAD.len()).max(20);
-
     let mut lines = Vec::new();
     for (i, row) in rows.iter().enumerate() {
         if i > 0 {
             lines.push(Line::from(""));
         }
-        for r in wrap(row.question.trim(), q_w) {
+        for r in row.question.trim().lines() {
             lines.push(Line::from(vec![
                 Span::raw(INDENT),
-                Span::styled(r, q_style),
+                Span::styled(r.to_string(), q_style),
             ]));
         }
         let picked: Vec<String> = row
@@ -77,7 +69,7 @@ pub fn asked_lines(rows: &[AskedRow], fallback: &str) -> Vec<Line<'static>> {
         } else {
             (picked.join(" \u{b7} "), a_style)
         };
-        for (j, r) in wrap(&text, a_w).into_iter().enumerate() {
+        for (j, r) in text.lines().enumerate() {
             let lead = if j == 0 {
                 Span::styled(
                     format!("{INDENT}{} ", crate::tui::glyph("\u{2192}", ">")),
@@ -86,41 +78,8 @@ pub fn asked_lines(rows: &[AskedRow], fallback: &str) -> Vec<Line<'static>> {
             } else {
                 Span::raw(ARROW_PAD)
             };
-            lines.push(Line::from(vec![lead, Span::styled(r, style)]));
+            lines.push(Line::from(vec![lead, Span::styled(r.to_string(), style)]));
         }
     }
     lines
-}
-
-fn wrap(text: &str, w: usize) -> Vec<String> {
-    let mut rows = Vec::new();
-    for para in text.lines() {
-        let mut cur = String::new();
-        for word in para.split_whitespace() {
-            let sep = usize::from(!cur.is_empty());
-            if cur.width() + sep + word.width() <= w {
-                if sep == 1 {
-                    cur.push(' ');
-                }
-                cur.push_str(word);
-                continue;
-            }
-            if !cur.is_empty() {
-                rows.push(std::mem::take(&mut cur));
-            }
-            let mut piece = String::new();
-            for c in word.chars() {
-                if piece.width() + c.to_string().width() > w {
-                    rows.push(std::mem::take(&mut piece));
-                }
-                piece.push(c);
-            }
-            cur = piece;
-        }
-        rows.push(cur);
-    }
-    if rows.is_empty() {
-        rows.push(String::new());
-    }
-    rows
 }

@@ -62,7 +62,7 @@ pub(crate) fn format_tool_box_lines_multi(
                 *span = Span::styled(expanded, span.style);
             }
         }
-        let wrapped_body = wrap_styled_line(line, body_w);
+        let wrapped_body = crate::tool_fmt::wrap_body_line(line, body_w);
         for mut l in wrapped_body {
             let line_bg = l
                 .style

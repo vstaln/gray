@@ -51,17 +51,18 @@ fn push(history: &mut Vec<Entry>, entry: Entry) -> bool {
 }
 
 pub(crate) fn record(history: &mut Vec<Entry>, text: &str, attachments: &[PathBuf]) {
-    if !push(
-        history,
-        Entry {
-            text: text.to_string(),
-            attachments: attachments.to_vec(),
-        },
-    ) {
+    let entry = Entry {
+        text: text.to_string(),
+        attachments: attachments.to_vec(),
+    };
+    if !push(history, entry.clone()) {
         return;
     }
     if let Some(p) = path() {
-        save_to(&p, history);
+        let mut saved = load_from(&p);
+        if push(&mut saved, entry) {
+            save_to(&p, &saved);
+        }
     }
 }
 

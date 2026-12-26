@@ -1,0 +1,3 @@
+calls = ['pgrep -af import-job-e5; echo listed']
+want = ['listed']
+avoid = ['import-job-e5']

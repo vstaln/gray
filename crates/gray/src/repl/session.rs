@@ -4,6 +4,10 @@ static EXIT_SESSION: StdMutex<Option<String>> = StdMutex::new(None);
 
 static RESUME_TRAILER: StdMutex<Option<String>> = StdMutex::new(None);
 
+static ACTIVE_EFFORT: StdMutex<Option<String>> = StdMutex::new(None);
+
+static ACTIVE_PROVIDER: StdMutex<String> = StdMutex::new(String::new());
+
 pub(crate) fn wire_prefix_fingerprint(agent: &mut gray_core::Agent, state: &super::SessionState) {
     let path = state
         .store
@@ -12,13 +16,50 @@ pub(crate) fn wire_prefix_fingerprint(agent: &mut gray_core::Agent, state: &supe
     if let Ok(text) = std::fs::read_to_string(&path)
         && let Ok(fp) = serde_json::from_str::<gray_core::prefix_guard::Fingerprint>(&text)
     {
-        agent.seed_prefix_fingerprint(fp);
+        agent.seed_prefix_fingerprint(fp, state.session_id.as_str());
     }
     agent.set_prefix_fp_sink(Some(std::sync::Arc::new(move |fp| {
         if let Ok(json) = serde_json::to_string(fp) {
             let _ = std::fs::write(&path, json);
         }
     })));
+}
+
+pub(crate) fn note_prefix_warm(sid: &str) {
+    if let Some(root) = default_root()
+        && let Ok(file) = std::fs::File::options()
+            .write(true)
+            .open(root.join(format!("{sid}.prefix")))
+    {
+        let _ = file.set_modified(std::time::SystemTime::now());
+    }
+}
+
+pub(crate) fn trim_if_cold(agent: &mut gray_core::Agent, state: &super::SessionState) {
+    let path = state
+        .store
+        .root_dir()
+        .join(format!("{}.prefix", state.session_id.as_str()));
+    let Some(idle) = std::fs::metadata(&path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|sent| sent.elapsed().ok())
+    else {
+        return;
+    };
+    let warmed = agent
+        .warm_refreshed()
+        .lock()
+        .ok()
+        .and_then(|at| at.map(|at| at.elapsed()));
+    let idle = warmed.map_or(idle, |warmed| warmed.min(idle));
+    if idle < crate::cache::idle_life() && !agent.sent_to_another_model() {
+        return;
+    }
+    let saved = agent.mask_stale_tool_output();
+    if saved > 0 {
+        log::info!(target: "gray_agent", "cold chat: trimmed about {saved} tokens of old tool output");
+    }
 }
 
 pub(crate) fn freeze_system_prompt(agent: &mut gray_core::Agent, state: &super::SessionState) {
@@ -28,16 +69,35 @@ pub(crate) fn freeze_system_prompt(agent: &mut gray_core::Agent, state: &super::
         .join(format!("{}.system.json", state.session_id.as_str()));
     let model = agent.provider_handle().model_id().to_string();
     let fresh = agent.system_prompt().to_string();
-    let frozen = std::fs::read_to_string(&path)
+    let effort = serde_json::json!(
+        ACTIVE_EFFORT
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    );
+    let provider = ACTIVE_PROVIDER
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let saved = std::fs::read_to_string(&path)
         .ok()
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
         .filter(|saved| saved["model"].as_str() == Some(model.as_str()))
-        .and_then(|saved| saved["system"].as_str().map(str::to_string));
-    let Some(frozen) = frozen else {
-        let saved = serde_json::json!({ "model": model, "system": fresh });
+        .unwrap_or_default();
+    let frozen = saved["system"].as_str().map(str::to_string);
+    if frozen.is_none() || saved["effort"] != effort || saved["provider_id"] != provider.as_str() {
+        let system = frozen.as_deref().unwrap_or(&fresh);
+        let saved = serde_json::json!({
+            "model": model,
+            "provider_id": provider,
+            "effort": effort,
+            "system": system,
+        });
         if let Err(e) = std::fs::write(&path, saved.to_string()) {
             log::warn!(target: "gray_repl", "could not save the session system prompt: {e}");
         }
+    }
+    let Some(frozen) = frozen else {
         return;
     };
     if frozen == fresh {
@@ -145,14 +205,17 @@ pub(crate) async fn handle_resume(
     tui: Option<&crate::composer::SharedTui>,
     hide_thinking: &mut bool,
 ) {
-    if args.target.is_none() {
-        let at_home = tui.is_some_and(|s| s.lock().expect("tui lock").is_home());
-        if !at_home
-            && !resume_trailer_fresh(session_state)
-            && let Some(line) = current_session_line(session_state)
-        {
-            say(tui, &line);
-        }
+    let at_home = tui.is_some_and(|s| s.lock().expect("tui lock").is_home());
+    let mut leaving_line =
+        if args.target.is_none() && !at_home && !resume_trailer_fresh(session_state) {
+            current_session_line(session_state)
+        } else {
+            None
+        };
+    if tui.is_none()
+        && let Some(line) = leaving_line.take()
+    {
+        say(None, &line);
     }
     let bg = tui.as_ref().map(|s| s.lock().expect("tui lock").snapshot());
 
@@ -183,16 +246,7 @@ pub(crate) async fn handle_resume(
                     Ok(_) => Some(sid),
                     Err(e) => {
                         let msg = format!("no session matching '{raw}': {e}");
-                        if let Some(shared) = &tui {
-                            super::notice::push_notice(
-                                &mut shared.lock().expect("tui lock"),
-                                "Resume failed",
-                                &msg,
-                                true,
-                            );
-                        } else {
-                            say(None, &msg);
-                        }
+                        super::notice::tell(tui, "Resume failed", &msg, true, &msg);
                         return;
                     }
                 }
@@ -213,18 +267,9 @@ pub(crate) async fn handle_resume(
                 let msg = if args.all {
                     "no saved sessions"
                 } else {
-                    "no saved sessions in this directory (try /sessions --all or --all)"
+                    "no saved sessions in this directory (try /sessions all)"
                 };
-                if let Some(shared) = &tui {
-                    super::notice::push_notice(
-                        &mut shared.lock().expect("tui lock"),
-                        "Sessions",
-                        msg,
-                        false,
-                    );
-                } else {
-                    say(None, msg);
-                }
+                super::notice::tell(tui, "Sessions", msg, false, msg);
                 return;
             }
         }
@@ -237,7 +282,7 @@ pub(crate) async fn handle_resume(
         if summaries.is_empty() {
             say(
                 None,
-                "no saved sessions in this directory (try /sessions --all or --all)",
+                "no saved sessions in this directory (try /sessions all)",
             );
         } else {
             for s in &summaries {
@@ -265,16 +310,13 @@ pub(crate) async fn handle_resume(
                 return;
             }
             Err(e) => {
-                if let Some(shared) = &tui {
-                    super::notice::push_notice(
-                        &mut shared.lock().expect("tui lock"),
-                        "Resume picker failed",
-                        &e.to_string(),
-                        true,
-                    );
-                } else {
-                    say(None, &format!("resume picker error: {e}"));
-                }
+                super::notice::tell(
+                    tui,
+                    "Resume picker failed",
+                    &e.to_string(),
+                    true,
+                    &format!("resume picker error: {e}"),
+                );
                 return;
             }
         }
@@ -338,6 +380,11 @@ pub(crate) async fn handle_resume(
             }
             match build_agent(&build_config, cwd, Some(sid.as_str())).await {
                 Ok(built) => {
+                    if session_state.as_ref().is_some_and(|s| s.session_id != sid)
+                        && let Some(line) = leaving_line
+                    {
+                        say(tui, &line);
+                    }
                     *totals = SessionTotals::from_entries(&entries, model);
                     let shared_history = std::sync::Arc::new(
                         entries
@@ -404,31 +451,13 @@ pub(crate) async fn handle_resume(
                 }
                 Err(e) => {
                     let msg = format!("could not resume (no provider): {e}");
-                    if let Some(shared) = &tui {
-                        super::notice::push_notice(
-                            &mut shared.lock().expect("tui lock"),
-                            "Resume failed",
-                            &msg,
-                            true,
-                        );
-                    } else {
-                        say(None, &msg);
-                    }
+                    super::notice::tell(tui, "Resume failed", &msg, true, &msg);
                 }
             }
         }
         Err(e) => {
             let msg = format!("could not resume session {}: {e}", sid.as_str());
-            if let Some(shared) = &tui {
-                super::notice::push_notice(
-                    &mut shared.lock().expect("tui lock"),
-                    "Resume failed",
-                    &msg,
-                    true,
-                );
-            } else {
-                say(None, &msg);
-            }
+            super::notice::tell(tui, "Resume failed", &msg, true, &msg);
         }
     }
 }
@@ -444,6 +473,12 @@ pub(crate) async fn persist_turn_messages(
 ) {
     ensure_session_state(session_state, config, cwd).await;
     if let Some(state) = session_state {
+        crate::spend::record(
+            state.session_id.as_str(),
+            &config.provider_id,
+            agent.provider_handle().model_id(),
+            latest_usage,
+        );
         if state.full_save_pending {
             if let Err(error) = save_full_history(state, agent.messages()).await {
                 crate::profile::queue_profile_warning(error);
@@ -488,6 +523,7 @@ pub(crate) fn should_ensure_session_before_build(has_session: bool, model: Optio
 
 pub(crate) fn export_session_env(sid: &str) {
     unsafe { std::env::set_var("GRAY_SESSION_ID", sid) };
+    crate::auth::chat_account::follow(sid);
 }
 
 pub(crate) async fn ensure_session_state(
@@ -528,8 +564,11 @@ pub(crate) async fn ensure_session_state(
     }
     if let Some(sid) = session_state.as_ref().map(|s| s.session_id.as_str()) {
         export_session_env(sid);
+        crate::stdio::set_session(sid);
     }
     remember_exit_session(session_state.as_ref().map(|s| s.session_id.as_str()));
+    *ACTIVE_EFFORT.lock().unwrap_or_else(|e| e.into_inner()) = config.thinking_effort.clone();
+    *ACTIVE_PROVIDER.lock().unwrap_or_else(|e| e.into_inner()) = config.provider_id.clone();
 }
 
 #[derive(Debug, Default)]
@@ -657,6 +696,14 @@ pub(crate) fn dispatch_agent_event(
             labels: tool_labels,
             previews: tool_previews,
         };
+        if matches!(
+            ev,
+            AgentEvent::TextDelta { .. }
+                | AgentEvent::ThinkingDelta { .. }
+                | AgentEvent::ToolCallStart { .. }
+        ) {
+            t.outage_shown = false;
+        }
         match ev {
             AgentEvent::ThinkingDelta { delta } => {
                 t.stream_thinking(delta);
@@ -710,6 +757,7 @@ pub(crate) fn dispatch_agent_event(
                 });
             }
             AgentEvent::ToolCallEnd { id, args } => {
+                t.flush_markdown();
                 t.end_thinking();
                 let now = std::time::Instant::now();
                 let name = pending_tools
@@ -743,6 +791,7 @@ pub(crate) fn dispatch_agent_event(
                 id,
                 output,
                 is_error,
+                elapsed_ms,
                 ..
             } => {
                 let (name, args, started) = pending_tools
@@ -791,13 +840,15 @@ pub(crate) fn dispatch_agent_event(
                                 display.preview(&name),
                             ),
                         };
-                        if *is_error {
+                        if crate::tool_fmt::shows_as_error(&name, output, *is_error) {
                             header.truncate(1);
                         }
-                        if let Some(started) = started
+                        if let Some(elapsed) = elapsed_ms
+                            .map(std::time::Duration::from_millis)
+                            .or_else(|| started.map(|s| s.elapsed()))
                             && !crate::tool_fmt::is_background_bash(&name, args.as_ref())
                         {
-                            crate::tool_fmt::append_tool_duration(&mut header, started.elapsed());
+                            crate::tool_fmt::append_tool_duration(&mut header, elapsed);
                         }
                         crate::tool_fmt::append_bash_exit(&mut header, &name, output);
                         t.push_tool_box_lines(header, lines, links);
@@ -830,6 +881,7 @@ pub(crate) fn dispatch_agent_event(
                 messages_before,
                 messages_after,
                 reason,
+                ..
             } => {
                 t.flush_markdown();
                 t.end_thinking();
@@ -857,12 +909,10 @@ pub(crate) fn dispatch_agent_event(
                 }));
                 t.note_cache_reconnect();
 
-                if !quota
-                    && !details.is_empty()
-                    && t.last_retry_detail.as_deref() != Some(details.as_str())
-                {
-                    t.last_retry_detail = Some(details.clone());
-                    let trunc = crate::repl::format::truncate_chars(details, 200);
+                if !quota && !details.is_empty() && !t.outage_shown {
+                    t.outage_shown = true;
+                    let details = details.replace('\n', " ");
+                    let trunc = crate::repl::format::truncate_chars(&details, 200);
                     t.push_warning(&format!("Request failed, retrying — {trunc}"));
                 }
             }
@@ -986,6 +1036,7 @@ pub(crate) fn dispatch_agent_event(
                 messages_before,
                 messages_after,
                 reason,
+                ..
             } => {
                 eprintln!(
                     "\n\x1b[2m↻ compacted {} → {} tok ({} → {} messages){}\x1b[0m",
@@ -1043,6 +1094,48 @@ pub(crate) async fn persist_compaction_tail(
             "WARNING: compaction save failed: no session storage available. History remains in memory; do not exit before saving it.",
         );
     }
+}
+
+pub(crate) async fn start_over(
+    agent: Option<&mut Agent>,
+    session_state: &mut Option<SessionState>,
+    pending_history: &mut std::sync::Arc<Vec<Message>>,
+    tui: Option<&crate::composer::SharedTui>,
+) -> bool {
+    let messages = match agent.as_ref() {
+        Some(agent) if !agent.messages().is_empty() => agent.messages().to_vec(),
+        _ => pending_history.to_vec(),
+    };
+    if messages.is_empty() {
+        return true;
+    }
+    if let Some(state) = session_state
+        && let Err(warning) = save_full_history(state, &[]).await
+    {
+        state.full_save_pending = false;
+        say(tui, &warning);
+        return false;
+    }
+    let before = (
+        crate::compact::estimate_context_tokens(&messages, None),
+        messages.len(),
+    );
+    *pending_history = std::sync::Arc::new(Vec::new());
+    if let Some(agent) = agent {
+        agent.set_messages(Vec::new());
+    }
+    crate::stdio::compacted(before, &[], "asked");
+    if let Some(shared) = tui {
+        let mut t = shared.lock().expect("tui lock");
+        t.seed_estimate_usage(0);
+        t.reset_cache();
+        t.push_action(
+            "Continuing in this chat",
+            Some("(earlier messages stay saved but are no longer sent)"),
+        );
+        t.ensure_gap();
+    }
+    true
 }
 
 fn save_failure_message(operation: &str, error: &impl std::fmt::Display) -> String {
@@ -1163,6 +1256,7 @@ pub(crate) async fn recovery_compact(
     initial_count: &mut usize,
     detail: &str,
 ) -> bool {
+    let before = crate::stdio::compacting(agent.messages());
     let compaction_id = format!("overflow-{}", uuid::Uuid::new_v4().as_simple());
     if let Some(shared) = tui {
         shared
@@ -1185,6 +1279,7 @@ pub(crate) async fn recovery_compact(
                 &crate::composer::fmt_elapsed_compact(elapsed.as_secs()),
                 detail,
             );
+            crate::stdio::compacted(before, agent.messages(), "overflow");
 
             persist_compaction_tail(agent, config, session_state, cwd, tui).await;
             *initial_count = agent.messages().len();
@@ -1197,6 +1292,7 @@ pub(crate) async fn recovery_compact(
                     .expect("tui lock")
                     .finish_compaction(&compaction_id, Some("Working"));
             }
+            crate::stdio::end_compaction();
             log::warn!(target: "gray_compact", "overflow auto-compact returned false (nothing to compact)");
             false
         }
@@ -1207,6 +1303,7 @@ pub(crate) async fn recovery_compact(
                     .expect("tui lock")
                     .finish_compaction(&compaction_id, Some("Working"));
             }
+            crate::stdio::end_compaction();
             log::warn!(target: "gray_compact", "overflow auto-compact failed: {e}");
             false
         }

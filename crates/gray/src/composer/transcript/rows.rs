@@ -230,16 +230,23 @@ pub(crate) fn wrap_styled_line_with_ranges(
     }
 
     let mut result: Vec<(Line<'static>, Range<usize>)> = Vec::new();
+    let content_col = crate::tui::visible_width(&flat[..content_start]);
+    let has_escape = flat.contains('\x1b');
+    let mut anchor = (0usize, 0usize);
     for (row_idx, r) in out_ranges.into_iter().enumerate() {
         let mut spans: Vec<Span<'static>> = Vec::new();
         let mut slice_range = r.clone();
-        let column = |byte: usize| crate::tui::visible_width(&flat[..byte]);
-        let prefix_w = if row_idx == 0 {
-            column(r.start)
-        } else {
-            column(content_start)
-        };
-        let out_range = column(r.start) - prefix_w..column(r.end);
+        let start_col = anchor.1 + crate::tui::visible_width(&flat[anchor.0..r.start]);
+        if !has_escape
+            && (flat[..r.start].ends_with(char::is_whitespace)
+                || (flat[..r.start].ends_with(stands_alone)
+                    && flat[r.start..].starts_with(stands_alone)))
+        {
+            anchor = (r.start, start_col);
+        }
+        let end_col = anchor.1 + crate::tui::visible_width(&flat[anchor.0..r.end]);
+        let prefix_w = if row_idx == 0 { start_col } else { content_col };
+        let out_range = start_col - prefix_w..end_col;
         if let (Some(c_str), Some(g_style)) = (&cont_gutter_str, gutter_style) {
             if row_idx == 0 {
                 let g_sliced = slice_line_spans(&line, &span_bounds, &(0..content_start));
@@ -279,8 +286,13 @@ pub(crate) fn wrap_styled_line_with_ranges(
     result
 }
 
+fn stands_alone(c: char) -> bool {
+    c.is_ascii_graphic()
+        || matches!(c, '\u{3040}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}' | '\u{ac00}'..='\u{d7a3}')
+}
+
 fn list_marker_len(rest: &str) -> usize {
-    for bullet in ["• ", "- ", "* ", "+ "] {
+    for bullet in ["• ", "- ", "* ", "+ ", "→ "] {
         if rest.starts_with(bullet) {
             return bullet.len();
         }
@@ -429,7 +441,8 @@ pub(crate) fn format_user_prompt_lines(
         if raw_line.is_empty() {
             lines.push(Line::from(vec![prefix]).style(bg_style));
         } else {
-            let mut cells: Vec<crate::composer::draw::widgets::InputCell> = raw_line
+            let expanded = crate::tool_fmt::expand_tabs(raw_line);
+            let mut cells: Vec<crate::composer::draw::widgets::InputCell> = expanded
                 .chars()
                 .map(|c| (c, Style::default().fg(text_primary)))
                 .collect();

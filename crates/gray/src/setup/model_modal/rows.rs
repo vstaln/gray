@@ -18,15 +18,18 @@ pub(crate) fn head_first<'a>(
     out
 }
 
-pub(crate) fn is_composite_id(id: &str) -> bool {
-    super::super::variants::row_shape(id).is_some_and(|s| s.is_composite())
+pub(crate) fn is_composite_id(scope: &str, id: &str) -> bool {
+    super::super::variants::row_shape(scope, id).is_some_and(|s| s.is_composite())
 }
 
-pub(crate) fn composites_first<'a>(list: &[&'a (String, String)]) -> Vec<&'a (String, String)> {
+pub(crate) fn composites_first<'a>(
+    scope: &str,
+    list: &[&'a (String, String)],
+) -> Vec<&'a (String, String)> {
     let (mut out, plain): (Vec<_>, Vec<_>) = list
         .iter()
         .copied()
-        .partition(|(id, _)| is_composite_id(id));
+        .partition(|(id, _)| is_composite_id(scope, id));
     out.extend(plain);
     out
 }
@@ -40,6 +43,7 @@ pub(crate) struct RowOrder<'a> {
 }
 
 pub(crate) fn picker_row_order<'a>(
+    scope: &str,
     matched: &[&'a (String, String)],
     models: &[(String, String)],
     current: Option<&str>,
@@ -47,8 +51,11 @@ pub(crate) fn picker_row_order<'a>(
     curated: Option<&[String]>,
     filter_empty: bool,
 ) -> RowOrder<'a> {
-    let lead = matched.iter().filter(|(id, _)| is_composite_id(id)).count();
-    let mut ordered = composites_first(matched);
+    let lead = matched
+        .iter()
+        .filter(|(id, _)| is_composite_id(scope, id))
+        .count();
+    let mut ordered = composites_first(scope, matched);
     let mut plain = ordered.split_off(lead);
     let sep = recent_prefix_len(current, recents, plain.iter().map(|(id, _)| id.as_str()));
     let mut all_head = false;
@@ -61,7 +68,7 @@ pub(crate) fn picker_row_order<'a>(
             RECOMMENDED_HEAD,
         )
         .into_iter()
-        .filter(|id| !is_composite_id(id))
+        .filter(|id| !is_composite_id(scope, id))
         .collect();
         plain = head_first(&plain, &head);
         if !head.is_empty() && head.len() < plain.len() {
@@ -80,27 +87,29 @@ pub(crate) fn picker_row_order<'a>(
 }
 
 pub(crate) fn row_levels(
+    scope: &str,
     model: &str,
     fast: bool,
     parts: &super::super::variants::Parts,
 ) -> Vec<&'static str> {
-    if let Some(shape) = super::super::variants::row_shape(model)
+    if let Some(shape) = super::super::variants::row_shape(scope, model)
         && !shape.variants.is_empty()
     {
         let parts = selection_parts(&shape, parts);
         return super::super::variants::variant_levels(&shape.variants, fast, &parts);
     }
-    super::super::context::supported_thinking_levels(model)
+    super::super::context::supported_thinking_levels(scope, model)
         .iter()
         .map(|(l, _)| *l)
         .collect()
 }
 
-pub(super) fn has_declared_variants(model: &str) -> bool {
-    super::super::variants::row_shape(model).is_some_and(|s| !s.variants.is_empty())
+pub(super) fn has_declared_variants(scope: &str, model: &str) -> bool {
+    super::super::variants::row_shape(scope, model).is_some_and(|s| !s.variants.is_empty())
 }
 
 pub(crate) fn initial_effort_in(
+    scope: &str,
     config: &Config,
     saved: &SavedConfig,
     model: &str,
@@ -122,10 +131,12 @@ pub(crate) fn initial_effort_in(
             ))
         })
         .unwrap_or_else(|| "high".to_string());
-    if has_declared_variants(model) {
+    if has_declared_variants(scope, model) {
         super::super::variants::clamp_to_levels(levels, &want)
     } else {
-        Some(super::super::context::clamp_thinking_level(model, &want))
+        Some(super::super::context::clamp_thinking_level(
+            scope, model, &want,
+        ))
     }
 }
 

@@ -15,6 +15,8 @@ use draw::footer_badge_visible;
 
 pub(crate) const PANEL_ROWS: usize = 6;
 
+pub(crate) const FRAME_INTERVAL: Duration = Duration::from_millis(16);
+
 pub(crate) const MIN_VIEWPORT_H: u16 = 4;
 
 pub(crate) mod action;
@@ -116,7 +118,7 @@ pub struct Tui {
     pub(crate) turn_started: Option<Instant>,
     turn_had_thinking: bool,
 
-    pub(crate) last_retry_detail: Option<String>,
+    pub(crate) outage_shown: bool,
     pub is_task_running: bool,
 
     pub allow_empty_submit: bool,
@@ -134,6 +136,7 @@ pub struct Tui {
 
     pub local_command: Option<String>,
     pending: String,
+    thinking_tail: Option<ThinkingTail>,
     thinking: bool,
     hide_thinking: bool,
     pub(crate) history: Vec<crate::prompt_history::Entry>,
@@ -167,14 +170,22 @@ pub struct Tui {
 
     pub(crate) cache: crate::cache::CacheTracker,
 
+    pub(crate) painted_cache_clock: Option<String>,
+
+    pub(crate) painted_widget: Vec<Line<'static>>,
+
     pub(crate) warm_refreshed: Option<gray_core::cache_warm::WarmRefreshed>,
 
     pub(crate) cold_confirm_armed: Option<String>,
 
     markdown_renderer: gray_markdown::StreamingMarkdownRenderer,
     committed_markdown_lines: usize,
+    committed_markdown_bytes: usize,
     reveal_buf: String,
     reveal_pacing: bool,
+    reveal_steps: usize,
+    last_frame: Option<Instant>,
+    frame_due: bool,
     feeding_markdown: bool,
     pub(crate) pending_resize: Option<(u16, Instant)>,
 
@@ -211,6 +222,13 @@ pub struct Tui {
     pub(crate) replay_queue: Option<Box<ReplayQueue>>,
 
     status_line_seen: u64,
+}
+
+struct ThinkingTail {
+    text: String,
+    width: usize,
+    theme: crate::theme::UiTheme,
+    rows: Vec<Line<'static>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -266,6 +284,7 @@ pub enum TranscriptEntry {
     StyledLines {
         lines: Vec<Line<'static>>,
         hyperlinks: Vec<HyperlinkTarget>,
+        table_source: Option<String>,
     },
 
     ThinkingRun(String),
@@ -387,7 +406,7 @@ impl Tui {
             active_compaction: None,
             turn_started: None,
             turn_had_thinking: false,
-            last_retry_detail: None,
+            outage_shown: false,
             is_task_running: false,
             allow_empty_submit: false,
             modal_open: false,
@@ -398,6 +417,7 @@ impl Tui {
             queued_sends: Vec::new(),
             local_command: None,
             pending: String::new(),
+            thinking_tail: None,
             thinking: false,
             hide_thinking: false,
             history: Vec::new(),
@@ -422,6 +442,8 @@ impl Tui {
             latest_usage: None,
             cumulative_usage: None,
             cache: crate::cache::CacheTracker::default(),
+            painted_cache_clock: None,
+            painted_widget: Vec::new(),
             warm_refreshed: None,
             cold_confirm_armed: None,
             markdown_renderer: gray_markdown::StreamingMarkdownRenderer::new(
@@ -429,8 +451,12 @@ impl Tui {
                 true,
             ),
             committed_markdown_lines: 0,
+            committed_markdown_bytes: 0,
             reveal_buf: String::new(),
             reveal_pacing: false,
+            reveal_steps: 0,
+            last_frame: None,
+            frame_due: false,
             feeding_markdown: false,
             pending_resize: None,
             turn_billed_output: None,

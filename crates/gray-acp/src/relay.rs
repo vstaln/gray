@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -7,6 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
+
+use crate::http::{read_request, write_json};
 
 const HEADER_GRACE: Duration = Duration::from_secs(20);
 const KEEPALIVE: Duration = Duration::from_secs(15);
@@ -92,21 +94,14 @@ fn serve(listener: TcpListener, intents: Intents, bearer: String, used: Arc<Atom
     }
 }
 
-fn write_resp(s: &mut std::net::TcpStream, code: u16, body: &[u8]) {
-    let reason = match code {
-        200 => "OK",
-        400 => "Bad Request",
-        404 => "Not Found",
-        413 => "Payload Too Large",
-        _ => "Internal Server Error",
+fn refuse(s: &mut std::net::TcpStream, code: u16, message: &str) {
+    let kind = if code < 500 {
+        "invalid_request_error"
+    } else {
+        "server_error"
     };
-    let head = format!(
-        "HTTP/1.1 {code} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
-    let _ = s.write_all(head.as_bytes());
-    let _ = s.write_all(body);
-    let _ = s.flush();
+    let body = json!({"type": "error", "error": {"type": kind, "message": message}});
+    write_json(s, code, body.to_string().as_bytes());
 }
 
 fn handle_conn(
@@ -116,79 +111,28 @@ fn handle_conn(
     used: &Arc<AtomicBool>,
 ) {
     let _ = s.set_read_timeout(Some(Duration::from_secs(330)));
-    let mut buf = vec![0u8; 65536];
-    let mut head = Vec::new();
-    loop {
-        let Ok(n) = s.read(&mut buf) else { return };
-        if n == 0 {
-            return;
-        }
-        head.extend_from_slice(&buf[..n]);
-        if head.windows(4).any(|w| w == b"\r\n\r\n") {
-            break;
-        }
-        if head.len() > 1_048_576 {
-            return;
-        }
-    }
-    let head_str = String::from_utf8_lossy(&head).into_owned();
-    let mut lines = head_str.lines();
-    let request_line = lines.next().unwrap_or("").to_string();
-    let mut len = 0usize;
-    let mut auth = String::new();
-    for line in lines {
-        let line = line.trim_end();
-        if line.is_empty() {
-            break;
-        }
-        let Some((name, v)) = line.split_once(':') else {
-            continue;
-        };
-        if name.eq_ignore_ascii_case("content-length") {
-            len = v.trim().parse().unwrap_or(0);
-        } else if name.eq_ignore_ascii_case("authorization") {
-            auth = v.trim().to_string();
-        }
-    }
-    let header_end = head
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .map(|i| i + 4)
-        .unwrap_or(head.len());
-    let mut body = head[header_end..].to_vec();
-    while body.len() < len.min(MAX_BODY) {
-        let Ok(n) = s.read(&mut buf) else { return };
-        if n == 0 {
-            break;
-        }
-        body.extend_from_slice(&buf[..n]);
-    }
-    let ok_path = request_line.starts_with("POST /relay/")
-        && request_line.contains("/responses")
-        && request_line.contains(bearer);
-    let ok_bearer = auth == format!("Bearer {bearer}");
+    let Some(request) = read_request(s, MAX_BODY) else {
+        return;
+    };
+    let (len, body) = (request.declared_len, request.body);
+    let ok_path = request.line.starts_with("POST /relay/")
+        && request.line.contains("/responses")
+        && request.line.contains(bearer);
+    let ok_bearer = request.authorization == format!("Bearer {bearer}");
     if !ok_path || !ok_bearer {
-        write_resp(s, 404, b"not found");
+        write_json(s, 404, b"not found");
         return;
     }
     if len > MAX_BODY || body.len() < len {
-        let body = json!({"type": "error", "error": {
-            "type": "invalid_request_error",
-            "message": format!("relay body incomplete: read {} of {len} bytes (limit {MAX_BODY})", body.len()),
-        }});
-        write_resp(
-            s,
-            if len > MAX_BODY { 413 } else { 400 },
-            body.to_string().as_bytes(),
+        let message = format!(
+            "relay body incomplete: read {} of {len} bytes (limit {MAX_BODY})",
+            body.len()
         );
+        refuse(s, if len > MAX_BODY { 413 } else { 400 }, &message);
         return;
     }
     if used.swap(true, Ordering::SeqCst) {
-        let body = json!({"type": "error", "error": {
-            "type": "invalid_request_error",
-            "message": ADMISSION_CONSUMED,
-        }});
-        write_resp(s, 400, body.to_string().as_bytes());
+        refuse(s, 400, ADMISSION_CONSUMED);
         return;
     }
     let (tx, rx) = mpsc::channel::<Result<Vec<u8>, String>>();
@@ -203,10 +147,7 @@ fn handle_conn(
                 let _ = tx.send(run_turn(&intents, &bearer, &body, &cancel));
             });
         if let Err(e) = spawned {
-            let body = json!({"type": "error", "error": {
-                "type": "server_error", "message": format!("turn worker unavailable: {e}"),
-            }});
-            write_resp(s, 500, body.to_string().as_bytes());
+            refuse(s, 500, &format!("turn worker unavailable: {e}"));
             return;
         }
     }
@@ -221,18 +162,8 @@ fn handle_conn(
             let _ = s.write_all(&sse);
             let _ = s.flush();
         }
-        Wait::Done(Err(detail)) => {
-            let body = json!({"type": "error", "error": {
-                "type": "server_error", "message": detail,
-            }});
-            write_resp(s, 500, body.to_string().as_bytes());
-        }
-        Wait::Died => {
-            let body = json!({"type": "error", "error": {
-                "type": "server_error", "message": "turn worker died",
-            }});
-            write_resp(s, 500, body.to_string().as_bytes());
-        }
+        Wait::Done(Err(detail)) => refuse(s, 500, &detail),
+        Wait::Died => refuse(s, 500, "turn worker died"),
         Wait::Timeout => {
             if s
                 .write_all(

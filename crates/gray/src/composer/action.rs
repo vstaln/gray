@@ -25,6 +25,10 @@ static ACTIONS: RwLock<Vec<PluginAction>> = RwLock::new(Vec::new());
 static SOURCE: RwLock<Option<(std::path::PathBuf, Option<std::time::SystemTime>)>> =
     RwLock::new(None);
 
+static CHECKED: Mutex<Option<Instant>> = Mutex::new(None);
+
+const RECHECK: Duration = Duration::from_secs(2);
+
 fn keymap_mtime(home: &Path) -> Option<std::time::SystemTime> {
     std::fs::metadata(crate::keymap::path_in(home))
         .and_then(|m| m.modified())
@@ -32,6 +36,14 @@ fn keymap_mtime(home: &Path) -> Option<std::time::SystemTime> {
 }
 
 fn refresh() {
+    let Ok(mut checked) = CHECKED.lock() else {
+        return;
+    };
+    if checked.is_some_and(|at| at.elapsed() < RECHECK) {
+        return;
+    }
+    *checked = Some(Instant::now());
+    drop(checked);
     let Some((home, seen)) = SOURCE.read().ok().and_then(|g| g.clone()) else {
         return;
     };
@@ -131,7 +143,11 @@ fn for_event(ev: &KeyEvent) -> Option<PluginAction> {
 }
 
 pub(crate) enum ActionBanner {
-    Running { text: String, hint: String },
+    Running {
+        text: String,
+        hint: String,
+        elapsed: Duration,
+    },
     Error(String),
 }
 
@@ -155,6 +171,7 @@ pub(crate) enum ActionState {
         started: Instant,
         busy: String,
         chords: Vec<Chord>,
+        printed: Option<std::thread::JoinHandle<String>>,
         status: Arc<Mutex<String>>,
         inserts: Arc<Mutex<String>>,
         inserted: bool,
@@ -184,6 +201,13 @@ impl ActionState {
             .spawn()
         {
             Ok(mut child) => {
+                let printed = child.stdout.take().map(|mut pipe| {
+                    std::thread::spawn(move || {
+                        let mut out = String::new();
+                        let _ = pipe.read_to_string(&mut out);
+                        out
+                    })
+                });
                 let status = Arc::new(Mutex::new(String::new()));
                 let inserts = Arc::new(Mutex::new(String::new()));
                 if let Some(err) = child.stderr.take() {
@@ -204,6 +228,7 @@ impl ActionState {
                     started: Instant::now(),
                     busy: action.busy,
                     chords: action.chords,
+                    printed,
                     status,
                     inserts,
                     inserted: false,
@@ -286,7 +311,7 @@ impl ActionState {
 
     fn finish(&mut self, status: ExitStatus) -> Option<String> {
         let ActionState::Running {
-            child,
+            printed,
             status: line,
             inserts,
             inserted,
@@ -297,10 +322,10 @@ impl ActionState {
             return None;
         };
         let auto = *auto;
-        let mut out = String::new();
-        if let Some(pipe) = child.stdout.as_mut() {
-            let _ = pipe.read_to_string(&mut out);
-        }
+        let out = printed
+            .take()
+            .and_then(|reader| reader.join().ok())
+            .unwrap_or_default();
         std::thread::sleep(Duration::from_millis(20));
         let err = line.lock().expect("status lock").clone();
         let late = std::mem::take(&mut *inserts.lock().expect("inserts lock"));
@@ -330,7 +355,12 @@ impl ActionState {
     pub(crate) fn banner(&self) -> Option<ActionBanner> {
         match self {
             ActionState::Idle => None,
-            ActionState::Running { busy, status, .. } => {
+            ActionState::Running {
+                busy,
+                status,
+                started,
+                ..
+            } => {
                 let s = status.lock().expect("status lock");
                 let line = if s.is_empty() {
                     busy.as_str()
@@ -344,8 +374,12 @@ impl ActionState {
                     .collect::<Vec<_>>()
                     .join(" \u{b7} ");
                 Some(ActionBanner::Running {
-                    text: text.trim_end().to_string(),
+                    text: text
+                        .trim_start_matches(['\u{25cf}', '\u{25d6}', ' '])
+                        .trim_end()
+                        .to_string(),
                     hint,
+                    elapsed: started.elapsed(),
                 })
             }
             ActionState::Error(e) => Some(ActionBanner::Error(e.clone())),
@@ -426,8 +460,24 @@ impl Tui {
 
     pub(crate) fn action_tick(&mut self) -> ActionTick {
         let running = self.action_running();
+        let first = matches!(
+            self.action,
+            ActionState::Running {
+                inserted: false,
+                ..
+            }
+        );
         let (text, submit) = self.action.poll();
         if let Some(text) = text {
+            let before = self.textarea.text()[..self.textarea.cursor()]
+                .chars()
+                .next_back();
+            if first
+                && before.is_some_and(|c| c.is_alphanumeric() || ".,!?;:)".contains(c))
+                && text.starts_with(char::is_alphanumeric)
+            {
+                self.textarea.insert_str(" ");
+            }
             self.textarea.insert_str(&text);
             self.history_idx = None;
             self.sel = 0;

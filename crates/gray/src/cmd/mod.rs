@@ -51,7 +51,7 @@ impl CmdError {
     fn local(name: &str) -> Self {
         Self(
             "local_only",
-            format!("'/{name}' needs the interactive TUI — run it in a gray session"),
+            format!("'/{name}' needs the interactive TUI — run it in a Gray session"),
         )
     }
     fn args(msg: impl Into<String>) -> Self {
@@ -200,9 +200,12 @@ fn model_result(config: &mut Config, home: &Path, rest: &str) -> Result<CommandR
         .map(|i| i / MAX_SELECT_OPTIONS)
         .unwrap_or(0);
 
+    let scope = crate::setup::variants::models_scope(config);
     let mut shapes = BTreeMap::new();
     for (id, _) in &models {
-        if let Some(shape) = crate::setup::variants::row_shape(id).filter(|s| s.is_composite()) {
+        if let Some(shape) =
+            crate::setup::variants::row_shape(&scope, id).filter(|s| s.is_composite())
+        {
             shapes.insert(id.clone(), (*shape).clone());
         }
     }
@@ -214,6 +217,7 @@ fn model_result(config: &mut Config, home: &Path, rest: &str) -> Result<CommandR
             shape.settle_parts(None)
         };
     }
+    settle_effort(&scope, &mut draft);
     let pending = store::PendingDoc {
         kind: "model_picker".to_string(),
         created_at: gray_core::time::now_secs() as i64,
@@ -227,8 +231,8 @@ fn model_result(config: &mut Config, home: &Path, rest: &str) -> Result<CommandR
         .map_err(|e| CmdError::unavailable(format!("cannot store pending doc: {e}")))?;
     Ok(CommandResult::Ui {
         token,
-        document: model_picker_doc(&draft, &models, &pending.shapes, page),
-        fallback_text: model_picker_fallback(&draft, &models, &pending.shapes),
+        document: model_picker_doc(&scope, &draft, &models, &pending.shapes, page),
+        fallback_text: model_picker_fallback(&scope, &draft, &models, &pending.shapes),
     })
 }
 
@@ -250,11 +254,13 @@ fn model_direct(config: &mut Config, home: &Path, raw: &str) -> Result<CommandRe
         }
     }
     let prev = config.model.clone();
+    let scope = crate::setup::variants::models_scope(config);
     if picks.is_empty() {
         let applied = handlers::apply_model_selection_at(config, id, None, None, Some(&path))
             .map_err(CmdError::args)?;
 
-        let shape = crate::setup::variants::row_shape(&applied.model).filter(|s| s.is_composite());
+        let shape =
+            crate::setup::variants::row_shape(&scope, &applied.model).filter(|s| s.is_composite());
         let parts = shape
             .as_ref()
             .map(|s| opening_parts(prev.as_deref(), config, home, &applied.model, s))
@@ -265,13 +271,16 @@ fn model_direct(config: &mut Config, home: &Path, raw: &str) -> Result<CommandRe
         return Ok(CommandResult::text(model_set_text(&applied, &name)));
     }
 
-    let (id, shape) = match crate::setup::variants::row_shape(id).filter(|s| s.is_composite()) {
+    let (id, shape) = match crate::setup::variants::row_shape(&scope, id)
+        .filter(|s| s.is_composite())
+    {
         Some(shape) => (id.to_string(), shape),
         None => {
             let models = model_list_for(config);
             let canonical =
                 crate::setup::validate_direct_model_id(id, &models).map_err(CmdError::args)?;
-            match crate::setup::variants::row_shape(&canonical).filter(|s| s.is_composite()) {
+            match crate::setup::variants::row_shape(&scope, &canonical).filter(|s| s.is_composite())
+            {
                 Some(shape) => (canonical, shape),
                 None => {
                     return Err(CmdError::args(format!("'{canonical}' has no slots to set")));
@@ -584,6 +593,7 @@ fn jobs_result(home: &Path, rest: &str) -> Result<CommandResult, CmdError> {
             let wakes = crate::repl::jobs::load_wakes(home, sid.as_deref());
             Ok(CommandResult::text(crate::repl::jobs::dashboard(
                 &[],
+                &[],
                 &wakes,
                 gray_core::time::now_secs() as i64,
             )))
@@ -645,10 +655,10 @@ async fn update_result(rest: &str) -> Result<CommandResult, CmdError> {
                 env!("GRAY_BUILD_ID"),
             ) {
                 Ok(CommandResult::text(format!(
-                    "gray {latest} available (you have {current}) — /update install to take it"
+                    "Gray {latest} available (you have {current}) — /update install to take it"
                 )))
             } else {
-                Ok(CommandResult::text(format!("gray {current} is current")))
+                Ok(CommandResult::text(format!("Gray {current} is current")))
             }
         }
         "install" | "now" | "run" => {
@@ -667,7 +677,7 @@ async fn update_result(rest: &str) -> Result<CommandResult, CmdError> {
             let text = String::from_utf8_lossy(&out.stdout).trim_end().to_string();
             if out.status.success() {
                 Ok(CommandResult::text(if text.is_empty() {
-                    "updated — restart gray (and this bridge) to run it".to_string()
+                    "updated — restart Gray (and this bridge) to run it".to_string()
                 } else {
                     text
                 }))
@@ -828,6 +838,7 @@ fn interact(
     action_json: Option<&str>,
 ) -> Result<CommandResult, CmdError> {
     let mut rec = store::get(home, token, gray_core::time::now_secs() as i64)?;
+    let scope = crate::setup::variants::models_scope(config);
     if rec.kind != "model_picker" {
         return Err(CmdError::invalid_action(format!(
             "unknown pending doc kind '{}'",
@@ -865,12 +876,7 @@ fn interact(
                         .map(|s| s.settle_parts(None))
                         .unwrap_or_default();
                 }
-                "effort" => {
-                    if !["low", "medium", "high", "max"].contains(&v) {
-                        return Err(CmdError::invalid_action(format!("unknown effort '{v}'")));
-                    }
-                    rec.draft.effort = Some(v.to_string());
-                }
+                "effort" => rec.draft.effort = Some(v.to_string()),
                 _ if k.starts_with("slot:") => {
                     let key = &k["slot:".len()..];
                     let Some(shape) = rec
@@ -900,17 +906,24 @@ fn interact(
                 }
             }
         }
+        if let Some(v) = a.values.get("effort").and_then(|vals| vals.last())
+            && !draft_levels(&scope, &rec.draft).contains(&v.as_str())
+        {
+            return Err(CmdError::invalid_action(format!("unknown effort '{v}'")));
+        }
+        settle_effort(&scope, &mut rec.draft);
     }
     match action.and_then(|a| a.submit) {
         None => {
             store::save(home, token, &rec).map_err(save_err)?;
-            Ok(revised_doc(token, &rec))
+            Ok(revised_doc(&scope, token, &rec))
         }
         Some(submit) => match submit.as_str() {
             "fast" => {
                 rec.draft.fast = !rec.draft.fast;
+                settle_effort(&scope, &mut rec.draft);
                 store::save(home, token, &rec).map_err(save_err)?;
-                Ok(revised_doc(token, &rec))
+                Ok(revised_doc(&scope, token, &rec))
             }
             "apply" => {
                 let Some(model) = rec.draft.model.clone() else {
@@ -984,7 +997,7 @@ fn interact(
                     _ => {}
                 }
                 store::save(home, token, &rec).map_err(save_err)?;
-                Ok(revised_doc(token, &rec))
+                Ok(revised_doc(&scope, token, &rec))
             }
             "cancel" => {
                 store::remove(home, token);
@@ -1001,11 +1014,25 @@ fn save_err(e: std::io::Error) -> CmdError {
     CmdError::unavailable(format!("cannot save pending doc: {e}"))
 }
 
-fn revised_doc(token: &str, rec: &store::PendingDoc) -> CommandResult {
+fn draft_levels(scope: &str, draft: &store::ModelDraft) -> Vec<&'static str> {
+    let model = draft.model.as_deref().unwrap_or_default();
+    crate::setup::row_levels(scope, model, draft.fast, &draft.parts)
+}
+
+fn settle_effort(scope: &str, draft: &mut store::ModelDraft) {
+    let levels = draft_levels(scope, draft);
+    draft.effort = draft
+        .effort
+        .as_deref()
+        .and_then(|want| crate::setup::variants::clamp_to_levels(&levels, want))
+        .map(str::to_string);
+}
+
+fn revised_doc(scope: &str, token: &str, rec: &store::PendingDoc) -> CommandResult {
     CommandResult::Ui {
         token: token.to_string(),
-        document: model_picker_doc(&rec.draft, &rec.models, &rec.shapes, rec.page),
-        fallback_text: model_picker_fallback(&rec.draft, &rec.models, &rec.shapes),
+        document: model_picker_doc(scope, &rec.draft, &rec.models, &rec.shapes, rec.page),
+        fallback_text: model_picker_fallback(scope, &rec.draft, &rec.models, &rec.shapes),
     }
 }
 
@@ -1033,6 +1060,7 @@ fn picker_header(draft: &store::ModelDraft) -> String {
 }
 
 fn model_picker_doc(
+    scope: &str,
     draft: &store::ModelDraft,
     models: &[(String, String)],
     shapes: &BTreeMap<String, RowShape>,
@@ -1061,13 +1089,13 @@ fn model_picker_doc(
             default: draft.model.as_deref() == Some(id.as_str()),
         })
         .collect();
-    let effort_options = ["low", "medium", "high", "max"]
-        .iter()
+    let effort_options: Vec<_> = draft_levels(scope, draft)
+        .into_iter()
         .map(|e| ui::SelectOption {
             label: e.to_string(),
             value: e.to_string(),
             description: None,
-            default: draft.effort.as_deref() == Some(*e),
+            default: draft.effort.as_deref() == Some(e),
         })
         .collect();
     let mut components = vec![
@@ -1093,15 +1121,17 @@ fn model_picker_doc(
             ));
         }
     }
-    components.push(ui::MessageNode::ActionRow {
-        children: vec![ui::MessageNode::StringSelect {
-            logical_id: "effort".to_string(),
-            placeholder: Some("effort".to_string()),
-            options: effort_options,
-            min_values: None,
-            max_values: None,
-        }],
-    });
+    if !effort_options.is_empty() {
+        components.push(ui::MessageNode::ActionRow {
+            children: vec![ui::MessageNode::StringSelect {
+                logical_id: "effort".to_string(),
+                placeholder: Some("effort".to_string()),
+                options: effort_options,
+                min_values: None,
+                max_values: None,
+            }],
+        });
+    }
     if total_pages > 1 {
         components.push(ui::MessageNode::ActionRow {
             children: vec![
@@ -1202,6 +1232,7 @@ fn slot_select_row(slot: &gray_plugin::ModelSlot, current: Option<&str>) -> ui::
 }
 
 fn model_picker_fallback(
+    scope: &str,
     draft: &store::ModelDraft,
     models: &[(String, String)],
     shapes: &BTreeMap<String, RowShape>,
@@ -1225,7 +1256,10 @@ fn model_picker_fallback(
             }
         }
     }
-    out.push_str("\neffort: low | medium | high | max");
+    let levels = draft_levels(scope, draft);
+    if !levels.is_empty() {
+        out.push_str(&format!("\neffort: {}", levels.join(" | ")));
+    }
     let picks = draft_shape(draft, shapes)
         .map(|shape| {
             shape

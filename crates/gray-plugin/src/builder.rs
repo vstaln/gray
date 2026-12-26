@@ -369,7 +369,7 @@ pub async fn active_plugins(
         false
     };
 
-    let mut plugins: Vec<Arc<dyn Plugin>> = Vec::new();
+    let mut sidecars: Vec<(usize, Vec<String>)> = Vec::new();
     for (i, e) in entries.iter().enumerate() {
         match e {
             PluginEntry::Builtin(n) => {
@@ -393,25 +393,36 @@ pub async fn active_plugins(
                     ));
                     continue;
                 }
-                let label = spec.0.join(" ");
-                match SidecarPlugin::spawn(spec.0.clone()).await {
-                    Ok(p) => {
-                        if let Some(h) = &handler {
-                            p.set_host_handler(h.clone()).await;
-                        }
-
-                        p.set_capabilities(p.manifest().capabilities.clone());
-                        plugins.push(Arc::new(p) as Arc<dyn Plugin>);
-                    }
-                    Err(e) if abort_on_spawn_failure => {
-                        return Err(e)
-                            .with_context(|| format!("sidecar[{i}] ({label}) failed to spawn"));
-                    }
-                    Err(e) => push_builder_warning(format!(
-                        "sidecar[{i}] ({label}) failed to spawn, skipping: {e:#}"
-                    )),
-                }
+                sidecars.push((i, spec.0.clone()));
             }
+        }
+    }
+
+    let host = &handler;
+    let started = futures::future::join_all(sidecars.into_iter().map(|(i, argv)| async move {
+        let label = argv.join(" ");
+        let spawned = SidecarPlugin::spawn(argv).await;
+        if let Ok(p) = &spawned {
+            if let Some(h) = host {
+                p.set_host_handler(h.clone()).await;
+            }
+
+            p.set_capabilities(p.manifest().capabilities.clone());
+        }
+        (i, label, spawned)
+    }))
+    .await;
+
+    let mut plugins: Vec<Arc<dyn Plugin>> = Vec::new();
+    for (i, label, spawned) in started {
+        match spawned {
+            Ok(p) => plugins.push(Arc::new(p) as Arc<dyn Plugin>),
+            Err(e) if abort_on_spawn_failure => {
+                return Err(e).with_context(|| format!("sidecar[{i}] ({label}) failed to spawn"));
+            }
+            Err(e) => push_builder_warning(format!(
+                "sidecar[{i}] ({label}) failed to spawn, skipping: {e:#}"
+            )),
         }
     }
 

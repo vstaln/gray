@@ -14,6 +14,8 @@ pub(crate) enum WakeCard {
 
     Job(JobCard),
 
+    Monitor(crate::composer::transcript::MonitorCard),
+
     Spec(gray_core::agent::CardSpec),
 
     Text(String),
@@ -52,7 +54,7 @@ pub(crate) fn spec_card_lines(
         ));
     }
     if let Some(status) = spec.status.as_deref().filter(|s| !s.is_empty()) {
-        spans.push(Span::styled(format!(" \u{b7} {status}"), dim));
+        spans.push(Span::styled(format!("  {status}"), dim));
     }
     let mark_w = spec
         .rows
@@ -107,7 +109,7 @@ pub(crate) fn spec_card_plain(spec: &gray_core::agent::CardSpec) -> String {
         head.push_str(&format!(" {done}/{total}"));
     }
     if let Some(status) = spec.status.as_deref().filter(|s| !s.is_empty()) {
-        head.push_str(&format!(" \u{b7} {status}"));
+        head.push_str(&format!("  {status}"));
     }
     let mut out = format!("{head}\n");
     for row in &spec.rows {
@@ -150,7 +152,7 @@ pub(crate) struct JobCard {
     pub log: String,
 }
 
-pub(super) fn parse_job_notice(notice: &str) -> Option<JobCard> {
+pub(crate) fn parse_job_notice(notice: &str) -> Option<JobCard> {
     let head = notice.lines().next()?;
     let rest = head.strip_prefix("Background job ")?;
     let (id, rest) = rest.split_once(" finished (")?;
@@ -205,7 +207,23 @@ pub(super) fn push_notice(t: &mut crate::composer::Tui, verb: &str, detail: &str
     }
 }
 
-pub(super) fn job_card_lines(
+pub(super) fn tell(
+    tui: Option<&crate::composer::SharedTui>,
+    verb: &str,
+    detail: &str,
+    failed: bool,
+    plain: &str,
+) {
+    match tui {
+        Some(shared) => {
+            let mut t = shared.lock().expect("tui lock");
+            push_notice(&mut t, verb, detail, failed);
+        }
+        None => super::say(None, plain),
+    }
+}
+
+pub(crate) fn job_card_lines(
     card: &JobCard,
 ) -> (
     ratatui::text::Line<'static>,
@@ -217,7 +235,7 @@ pub(super) fn job_card_lines(
     let ok = card.outcome == "exit 0" || card.outcome == "done";
     let dim = Style::default().fg(th.tool_dim);
     let mut spans = card_header_spans("Background job ", card.id.clone(), !ok);
-    spans.push(Span::styled(" \u{b7} ", dim));
+    spans.push(Span::styled("  ", dim));
     spans.push(if ok {
         Span::styled(card.outcome.clone(), dim)
     } else {
@@ -228,7 +246,7 @@ pub(super) fn job_card_lines(
                 .add_modifier(Modifier::BOLD),
         )
     });
-    spans.push(Span::styled(format!(" \u{b7} {}", card.elapsed), dim));
+    spans.push(Span::styled(format!("  {}", card.elapsed), dim));
     let log = match std::env::var("HOME") {
         Ok(home) if !home.is_empty() => card
             .log
@@ -240,6 +258,39 @@ pub(super) fn job_card_lines(
         Span::styled("  log ", dim),
         Span::styled(log, Style::default().fg(th.tool_path)),
     ])];
+    (Line::from(spans), body)
+}
+
+pub(crate) fn monitor_card_lines(
+    card: &crate::composer::transcript::MonitorCard,
+) -> (
+    ratatui::text::Line<'static>,
+    Vec<ratatui::text::Line<'static>>,
+) {
+    use ratatui::style::{Modifier, Style};
+    use ratatui::text::{Line, Span};
+    let th = crate::theme::theme();
+    let failed = card.failed();
+    let mut spans = card_header_spans("Monitor ", card.name.clone(), failed);
+    let dim = Style::default().fg(th.tool_dim);
+    spans.push(Span::styled("  ", dim));
+    spans.push(Span::styled(
+        card.summary().to_string(),
+        match failed {
+            true => Style::default()
+                .fg(th.error_soft)
+                .add_modifier(Modifier::BOLD),
+            false => dim,
+        },
+    ));
+    let body = match failed {
+        true => card
+            .body
+            .lines()
+            .map(|l| Line::from(format!("  {l}")))
+            .collect(),
+        false => Vec::new(),
+    };
     (Line::from(spans), body)
 }
 
@@ -281,7 +332,7 @@ pub(crate) fn cron_card_lines(
     };
     let dim = Style::default().fg(th.tool_dim);
     if card.failed {
-        spans.push(Span::styled(" \u{b7} ", dim));
+        spans.push(Span::styled("  ", dim));
         spans.push(Span::styled(
             "failed",
             Style::default()
@@ -289,14 +340,11 @@ pub(crate) fn cron_card_lines(
                 .add_modifier(Modifier::BOLD),
         ));
     } else if !card.reminder {
-        spans.push(Span::styled(" \u{b7} done", dim));
+        spans.push(Span::styled("  done", dim));
     }
     if card.elapsed_ms > 0 {
         spans.push(Span::styled(
-            format!(
-                " \u{b7} {}",
-                super::format::fmt_duration_ms(card.elapsed_ms)
-            ),
+            format!("  {}", super::format::fmt_duration_ms(card.elapsed_ms)),
             dim,
         ));
     }
@@ -332,12 +380,12 @@ pub(crate) fn idle_wake(
     let mut sends = Vec::new();
     if let Ok(home) = crate::setup::gray_home() {
         for d in crate::session_mailbox::drain_session_inbox(&home, sid) {
-            cards.push(match d.cron {
-                Some(c) => WakeCard::Cron(c),
-                None => match d.spec {
-                    Some(spec) => WakeCard::Spec(spec),
-                    None => WakeCard::Text(d.card),
-                },
+            let monitor = crate::composer::transcript::MonitorCard::of(&d.prompt);
+            cards.push(match (d.cron, d.spec, monitor) {
+                (Some(c), _, _) => WakeCard::Cron(c),
+                (None, Some(spec), _) => WakeCard::Spec(spec),
+                (None, None, Some(card)) => WakeCard::Monitor(card),
+                (None, None, None) => WakeCard::Text(d.card),
             });
             prompts.push(d.prompt);
         }

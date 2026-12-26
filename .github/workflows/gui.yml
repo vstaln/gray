@@ -36,7 +36,9 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: crates/gray-gui
+          workspaces: |
+            crates/gray-gui
+            .
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install GPUI and e2e dependencies
         working-directory: .
