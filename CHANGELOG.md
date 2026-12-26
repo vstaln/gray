@@ -24,7 +24,7 @@
 - **The desktop app shows when an idle chat is kept warm.** A line under the message box says how often its cache was renewed and how long it lasts.
 - **Fast mode in the desktop app.** Models that offer it have a Fast switch in the Effort menu.
 - **The desktop app draws the Gray logo while a chat loads.** Turn it off in Settings to get the small spinner back.
-- **Hide any part of the desktop app you don't use.** Settings > Layout has a switch for each button in the message box, the lines around it, the logo, the folder row and the tab buttons.
+- **Hide any part of the desktop app you don't use.** Settings > Layout, under More, has a switch for each button in the message box, the lines around it, the logo, the folder row and the tab buttons.
 - **The computer stays awake while the desktop app is running a reply.** The screen may still turn off, and the hold ends a minute after the last reply. Turn it off in Settings. Linux needs `systemd-inhibit` or `elogind-inhibit`.
 - **Show or fold every step in a chat with Ctrl+Shift+O** (Cmd+Shift+O on macOS) in the desktop app. The shortcut can be changed.
 - **Up and Down in the desktop app go through the messages of the chat you are in.** Settings can switch them back to the messages of every chat, and Ctrl+R still searches them all.
@@ -36,7 +36,7 @@
 - **The hexagons in the desktop app move.** Gauges fill in when they appear and drift while they load, the effort dial drifts faster the higher it is set, and the Effort and Model menus rise into place. Turn it off with "Motion" in Settings > Appearance. It also stops when the computer asks for less motion.
 - **New words fade in as a reply is written,** and light passes over the line that says what the model is doing.
 - **Changing the theme spreads across the window in hexagons** from where you clicked.
-- **Move the parts of the message box and the lines around it** with arrows in Settings > Layout, or with `order` in the settings file. A plugin's button can have its own place too.
+- **Move the parts of the message box and the lines around it** with arrows under More in Settings > Layout, or with `order` in the settings file. A plugin's button can have its own place too.
 - **More parts of the desktop app can be hidden:** the minimap, your message at the top while scrolling, the bookmark and Zen buttons, the worktree line and the changed lines beside the tabs.
 - **`gray --dump-customization` prints the guide to changing Gray,** including what cannot be changed, so a model can read it before it edits anything.
 - **A sound for replies and questions while the desktop app is in the background.** Turn it on in Settings > General.

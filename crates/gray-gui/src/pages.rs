@@ -57,7 +57,7 @@ pub struct Pages {
     sure: Option<String>,
     edit: Option<Edit>,
     typed: BTreeMap<(String, Vec<String>), String>,
-    unfolded: BTreeSet<String>,
+    pub unfolded: BTreeSet<String>,
     sub: Option<Page>,
     strips: BTreeMap<(String, String), Value>,
     stale: BTreeSet<(String, String)>,

@@ -16,8 +16,8 @@ use crate::model::Fold;
 use crate::pages;
 use crate::plugins::{self, Field};
 use crate::prefs::{
-    AROUND, CODE_SIZE, DENSITIES, GROUPS, KINDS, MESSAGE_BOX, PIECES, Part, TEXT_SIZE, WIDTHS, ZOOM, group, label,
-    looks, number,
+    AROUND, CODE_SIZE, DENSITIES, GROUPS, KINDS, MESSAGE_BOX, PIECES, Part, TEXT_SIZE, WIDTHS,
+    ZOOM, group, label, looks, number,
 };
 use crate::theme::{Ink, Mode, Skin, hex, ink, titled};
 use crate::view::spinner;
@@ -336,9 +336,48 @@ impl Gray {
             .into_iter()
             .map(|(title, control)| row(title, control, ink))
             .collect();
+        let plain = self.prefs.plain();
+        let style = if plain { "plain" } else { "gray" };
+        let more = v_flex()
+            .child(row(
+                "Style",
+                self.options(
+                    vec!["style"],
+                    style,
+                    &[("Gray", "gray"), ("Plain", "plain")],
+                    ink,
+                    cx,
+                ),
+                ink,
+            ))
+            .when(!plain, |s| {
+                s.child(row(
+                    "Wallpaper behind chats",
+                    self.options(
+                        vec!["art_in_chats"],
+                        if self.prefs.art_in_chats() {
+                            "dimmed"
+                        } else {
+                            "off"
+                        },
+                        &[("Dimmed", "dimmed"), ("Off", "off")],
+                        ink,
+                        cx,
+                    ),
+                    ink,
+                ))
+            })
+            .child(row(
+                "Divider lines",
+                self.switch(
+                    "Divider lines",
+                    vec!["lines"],
+                    self.prefs.flag(&["lines"], false),
+                    cx,
+                ),
+                ink,
+            ));
         v_flex()
-            .child(section("Look", ink))
-            .child(self.look(ink, cx))
             .children(walls)
             .child(section("Colors", ink))
             .child(row(
@@ -394,18 +433,30 @@ impl Gray {
                 self.switch("Motion", vec!["motion"], self.prefs.moves(), cx),
                 ink,
             ))
-            .child(row(
-                "Divider lines",
-                self.switch(
-                    "Divider lines",
-                    vec!["lines"],
-                    self.prefs.flag(&["lines"], false),
-                    cx,
-                ),
-                ink,
-            ))
-            .child(section("Save", ink))
+            .child(section("Saved looks", ink))
+            .child(self.look(ink, cx))
             .child(self.save_look(ink, cx))
+            .child(self.more("more-appearance", more, ink, cx))
+    }
+
+    fn more(&self, id: &'static str, rows: Div, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        let open = self.pages.unfolded.contains(id);
+        let chevron = match open {
+            true => GIcon::ChevronDown,
+            false => GIcon::ChevronRight,
+        };
+        v_flex()
+            .child(
+                h_flex().pt(ink.gap(20.)).ml(px(-8.)).child(
+                    Button::new(id)
+                        .ghost()
+                        .small()
+                        .icon(chevron)
+                        .label("More")
+                        .on_click(cx.listener(move |this, _, _, cx| this.page_fold(id.into(), cx))),
+                ),
+            )
+            .when(open, |s| s.child(rows))
     }
 
     fn save_look(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
@@ -456,46 +507,20 @@ impl Gray {
             Some(name) => format!("Undo changes made on top of {name}"),
             None => "Go back to Gray's own look".into(),
         };
-        let plain = self.prefs.plain();
-        let style = if plain { "plain" } else { "gray" };
         v_flex()
-            .child(row(
-                "Style",
-                self.options(
-                    vec!["style"],
-                    style,
-                    &[("Gray", "gray"), ("Plain", "plain")],
-                    ink,
-                    cx,
-                ),
-                ink,
-            ))
-            .when(!plain, |s| {
-                s.child(row(
-                    "Wallpaper behind chats",
-                    self.options(
-                        vec!["art_in_chats"],
-                        if self.prefs.art_in_chats() {
-                            "dimmed"
-                        } else {
-                            "off"
-                        },
-                        &[("Dimmed", "dimmed"), ("Off", "off")],
-                        ink,
-                        cx,
-                    ),
-                    ink,
-                ))
-            })
             .when(worn.is_some() || !looks().is_empty(), |s| {
                 s.child(row("Saved look", picker, ink))
             })
             .when(self.prefs.differs(), |s| {
                 s.child(row(
                     reset,
-                    Button::new("clear").ghost().small().label("Reset").on_click(
-                        cx.listener(|this, _, window, cx| this.act(Act::Clear, window, cx)),
-                    ),
+                    Button::new("clear")
+                        .ghost()
+                        .small()
+                        .label("Reset")
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.act(Act::Clear, window, cx)),
+                        ),
                     ink,
                 ))
             })
@@ -548,19 +573,7 @@ impl Gray {
         };
         let width = lower("width", &widths, self.prefs.width().0, cx);
         let density = lower("density", &sizes, self.prefs.density().0, cx);
-        v_flex()
-            .child(section("Window", ink))
-            .child(row(
-                "Gray opens on",
-                self.options(vec!["home"], self.prefs.home(), &homes, ink, cx),
-                ink,
-            ))
-            .child(row("Spacing", density, ink))
-            .child(row(
-                "Side pane",
-                self.options(vec!["pane", "side"], pane, &sides, ink, cx),
-                ink,
-            ))
+        let more = v_flex()
             .child(row(
                 "Gray logo while a chat loads",
                 self.switch(
@@ -571,7 +584,26 @@ impl Gray {
                 ),
                 ink,
             ))
-            .child(section("Conversation", ink))
+            .child(row(
+                "Side pane",
+                self.options(vec!["pane", "side"], pane, &sides, ink, cx),
+                ink,
+            ))
+            .child(row(
+                "Sidebar side",
+                self.options(vec!["sidebar", "side"], side, &sides, ink, cx),
+                ink,
+            ))
+            .child(row(
+                "Sidebar icons",
+                self.switch(
+                    "Sidebar icons",
+                    vec!["sidebar", "icons"],
+                    self.prefs.flag(&["sidebar", "icons"], true),
+                    cx,
+                ),
+                ink,
+            ))
             .child(row(
                 "Your messages",
                 self.options(
@@ -597,6 +629,39 @@ impl Gray {
                 ),
                 ink,
             ))
+            .child(section("Shown in chats", ink))
+            .children(KINDS.map(|(name, key, _)| {
+                let on = self.prefs.shows(key);
+                row(name, self.switch(name, vec!["show", key], on, cx), ink)
+            }))
+            .child(row(
+                "First lines of what was read",
+                self.switch(
+                    "First lines of what was read",
+                    vec!["show", "previews"],
+                    self.prefs.shows("previews"),
+                    cx,
+                ),
+                ink,
+            ))
+            .child(section("In the message box", ink))
+            .child(self.ordered("message_box", &MESSAGE_BOX, ink, cx))
+            .child(section("Around the message box", ink))
+            .child(self.ordered("around", &AROUND, ink, cx))
+            .child(section("Shown in the window", ink))
+            .children(PIECES.map(|(name, key)| {
+                let on = self.prefs.shows(key);
+                row(name, self.switch(name, vec!["show", key], on, cx), ink)
+            }));
+        v_flex()
+            .child(section("Window", ink))
+            .child(row(
+                "Gray opens on",
+                self.options(vec!["home"], self.prefs.home(), &homes, ink, cx),
+                ink,
+            ))
+            .child(row("Spacing", density, ink))
+            .child(section("Conversation", ink))
             .child(row("Width", width, ink))
             .child(row(
                 "Show thinking",
@@ -608,61 +673,17 @@ impl Gray {
                 self.options(vec!["tools"], shown(steps.tools), &modes, ink, cx),
                 ink,
             ))
-            .child(section("Shown in chats", ink))
-            .children(KINDS.map(|(name, key, _)| {
-                let on = self.prefs.shows(key);
-                row(name, self.switch(name, vec!["show", key], on, cx), ink)
-            }))
-            .children(
-                [
-                    ("First lines of what was read", "previews"),
-                    ("Cache misses", "cache_misses"),
-                ]
-                .map(|(name, key)| {
-                    let on = self.prefs.shows(key);
-                    row(name, self.switch(name, vec!["show", key], on, cx), ink)
-                }),
-            )
-            .child(section("In the message box", ink))
-            .child(self.ordered("message_box", &MESSAGE_BOX, ink, cx))
-            .child(section("Around the message box", ink))
-            .child(self.ordered("around", &AROUND, ink, cx))
-            .child(section("Shown in the window", ink))
-            .children(PIECES.map(|(name, key)| {
-                let on = self.prefs.shows(key);
-                row(name, self.switch(name, vec!["show", key], on, cx), ink)
-            }))
-            .child(section("Sidebar", ink))
             .child(row(
-                "Side",
-                self.options(vec!["sidebar", "side"], side, &sides, ink, cx),
-                ink,
-            ))
-            .child(row(
-                "Group chats by",
-                self.options(
-                    vec!["sidebar", "group"],
-                    self.prefs.group(),
-                    &[
-                        ("Date", "date"),
-                        ("Project", "project"),
-                        ("Nothing", "none"),
-                    ],
-                    ink,
-                    cx,
-                ),
-                ink,
-            ))
-            .child(row(
-                "Icons",
+                "Cache misses",
                 self.switch(
-                    "Icons",
-                    vec!["sidebar", "icons"],
-                    self.prefs.flag(&["sidebar", "icons"], true),
+                    "Cache misses",
+                    vec!["show", "cache_misses"],
+                    self.prefs.shows("cache_misses"),
                     cx,
                 ),
                 ink,
             ))
+            .child(section("Sidebar", ink))
             .child(row(
                 "Files",
                 self.switch(
@@ -674,6 +695,7 @@ impl Gray {
                 ink,
             ))
             .child(self.entries(ink, cx))
+            .child(self.more("more-layout", more, ink, cx))
     }
 
     fn ordered(
@@ -1313,10 +1335,7 @@ impl Gray {
                     .items_start()
                     .px(px(24.))
                     .pb(px(32.))
-                    .child(body.w_full().max_w(px(match tab == Tab::Plugins {
-                        true => 820.,
-                        false => 680.,
-                    }))),
+                    .child(body.w_full().max_w(px(760.))),
             )
             .when(tab == Tab::Plugins, |s| {
                 s.children(

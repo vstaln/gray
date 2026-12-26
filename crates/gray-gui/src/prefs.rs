@@ -106,12 +106,7 @@ pub const COMMANDS: [Command; 49] = [
         "secondary-shift-o",
         GIcon::Eye,
     ),
-    command(
-        "setup",
-        "Worktree setup command…",
-        "",
-        GIcon::Tasks,
-    ),
+    command("setup", "Worktree setup command…", "", GIcon::Tasks),
     command("subagents", "Subagents", "", GIcon::Bot),
     command("find", "Find in chat", "secondary-f", GIcon::Search),
     command("history", "Earlier messages", "secondary-r", GIcon::Clock),
@@ -282,7 +277,7 @@ pub const MESSAGE_BOX: [Part; 8] = [
     part("attach", "Attach button"),
     part("model", "Model"),
     part("effort", "Effort"),
-    fixed(GAP, "Empty space"),
+    fixed(GAP, "Where the right side starts"),
     Part {
         id: "limits",
         title: "Subscription use",
@@ -290,15 +285,15 @@ pub const MESSAGE_BOX: [Part; 8] = [
     },
     part("context", "Context use"),
     part("plugin_buttons", "Plugin buttons"),
-    fixed("send", "Send button"),
+    fixed("send", "Send button position"),
 ];
 
 pub const AROUND: [Part; 6] = [
-    fixed("widget", "Plugin widget"),
+    fixed("widget", "Plugin widget position"),
     part("worktree", "Worktree line"),
     part("subagents", "Subagents line"),
     part("jobs", "Background jobs line"),
-    fixed("message_box", "Message box"),
+    fixed("message_box", "Message box position"),
     part("status", "Status line"),
 ];
 
