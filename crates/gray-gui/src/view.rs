@@ -1113,7 +1113,10 @@ impl Gray {
         } else if conv.is_some_and(|c| c.running) || self.open_elsewhere(session) == Some(true) {
             Some(spinner(ink.mute).into_any_element())
         } else if self.unread.contains(session) {
-            Some(dot(ink.add).into_any_element())
+            let listed = self.sessions.iter().find(|s| s.id == session);
+            let last = conv.and_then(|c| c.turns.last());
+            let broke = listed.is_some_and(|s| s.cut) || last.is_some_and(|t| t.broke());
+            Some(dot(if broke { ink.del } else { ink.add }).into_any_element())
         } else if self.open_elsewhere(session).is_some() {
             Some(dot(ink.mute).into_any_element())
         } else {
@@ -1281,11 +1284,11 @@ impl Gray {
             (Some(said), _) => Some(pulsing(said, &ink)),
             (None, Some(said)) => Some(pulsing(said, &ink)),
             (None, None) => when.map(|when| {
-                let broke = conv.and_then(|c| c.turns.last()).is_some_and(|t| t.broke());
-                let ended = if broke { "Failed" } else { "Interrupted" };
                 h_flex()
                     .gap(px(6.))
-                    .when(cut, |s| s.child(div().text_color(ink.warn).child(ended)))
+                    .when(cut, |s| {
+                        s.child(div().text_color(ink.warn).child("Unfinished"))
+                    })
                     .child(when)
                     .into_any_element()
             }),
