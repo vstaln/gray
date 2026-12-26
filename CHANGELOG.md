@@ -14,6 +14,12 @@
 - **Mermaid diagrams in replies are drawn in the desktop app,** in the colours of the theme. Choose Source under a diagram to read and copy its text.
 
 ### Changed
+- **Failed commands are reported to the model as errors.** A non-zero exit, a kill or a timeout used to be marked as a successful call, with only the text saying otherwise. The chat shows them as before.
+- **Wrong arguments to `bash` say what is accepted.** `timeout: 0` used to become one second, and unknown arguments were dropped without a word.
+- **A long line without a line break is no longer labelled "no output".**
+- **Viewing a file that is missing or unreadable says so.** `cat shot.png` used to fall back to the plain shell command. The tool description now says that PDFs and images need no conversion, and that calls sent together must not wait for each other.
+- **Cut-off output shows how to search the whole log**, and commands of 30 seconds or more tell the model how long they took. `pip` and `tqdm` progress bars are off.
+- **Running commands are easier to read.** A script is titled by the command it runs instead of the file it writes first, and a command that only writes a file reads `Wrote notes.md`. Live output sits behind a thin line in a lighter gray, and long times read `18m 40s` instead of `1120.8s`. The speed is hidden while a command runs, because the model is not writing then.
 - **The desktop app says what a monitor is watching.** Its description and running time sit above the message box, in place of "1 monitor" below it. Click it for the output and a Stop button.
 
 ## [0.3.0] - 2026-12-25

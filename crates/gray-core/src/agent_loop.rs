@@ -16,7 +16,7 @@ const MAX_CUTOFFS: u8 = 3;
 
 const CUTOFF_NUDGE: &str = "Your last response hit the output token limit. Do not apologize, recap, or repeat yourself. Break the remaining work into smaller pieces.";
 
-const OUTPUT_ROOM_CAP: usize = 32_000;
+const OUTPUT_ROOM_CAP: usize = 64_000;
 
 fn repair_args(schema: &serde_json::Value, args: serde_json::Value) -> serde_json::Value {
     use serde_json::Value;

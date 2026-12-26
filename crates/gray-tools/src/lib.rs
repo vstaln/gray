@@ -72,6 +72,7 @@ static ALIASES: &[(&str, &str)] = &[
     ("script", "command"),
     ("shell_command", "command"),
     ("command_line", "command"),
+    ("timeout_sec", "timeout"),
     ("timeout_secs", "timeout"),
     ("timeout_seconds", "timeout"),
     ("timeoutSec", "timeout"),

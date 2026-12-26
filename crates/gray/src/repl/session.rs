@@ -873,7 +873,7 @@ pub(crate) fn dispatch_agent_event(
                                 display.preview(&name),
                             ),
                         };
-                        if *is_error {
+                        if crate::tool_fmt::shows_as_error(&name, output, *is_error) {
                             header.truncate(1);
                         }
                         if let Some(elapsed) = elapsed_ms
