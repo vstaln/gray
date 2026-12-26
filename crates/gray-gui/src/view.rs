@@ -3909,15 +3909,15 @@ impl Gray {
                         .when(
                             sub.is_none() && conv.model.is_empty() && self.has_offers(),
                             |s| {
-                                let name = "Connect a model".to_string();
-                                s.child(self.chip(
-                                    ("model", side),
-                                    None,
-                                    name,
-                                    Kinds::Models,
-                                    &ink,
-                                    cx,
-                                ))
+                                s.child(
+                                    Button::new(("model", side))
+                                        .primary()
+                                        .small()
+                                        .label("Connect a model")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.open_picker(Kinds::Models, window, cx)
+                                        })),
+                                )
                             },
                         )
                         .children(self.model_menu(side, &ink, cx)),
@@ -4205,7 +4205,6 @@ impl Gray {
     pub fn dock(&self, side: usize, cx: &mut Context<Self>) -> Div {
         let ink = ink(cx);
         let conv = self.conv_at(side);
-        let setup = self.unconfigured && conv.trouble.is_none();
         let asking = self.question(conv.key, cx).map(|question| {
             v_flex()
                 .border(ink.edge)
@@ -4247,8 +4246,7 @@ impl Gray {
             .when_some(conv.trouble.clone(), |s, trouble| {
                 s.child(line(ink.del, trouble))
             })
-            .when_some(conv.away.clone(), |s, away| s.child(line(ink.warn, away)))
-            .when(setup, |s| s.child(line(ink.warn, NO_MODEL.into())));
+            .when_some(conv.away.clone(), |s, away| s.child(line(ink.warn, away)));
         let mut under = false;
         let order = self.prefs.order("around", &AROUND);
         let shared: Vec<_> = order
