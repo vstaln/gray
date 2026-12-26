@@ -255,7 +255,10 @@ impl Provider for OpenAiProvider {
         }
         let caps = ModelCaps::for_host(&self.base_url);
         let wire_key = (self.base_url.to_string(), self.model.clone());
-        if caps.prefer_responses && !chat_wire_models().contains(&wire_key) {
+        if caps.prefer_responses
+            && !chat_only(&self.base_url, &self.model)
+            && !chat_wire_models().contains(&wire_key)
+        {
             let fallback = self.clone();
             let url = match responses_url(&self.base_url) {
                 Ok(u) => u,

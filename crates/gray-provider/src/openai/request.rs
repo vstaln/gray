@@ -38,6 +38,14 @@ fn is_neon_gateway(base_url: &Url) -> bool {
         .is_some_and(|host| host.contains("-api.ai.") && host.ends_with(".neon.tech"))
 }
 
+pub(super) fn chat_only(base_url: &Url, model: &str) -> bool {
+    let model = model.to_lowercase();
+    is_neon_gateway(base_url)
+        && ["claude", "gemini", "deepseek", "glm"]
+            .iter()
+            .any(|family| model.contains(family))
+}
+
 pub(super) fn takes_cache_markers(base_url: &Url, model: &str) -> bool {
     model.to_lowercase().contains("claude")
         && (is_neon_gateway(base_url)
