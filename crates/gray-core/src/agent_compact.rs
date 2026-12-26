@@ -169,17 +169,25 @@ impl Agent {
         &mut self,
         summary: &str,
         anchor: Option<Message>,
-        tail: Vec<Message>,
+        mut tail: Vec<Message>,
         cut: usize,
+        keep: Option<usize>,
     ) -> bool {
         if summary.trim().is_empty() {
             return false;
         }
-        let mut next = Vec::with_capacity(tail.len() + 2);
-        if let Some(anchor) = anchor {
-            next.push(anchor);
-        }
         let cut = cut.min(self.messages.len());
+        let own = crate::own_messages::carry(
+            &self.messages,
+            cut,
+            &tail,
+            anchor.is_some(),
+            crate::own_messages::budget(keep, self.context_window, self.compact_ceiling),
+        );
+        tail.retain(|m| !crate::own_messages::is_carrier(m));
+        let mut next = Vec::with_capacity(tail.len() + 3);
+        next.extend(anchor);
+        next.extend(own);
         let records = crate::records::build(&self.messages[..cut]);
         let at = next.len();
         next.push(summary_with_records(summary, &records));
@@ -233,7 +241,13 @@ impl Agent {
                         let apply_started = std::time::Instant::now();
                         let tail = self.messages[held.covered..].to_vec();
                         if self
-                            .apply_compaction(&summary, held.anchor.clone(), tail, held.covered)
+                            .apply_compaction(
+                                &summary,
+                                held.anchor.clone(),
+                                tail,
+                                held.covered,
+                                self.compact_keep,
+                            )
                             .await
                         {
                             log::info!(
@@ -294,7 +308,7 @@ impl Agent {
         let (summary, spent) = run_compaction_summary(prepared.request).await?;
         self.unbilled.accumulate(&spent);
         if self
-            .apply_compaction(&summary, prepared.anchor, tail, cut)
+            .apply_compaction(&summary, prepared.anchor, tail, cut, retained_budget)
             .await
         {
             Ok(Some(summary))

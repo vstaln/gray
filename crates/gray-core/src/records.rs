@@ -64,7 +64,7 @@ pub(crate) fn text_of(m: &Message) -> String {
         .join("\n")
 }
 
-fn is_summary(m: &Message) -> bool {
+pub(crate) fn is_summary(m: &Message) -> bool {
     m.role == Role::User && m.injected && text_of(m).starts_with(SUMMARY_ENVELOPE_PREFIX)
 }
 
