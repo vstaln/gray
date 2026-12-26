@@ -951,7 +951,7 @@ impl Gray {
             "install" => (
                 format!("Install {title}?"),
                 vec![
-                    "Gray has not checked this plugin, and it can do anything you can do on this computer.",
+                    "Gray has not checked this plugin, and it can do anything you can do on this machine.",
                 ],
                 "Install",
                 "Cancel",
