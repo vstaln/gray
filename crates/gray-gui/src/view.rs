@@ -4296,7 +4296,8 @@ impl Gray {
                 .child(match self.prefs.flag(&["loading_logo"], true) {
                     true => {
                         let width = (self.tall * 0.3).clamp(96., 220.);
-                        crate::intro::loading_mark(width, ink.text)
+                        let logo = crate::intro::logo_color(&ink, cx);
+                        crate::intro::loading_mark(width, logo)
                     }
                     false => spinner(ink.mute).small().into_any_element(),
                 })
@@ -4501,7 +4502,8 @@ impl Gray {
                         |s| {
                             let width = if self.tall < 600. { 112. } else { 160. };
                             let chat = self.play_intro.then(|| self.conv_at(side).key);
-                            s.child(crate::intro::welcome_mark(width, ink.text, chat))
+                            let logo = crate::intro::logo_color(&ink, cx);
+                            s.child(crate::intro::welcome_mark(width, logo, chat))
                         },
                     ),
             )

@@ -4,12 +4,10 @@ use std::time::Duration;
 use gpui_kit::*;
 use serde::Deserialize;
 
-use crate::theme::px;
+use crate::theme::{Ink, px, worn_dark};
 
 const TOTAL_MS: u64 = 2200;
 const WASH_MS: u64 = 500;
-const LOADING_MS: u64 = 2000;
-const LOADING_FADE_MS: f32 = 350.0;
 const DRAW_START_MS: f32 = 150.0;
 const DRAW_END_MS: f32 = 1050.0;
 const SETTLE_END_MS: f32 = 1200.0;
@@ -183,21 +181,14 @@ fn mark(at: f32, color: Hsla) -> Canvas<()> {
             let x0 = min_x;
             let y0 = min_y;
 
-            let (complete, time, stroke_alpha) = if at >= 1.0 {
-                (true, pens.end, 1.0)
-            } else if ms >= DRAW_END_MS {
-                let settle = ((ms - DRAW_END_MS) / (SETTLE_END_MS - DRAW_END_MS)).clamp(0.0, 1.0);
-                (true, pens.end, 0.9 + 0.1 * ease_out_cubic(settle))
+            let complete = at >= 1.0 || ms >= DRAW_END_MS;
+            let time = if complete {
+                pens.end
             } else {
-                let draw_t = ((ms - DRAW_START_MS) / (DRAW_END_MS - DRAW_START_MS)).clamp(0.0, 1.0);
-                (
-                    false,
-                    intro_progress(draw_t) * pens.end,
-                    0.78 + 0.12 * draw_t,
-                )
+                let draw_t = (ms - DRAW_START_MS) / (DRAW_END_MS - DRAW_START_MS);
+                intro_progress(draw_t) * pens.end
             };
 
-            let stroke_color = color.opacity(stroke_alpha);
             let half = pens.band * 0.5;
             let mut tips = Vec::new();
 
@@ -242,7 +233,7 @@ fn mark(at: f32, color: Hsla) -> Canvas<()> {
                         x0,
                         y0,
                         scale,
-                        stroke_color,
+                        color,
                         window,
                     );
                 }
@@ -254,7 +245,7 @@ fn mark(at: f32, color: Hsla) -> Canvas<()> {
                         x0,
                         y0,
                         scale,
-                        stroke_color,
+                        color,
                         window,
                     );
                 }
@@ -289,19 +280,21 @@ pub fn welcome_wash(page: Hsla) -> AnyElement {
         .into_any_element()
 }
 
+pub fn logo_color(ink: &Ink, cx: &App) -> Hsla {
+    match worn_dark(cx) {
+        true => white(),
+        false => ink.text,
+    }
+}
+
 pub fn loading_mark(width: f32, color: Hsla) -> AnyElement {
     div()
         .w(px(width))
         .h(px(width * (139.0 / 160.0)))
         .with_animation(
             "loading-mark",
-            Animation::new(Duration::from_millis(LOADING_MS)).repeat(),
-            move |s, at| {
-                let ms = at * LOADING_MS as f32;
-                let left = (LOADING_MS as f32 - ms) / LOADING_FADE_MS;
-                s.opacity(left.clamp(0.0, 1.0))
-                    .child(mark((ms / SETTLE_END_MS).min(1.0), color))
-            },
+            Animation::new(Duration::from_millis(SETTLE_END_MS as u64)),
+            move |s, at| s.child(mark(at, color)),
         )
         .into_any_element()
 }
