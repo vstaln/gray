@@ -501,7 +501,7 @@ impl Picker {
         let hidden = 8..chats.max(8);
         let cap = if self.kind == Kinds::Slash { 500 } else { 200 };
         let all = self.all.iter().enumerate();
-        all.filter(|(i, _)| !hidden.contains(i))
+        all.filter(|(i, c)| !hidden.contains(i) && c.group != "Pages")
             .take(cap)
             .map(|(_, c)| c.clone())
             .collect()
@@ -2687,7 +2687,9 @@ impl Gray {
     }
 
     fn apply_commands(&mut self, answer: &Value) {
-        const HIDDEN: [&str; 6] = ["new", "sessions", "update", "reload", "agentsmd", "help"];
+        const HIDDEN: [&str; 9] = [
+            "new", "sessions", "update", "reload", "agentsmd", "help", "qol", "intro", "hotkeys",
+        ];
         let rows = answer["commands"].as_array();
         self.commands = rows
             .into_iter()
@@ -3872,6 +3874,7 @@ impl Gray {
                 out.push(extra);
             }
         }
+        out.sort_by(|a, b| a.title.cmp(&b.title));
         out
     }
 
