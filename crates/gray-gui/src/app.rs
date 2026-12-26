@@ -585,6 +585,7 @@ pub struct Gray {
     pub renaming: Option<(String, Entity<InputState>, Subscription)>,
     pub awake: awake::Hold,
     pub menu: Option<String>,
+    pub asked: Option<named::Asked>,
     pub carrying: bool,
     pub branch: Option<String>,
     listing: bool,
@@ -1067,6 +1068,7 @@ impl Gray {
             awake: awake::Hold::default(),
             lens: None,
             menu: None,
+            asked: None,
             carrying: false,
             branch: None,
             listing: false,
@@ -1849,7 +1851,12 @@ impl Gray {
             }
         };
         let folder = worktree::project_of(&self.conv().cwd);
-        browser.update(cx, |browser, cx| browser.open(folder, window, cx));
+        let keys = self.prefs.shortcuts().into_iter();
+        let keys = keys.filter(|s| s.id == "browser").find_map(|s| s.keys);
+        browser.update(cx, |browser, cx| {
+            browser.toggle = keys.map(|keys| prefs::label(&keys));
+            browser.open(folder, window, cx)
+        });
         browser
     }
 
@@ -1899,6 +1906,9 @@ impl Gray {
         if let Some(name) = id.strip_prefix('/') {
             self.settings = None;
             return self.act(Act::Slash(name.into()), window, cx);
+        }
+        if let Some(target) = id.strip_prefix("menu:") {
+            return self.ask_link(target, window, cx);
         }
         if let Some((line, path)) = id.strip_prefix("show:").and_then(|s| s.split_once(':')) {
             let path = PathBuf::from(path);

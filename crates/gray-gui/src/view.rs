@@ -64,10 +64,11 @@ fn follow_link(
     window: &mut Window,
     cx: &mut App,
 ) {
-    if matches!(event, ClickEvent::Mouse(click) if click.up.button == MouseButton::Right) {
-        return;
+    let file = named::link(url, base);
+    if event.is_right_click() {
+        return named::ask(file.as_ref().unwrap_or(url), window, cx);
     }
-    if let Some(order) = named::link(url, base) {
+    if let Some(order) = file {
         return window.dispatch_action(Box::new(app::Run(order)), cx);
     }
     match browser::local(url) {
@@ -760,6 +761,9 @@ fn pressable(icon: GIcon, on: bool, ink: &Ink) -> Div {
 }
 
 pub fn address(url: SharedString, window: &mut Window, cx: &mut App) -> AnyView {
+    if cx.has_global::<named::Asking>() {
+        return cx.new(|_| EmptyView).into();
+    }
     whole(url.to_string())(window, cx)
 }
 
@@ -5549,6 +5553,7 @@ impl Render for Gray {
             .children(filler)
             .children(self.inspector_view(cx))
             .children(self.overlay(cx))
+            .children(self.asked.as_ref().map(named::Asked::draw))
             .children(self.command_picker_view(cx))
             .children(self.command_panel_view(cx))
             .children(self.undo_view(cx))

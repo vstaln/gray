@@ -63,6 +63,7 @@ pub struct Browser {
     state: State,
     pub focus: FocusHandle,
     address: Entity<InputState>,
+    pub toggle: Option<String>,
     child: Kept,
     lock: Option<File>,
     folder: PathBuf,
@@ -444,6 +445,7 @@ impl Browser {
             state: State::Missing,
             focus: cx.focus_handle(),
             address,
+            toggle: None,
             child: Kept::default(),
             lock: None,
             folder: PathBuf::new(),
@@ -597,6 +599,10 @@ impl Browser {
         cx.notify();
     }
 
+    fn blank(&self) -> bool {
+        matches!(self.url.as_str(), "" | "about:blank")
+    }
+
     fn cdp(&self) -> Option<&Cdp> {
         match &self.state {
             State::Running(cdp) => Some(cdp),
@@ -625,7 +631,7 @@ impl Browser {
         if matches!(self.state, State::Missing) {
             self.start(window, cx);
         }
-        if self.url.is_empty() && self.wanted.is_none() {
+        if self.blank() && self.wanted.is_none() && self.going.is_none() {
             self.address.update(cx, |field, cx| field.focus(window, cx));
         }
     }
@@ -709,6 +715,10 @@ impl Browser {
                 this.forward = entry(at + 1)["id"].as_i64();
                 let url = entry(at)["url"].as_str().unwrap_or_default();
                 if url != this.url {
+                    if this.blank() {
+                        this.stale.extend(this.frame.take().map(|f| f.0));
+                        this.view = (0, 0);
+                    }
                     this.url = url.into();
                     this.keep();
                     if !this.address.focus_handle(cx).is_focused(window) {
@@ -722,7 +732,7 @@ impl Browser {
     }
 
     fn keep(&self) {
-        if self.url == "about:blank" || self.folder.as_os_str().is_empty() {
+        if self.blank() || self.folder.as_os_str().is_empty() {
             return;
         }
         let path = remembered();
@@ -1130,7 +1140,7 @@ impl Browser {
 
     pub fn bar(&mut self, cx: &mut Context<Self>) -> Div {
         let ink = ink(cx);
-        let running = self.cdp().is_some();
+        let running = self.cdp().is_some() && !self.blank();
         let button = |id: &'static str, icon: GIcon, about: &'static str| {
             Button::new(id)
                 .ghost()
@@ -1206,12 +1216,39 @@ impl Browser {
             )
     }
 
+    fn empty(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let ink = ink(cx);
+        let said = match self.going.is_some() {
+            true => "Opening the page…",
+            false => "Type an address above, or click a localhost link in a chat.",
+        };
+        let toggle = self.toggle.as_ref().filter(|_| self.going.is_none());
+        v_flex()
+            .id("browser-empty")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .items_center()
+            .justify_center()
+            .gap(px(8.))
+            .px(px(24.))
+            .text_center()
+            .text_color(ink.mute)
+            .child(Icon::new(GIcon::Globe).size(px(22.)))
+            .child(said)
+            .children(toggle.map(|keys| format!("{keys} shows or hides this pane.")))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.address.update(cx, |field, cx| field.focus(window, cx));
+            }))
+    }
+
     fn page(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let (sized, drawn) = (cx.entity(), cx.entity());
         let mut page = div()
             .id("browser-page")
             .key_context("Browser")
             .track_focus(&self.focus)
+            .relative()
             .size_full()
             .overflow_hidden()
             .on_key_down(cx.listener(Self::key))
@@ -1249,7 +1286,8 @@ impl Browser {
                 move |area, (), window, cx| {
                     let (frame, stale, pressed) = drawn.update(cx, |this, _| {
                         let stale = std::mem::take(&mut this.stale);
-                        (this.frame.clone(), stale, this.pressed)
+                        let frame = this.frame.clone().filter(|_| !this.blank());
+                        (frame, stale, this.pressed)
                     });
                     for old in stale {
                         let _ = window.drop_image(old);
@@ -1313,7 +1351,10 @@ impl Render for Browser {
                         .on_click(cx.listener(|this, _, window, cx| this.start(window, cx))),
                 )
                 .into_any_element(),
-            State::Running(_) => self.page(cx).into_any_element(),
+            State::Running(_) => self
+                .page(cx)
+                .when(self.blank(), |s| s.child(self.empty(cx)))
+                .into_any_element(),
         };
         let dialog = self.dialog.as_ref().map(|dialog| {
             div()

@@ -7,16 +7,20 @@ use gpui_kit::base::{
     InlineElement, InlineRenderContext, MarkdownExtensions, MarkdownNode, MarkdownParseContext,
     MarkdownPlugin, markdown_ast::Node,
 };
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex};
 use gpui_kit::*;
 
-use crate::app::{self, home};
+use crate::app::{self, Act, Gray, home};
 use crate::brands;
+use crate::browser;
+use crate::flash;
 use crate::icons::GIcon;
 use crate::math;
 use crate::remote;
 use crate::theme::{Ink, ink};
+use crate::view::choice;
 
 const LONGEST: usize = 48;
 const PICTURES: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif"];
@@ -82,6 +86,113 @@ pub fn link(url: &str, cwd: &Path) -> Option<SharedString> {
         return None;
     }
     find(&url.replace("%20", " "), cwd).map(|found| order(&found))
+}
+
+pub fn ask(target: &str, window: &mut Window, cx: &mut App) {
+    window.dispatch_action(Box::new(app::Run(format!("menu:{target}").into())), cx)
+}
+
+pub struct Asking;
+
+impl Global for Asking {}
+
+pub struct Asked {
+    menu: Entity<PopupMenu>,
+    at: Point<Pixels>,
+    _closed: Subscription,
+}
+
+impl Asked {
+    pub fn draw(&self) -> Deferred {
+        let menu = anchored()
+            .position(self.at)
+            .snap_to_window_with_margin(gpui_kit::px(8.))
+            .child(self.menu.clone());
+        deferred(menu).with_priority(2)
+    }
+}
+
+fn offers(menu: PopupMenu, target: String, me: &WeakEntity<Gray>) -> PopupMenu {
+    let copy = |name: &'static str, text: String| {
+        PopupMenuItem::new(name).on_click(move |_, _, cx| flash::copy(text.clone(), cx))
+    };
+    let path = target.strip_prefix("show:").and_then(|t| t.split_once(':'));
+    let Some((line, path)) = path else {
+        let mut menu = menu;
+        if site(&target).is_some() {
+            let url = target.clone();
+            menu = menu.item(
+                PopupMenuItem::new("Open in your browser")
+                    .on_click(move |_, _, cx| cx.open_url(&url)),
+            );
+            if browser::find().is_some() {
+                menu = menu.item(choice(me, "Open in Gray", Act::Visit(target.clone())));
+            }
+        }
+        return menu.item(copy("Copy link", target));
+    };
+    let path = PathBuf::from(path);
+    let folder = path.is_dir();
+    let there = app_for(&path);
+    let mut menu = menu;
+    if there.is_none() {
+        let line = line.parse().ok().filter(|line| *line > 0);
+        let act = match line {
+            Some(line) => Act::Line(path.clone(), line),
+            None => Act::File(path.clone()),
+        };
+        menu = menu.item(choice(me, "Open", act)).item(choice(
+            me,
+            "Open in editor",
+            Act::Edit(path.clone()),
+        ));
+    }
+    let name = if folder { "Open" } else { "Open in its app" };
+    menu = menu.item(choice(me, name, Act::Reveal(path.clone())));
+    if folder {
+        menu = menu.item(choice(me, "Open in editor", Act::Edit(path.clone())));
+    } else {
+        if let Some(parent) = path.parent() {
+            menu = menu.item(choice(me, "Open its folder", Act::Reveal(parent.into())));
+        }
+        let (me, path) = (me.clone(), path.clone());
+        menu = menu.item(
+            PopupMenuItem::new("Add to message").on_click(move |_, window, cx| {
+                let _ = me.update(cx, |this, cx| this.attach(&[path.clone()], window, cx));
+            }),
+        );
+    }
+    menu.separator()
+        .item(copy("Copy path", path.display().to_string()))
+}
+
+impl Gray {
+    pub fn ask_link(&mut self, target: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let (me, target) = (cx.weak_entity(), target.to_string());
+        let menu = PopupMenu::build(window, cx, move |menu, _, _| offers(menu, target, &me));
+        let before = window.focused(cx);
+        let _closed = cx.subscribe_in(
+            &menu,
+            window,
+            move |this, menu, _: &DismissEvent, window, cx| {
+                if this.asked.take().is_some() {
+                    cx.remove_global::<Asking>();
+                }
+                if menu.focus_handle(cx).contains_focused(window, cx) {
+                    match &before {
+                        Some(before) => before.focus(window, cx),
+                        None => this.refocus(window, cx),
+                    }
+                }
+                cx.notify();
+            },
+        );
+        menu.focus_handle(cx).focus(window, cx);
+        let at = window.mouse_position();
+        cx.set_global(Asking);
+        self.asked = Some(Asked { menu, at, _closed });
+        cx.notify();
+    }
 }
 
 pub fn app_for(path: &Path) -> Option<PathBuf> {
@@ -230,7 +341,19 @@ impl MarkdownPlugin for Named {
             .child(icon)
             .child(div().whitespace_nowrap().child(shown))
             .hover(|s| s.underline())
-            .tooltip(move |window, cx| Tooltip::new(about.clone()).build(window, cx))
+            .tooltip(move |window, cx| match cx.has_global::<Asking>() {
+ true => cx.new(|_| EmptyView).into(),
+ false => Tooltip::new(about.clone()).build(window, cx),
+ })
+            .on_aux_click({
+                let order = order(&found);
+                move |event, window, cx| {
+                    if event.is_right_click() {
+                        cx.stop_propagation();
+                        ask(&order, window, cx);
+                    }
+                }
+            })
             .on_click(move |_, window, cx| {
                 window.dispatch_action(Box::new(app::Run(order(&found))), cx)
             });

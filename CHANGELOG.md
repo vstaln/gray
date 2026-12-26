@@ -8,10 +8,12 @@
 - **More settings in the desktop app:** the editor files open in, how long a reply must take before you are notified, new chats that start in a worktree, and keeping the cache warm in idle chats.
 - **The desktop app offers to restart when a new build is installed** while it is open.
 - **The wallpaper can change by itself** every 15 minutes, hour or day in the desktop app. Settings > Appearance has the choice.
+- **Right-click a file or link in a reply** in the desktop app to open it, open its folder, add it to your message or copy its path or address.
 
 ### Changed
 - **Queued messages have a small Send now arrow** next to when they will go out, so the row no longer jumps around.
 - **The effort slider has no marks on its track.**
+- **The browser pane is no longer a white sheet before a page is open.** It says how to open one, and which shortcut shows or hides the pane.
 - **Folded steps show icons with counts** in the desktop app, the same way a finished reply does. Point at them for the words.
 - **Chats run right down to the message box** in the desktop app. The worktree, subagents and background jobs moved from their own row above the box to the status line below it.
 - **The usage popup shows every account.** The accounts of the provider a chat uses are open with all their limits, and the other providers are folded under them. The bars no longer drift while limits are checked.
