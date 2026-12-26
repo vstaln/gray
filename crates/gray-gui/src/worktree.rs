@@ -383,7 +383,7 @@ impl Gray {
         .detach();
     }
 
-    pub fn worktree_line(&self, side: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub fn worktree_line(&self, side: usize) -> Option<AnyElement> {
         let conv = self.conv_at(side);
         let empty = self.talks[side].rows.is_empty();
         let said = titled(&conv.cwd).filter(|_| !empty)?;

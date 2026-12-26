@@ -32,7 +32,7 @@ use crate::icons::{self, GIcon};
 use crate::jobs::Jobs;
 use crate::live::{self, Sight};
 use crate::machines::{self, Machines};
-use crate::model::{self, Fold, Kind, Level, Row, Shrunk, Turn, clock, day, text_of};
+use crate::model::{self, Fold, Item, Kind, Level, Row, Shrunk, Turn, clock, day, text_of};
 use crate::pages::{self, Pages};
 use crate::parcel;
 use crate::paste::PasteInline;
@@ -139,6 +139,7 @@ const EDITING: [&str; 6] = [
     "secondary-z",
     "secondary-shift-z",
 ];
+const NEWEST: usize = 200;
 const REWRITES: [&str; 4] = ["undo", "redo", "retry", "compact"];
 pub const IMAGES: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 
@@ -546,6 +547,7 @@ pub struct Gray {
     pub branch: Option<String>,
     listing: bool,
     list_again: bool,
+    older: Option<Vec<Value>>,
     pub machines: Machines,
     pub catalog: Value,
     pub cataloguing: bool,
@@ -1012,6 +1014,7 @@ impl Gray {
             carrying: false,
             branch: None,
             listing: false,
+            older: None,
             list_again: false,
             machines: Machines::load(),
             catalog: Value::Null,
@@ -1797,6 +1800,7 @@ impl Gray {
             "changes" => Act::Pane("changes"),
             "browser" => Act::Pane("browser"),
             "jobs" => Act::Pane("jobs"),
+            "add-folder" => Act::Pick(Kinds::Extra),
             "setup" => return self.ask_setup(self.conv().cwd.clone(), window, cx),
             "usage" => {
                 self.detail = self.conv().usage.known().then_some(self.at);
@@ -2580,7 +2584,7 @@ impl Gray {
         let task = cx.background_executor().spawn(async move {
             query(
                 &home(),
-                &[json!({"type": "list_sessions", "all": true, "limit": 200})],
+                &[json!({"type": "list_sessions", "all": true, "limit": NEWEST})],
             )
         });
         cx.spawn(async move |this, cx| {
@@ -2588,10 +2592,18 @@ impl Gray {
             let _ = this.update(cx, |this, cx| {
                 this.listing = false;
                 if let Ok((_, answers)) = answer {
-                    this.sessions = answers[0]["sessions"]
+                    let newest: Vec<&Value> = answers[0]["sessions"]
                         .as_array()
                         .into_iter()
                         .flatten()
+                        .collect();
+                    let at = |s: &Value| s["last_message_at"].as_u64().unwrap_or_default();
+                    let oldest = newest.last().map_or(0, |s| at(s));
+                    let older = this.older.iter().flatten().filter(|s| at(s) < oldest);
+                    this.sessions = newest
+                        .iter()
+                        .copied()
+                        .chain(older)
                         .map(|s| Session {
                             id: text_of(s, "id"),
                             cwd: text_of(s, "cwd").into(),
@@ -2626,6 +2638,26 @@ impl Gray {
                     this.refresh_sessions(cx);
                 }
                 this.sync(cx);
+            });
+        })
+        .detach();
+    }
+
+    pub fn load_older(&mut self, cx: &mut Context<Self>) {
+        if self.older.is_some() || self.sessions.len() < NEWEST {
+            return;
+        }
+        self.older = Some(Vec::new());
+        let task = cx
+            .background_executor()
+            .spawn(async move { query(&home(), &[json!({"type": "list_sessions", "all": true})]) });
+        cx.spawn(async move |this, cx| {
+            let answer = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Ok((_, answers)) = answer {
+                    this.older = answers[0]["sessions"].as_array().cloned();
+                    this.refresh_sessions(cx);
+                }
             });
         })
         .detach();
@@ -4480,6 +4512,9 @@ impl Gray {
             self.dial_focus.focus(window, cx);
             return self.sync(cx);
         }
+        if kind == Kinds::Everything {
+            self.load_older(cx);
+        }
         if kind == Kinds::Folders && self.picker.is_none() {
             self.settle_place();
         }
@@ -4545,6 +4580,7 @@ impl Gray {
             return self.stop_subagents(runs, cx);
         }
         let mut split = self.split.take();
+        let picked = self.picker.as_ref().map(|p| p.kind);
         if let Some(picker) = self.picker.take() {
             if picker.kind == Kinds::Slash {
                 self.fill("", window, cx);
@@ -4680,6 +4716,12 @@ impl Gray {
                 return self.open_picker(Kinds::Split, window, cx);
             }
             Act::Leave(side) => self.close_side(side, window, cx),
+            Act::Subagent(run)
+                if picked == Some(Kinds::Subagents)
+                    && self.subagents.iter().any(|s| s.running && s.run == run) =>
+            {
+                self.inspect_subagent(&run, window, cx)
+            }
             Act::Subagent(run) => self.open_subagent(&run, window, cx),
             Act::Main => {
                 if let Some(id) = self
@@ -5888,6 +5930,36 @@ impl Gray {
         self.refocus(window, cx);
     }
 
+    pub fn ask_back(&mut self, key: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ask) = self.by_key(key).and_then(|c| c.ask.as_mut()) else {
+            return;
+        };
+        ask.at = ask.at.saturating_sub(1);
+        ask.preselect();
+        let question = ask.question().clone();
+        let said = ask.answers.remove(&text_of(&question, "id"));
+        let options = question["options"].as_array().cloned().unwrap_or_default();
+        let mut typed = String::new();
+        if question["multi"] == true {
+            ask.picked.clear();
+        }
+        for label in said.iter().flat_map(|s| s.as_array().into_iter().flatten()) {
+            let label = label.as_str().unwrap_or_default();
+            match options.iter().position(|o| o["label"] == label) {
+                Some(_) if question["multi"] == true => {
+                    ask.picked.insert(label.into());
+                }
+                Some(at) => ask.cursor = at,
+                None => typed = label.into(),
+            }
+        }
+        let reply = ask.reply.clone();
+        self.prepare_reply(key, window, cx);
+        reply.update(cx, |r, cx| r.set_value(typed, window, cx));
+        self.sync(cx);
+        self.refocus(window, cx);
+    }
+
     pub fn unfolded(&self, side: usize, t: usize, i: usize) -> bool {
         let turn = &self.conv_at(side).turns[t];
         let item = &turn.items[i];
@@ -6057,7 +6129,7 @@ impl Gray {
             .map(|i| self.sessions[i].id.clone())
             .collect();
         let at = self
-            .conv_at(0)
+            .conv()
             .session
             .as_ref()
             .and_then(|id| order.iter().position(|o| o == id));
@@ -6357,6 +6429,10 @@ impl Gray {
 }
 
 impl Ask {
+    pub fn approval(&self) -> bool {
+        self.question()["id"] == "tool-approval"
+    }
+
     pub fn question(&self) -> &Value {
         self.questions.get(self.at).unwrap_or(&Value::Null)
     }
@@ -6664,7 +6740,21 @@ impl Conv {
             *old = text;
             return;
         }
-        turn.push(Kind::Notice { level, text });
+        let retried = |i: &&mut Item| {
+            matches!(
+                i.kind,
+                Kind::Notice {
+                    level: Level::Warn,
+                    ..
+                }
+            )
+        };
+        match turn.items.last_mut().filter(retried) {
+            Some(last) if level == Level::Error && crate::limits::reached(&text) => {
+                last.kind = Kind::Notice { level, text };
+            }
+            _ => turn.push(Kind::Notice { level, text }),
+        }
         crate::limits::remember(self.session.as_deref(), &self.turns);
     }
 }
@@ -6676,5 +6766,9 @@ fn retry_reason(details: &str) -> String {
         Some(quota) => quota.rsplit_once(": ").map_or(quota, |(_, why)| why),
         None => details,
     };
-    why.trim().to_string()
+    let why = why.trim();
+    match details.chars().count() {
+        200 | 300 => format!("{why}…"),
+        _ => why.to_string(),
+    }
 }
