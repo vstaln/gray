@@ -3830,7 +3830,7 @@ impl Gray {
                 Act::Tab(Tab::Plugins),
             ),
             choice(
-                GIcon::Settings,
+                GIcon::Account,
                 "/settings",
                 "Open settings",
                 Act::Tab(Tab::General),

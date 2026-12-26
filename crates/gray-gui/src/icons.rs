@@ -40,6 +40,7 @@ macro_rules! icons {
 }
 
 icons! {
+    Account "account",
     Archive "archive",
     ArrowDown "arrow-down",
     ArrowUp "arrow-up",
@@ -62,6 +63,7 @@ icons! {
     Effort "effort",
     Expand "expand",
     ExternalLink "external-link",
+    Eye "eye",
     File "file",
     FileText "file-text",
     Folder "folder",
@@ -85,6 +87,7 @@ icons! {
     Star "star",
     StarFill "star-fill",
     Target "target",
+    Tasks "tasks",
     Theme "theme",
     Undo "undo",
     Working "working",
