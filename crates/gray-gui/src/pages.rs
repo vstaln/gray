@@ -368,7 +368,8 @@ impl Gray {
             let open = |p: &Page| self.pages.unfolded.contains(&p.id);
             out.extend(self.parts("sidebar").into_iter().filter(open));
         }
-        out.extend(self.settings.iter().flat_map(|tab| self.parts(tab.area())));
+        let area = self.settings.and_then(Tab::area);
+        out.extend(area.into_iter().flat_map(|area| self.parts(area)));
         for side in 0..self.talks.len() {
             out.extend(self.parts_at("welcome", side));
             out.extend(self.parts_at("reply", side));
@@ -1370,7 +1371,7 @@ impl Gray {
     }
 
     pub fn page_settings(&self, tab: Tab, ink: &Ink, cx: &mut Context<Self>) -> Vec<Div> {
-        let pages = self.parts(tab.area()).into_iter();
+        let pages = tab.area().into_iter().flat_map(|area| self.parts(area));
         pages
             .filter_map(|page| {
                 let body = self.page_quiet(&page, ink, cx)?;

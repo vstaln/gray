@@ -1720,7 +1720,11 @@ impl Gray {
                 menu
             }));
         }
-        if self.settings.is_some() {
+        if let Some(open) = self.settings {
+            let name = match open {
+                app::Tab::Plugins => "Plugins",
+                _ => "Settings",
+            };
             tabs = tabs.child(
                 h_flex()
                     .h_full()
@@ -1728,7 +1732,7 @@ impl Gray {
                     .px(px(14.))
                     .bg(ink.page)
                     .text_color(ink.text)
-                    .child("Settings"),
+                    .child(name),
             );
         }
         let seat = if over_art {

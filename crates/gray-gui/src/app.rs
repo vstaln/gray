@@ -374,13 +374,13 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub fn area(self) -> &'static str {
+    pub fn area(self) -> Option<&'static str> {
         match self {
-            Self::General => "settings:general",
-            Self::Layout => "settings:layout",
-            Self::Appearance => "settings:appearance",
-            Self::Accounts => "settings:accounts",
-            Self::Shortcuts | Self::Spend | Self::Plugins => "",
+            Self::General => Some("settings:general"),
+            Self::Layout => Some("settings:layout"),
+            Self::Appearance => Some("settings:appearance"),
+            Self::Accounts => Some("settings:accounts"),
+            Self::Shortcuts | Self::Spend | Self::Plugins => None,
         }
     }
 }
