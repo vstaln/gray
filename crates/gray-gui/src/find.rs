@@ -1,5 +1,6 @@
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 
 use gpui_kit::base::TextView;
@@ -22,6 +23,7 @@ struct Held {
     source: String,
     state: Entity<TextViewState>,
     seen: Option<RenderedText>,
+    strong: bool,
     _sub: Subscription,
 }
 
@@ -30,9 +32,33 @@ struct Marks {
     query: String,
     held: BTreeMap<String, Held>,
     wanted: RefCell<BTreeMap<String, String>>,
+    missed: RefCell<HashSet<u64>>,
 }
 
 impl Global for Marks {}
+
+impl Marks {
+    fn holds(&self, source: &str) -> bool {
+        if self.query.is_empty() {
+            return false;
+        }
+        let mut hasher = DefaultHasher::new();
+        source.hash(&mut hasher);
+        let key = hasher.finish();
+        if self.missed.borrow().contains(&key) {
+            return false;
+        }
+        let holds = tally(source, &self.query) > 0;
+        if !holds {
+            let mut missed = self.missed.borrow_mut();
+            if missed.len() > 4096 {
+                missed.clear();
+            }
+            missed.insert(key);
+        }
+        holds
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Was {
@@ -54,22 +80,36 @@ pub struct Find {
     _sub: Subscription,
 }
 
-fn spans(text: &str, query: &str) -> Vec<Range<usize>> {
+fn needle(query: &str) -> Option<(bool, String)> {
     let plain = !query.contains(['*', '`']);
     let query: String = query.chars().flat_map(char::to_lowercase).collect();
-    if query.trim().is_empty() {
+    (!query.trim().is_empty()).then_some((plain, query))
+}
+
+fn letters(text: &str, plain: bool) -> impl Iterator<Item = (usize, char)> + '_ {
+    let chars = text.char_indices();
+    let kept = chars.filter(move |(_, c)| !plain || !matches!(c, '*' | '`'));
+    kept.flat_map(|(at, c)| c.to_lowercase().map(move |c| (at, c)))
+}
+
+fn tally(text: &str, query: &str) -> usize {
+    let Some((plain, query)) = needle(query) else {
+        return 0;
+    };
+    let mut flat = String::with_capacity(text.len());
+    flat.extend(letters(text, plain).map(|(_, c)| c));
+    flat.match_indices(&query).count()
+}
+
+fn spans(text: &str, query: &str) -> Vec<Range<usize>> {
+    let Some((plain, query)) = needle(query) else {
         return Vec::new();
-    }
+    };
     let mut flat = String::with_capacity(text.len());
     let mut from = Vec::with_capacity(text.len());
-    for (at, c) in text.char_indices() {
-        if plain && matches!(c, '*' | '`') {
-            continue;
-        }
-        for c in c.to_lowercase() {
-            flat.push(c);
-            from.resize(flat.len(), at);
-        }
+    for (at, c) in letters(text, plain) {
+        flat.push(c);
+        from.resize(flat.len(), at);
     }
     let found = flat.match_indices(&query);
     let found = found.filter_map(|(at, hit)| {
@@ -115,7 +155,7 @@ fn within(name: &str, source: &str, query: &str) -> usize {
         (Some(from), Some(to)) if fenced && from < to => &source[from + 1..to],
         _ => source,
     };
-    spans(inner, query).len()
+    tally(inner, query)
 }
 
 fn size(item: &Item) -> usize {
@@ -140,15 +180,15 @@ fn count(item: &Item, query: &str) -> usize {
         | Kind::Thinking(text)
         | Kind::Text(text)
         | Kind::Relay { text, .. }
-        | Kind::Notice { text, .. } => spans(text, query).len(),
-        Kind::Tool(tool) => spans(&told(tool), query).len() + spans(&tool.output, query).len(),
-        Kind::Report(report) => spans(&report.text, query).len(),
+        | Kind::Notice { text, .. } => tally(text, query),
+        Kind::Tool(tool) => tally(&told(tool), query) + tally(&tool.output, query),
+        Kind::Report(report) => tally(&report.text, query),
         Kind::Card(card) => {
-            spans(&card.title, query).len()
+            tally(&card.title, query)
                 + card
                     .rows
                     .iter()
-                    .map(|r| spans(&r.text, query).len())
+                    .map(|r| tally(&r.text, query))
                     .sum::<usize>()
         }
         Kind::Compacted(_) | Kind::Fresh | Kind::Goal(_) => 0,
@@ -168,9 +208,7 @@ pub fn text(id: &ElementId, piece: usize, source: String, cx: &App) -> TextView 
     if let Some(marks) = cx.try_global::<Marks>().filter(|m| !m.query.is_empty()) {
         let name = format!("{id}/{piece}");
         let held = marks.held.get(&name);
-        if held.is_none_or(|h| h.source != source)
-            && (held.is_some() || !spans(&source, &marks.query).is_empty())
-        {
+        if held.is_none_or(|h| h.source != source) && (held.is_some() || marks.holds(&source)) {
             marks
                 .wanted
                 .borrow_mut()
@@ -185,7 +223,24 @@ pub fn text(id: &ElementId, piece: usize, source: String, cx: &App) -> TextView 
 
 pub fn sought(source: &str, cx: &App) -> bool {
     cx.try_global::<Marks>()
-        .is_some_and(|marks| !spans(source, &marks.query).is_empty())
+        .is_some_and(|marks| marks.holds(source))
+}
+
+pub fn filler(cx: &mut Context<Gray>) -> impl IntoElement + use<> {
+    let me = cx.weak_entity();
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, cx| {
+            let marks = cx.try_global::<Marks>();
+            if marks.is_some_and(|m| !m.wanted.borrow().is_empty()) {
+                window.on_next_frame(move |_, cx| {
+                    let _ = me.update(cx, |this, cx| this.find_fill(cx));
+                });
+            }
+        },
+    )
+    .absolute()
+    .size_0()
 }
 
 fn was(turn: &Turn, i: usize) -> Was {
@@ -441,7 +496,13 @@ impl Gray {
                 }
             }
         }
-        let names: Vec<String> = cx.global::<Marks>().held.keys().cloned().collect();
+        let marks = cx.global::<Marks>();
+        let names: Vec<String> = marks
+            .held
+            .iter()
+            .filter(|(name, held)| held.strong || self.find_nth(name, cx).is_some())
+            .map(|(name, _)| name.clone())
+            .collect();
         for name in names {
             self.find_paint(&name, cx);
         }
@@ -476,13 +537,16 @@ impl Gray {
                     source,
                     state,
                     seen: None,
+                    strong: false,
                     _sub: sub,
                 };
                 cx.global_mut::<Marks>().held.insert(name.clone(), held);
             }
         }
-        for name in names {
-            self.find_paint(&name, cx);
+        for name in &names {
+            self.find_paint(name, cx);
+        }
+        if !names.is_empty() {
             cx.notify();
         }
     }
@@ -497,7 +561,7 @@ impl Gray {
         if what == "output"
             && let Kind::Tool(tool) = &conv.turns.get(t)?.items.get(i)?.kind
         {
-            nth = nth.checked_sub(spans(&told(tool), &find.query).len())?;
+            nth = nth.checked_sub(tally(&told(tool), &find.query))?;
         }
         let marks = cx.global::<Marks>();
         for n in 0..piece.parse().ok()? {
@@ -517,7 +581,7 @@ impl Gray {
         let Some(state) = marks.held.get(name).map(|h| h.state.clone()) else {
             return;
         };
-        let (seen, shown) = state.update(cx, |state, cx| {
+        let (seen, shown, lit_here) = state.update(cx, |state, cx| {
             let text = state.rendered_text();
             let source = text.source().to_string();
             let mut found: Vec<_> = spans(&source, &query)
@@ -540,16 +604,18 @@ impl Gray {
                 RangeHighlight::new(range.clone(), shade)
             });
             let _ = state.set_range_highlights(lit.collect::<Vec<_>>(), cx);
+            let lit_here = here.is_some();
             let mut shown = false;
             if let Some(range) = here
                 && reveal
             {
                 shown = state.reveal_range(range, cx).is_ok();
             }
-            (text, shown)
+            (text, shown, lit_here)
         });
         if let Some(held) = cx.global_mut::<Marks>().held.get_mut(name) {
             held.seen = Some(seen);
+            held.strong = lit_here;
         }
         if shown && let Some(find) = &mut self.find {
             find.reveal = false;

@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -65,7 +65,37 @@ fn ignored(dir: &Path, names: &[String]) -> HashSet<String> {
     .unwrap_or_default()
 }
 
-fn walk(dir: &Path, open: &BTreeSet<PathBuf>, depth: usize, out: &mut Vec<Node>) {
+type Asked = BTreeMap<PathBuf, Vec<(String, usize)>>;
+
+fn walk(cwd: &Path, open: &BTreeSet<PathBuf>) -> Vec<Node> {
+    let (mut all, mut asked) = (Vec::new(), Asked::new());
+    gather(cwd, cwd, open, 0, &mut all, &mut asked);
+    let mut skip = HashSet::new();
+    for (base, paths) in asked {
+        let names: Vec<String> = paths.iter().map(|(name, _)| name.clone()).collect();
+        let said = ignored(&base, &names);
+        let hit = paths.into_iter().filter(|(name, _)| said.contains(name));
+        skip.extend(hit.map(|(_, at)| at));
+    }
+    let mut under = None;
+    let shown = all.into_iter().enumerate().filter(|(at, node)| {
+        if under.is_some_and(|depth| node.depth > depth) {
+            return false;
+        }
+        under = skip.contains(at).then_some(node.depth);
+        under.is_none()
+    });
+    shown.map(|(_, node)| node).collect()
+}
+
+fn gather(
+    dir: &Path,
+    base: &Path,
+    open: &BTreeSet<PathBuf>,
+    depth: usize,
+    all: &mut Vec<Node>,
+    asked: &mut Asked,
+) {
     let mut found: Vec<Node> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -78,17 +108,21 @@ fn walk(dir: &Path, open: &BTreeSet<PathBuf>, depth: usize, out: &mut Vec<Node>)
         })
         .filter(|node| !node.name.starts_with('.'))
         .collect();
-    let names: Vec<String> = found.iter().map(|node| node.name.clone()).collect();
-    if !names.is_empty() {
-        let skip = ignored(dir, &names);
-        found.retain(|node| !skip.contains(&node.name));
-    }
     found.sort_by_key(|node| (!node.folder, node.name.to_lowercase()));
     for node in found {
+        if let Ok(under) = node.path.strip_prefix(base) {
+            let name = format!("./{}", under.display());
+            asked
+                .entry(base.to_path_buf())
+                .or_default()
+                .push((name, all.len()));
+        }
         let inside = (node.folder && open.contains(&node.path)).then(|| node.path.clone());
-        out.push(node);
+        all.push(node);
         if let Some(path) = inside {
-            walk(&path, open, depth + 1, out);
+            let apart = path.is_symlink() || path.join(".git").exists();
+            let base: &Path = if apart { &path } else { base };
+            gather(&path, base, open, depth + 1, all, asked);
         }
     }
 }
@@ -193,14 +227,13 @@ impl Gray {
         let open = self.unfolded.clone();
         let viewed = self.viewed.as_ref().map(|(path, _)| path.clone());
         let task = cx.background_executor().spawn(async move {
-            let mut out = Vec::new();
-            let shown = match remote::far(&cwd) {
+            let (out, shown) = match remote::far(&cwd) {
                 true => {
-                    out = far_walk(&cwd, &open);
-                    viewed.map(|path| (far_read(&cwd, &path), path))
+                    let out = far_walk(&cwd, &open);
+                    (out, viewed.map(|path| (far_read(&cwd, &path), path)))
                 }
                 false => {
-                    walk(&cwd, &open, 0, &mut out);
+                    let mut out = walk(&cwd, &open);
                     if out.is_empty() {
                         out.push(said(match std::fs::read_dir(&cwd) {
                             Ok(_) => "No files here".into(),
@@ -208,7 +241,7 @@ impl Gray {
                             Err(_) => "This folder cannot be read".into(),
                         }));
                     }
-                    viewed.map(|path| (read(&path), path))
+                    (out, viewed.map(|path| (read(&path), path)))
                 }
             };
             (cwd, open, out, shown)

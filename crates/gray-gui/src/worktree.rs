@@ -268,7 +268,7 @@ impl Gray {
                 self.submit(window, cx);
                 self.at = was;
                 self.refresh_changes(cx);
-                self.save_window();
+                self.save_window(cx);
             }
             None => {
                 let Some(conv) = self.by_key(key) else { return };
@@ -420,12 +420,15 @@ impl Gray {
                     .into_any_element(),
             );
         }
+        if !conv.blank() {
+            return None;
+        }
         let far = remote::far(&conv.cwd);
         let repo = match far {
             true => side == 0 && self.branch.is_some(),
             false => git::top(&conv.cwd).is_some(),
         };
-        if !repo || !conv.blank() {
+        if !repo {
             return None;
         }
         if conv.creating {

@@ -220,6 +220,7 @@ fn main() {
             };
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
+                    let _ = prefs::flush();
                     cx.quit();
                 }
             })

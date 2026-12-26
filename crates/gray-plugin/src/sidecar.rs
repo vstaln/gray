@@ -1740,12 +1740,9 @@ impl Plugin for SidecarPlugin {
     }
 }
 
-fn scrub_media_for_frame(
-    messages: &[Message],
-) -> (
-    Vec<Message>,
-    Vec<Vec<(usize, &gray_core::message::ContentBlock)>>,
-) {
+type PulledMedia<'a> = Vec<Vec<(usize, &'a gray_core::message::ContentBlock)>>;
+
+fn scrub_media_for_frame(messages: &[Message]) -> (Vec<Message>, PulledMedia<'_>) {
     let mut pulled_all = Vec::with_capacity(messages.len());
     let wire = messages
         .iter()

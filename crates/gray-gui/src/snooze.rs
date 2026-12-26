@@ -127,7 +127,7 @@ impl Gray {
                 flash::show("Unsnoozed", cx);
             }
         }
-        self.save_window();
+        self.save_window(cx);
     }
 
     pub fn wake_snoozed(&mut self, cx: &mut Context<Self>) -> bool {
@@ -155,7 +155,7 @@ impl Gray {
             self.snoozed.remove(&id);
             self.unread.insert(id);
         }
-        self.save_window();
+        self.save_window(cx);
         self.sync(cx);
         self.keep(cx);
         true

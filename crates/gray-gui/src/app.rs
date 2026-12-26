@@ -495,7 +495,21 @@ pub struct Picker {
     pub lane: String,
 }
 
+pub const ROWS_SHOWN: usize = 200;
+
 impl Picker {
+    fn selected(&self) -> usize {
+        self.at.min(self.shown.len().saturating_sub(1))
+    }
+
+    pub fn first_row(&self) -> usize {
+        self.selected().saturating_sub(ROWS_SHOWN - 1)
+    }
+
+    fn row(&self) -> usize {
+        self.selected() - self.first_row()
+    }
+
     fn opening(&self) -> Vec<Choice> {
         let chats = self.all.iter().filter(|c| c.group == "Chats").count();
         let hidden = 8..chats.max(8);
@@ -507,6 +521,8 @@ impl Picker {
             .collect()
     }
 }
+
+type BranchList = Vec<(String, Option<PathBuf>)>;
 
 pub struct Gray {
     pub play_intro: bool,
@@ -613,7 +629,7 @@ pub struct Gray {
     pub subagents: Vec<Subagent>,
     pub job: Option<Job>,
     stamps: Vec<(PathBuf, Option<SystemTime>)>,
-    wakes: live::Wakes,
+    titles: HashMap<String, String>,
     pub trying: Option<(String, bool)>,
     torn: Vec<String>,
     told: Vec<String>,
@@ -625,6 +641,7 @@ pub struct Gray {
     pub stats: (usize, usize),
     pub review: Review,
     files: Option<(PathBuf, Vec<String>)>,
+    branches: Option<(PathBuf, BranchList)>,
     pub tree: Vec<Node>,
     pub tree_of: PathBuf,
     pub zen: bool,
@@ -879,6 +896,11 @@ impl Gray {
                     _ => {}
                 },
             ),
+            cx.on_focus_lost(window, |this, window, cx| {
+                if !window.has_active_dialog(cx) {
+                    this.root_focus.focus(window, cx);
+                }
+            }),
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
                     this.left = Some(Instant::now());
@@ -1086,7 +1108,7 @@ impl Gray {
             subagents: Vec::new(),
             job: None,
             stamps: Vec::new(),
-            wakes: live::Wakes::default(),
+            titles: HashMap::new(),
             trying: None,
             torn: Vec::new(),
             told: Vec::new(),
@@ -1098,6 +1120,7 @@ impl Gray {
             stats: (0, 0),
             review: Review::default(),
             files: None,
+            branches: None,
             tree: Vec::new(),
             tree_of: PathBuf::new(),
             tall: 0.,
@@ -1137,32 +1160,52 @@ impl Gray {
         this.watch_shown(window, cx);
         this.watch_subagents(window, cx);
         cx.spawn_in(window, async move |this, cx| {
+            let mut wakes = live::Wakes::default();
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
+                let Ok((before, local)) = this.update(cx, |this, _| {
+                    (this.stamps.clone(), this.machines.catalog_of.is_none())
+                }) else {
+                    break;
+                };
+                let looked = cx.background_executor().spawn(async move {
+                    let mut wakes = wakes;
+                    wakes.read();
+                    (prefs::stamps(), local.then(prefs::command_stamps), wakes)
+                });
+                let (stamps, commands, read) = looked.await;
+                wakes = read;
                 let ticked = this.update_in(cx, |this, window, cx| {
-                    if prefs::stamps() != this.stamps {
+                    if before == this.stamps && stamps != before {
                         this.reload(window, cx);
                     } else {
                         this.tell_torn(window, cx);
                     }
-                    if this.machines.catalog_of.is_none() {
-                        let stamps = prefs::command_stamps();
-                        if stamps != this.command_stamps {
-                            this.command_stamps = stamps;
-                            this.load_commands(cx);
-                        }
+                    if let Some(stamps) = commands
+                        && this.machines.catalog_of.is_none()
+                        && stamps != this.command_stamps
+                    {
+                        this.command_stamps = stamps;
+                        this.load_commands(cx);
                     }
-                    let mut moved = false;
                     let minute = model::now() / 60_000;
                     let turned = std::mem::replace(&mut this.minute, minute) != minute;
-                    this.wakes.read();
-                    moved |= this.wake_snoozed(cx);
+                    let mut moved = this.wake_snoozed(cx);
+                    moved |= turned && this.convs.iter().any(|c| c.running);
+                    let talks = this.talks.each_ref().map(|t| t.key);
+                    let shown: Vec<usize> = match () {
+                        _ if this.settings.is_some() => Vec::new(),
+                        _ if this.home => this.boxed.then_some(talks[0]).into_iter().collect(),
+                        _ => this.grid.slots().map(|slot| talks[slot]).collect(),
+                    };
                     for conv in &mut this.convs {
-                        let wake = conv.session.as_ref().and_then(|id| this.wakes.next(id));
-                        moved |= wake != conv.wake;
+                        let seen = shown.contains(&conv.key);
+                        let wake = conv.session.as_ref().and_then(|id| wakes.next(id));
+                        moved |= seen && wake != conv.wake;
                         conv.wake = wake;
-                        moved |= conv.running || conv.usage.ticked();
-                        moved |= turned && crate::limits::counting(&conv.turns);
+                        let ticked = conv.usage.ticked();
+                        moved |= seen && (ticked || conv.running || conv.compacting.is_some());
+                        moved |= seen && turned && crate::limits::counting(&conv.turns);
                         if conv.ready && conv.engine.is_some() && conv.usage.lapsed() {
                             conv.post("status", json!({"type": "status"}));
                         }
@@ -1214,11 +1257,35 @@ impl Gray {
     fn watch_sessions(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
-                let scan = cx
-                    .background_executor()
-                    .spawn(async { crate::live::scan() });
-                let live = scan.await;
+                let Ok(ids) = this.update(cx, |this, _| {
+                    let sessions = this.convs.iter().filter_map(|c| c.session.clone());
+                    sessions.collect::<Vec<_>>()
+                }) else {
+                    break;
+                };
+                let scan = cx.background_executor().spawn(async move {
+                    let titles: Vec<(String, Option<String>)> = ids
+                        .into_iter()
+                        .map(|id| {
+                            let title = live::title(&id);
+                            (id, title)
+                        })
+                        .collect();
+                    (crate::live::scan(), titles)
+                });
+                let (live, titles) = scan.await;
                 let there = this.update(cx, |this, cx| {
+                    for (id, title) in titles {
+                        let changed = match title {
+                            Some(title) => {
+                                this.titles.insert(id, title.clone()).as_ref() != Some(&title)
+                            }
+                            None => this.titles.remove(&id).is_some(),
+                        };
+                        if changed {
+                            cx.notify();
+                        }
+                    }
                     if this.live != live {
                         let moved = |id: &&String| this.live.get(*id) != live.get(*id);
                         let mut moved = this.live.keys().chain(live.keys()).filter(moved);
@@ -1307,13 +1374,21 @@ impl Gray {
             cx.background_executor()
                 .timer(Duration::from_millis(300))
                 .await;
-            let _ = this.update(cx, |this, _| {
-                let _ = this.keep_now();
-            });
+            let queued = this.update(cx, |this, _| prefs::queue(unsent(), this.unsent_row()));
+            if queued.is_ok() {
+                cx.background_executor()
+                    .spawn(async { prefs::flush() })
+                    .detach();
+            }
         }));
     }
 
     pub(crate) fn keep_now(&self) -> Result<(), String> {
+        prefs::queue(unsent(), self.unsent_row());
+        prefs::flush()
+    }
+
+    fn unsent_row(&self) -> Map<String, Value> {
         let mut row = Map::new();
         row.insert("drafts".into(), Value::Object(self.drafts.clone()));
         row.insert("unread".into(), json!(self.unread));
@@ -1324,7 +1399,7 @@ impl Gray {
             .filter_map(|c| Some((c.session.clone()?, json!(c.cwd))))
             .collect();
         row.insert("emptied".into(), Value::Object(emptied));
-        prefs::write_object(&unsent(), &row)
+        row
     }
 
     pub fn inbox(&self) -> Inbox {
@@ -1367,7 +1442,7 @@ impl Gray {
             .map(|s| s.title.clone())
             .filter(|t| t != "Untitled");
         listed
-            .or_else(|| live::title(conv.session.as_deref()?))
+            .or_else(|| self.titles.get(conv.session.as_deref()?).cloned())
             .or_else(|| {
                 conv.turns
                     .iter()
@@ -1389,9 +1464,7 @@ impl Gray {
         clock(listed.map_or(started, |s| s.at.max(started)))
     }
 
-    pub fn save_window(&self) {
-        let dir = crate::data_dir();
-        let _ = std::fs::create_dir_all(&dir);
+    pub fn save_window(&self, cx: &App) {
         let tabs: Vec<Value> = self
             .tabs
             .iter()
@@ -1411,7 +1484,12 @@ impl Gray {
             "folder": self.conv_at(0).cwd,
             "session": self.conv_at(0).session,
         });
-        let _ = std::fs::write(dir.join("window.json"), row.to_string());
+        if let Value::Object(row) = row {
+            prefs::queue(crate::data_dir().join("window.json"), row);
+            cx.background_executor()
+                .spawn(async { prefs::flush() })
+                .detach();
+        }
     }
 
     pub fn repaint(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2301,9 +2379,14 @@ impl Gray {
             c.set_selected_range(end..end, cx);
         });
         self.refocus(window, cx);
+        if let Some(id) = self.conv_at(0).session.clone()
+            && let Some(title) = live::title(&id)
+        {
+            self.titles.insert(id, title);
+        }
         window.set_window_title(&self.title_of(self.conv_at(0)));
         self.refresh_changes(cx);
-        self.save_window();
+        self.save_window(cx);
         self.sync(cx);
     }
 
@@ -2375,7 +2458,7 @@ impl Gray {
         if let (Some(from), Some(to)) = (place(key), place(before)) {
             let key = self.tabs.remove(from);
             self.tabs.insert(to, key);
-            self.save_window();
+            self.save_window(cx);
             cx.notify();
         }
     }
@@ -2746,7 +2829,7 @@ impl Gray {
                     .position(|c| Some(&c.title) == held.as_ref())
             {
                 picker.at = at;
-                picker.scroll.scroll_to_item(at);
+                picker.scroll.scroll_to_item(picker.row());
             }
             return;
         }
@@ -3562,6 +3645,35 @@ impl Gray {
         .detach();
     }
 
+    pub fn branches_loaded(&self) -> bool {
+        self.branches.is_some()
+    }
+
+    fn load_branches(&mut self, cx: &mut Context<Self>) {
+        let cwd = self.conv_at(0).cwd.clone();
+        if self.branches.as_ref().is_some_and(|(dir, _)| *dir != cwd) {
+            self.branches = None;
+        }
+        let dir = cwd.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { git::branches(&dir) });
+        cx.spawn(async move |this, cx| {
+            let found = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.conv_at(0).cwd != cwd {
+                    return;
+                }
+                let found = Some((cwd, found));
+                if this.branches != found {
+                    this.branches = found;
+                    this.refill(Kinds::Branches, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     pub fn refill(&mut self, kind: Kinds, cx: &mut Context<Self>) {
         if self.picker.as_ref().is_none_or(|p| p.kind != kind) {
             return;
@@ -3655,7 +3767,7 @@ impl Gray {
                 };
                 let used = picker.shown.iter().position(|c| c.icon == GIcon::Check);
                 picker.at = used.unwrap_or_default();
-                picker.scroll.scroll_to_item(picker.at);
+                picker.scroll.scroll_to_item(picker.row());
             } else if query.trim().is_empty() {
                 picker.shown = picker.opening();
             } else {
@@ -3731,7 +3843,10 @@ impl Gray {
                     );
                 }
                 let name = query.split_whitespace().collect::<Vec<_>>().join("-");
-                if picker.kind == Kinds::Branches && !picker.all.iter().any(|c| c.title == name) {
+                if picker.kind == Kinds::Branches
+                    && self.branches.is_some()
+                    && !picker.all.iter().any(|c| c.title == name)
+                {
                     picker.shown.push(Choice {
                         icon: GIcon::Plus,
                         title: format!("Create {name}"),
@@ -3916,8 +4031,10 @@ impl Gray {
             }
             Kinds::Branches => {
                 let now = self.branch.as_deref();
-                let mut out: Vec<Choice> = git::branches(&self.conv_at(0).cwd)
-                    .into_iter()
+                let cwd = &self.conv_at(0).cwd;
+                let found = self.branches.iter().filter(|(dir, _)| dir == cwd);
+                let mut out: Vec<Choice> = found
+                    .flat_map(|(_, branches)| branches.iter().cloned())
                     .map(|(name, place)| match place {
                         _ if now == Some(&name) => {
                             choice(GIcon::Check, &name, "", Act::Branch(name.clone(), false))
@@ -4295,7 +4412,7 @@ impl Gray {
         };
         let n = picker.shown.len() as isize;
         picker.at = (picker.at as isize + by).rem_euclid(n) as usize;
-        picker.scroll.scroll_to_item(picker.at);
+        picker.scroll.scroll_to_item(picker.row());
         self.sync(cx);
         true
     }
@@ -4482,6 +4599,9 @@ impl Gray {
         }
         if kind == Kinds::Folders && self.picker.is_none() {
             self.settle_place();
+        }
+        if kind == Kinds::Branches {
+            self.load_branches(cx);
         }
         let all = self.choices(kind, cx);
         self.picker = Some(Picker {
@@ -4780,7 +4900,7 @@ impl Gray {
                 self.redraft(old, String::new(), cx);
                 self.remember(side, cx);
                 self.refresh_changes(cx);
-                self.save_window();
+                self.save_window(cx);
                 self.reread(key, cx);
             }
             Act::Browse => self.browse(true, window, cx),
@@ -4809,7 +4929,7 @@ impl Gray {
                     }
                 }
                 self.recent.truncate(6);
-                self.save_window();
+                self.save_window(cx);
                 let row = json!({"type": "set_model", "provider": provider, "model": model});
                 self.send(key, "set_model", row, window, cx);
             }
@@ -4827,7 +4947,7 @@ impl Gray {
                     self.drawer = !self.drawer;
                 } else {
                     self.sidebar = !self.sidebar;
-                    self.save_window();
+                    self.save_window(cx);
                 }
             }
             Act::Zen => {
@@ -4865,7 +4985,7 @@ impl Gray {
                         }
                     }
                 }
-                self.save_window();
+                self.save_window(cx);
             }
             Act::CloseOtherTabs(keep) => {
                 if !self.tabs.contains(&keep) {
@@ -4890,7 +5010,7 @@ impl Gray {
                     self.at = 0;
                     self.act(Act::Show(keep), window, cx);
                 }
-                self.save_window();
+                self.save_window(cx);
             }
             Act::Jump(turn) => {
                 if let Some(item_ix) = self.turn_start(turn) {
@@ -4952,7 +5072,7 @@ impl Gray {
                     self.archived.insert(id);
                 }
                 flash::show(if back { "Restored" } else { "Archived" }, cx);
-                self.save_window();
+                self.save_window(cx);
             }
             Act::RemoveWorktree(id) => self.remove_worktree(&id, window, cx),
             Act::Archived => {
@@ -4977,7 +5097,7 @@ impl Gray {
                     }
                     None => self.pinned.push(id),
                 }
-                self.save_window();
+                self.save_window(cx);
             }
             Act::Settings => {
                 self.settings = match self.settings {

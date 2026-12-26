@@ -302,7 +302,7 @@ impl Gray {
         }
         self.painted = (0., 0., false);
         self.refocus(window, cx);
-        self.save_window();
+        self.save_window(cx);
         cx.notify();
     }
 

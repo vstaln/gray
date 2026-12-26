@@ -80,6 +80,10 @@ pub struct Review {
     added: Vec<PathBuf>,
     picked: Option<PathBuf>,
     at: Option<(PathBuf, PathBuf)>,
+    branch_of: PathBuf,
+    tops: [(PathBuf, Option<PathBuf>); 2],
+    busy_key: Option<(usize, PathBuf, Vec<PathBuf>)>,
+    working: bool,
 }
 
 struct Asking {
@@ -125,6 +129,20 @@ impl Review {
     }
 }
 
+fn busy_in(top: &Path, running: &[PathBuf]) -> bool {
+    let real = top.canonicalize().unwrap_or_else(|_| top.to_path_buf());
+    let near = |at: &Path| {
+        let by = |at: &Path, top: &Path| at.starts_with(top) || projects::lists(at, top);
+        by(at, top) || at.canonicalize().is_ok_and(|at| by(&at, &real))
+    };
+    running.iter().any(|cwd| {
+        near(cwd)
+            || projects::extras(&worktree::project_of(cwd))
+                .iter()
+                .any(|f| near(f))
+    })
+}
+
 fn lines(range: &DiffLineRange) -> String {
     let old = |side| side == DiffSide::Original;
     let (start, end) = (range.start(), range.end());
@@ -155,7 +173,10 @@ impl Gray {
         let project = worktree::project_of(&cwd);
         let shown = self.pane == Some("changes");
         let asked = (cwd.clone(), picked.clone());
-        self.branch = git::branch(&cwd);
+        if self.review.branch_of != cwd {
+            self.review.branch_of = cwd.clone();
+            self.branch = None;
+        }
         let task = cx.background_executor().spawn(async move {
             let far = remote::far(&cwd);
             let (repos, added) = match far {
@@ -182,10 +203,12 @@ impl Gray {
             dir.hash(&mut hasher);
             text.hash(&mut hasher);
             let files = DiffFile::parse(&text).unwrap_or_default();
-            (hasher.finish(), files, desk, repos, added, dir)
+            let tops = [&cwd, &dir].map(|d| (d.clone(), git::top(d)));
+            let found = (git::branch(&cwd), tops);
+            (hasher.finish(), files, desk, repos, added, dir, found)
         });
         cx.spawn(async move |this, cx| {
-            let (seen, files, desk, repos, added, dir) = task.await;
+            let (seen, files, desk, repos, added, dir, (branch, tops)) = task.await;
             let _ = this.update(cx, |this, cx| {
                 if this.talks[0].key != key || this.review.turn != turn {
                     return;
@@ -199,6 +222,7 @@ impl Gray {
                 this.review.answered = round;
                 this.review.repos = repos;
                 this.review.added = added;
+                this.review.tops = tops;
                 if !this.review.open() {
                     let at = Some((asked.0, dir));
                     if this.review.at != at {
@@ -210,7 +234,7 @@ impl Gray {
                     }
                     this.review.desk = desk.map(std::rc::Rc::new);
                 }
-                this.branch = git::branch(&this.conv_at(0).cwd);
+                this.branch = branch;
                 cx.notify();
                 if this.review.open() {
                     this.review.stale = true;
@@ -317,7 +341,7 @@ impl Gray {
             return None;
         }
         let ink = ink(cx);
-        let top = git::top(&self.repo_dir());
+        let top = self.top_of(&self.repo_dir());
         let repos = self.review.repos.clone();
         let added = self.review.added.clone();
         let me = cx.weak_entity();
@@ -603,22 +627,45 @@ impl Gray {
         desk.filter(|d| d.dir == self.repo_dir()).cloned()
     }
 
-    fn busy_here(&self, top: &Path) -> bool {
-        let inside = |cwd: &Path| {
-            let real = top.canonicalize().unwrap_or_else(|_| top.to_path_buf());
-            let near = |at: &Path| {
-                let by = |at: &Path, top: &Path| at.starts_with(top) || projects::lists(at, top);
-                by(at, top) || at.canonicalize().is_ok_and(|at| by(&at, &real))
-            };
-            near(cwd)
-                || projects::extras(&worktree::project_of(cwd))
-                    .iter()
-                    .any(|f| near(f))
-        };
-        let mut chats = self.convs.iter().filter(|c| c.running);
+    fn top_of(&self, dir: &Path) -> Option<PathBuf> {
+        let found = self.review.tops.iter().find(|(at, _)| at == dir);
+        found.and_then(|(_, top)| top.clone())
+    }
+
+    fn running_in(&self) -> Vec<PathBuf> {
+        let chats = self.convs.iter().filter(|c| c.running).map(|c| &c.cwd);
         let others = self.sessions.iter();
-        let mut others = others.filter(|s| self.live.get(&s.id) == Some(&true));
-        chats.any(|c| inside(&c.cwd)) || others.any(|s| inside(&s.cwd))
+        let others = others.filter(|s| self.live.get(&s.id) == Some(&true));
+        chats.chain(others.map(|s| &s.cwd)).cloned().collect()
+    }
+
+    pub fn watch_busy(&mut self, cx: &mut Context<Self>) {
+        let top = match self.desk() {
+            Some(desk) => desk.top.clone(),
+            None => self.conv_at(0).cwd.clone(),
+        };
+        let running = self.running_in();
+        let key = Some((self.review.answered, top.clone(), running.clone()));
+        if self.review.busy_key == key {
+            return;
+        }
+        if self.review.busy_key.as_ref().is_none_or(|k| k.1 != top) {
+            self.review.working = false;
+        }
+        self.review.busy_key = key.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { busy_in(&top, &running) });
+        cx.spawn(async move |this, cx| {
+            let working = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.review.busy_key == key && this.review.working != working {
+                    this.review.working = working;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn controls(
@@ -628,12 +675,11 @@ impl Gray {
         let me = cx.weak_entity();
         let cwd = &self.conv_at(0).cwd;
         let dir = self.repo_dir();
-        let top = dir.ancestors().find(|d| d.join(".git").exists());
-        let top = top.unwrap_or(&dir).to_path_buf();
+        let top = self.top_of(&dir).unwrap_or(dir);
         let (far, turn) = (remote::far(cwd), self.review.turn);
         let desk = self.desk();
         let (busy, asking) = (self.review.busy, self.review.asking.is_some());
-        let working = desk.as_ref().is_some_and(|d| self.busy_here(&d.top));
+        let working = desk.is_some() && self.review.working;
         move |file, _, _| {
             let row = h_flex().flex_none().gap(px(2.)).when(!far, |s| {
                 let (me, path) = (me.clone(), top.join(file.path().as_ref()));
@@ -766,7 +812,7 @@ impl Gray {
         let asking = self.review.asking.as_ref();
         let asking = asking.filter(|a| a.top == desk.top)?;
         let (said, me) = (asking.said.clone(), cx.weak_entity());
-        let stopped = self.review.busy || self.busy_here(&desk.top);
+        let stopped = self.review.busy || self.review.working;
         let show = move |_: &mut Window, _: &mut App| {
             let (no, yes) = (me.clone(), me.clone());
             h_flex()
@@ -813,7 +859,8 @@ impl Gray {
             return;
         };
         let (top, root, index) = (desk.top.clone(), desk.top.clone(), desk.index());
-        if matches!(work, Work::Discard(_) | Work::Restore(_)) && self.busy_here(&top) {
+        if matches!(work, Work::Discard(_) | Work::Restore(_)) && busy_in(&top, &self.running_in())
+        {
             if let Work::Restore(lost) = work {
                 self.review.lost.push(lost);
             }
@@ -919,7 +966,7 @@ impl Gray {
             Some(state) => state.read(cx).files().iter().flat_map(touched).collect(),
             None => Vec::new(),
         };
-        let working = self.busy_here(&top);
+        let working = self.review.working;
         let hidden = entries().filter(|(p, e)| e.staged && !shown.contains(p));
         let hidden = hidden.map(|(path, _)| {
             let paths = vec![path.clone()];
