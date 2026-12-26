@@ -16,7 +16,7 @@ use crate::model::{self, text_of};
 use crate::prefs::gray_home;
 use crate::remote::{self, Problem};
 use crate::theme::{ink, px};
-use crate::{link, plugins, view};
+use crate::{brands, link, plugins, view};
 
 pub const PLUGIN: &str = "subagents";
 const TICK: Duration = Duration::from_secs(1);
@@ -85,6 +85,15 @@ impl Subagent {
         }
     }
 
+    pub(crate) fn brand(&self) -> Option<&'static str> {
+        brands::model("", &self.model, "")
+    }
+
+    fn short_model(&self) -> String {
+        let model = self.model.split(" ctx ").next().unwrap_or_default();
+        model.to_string()
+    }
+
     pub(crate) fn live_activity(&self) -> String {
         let first = self.activity.lines().next().unwrap_or_default().trim();
         if !first.is_empty() {
@@ -110,7 +119,7 @@ impl Subagent {
             "running" | "completed" => "",
             _ => self.state(),
         };
-        let parts = [state, &self.time, &self.model];
+        let parts = [&self.model, state, &self.time];
         let parts: Vec<&str> = parts.into_iter().filter(|p| !p.is_empty()).collect();
         parts.join(", ")
     }
@@ -275,6 +284,10 @@ impl Gray {
         Some(found.about()).filter(|s| !s.is_empty())
     }
 
+    pub fn subagent_brand(&self, run: &str) -> Option<&'static str> {
+        self.subagents.iter().find(|s| s.run == run)?.brand()
+    }
+
     pub fn subagent_choices(&self) -> Vec<Choice> {
         let conv = self.conv();
         let mut mine = self.subagents(conv);
@@ -390,6 +403,7 @@ impl Gray {
                         this.inspect_subagent(&run, window, cx)
                     }
                 }))
+                .child(brands::logo(s.brand(), 14., &ink))
                 .child(
                     div()
                         .flex_none()
@@ -398,14 +412,15 @@ impl Gray {
                         .text_color(ink.text)
                         .child(s.name.clone()),
                 )
-                .child(div().flex_1().min_w_0().truncate().opacity(0.75).child({
-                    let act = s.live_activity();
-                    if !act.is_empty() {
-                        act
-                    } else {
-                        s.model.clone()
-                    }
-                }))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .opacity(0.75)
+                        .child(s.live_activity()),
+                )
+                .child(div().flex_none().child(s.short_model()))
                 .child(div().flex_none().child(s.time.clone()))
         });
         let rows: Vec<_> = rows.collect();

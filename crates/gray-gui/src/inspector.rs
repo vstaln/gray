@@ -8,6 +8,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::app::{Act, Gray};
+use crate::brands;
 use crate::icons::GIcon;
 use crate::live::{self, FeedItem, FeedKind};
 use crate::subagents::{self, Subagent};
@@ -178,6 +179,7 @@ impl Gray {
         let running = sub.is_some_and(|s| s.running);
         let managed = sub.is_some_and(|s| s.managed);
         let model = sub.map(|s| s.model.clone()).unwrap_or_default();
+        let brand = sub.and_then(|s| s.brand());
         let time = sub.map(|s| s.time.clone()).unwrap_or_default();
         let activity = sub.map(|s| s.live_activity()).unwrap_or_default();
         let status = sub.map(|s| s.state().to_string()).unwrap_or_default();
@@ -217,7 +219,8 @@ impl Gray {
                             .text_size(ink.size(11.))
                             .text_color(ink.mute)
                             .when(!model.is_empty(), |s| {
-                                s.child(div().min_w_0().truncate().child(model))
+                                s.child(brands::logo(brand, 12., &ink))
+                                    .child(div().min_w_0().truncate().child(model))
                             })
                             .when(!time.is_empty(), |s| s.child(div().flex_none().child(time))),
                     ),

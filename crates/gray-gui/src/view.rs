@@ -3163,6 +3163,12 @@ impl Gray {
                                             .child(why)
                                     })),
                             )
+                            .children(match &choice.act {
+                                Act::Subagent(run) => {
+                                    Some(brands::logo(self.subagent_brand(run), 14., &ink))
+                                }
+                                _ => None,
+                            })
                             .when(!laned, |s| {
                                 s.child(
                                     div()
