@@ -295,6 +295,25 @@ impl Gray {
         self.load_accounts(cx);
     }
 
+    pub fn limit_said(&self, side: usize) -> Option<String> {
+        let show = |key: &str| self.prefs.flag(&["usage", key], true);
+        let provider = self.metering(side).filter(|_| show("shown"))?;
+        let account = active(provider, self.conv_at(side))?;
+        let window = chosen(account, self.prefs.limit(&text_of(provider, "id")))?;
+        let (share, word) = self.count(window);
+        let many = rows(&provider["accounts"]).nth(1).is_some();
+        let mut said = Vec::new();
+        if many && show("account") {
+            said.push(text_of(account, "label"));
+        }
+        if show("limit") {
+            said.push(text_of(window, "label"));
+        }
+        said.push(format!("{share:.0}% {word}"));
+        said.extend(until(&window["resets_at"]).filter(|_| show("resets")));
+        Some(said.join(", "))
+    }
+
     pub fn limits_chip(&self, side: usize, on: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
         let show = |key: &str| self.prefs.flag(&["usage", key], true);
         if !show("shown") {
@@ -304,6 +323,9 @@ impl Gray {
         let account = active(provider, self.conv_at(side))?;
         let id = text_of(provider, "id");
         let window = chosen(account, self.prefs.limit(&id))?;
+        if left(window) >= 20. && self.limits != Some(side) {
+            return None;
+        }
         let (share, word) = self.count(window);
         let name = named(provider);
         let brand = brands::provider(&id, &name);
@@ -315,18 +337,6 @@ impl Gray {
         let label = text_of(account, "label");
         let limit = text_of(window, "label");
         let resets = until(&window["resets_at"]);
-        let many = rows(&provider["accounts"]).nth(1).is_some();
-        let mut said = Vec::new();
-        if many && show("account") {
-            said.push(label.clone());
-        }
-        if show("limit") {
-            said.push(limit.clone());
-        }
-        said.push(format!("{share:.0}% {word}"));
-        if let Some(resets) = resets.as_ref().filter(|_| show("resets")) {
-            said.push(resets.clone());
-        }
         let mut about = format!("{name}, {label}: {share:.0}% {word} of the {limit} limit");
         if let Some(resets) = resets {
             about.push_str(&format!(", resets in {resets}"));
@@ -348,7 +358,7 @@ impl Gray {
                         let id = format!("chip-{side}-{}", key(provider, account));
                         s.child(self.bar(id.into(), window, Some(44.), on, cx))
                     })
-                    .child(said.join(", ")),
+                    .children(self.limit_said(side)),
             );
         Some(
             Popover::new(("limits-detail", side))

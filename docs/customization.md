@@ -124,7 +124,7 @@ alone.
 | `warn_cold` | warn before sending a large chat again at full price | `true` |
 | `keep_awake` | keep the computer from sleeping while a reply runs on it, and for a minute after; the screen may still turn off; not available on Windows | `true` |
 | `notify` | a desktop notification when a turn finishes, fails or asks while the window is not focused | `true` |
-| `usage.shown` | show how much of your subscription is left under the message box | `true` |
+| `usage.shown` | show how much of your subscription is left: in the context card, and in the message box when under 20% is left | `true` |
 | `usage.limits` | which limit to show, by provider, e.g. `{"claude": "five_hour"}`; the lowest one otherwise | `{}` |
 | `usage.count` | `left` or `used` | `left` |
 | `usage.account`, `usage.limit`, `usage.bar` | show the account's name (when there are several), the limit's name and the bar | `true` |
@@ -146,7 +146,8 @@ the sidebar does not list them.
 
 ### Hiding parts of the window
 
-Each of these is `true` until you set it to `false`, for example
+Each of these is `true` until you set it to `false`, except `zen` and `bookmark`,
+which start as `false`. For example
 `"show": { "effort": false, "split": false }`. Settings > Layout has a switch for
 each one.
 
@@ -156,7 +157,7 @@ each one.
 | `model`, `effort` | the model and effort buttons in the message box; Ctrl+K still changes both |
 | `plugin_buttons` | buttons that plugins add to the message box |
 | `worktree` | the name of the worktree a chat works in, above the message box |
-| `context` | how full the chat is; the subscription figure beside it is `usage.shown` |
+| `context` | how full the chat is; point at it for the cache, the cost and the subscription |
 | `status` | the line under the message box |
 | `subagents`, `jobs` | the counts of subagents and background jobs above the message box |
 | `logo` | the Gray logo in an empty chat |

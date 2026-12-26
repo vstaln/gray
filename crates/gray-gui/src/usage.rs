@@ -1,13 +1,13 @@
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::{IconNamed, Sizable, h_flex, v_flex};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{Sizable, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::Value;
 use std::time::{Duration, Instant};
 
 use crate::app::Gray;
-use crate::brands;
-use crate::icons::GIcon;
 use crate::theme::{Ink, ink, px};
 use crate::view::whole_only;
 
@@ -168,12 +168,12 @@ impl Usage {
     }
 
     fn kept(&self) -> Option<String> {
-        let left = span(self.left().filter(|_| self.renewed > 0)?);
+        self.left().filter(|_| self.renewed > 0)?;
         let times = match self.renewed {
             1 => "once".into(),
             n => format!("{n} times"),
         };
-        Some(format!("Kept warm {times}, {left} left"))
+        Some(format!("Kept warm {times}"))
     }
 
     pub fn compacted(&mut self, row: &Value) {
@@ -314,7 +314,8 @@ impl Gray {
             .filter(|(key, _)| !self.stripped(side, key) && !conv.jobs.lists(key))
             .map(|(_, text)| text.as_str())
             .collect();
-        let kept = conv.usage.kept();
+        let quiet = !conv.running && statuses.is_empty() && conv.wake.is_none();
+        let kept = conv.usage.kept().filter(|_| quiet);
         if statuses.is_empty() && conv.wake.is_none() && kept.is_none() {
             return None;
         }
@@ -344,7 +345,8 @@ impl Gray {
         if !usage.known() {
             return None;
         }
-        let rows = usage.rows();
+        let mut rows = usage.rows();
+        rows.extend(self.limit_said(side).map(|said| ("Subscription", said)));
         let full = usage.full();
         let color = if full > 0.95 {
             on.del
@@ -360,15 +362,8 @@ impl Gray {
         } else {
             on.text.opacity(0.75)
         };
-        let pct = (full * 100.).round() as u32;
         let context = format!("{} / {}", tokens(usage.used), tokens(usage.window));
         let figure = || h_flex().flex_none().h_full().px(px(7.)).text_color(on.mute);
-        let timer = usage.left().map(|left| {
-            figure()
-                .gap(px(5.))
-                .child(brands::mark(GIcon::Clock.path(), 12., on).text_color(on.mute))
-                .child(span(left))
-        });
         let trigger = Button::new(("usage", side))
             .ghost()
             .small()
@@ -378,52 +373,55 @@ impl Gray {
             .flex_shrink_1()
             .min_w_0()
             .px(px(1.))
-            .tooltip(format!("{pct}% context used · Click for breakdown"))
             .child(
-                whole_only(on.row(24.))
-                    .justify_end()
-                    .child(
-                        figure()
-                            .gap(px(6.))
-                            .text_color(color)
-                            .child(ring(full as f32, on.mute.opacity(0.35), fill_color))
-                            .child(context),
-                    )
-                    .children(
-                        usage
-                            .cached
-                            .map(|c| figure().child(format!("{c:.1}% cached"))),
-                    )
-                    .children(timer),
+                whole_only(on.row(24.)).justify_end().child(
+                    figure()
+                        .gap(px(6.))
+                        .text_color(color)
+                        .child(ring(full as f32, on.mute.opacity(0.35), fill_color))
+                        .child(context),
+                ),
             );
-        Some(
-            Popover::new(("usage-detail", side))
-                .anchor(Anchor::BottomRight)
-                .rounded(on.round)
-                .trigger(trigger)
-                .trigger_style(StyleRefinement::default().flex().min_w_0())
-                .open(self.detail == Some(side))
-                .on_open_change(cx.listener(move |this, open: &bool, window, cx| {
-                    this.detail = open.then_some(side);
-                    if !open {
-                        this.refocus(window, cx);
-                    }
-                    cx.notify();
+        let card = move |cx: &mut App| {
+            let ink = ink(cx);
+            v_flex()
+                .min_w(px(200.))
+                .gap(ink.gap(6.))
+                .text_size(ink.size(14.))
+                .children(rows.iter().map(|(name, value)| {
+                    h_flex()
+                        .justify_between()
+                        .gap(px(24.))
+                        .child(div().text_color(ink.mute).child(*name))
+                        .child(value.clone())
                 }))
-                .content(move |_, _, cx| {
-                    let ink = ink(cx);
-                    v_flex()
-                        .min_w(px(200.))
-                        .gap(ink.gap(6.))
-                        .text_size(ink.size(14.))
-                        .children(rows.iter().map(|(name, value)| {
-                            h_flex()
-                                .justify_between()
-                                .gap(px(24.))
-                                .child(div().text_color(ink.mute).child(*name))
-                                .child(value.clone())
-                        }))
+        };
+        let hover = card.clone();
+        let detail = Popover::new(("usage-detail", side))
+            .anchor(Anchor::BottomRight)
+            .rounded(on.round)
+            .trigger(trigger)
+            .trigger_style(StyleRefinement::default().flex().min_w_0())
+            .open(self.detail == Some(side))
+            .on_open_change(cx.listener(move |this, open: &bool, window, cx| {
+                this.detail = open.then_some(side);
+                if !open {
+                    this.refocus(window, cx);
+                }
+                cx.notify();
+            }))
+            .content(move |_, _, cx| card(cx));
+        Some(
+            div()
+                .id(("usage-tip", side))
+                .min_w_0()
+                .when(self.detail != Some(side), |s| {
+                    s.tooltip(move |window, cx| {
+                        let hover = hover.clone();
+                        Tooltip::element(move |_, cx| hover(cx)).build(window, cx)
+                    })
                 })
+                .child(detail)
                 .into_any_element(),
         )
     }

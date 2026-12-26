@@ -1818,7 +1818,12 @@ impl Gray {
             .px(px(20.))
             .pt(ink.gap(if ix == 0 { 20. } else { gap }))
             .when(ix + 1 == rows.len(), |s| {
-                s.pb(ink.gap(12.) + self.talks[side].slack)
+                let foot = match row {
+                    Row::Foot(_) => px(0.),
+                    _ if !conv.running => px(0.),
+                    _ => ink.gap(8.) + ink.size(24.),
+                };
+                s.pb(ink.gap(8.) + foot + self.talks[side].slack)
             })
             .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                 let here = Some((side, ix));
@@ -2357,48 +2362,41 @@ impl Gray {
         let last = t + 1 == conv.turns.len();
         let again = last && !conv.running && self.subagent(conv).is_none();
         let card = self.edited_card(side, t, ink, cx);
+        let starred = conv.bookmarks.contains(&turn.started);
         let line = h_flex()
-            .min_h(ink.size(24.))
-            .flex_wrap()
-            .gap_x(px(12.))
+            .h(ink.size(24.))
+            .ml(px(-6.))
+            .gap(px(4.))
             .text_color(ink.mute)
             .when(changed > 0 && turn.edited.files.is_empty(), |s| {
                 let files = if changed == 1 { "file" } else { "files" };
                 s.child(
-                    h_flex()
-                        .id(("changed", t))
-                        .gap(px(6.))
-                        .child(format!("{changed} {files} changed"))
-                        .when(side == 0, |s| {
-                            s.cursor_pointer()
-                                .hover(|s| s.text_color(ink.text))
-                                .child(Self::fold(false))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    if this.pane != Some("changes") {
-                                        this.act(Act::Pane("changes"), window, cx)
-                                    }
-                                }))
-                        }),
+                    Button::new(("changed", t))
+                        .ghost()
+                        .xsmall()
+                        .child(Icon::new(GIcon::Compose).size(px(14.)).text_color(ink.mute))
+                        .tooltip(format!("{changed} {files} changed"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if side == 0 && this.pane != Some("changes") {
+                                this.act(Act::Pane("changes"), window, cx)
+                            }
+                        })),
                 )
             })
             .when(!answer.is_empty(), |s| {
                 s.child(
-                    div()
-                        .ml(px(-6.))
-                        .when(!last && !pointed, |s| s.invisible())
-                        .child(
-                            Button::new(("copy", t))
-                                .ghost()
-                                .xsmall()
-                                .child(Icon::new(GIcon::Copy).size(px(14.)).text_color(ink.mute))
-                                .tooltip("Copy")
-                                .on_click(move |_, _, cx| flash::copy(answer.clone(), cx)),
-                        ),
+                    div().when(!last && !pointed, |s| s.invisible()).child(
+                        Button::new(("copy", t))
+                            .ghost()
+                            .xsmall()
+                            .child(Icon::new(GIcon::Copy).size(px(14.)).text_color(ink.mute))
+                            .tooltip("Copy")
+                            .on_click(move |_, _, cx| flash::copy(answer.clone(), cx)),
+                    ),
                 )
             })
-            .when(self.prefs.shows("bookmark"), |s| {
+            .when(starred || self.prefs.shows("bookmark"), |s| {
                 s.child({
-                    let starred = conv.bookmarks.contains(&turn.started);
                     div()
                         .when(!starred && !last && !pointed, |s| s.invisible())
                         .child(
@@ -2411,8 +2409,8 @@ impl Gray {
                                     } else {
                                         GIcon::Star
                                     })
-                                    .size(px(13.))
-                                    .text_color(if starred { ink.warn } else { ink.mute }),
+                                    .size(px(14.))
+                                    .text_color(ink.mute),
                                 )
                                 .tooltip(if starred {
                                     "Remove bookmark"
@@ -2430,13 +2428,8 @@ impl Gray {
                     Button::new(("retry", t))
                         .ghost()
                         .xsmall()
-                        .child(
-                            div()
-                                .text_size(ink.size(12.))
-                                .text_color(ink.mute)
-                                .child("Retry"),
-                        )
-                        .tooltip("Run this turn again")
+                        .child(Icon::new(GIcon::Refresh).size(px(14.)).text_color(ink.mute))
+                        .tooltip("Retry")
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.at = side;
                             this.act(Act::Slash("retry".into()), window, cx)
@@ -4242,7 +4235,7 @@ impl Gray {
         let mut dock = v_flex()
             .w_full()
             .max_w(px(self.prefs.width().1))
-            .gap(ink.gap(10.))
+            .gap(ink.gap(6.))
             .when_some(conv.trouble.clone(), |s, trouble| {
                 s.child(line(ink.del, trouble))
             })
@@ -4260,8 +4253,10 @@ impl Gray {
                 _ => None,
             })
             .collect();
-        let mut above = (!shared.is_empty()).then(|| {
+        let steady = !self.talks[side].rows.is_empty();
+        let mut above = (steady || !shared.is_empty()).then(|| {
             h_flex()
+                .h(ink.size(22.))
                 .px(px(14.))
                 .gap(px(18.))
                 .min_w_0()
@@ -4285,12 +4280,16 @@ impl Gray {
                 }
                 "worktree" | "subagents" | "jobs" => std::mem::take(&mut above),
                 "message_box" => Some(asking.take().unwrap_or_else(|| self.composer(side, cx))),
-                "status" if shown && !asked => self.status_line(side, &ink).map(|status| {
-                    div()
-                        .when(under, |s| s.mt(px(4.) - ink.gap(10.)))
-                        .child(status)
-                        .into_any_element()
-                }),
+                "status" => {
+                    let status = self.status_line(side, &ink).filter(|_| shown && !asked);
+                    (steady || status.is_some()).then(|| {
+                        div()
+                            .min_h(ink.row(26.))
+                            .when(under, |s| s.mt(px(2.) - ink.gap(6.)))
+                            .children(status)
+                            .into_any_element()
+                    })
+                }
                 _ => None,
             };
             if piece.is_some() {
@@ -4416,8 +4415,7 @@ impl Gray {
                     .flex_none()
                     .justify_center()
                     .px(px(20.))
-                    .pt(px(8.))
-                    .pb(px(20.))
+                    .pb(px(2.))
                     .child(self.dock(side, cx)),
             )
             .into_any_element()
