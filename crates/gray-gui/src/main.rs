@@ -25,6 +25,7 @@ mod engine;
 mod fade;
 mod fallbacks;
 mod files;
+mod film;
 mod find;
 mod flash;
 mod follow;

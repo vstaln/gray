@@ -6,6 +6,7 @@ use std::time::Duration;
 use gpui_kit::*;
 use serde::Deserialize;
 
+use crate::film;
 use crate::hexart;
 use crate::prefs::gray_home;
 use crate::wallpaper::shelve;
@@ -33,7 +34,12 @@ pub struct Picture {
     year: String,
     #[serde(default = "center")]
     pub position: String,
+    #[serde(default)]
     url: String,
+    #[serde(default)]
+    file: String,
+    #[serde(skip)]
+    near: Option<PathBuf>,
     #[serde(skip)]
     from: String,
     #[serde(skip)]
@@ -67,13 +73,16 @@ fn read(dir: &Path) -> Option<Pack> {
         .inspect_err(|e| eprintln!("wallpapers: {}: {e}", dir.display()))
         .ok()?;
     for collection in &mut pack.collections {
-        collection
-            .pictures
-            .retain(|p| proper(&p.id) && p.url.starts_with("https://"));
         for picture in &mut collection.pictures {
+            let plain = Path::new(&picture.file).file_name() == Some(picture.file.as_ref());
+            let near = dir.join(&picture.file);
+            picture.near = (plain && near.is_file()).then_some(near);
             picture.from = collection.name.clone();
             picture.small = dir.join("small").join(format!("{}.webp", picture.id));
         }
+        collection
+            .pictures
+            .retain(|p| proper(&p.id) && (p.near.is_some() || p.url.starts_with("https://")));
     }
     Some(pack)
 }
@@ -107,7 +116,12 @@ fn shelf() -> PathBuf {
 
 impl Picture {
     pub fn path(&self) -> PathBuf {
-        shelf().join(format!("{}.jpg", self.id))
+        let end = match film::is(Path::new(&self.url)) {
+            true => "mp4",
+            false => "jpg",
+        };
+        let kept = || shelf().join(format!("{}.{end}", self.id));
+        self.near.clone().unwrap_or_else(kept)
     }
 
     pub fn preview(&self) -> PathBuf {
@@ -125,7 +139,10 @@ impl Picture {
     pub fn bring(&self) -> Result<PathBuf, String> {
         let path = self.path();
         if path.is_file() {
-            return Ok(path);
+            return match film::is(&path) && film::still(&path).is_none() {
+                true => Err(film::MISSING.into()),
+                false => Ok(path),
+            };
         }
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .https_only(true)
@@ -149,6 +166,13 @@ impl Picture {
             .limit(LARGEST_FILE)
             .read_to_vec()
             .map_err(said)?;
+        if film::kind(&raw).is_some() {
+            let path = shelve(&shelf(), &self.id, &raw)?;
+            return match film::still(&path) {
+                Some(_) => Ok(path),
+                None => Err(film::MISSING.into()),
+            };
+        }
         let kept = hexart::shrunk(&raw, 92).ok_or("The picture could not be read.")?;
         shelve(&shelf(), &self.id, &kept)
     }

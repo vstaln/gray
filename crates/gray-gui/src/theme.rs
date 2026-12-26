@@ -58,6 +58,7 @@ struct Worn {
     corners: f32,
     lines: bool,
     moves: bool,
+    fps: f32,
 }
 
 pub const SEEDED: [&str; 11] = [
@@ -718,6 +719,7 @@ pub fn paint(skin: &Skin, prefs: &Prefs, window: &mut Window, cx: &mut App) {
         corners: prefs.corners(),
         lines,
         moves: prefs.moves(),
+        fps: prefs.art_fps(),
     });
     let accent = hex(shade.accent);
     let page = hex(shade.page);
@@ -814,6 +816,7 @@ pub struct Ink {
     pub round: Pixels,
     pub edge: Pixels,
     pub moves: bool,
+    pub fps: f32,
     body: Pixels,
     density: f32,
 }
@@ -859,6 +862,7 @@ pub fn ink(cx: &App) -> Ink {
         round: px(worn.corners),
         edge: px(if worn.lines { 1. } else { 0. }),
         moves: worn.moves && !cx.reduce_motion(),
+        fps: worn.fps,
         body: t.font_size,
         density: worn.density,
     }
