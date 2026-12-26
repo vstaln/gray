@@ -170,7 +170,14 @@ fn ask(slot: usize, want: &Want, window: &mut Window, cx: &mut App) {
 }
 
 fn draw(want: &Want) -> Option<(Frame, Light)> {
-    if want.exact && want.wide < SCREEN {
+    let plain = matches!(
+        want.source,
+        Source::Picture {
+            dithered: false,
+            ..
+        }
+    );
+    if want.exact && want.wide < SCREEN && !plain {
         let grow = SCREEN.div_ceil(want.wide);
         let whole = Want {
             source: want.source.clone(),
@@ -227,7 +234,7 @@ fn decode(bytes: &[u8]) -> Option<DynamicImage> {
     let mut image = DynamicImage::from_decoder(decoder).ok()?;
     image.apply_orientation(turned);
     Some(if image.width().max(image.height()) > LARGEST {
-        image.resize(LARGEST, LARGEST, FilterType::Triangle)
+        image.resize(LARGEST, LARGEST, FilterType::Lanczos3)
     } else {
         image
     })
@@ -279,7 +286,7 @@ fn fill(image: &DynamicImage, wide: u32, high: u32, at: (f32, f32)) -> DynamicIm
         across as u32,
         down as u32,
     );
-    part.resize_exact(wide, high, FilterType::Triangle)
+    part.resize_exact(wide, high, FilterType::Lanczos3)
 }
 
 fn measure(drawn: &RgbaImage) -> Light {

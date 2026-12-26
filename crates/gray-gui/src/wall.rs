@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{ActiveTheme, Disableable, Selectable, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -10,7 +10,7 @@ use crate::app::{Act, Gray, complain};
 use crate::assets::ART;
 use crate::fade::Behind;
 use crate::hexart::{self, Light};
-use crate::pictures::{self, COLLECTIONS, Collection, Coming, Picture, Shown};
+use crate::pictures::{self, COLLECTIONS, Coming, Picture, ShowAll};
 use crate::settings::row;
 use crate::studio::Do;
 use crate::theme::{Ink, Skin, contrast, ink, painted, px, rgb_of, titled, worn_dark};
@@ -20,6 +20,7 @@ use crate::{palette, recipe};
 
 const BRIGHT: [f32; 2] = [0.25, 0.45];
 const FAINT: [f32; 2] = [0.1, 0.13];
+const FIRST: usize = 9;
 const OWN: &str = "Your picture";
 
 fn over(under: u32, top: u32, much: f32) -> u32 {
@@ -249,10 +250,13 @@ impl Gray {
         } else {
             &picture.title
         };
-        let shown = img(picture.preview())
-            .size_full()
-            .object_fit(ObjectFit::Cover)
-            .into_any_element();
+        let source = Source::Picture {
+            bytes: Bytes::File(picture.preview(), None),
+            dithered: false,
+            at: (0.5, 0.5),
+        };
+        let slot = hexart::slot(&format!("wall {}", source.key()));
+        let shown = hexart::preview(slot, source).into_any_element();
         self.wall_tile(name, Some(shown), on || coming, ink)
             .id(picture.id.as_str())
             .tooltip(whole(picture.credit()))
@@ -291,35 +295,6 @@ impl Gray {
         });
         cx.set_global(Coming(Some((&picture.id, work))));
         cx.notify();
-    }
-
-    fn collection(&self, chosen: Option<&str>, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {
-        let holds = |c: &Collection| c.pictures.iter().any(|p| chosen == Some(p.id.as_str()));
-        let asked = cx.try_global::<Shown>().and_then(|shown| shown.0);
-        let at = asked
-            .or_else(|| COLLECTIONS.iter().position(holds))
-            .unwrap_or(0);
-        let shown = COLLECTIONS.get(at)?;
-        let mut names = h_flex().flex_wrap().gap(px(4.)).pt(ink.gap(16.));
-        for (n, collection) in COLLECTIONS.iter().enumerate() {
-            names = names.child(
-                Button::new(("collection", n))
-                    .ghost()
-                    .small()
-                    .label(collection.name.clone())
-                    .selected(n == at)
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.set_global(Shown(Some(n)));
-                        cx.notify();
-                    })),
-            );
-        }
-        let mut cards = h_flex().flex_wrap().gap(px(12.)).pt(px(8.)).pb(px(8.));
-        for picture in &shown.pictures {
-            let on = chosen == Some(picture.id.as_str());
-            cards = cards.child(self.picture_card(picture, on, ink, cx));
-        }
-        Some(v_flex().child(names).child(cards))
     }
 
     pub fn wall_rows(&self, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {
@@ -361,6 +336,28 @@ impl Gray {
                 .as_ref()
                 .is_some_and(|p| p.source(&skin.recipe).is_none());
         cards = cards.child(self.wall_card("None", Some(json!("none")), None, none, ink, cx));
+        let pictures: Vec<&'static Picture> =
+            COLLECTIONS.iter().flat_map(|c| &c.pictures).collect();
+        let far = pictures
+            .iter()
+            .position(|p| hung == Some(p.id.as_str()))
+            .is_some_and(|at| at >= FIRST);
+        let all = far || pictures.len() <= FIRST || cx.has_global::<ShowAll>();
+        let few = if all { pictures.len() } else { FIRST };
+        for picture in &pictures[..few] {
+            let on = hung == Some(picture.id.as_str());
+            cards = cards.child(self.picture_card(picture, on, ink, cx));
+        }
+        let more = (!all).then(|| {
+            Button::new("all-pictures")
+                .ghost()
+                .small()
+                .label(format!("Show all {}", pictures.len()))
+                .on_click(cx.listener(|_, _, _, cx| {
+                    cx.set_global(ShowAll);
+                    cx.notify();
+                }))
+        });
         let buttons = h_flex()
             .gap(px(4.))
             .child(
@@ -383,7 +380,6 @@ impl Gray {
             .id("wallpapers")
             .on_drag_move(cx.listener(|_, _: &DragMoveEvent<ExternalPaths>, _, cx| cx.notify()))
             .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(over.opacity(0.12)))
-            .child(cards)
             .child(row("Picture", buttons, ink));
         if let Some(own) = &own {
             out = out
@@ -439,7 +435,7 @@ impl Gray {
                     .child(row("Strength", steps, ink)),
             )
         });
-        Some(div().child(out).children(self.collection(hung, ink, cx)))
+        Some(div().child(out.child(cards).children(more.map(|b| h_flex().child(b)))))
     }
 
     fn choose_wall(&mut self, window: &mut Window, cx: &mut Context<Self>) {

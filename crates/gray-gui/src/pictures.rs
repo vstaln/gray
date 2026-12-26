@@ -88,10 +88,9 @@ pub fn hung(path: &Path) -> Option<&'static Picture> {
     all.find(|p| p.path() == path)
 }
 
-#[derive(Default)]
-pub struct Shown(pub Option<usize>);
+pub struct ShowAll;
 
-impl Global for Shown {}
+impl Global for ShowAll {}
 
 #[derive(Default)]
 pub struct Coming(pub Option<(&'static str, Task<()>)>);
