@@ -143,11 +143,14 @@ pub(crate) async fn handle_undo(
     pending_history: &mut std::sync::Arc<Vec<Message>>,
     tui: Option<&crate::composer::SharedTui>,
 ) -> Option<String> {
-    let Some(ag) = agent.as_ref() else {
+    let messages = agent
+        .as_ref()
+        .map_or(pending_history.as_slice(), |a| a.messages())
+        .to_vec();
+    if messages.is_empty() {
         say(tui, "nothing to undo (no conversation yet)");
         return None;
-    };
-    let messages = ag.messages().to_vec();
+    }
     let Some(cut) = undo_cut(&messages) else {
         say(tui, "nothing to undo (no turn of your own to drop)");
         return None;

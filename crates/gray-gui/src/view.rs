@@ -26,8 +26,8 @@ use serde_json::{Value, json};
 
 use crate::actions;
 use crate::app::{
-    self, Act, Conv, Gray, Kinds, NARROW, NO_MODEL, PANE, Prompt, RECENT, SIDEBAR, Side, TIGHT,
-    effort_name, folder_name, home, sidebar_width,
+    self, Act, Conv, Gray, Kinds, NARROW, NO_MODEL, PANE, Prompt, RECENT, Resend, SIDEBAR, Side,
+    TIGHT, effort_name, folder_name, home, sidebar_width,
 };
 use crate::aside;
 use crate::brands;
@@ -1826,8 +1826,10 @@ impl Gray {
                     .into_any_element(),
             );
         }
-        let size = self.cold(side).filter(|_| conv.warned)?;
-        let carries = crate::slash::route("continue", &self.commands).is_some();
+        let resend = conv.warned?;
+        let said = self.cold(side)?;
+        let carries =
+            resend == Resend::Message && crate::slash::route("continue", &self.commands).is_some();
         Some(
             strip
                 .child(
@@ -1835,9 +1837,7 @@ impl Gray {
                         .flex_1()
                         .min_w(px(200.))
                         .text_color(ink.warn)
-                        .child(format!(
-                            "Not cached anymore. Sending bills up to {size} tokens again."
-                        )),
+                        .child(said),
                 )
                 .when(carries, |s| {
                     s.child(
@@ -1856,8 +1856,7 @@ impl Gray {
                         .small()
                         .label("Send anyway")
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.at = side;
-                            this.submit(window, cx)
+                            this.send_anyway(side, window, cx)
                         })),
                 )
                 .into_any_element(),

@@ -73,6 +73,8 @@
 - **Typing no longer answers a question that appears in the desktop app.** The next space could press the first option, even Allow on a permission request. What you were typing stays in the message box.
 - **You can type your own answer on a question card** in the desktop app.
 - **Pictures on your computer show in replies** in the desktop app. They used to leave an empty gap.
+- **Changing the model of a reopened chat before sending keeps the conversation** in the desktop app. The model used to start with none of it.
+- **Retry warns before sending a large chat that is no longer cached** in the desktop app, as a new message does.
 - **A failed reply offers Retry** in the desktop app, and a reached limit offers Change model.
 - **Diffs in the desktop app use your code text size.** They were drawn smaller than other code.
 - **Commands that leave a program running no longer hold up the reply for 30 seconds.**
