@@ -102,10 +102,13 @@ fn installer_pin() -> Option<String> {
 
 #[cfg(not(windows))]
 fn install_command() -> String {
-    match CHANNEL {
-        "stable" => "sh -c 'curl -fsSL https://gray.alignment.id/install.sh | sh'".into(),
-        ch => format!("sh -c 'curl -fsSL https://gray.alignment.id/install.sh | sh -s -- {ch}'"),
-    }
+    let channel = match CHANNEL {
+        "stable" => String::new(),
+        ch => format!(" -s -- {ch}"),
+    };
+    format!(
+        r#"s=$(curl -fsSL https://gray.alignment.id/install.sh) && printf '%s\n' "$s" | sh{channel}"#
+    )
 }
 
 fn confirm() -> bool {

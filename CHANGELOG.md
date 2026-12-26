@@ -83,15 +83,12 @@
 - **A composer action that prints a lot no longer hangs.** Its output is read while it runs.
 - **Programs that drive Gray over stdio get one final result for every request,** including commands and empty prompts sent during a turn.
 - **Stdio clients are told when a compaction ends without a summary,** with a `compact_skipped` row, instead of waiting for ever.
+- **`gray update` no longer says "updated" when the installer could not be downloaded.** It reports the error instead.
+- **A cache miss after compaction is labeled as one.** It used to say the history was rewritten.
 
 ### Removed
 - **Lean mode is no longer a setting.** It was already the default. `--lean` is still accepted and does nothing; the `lean` config field and `GRAY_LEAN` are ignored.
 - **Environment variables that duplicated a flag or config field, or that nothing used:** `GRAY_BASH_TIMEOUT_SECS`, `GRAY_CONTEXT_KEEP`, `GRAY_CONTEXT_RESERVE`, `GRAY_FAST`, `GRAY_MAX_COST_USD`, `GRAY_MAX_TURNS`, `GRAY_NO_RESUME`, `GRAY_NO_SPILL` and `GRAY_REASONING_REPLAY`.
-
-## [0.2.63] - 2026-12-20
-
-### Fixed
-- **Compaction cache misses are now labeled honestly.** `apply_compaction` now overrides `prefix_guard`'s expected change reason to `"compacted"` instead of leaving `"history rewrite"` from `set_messages`, so cache misses immediately after manual, inline, background, or idle-expiry compaction report `Cache miss (compacted)` instead of `Cache miss (history rewritten)`.
 
 ## [0.2.62] - 2026-12-20
 
