@@ -39,6 +39,7 @@ use crate::plugins::{self, Field, Plugin};
 use crate::prefs::{self, COMMANDS, Prefs, Shortcut, ZOOM};
 use crate::recall::{self, Recall};
 use crate::remote::{self, Cure};
+use crate::ripple::Ripple;
 use crate::setup;
 use crate::slash::{self, Route};
 use crate::snooze;
@@ -531,6 +532,7 @@ pub struct Gray {
     pub catalog: Value,
     pub cataloguing: bool,
     pub accounts: Accounts,
+    pub ripple: Option<Ripple>,
     pub joining: Option<Joining>,
     pub signing: Option<String>,
     pub wanted_lane: Option<String>,
@@ -997,6 +999,7 @@ impl Gray {
             catalog: Value::Null,
             cataloguing: false,
             accounts: Accounts::default(),
+            ripple: None,
             joining: None,
             signing: None,
             wanted_lane: None,
@@ -1382,6 +1385,13 @@ impl Gray {
         let _ = std::fs::write(dir.join("window.json"), row.to_string());
     }
 
+    pub fn repaint(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let before = theme::painted(cx).then(|| theme::ink(cx).page);
+        self.paint(window, cx);
+        let ripple = before.and_then(|page| Ripple::over(page, window, cx));
+        self.ripple = ripple.or(self.ripple);
+    }
+
     pub fn paint(&self, window: &mut Window, cx: &mut Context<Self>) {
         let dark = theme::is_dark(self.prefs.mode(), window);
         let Some(skin) = self.skin(dark) else {
@@ -1474,7 +1484,7 @@ impl Gray {
             }
         }
         bind_keys(&self.base_keys, &self.prefs, cx);
-        self.paint(window, cx);
+        self.repaint(window, cx);
         if steps != self.prefs.steps() {
             for turn in self.convs.iter_mut().flat_map(|c| &mut c.turns) {
                 turn.open = None;

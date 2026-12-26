@@ -57,6 +57,7 @@ mod quote;
 mod recall;
 mod recipe;
 mod remote;
+mod ripple;
 mod settings;
 mod setup;
 mod shell;

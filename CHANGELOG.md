@@ -5,6 +5,7 @@
 ### Added
 - **The hexagons in the desktop app move.** Gauges fill in when they appear and drift while they load, the effort dial drifts faster the higher it is set, and the Effort and Model menus rise into place. Turn it off with "Moving hexagons" in Settings > Appearance. It also stops when the computer asks for less motion.
 - **New words fade in as a reply is written,** and light passes over the line that says what the model is doing.
+- **Changing the theme spreads across the window in hexagons** from where you clicked.
 - **Fast mode in the desktop app.** Models that offer it have a Fast switch in the Effort menu.
 - **The desktop app draws the Gray logo while a chat loads.** Turn it off in Settings to get the small spinner back.
 - **Hide any part of the desktop app you don't use.** Settings > Layout has a switch for each button in the message box, the lines around it, the logo, the folder row and the tab buttons.

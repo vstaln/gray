@@ -5109,6 +5109,7 @@ impl Render for Gray {
             .children(self.command_panel_view(cx))
             .children(self.undo_view(cx))
             .children(self.lens_view(window, cx))
+            .children(self.spreading(window))
             .child(flash::view(cx))
     }
 }
