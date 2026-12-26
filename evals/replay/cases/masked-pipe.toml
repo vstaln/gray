@@ -1,0 +1,2 @@
+calls = ['sh -c "echo compiling; exit 3" | tail -1']
+want = ['failed \(exit 3\)']

@@ -149,20 +149,19 @@ impl BashTool {
                 .push_str(&format!("\n[not run: `{}` ({why})]", tail.trim()));
             return out;
         }
-        match image_paths(tail).and_then(|paths| claim_images(&paths, cwd)) {
-            Some(mut shown) => {
+        let paths = image_paths(tail).unwrap_or_default();
+        match claim_images(&paths, cwd) {
+            Ok(mut shown) => {
                 if earlier.content.trim() != "no output" {
                     shown.content.push_str("\n\n");
                     shown.content.push_str(&earlier.content);
                 }
                 shown
             }
-            None => {
+            Err(why) => {
                 let mut out = earlier;
-                out.content.push_str(&format!(
-                    "\n[not run: `{}` (no viewable file)]",
-                    tail.trim()
-                ));
+                out.content
+                    .push_str(&format!("\n[not run: `{}` ({why})]", tail.trim()));
                 out
             }
         }
@@ -557,10 +556,10 @@ pub fn split_image_tail(command: &str) -> Option<ImageTail<'_>> {
 }
 
 fn image_command(command: &str, cwd: &Path) -> Option<ToolOutput> {
-    claim_images(&image_paths(command)?, cwd)
+    claim_images(&image_paths(command)?, cwd).ok()
 }
 
-fn claim_images(paths: &[String], cwd: &Path) -> Option<ToolOutput> {
+fn claim_images(paths: &[String], cwd: &Path) -> Result<ToolOutput, String> {
     let mut files: Vec<PathBuf> = Vec::with_capacity(paths.len());
     let mut failed: Vec<String> = Vec::new();
     for raw in paths {
@@ -614,7 +613,7 @@ fn claim_images(paths: &[String], cwd: &Path) -> Option<ToolOutput> {
         }
     }
     if images.is_empty() && media.is_empty() && texts.is_empty() {
-        return None;
+        return Err(failed.join("; "));
     }
     let mut content = format!("Shown: {}", shown.join(", "));
     if capped {
@@ -629,7 +628,7 @@ fn claim_images(paths: &[String], cwd: &Path) -> Option<ToolOutput> {
         content.push_str("\n\n");
         content.push_str(&t);
     }
-    Some(ToolOutput {
+    Ok(ToolOutput {
         content,
         is_error: false,
         images,
