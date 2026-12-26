@@ -13,6 +13,7 @@
 ### Changed
 - **Queued messages have a small Send now arrow** next to when they will go out, so the row no longer jumps around.
 - **The effort slider has no marks on its track.**
+- **Every sidebar entry is on by default** in the desktop app, now including Activity. A sidebar changed before plugin pages existed gets them once; anything you turn off after that stays off.
 - **Retry under a reply is an icon** in the desktop app, like Copy beside it.
 - **API keys show their provider's logo** in Settings > Accounts.
 - **None comes first among the wallpapers** in Settings > Appearance.

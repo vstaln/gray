@@ -681,7 +681,7 @@ impl Prefs {
 
     pub fn items(&self) -> Vec<String> {
         let listed = self.at(&["sidebar", "items"]).as_array();
-        let usual = ["main", "new", "search", "plugins"].map(|id| json!(id));
+        let usual = ["main", "inbox", "new", "search", "plugins"].map(|id| json!(id));
         let mut out: Vec<String> = Vec::new();
         for item in listed.map_or(&usual[..], Vec::as_slice) {
             let Some(item) = item.as_str().map(str::trim) else {
@@ -719,11 +719,14 @@ impl Prefs {
         };
         let known = ids("known");
         let mut met = known.clone().unwrap_or_default();
+        if known.is_none() && !items.iter().any(|i| i == "plugins") {
+            items.push("plugins".into());
+        }
         for page in pages::all() {
             if met.contains(&page.id) {
                 continue;
             }
-            if known.is_some() && !items.contains(&page.id) {
+            if !items.contains(&page.id) {
                 items.push(page.id.clone());
             }
             met.push(page.id);

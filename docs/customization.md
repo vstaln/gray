@@ -134,7 +134,7 @@ alone.
 | `usage.account`, `usage.limit`, `usage.bar` | show the account's name (when there are several), the limit's name and the bar | `true` |
 | `usage.resets` | show the time until that limit resets | `false` |
 | `sidebar.side` | `left`, `right` | `left` |
-| `sidebar.items` | ordered list of `main` (one chat that always stays the same), `inbox`, `new`, `search`, `projects`, `plugins` or any slash command; what is left out is hidden | `main`, `new`, `search`, `plugins` |
+| `sidebar.items` | ordered list of `main` (one chat that always stays the same), `inbox`, `new`, `search`, `projects`, `plugins` or any slash command; what is left out is hidden | `main`, `inbox`, `new`, `search`, `plugins`, then every plugin page |
 | `sidebar.known` | plugin pages Gray has already offered in a changed sidebar; a page missing here is added to `sidebar.items` once | kept by Gray |
 | `sidebar.group` | `date`, `project`, `none` | `date` |
 | `sidebar.icons` | icons beside the sidebar items | `true` |
