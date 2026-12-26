@@ -1560,7 +1560,7 @@ impl Gray {
         let blank = ink.side.opacity(if over_art { 0. } else { 1. });
         let mut tabs = h_flex()
             .id("tabs")
-            .flex_1()
+            .flex_shrink_1()
             .min_w_0()
             .h_full()
             .overflow_x_scroll()
@@ -1709,6 +1709,7 @@ impl Gray {
                     cx,
                 )))
             })
+            .child(div().flex_1().h_full().bg(blank))
             .when(
                 front && self.stats != (0, 0) && self.prefs.shows("changed_lines"),
                 |s| {
