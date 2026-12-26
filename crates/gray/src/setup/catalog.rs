@@ -800,7 +800,7 @@ pub(crate) fn record_provider_turn(config: &crate::config::Config) {
     let count = history.entry(day).or_default().entry(key).or_default();
     *count = count.saturating_add(1);
     if let Ok(value) = serde_json::to_value(history) {
-        let _ = crate::util::atomic_write_json(&path, &value);
+        let _ = crate::util::swap_json(&path, &value);
     }
 }
 

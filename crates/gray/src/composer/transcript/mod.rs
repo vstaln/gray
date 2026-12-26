@@ -400,7 +400,7 @@ impl Tui {
         let clean = strip_ansi(chunk);
         self.streamed_bytes = self.streamed_bytes.saturating_add(clean.len() as u64);
         if self.hide_thinking {
-            let _ = self.draw();
+            self.draw_paced();
             return;
         }
 
@@ -422,7 +422,7 @@ impl Tui {
             self.flush_thinking_fragment(trimmed, true);
         }
 
-        let _ = self.draw();
+        self.draw_paced();
     }
 
     pub fn set_hide_thinking(&mut self, hide: bool) {
@@ -443,18 +443,18 @@ impl Tui {
             );
             self.stream_round = super::StreamRoundState::Boundary { target };
             self.streamed_bytes = self.streamed_bytes.saturating_add(clean.len() as u64);
-            let _ = self.draw();
+            self.draw_paced();
             return;
         }
         if self.stream_round.is_boundary() && clean.trim().is_empty() {
             self.streamed_bytes = self.streamed_bytes.saturating_add(clean.len() as u64);
-            let _ = self.draw();
+            self.draw_paced();
             return;
         }
         if is_orphan_stream_punctuation(&clean) {
             self.streamed_bytes = self.streamed_bytes.saturating_add(clean.len() as u64);
             self.stream_punct_hold.push_str(&clean);
-            let _ = self.draw();
+            self.draw_paced();
             return;
         }
         self.stream_round = if !clean.trim().is_empty() {
@@ -471,7 +471,9 @@ impl Tui {
             clean = format!("{held}{clean}");
         }
         self.feed_stream_text(&clean);
-        let _ = self.draw();
+        if !self.reveal_pacing {
+            let _ = self.draw();
+        }
     }
 
     pub(crate) fn enable_reveal_pacing(&mut self) {
@@ -481,7 +483,10 @@ impl Tui {
     fn feed_stream_text(&mut self, clean: &str) {
         if self.reveal_pacing {
             self.reveal_buf.push_str(clean);
-            self.tick_reveal();
+            self.reveal_steps += 1;
+            if !self.between_frames() {
+                self.tick_reveal();
+            }
         } else {
             self.feed_markdown(clean);
         }
@@ -498,11 +503,15 @@ impl Tui {
         if self.home_reveal.is_some() {
             let _ = self.draw();
         }
+        let steps = std::mem::take(&mut self.reveal_steps).max(1);
         if self.reveal_buf.is_empty() {
+            if self.frame_due {
+                let _ = self.draw();
+            }
             return;
         }
         let chars: Vec<char> = self.reveal_buf.chars().collect();
-        let mut n = chars.len().div_ceil(20).max(3).min(chars.len());
+        let mut n = (chars.len().div_ceil(20).max(3) * steps).min(chars.len());
         if n < chars.len() && !chars[n - 1].is_whitespace() {
             let mut end = n;
             while end < chars.len() && !chars[end].is_whitespace() {

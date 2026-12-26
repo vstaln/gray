@@ -1,8 +1,8 @@
 use futures::StreamExt as _;
 
 use crate::agent::{
-    Agent, InputSubmit, ProviderError, ToolBefore, ToolContext, ToolOutput, salvage_partial_text,
-    thinking_block,
+    Agent, InputSubmit, LateContext, ProviderError, ToolBefore, ToolContext, ToolOutput,
+    salvage_partial_text, thinking_block,
 };
 use crate::agent_compact::{needs_pre_turn_compact, needs_soft_elide};
 use crate::agent_tools::{PendingToolCall, answer_pending_tools};
@@ -13,6 +13,10 @@ use crate::message::{ChatRequest, ContentBlock, Message, Role, ThoughtSignature}
 const STEERS_PER_STEP: usize = 32;
 
 const MAX_CUTOFFS: u8 = 3;
+
+const PROJECT_CONTEXT: &str = "project-context";
+
+const CONTEXT_WAIT: std::time::Duration = std::time::Duration::from_millis(150);
 
 const CUTOFF_NUDGE: &str = "Your last response hit the output token limit. Do not apologize, recap, or repeat yourself. Break the remaining work into smaller pieces.";
 
@@ -450,7 +454,112 @@ fn is_blank_input(msg: &Message) -> bool {
     })
 }
 
+fn context_prefix(source: &str) -> String {
+    if source == PROJECT_CONTEXT {
+        "[Context update]\n[project-context: replaces earlier project rules]\n".to_owned()
+    } else {
+        format!("[Context update]\n[{source}]\n")
+    }
+}
+
 impl Agent {
+    async fn gather_context(&mut self) {
+        self.place_late_context().await;
+        let deadline = tokio::time::Instant::now() + CONTEXT_WAIT;
+        let asked: Vec<_> = self
+            .hooks
+            .iter()
+            .filter(|h| h.is_global())
+            .filter(|h| {
+                !self
+                    .late_context
+                    .iter()
+                    .any(|late| late.source == h.context_source())
+            })
+            .map(|h| {
+                let source = h.context_source().to_owned();
+                let may_be_late =
+                    h.claims("prompt/context") && self.last_context(&source).is_some();
+                let hook = h.clone();
+                let answer = tokio::spawn(async move { hook.prompt_context().await });
+                (source, may_be_late, answer)
+            })
+            .collect();
+        for (source, may_be_late, mut answer) in asked {
+            let note = if may_be_late {
+                match tokio::time::timeout_at(deadline, &mut answer).await {
+                    Ok(note) => note,
+                    Err(_) => {
+                        self.late_context.push(LateContext {
+                            source,
+                            session: self.session_id.clone(),
+                            answer,
+                        });
+                        continue;
+                    }
+                }
+            } else {
+                answer.await
+            };
+            self.place_context(&source, note.ok().flatten());
+        }
+    }
+
+    async fn place_late_context(&mut self) {
+        for late in std::mem::take(&mut self.late_context) {
+            if late.session != self.session_id {
+                continue;
+            }
+            if late.answer.is_finished() {
+                let note = late.answer.await.ok().flatten();
+                self.place_context(&late.source, note);
+            } else {
+                self.late_context.push(late);
+            }
+        }
+    }
+
+    fn last_context(&self, source: &str) -> Option<&str> {
+        let prefix = context_prefix(source);
+        self.messages
+            .iter()
+            .rev()
+            .filter(|m| m.injected)
+            .flat_map(|m| m.content.iter().rev())
+            .find_map(|b| {
+                let ContentBlock::Text { text } = b else {
+                    return None;
+                };
+                text.strip_prefix(&prefix).or_else(|| {
+                    text.strip_prefix("[Context update]\n").filter(|old| {
+                        source == PROJECT_CONTEXT
+                            && old.starts_with("Project rules, outermost directory first")
+                    })
+                })
+            })
+    }
+
+    fn place_context(&mut self, source: &str, note: Option<String>) {
+        let project = source == PROJECT_CONTEXT;
+        let body = note.as_deref().unwrap_or_default().trim_end();
+        if !project && body.is_empty() {
+            return;
+        }
+        let previous = self.last_context(source);
+        if previous.is_none() && body.is_empty() {
+            return;
+        }
+        let body = if body.is_empty() {
+            "No project rules remain."
+        } else {
+            body
+        };
+        if previous != Some(body) {
+            let text = format!("{}{body}", context_prefix(source));
+            self.messages.push(Message::user_injected(text));
+        }
+    }
+
     fn collect_background_notifications(&mut self, ctx: &ToolContext) -> bool {
         let notices = self.executor.drain_notifications(ctx);
         let any = !notices.is_empty();
@@ -676,53 +785,7 @@ impl Agent {
         if let Some(hook) = self.checkpoint.clone() {
             hook(&self.messages, self.history_revision()).await;
         }
-        let notes = futures::future::join_all(
-            self.hooks
-                .iter()
-                .filter(|h| h.is_global())
-                .map(|h| async move { (h.context_source(), h.prompt_context().await) }),
-        )
-        .await;
-        for (source, note) in notes {
-            let project = source == "project-context";
-            let body = note.as_deref().unwrap_or_default().trim_end();
-            if !project && body.is_empty() {
-                continue;
-            }
-            let prefix = if project {
-                "[Context update]\n[project-context: replaces earlier project rules]\n".to_owned()
-            } else {
-                format!("[Context update]\n[{source}]\n")
-            };
-            let previous = self
-                .messages
-                .iter()
-                .rev()
-                .filter(|m| m.injected)
-                .flat_map(|m| m.content.iter().rev())
-                .find_map(|b| {
-                    let ContentBlock::Text { text } = b else {
-                        return None;
-                    };
-                    text.strip_prefix(&prefix).or_else(|| {
-                        text.strip_prefix("[Context update]\n").filter(|old| {
-                            project && old.starts_with("Project rules, outermost directory first")
-                        })
-                    })
-                });
-            if previous.is_none() && body.is_empty() {
-                continue;
-            }
-            let body = if body.is_empty() {
-                "No project rules remain."
-            } else {
-                body
-            };
-            if previous != Some(body) {
-                self.messages
-                    .push(Message::user_injected(format!("{prefix}{body}")));
-            }
-        }
+        self.gather_context().await;
 
         for hook in &self.hooks {
             if let Some(text) = hook.agent_before_start().await {
@@ -746,6 +809,7 @@ impl Agent {
                 )));
             }
 
+            self.place_late_context().await;
             self.collect_background_notifications(&ctx);
             if std::mem::take(&mut jobs_note_due) {
                 self.surface_running_jobs(&ctx);

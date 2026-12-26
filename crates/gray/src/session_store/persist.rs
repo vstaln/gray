@@ -6,6 +6,63 @@ fn json_line(value: &impl Serialize) -> Result<Vec<u8>> {
     Ok(line)
 }
 
+#[derive(Default)]
+struct DiskFlush {
+    running: bool,
+    waiting: Option<std::fs::File>,
+    failed: Option<std::io::Error>,
+}
+
+static DISK_FLUSHES: std::sync::Mutex<std::collections::BTreeMap<PathBuf, DiskFlush>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+fn flush_soon(path: &Path, file: std::fs::File) {
+    let Ok(mut flushes) = DISK_FLUSHES.lock() else {
+        return;
+    };
+    let flush = flushes.entry(path.to_path_buf()).or_default();
+    if flush.running {
+        flush.waiting = Some(file);
+        return;
+    }
+    flush.running = true;
+    let path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let mut file = file;
+        loop {
+            let done = file.sync_all();
+            let Ok(mut flushes) = DISK_FLUSHES.lock() else {
+                return;
+            };
+            let Some(flush) = flushes.get_mut(&path) else {
+                return;
+            };
+            if let Err(error) = done {
+                log::warn!(target: "gray_session", "{}: {error}", path.display());
+                flush.failed = Some(error);
+            }
+            match flush.waiting.take() {
+                Some(next) => file = next,
+                None => {
+                    flush.running = false;
+                    if flush.failed.is_none() {
+                        flushes.remove(&path);
+                    }
+                    return;
+                }
+            }
+        }
+    });
+}
+
+fn last_flush(path: &Path) -> std::io::Result<()> {
+    let failed = DISK_FLUSHES
+        .lock()
+        .ok()
+        .and_then(|mut flushes| flushes.get_mut(path)?.failed.take());
+    failed.map_or(Ok(()), Err)
+}
+
 struct SessionSnapshot {
     meta: SessionMeta,
     active: Vec<SessionEntry>,
@@ -43,7 +100,7 @@ impl JsonlSessionStore {
                 use tokio::io::AsyncWriteExt;
                 file.write_all(&line).await?;
                 file.flush().await?;
-                file.sync_all().await?;
+                flush_soon(&path, file.into_std().await);
                 tighten_file_mode(&path);
 
                 if header.origin.is_none() {
@@ -105,6 +162,7 @@ impl JsonlSessionStore {
         let _lock_file = self.lock_session_file(id).await?;
         let mut tails = self.lock.lock().await;
         let path = self.session_path(id)?;
+        last_flush(&path)?;
         let (next_id, parent_id) = match (tails.get(id.as_str()), AppendStamp::read(&path)) {
             (Some(&(stamp, next, last)), Some(now)) if stamp == now => (next, last),
             _ => Self::next_ids_for_append(id, &path).await?,
@@ -138,7 +196,7 @@ impl JsonlSessionStore {
 
         file.write_all(&line).await?;
         file.flush().await?;
-        file.sync_all().await?;
+        flush_soon(&path, file.into_std().await);
         tighten_file_mode(&path);
         if let Some(stamp) = AppendStamp::read(&path) {
             tails.insert(id.as_str().to_string(), (stamp, next_id + 1, Some(next_id)));
@@ -168,12 +226,13 @@ impl JsonlSessionStore {
         let marker = Message::system(
             "compaction boundary: entries before this point are superseded; replay starts after it",
         );
+        let now = now_millis();
         for (index, msg) in std::iter::once(&marker).chain(replacement).enumerate() {
             let boundary = index == 0;
             let (timestamp, usage, duration_ms) = carry_key(msg)
                 .and_then(|k| carried.get_mut(&k)?.pop_front())
                 .filter(|_| !boundary)
-                .unwrap_or((now_millis(), None, None));
+                .unwrap_or((now, None, None));
             let entry = SessionEntry {
                 compaction_boundary: boundary,
                 entry_id: next_id,

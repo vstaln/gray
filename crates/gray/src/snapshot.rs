@@ -425,16 +425,23 @@ pub(crate) async fn redo(session: Option<&str>, len: usize) -> Option<Redo> {
         let repo = undone.turns.first().map(|t| t.repo.clone());
         let back = undone.files.clone();
         let result = tokio::task::spawn_blocking(move || {
+            let (mut done, mut failed) = (0, None);
             if let Some(repo) = repo {
-                restore(&repo, &before, &back)?;
+                for file in &back {
+                    match restore(&repo, &before, std::slice::from_ref(file)) {
+                        Ok(()) => done += 1,
+                        Err(e) => failed = failed.or(Some(e.to_string())),
+                    }
+                }
             }
-            anyhow::Ok(back.len())
+            (done, failed)
         })
-        .await
-        .map_err(anyhow::Error::from)
-        .and_then(|r| r);
+        .await;
         match result {
-            Ok(n) => files = n,
+            Ok((done, failed)) => {
+                files = done;
+                error = failed;
+            }
             Err(e) => error = Some(e.to_string()),
         }
     }
