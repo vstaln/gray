@@ -2,46 +2,40 @@
 
 ## [Unreleased]
 
-### Added
-- **Fast mode in the desktop app.** Models that offer it have a Fast switch in the Effort menu.
-- **The desktop app draws the Gray logo while a chat loads.** Turn it off in Settings to get the small spinner back.
-- **Hide any part of the desktop app you don't use.** Settings > Layout has a switch for each button in the message box, the lines around it, the logo, the folder row and the tab buttons.
-- **The computer stays awake while the desktop app is running a reply.** The screen may still turn off, and the hold ends a minute after the last reply. Turn it off in Settings. Linux needs `systemd-inhibit` or `elogind-inhibit`.
-- **Show or fold every step in a chat with Ctrl+Shift+O** (Cmd+Shift+O on macOS) in the desktop app. It replaces the palette's "Toggle all steps" and can be given another shortcut.
-- **Up and Down in the desktop app go through the messages of the chat you are in.** Settings can switch them back to the messages of every chat, and Ctrl+R still searches them all.
-- **A very large paste becomes an attached file in the desktop app,** so the message box stays usable. This happens from 32 KiB, or when the message would pass 120,000 characters. Ctrl+Shift+V (Cmd+Shift+V on macOS) pastes the text into the box instead.
-- **A project can have a setup command for new worktrees,** such as `pnpm install`. Set it from a chat's right-click menu or the palette under "Worktree setup command…". The desktop app runs it before the first message is sent, and Skip stops waiting for it.
-- **Mermaid diagrams in replies are drawn in the desktop app,** in the colours of the theme. Choose Source under a diagram to read and copy its text.
-
-### Changed
-- **The line above a finished reply in the desktop app is shorter.** Icons with counts replace the long sentence, which shows when you point at them. The cache miss note is quieter and rounds the cost to cents.
-- **The desktop app says what a monitor is watching.** Its description and running time sit above the message box, in place of "1 monitor" below it. Click it for the output and a Stop button.
-
 ## [0.3.0] - 2026-12-25
 
 ### Added
+- **A desktop app for Linux and macOS.** Chats with tabs and split panes, subagents, goals, routines, a Changes pane for staging and committing, and chats that work in their own Git worktree. The macOS app is not signed by Apple; the README says how to open it.
+- **Steps in the desktop app fold into one line that says what was done**, like `2 thoughts, 5 commands, 3 files read`. It opens in place, and a finished reply shows the same counts as icons; point at them for the full sentence. Tools are folded by default, and Settings can list them instead.
 - **The desktop app shows which files a reply changed** and can undo them after asking.
 - **Snooze a chat in the desktop app** until later today, tomorrow or next week.
 - **Set a half-written message aside with Ctrl+S** and bring it back later, even after a restart.
 - **Open a project or file in your editor,** and add selected command output to your message.
-- **The desktop app can be downloaded for Linux and macOS.**
 - **Pictures the model looks at show in the chat.** The desktop app draws them under the step that opened them, live and in old chats. Click one to open it.
 - **Antigravity models show the Antigravity logo** beside the message box, and the Claude and Antigravity logos are in their own colors.
 - **Plugin timers in the desktop app take any number.** A setting with a time shows a box for it next to its switch.
 - **The desktop app can run chats on another machine over SSH.** Choose the folder button, then "Add a machine". A turn keeps running there when the connection drops or the window closes, and the window catches up when it is back. The other machine needs this version of gray.
 - **`gray serve` keeps those chats running.** The desktop app starts it over SSH when it is needed, it opens no network port, and it ends by itself when nothing is running.
-- **A desktop app.** Chats with tabs and split panes, subagents, goals, routines, a Changes pane for staging and committing, and chats that work in their own Git worktree.
 - **Chats on another machine can be renamed, copied, exported, forked and given attachments,** and their subagents can be watched, messaged and stopped.
 - **Plugins can fill an `@` list in the input box** with the `input/mention` hook. The essentials plugin uses it to pick files and folders.
 - **Neon's AI Gateway works with tools.** OpenAI models use its Responses endpoint, and the other models use chat completions.
 - **Plugins can start a new conversation** with `host/new_session`.
 - **`gray -p --trajectory FILE` records the run** as an ATIF 1.7 file, the format Harbor and the Harness Leaderboard read. The file is replaced after every tool call, so a run that is killed keeps its steps.
+- **Fast mode in the desktop app.** Models that offer it have a Fast switch in the Effort menu.
+- **The desktop app draws the Gray logo while a chat loads.** Turn it off in Settings to get the small spinner back.
+- **Hide any part of the desktop app you don't use.** Settings > Layout has a switch for each button in the message box, the lines around it, the logo, the folder row and the tab buttons.
+- **The computer stays awake while the desktop app is running a reply.** The screen may still turn off, and the hold ends a minute after the last reply. Turn it off in Settings. Linux needs `systemd-inhibit` or `elogind-inhibit`.
+- **Show or fold every step in a chat with Ctrl+Shift+O** (Cmd+Shift+O on macOS) in the desktop app. The shortcut can be changed.
+- **Up and Down in the desktop app go through the messages of the chat you are in.** Settings can switch them back to the messages of every chat, and Ctrl+R still searches them all.
+- **A very large paste becomes an attached file in the desktop app,** so the message box stays usable. This happens from 32 KiB, or when the message would pass 120,000 characters. Ctrl+Shift+V (Cmd+Shift+V on macOS) pastes the text into the box instead.
+- **A project can have a setup command for new worktrees,** such as `pnpm install`. Set it from a chat's right-click menu or the palette under "Worktree setup command…". The desktop app runs it before the first message is sent, and Skip stops waiting for it.
+- **Mermaid diagrams in replies are drawn in the desktop app,** in the colours of the theme. Choose Source under a diagram to read and copy its text.
+- **The desktop app says what a monitor is watching.** Its description and running time sit above the message box. Click it for the output and a Stop button.
 
 ### Changed
 - **`/continue` stays in the same chat.** Earlier messages remain on screen, but only a short note is sent to the model from then on. In a blank chat it reopens the chat it continues. Needs the matching essentials plugin.
-- **Steps in the desktop app fold into one line that says what was done**, like `2 thoughts, 5 commands, 3 files read`. It opens in place, so the chat no longer jumps, and finished replies show the same counts. Tools are now folded by default; Settings can still list them.
 - **Running commands are easier to read.** A script is titled by the command it runs instead of the file it writes first, and a command that only writes a file reads `Wrote notes.md`. Live output sits behind a thin line in a lighter gray, and long times read `18m 40s` instead of `1120.8s`. The speed is hidden while a command runs, because the model is not writing then.
-- **Long chat lists and large chats open much faster.** Saved chat summaries are kept between runs instead of being read again from every file.
+- **Long chat lists and large chats open much faster.** Saved chat summaries are kept between runs instead of being read again from every file, and runs started by subagents are skipped after their first line.
 - **Ctrl+B moves running commands to the background.** The turn carries on at once, and you hear when the command ends. `/jobs` now shows the command itself, opens its live output with enter and stops it with `u`.
 - **`gray --bare` stops a command after 300 seconds unless it asks for longer.** There was no limit before, so one stuck command could hang a whole run.
 - **Shortened output keeps more of the beginning.** One third now comes from the start and two thirds from the end, instead of one tenth and nine tenths, so first errors stay visible.
@@ -57,7 +51,6 @@
 - **The voice waveform is mirrored and has twice the detail.** It fades at both ends and glows brighter the louder you speak. With text already in the input box, it gets its own row below the text instead of being squeezed against the edge.
 
 ### Fixed
-- **The recap works in the desktop app.** The window never told plugins that you had come back, so the setting did nothing there.
 - **Parallel Bash commands no longer race to set the next working directory.** A single command still remembers `cd`. In `--bare`, every command starts in the original directory.
 - **Restoring or deleting project rules updates the conversation.** Gray used to ignore a restored rule if it had appeared anywhere earlier in the chat.
 - **`gray --bare -p` returns a quota error to the caller instead of waiting for a reset.** Temporary rate limits still retry.
@@ -82,6 +75,14 @@
 - **A long run survives when its summary does not fit either.** The request for the summary could overflow like the conversation it was meant to shorten, and the run ended. Long blocks in it are now cut until it fits.
 - **`gray -p` asks again after an empty reply,** at most twice, instead of failing.
 - **The chosen effort is kept when a provider rejects the extra reasoning fields.** Only those fields are dropped now, and `reasoning_effort` stays unless it is refused as well.
+- **A long error from a plugin provider no longer crashes the turn** when it is cut in the middle of a character.
+- **`/plugin install` no longer installs an unverified community plugin without asking.** It stops and names the command that accepts the risk.
+- **The plugin scanner reads every file.** A plugin with many harmless findings could hide a serious one in a later file.
+- **`/redo` repairs an `/undo` that failed partway,** so files that had already changed are put back.
+- **Deleting or pruning a chat also deletes its saved system prompt and account name.**
+- **A composer action that prints a lot no longer hangs.** Its output is read while it runs.
+- **Programs that drive Gray over stdio get one final result for every request,** including commands and empty prompts sent during a turn.
+- **Stdio clients are told when a compaction ends without a summary,** with a `compact_skipped` row, instead of waiting for ever.
 
 ### Removed
 - **Lean mode is no longer a setting.** It was already the default. `--lean` is still accepted and does nothing; the `lean` config field and `GRAY_LEAN` are ignored.
