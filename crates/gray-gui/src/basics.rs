@@ -6,9 +6,10 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable, Sizable, v_flex};
 use gpui_kit::*;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::app::{Act, Gray};
+use crate::editor;
 use crate::prefs::{gray_home, read_object, write_object};
 use crate::settings::{row, section};
 use crate::theme::Ink;
@@ -23,7 +24,7 @@ const fn basic(key: &'static str, title: &'static str, usual: bool) -> Basic {
     Basic { key, title, usual }
 }
 
-const ENGINE: [Basic; 4] = [
+const ENGINE: [Basic; 5] = [
     basic(
         "commit_attribution",
         "Add a Co-Authored-By line to commits",
@@ -35,6 +36,7 @@ const ENGINE: [Basic; 4] = [
         "Background compaction after a restart",
         true,
     ),
+    basic("cache_warming", "Keep the cache warm in idle chats", true),
     basic("intro", "Play the intro", true),
 ];
 
@@ -128,6 +130,19 @@ impl Gray {
                 .collect()
         };
         let engine = rows(&ENGINE);
+        let after = self.prefs.notify_after();
+        let waits = [
+            ("All", 0),
+            ("Over 1 minute", 60),
+            ("Over 5 minutes", 300),
+        ]
+        .map(|(name, secs)| {
+            let act = Act::Set(vec!["notify_after"], Some(json!(secs)));
+            (name.to_string(), secs == after, act)
+        })
+        .to_vec();
+        let told = self.prefs.notify() || self.prefs.flag(&["sound"], false);
+        let editors = editor::installed();
         let version = concat!("Version ", env!("CARGO_PKG_VERSION"));
         v_flex()
             .child(section("Gray", ink))
@@ -149,6 +164,30 @@ impl Gray {
                 ),
                 ink,
             ))
+            .children(told.then(|| {
+                row(
+                    "Replies to notify about",
+                    self.segments("notify_after".into(), waits, ink, cx),
+                    ink,
+                )
+            }))
+            .child(row(
+                "Start new chats in a worktree",
+                self.switch(
+                    "Start new chats in a worktree",
+                    vec!["isolate"],
+                    self.prefs.flag(&["isolate"], false),
+                    cx,
+                ),
+                ink,
+            ))
+            .children((editors.len() > 1).then(|| {
+                row(
+                    "Open files in",
+                    self.options(vec!["editor"], self.prefs.editor(), &editors, ink, cx),
+                    ink,
+                )
+            }))
             .child(row(
                 "Warn before sending a large chat again",
                 self.switch(

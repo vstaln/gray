@@ -364,6 +364,9 @@ fn defaults() -> Map<String, Value> {
         "zoom": 100,
         "notify": true,
         "sound": false,
+        "notify_after": 0,
+        "isolate": false,
+        "editor": "auto",
         "warn_cold": true,
         "keep_awake": true,
         "loading_logo": true,
@@ -683,6 +686,45 @@ impl Prefs {
             out.extend(pages::all().into_iter().map(|p| p.id));
         }
         out
+    }
+
+    pub fn notify_after(&self) -> u64 {
+        self.at(&["notify_after"]).as_u64().unwrap_or_default()
+    }
+
+    pub fn editor(&self) -> &str {
+        self.at(&["editor"]).as_str().unwrap_or("auto")
+    }
+
+    pub fn meet_pages(&mut self) -> Result<(), String> {
+        let ids = |key: &str| -> Option<Vec<String>> {
+            Some(crate::actions::texts(&json!(
+                self.at(&["sidebar", key]).as_array()?
+            )))
+        };
+        let Some(mut items) = ids("items") else {
+            return Ok(());
+        };
+        let known = ids("known");
+        let mut met = known.clone().unwrap_or_default();
+        for page in pages::all() {
+            if met.contains(&page.id) {
+                continue;
+            }
+            if known.is_some() && !items.contains(&page.id) {
+                items.push(page.id.clone());
+            }
+            met.push(page.id);
+        }
+        if known.as_ref() == Some(&met) {
+            return Ok(());
+        }
+        let mut saved = Self::load()?;
+        saved.put(&["sidebar", "items"], Some(json!(items)));
+        saved.put(&["sidebar", "known"], Some(json!(met)));
+        write_object(&path(), &saved.own)?;
+        *self = saved;
+        Ok(())
     }
 
     pub fn order(&self, area: &str, parts: &[Part]) -> Vec<String> {

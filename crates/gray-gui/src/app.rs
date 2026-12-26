@@ -410,6 +410,7 @@ pub enum Act {
     PageSub(String, Vec<String>),
     PagePick(String, Vec<String>, bool),
     PageRun(String, String),
+    PageTerminal(String),
     PageFold(String),
     PageAgain(String),
     Draft(String),
@@ -601,6 +602,8 @@ pub struct Gray {
     pub sign_ins: Vec<String>,
     pub command_args: HashMap<String, Vec<(String, String)>>,
     command_stamps: Vec<(PathBuf, Option<std::time::SystemTime>)>,
+    programs: Vec<Option<SystemTime>>,
+    rebuilt: Vec<Option<SystemTime>>,
     pub unconfigured: bool,
     pub search: Entity<InputState>,
     pub look_name: Entity<InputState>,
@@ -1079,6 +1082,8 @@ impl Gray {
             sign_ins: Vec::new(),
             command_args: HashMap::new(),
             command_stamps: prefs::command_stamps(),
+            programs: update::programs(),
+            rebuilt: Vec::new(),
             left: None,
             unconfigured: false,
             search,
@@ -1203,9 +1208,10 @@ impl Gray {
                 let looked = cx.background_executor().spawn(async move {
                     let mut wakes = wakes;
                     wakes.read();
-                    (prefs::stamps(), local.then(prefs::command_stamps), wakes)
+                    let commands = local.then(prefs::command_stamps);
+                    (prefs::stamps(), commands, update::programs(), wakes)
                 });
-                let (stamps, commands, read) = looked.await;
+                let (stamps, commands, programs, read) = looked.await;
                 wakes = read;
                 let ticked = this.update_in(cx, |this, window, cx| {
                     if before == this.stamps && stamps != before {
@@ -1218,8 +1224,11 @@ impl Gray {
                         && stamps != this.command_stamps
                     {
                         this.command_stamps = stamps;
+                        this.replug(window, cx);
                         this.load_commands(cx);
+                        cx.notify();
                     }
+                    this.tell_rebuilt(programs, window, cx);
                     let minute = model::now() / 60_000;
                     let turned = std::mem::replace(&mut this.minute, minute) != minute;
                     let mut moved = this.wake_snoozed(cx);
@@ -1610,10 +1619,7 @@ impl Gray {
         }
         self.broken = broken;
         (self.skins, self.torn) = theme::skins(&self.prefs, &self.skins);
-        self.plugins = plugins::list();
-        self.offers = plugins::offers();
-        actions::reload(cx);
-        pages::reload();
+        self.replug(window, cx);
         self.fill_fields(window, cx);
         for dark in [true, false] {
             let id = self.prefs.theme(dark);
@@ -1638,6 +1644,34 @@ impl Gray {
         self.side_list.remeasure();
         self.sync(cx);
         cx.refresh_windows();
+    }
+
+    fn replug(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.plugins = plugins::list();
+        self.offers = plugins::offers();
+        actions::reload(cx);
+        pages::reload();
+        if let Err(e) = self.prefs.meet_pages() {
+            complain(e, window, cx);
+        }
+    }
+
+    fn tell_rebuilt(
+        &mut self,
+        programs: Vec<Option<SystemTime>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let settled = self.rebuilt == programs;
+        self.rebuilt = programs;
+        if settled
+            && self.rebuilt != self.programs
+            && self.rebuilt.iter().all(Option::is_some)
+            && !self.busy.contains("update")
+        {
+            self.programs.clone_from(&self.rebuilt);
+            self.offer_restart("Gray was updated.", window, cx);
+        }
     }
 
     fn tell_torn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2165,6 +2199,7 @@ impl Gray {
                     let said = Notification::new().message("Gray is up to date.");
                     return window.push_notification(said, cx);
                 }
+                this.programs = update::programs();
                 this.offer_restart("Gray was updated.", window, cx);
             });
         })
@@ -2481,6 +2516,7 @@ impl Gray {
             .map(|c| (c.model.clone(), c.provider.clone(), c.effort.clone()))
             .unwrap_or_default();
         let twin = self.convs.iter().any(|c| c.blank() && c.cwd == cwd);
+        let isolate = self.prefs.flag(&["isolate"], false) && worktree::of(&cwd).is_none();
         self.convs.push(Conv {
             key,
             cwd,
@@ -2488,6 +2524,7 @@ impl Gray {
             provider,
             effort,
             twin,
+            isolate,
             fresh: true,
             ..Conv::default()
         });
@@ -3407,8 +3444,12 @@ impl Gray {
                 self.put_back(key, unsent, window, cx);
                 self.after_turn(key, ok && !interrupted && !broke, window, cx);
                 if !interrupted && !self.known(key).is_some_and(|c| c.running) {
-                    let said = if ok && !broke { "Finished" } else { "Failed" };
-                    self.tell(key, said.into(), window, cx);
+                    let done = ok && !broke;
+                    let took = self.known(key).and_then(|c| c.turns.last()?.duration);
+                    if !done || took.unwrap_or_default() >= self.prefs.notify_after() * 1000 {
+                        let said = if done { "Finished" } else { "Failed" };
+                        self.tell(key, said.into(), window, cx);
+                    }
                 }
             }
             "result" => {
@@ -4911,6 +4952,7 @@ impl Gray {
             }
             Act::PageDo(id, argv, sure) => self.page_do(id, argv, sure, window, cx),
             Act::PageEdit(id, argv, text, hint) => self.page_edit(id, argv, text, hint, window, cx),
+            Act::PageTerminal(line) => self.type_in_terminal(format!("{line}\r"), window, cx),
             Act::PageSub(id, argv) => self.page_sub(id, argv, window, cx),
             Act::PagePick(id, argv, folder) => self.page_pick(id, argv, folder, window, cx),
             Act::PageRun(chat, line) => self.page_run_in(chat, line, window, cx),
@@ -5313,7 +5355,15 @@ impl Gray {
                 }
                 self.refocus(window, cx);
             }
-            Act::Set(at, value) => self.save(&at, value, window, cx),
+            Act::Set(at, value) => {
+                self.save(&at, value, window, cx);
+                if at == ["isolate"] {
+                    let on = self.prefs.flag(&["isolate"], false);
+                    for conv in self.convs.iter_mut().filter(|c| c.blank()) {
+                        conv.isolate = on && worktree::of(&conv.cwd).is_none();
+                    }
+                }
+            }
             Act::Wear(id, dark) => self.wear(&id, dark, window, cx),
             Act::Theme(what) => self.themed(what, window, cx),
             Act::Basic(key, on) => {

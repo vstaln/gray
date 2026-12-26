@@ -4,7 +4,7 @@ use std::time::SystemTime;
 
 use crate::engine;
 
-fn programs() -> Vec<Option<SystemTime>> {
+pub fn programs() -> Vec<Option<SystemTime>> {
     let gray = PathBuf::from(engine::binary());
     let path = std::env::var_os("PATH").unwrap_or_default();
     let gray = std::env::split_paths(&path)

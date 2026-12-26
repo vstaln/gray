@@ -125,6 +125,9 @@ alone.
 | `warn_cold` | warn before sending a large chat again at full price | `true` |
 | `keep_awake` | keep the computer from sleeping while a reply runs on it, and for a minute after; the screen may still turn off; not available on Windows | `true` |
 | `notify` | a desktop notification when a turn finishes, fails or asks while the window is not focused | `true` |
+| `notify_after` | how many seconds a reply must take before you are told it finished; failures and questions always tell you | `0` |
+| `isolate` | start new chats in a Git project in their own worktree | `false` |
+| `editor` | the program files and folders open in, such as `zed`, `cursor` or `code`; `auto` uses `$VISUAL`, `$EDITOR` or the computer's default | `auto` |
 | `usage.shown` | show how much of your subscription is left: in the context card, and in the message box when under 20% is left | `true` |
 | `usage.limits` | which limit to show, by provider, e.g. `{"claude": "five_hour"}`; the lowest one otherwise | `{}` |
 | `usage.count` | `left` or `used` | `left` |
@@ -132,6 +135,7 @@ alone.
 | `usage.resets` | show the time until that limit resets | `false` |
 | `sidebar.side` | `left`, `right` | `left` |
 | `sidebar.items` | ordered list of `main` (one chat that always stays the same), `inbox`, `new`, `search`, `projects`, `plugins` or any slash command; what is left out is hidden | `main`, `new`, `search`, `plugins` |
+| `sidebar.known` | plugin pages Gray has already offered in a changed sidebar; a page missing here is added to `sidebar.items` once | kept by Gray |
 | `sidebar.group` | `date`, `project`, `none` | `date` |
 | `sidebar.icons` | icons beside the sidebar items | `true` |
 | `sidebar.files` | show the files of the open folder below the sessions | `false` |

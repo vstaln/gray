@@ -17,6 +17,35 @@ const KNOWN: [&str; 7] = [
 ];
 const PLAIN: [&str; 3] = ["gnome-text-editor", "kate", "gedit"];
 
+const TITLES: [(&str, &str); 10] = [
+    ("zed", "Zed"),
+    ("zeditor", "Zed"),
+    ("cursor", "Cursor"),
+    ("code", "VS Code"),
+    ("codium", "VSCodium"),
+    ("windsurf", "Windsurf"),
+    ("subl", "Sublime Text"),
+    ("gnome-text-editor", "Text Editor"),
+    ("kate", "Kate"),
+    ("gedit", "gedit"),
+];
+
+pub fn installed() -> Vec<(&'static str, &'static str)> {
+    let mut out = vec![("Automatic", "auto")];
+    for (program, title) in TITLES {
+        if found(program) && !out.iter().any(|(t, _)| *t == title) {
+            out.push((title, program));
+        }
+    }
+    out
+}
+
+fn chosen(program: &str, target: &Path) -> bool {
+    let listed = TITLES.iter().any(|(p, _)| *p == program);
+    let opens = !target.is_dir() || KNOWN.contains(&program);
+    listed && opens && found(program) && start(program, &[], target)
+}
+
 fn found(program: &str) -> bool {
     let dirs = env::var_os("PATH").unwrap_or_default();
     Path::new(program).is_file() || env::split_paths(&dirs).any(|d| d.join(program).is_file())
@@ -137,7 +166,8 @@ impl Gray {
         if !path.exists() {
             return complain(format!("{} no longer exists.", path.display()), window, cx);
         }
-        if !(asked(path) || preferred(path) || known(path)) {
+        let wanted = chosen(self.prefs.editor(), path);
+        if !(wanted || asked(path) || preferred(path) || known(path)) {
             if !cfg!(target_os = "macos") && !found("xdg-open") {
                 return complain("No app was found to open this.".into(), window, cx);
             }

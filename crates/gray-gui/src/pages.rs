@@ -1053,6 +1053,11 @@ impl Gray {
             Act::PageEdit(page.into(), argv, text.into(), hint)
         } else if let (Some(chat), Some(line)) = (run["chat"].as_str(), run["line"].as_str()) {
             Act::PageRun(chat.into(), line.into())
+        } else if let Some(line) = action["terminal"].as_str() {
+            if line.contains(char::is_control) {
+                return None;
+            }
+            Act::PageTerminal(line.into())
         } else if let Some(folder) = action["folder"].as_str() {
             Act::Folder(folder.into())
         } else if let Some(pick) = action["pick"].as_str() {

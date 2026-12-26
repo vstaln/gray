@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+- **Plugin pages can open the terminal** with a `terminal` action, for setup that asks questions.
+- **More settings in the desktop app:** the editor files open in, how long a reply must take before you are notified, new chats that start in a worktree, and keeping the cache warm in idle chats.
+- **The desktop app offers to restart when a new build is installed** while it is open.
+
+### Fixed
+- **Pages from newly installed plugins show up in a sidebar you have customised.** Pages you removed stay removed.
+- **Plugin pages, buttons and settings update without a restart** when the plugin changes them.
+
 ## [0.3.0] - 2026-12-25
 
 ### Added
