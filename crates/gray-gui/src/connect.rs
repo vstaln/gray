@@ -255,6 +255,12 @@ impl Gray {
     fn ask_join(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.picker = None;
         self.open_picker(Kinds::Connect, window, cx);
+        let address = self.joining.as_ref().filter(|j| j.ask == Ask::Address);
+        if let Some(typed) = address.and_then(|j| j.base.clone()) {
+            self.search
+                .update(cx, |s, cx| s.set_value(typed.clone(), window, cx));
+            self.narrow(&typed, cx);
+        }
     }
 
     pub fn disconnect(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {

@@ -3572,7 +3572,7 @@ impl Gray {
         self.seek(&query, cx);
     }
 
-    fn narrow(&mut self, query: &str, cx: &mut Context<Self>) {
+    pub fn narrow(&mut self, query: &str, cx: &mut Context<Self>) {
         let recents = self.recents();
         let near = self.on_this_computer();
         if let Some(picker) = &mut self.picker {
