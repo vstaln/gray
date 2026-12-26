@@ -39,7 +39,7 @@ turn, `{"steered": true}` if the running turn consumed them, or
 | type | fields | behavior |
 |------|--------|----------|
 | `prompt` | `text`, `attachments?` | a turn, like typing in the REPL (`@mentions` resolve the same way) |
-| `command` | `line` | any slash command through the real dispatcher; `/` added if missing; output as `say` |
+| `command` | `line`, `pick?` | any slash command through the real dispatcher; `/` added if missing; optional `pick` passes `--pick <id>`; output as `say`, `picker`, or `panel` |
 | `steer` | `text`, `attachments?` | queue input for the running turn |
 | `unqueue` | `requests` | take queued inputs back by the ids that sent them; `removed` lists the ones not used yet |
 | `interrupt` | — | cancel the running turn, as SIGINT does |
@@ -48,16 +48,17 @@ turn, `{"steered": true}` if the running turn consumed them, or
 | `list_models` | `live?` | the catalog schema of `gray --dump-models`, with this session's effort levels |
 | `connect` | `provider` or `base_url`, `key?` | connect a provider from the catalog's `offers`, or a server at `base_url`, without switching to it; answers with the connected `provider`, or with `needs`: `key` (ask again with one) or `terminal` (`run` = the sign-in command to run in a terminal); a browser sign-in can take 5 minutes |
 | `disconnect` | `provider` | forget a connected provider's key or sign-in |
-| `set_model` | `provider?`, `model?`, `effort?` | `/models` semantics, incl. variant suffixes and clamping; at least one field |
+| `set_model` | `provider?`, `model?`, `effort?`, `fast?` | `/models` semantics, incl. variant suffixes and clamping; at least one field. `fast` is saved as the default, like `effort` |
 | `status` | — | session/model/context/usage snapshot, `turn_in_flight`, `queued_inputs`, `cache_ttl_ms`, `cache_left_ms`, `statuses` |
 | `list_sessions` | `all?`, `limit?` | saved sessions for this cwd, newest first |
 | `history` | `session?` | a saved session as ordered `items` (`user`, `thinking`, `text`, `tool`, `relay`, `report`, `notice`, `compacted`, `turn_end` with `interrupted` when the turn was stopped), compacted turns included, with your `context_window?`, `cache_ttl_ms` and `cache_left_ms`; reads the file without opening the session |
 | `resume` | `session`, `last?`, `all?` | `/resume` through the real handler |
 | `rewind` | `text`, `skip?`, `files?`, `ask?` | `/undo` back to a chosen message, dropping it and everything after it; see Rewind |
-| `jobs` | — | running background jobs, also during a turn: `jobs` = `[{id, command, elapsed_ms, stopping, log, output}]`, where `command` is the shell line without setup steps and `output` is the end of the log |
-| `stop_job` | `job` | stop one running background job, also during a turn; fails if it is not running |
+| `jobs` | — | running background jobs and what plugins are watching, also during a turn: `jobs` = `[{id, command, elapsed_ms, stopping, log?, output, title?, status?}]`, where a watch has a `title` and the key of the `statuses` entry that counts it, `command` is the shell line without setup steps and `output` is the end of the log |
+| `stop_job` | `job` | stop one running background job or watch, also during a turn; fails if it is not running |
 | `accounts` | `live?`, `provider?` | the accounts behind each installed provider, also during a turn: `providers` = `[{id, provider, name, strategy, pinned, ambient, add, error?, accounts}]`, where each account has its `label`, `email`, `org`, `plan`, `serving`, `pinned`, `cooling`, `cooling_until`, `signed_out`, `error`, `checked_at` and quota `windows`; without `live` the windows are the last ones seen, with it each provider is asked, which can take 25 s |
 | `account` | `provider`, `action`, `value?` | change one provider's accounts, also during a turn: `provider` is an `id` from `accounts`; `action` is `use` (pin the account `value`), `auto` (drop the pin), `strategy` (`fill_first` or `least_used`) or `remove`; answers with that provider's `providers` row |
+| `chat_account` | `provider`, `account?` | the account this chat uses, saved with it, also during a turn and from the next request on: `provider` is an `id` from `accounts` whose row has `per_chat`, `account` one of its labels; without `account` the chat goes back to the provider's own choice, which also serves while the chat's account cannot; answers with `account` = `{provider, label}` or null, as `hello`, `status` and `history` do |
 | `returned` | `away_secs` | the user came back to the window after this long; plugins hear it as `user_return` |
 | `shutdown` | — | graceful exit: hooks then shell tasks; `quit` is an alias |
 
@@ -81,10 +82,13 @@ Turn-local events carry `turn_id` + `req`; ambient ones carry `req: null`.
 | `statuses` | `statuses` = `{key: text}`, what plugins put in the status line; sent when one changes |
 | `cache` | `cache_left_ms`; sent when a plugin renewed the idle prompt cache |
 | `steered` | `text`, `items` (the text as `history` items) |
-| `compacting` | earlier messages are being summarized |
+| `compacting` | earlier messages are being summarized; ends with `compacted` or `compact_skipped` |
 | `compacted` | `tokens_before/after`, `messages_before/after`, `reason`, `summary` |
+| `compact_skipped` | the last `compacting` ended without a summary: it failed, was stopped or had nothing to gain, and the context is unchanged |
 | `notice` | `kind`, `cause` |
-| `say` | `level`, `text`, `kind?` — anything the REPL would print; `in_turn` repeats in the next `turn_start` `items` |
+| `say` | `level`, `text`, `kind?`, `card?` — anything the REPL would print; `in_turn` repeats in the next `turn_start` `items` |
+| `picker` | `command`, `argv`, `spec` — interactive plugin picker; answer by re-sending `command` with `pick` |
+| `panel` | `command`, `argv`, `spec` — tabbed styled plugin panel |
 | `ask` | `ask_id`, `questions` — answer with `approve` |
 | `turn_end` | `ok`, `interrupted`, `usage`, `error?` (errors arrive as `say` before it) |
 | `result` | `id`, `ok`, `error?` and the payload keys inline; `req` equals `id`, `turn_id` is set only when the result closes that turn |

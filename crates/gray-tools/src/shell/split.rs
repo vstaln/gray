@@ -1,7 +1,3 @@
-pub fn split_pipeline(cmd: &str) -> Vec<String> {
-    split(cmd)
-}
-
 fn push_seg(segs: &mut Vec<String>, cur: &mut String) {
     let text = cur.trim().to_string();
     cur.clear();
@@ -10,7 +6,7 @@ fn push_seg(segs: &mut Vec<String>, cur: &mut String) {
     }
 }
 
-fn split(cmd: &str) -> Vec<String> {
+pub fn split_pipeline(cmd: &str) -> Vec<String> {
     let chars: Vec<char> = cmd.chars().collect();
     let n = chars.len();
     let mut segs: Vec<String> = Vec::new();

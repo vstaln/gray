@@ -371,16 +371,20 @@ pub(crate) async fn undo(
         }
         let result = tokio::task::spawn_blocking(move || {
             let before = capture_in(&work[0].repo)?;
-            for turn in work.iter().rev() {
-                restore(&turn.repo, &turn.start, &turn.files)?;
-            }
-            anyhow::Ok(before)
+            let restored = work
+                .iter()
+                .rev()
+                .try_for_each(|turn| restore(&turn.repo, &turn.start, &turn.files));
+            anyhow::Ok((before, restored))
         })
         .await
         .map_err(anyhow::Error::from)
         .and_then(|r| r);
         match result {
-            Ok(tree) => before = Some(tree),
+            Ok((tree, restored)) => {
+                before = Some(tree);
+                error = restored.err().map(|e| e.to_string());
+            }
             Err(e) => error = Some(e.to_string()),
         }
     }

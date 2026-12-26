@@ -388,7 +388,7 @@ pub(crate) async fn list_sessions(v: &Value, id: &Value) -> anyhow::Result<()> {
                 Some(std::env::current_dir()?)
             };
             store
-                .latest_where(cwd, limit as usize, |s| {
+                .latest_chats(cwd, limit as usize, |s| {
                     !crate::resume::is_empty_session(s) && !crate::resume::is_auxiliary_session(s)
                 })
                 .await
