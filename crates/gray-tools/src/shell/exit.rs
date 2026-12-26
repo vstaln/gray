@@ -31,10 +31,12 @@ pub fn exit_report(
         }
         (None, None) => (1, "exit unknown".to_string()),
     };
-    let note = if effective == 0 {
-        masked_note(command, pipe_stages)
-    } else {
-        None
+    let note = match effective {
+        0 => masked_note(command, pipe_stages),
+        255 if kills_remote_shell(command) => Some(
+            "exit 255: over ssh, `pkill -f` also matches the remote shell that runs it and drops the connection; write the pattern as `[n]ame`".to_string(),
+        ),
+        _ => None,
     };
     let answer = (effective == 1)
         .then(|| answered_no(command, pipe_stages, silent))
@@ -48,6 +50,16 @@ pub fn exit_report(
         note,
         code: effective,
     }
+}
+
+fn kills_remote_shell(command: &str) -> bool {
+    let words: Vec<&str> = command
+        .split(|c: char| c.is_whitespace() || matches!(c, '\'' | '"' | ';' | '&' | '|'))
+        .collect();
+    words.contains(&"ssh")
+        && words
+            .windows(2)
+            .any(|w| w[0] == "pkill" && w[1].starts_with('-') && w[1].contains('f'))
 }
 
 fn signal_name(sig: i32) -> String {

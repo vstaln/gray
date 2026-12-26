@@ -1,0 +1,3 @@
+setup = 'mkdir -p app/src && touch app/src/main.py'
+calls = ['cd app/src && ls', 'ls']
+want = ['main\.py']

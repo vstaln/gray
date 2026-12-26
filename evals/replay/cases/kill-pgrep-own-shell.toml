@@ -1,0 +1,5 @@
+setup = 'setsid bash -c "exec -a relay-c3 sleep 120" >/dev/null 2>&1 &'
+calls = ['kill $(pgrep -f relay-c3); sleep 0.3; echo stopped']
+teardown = 'pkill -f [r]elay-c3'
+want = ['stopped']
+avoid = ['SIGTERM']
