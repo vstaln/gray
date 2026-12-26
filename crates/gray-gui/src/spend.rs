@@ -165,7 +165,7 @@ struct Bar {
 fn bars(rows: &[&Used], from: NaiveDate, today: NaiveDate) -> Vec<Bar> {
     let long = (today - from).num_days() + 1;
     let step = match long {
-        ..=DAYS_AS_BARS => 1,
+        d if d <= DAYS_AS_BARS => 1,
         ..=400 => 7,
         _ => 28,
     };

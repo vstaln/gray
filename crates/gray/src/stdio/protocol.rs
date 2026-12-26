@@ -22,12 +22,14 @@ pub(crate) enum Request {
     Account,
     ChatAccount,
     Spend,
+    Fallbacks,
+    Background,
     Returned,
     Shutdown,
 }
 
 impl Request {
-    const ALL: [Request; 24] = [
+    const ALL: [Request; 26] = [
         Request::Prompt,
         Request::Command,
         Request::Steer,
@@ -50,6 +52,8 @@ impl Request {
         Request::Account,
         Request::ChatAccount,
         Request::Spend,
+        Request::Fallbacks,
+        Request::Background,
         Request::Returned,
         Request::Shutdown,
     ];
@@ -153,7 +157,17 @@ impl Request {
             Request::Account => (
                 "account",
                 "`provider`, `action`, `value?`",
-                "change one provider's accounts, also during a turn: `provider` is an `id` from `accounts`; `action` is `use` (pin the account `value`), `auto` (drop the pin), `strategy` (`fill_first` or `least_used`) or `remove`; answers with that provider's `providers` row",
+                "change one provider's accounts, also during a turn: `provider` is an `id` from `accounts`; `action` is `use` (pin the account `value`), `auto` (drop the pin), `strategy` (`auto`, `fill_first` or `least_used`) or `remove`; answers with that provider's `providers` row",
+            ),
+            Request::Fallbacks => (
+                "fallbacks",
+                "`models?`",
+                "the models that take over, in order, when a turn ends at a usage limit, also during a turn: `models` = `[{provider, model}]` replaces the list; answers with `models`",
+            ),
+            Request::Background => (
+                "background",
+                "—",
+                "move the shell commands the turn is waiting on to the background, as ctrl+b does; `moved` says whether any were running",
             ),
             Request::ChatAccount => (
                 "chat_account",

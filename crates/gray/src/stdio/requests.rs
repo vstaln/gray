@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use crate::config::Config;
 use crate::session_store::{JsonlSessionStore, default_root};
 use crate::setup::accounts;
+use crate::setup::catalog::Fallback;
 
 use super::{
     CURRENT_REQ, LAST_USAGE, Session, emit_result, emit_say, lock, mark_turn_interrupted,
@@ -131,6 +132,32 @@ pub(crate) fn account(v: Value, id: Value) {
         let read = accounts::change(provider, action, v["value"].as_str());
         answer_accounts(&id, read);
     });
+}
+
+pub(crate) fn background(id: &Value) {
+    let moved = crate::host::background_source()
+        .is_some_and(|(exec, ..)| exec.background_foreground_commands());
+    emit_result(id, true, json!({"moved": moved}));
+}
+
+fn swap_fallbacks(wanted: Option<&Value>) -> anyhow::Result<Vec<Fallback>> {
+    let path = crate::setup::saved_config_path()?;
+    let Some(wanted) = wanted else {
+        return Ok(crate::setup::load_saved_config_at(&path).fallbacks);
+    };
+    let models: Vec<Fallback> = serde_json::from_value(wanted.clone())?;
+    let _lock = crate::setup::lock_saved_config_at(&path)?;
+    let mut saved = crate::setup::load_saved_config_at(&path);
+    saved.fallbacks = models.clone();
+    crate::setup::save_saved_config_at(&path, &saved)?;
+    Ok(models)
+}
+
+pub(crate) fn fallbacks(v: &Value, id: &Value) {
+    match swap_fallbacks(v.get("models")) {
+        Ok(models) => emit_result(id, true, json!({"models": models})),
+        Err(e) => emit_result(id, false, json!({"error": format!("{e:#}")})),
+    }
 }
 
 pub(crate) fn spend(id: Value) {

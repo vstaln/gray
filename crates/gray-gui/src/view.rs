@@ -3902,36 +3902,47 @@ impl Gray {
                         .filter(|action| !order.contains(&action.id));
                     bar.children(rest.filter_map(|action| self.action_button(action, side, cx)))
                 }
-                "send" => bar.child(div().w(px(4.))).child({
-                    let idle = empty && !stop;
-                    let (icon, tip) = if stop {
-                        (GIcon::Square, "Stop")
-                    } else {
-                        (GIcon::ArrowUp, "Send")
-                    };
-                    let go = Button::new(("send", side))
-                        .flex_none()
-                        .size(px(32.))
-                        .p_0()
-                        .border_0()
-                        .rounded(ink.round)
-                        .child(pressable(icon, !idle, &ink))
-                        .accessibility_label(tip)
-                        .disabled(idle)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.at = side;
-                            if stop {
-                                this.act(Act::Stop, window, cx)
-                            } else {
-                                this.submit(window, cx)
-                            }
-                        }));
-                    div()
-                        .id(("send-tip", side))
-                        .flex_none()
-                        .tooltip(whole(tip.into()))
-                        .child(go)
-                }),
+                "send" => bar
+                    .when(conv.waits(), |bar| {
+                        bar.child(self.icon_button(
+                            ("background", side),
+                            GIcon::ArrowDown,
+                            "Move command to background",
+                            Act::Background,
+                            cx,
+                        ))
+                    })
+                    .child(div().w(px(4.)))
+                    .child({
+                        let idle = empty && !stop;
+                        let (icon, tip) = if stop {
+                            (GIcon::Square, "Stop")
+                        } else {
+                            (GIcon::ArrowUp, "Send")
+                        };
+                        let go = Button::new(("send", side))
+                            .flex_none()
+                            .size(px(32.))
+                            .p_0()
+                            .border_0()
+                            .rounded(ink.round)
+                            .child(pressable(icon, !idle, &ink))
+                            .accessibility_label(tip)
+                            .disabled(idle)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.at = side;
+                                if stop {
+                                    this.act(Act::Stop, window, cx)
+                                } else {
+                                    this.submit(window, cx)
+                                }
+                            }));
+                        div()
+                            .id(("send-tip", side))
+                            .flex_none()
+                            .tooltip(whole(tip.into()))
+                            .child(go)
+                    }),
                 id => {
                     let action = actions::all().into_iter().find(|action| action.id == id);
                     bar.children(action.and_then(|action| self.action_button(action, side, cx)))

@@ -638,6 +638,9 @@ pub static TERMINAL_FOCUSED: std::sync::atomic::AtomicBool =
 pub static INTERACTIVE_SESSION: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+pub static FALLBACK_READY: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct TurnError {
     pub kind: &'static str,

@@ -108,6 +108,7 @@ pub(crate) async fn run_prompt_turn(
     resumable: &mut bool,
 ) -> anyhow::Result<()> {
     super::session::clear_resume_trailer();
+    super::fallback::begin(&prompt_text, config);
     let shared = interactive.then(|| tui.as_ref().expect("interactive implies tui"));
     let tui_stream = shared.as_ref().map(|(s, _)| (*s).clone());
     if agent.is_none() {
@@ -509,8 +510,10 @@ pub(crate) async fn run_prompt_turn(
         initial_count = agent.messages().len();
     }
     let mut auth_relogin: Option<String> = None;
+    let mut limited = false;
     match run_result {
         Ok(_) => {
+            super::fallback::forget();
             crate::setup::catalog::record_provider_turn(config);
             *resumable = false;
             persist_turn_messages(
@@ -584,6 +587,7 @@ pub(crate) async fn run_prompt_turn(
             let msg = format_core_error(&e, &config.base_url);
             if let gray_core::error::CoreError::Quota { message, resets_in } = e.class() {
                 crate::usage_cache::note_quota(&config.provider_id, message, *resets_in);
+                limited = true;
             }
 
             let previous_key = config.api_key.clone();
@@ -659,6 +663,7 @@ pub(crate) async fn run_prompt_turn(
             connect: slot.connect.clone(),
         }
     };
+    let switched = model_switch.picked || model_switch.removed;
     super::handlers::apply_turn_model_switch(
         model_switch,
         config,
@@ -676,6 +681,24 @@ pub(crate) async fn run_prompt_turn(
         && let Some(id) = auth_relogin
     {
         *pending_command = Some(ReplCommand::ProviderLogin(id));
+    }
+    if limited
+        && !switched
+        && super::fallback::take_over(
+            config,
+            cwd,
+            agent_slot,
+            tui_stream.as_ref(),
+            turn_session_id.as_deref(),
+        )
+        .await
+        && pending_command.is_none()
+    {
+        if let Some(t) = &tui_stream {
+            let mut t = t.lock().expect("tui lock");
+            t.push_user_prompt(super::fallback::CONTINUE, &[], true);
+        }
+        *pending_command = Some(ReplCommand::Prompt(super::fallback::CONTINUE.into()));
     }
     let _ = crate::host::take_new_session(None);
     crate::term_signals::turn_end(cwd);

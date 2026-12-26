@@ -880,6 +880,7 @@ impl Gray {
         let id = text_of(provider, "id");
         let pinned = provider["pinned"] == true;
         let order = text_of(provider, "strategy");
+        let ahead = rows(&provider["strategies"]).any(|s| s == "auto");
         let addable = provider["add"] == true;
         let emails = self.prefs.emails();
         let mut hideable = vec![(named(provider), id.clone())];
@@ -918,6 +919,9 @@ impl Gray {
                     )
                     .when(!order.is_empty(), |menu| {
                         menu.separator()
+                            .when(ahead, |menu| {
+                                menu.item(by("Switch before a limit is reached", "auto"))
+                            })
                             .item(by("Use in order", "fill_first"))
                             .item(by("Use least used first", "least_used"))
                     });
@@ -1123,6 +1127,7 @@ impl Gray {
                     s.child(crate::settings::browse(cx))
                 })
         })
+        .children(self.fallback_section(ink, cx))
     }
 
     fn no_accounts(&self) -> &'static str {

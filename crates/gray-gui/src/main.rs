@@ -23,6 +23,7 @@ mod edited;
 mod editor;
 mod engine;
 mod fade;
+mod fallbacks;
 mod files;
 mod find;
 mod flash;

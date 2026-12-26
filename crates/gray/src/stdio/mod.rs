@@ -353,6 +353,8 @@ fn route_incoming(tx: &tokio::sync::mpsc::UnboundedSender<Value>, v: Value) {
         Some(Request::Account) => requests::account(v, id),
         Some(Request::ChatAccount) => requests::chat_account(&v, &id),
         Some(Request::Spend) => requests::spend(id),
+        Some(Request::Fallbacks) => requests::fallbacks(&v, &id),
+        Some(Request::Background) => requests::background(&id),
         Some(Request::Rewind) if is_turn_active() => {
             emit_result(
                 &id,
@@ -1013,7 +1015,9 @@ pub async fn run_stdio_mode(
                         | Request::StopJob
                         | Request::Accounts
                         | Request::Account
-                        | Request::ChatAccount,
+                        | Request::ChatAccount
+                        | Request::Fallbacks
+                        | Request::Background,
                     ) => unreachable!("route_incoming answers `{ty}`"),
                     None if ty.is_empty() => {
                         emit_result(&id, false, json!({"error": "missing request type"}));

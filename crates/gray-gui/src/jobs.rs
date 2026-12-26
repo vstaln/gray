@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{Disableable, Icon, Sizable, h_flex, v_flex};
@@ -9,12 +9,13 @@ use serde_json::{Value, json};
 
 use crate::app::{Act, Conv, Gray};
 use crate::icons::GIcon;
-use crate::model::text_of;
+use crate::model::{Kind, text_of};
 use crate::theme::{Ink, px};
 use crate::view;
 
 const EVERY: Duration = Duration::from_secs(1);
 const LINES: usize = 200;
+const LONG: Duration = Duration::from_secs(3);
 
 struct Job {
     id: String,
@@ -32,6 +33,7 @@ pub struct Jobs {
     scrolls: HashMap<String, ScrollHandle>,
     refused: bool,
     waiting: bool,
+    began: Option<Instant>,
 }
 
 fn job(row: &Value) -> Job {
@@ -98,6 +100,19 @@ impl Conv {
         if !self.jobs.refused {
             self.post("jobs", json!({"type": "jobs"}));
         }
+    }
+
+    pub fn time_command(&mut self) {
+        let waits = |t: &crate::model::Tool| !t.done && t.name == "bash";
+        let waits = self.turns.last().is_some_and(|turn| {
+            let mut items = turn.items.iter();
+            items.any(|i| matches!(&i.kind, Kind::Tool(tool) if waits(tool)))
+        });
+        self.jobs.began = waits.then(|| self.jobs.began.unwrap_or_else(Instant::now));
+    }
+
+    pub fn waits(&self) -> bool {
+        self.running && self.ready && self.jobs.began.is_some_and(|at| at.elapsed() >= LONG)
     }
 
     pub fn stop_job(&mut self, id: &str) {

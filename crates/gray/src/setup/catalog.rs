@@ -39,6 +39,12 @@ pub fn mask_key_pretty(key: &str) -> String {
     format!("{prefix}{}{suffix}", "•".repeat(4))
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Fallback {
+    pub provider: String,
+    pub model: String,
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct SavedConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -119,6 +125,9 @@ pub struct SavedConfig {
 
     #[serde(skip_serializing_if = "Option::is_none")]
     pub compaction_model: Option<String>,
+
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fallbacks: Vec<Fallback>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
     pub intro: Option<bool>,
@@ -247,6 +256,7 @@ fn partial_saved_config(obj: &serde_json::Map<String, serde_json::Value>) -> Sav
         terminal_progress: opt_field(obj, "terminal_progress"),
         commit_attribution: opt_field(obj, "commit_attribution"),
         compaction_model: opt_field(obj, "compaction_model"),
+        fallbacks: opt_field(obj, "fallbacks").unwrap_or_default(),
         intro: opt_field(obj, "intro"),
         theme: opt_field(obj, "theme"),
         status_line: opt_field(obj, "status_line"),

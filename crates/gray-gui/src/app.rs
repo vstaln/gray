@@ -21,6 +21,7 @@ use crate::changes::{self, Note, Review};
 use crate::connect::{Joining, OFFERS};
 use crate::content::Seek;
 use crate::engine::{Engine, EngineMsg, query, query_with_plugins};
+use crate::fallbacks::{Fallback, Fallbacks};
 use crate::files::{Node, Shown};
 use crate::find::Find;
 use crate::flash;
@@ -286,7 +287,7 @@ pub struct Conv {
     pub drawer: Option<Drawer>,
     engine: Option<Engine>,
     generation: usize,
-    ready: bool,
+    pub ready: bool,
     outbox: Vec<(&'static str, Value)>,
     pending: HashMap<u64, &'static str>,
     rewriting: bool,
@@ -334,6 +335,7 @@ pub enum Kinds {
     Everything,
     Models,
     Accounts,
+    Fallbacks,
     Efforts,
     Folders,
     Machines,
@@ -443,6 +445,7 @@ pub enum Act {
     Settings,
     Tab(Tab),
     Account(Account),
+    Fallback(Fallback),
     Set(Vec<&'static str>, Option<Value>),
     Wear(String, bool),
     Theme(Do),
@@ -461,6 +464,7 @@ pub enum Act {
     Run(&'static str),
     Stop,
     StopJob(String),
+    Background,
     Slash(String),
     Mention(String),
     Attach,
@@ -551,6 +555,7 @@ pub struct Gray {
     pub joining: Option<Joining>,
     pub signing: Option<String>,
     pub wanted_lane: Option<String>,
+    pub fallbacks: Fallbacks,
     pub commands: Vec<(String, String)>,
     pub command_args: HashMap<String, Vec<(String, String)>>,
     command_stamps: Vec<(PathBuf, Option<std::time::SystemTime>)>,
@@ -1014,6 +1019,7 @@ impl Gray {
             joining: None,
             signing: None,
             wanted_lane: None,
+            fallbacks: Fallbacks::default(),
             commands: Vec::new(),
             command_args: HashMap::new(),
             command_stamps: prefs::command_stamps(),
@@ -1808,6 +1814,7 @@ impl Gray {
                 return window.push_notification(said, cx);
             }
             "subagents" => Act::Pick(Kinds::Subagents),
+            "background" if !self.home && self.conv().waits() => Act::Background,
             "stop" if self.stoppable_elsewhere(self.at) => Act::Stop,
             "stop" if self.working_elsewhere(self.at) => {
                 self.refuse(self.conv().key, "Stop it", window, cx);
@@ -3021,11 +3028,15 @@ impl Gray {
             }
             "text" => conv.turn().say(row["delta"].as_str().unwrap_or_default()),
             "thinking" => conv.turn().think(row["delta"].as_str().unwrap_or_default()),
-            "tool_start" | "tool_call" => conv.turn().tool(&row),
+            "tool_start" | "tool_call" => {
+                conv.turn().tool(&row);
+                conv.time_command();
+            }
             "tool_progress" => conv.turn().drafting(&row),
             "tool_output" => conv.turn().printed(&row),
             "tool_result" => {
                 conv.turn().tool(&row);
+                conv.time_command();
                 if row["name"] == "bash" {
                     conv.ask_jobs();
                 }
@@ -3844,7 +3855,7 @@ impl Gray {
         out
     }
 
-    fn choices(&self, kind: Kinds, cx: &App) -> Vec<Choice> {
+    pub fn choices(&self, kind: Kinds, cx: &App) -> Vec<Choice> {
         let choice = |icon, title: &str, detail: &str, act| Choice {
             icon,
             title: title.into(),
@@ -3973,6 +3984,7 @@ impl Gray {
                     .collect()
             }
             Kinds::Accounts => self.account_choices(),
+            Kinds::Fallbacks => self.fallback_choices(cx),
             Kinds::Undo => self.undo_choices(),
             Kinds::History => self.recall_choices(),
             Kinds::Stash => self.stash_choices(),
@@ -4071,6 +4083,7 @@ impl Gray {
                                 || self.stoppable_elsewhere(self.at)
                                 || self.subagent(self.conv()).is_some_and(|s| s.running)
                         }
+                        "background" => !self.home && self.conv().waits(),
                         "subagents" => !self.subagent_choices().is_empty(),
                         "usage" => self.conv().usage.known() && !self.home,
                         "limits" => self.metered(self.at),
@@ -4480,7 +4493,7 @@ impl Gray {
         if let Some(picker) = &mut self.picker {
             picker.shown = picker.opening();
         }
-        if kind == Kinds::Models || kind == Kinds::Everything {
+        if matches!(kind, Kinds::Models | Kinds::Everything | Kinds::Fallbacks) {
             self.load_catalog(cx);
         }
         if kind == Kinds::Accounts {
@@ -4491,7 +4504,7 @@ impl Gray {
         self.search.update(cx, |s, cx| {
             let hint = match kind {
                 Kinds::Connect => join_hint.as_str(),
-                Kinds::Models => "Search models",
+                Kinds::Models | Kinds::Fallbacks => "Search models",
                 Kinds::Accounts => "Account",
                 Kinds::Efforts => "Effort",
                 Kinds::Folders => "Folder",
@@ -4970,10 +4983,12 @@ impl Gray {
                 self.refocus(window, cx);
             }
             Act::Account(what) => self.account(what, window, cx),
+            Act::Fallback(what) => self.change_fallbacks(what, cx),
             Act::Tab(tab) => {
                 self.settings = Some(tab);
                 if tab == Tab::Accounts {
                     self.load_accounts(cx);
+                    self.load_fallbacks(cx);
                 }
                 if tab == Tab::Spend {
                     self.load_spend(cx);
@@ -5064,6 +5079,10 @@ impl Gray {
                 }
             }
             Act::StopSubagents(_) => {}
+            Act::Background => {
+                self.conv_mut()
+                    .post("background", json!({"type": "background"}));
+            }
             Act::StopJob(id) => {
                 self.at = self.jobs_side;
                 self.conv_mut().stop_job(&id);
@@ -6312,6 +6331,7 @@ impl Gray {
             "cataloguing": self.cataloguing,
             "accounts": self.accounts_state(),
             "spend": self.spend_state(),
+            "fallbacks": self.fallbacks_state(),
             "recording": self.recording,
             "skins": self.skins.iter().map(|s| &s.id).collect::<Vec<_>>(),
             "plugins": self.plugins.iter().map(|p| json!([

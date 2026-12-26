@@ -192,6 +192,7 @@ pub mod attachments;
 pub mod commands;
 mod customize;
 pub(crate) mod dispatch;
+pub(crate) mod fallback;
 pub mod format;
 pub(crate) mod handlers;
 pub(crate) mod jobs;

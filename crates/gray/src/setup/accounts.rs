@@ -11,7 +11,7 @@ use super::logins::{
 use crate::providers::{InstalledProvider, ProviderRegistry};
 use crate::usage_cache;
 
-const STRATEGIES: [&str; 2] = ["fill_first", "least_used"];
+const STRATEGIES: [&str; 3] = ["auto", "fill_first", "least_used"];
 
 fn text(v: &Value) -> Option<&str> {
     v.as_str().filter(|s| !s.is_empty())
@@ -154,6 +154,7 @@ fn from_cli(
         .collect();
     out["pinned"] = json!(accounts.iter().any(|a| a["pinned"] == true));
     out["strategy"] = json!(text(&doc["strategy"]));
+    out["strategies"] = doc["strategies"].clone();
     out["ambient"] = json!(doc["ambient"] == true);
     out["per_chat"] = json!(doc["per_chat"] == true);
     out["accounts"] = json!(accounts);

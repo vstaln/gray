@@ -319,6 +319,11 @@ fn turn_retry_wait(
     if silent_stall(e) && attempt >= MAX_STREAM_STALL_RETRIES {
         return None;
     }
+    if matches!(e.class(), ProviderError::Quota { .. })
+        && crate::agent::FALLBACK_READY.load(std::sync::atomic::Ordering::Relaxed)
+    {
+        return None;
+    }
     let long_quota = matches!(
         e.class(),
         ProviderError::Quota { resets_in: Some(wait), .. } if *wait > retry_budget()
