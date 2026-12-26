@@ -18,13 +18,25 @@ use crate::icons::GIcon;
 use crate::model::{Kind, Row};
 use crate::prefs::{gray_home, read_object};
 use crate::projects::Chat;
+use crate::settings::section;
 use crate::theme::{Ink, ink, px};
 use crate::view::{markdown, spinner};
 use crate::{actions, plugins, projects, remote};
 
 const OPEN: Duration = Duration::from_secs(3);
 const AWAY: Duration = Duration::from_secs(60);
-const PLACES: [&str; 5] = ["settings", "pane", "sidebar", "welcome", "reply"];
+pub const SPOTS: [(&str, &str); 10] = [
+    ("pane", "in the side pane"),
+    ("sidebar", "under the chat list"),
+    ("welcome", "in an empty chat"),
+    ("reply", "under a reply"),
+    ("message", "in a message's menu"),
+    ("command", "in the palette"),
+    ("settings:general", "in Settings, General"),
+    ("settings:layout", "in Settings, Layout"),
+    ("settings:appearance", "in Settings, Appearance"),
+    ("settings:accounts", "in Settings, Accounts"),
+];
 
 static ALL: RwLock<Vec<Page>> = RwLock::new(Vec::new());
 
@@ -179,8 +191,11 @@ pub fn reload() {
             found.push(Page {
                 id: format!("plugin.{plugin}.{id}"),
                 plugin: plugin.clone(),
-                place: PLACES
+                place: SPOTS
                     .into_iter()
+                    .map(|spot| spot.0)
+                    .filter(|p| !matches!(*p, "message" | "command"))
+                    .chain(["settings"])
                     .find(|p| page["place"] == *p)
                     .unwrap_or_default(),
                 session: None,
@@ -353,6 +368,7 @@ impl Gray {
             let open = |p: &Page| self.pages.unfolded.contains(&p.id);
             out.extend(self.parts("sidebar").into_iter().filter(open));
         }
+        out.extend(self.settings.iter().flat_map(|tab| self.parts(tab.area())));
         for side in 0..self.talks.len() {
             out.extend(self.parts_at("welcome", side));
             out.extend(self.parts_at("reply", side));
@@ -1322,6 +1338,18 @@ impl Gray {
     fn page_quiet(&self, page: &Page, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {
         let said = self.pages.said.get(&page.id)?;
         said.is_ok().then(|| self.page_inside(page, ink, cx))
+    }
+
+    pub fn page_settings(&self, tab: Tab, ink: &Ink, cx: &mut Context<Self>) -> Vec<Div> {
+        let pages = self.parts(tab.area()).into_iter();
+        pages
+            .filter_map(|page| {
+                let body = self.page_quiet(&page, ink, cx)?;
+                let plugin = self.plugins.iter().find(|p| p.name == page.plugin);
+                let title = plugin.map_or(page.title, |p| p.title.clone());
+                Some(v_flex().child(section(title, ink)).child(body))
+            })
+            .collect()
     }
 
     pub fn page_pane(&self, cx: &mut Context<Self>) -> AnyElement {

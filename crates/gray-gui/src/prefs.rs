@@ -635,7 +635,7 @@ impl Prefs {
 
     pub fn items(&self) -> Vec<String> {
         let listed = self.at(&["sidebar", "items"]).as_array();
-        let usual = [json!("main"), json!("new"), json!("search")];
+        let usual = ["main", "new", "search", "plugins"].map(|id| json!(id));
         let mut out: Vec<String> = Vec::new();
         for item in listed.map_or(&usual[..], Vec::as_slice) {
             let Some(item) = item.as_str().map(str::trim) else {

@@ -15,7 +15,7 @@ use crate::engine::query;
 use crate::icons::GIcon;
 use crate::model::text_of;
 use crate::remote;
-use crate::settings::{nothing, row};
+use crate::settings::{nothing, row, section};
 use crate::theme::{Ink, ink, px};
 use crate::view::spinner;
 
@@ -115,6 +115,18 @@ fn serves(provider: &Value, id: &str) -> bool {
             || id
                 .split_once(':')
                 .is_some_and(|(from, kind)| from == plugin || kind == known))
+}
+
+fn owner(provider: &Value) -> &str {
+    let of = provider["provider"].as_str().unwrap_or_default();
+    of.split(':').next().unwrap_or_default()
+}
+
+fn joins(provider: &Value) -> Act {
+    match provider["add"] == true {
+        true => Act::Account(Account::Add(text_of(provider, "id"))),
+        false => Act::Connect(text_of(provider, "provider")),
+    }
 }
 
 fn serving(provider: &Value) -> Option<&Value> {
@@ -1036,83 +1048,167 @@ impl Gray {
             )
     }
 
+    fn account_group(
+        &self,
+        provider: &Value,
+        linked: bool,
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> (Option<Div>, usize) {
+        let id = text_of(provider, "id");
+        let shown: Vec<&Value> = rows(&provider["accounts"])
+            .filter(|a| !self.hides(&key(provider, a)))
+            .collect();
+        let all = rows(&provider["accounts"]).count();
+        if self.hides(&id) || all > 0 && shown.is_empty() {
+            return (None, all.max(1));
+        }
+        let hidden = all - shown.len();
+        let plugin = self.plugins.iter().find(|p| p.name == owner(provider));
+        let link = plugin.filter(|_| linked).map(|p| {
+            let act = Act::Plugin(p.name.clone());
+            Button::new(SharedString::from(format!("accounts-plugin-{id}")))
+                .ghost()
+                .small()
+                .text_color(ink.mute)
+                .label("Plugin")
+                .accessibility_label(format!("Open the {} plugin", p.title))
+                .on_click(cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)))
+        });
+        let name = named(provider);
+        let busy = self.accounts.loading || self.accounts.changing.as_ref() == Some(&id);
+        let error = plainly(text_of(provider, "error"));
+        let mut out = v_flex()
+            .child(
+                h_flex()
+                    .pt(ink.gap(24.))
+                    .pb(ink.gap(4.))
+                    .gap(px(10.))
+                    .child(brands::logo(brands::provider(&id, &name), 18., ink))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(ink.size(16.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(name),
+                    )
+                    .when(busy, |s| s.child(spinner(ink.mute)))
+                    .children(link)
+                    .child(self.account_menu(provider, ink, cx)),
+            )
+            .when(!error.is_empty(), |s| {
+                s.child(div().text_color(ink.warn).child(error))
+            });
+        if all == 0 && !busy {
+            let act = joins(provider);
+            out = out.child(
+                h_flex()
+                    .py(ink.gap(8.))
+                    .gap(px(10.))
+                    .border_b(ink.edge)
+                    .border_color(ink.line)
+                    .child(div().flex_1().text_color(ink.mute).child("No accounts yet"))
+                    .child(
+                        Button::new(SharedString::from(format!("accounts-add-{id}")))
+                            .small()
+                            .label("Add")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.act(act.clone(), window, cx)
+                            })),
+                    ),
+            );
+        }
+        for account in shown {
+            out = out.child(self.account_row(provider, account, ink, cx));
+        }
+        (Some(out), hidden)
+    }
+
+    fn reveal(&self, hidden: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {
+        (hidden > 0).then(|| {
+            h_flex().pt(ink.gap(24.)).child(
+                Button::new("accounts-reveal")
+                    .ghost()
+                    .small()
+                    .text_color(ink.mute)
+                    .label(format!("Show {hidden} hidden"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.act(Act::Account(Account::Reveal), window, cx)
+                    })),
+            )
+        })
+    }
+
+    pub fn plugin_accounts(&self, plugin: &str, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        let mut out = v_flex();
+        let mut hidden = 0;
+        for provider in self.accounts.list.iter().filter(|p| owner(p) == plugin) {
+            let (group, more) = self.account_group(provider, false, ink, cx);
+            out = out.children(group);
+            hidden += more;
+        }
+        out.children(self.reveal(hidden, ink, cx))
+    }
+
+    pub fn sign_in(&self, plugin: &str) -> Option<Act> {
+        let Some(provider) = self.accounts.list.iter().find(|p| owner(p) == plugin) else {
+            let mut offers = self.offers().filter(|o| o["needs"] == "sign_in");
+            let id = offers.find_map(|o| {
+                let id = text_of(o, "id");
+                (id.split(':').next() == Some(plugin)).then_some(id)
+            });
+            return id.map(Act::Connect);
+        };
+        if provider["ambient"] == true || !text_of(provider, "error").is_empty() {
+            return None;
+        }
+        let mut accounts = rows(&provider["accounts"]);
+        let first = accounts.next();
+        match first {
+            None => Some(joins(provider)),
+            Some(first) => rows(&provider["accounts"])
+                .all(|a| a["signed_out"] == true)
+                .then(|| {
+                    let label = text_of(first, "label");
+                    Act::Account(Account::Again(text_of(provider, "id"), label))
+                }),
+        }
+    }
+
+    fn api_keys(&self, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {
+        let keys = self.providers().filter(|p| p["kind"] == "key");
+        let rows: Vec<Div> = keys
+            .map(|p| {
+                let (id, name) = (text_of(p, "id"), text_of(p, "name"));
+                let leave =
+                    (p["removable"] == true).then(|| {
+                        let act = Act::Disconnect(id.clone());
+                        Button::new(SharedString::from(format!("key-{id}")))
+                            .ghost()
+                            .small()
+                            .label("Disconnect")
+                            .accessibility_label(format!("Disconnect {name}"))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.act(act.clone(), window, cx)
+                            }))
+                    });
+                row(name.clone(), h_flex().children(leave), ink)
+            })
+            .collect();
+        (!rows.is_empty()).then(|| v_flex().child(section("API keys", ink)).children(rows))
+    }
+
     pub fn accounts_tab(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
         let mut out = v_flex().pt(ink.gap(8.));
         let mut hidden = 0;
         for provider in &self.accounts.list {
-            let id = text_of(provider, "id");
-            let shown: Vec<&Value> = rows(&provider["accounts"])
-                .filter(|a| !self.hides(&key(provider, a)))
-                .collect();
-            let all = rows(&provider["accounts"]).count();
-            if self.hides(&id) || all > 0 && shown.is_empty() {
-                hidden += all.max(1);
-                continue;
-            }
-            hidden += all - shown.len();
-            let name = named(provider);
-            let busy = self.accounts.loading || self.accounts.changing.as_ref() == Some(&id);
-            let error = plainly(text_of(provider, "error"));
-            out = out
-                .child(
-                    h_flex()
-                        .pt(ink.gap(24.))
-                        .pb(ink.gap(4.))
-                        .gap(px(10.))
-                        .child(brands::logo(brands::provider(&id, &name), 18., ink))
-                        .child(
-                            div()
-                                .flex_1()
-                                .text_size(ink.size(16.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(name),
-                        )
-                        .when(busy, |s| s.child(spinner(ink.mute)))
-                        .child(self.account_menu(provider, ink, cx)),
-                )
-                .when(!error.is_empty(), |s| {
-                    s.child(div().text_color(ink.warn).child(error))
-                });
-            if all == 0 && !busy {
-                let act = match provider["add"] == true {
-                    true => Act::Account(Account::Add(id.clone())),
-                    false => Act::Connect(text_of(provider, "provider")),
-                };
-                out = out.child(
-                    h_flex()
-                        .py(ink.gap(8.))
-                        .gap(px(10.))
-                        .border_b(ink.edge)
-                        .border_color(ink.line)
-                        .child(div().flex_1().text_color(ink.mute).child("No accounts yet"))
-                        .child(
-                            Button::new(SharedString::from(format!("accounts-add-{id}")))
-                                .small()
-                                .label("Add")
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.act(act.clone(), window, cx)
-                                })),
-                        ),
-                );
-            }
-            for account in shown {
-                out = out.child(self.account_row(provider, account, ink, cx));
-            }
+            let (group, more) = self.account_group(provider, true, ink, cx);
+            out = out.children(group);
+            hidden += more;
         }
-        if hidden > 0 {
-            out = out.child(
-                h_flex().pt(ink.gap(24.)).child(
-                    Button::new("accounts-reveal")
-                        .ghost()
-                        .small()
-                        .text_color(ink.mute)
-                        .label(format!("Show {hidden} hidden"))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.act(Act::Account(Account::Reveal), window, cx)
-                        })),
-                ),
-            );
-        }
+        out = out
+            .children(self.reveal(hidden, ink, cx))
+            .children(self.api_keys(ink, cx));
         if let Some(trouble) = &self.accounts.trouble {
             return out.child(
                 div()

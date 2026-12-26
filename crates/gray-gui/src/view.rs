@@ -938,18 +938,8 @@ impl Gray {
                     .child(self.nav(
                         "Settings".into(),
                         GIcon::Settings,
-                        self.settings.is_some_and(|tab| {
-                            tab != app::Tab::Plugins
-                                || !self.prefs.items().iter().any(|i| i == "plugins")
-                        }),
-                        match self.settings {
-                            Some(app::Tab::Plugins)
-                                if self.prefs.items().iter().any(|i| i == "plugins") =>
-                            {
-                                Act::Tab(app::Tab::General)
-                            }
-                            _ => Act::Settings,
-                        },
+                        self.settings.is_some_and(|tab| tab != app::Tab::Plugins),
+                        Act::Settings,
                         cx,
                     )),
             )

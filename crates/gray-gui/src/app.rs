@@ -370,6 +370,18 @@ pub enum Tab {
     Plugins,
 }
 
+impl Tab {
+    pub fn area(self) -> &'static str {
+        match self {
+            Self::General => "settings:general",
+            Self::Layout => "settings:layout",
+            Self::Appearance => "settings:appearance",
+            Self::Accounts => "settings:accounts",
+            Self::Shortcuts | Self::Spend | Self::Plugins => "",
+        }
+    }
+}
+
 impl Kinds {
     pub fn inline(self) -> bool {
         matches!(self, Self::Slash | Self::Files)
@@ -443,6 +455,8 @@ pub enum Act {
     Snoozed,
     RemoveWorktree(String),
     Settings,
+    Shut,
+    Plugin(String),
     Tab(Tab),
     Account(Account),
     Fallback(Fallback),
@@ -4434,7 +4448,7 @@ impl Gray {
             && browser.update(cx, |browser, cx| browser.escape(window, cx))
         {
         } else if self.settings.is_some() {
-            self.act(Act::Settings, window, cx);
+            self.act(Act::Shut, window, cx);
         } else if !self.home && self.conv().warned.is_some() && self.cold(self.at).is_some() {
             self.conv_mut().warned = None;
             cx.notify();
@@ -5012,17 +5026,32 @@ impl Gray {
             }
             Act::Settings => {
                 self.settings = match self.settings {
+                    None | Some(Tab::Plugins) => Some(Tab::General),
                     Some(_) => None,
-                    None => Some(Tab::General),
                 };
                 self.refocus(window, cx);
+            }
+            Act::Shut => {
+                self.settings = None;
+                self.refocus(window, cx);
+            }
+            Act::Plugin(name) => {
+                let plugin = self.plugins.iter().find(|p| p.name == name);
+                let title = plugin.map_or(name.clone(), |p| p.title.clone());
+                self.finder
+                    .update(cx, |i, cx| i.set_value(title, window, cx));
+                self.shelf = false;
+                self.optioned = BTreeSet::from([name]);
+                self.act(Act::Tab(Tab::Plugins), window, cx);
             }
             Act::Account(what) => self.account(what, window, cx),
             Act::Fallback(what) => self.change_fallbacks(what, cx),
             Act::Tab(tab) => {
                 self.settings = Some(tab);
-                if tab == Tab::Accounts {
+                if matches!(tab, Tab::Accounts | Tab::Plugins) {
                     self.load_accounts(cx);
+                }
+                if tab == Tab::Accounts {
                     self.load_fallbacks(cx);
                 }
                 if tab == Tab::Spend {
