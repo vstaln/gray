@@ -5,6 +5,12 @@ name: release
 # gray-stable-* and creates a GitHub Release. Tags containing '-' (e.g.
 # v0.2.0-beta.1) deploy the beta file instead — a pinned, named beta.
 #
+# dry run: push a dry-run/<name> branch, or start the workflow by hand. Every
+# build runs and keeps its artifacts; nothing is staged, promoted or published.
+#
+# A failed macOS desktop build leaves out only the macOS desktop files. The run
+# is marked failed, but the rest is still released.
+#
 # Matrix mirrors codex-rs: macos runner builds both darwin targets,
 # linux x86_64 via musl-tools, linux aarch64 via cross (docker).
 #
@@ -21,14 +27,15 @@ name: release
 
 on:
   push:
-    branches: [main]
+    branches: [main, "dry-run/**"]
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-deploy
+  group: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && 'release-deploy' || format('release-dry-run-{0}', github.ref) }}
   cancel-in-progress: false
 
 jobs:
@@ -36,6 +43,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       channel: ${{ steps.meta.outputs.channel }}
+      deploy: ${{ steps.meta.outputs.deploy }}
     steps:
       - uses: actions/checkout@v4
       - name: resolve channel + version guard
@@ -58,6 +66,11 @@ jobs:
           else
             echo "channel=beta" >> "$GITHUB_OUTPUT"
           fi
+          DEPLOY=false
+          if [[ "$GITHUB_EVENT_NAME" == push && ( "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/tags/v* ) ]]; then
+            DEPLOY=true
+          fi
+          echo "deploy=$DEPLOY" >> "$GITHUB_OUTPUT"
 
   build-deploy:
     needs: meta
@@ -150,10 +163,12 @@ jobs:
             SHA256SUMS-*
 
       - uses: ./.github/actions/deploy-key
+        if: needs.meta.outputs.deploy == 'true'
         with:
           key: ${{ secrets.DEPLOY_KEY }}
 
       - name: stage tarball on gray.alignment.id (manifest swaps last, in finalize)
+        if: needs.meta.outputs.deploy == 'true'
         shell: bash
         run: |
           CHANNEL="${{ needs.meta.outputs.channel }}"
@@ -226,10 +241,12 @@ jobs:
             SHA256SUMS-*
 
       - uses: ./.github/actions/deploy-key
+        if: needs.meta.outputs.deploy == 'true'
         with:
           key: ${{ secrets.DEPLOY_KEY }}
 
       - name: stage zip on gray.alignment.id (manifest swaps last, in finalize)
+        if: needs.meta.outputs.deploy == 'true'
         shell: bash
         run: |
           CHANNEL="${{ needs.meta.outputs.channel }}"
@@ -242,7 +259,8 @@ jobs:
 
 
   # Desktop app. These jobs only upload workflow artifacts and never touch the
-  # server: finalize stages their files itself, after every build has passed.
+  # server: finalize stages their files itself. It waits for the macOS legs but
+  # does not require them.
   desktop-linux:
     needs: [meta, build-deploy]
     runs-on: ubuntu-24.04
@@ -282,8 +300,8 @@ jobs:
 
   desktop-macos:
     needs: [meta, build-deploy]
-    continue-on-error: true
     runs-on: macos-latest
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -334,6 +352,10 @@ jobs:
   finalize:
     needs: [meta, build-deploy, windows-release, desktop-linux, desktop-macos]
     # No tag gate: beta (every main push) needs the manifest swap too.
+    if: >-
+      !cancelled() && needs.meta.outputs.deploy == 'true' &&
+      needs.build-deploy.result == 'success' && needs.windows-release.result == 'success' &&
+      needs.desktop-linux.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -358,7 +380,7 @@ jobs:
           SSH="ssh -i ~/.config/gray-deploy/key -o StrictHostKeyChecking=yes -o BatchMode=yes opc@168.110.210.65"
           $SSH "cd /var/www/gray/dl/.staging/$CHANNEL/${{ github.run_id }} && cat SHA256SUMS-* > /tmp/SHA256SUMS-$CHANNEL && sha256sum -c /tmp/SHA256SUMS-$CHANNEL && install -m 644 /tmp/SHA256SUMS-$CHANNEL /var/www/gray/dl/SHA256SUMS-$CHANNEL"
           $SSH "cp /var/www/gray/dl/.staging/$CHANNEL/${{ github.run_id }}/gray-$CHANNEL-*.tar.gz /var/www/gray/dl/ && cp /var/www/gray/dl/.staging/$CHANNEL/${{ github.run_id }}/gray-$CHANNEL-*.zip /var/www/gray/dl/"
-          $SSH "cp /var/www/gray/dl/.staging/$CHANNEL/${{ github.run_id }}/gray-gui-$CHANNEL-* /var/www/gray/dl/"
+          $SSH "rm -f /var/www/gray/dl/gray-gui-$CHANNEL-*-darwin.zip && cp /var/www/gray/dl/.staging/$CHANNEL/${{ github.run_id }}/gray-gui-$CHANNEL-* /var/www/gray/dl/"
           # install.ps1 fetches install-native.ps1 from beside itself on the site.
           scp -i ~/.config/gray-deploy/key -o StrictHostKeyChecking=yes -o BatchMode=yes dist/install.sh dist/install-core.sh dist/install.ps1 dist/install-core.ps1 dist/install-native.ps1 opc@168.110.210.65:/tmp/
           $SSH "cat /tmp/install.sh > /var/www/gray/install.sh && cat /tmp/install-core.sh > /var/www/gray/install-core.sh && cat /tmp/install.ps1 > /var/www/gray/install.ps1 && cat /tmp/install-core.ps1 > /var/www/gray/install-core.ps1 && cat /tmp/install-native.ps1 > /var/www/gray/install-native.ps1"
@@ -374,8 +396,10 @@ jobs:
           echo "✓ live: https://gray.alignment.id/dl/latest-$CHANNEL.txt"
 
   publish:
-    needs: [build-deploy, windows-release, desktop-linux, desktop-macos, finalize]
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [meta, finalize]
+    if: >-
+      !cancelled() && needs.meta.outputs.deploy == 'true' &&
+      startsWith(github.ref, 'refs/tags/v') && needs.finalize.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write

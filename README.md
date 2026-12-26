@@ -35,6 +35,8 @@ gray-desktop/install.sh
 
 `gray update` keeps it current, and `~/.local/lib/gray-gui/install.sh --remove` takes it off.
 
+**Desktop app, macOS** (11 or newer). Download [the Apple silicon zip](https://gray.alignment.id/dl/gray-gui-stable-aarch64-darwin.zip) or [the Intel zip](https://gray.alignment.id/dl/gray-gui-stable-x86_64-darwin.zip), unzip it and move `Gray.app` to Applications. The app is not signed or notarized by Apple, so macOS blocks it the first time. Try to open it, then choose Open Anyway under System Settings > Privacy & Security, or run `xattr -dr com.apple.quarantine /Applications/Gray.app`. `gray update` does not update it; download the new zip instead. If a link is missing, that release has no macOS app.
+
 In Gray, type `/models` to pick a provider and model. Use Claude, an OpenAI-compatible endpoint, or a local model through Ollama.
 
 ## Everyday commands
