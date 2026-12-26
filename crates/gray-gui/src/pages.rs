@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::sync::RwLock;
 use std::time::{Duration, Instant};
 
@@ -12,16 +13,18 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::{Map, Value};
 
-use crate::app::{Act, Gray, Tab, complain, home};
+use crate::app::{Act, Conv, Gray, Tab, complain, home};
 use crate::icons::GIcon;
+use crate::model::{Kind, Row};
 use crate::prefs::{gray_home, read_object};
 use crate::projects::Chat;
 use crate::theme::{Ink, ink, px};
 use crate::view::{markdown, spinner};
-use crate::{actions, plugins, projects};
+use crate::{actions, plugins, projects, remote};
 
 const OPEN: Duration = Duration::from_secs(3);
 const AWAY: Duration = Duration::from_secs(60);
+const PLACES: [&str; 5] = ["settings", "pane", "sidebar", "welcome", "reply"];
 
 static ALL: RwLock<Vec<Page>> = RwLock::new(Vec::new());
 
@@ -32,12 +35,31 @@ pub struct Page {
     pub title: String,
     pub about: String,
     pub icon: GIcon,
-    pub inside: bool,
+    pub place: &'static str,
+    session: Option<String>,
+    cwd: PathBuf,
     argv: Vec<String>,
     command: String,
     chat: Vec<String>,
     general: bool,
     key: String,
+}
+
+impl Page {
+    fn ask(&self, words: &[String]) -> Result<String, String> {
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        plugins::ask(&self.plugin, &self.cwd, self.session.as_deref(), &words)
+    }
+
+    fn within(self, conv: &Conv, mark: &str) -> Self {
+        let far = remote::far(&conv.cwd);
+        Self {
+            id: format!("{}@{}{mark}", self.id, conv.slot()),
+            session: conv.session.clone(),
+            cwd: if far { home() } else { conv.cwd.clone() },
+            ..self
+        }
+    }
 }
 
 struct Edit {
@@ -51,6 +73,10 @@ struct Edit {
 #[derive(Default)]
 pub struct Pages {
     pub open: Option<String>,
+    pub pane: Option<String>,
+    pub beside: bool,
+    flying: BTreeSet<String>,
+    stripping: bool,
     said: BTreeMap<String, Result<Value, String>>,
     asked: BTreeMap<String, Instant>,
     busy: BTreeSet<String>,
@@ -89,11 +115,20 @@ fn every() -> Vec<Page> {
 }
 
 pub fn all() -> Vec<Page> {
-    every().into_iter().filter(|p| !p.inside).collect()
+    every().into_iter().filter(|p| p.place.is_empty()).collect()
 }
 
 pub fn of(plugin: &str) -> Vec<Page> {
     every().into_iter().filter(|p| p.plugin == plugin).collect()
+}
+
+pub fn added(area: &str) -> Vec<(String, String)> {
+    let pages = every().into_iter().filter(|p| p.place == area);
+    let actions = actions::all().into_iter().filter(|a| a.place == area);
+    pages
+        .map(|p| (p.id, p.title))
+        .chain(actions.map(|a| (a.id, a.title.unwrap_or(a.plugin))))
+        .collect()
 }
 
 pub fn find(id: &str) -> Option<Page> {
@@ -117,7 +152,9 @@ pub fn reload() {
         title: "Projects".into(),
         about: "Chats that share instructions and files".into(),
         icon: GIcon::Folder,
-        inside: false,
+        place: "",
+        session: None,
+        cwd: home(),
         argv: vec!["list".into()],
         command: "/projects".into(),
         chat: Vec::new(),
@@ -142,7 +179,12 @@ pub fn reload() {
             found.push(Page {
                 id: format!("plugin.{plugin}.{id}"),
                 plugin: plugin.clone(),
-                inside: page["place"] == "settings",
+                place: PLACES
+                    .into_iter()
+                    .find(|p| page["place"] == *p)
+                    .unwrap_or_default(),
+                session: None,
+                cwd: home(),
                 title: title.into(),
                 about: text("description").unwrap_or_default().into(),
                 icon: text("icon").and_then(GIcon::named).unwrap_or(GIcon::Plug),
@@ -160,11 +202,11 @@ pub fn reload() {
 }
 
 fn read(page: &Page, chats: &[Chat]) -> Result<Value, String> {
-    let words: Vec<&str> = page.argv.iter().map(String::as_str).collect();
     if page.plugin.is_empty() {
+        let words: Vec<&str> = page.argv.iter().map(String::as_str).collect();
         return projects::answer(&words, chats);
     }
-    let said = plugins::ask(&page.plugin, &home(), None, &words)?;
+    let said = page.ask(&page.argv)?;
     let said: Value =
         serde_json::from_str(&said).map_err(|_| format!("{} sent no page", page.title))?;
     match said["version"] == 1 {
@@ -234,13 +276,13 @@ impl Gray {
     }
 
     fn page_shown(&self, page: &Page) -> bool {
-        match page.inside {
-            true => {
+        match page.place {
+            "settings" => {
                 self.settings == Some(Tab::Plugins)
                     && !self.shelf
                     && self.optioned.contains(&page.plugin)
             }
-            false => match &self.pages.sub {
+            "" => match &self.pages.sub {
                 Some(sub) if sub.id == page.id => sub
                     .id
                     .split('#')
@@ -249,13 +291,73 @@ impl Gray {
                 Some(sub) if sub.id.split('#').next() == Some(page.id.as_str()) => false,
                 _ => self.page_open(&page.id),
             },
+            _ => self.on_show().iter().any(|p| p.id == page.id),
         }
     }
 
     fn known_pages(&self) -> Vec<Page> {
         let mut pages = every();
+        pages.retain(|p| matches!(p.place, "" | "settings"));
         pages.extend(self.pages.sub.clone());
+        pages.extend(self.on_show());
         pages
+    }
+
+    pub fn parts(&self, area: &str) -> Vec<Page> {
+        let all = every();
+        let ids = self.prefs.order(area, &[]).into_iter();
+        ids.filter(|id| self.prefs.shows(id))
+            .filter_map(|id| all.iter().find(|p| p.place == area && p.id == id).cloned())
+            .collect()
+    }
+
+    pub fn pane_page(&self) -> Option<Page> {
+        let id = self.pages.pane.as_ref()?;
+        let page = self.parts("pane").into_iter().find(|p| p.id == *id)?;
+        Some(page.within(self.conv(), ""))
+    }
+
+    fn parts_at(&self, area: &str, side: usize) -> Vec<Page> {
+        let conv = self.conv_at(side);
+        let away = self.home && !(self.boxed && side == 0);
+        if self.settings.is_some() || self.veiled.1 || away || conv.loading {
+            return Vec::new();
+        }
+        let mark = match area {
+            "welcome" if self.talks[side].rows.is_empty() => String::new(),
+            "reply" if !self.home => match self.replied(side) {
+                Some(t) => format!("@{}", conv.turns[t].started),
+                None => return Vec::new(),
+            },
+            _ => return Vec::new(),
+        };
+        let parts = self.parts(area).into_iter();
+        parts.map(|p| p.within(conv, &mark)).collect()
+    }
+
+    fn replied(&self, side: usize) -> Option<usize> {
+        let conv = self.conv_at(side);
+        let last = conv.turns.len().checked_sub(1)?;
+        conv.turns.iter().enumerate().rposition(|(t, turn)| {
+            !(turn.running || conv.running && t == last) && !turn.answer().is_empty()
+        })
+    }
+
+    fn on_show(&self) -> Vec<Page> {
+        let mut out = Vec::new();
+        let pane = self.pane == Some("plugin") && !self.home && !self.zen;
+        if pane && self.settings.is_none() {
+            out.extend(self.pane_page());
+        }
+        if self.pages.beside {
+            let open = |p: &Page| self.pages.unfolded.contains(&p.id);
+            out.extend(self.parts("sidebar").into_iter().filter(open));
+        }
+        for side in 0..self.talks.len() {
+            out.extend(self.parts_at("welcome", side));
+            out.extend(self.parts_at("reply", side));
+        }
+        out
     }
 
     pub fn page_sub(
@@ -265,14 +367,15 @@ impl Gray {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(page) = every().into_iter().find(|p| p.id == id) else {
+        let whole = |p: &Page| p.id == id && matches!(p.place, "" | "settings");
+        let Some(page) = every().into_iter().find(whole) else {
             return;
         };
         self.show_page(id.clone(), window, cx);
         let sub = Page {
             id: format!("{id}#{}", argv.join(" ")),
             argv,
-            inside: false,
+            place: "",
             command: String::new(),
             chat: Vec::new(),
             ..page
@@ -538,65 +641,89 @@ impl Gray {
     pub fn watch_pages(&self, window: &mut Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
             loop {
-                let due = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                    let now = Instant::now();
+                let alive = this.update_in(cx, |this, window, cx| {
                     this.run_pending(window, cx);
-                    let all = this.known_pages().into_iter();
-                    let due: Vec<Page> = all
-                        .filter(|page| {
-                            let shown = this.page_shown(page);
-                            if page.inside && !shown {
-                                return false;
-                            }
-                            let wait = if shown { OPEN } else { AWAY };
-                            let asked = this.pages.asked.get(&page.id);
-                            asked.is_none_or(|at| now.duration_since(*at) >= wait)
-                        })
-                        .collect();
-                    for page in &due {
-                        this.pages.asked.insert(page.id.clone(), now);
-                    }
-                    (due, this.strips_due())
-                };
-                let Ok((due, strips)) = this.update_in(cx, due) else {
+                    this.ask_pages(window, cx);
+                    this.ask_strips(cx);
+                });
+                if alive.is_err() {
                     return;
-                };
-                for page in due {
-                    let from = page.clone();
-                    let Ok(chats) = this.read_with(cx, |this, _| this.chats_for(&from)) else {
-                        return;
-                    };
-                    let said = cx
-                        .background_spawn(async move { read(&from, &chats) })
-                        .await;
-                    let _ = this.update_in(cx, |this, window, cx| {
-                        this.page_said(page, said, window, cx);
-                    });
-                }
-                for (page, session) in strips {
-                    let (name, argv) = (page.plugin.clone(), page.chat.clone());
-                    let of = session.clone();
-                    let said = cx
-                        .background_spawn(async move {
-                            let words: Vec<&str> = argv.iter().map(String::as_str).collect();
-                            let said = plugins::ask(&name, &home(), Some(&of), &words).ok()?;
-                            let said: Value = serde_json::from_str(&said).ok()?;
-                            (said["version"] == 1).then(|| said["strip"].clone())
-                        })
-                        .await;
-                    let _ = this.update(cx, |this, cx| {
-                        let said = said.unwrap_or(Value::Null);
-                        let key = (page.id, session);
-                        if this.pages.strips.get(&key) != Some(&said) {
-                            this.pages.strips.insert(key, said);
-                            cx.notify();
-                        }
-                    });
                 }
                 cx.background_executor()
                     .timer(Duration::from_millis(400))
                     .await;
             }
+        })
+        .detach();
+    }
+
+    fn ask_pages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        for page in self.known_pages() {
+            let shown = self.page_shown(&page);
+            if !page.place.is_empty() && !shown || self.pages.flying.contains(&page.id) {
+                continue;
+            }
+            let said = self.pages.said.get(&page.id);
+            let failed = !matches!(page.place, "" | "settings") && matches!(said, Some(Err(_)));
+            let wait = if shown && !failed { OPEN } else { AWAY };
+            let asked = self.pages.asked.get(&page.id);
+            let due = match page.place {
+                "reply" => said.is_none(),
+                _ => asked.is_none_or(|at| now.duration_since(*at) >= wait),
+            };
+            if !due {
+                continue;
+            }
+            self.pages.asked.insert(page.id.clone(), now);
+            self.pages.flying.insert(page.id.clone());
+            let (from, chats) = (page.clone(), self.chats_for(&page));
+            let (tx, rx) = async_channel::bounded(1);
+            std::thread::spawn(move || tx.send_blocking(read(&from, &chats)));
+            cx.spawn_in(window, async move |this, cx| {
+                let said = rx.recv().await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.pages.flying.remove(&page.id);
+                    if let Ok(said) = said {
+                        this.page_said(page, said, window, cx);
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+
+    fn ask_strips(&mut self, cx: &mut Context<Self>) {
+        if self.pages.stripping {
+            return;
+        }
+        let strips = self.strips_due();
+        if strips.is_empty() {
+            return;
+        }
+        self.pages.stripping = true;
+        cx.spawn(async move |this, cx| {
+            for (page, session) in strips {
+                let (name, argv) = (page.plugin.clone(), page.chat.clone());
+                let of = session.clone();
+                let said = cx
+                    .background_spawn(async move {
+                        let words: Vec<&str> = argv.iter().map(String::as_str).collect();
+                        let said = plugins::ask(&name, &home(), Some(&of), &words).ok()?;
+                        let said: Value = serde_json::from_str(&said).ok()?;
+                        (said["version"] == 1).then(|| said["strip"].clone())
+                    })
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    let said = said.unwrap_or(Value::Null);
+                    let key = (page.id, session);
+                    if this.pages.strips.get(&key) != Some(&said) {
+                        this.pages.strips.insert(key, said);
+                        cx.notify();
+                    }
+                });
+            }
+            let _ = this.update(cx, |this, _| this.pages.stripping = false);
         })
         .detach();
     }
@@ -633,10 +760,11 @@ impl Gray {
             let seen = actions::texts(&now["seen"]);
             let unseen = now["badge"].as_u64().is_some_and(|n| n > 0);
             if looking && unseen && !seen.is_empty() {
-                let plugin = page.plugin.clone();
+                let (plugin, cwd) = (page.plugin.clone(), page.cwd.clone());
+                let session = page.session.clone();
                 cx.background_spawn(async move {
                     let words: Vec<&str> = seen.iter().map(String::as_str).collect();
-                    let _ = plugins::ask(&plugin, &home(), None, &words);
+                    let _ = plugins::ask(&plugin, &cwd, session.as_deref(), &words);
                 })
                 .detach();
             }
@@ -685,7 +813,7 @@ impl Gray {
             let words: Vec<&str> = argv.iter().map(String::as_str).collect();
             let done = match from.plugin.is_empty() {
                 true => projects::answer(&words, &chats).map(drop),
-                false => plugins::ask(&from.plugin, &home(), None, &words).map(drop),
+                false => from.ask(&argv).map(drop),
             };
             (done, read(&from, &chats))
         });
@@ -907,6 +1035,8 @@ impl Gray {
             Act::Folder(folder.into())
         } else if let Some(pick) = action["pick"].as_str() {
             Act::PagePick(page.into(), argv, pick == "folder")
+        } else if let Some(n) = action["message"].as_u64() {
+            Act::PageJump(n as usize)
         } else if !action["page"].is_null() {
             Act::PageSub(page.into(), actions::texts(&action["page"]))
         } else {
@@ -976,7 +1106,11 @@ impl Gray {
                 .when(!checked, |s| s.child(empty))
         });
         let open = actions::texts(&said["open"]);
-        let opens = (!open.is_empty()).then(|| Act::PageSub(page.into(), open));
+        let jump = said["message"].as_u64().map(|n| Act::PageJump(n as usize));
+        let opens = match open.is_empty() {
+            true => jump,
+            false => Some(Act::PageSub(page.into(), open)),
+        };
         let ring = cx.theme().ring;
         let editor = self.page_editor(page, &at, &said["actions"], ink, cx);
         let detail = if editor.is_some() {
@@ -1183,6 +1317,120 @@ impl Gray {
             }
         }
         out
+    }
+
+    fn page_quiet(&self, page: &Page, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {
+        let said = self.pages.said.get(&page.id)?;
+        said.is_ok().then(|| self.page_inside(page, ink, cx))
+    }
+
+    pub fn page_pane(&self, cx: &mut Context<Self>) -> AnyElement {
+        let ink = ink(cx);
+        let page = self.pane_page();
+        div()
+            .id("plugin-pane")
+            .flex_1()
+            .min_h_0()
+            .px(px(20.))
+            .pb(px(20.))
+            .overflow_y_scroll()
+            .children(page.map(|p| self.page_inside(&p, &ink, cx)))
+            .into_any_element()
+    }
+
+    pub fn page_beside(&self, cx: &mut Context<Self>) -> Div {
+        let ink = ink(cx);
+        let mut out = v_flex().flex_none().px(px(8.));
+        for page in self.parts("sidebar") {
+            let open = self.pages.unfolded.contains(&page.id);
+            let chevron = match open {
+                true => GIcon::ChevronDown,
+                false => GIcon::ChevronRight,
+            };
+            let act = Act::PageFold(page.id.clone());
+            let body = open.then(|| self.page_quiet(&page, &ink, cx)).flatten();
+            let head = self.nav(page.title, page.icon, false, act, cx).child(
+                Icon::new(chevron)
+                    .ml_auto()
+                    .size(px(12.))
+                    .text_color(ink.mute),
+            );
+            out = out.child(head).children(body.map(|body| {
+                div()
+                    .id(SharedString::from(format!("beside-{}", page.id)))
+                    .max_h(px(240.))
+                    .px(px(10.))
+                    .pb(ink.gap(8.))
+                    .overflow_y_scroll()
+                    .child(body)
+            }));
+        }
+        out
+    }
+
+    pub fn page_welcome(&self, side: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let ink = ink(cx);
+        let pages = self.parts_at("welcome", side);
+        let bodies: Vec<Div> = pages
+            .iter()
+            .filter_map(|p| self.page_quiet(p, &ink, cx))
+            .collect();
+        (!pages.is_empty()).then(|| {
+            div()
+                .id(("page-welcome", side))
+                .h(px((self.tall * 0.25).min(180.)))
+                .mt(px(8.))
+                .overflow_y_scroll()
+                .when(!bodies.is_empty(), |s| {
+                    let sheet = v_flex().px(px(14.)).pb(px(8.)).bg(ink.page.opacity(0.85));
+                    s.child(sheet.children(bodies))
+                })
+                .into_any_element()
+        })
+    }
+
+    pub fn page_reply(&self, side: usize, t: usize, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        let mut out = h_flex()
+            .flex_1()
+            .min_w_0()
+            .h(ink.size(24.))
+            .gap(px(6.))
+            .overflow_hidden()
+            .text_size(ink.size(12.));
+        if self.replied(side) != Some(t) {
+            return out;
+        }
+        for page in self.parts_at("reply", side) {
+            let Some(Ok(said)) = self.pages.said.get(&page.id) else {
+                continue;
+            };
+            let about = said["about"].as_str().unwrap_or_default();
+            let about = div()
+                .min_w_0()
+                .truncate()
+                .child(crate::view::first_line(about));
+            out = out.child(about.text_color(tone(&said["tone"], ink)));
+            for action in said["actions"].as_array().into_iter().flatten() {
+                let button = self.page_button(&page.id, &page.id, action, cx);
+                out = out.children(button.map(|b| b.xsmall().flex_none()));
+            }
+        }
+        out
+    }
+
+    pub fn page_jump(&mut self, n: usize, cx: &mut Context<Self>) {
+        let turns = self.conv().turns.iter().enumerate();
+        let mut own = turns.flat_map(|(t, turn)| {
+            let items = turn.items.iter().enumerate();
+            let own = items.filter(|(_, item)| matches!(item.kind, Kind::User { .. }));
+            own.map(move |(i, _)| Row::Item(t, i))
+        });
+        let row = n.checked_sub(1).and_then(|n| own.nth(n));
+        let rows = &self.talks[self.at].rows;
+        if let Some(ix) = rows.iter().position(|r| Some(*r) == row) {
+            self.scroll_row(ix);
+            cx.notify();
+        }
     }
 
     pub fn page_view(&mut self, id: &str, hidden: bool, cx: &mut Context<Self>) -> AnyElement {

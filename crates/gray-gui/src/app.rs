@@ -447,6 +447,10 @@ pub enum Act {
     Account(Account),
     Fallback(Fallback),
     Set(Vec<&'static str>, Option<Value>),
+    Shown(String, bool),
+    Job(String, usize, Option<String>),
+    PagePane(String),
+    PageJump(usize),
     Wear(String, bool),
     Theme(Do),
     Basic(&'static str, bool),
@@ -1899,7 +1903,7 @@ impl Gray {
                 return cx.restart();
             }
             "quit" => return cx.quit(),
-            _ if id.starts_with("plugin.") => return self.start_job(id, self.at, window, cx),
+            _ if id.starts_with("plugin.") => return self.start_job(id, self.at, None, window, cx),
             _ => return,
         };
         self.act(act, window, cx);
@@ -1926,6 +1930,16 @@ impl Gray {
                 Row::Head(at) | Row::Foot(at) | Row::Group(at, _) | Row::Item(at, _) => *at == t,
             })
         })
+    }
+
+    pub fn scroll_row(&mut self, item_ix: usize) {
+        let talk = &mut self.talks[self.at];
+        talk.place = None;
+        talk.list.pause_following_tail();
+        talk.list.scroll_to(ListOffset {
+            item_ix,
+            offset_in_item: px(0.),
+        });
     }
 
     fn turn_beside(&self, next: bool) -> Option<usize> {
@@ -4076,6 +4090,10 @@ impl Gray {
                     let page = choice(p.icon, &p.title, &p.about, Act::Page(p.id));
                     grouped("Pages", page)
                 }));
+                out.extend(self.parts("pane").into_iter().map(|p| {
+                    let page = choice(p.icon, &p.title, &p.about, Act::PagePane(p.id));
+                    grouped("Pages", page)
+                }));
                 let own = COMMANDS
                     .iter()
                     .zip(&shortcuts)
@@ -4110,6 +4128,13 @@ impl Gray {
                     let act = Act::CloseOtherTabs(self.talks[0].key);
                     choice(GIcon::Close, "Close other tabs", "", act)
                 });
+                let open = self.settings.is_none() && (!self.home || self.boxed);
+                let added = self.actions_at("command").into_iter().filter(|_| open);
+                let added = added.map(|a| {
+                    let keys = a.keys.as_deref().map(prefs::label).unwrap_or_default();
+                    let title = a.title.unwrap_or_default();
+                    choice(GIcon::Plug, &title, &keys, Act::Job(a.id, self.at, None))
+                });
                 let more = [
                     run(idle, GIcon::Undo, "Retry last message", "retry"),
                     run(idle, GIcon::Rows, "Compact chat", "compact"),
@@ -4128,6 +4153,7 @@ impl Gray {
                 out.extend(
                     own.chain(more.into_iter().flatten())
                         .chain([plugins])
+                        .chain(added)
                         .chain(commands)
                         .map(|c| grouped("Commands", c)),
                 );
@@ -4612,6 +4638,17 @@ impl Gray {
                 browser.update(cx, |browser, cx| browser.navigate(url, cx));
             }
             Act::Page(id) => self.show_page(id, window, cx),
+            Act::PagePane(id) => {
+                self.pages.pane = Some(id);
+                self.pane = None;
+                self.act(Act::Pane("plugin"), window, cx);
+            }
+            Act::PageJump(n) => self.page_jump(n, cx),
+            Act::Job(id, side, text) => self.start_job(&id, side, text, window, cx),
+            Act::Shown(id, on) => {
+                let off = (!on).then(|| json!(false));
+                self.save(&["show", &id], off, window, cx)
+            }
             Act::PageDo(id, argv, sure) => self.page_do(id, argv, sure, window, cx),
             Act::PageEdit(id, argv, text, hint) => self.page_edit(id, argv, text, hint, window, cx),
             Act::PageSub(id, argv) => self.page_sub(id, argv, window, cx),
@@ -4894,13 +4931,7 @@ impl Gray {
             }
             Act::Jump(turn) => {
                 if let Some(item_ix) = self.turn_start(turn) {
-                    let talk = &mut self.talks[self.at];
-                    talk.place = None;
-                    talk.list.pause_following_tail();
-                    talk.list.scroll_to(ListOffset {
-                        item_ix,
-                        offset_in_item: px(0.),
-                    });
+                    self.scroll_row(item_ix);
                 }
             }
             Act::Rename(id) => {

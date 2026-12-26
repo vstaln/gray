@@ -16,8 +16,8 @@ use crate::model::Fold;
 use crate::pages;
 use crate::plugins::{self, Field};
 use crate::prefs::{
-    AROUND, CODE_SIZE, DENSITIES, KINDS, MESSAGE_BOX, PIECES, Part, TEXT_SIZE, WIDTHS, ZOOM, label,
-    looks, number,
+    AROUND, CODE_SIZE, DENSITIES, KINDS, MESSAGE_BOX, PANE, PIECES, Part, TEXT_SIZE, WIDTHS, ZOOM,
+    label, looks, number,
 };
 use crate::theme::{Ink, Mode, Skin, hex, ink, titled};
 use crate::view::spinner;
@@ -656,6 +656,24 @@ impl Gray {
             .child(self.ordered("message_box", &MESSAGE_BOX, ink, cx))
             .child(section("Around the message box", ink))
             .child(self.ordered("around", &AROUND, ink, cx))
+            .child(section("Side pane tabs", ink))
+            .child(self.ordered("pane", &PANE, ink, cx))
+            .children(
+                [
+                    ("sidebar", "From plugins, under the chat list"),
+                    ("welcome", "From plugins, in an empty chat"),
+                    ("reply", "From plugins, under a reply"),
+                    ("message", "From plugins, in a message's menu"),
+                    ("command", "From plugins, in the palette"),
+                ]
+                .into_iter()
+                .filter(|(area, _)| !pages::added(area).is_empty())
+                .map(|(area, title)| {
+                    v_flex()
+                        .child(section(title, ink))
+                        .child(self.ordered(area, &[], ink, cx))
+                }),
+            )
             .child(section("Shown in the window", ink))
             .children(PIECES.map(|(name, key)| {
                 let on = self.prefs.shows(key);
@@ -719,9 +737,11 @@ impl Gray {
             let title = match part {
                 Some(part) => part.title.to_string(),
                 None => {
+                    let added = pages::added(area).into_iter().find(|a| a.0 == *id);
                     let action = crate::actions::all().into_iter().find(|a| a.id == *id);
-                    action
-                        .and_then(|a| a.title)
+                    added
+                        .map(|a| a.1)
+                        .or_else(|| action.and_then(|a| a.title))
                         .unwrap_or_else(|| id.to_string())
                 }
             };
@@ -754,6 +774,11 @@ impl Gray {
                 let at = part.switch?;
                 let on = self.prefs.flag(&at, true);
                 Some(self.switch(part.title, at.to_vec(), on, cx))
+            });
+            let switch = switch.or_else(|| {
+                let on = self.prefs.shows(id);
+                let act = Act::Shown(id.clone(), !on);
+                part.is_none().then(|| self.placed(id, &title, on, act, cx))
             });
             let control = h_flex()
                 .gap(px(6.))
@@ -1244,12 +1269,12 @@ impl Gray {
                 true => pages::of(&plugin.name),
                 false => Vec::new(),
             };
-            for page in pages.iter().filter(|p| p.inside) {
+            for page in pages.iter().filter(|p| p.place == "settings") {
                 out = out.child(self.page_inside(page, ink, cx).pl(px(34.)));
             }
             let act = |verb| Act::Confirm(Some((verb, plugin.name.clone())));
             let mut ways = Vec::new();
-            for page in pages.iter().filter(|p| !p.inside) {
+            for page in pages.iter().filter(|p| p.place.is_empty()) {
                 let act = Act::Page(page.id.clone());
                 ways.push(press(&page.id, "", act, cx).label(page.title.clone()));
             }

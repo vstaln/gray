@@ -48,7 +48,7 @@ use crate::model::{
 };
 use crate::pages;
 use crate::plugins;
-use crate::prefs::{self, AROUND, GAP, MESSAGE_BOX};
+use crate::prefs::{self, AROUND, GAP, MESSAGE_BOX, PANE as TABS};
 use crate::shell::Verb;
 use crate::studio::WIDE;
 use crate::subagents::Subagent;
@@ -927,6 +927,7 @@ impl Gray {
                     .size_full(),
                 ),
             )
+            .child(self.page_beside(cx))
             .child(self.tree_view(cx))
             .child(
                 div()
@@ -995,7 +996,7 @@ impl Gray {
         }
     }
 
-    fn nav(
+    pub fn nav(
         &self,
         name: String,
         icon: GIcon,
@@ -1089,7 +1090,7 @@ impl Gray {
             )
     }
 
-    fn dots(ink: &Ink) -> Icon {
+    pub fn dots(ink: &Ink) -> Icon {
         Icon::new(GIcon::More).size(px(14.)).text_color(ink.mute)
     }
 
@@ -2075,6 +2076,7 @@ impl Gray {
         };
         let undoable = self.undoable(&prompt.text);
         let text = prompt.text.clone();
+        let more = self.message_menu(side, format!("more-{side}-{t}-{i}"), &text, ink, cx);
         h_flex()
             .flex_none()
             .invisible()
@@ -2096,6 +2098,7 @@ impl Gray {
                     cx.listener(move |this, _, window, cx| this.undo_to(side, (t, i), window, cx)),
                 ))
             })
+            .children(more)
     }
 
     fn fold(open: bool) -> Icon {
@@ -2357,6 +2360,9 @@ impl Gray {
         let last = t + 1 == conv.turns.len();
         let again = last && !conv.running && self.subagent(conv).is_none();
         let card = self.edited_card(side, t, ink, cx);
+        let more = self
+            .message_menu(side, format!("more-{side}-{t}"), &answer, ink, cx)
+            .map(|menu| div().when(!last && !pointed, |s| s.invisible()).child(menu));
         let line = h_flex()
             .min_h(ink.size(24.))
             .flex_wrap()
@@ -2442,7 +2448,9 @@ impl Gray {
                             this.act(Act::Slash("retry".into()), window, cx)
                         })),
                 )
-            });
+            })
+            .children(more)
+            .child(self.page_reply(side, t, ink, cx));
         v_flex()
             .gap(px(8.))
             .children(card)
@@ -3724,7 +3732,8 @@ impl Gray {
         side: usize,
         cx: &mut Context<Self>,
     ) -> Option<Button> {
-        let title = action.title.clone()?;
+        let shown = action.place.is_empty() && self.prefs.shows(&action.id);
+        let title = action.title.clone().filter(|_| shown)?;
         Some(
             Button::new(SharedString::from(action.id.clone()))
                 .ghost()
@@ -3733,7 +3742,7 @@ impl Gray {
                 .child(action.icon().size(px(17.)))
                 .tooltip(title)
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.start_job(&action.id, side, window, cx)
+                    this.start_job(&action.id, side, None, window, cx)
                 })),
         )
     }
@@ -4513,7 +4522,8 @@ impl Gray {
                     .when(self.prefs.shows("folder"), |s| {
                         s.child(self.whereabouts(side, cx))
                     })
-                    .child(self.dock(side, cx)),
+                    .child(self.dock(side, cx))
+                    .children(self.page_welcome(side, cx)),
             )
     }
 
@@ -4654,6 +4664,10 @@ impl Gray {
                 };
                 (titled(title), body)
             }
+            "plugin" => match self.pane_page() {
+                Some(page) => (titled(page.title), self.page_pane(cx)),
+                None => (titled("Plugin".into()), note("No plugin has a tab here")),
+            },
             "jobs" => (titled("Background jobs".into()), self.jobs_pane(&ink, cx)),
             "browser" => match self.browser.clone() {
                 Some(browser) => {
@@ -4716,11 +4730,11 @@ impl Gray {
                 .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "md" | "markdown"))
         });
         let canvas_tab =
-            |tab_id: &'static str, label: &'static str, icon: GIcon, cx: &mut Context<Self>| {
-                let on = id == tab_id;
-                Button::new(SharedString::from(format!("canvas-tab-{tab_id}")))
+            |label: String, icon: GIcon, on: bool, act: Act, cx: &mut Context<Self>| {
+                Button::new(SharedString::from(format!("canvas-tab-{label}")))
                     .ghost()
                     .xsmall()
+                    .flex_none()
                     .rounded(ink.round)
                     .px(px(8.))
                     .when(on, |s| s.bg(ink.pick))
@@ -4733,29 +4747,41 @@ impl Gray {
                             .child(label),
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        if this.pane != Some(tab_id) {
-                            this.act(Act::Pane(tab_id), window, cx)
+                        if !on {
+                            this.act(act.clone(), window, cx)
                         }
                     }))
             };
-        let canvas_bar = h_flex()
+        let mut canvas_bar = h_flex()
+            .id("pane-tabs")
             .flex_none()
             .h(ink.row(30.))
             .px(px(10.))
             .gap(px(4.))
+            .overflow_x_scroll()
             .border_b(ink.edge)
-            .border_color(ink.line)
-            .child(canvas_tab("changes", "Changes", GIcon::Columns, cx))
-            .when(self.viewed.is_some(), |s| {
-                s.child(canvas_tab("file", "File", GIcon::FileText, cx))
-            })
-            .child(canvas_tab("browser", "Browser", GIcon::Globe, cx))
-            .when(id == "jobs", |s| {
-                s.child(canvas_tab("jobs", "Jobs", GIcon::Working, cx))
-            })
-            .when(self.widget.is_some(), |s| {
-                s.child(canvas_tab("widget", "Widget", GIcon::Chart, cx))
-            });
+            .border_color(ink.line);
+        let added = self.parts("pane");
+        for tab in self.prefs.order("pane", &TABS) {
+            let (own, label, icon) = match tab.as_str() {
+                "changes" => ("changes", "Changes", GIcon::Columns),
+                "file" if self.viewed.is_some() => ("file", "File", GIcon::FileText),
+                "browser" => ("browser", "Browser", GIcon::Globe),
+                "jobs" if id == "jobs" => ("jobs", "Jobs", GIcon::Working),
+                "widget" if self.widget.is_some() => ("widget", "Widget", GIcon::Chart),
+                _ => {
+                    if let Some(page) = added.iter().find(|p| p.id == tab) {
+                        let on = id == "plugin" && self.pages.pane.as_ref() == Some(&tab);
+                        let act = Act::PagePane(tab);
+                        let title = page.title.clone();
+                        canvas_bar = canvas_bar.child(canvas_tab(title, page.icon, on, act, cx));
+                    }
+                    continue;
+                }
+            };
+            let tab = canvas_tab(label.into(), icon, id == own, Act::Pane(own), cx);
+            canvas_bar = canvas_bar.child(tab);
+        }
         v_flex()
             .size_full()
             .child(
@@ -4968,7 +4994,7 @@ impl Gray {
     }
 }
 
-pub fn choice(me: &WeakEntity<Gray>, name: &'static str, act: Act) -> PopupMenuItem {
+pub fn choice(me: &WeakEntity<Gray>, name: impl Into<SharedString>, act: Act) -> PopupMenuItem {
     let me = me.clone();
     PopupMenuItem::new(name).on_click(move |_, window, cx| {
         let act = act.clone();
@@ -5033,6 +5059,7 @@ impl Render for Gray {
         let left = self.prefs.sidebar_left();
         let room = full - if docked { self.sidebar_width } else { 0. };
         let hidden = !docked;
+        self.pages.beside = docked || !zen && self.drawer && !wide;
         let covered = self.pane.is_some() && !self.home && full < TIGHT;
         let veiled = (self.home && !self.boxed, covered, self.conv().loading);
         if self.veiled != veiled {

@@ -288,6 +288,14 @@ pub const AROUND: [Part; 6] = [
     part("status", "Status line"),
 ];
 
+pub const PANE: [Part; 5] = [
+    fixed("changes", "Changes"),
+    fixed("file", "File"),
+    fixed("browser", "Browser"),
+    fixed("jobs", "Jobs"),
+    fixed("widget", "Plugin widget"),
+];
+
 fn defaults() -> Map<String, Value> {
     let all = json!({
         "mode": "system",
@@ -663,6 +671,11 @@ impl Prefs {
             let at = out.iter().rposition(before).map_or(0, |at| at + 1);
             out.insert(at, part.id.into());
         }
+        for (id, _) in pages::added(area) {
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        }
         out
     }
 
@@ -804,6 +817,9 @@ impl Prefs {
                 }),
         );
         for action in crate::actions::all() {
+            if action.place == "message" {
+                continue;
+            }
             let taken = |k: &String| out.iter().any(|s| s.keys.as_ref() == Some(k));
             let keys = match own.get(&action.id) {
                 Some(v) => parsed(v),
