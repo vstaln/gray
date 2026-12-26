@@ -2142,6 +2142,7 @@ impl Gray {
         let empty = self.inbox().is_empty();
         let typed = !self.typed_in(0, cx).trim().is_empty();
         self.boxed = self.pages.open.is_none() && (empty || self.boxed && typed);
+        self.home &= !self.boxed || self.conv_at(0).blank();
         self.snapshot(cx);
         cx.notify();
     }
@@ -2381,15 +2382,14 @@ impl Gray {
     }
 
     fn go_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.conv_at(0).blank() {
-            let cwd = self.conv_at(0).cwd.clone();
-            self.open_blank(0, cwd, window, cx);
+        if self.inbox().is_empty() {
+            return flash::show("Nothing new in Activity", cx);
         }
         self.at = 0;
         self.home = true;
         self.pages.open = None;
         self.settings = None;
-        self.boxed = self.inbox().is_empty();
+        self.boxed = false;
         self.refocus(window, cx);
         window.set_window_title("Gray");
     }
