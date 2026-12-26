@@ -3452,6 +3452,19 @@ impl Gray {
 
     pub fn put_back(
         &mut self,
+        let slot = conv.slot();
+        let typed = match side {
+            Some(side) => self.typed_in(side, cx),
+            None => self.draft(&slot).to_string(),
+        };
+        let alone = unsent.len() == 1 && typed.trim().is_empty();
+        let (skipped, unsent): (Vec<_>, Vec<_>) =
+            unsent.into_iter().partition(|p| p.command && !alone);
+        for prompt in skipped {
+            let said = format!("{} did not run.", prompt.text);
+            window.push_notification(Notification::new().message(said), cx);
+        }
+        let Some(conv) = self.by_key(key) else { return };
         key: usize,
         unsent: Vec<Prompt>,
         window: &mut Window,
@@ -3464,14 +3477,10 @@ impl Gray {
             texts.push(prompt.text);
             conv.files.extend(prompt.files);
         }
-        let slot = conv.slot();
         if texts.is_empty() {
             return;
         }
-        texts.push(match side {
-            Some(side) => self.typed_in(side, cx),
-            None => self.draft(&slot).to_string(),
-        });
+        texts.push(typed);
         texts.retain(|t| !t.is_empty());
         let text = texts.join("\n\n");
         if let Some(side) = side {
@@ -5583,6 +5592,11 @@ impl Gray {
         self.sync(cx);
     }
 
+        let command = self.conv().queued.get(q).is_some_and(|p| p.command);
+        if command && !self.typed_in(side, cx).trim().is_empty() {
+            let said = "Send or clear the message in the box first.";
+            return window.push_notification(Notification::new().message(said), cx);
+        }
     pub fn edit_queued(
         &mut self,
         side: usize,
