@@ -1136,8 +1136,6 @@ impl Gray {
         let archived = self.archived.contains(&id);
         let asleep = self.snoozed.contains_key(&id);
         let here = |s: &&app::Session| s.id == id;
-        let local = self.sessions.iter().find(here);
-        let local = local.is_some_and(|s| !remote::far(&s.cwd));
         let tree = self.sessions.iter().find(here);
         let tree = tree.and_then(|s| worktree::of(&s.cwd));
         let tree = tree.is_some_and(|w| w.root.is_dir());
@@ -1147,7 +1145,6 @@ impl Gray {
             };
             menu.item(item("Open in new tab", GIcon::Plus, Act::Tabbed))
                 .item(item("Open beside", GIcon::Columns, Act::Beside))
-                .item(item("Open below", GIcon::Rows, Act::Below))
                 .separator()
                 .item(item(
                     if pinned { "Unpin" } else { "Pin" },
@@ -1155,13 +1152,6 @@ impl Gray {
                     Act::Pin,
                 ))
                 .item(item("Rename", GIcon::Compose, Act::Rename))
-                .when(local, |menu| {
-                    menu.item(item(
-                        "Worktree setup command…",
-                        GIcon::SquareTerminal,
-                        Act::Setup,
-                    ))
-                })
                 .when(!archived, |menu| {
                     snooze::items(menu, &me, &id, asleep, window, cx)
                 })
@@ -1170,10 +1160,12 @@ impl Gray {
                     GIcon::Archive,
                     Act::Archive,
                 ))
-                .separator()
-                .map(|menu| aside::items(menu, &me, &id))
                 .when(tree, |menu| {
-                    menu.item(item("Remove worktree", GIcon::Branch, Act::RemoveWorktree))
+                    menu.separator().item(item(
+                        "Remove worktree",
+                        GIcon::Branch,
+                        Act::RemoveWorktree,
+                    ))
                 })
         }
     }

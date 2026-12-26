@@ -436,7 +436,6 @@ pub enum Act {
     Jump(usize),
     Rename(String),
     Renamed,
-    Setup(String),
     Archive(String),
     Archived,
     Snooze(String, Option<u64>),
@@ -4942,11 +4941,6 @@ impl Gray {
                 }
             }
             Act::Aside(job, id) => return self.aside(id, job, window, cx),
-            Act::Setup(id) => {
-                if let Some(session) = self.sessions.iter().find(|s| s.id == id) {
-                    self.ask_setup(session.cwd.clone(), window, cx);
-                }
-            }
             Act::Archive(id) => {
                 let back = self.archived.remove(&id);
                 if !back {
