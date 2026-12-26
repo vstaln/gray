@@ -245,7 +245,6 @@ pub struct Talk {
     pub place: Option<ListOffset>,
     pub drawn: bool,
     pub seen: usize,
-    pub expanded: bool,
 }
 
 #[derive(Default)]
@@ -453,7 +452,6 @@ pub enum Act {
     Recall(String, Vec<PathBuf>),
     Unstash(String),
     Zen,
-    ExpandComposer,
 }
 
 #[derive(Clone)]
@@ -807,7 +805,6 @@ impl Gray {
                 place: None,
                 drawn: false,
                 seen: 0,
-                expanded: false,
                 composer: cx.new(|cx| {
                     TextareaState::new(window, cx)
                         .auto_grow(1, 12)
@@ -1841,7 +1838,6 @@ impl Gray {
             "zoom-reset" => Act::Set(vec!["zoom"], None),
             "full-screen" => return window.toggle_fullscreen(),
             "zen" => Act::Zen,
-            "expand-composer" => Act::ExpandComposer,
             "reopen" => {
                 let known = |id: &String| self.sessions.iter().any(|s| s.id == *id);
                 let Some(at) = self.closed.iter().rposition(known) else {
@@ -4750,12 +4746,6 @@ impl Gray {
             }
             Act::Zen => {
                 self.zen = !self.zen;
-                cx.notify();
-            }
-            Act::ExpandComposer => {
-                let side = self.at;
-                self.talks[side].expanded = !self.talks[side].expanded;
-                self.focus_composer(side, window, cx);
                 cx.notify();
             }
             Act::Tabbed(id) => {

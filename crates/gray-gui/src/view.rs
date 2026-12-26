@@ -3668,29 +3668,6 @@ impl Gray {
                         })),
                 )
             }))
-            .child({
-                let expanded = self.talks[side].expanded;
-                Button::new(("expand-composer", side))
-                    .ghost()
-                    .size(px(28.))
-                    .p_0()
-                    .rounded(ink.round)
-                    .when(expanded, |s| s.bg(ink.pick))
-                    .child(
-                        Icon::new(GIcon::Expand)
-                            .size(px(15.))
-                            .text_color(if expanded { ink.text } else { ink.mute }),
-                    )
-                    .tooltip(if expanded {
-                        "Collapse composer"
-                    } else {
-                        "Expand composer"
-                    })
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.at = side;
-                        this.act(Act::ExpandComposer, window, cx)
-                    }))
-            })
             .child(div().w(px(4.)))
             .child({
                 let idle = empty && !stop;
@@ -3743,28 +3720,20 @@ impl Gray {
                     .children(self.tray(side, &ink, cx))
                     .when(has_context, |s| s.child(files))
                     .children(self.notes(side, cx))
-                    .child({
-                        let expanded = self.talks[side].expanded;
-                        let tall = (self.tall * 0.42).clamp(220., 460.);
-                        div()
-                            .px(px(6.))
-                            .pt(px(10.))
-                            .pb(px(6.))
-                            .when(expanded, |s| s.h(px(tall)).flex().flex_col())
-                            .child(
-                                Textarea::new(&self.talks[side].composer)
-                                    .appearance(false)
-                                    .text_size(ink.size(15.))
-                                    .aria_label("Message")
-                                    .when(expanded, |s| s.h_full().flex_1())
-                                    .on_paste(move |item, window, cx| {
-                                        entity.update(cx, |this, cx| {
-                                            this.at = side;
-                                            this.paste(item, window, cx)
-                                        })
-                                    }),
-                            )
-                    })
+                    .child(
+                        div().px(px(6.)).pt(px(10.)).pb(px(6.)).child(
+                            Textarea::new(&self.talks[side].composer)
+                                .appearance(false)
+                                .text_size(ink.size(15.))
+                                .aria_label("Message")
+                                .on_paste(move |item, window, cx| {
+                                    entity.update(cx, |this, cx| {
+                                        this.at = side;
+                                        this.paste(item, window, cx)
+                                    })
+                                }),
+                        ),
+                    )
                     .child(bar),
             )
             .when(self.prefs.shows("status"), |s| {
