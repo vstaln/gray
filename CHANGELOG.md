@@ -54,6 +54,11 @@
 
 ### Changed
 - **The desktop app does about half the drawing work while a chat is busy.**
+- **Gray does less work while it waits.** Open dialogs and the terminal redraw only when something changed, and the desktop app no longer reads files or runs Git while it draws the Changes pane.
+- **Each turn starts and ends with less disk and Git work.** A turn that runs no tool no longer records an undo point, so `/undo` cannot take back edits you made by hand during it.
+- **`gray -c` and `gray sessions list` skip chats of other folders sooner.** With 10,900 saved chats the list took 39 ms instead of 124 ms.
+- **Claude, Gemini, DeepSeek and GLM models on Neon's AI Gateway answer about a second sooner** in a new chat, because Gray no longer tries the wrong address first.
+- **A shared ChatGPT plan that has reached its limit stops at once.** Gray used to retry for about a minute.
 - **Commands that sign in to a provider open Settings > Accounts in the desktop app.** They used to send you to the terminal.
 - **`/copy` works without a clipboard tool.** It copies through the terminal, also inside tmux.
 - **The line above a finished reply in the desktop app is shorter.** Icons with counts replace the long sentence, which shows when you point at them. The cache miss note is quieter and rounds the cost to cents.

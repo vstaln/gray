@@ -4990,10 +4990,10 @@ impl Gray {
             };
             tabs = tabs.child(canvas_tab(label.into(), id == own, Act::Pane(own), cx));
         }
-        let title = h_flex()
-            .gap(px(12.))
-            .child(tabs)
-            .child(title.flex_1().min_w_0());
+        let title = h_flex().gap(px(12.)).child(tabs).child(match id {
+            "changes" => title.flex_none().ml_auto(),
+            _ => title.flex_1().min_w_0(),
+        });
         v_flex()
             .size_full()
             .child(
