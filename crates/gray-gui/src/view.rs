@@ -1579,13 +1579,14 @@ impl Gray {
             let over = if active { ink.page } else { ink.hover };
             let mark = conv.session.as_ref().and_then(|id| self.mark(id, &ink));
             let title = self.title_of(conv);
-            let room = title.chars().count() as f32 * 8.5 + 68.;
+            let room = title.chars().count() as f32 * 8.5 + if mark.is_some() { 64. } else { 48. };
             let held = format!("tab-{key}");
             let tab = h_flex()
                 .id(("tab", key))
                 .group("tab")
                 .h_full()
-                .w(ink.size(room.clamp(96., 220.)))
+                .w(ink.size(room.clamp(96., 360.)))
+                .relative()
                 .flex_shrink_1()
                 .min_w(px(110.))
                 .pl(px(14.))
@@ -1632,18 +1633,27 @@ impl Gray {
                 }))
                 .children(mark)
                 .child(
-                    Button::new(("close-tab", key))
-                        .ghost()
-                        .size(px(22.))
-                        .p_0()
+                    h_flex()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .right_0()
+                        .pr(px(6.))
+                        .bg(over)
                         .invisible()
                         .group_hover("tab", |s| s.visible())
-                        .child(Icon::new(GIcon::Close).size(px(13.)))
-                        .tooltip("Close tab")
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.act(Act::CloseTab(key), window, cx)
-                        })),
+                        .child(
+                            Button::new(("close-tab", key))
+                                .ghost()
+                                .size(px(22.))
+                                .p_0()
+                                .child(Icon::new(GIcon::Close).size(px(13.)))
+                                .tooltip("Close tab")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.act(Act::CloseTab(key), window, cx)
+                                })),
+                        ),
                 )
                 .on_click(
                     cx.listener(move |this, _, window, cx| this.act(Act::Show(key), window, cx)),
