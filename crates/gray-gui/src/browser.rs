@@ -340,7 +340,7 @@ fn decode(data: &str) -> Option<Arc<RenderImage>> {
     let mut picture = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg)
         .ok()?
         .into_rgba8();
-    for pixel in picture.chunks_exact_mut(4) {
+    for pixel in picture.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(picture)])))
@@ -779,10 +779,11 @@ impl Browser {
             }
             "Target.targetCreated" => {
                 let info = &said["targetInfo"];
-                if info["type"] == "page" && !ours(&info["targetId"]) {
-                    if let Some(cdp) = self.cdp() {
-                        cdp.root("Target.closeTarget", json!({"targetId": info["targetId"]}));
-                    }
+                if info["type"] == "page"
+                    && !ours(&info["targetId"])
+                    && let Some(cdp) = self.cdp()
+                {
+                    cdp.root("Target.closeTarget", json!({"targetId": info["targetId"]}));
                 }
             }
             "Target.targetCrashed" if ours(&said["targetId"]) => {

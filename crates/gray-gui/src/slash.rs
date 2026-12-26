@@ -12,7 +12,7 @@ pub fn input(value: &str, cursor: usize) -> Option<(Option<String>, String)> {
     if rest.contains('\n') {
         return None;
     }
-    match rest.find(|c: char| matches!(c, ' ' | '\t')) {
+    match rest.find([' ', '\t']) {
         None => Some((None, rest.to_string())),
         Some(i) => {
             let cmd = &rest[..i];

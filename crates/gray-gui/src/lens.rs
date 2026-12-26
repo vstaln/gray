@@ -409,10 +409,8 @@ impl Gray {
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                 let view = self::view(window);
                 let Some(lens) = &mut this.lens else { return };
-                if event.pressed_button != Some(MouseButton::Left) {
-                    if lens.held.take().is_some() {
-                        cx.notify();
-                    }
+                if event.pressed_button != Some(MouseButton::Left) && lens.held.take().is_some() {
+                    cx.notify();
                 }
                 let Some(held) = &mut lens.held else { return };
                 let x = f32::from(event.position.x - held.from.x);
