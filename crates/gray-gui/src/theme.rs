@@ -739,7 +739,8 @@ pub fn paint(skin: &Skin, prefs: &Prefs, window: &mut Window, cx: &mut App) {
     t.font_family = prefs.text_font();
     t.mono_font_family = prefs.code_font();
     t.font_size = px(prefs.size("text_size", TEXT_SIZE));
-    t.mono_font_size = px(prefs.size("code_size", CODE_SIZE));
+    let body = prefs.size("text_size", TEXT_SIZE).max(1.);
+    t.mono_font_size = gpui_kit::px(prefs.size("code_size", CODE_SIZE) * 16. / body);
     t.radius = px(prefs.corners());
     t.radius_lg = px(prefs.corners());
     t.shadow = false;
@@ -854,7 +855,7 @@ pub fn ink(cx: &App) -> Ink {
         page: hex(shade.page),
         side: hex(shade.side),
         mono: t.mono_font_family.clone(),
-        mono_size: t.mono_font_size,
+        mono_size: t.font_size * (f32::from(t.mono_font_size) / 16.),
         round: px(worn.corners),
         edge: px(if worn.lines { 1. } else { 0. }),
         body: t.font_size,

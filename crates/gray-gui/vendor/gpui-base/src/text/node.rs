@@ -2345,8 +2345,8 @@ pub(crate) struct NodeContext {
 impl NodeContext {
     fn image_source(&self, image: &ImageNode) -> ImageSource {
         match &self.image_source {
-            Some(resolve) => resolve(&image.url),
-            None => image.source(),
+            Some(resolve) if !image.url.starts_with("data:") => resolve(&image.url),
+            _ => image.source(),
         }
     }
 

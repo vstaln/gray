@@ -1,5 +1,5 @@
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui_kit::base::TextViewStyle;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -65,12 +65,36 @@ fn follow_link(url: &SharedString, event: &ClickEvent, window: &mut Window, cx: 
     }
 }
 
-pub fn markdown(id: impl Into<ElementId>, text: &str, cx: &App) -> Div {
-    prose(id, text, ink(cx).text, false, cx)
+fn located(url: &str, base: &Path) -> ImageSource {
+    if url.starts_with("http://") || url.starts_with("https://") {
+        return SharedUri::from(url.to_string()).into();
+    }
+    let plain = url.strip_prefix("file://").unwrap_or(url);
+    let mut bytes = Vec::with_capacity(plain.len());
+    let mut rest = plain.as_bytes();
+    while let Some((first, after)) = rest.split_first() {
+        let code = after.get(..2).filter(|_| *first == b'%');
+        let code = code.and_then(|c| std::str::from_utf8(c).ok());
+        match code.and_then(|c| u8::from_str_radix(c, 16).ok()) {
+            Some(byte) => {
+                bytes.push(byte);
+                rest = &after[2..];
+            }
+            None => {
+                bytes.push(*first);
+                rest = after;
+            }
+        }
+    }
+    base.join(String::from_utf8_lossy(&bytes).as_ref()).into()
 }
 
-fn reply(id: impl Into<ElementId>, text: &str, cx: &App) -> Div {
-    prose(id, text, ink(cx).text, true, cx)
+pub fn markdown(id: impl Into<ElementId>, text: &str, cx: &App) -> Div {
+    prose(id, text, ink(cx).text, None, cx)
+}
+
+fn reply(id: impl Into<ElementId>, text: &str, cwd: &Path, cx: &App) -> Div {
+    prose(id, text, ink(cx).text, Some(cwd), cx)
 }
 
 fn reading(ink: &Ink, cx: &App) -> TextViewStyle {
@@ -94,7 +118,9 @@ fn reading(ink: &Ink, cx: &App) -> TextViewStyle {
         .with_dark(theme.mode.is_dark())
 }
 
-fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, drawn: bool, cx: &App) -> Div {
+fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, cwd: Option<&Path>, cx: &App) -> Div {
+    let drawn = cwd.is_some();
+    let base = cwd.unwrap_or(Path::new("")).to_path_buf();
     let ink = ink(cx);
     let heads = [19., 17., 15., 14.].map(|size| ink.size(size));
     let code = StyleRefinement::default()
@@ -148,6 +174,10 @@ fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, drawn: bool, cx: &Ap
             let code = find::text(&id, n, piece.to_string(), cx)
                 .style(style.clone().with_table(table))
                 .on_link_click(follow_link)
+                .image_source({
+                    let base = base.clone();
+                    move |url| located(url, &base)
+                })
                 .code_block_actions(move |block, _, _| {
                     let code = block.code();
                     h_flex()
@@ -299,7 +329,7 @@ fn card(id: ElementId, text: &str, ink: &Ink, cx: &App) -> Div {
                 .font_weight(FontWeight::MEDIUM)
                 .child(title.to_string()),
         )
-        .child(prose(id, &body.join("\n"), ink.mute, false, cx))
+        .child(prose(id, &body.join("\n"), ink.mute, None, cx))
 }
 
 pub(crate) fn verbatim(
@@ -1174,11 +1204,11 @@ impl Gray {
             (Some(said), _) => Some(pulsing(said, &ink)),
             (None, Some(said)) => Some(pulsing(said, &ink)),
             (None, None) => when.map(|when| {
+                let broke = conv.and_then(|c| c.turns.last()).is_some_and(|t| t.broke());
+                let ended = if broke { "Failed" } else { "Interrupted" };
                 h_flex()
                     .gap(px(6.))
-                    .when(cut, |s| {
-                        s.child(div().text_color(ink.warn).child("Interrupted"))
-                    })
+                    .when(cut, |s| s.child(div().text_color(ink.warn).child(ended)))
                     .child(when)
                     .into_any_element()
             }),
@@ -2061,6 +2091,11 @@ impl Gray {
             .when(!turn.running && turn.foldable(steps), |s| {
                 let groups = turn.groups(steps);
                 let tally = turn.tally(&groups.concat());
+                let tools = turn.items.iter().filter_map(|i| match &i.kind {
+                    Kind::Tool(tool) => Some(tool),
+                    _ => None,
+                });
+                let bad = tools.filter(|tool| tool.fault().is_some()).count();
                 let said = match turn.only_thought() {
                     true => String::new(),
                     false => tally.said(),
@@ -2092,6 +2127,7 @@ impl Gray {
                             }),
                     )
                 })
+                .when(bad > 0, |s| s.child(faulted(format!("{bad} failed"), ink)))
                 .when(!turn.edited.files.is_empty(), |s| {
                     s.child(
                         h_flex()
@@ -2345,7 +2381,7 @@ impl Gray {
             Kind::Text(text) => div()
                 .text_size(ink.size(16.))
                 .line_height(ink.size(27.))
-                .child(reply(id("text"), text, cx))
+                .child(reply(id("text"), text, &conv.cwd, cx))
                 .into_any_element(),
             Kind::Compacted(shrunk) => {
                 let open = self.unfolded(side, t, i);
@@ -2604,6 +2640,30 @@ impl Gray {
             } if text.starts_with(CARD) => {
                 card(id("card").into(), text, ink, cx).into_any_element()
             }
+            Kind::Notice { text, .. } if text.contains("\n  Run /models to switch") => {
+                let mut lines = text.lines().map(str::trim);
+                let title = lines.next().unwrap_or_default();
+                let about = lines.next().unwrap_or_default().to_string();
+                v_flex()
+                    .gap(px(4.))
+                    .items_start()
+                    .child(
+                        div()
+                            .text_color(ink.del)
+                            .child(title.trim_start_matches(['\u{2717}', ' ']).to_string()),
+                    )
+                    .child(div().text_color(ink.mute).child(about))
+                    .child(
+                        Button::new(("switch-model", t))
+                            .small()
+                            .label("Change model")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.at = side;
+                                this.act(Act::Pick(Kinds::Models), window, cx)
+                            })),
+                    )
+                    .into_any_element()
+            }
             Kind::Notice { text, .. } if model::is_resume(text) => ruled(text.clone(), ink),
             Kind::Notice { text, .. } if text.starts_with(CACHE_MISS) => {
                 let lit = self.find_lit(side, (t, i), text, ink);
@@ -2655,7 +2715,7 @@ impl Gray {
                 let thought = div()
                     .text_size(ink.size(14.))
                     .line_height(ink.size(22.))
-                    .child(prose(id("think"), text, ink.mute, false, cx));
+                    .child(prose(id("think"), text, ink.mute, None, cx));
                 if conv.turns[t].only_thought() && !conv.turns[t].running {
                     return thought.into_any_element();
                 }
@@ -2711,7 +2771,7 @@ impl Gray {
                     && input.chars().count() <= TITLED;
                 let asks = !(asked.trim().is_empty() || titled && !output.is_empty());
                 let language = if shell { "bash" } else { "" };
-                let lines = input.lines().count() + output.lines().count();
+                let lines = if asks { input.lines().count() } else { 0 } + output.lines().count();
                 let copied = self
                     .unfolded(side, t, i)
                     .then(|| match output.is_empty() {
@@ -4091,9 +4151,11 @@ impl Gray {
                     .children(map)
                     .children(self.find_bar(side, cx))
                     .when(away, |s| {
+                        let turn = self.conv_at(side).turns.last();
+                        let doing = turn.map_or("Working".into(), |t| t.current().0);
                         let label = match (running, unseen) {
-                            (true, 0) => "Working".to_string(),
-                            (true, n) => format!("Working · {n} new"),
+                            (true, 0) => doing,
+                            (true, n) => format!("{doing} · {n} new"),
                             (false, 0) => "Latest".to_string(),
                             (false, n) => format!("{n} new"),
                         };
@@ -4124,17 +4186,15 @@ impl Gray {
                                                     ink.mute
                                                 })
                                                 .when(running, |s| s.child(spinner(ink.mute)))
-                                                .when(!running, |s| {
-                                                    s.child(
-                                                        Icon::new(GIcon::ArrowDown)
-                                                            .size(px(13.))
-                                                            .text_color(if unseen > 0 {
-                                                                ink.add
-                                                            } else {
-                                                                ink.mute
-                                                            }),
-                                                    )
-                                                })
+                                                .child(
+                                                    Icon::new(GIcon::ArrowDown)
+                                                        .size(px(13.))
+                                                        .text_color(if unseen > 0 {
+                                                            ink.add
+                                                        } else {
+                                                            ink.mute
+                                                        }),
+                                                )
                                                 .child(label),
                                         )
                                         .on_click(cx.listener(move |this, _, _, cx| {

@@ -340,7 +340,13 @@ impl Tool {
         }
         let Some(deeds) = &self.deeds else {
             let about = first_line(&self.subject());
-            return vec![(None, self.title(), about)];
+            let title = match self.title() {
+                run if run == "Run" && self.done && !self.failed && self.exit.is_none() => {
+                    "Ran".into()
+                }
+                title => title,
+            };
+            return vec![(None, title, about)];
         };
         let bad = self.failed || self.exit.is_some();
         let seen = deeds.iter().filter(|(verb, _)| verb.kind() & hidden == 0);
@@ -1134,7 +1140,7 @@ impl Turn {
         if !noted && (!head || self.running || self.interrupted) || self.items.is_empty() {
             out.push(Row::Head(t));
         }
-        if self.answered() || !self.running && self.changed() > 0 {
+        if self.answered() || !self.running && (self.changed() > 0 || self.broke()) {
             out.push(Row::Foot(t));
         }
     }
