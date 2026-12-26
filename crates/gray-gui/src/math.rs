@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::panic::catch_unwind;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, OnceLock};
 
 use gpui_kit::base::{
@@ -28,11 +28,12 @@ struct Key {
     display: bool,
     color: u32,
     size: u32,
+    scale: u32,
 }
 
 #[derive(Clone)]
 struct Shape {
-    image: Arc<Image>,
+    image: Arc<RenderImage>,
     wide: f32,
     tall: f32,
     base: f32,
@@ -72,7 +73,7 @@ fn listed(tex: &str, display: bool, color: u32) -> Option<DisplayList> {
     Some(to_display_list(&laid))
 }
 
-fn drawn(key: &Key) -> Option<Shape> {
+fn drawn(key: &Key, renderer: &SvgRenderer) -> Option<Shape> {
     if key.tex.len() > LONGEST {
         return None;
     }
@@ -86,32 +87,50 @@ fn drawn(key: &Key) -> Option<Shape> {
         ..Default::default()
     };
     let svg = render_to_svg_with_color_syntax(&list, &options, SvgColorSyntax::Rgb);
-    let side = |em: f64| (em * size + 2. * PAD) as f32;
-    let svg = svg.replacen("pt\"", "px\"", 2);
+    let scale = f64::from(f32::from_bits(key.scale));
+    let dots = |em: f64| ((em * size + 2. * PAD) * scale).ceil();
+    let (wide, tall) = (dots(list.width), dots(list.height + list.depth));
+    let body = &svg[svg.find('>')? + 1..];
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{wide}" height="{tall}" viewBox="0 0 {} {}">{body}"#,
+        wide / scale,
+        tall / scale,
+    );
+    let image = renderer
+        .render_single_frame(svg.as_bytes(), 1. / SMOOTH_SVG_SCALE_FACTOR)
+        .ok()?;
     Some(Shape {
-        image: Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes())),
-        wide: side(list.width),
-        tall: side(list.height + list.depth),
+        image,
+        wide: (wide / scale) as f32,
+        tall: (tall / scale) as f32,
         base: (list.height * size + PAD) as f32,
     })
 }
 
-fn shape(formula: &Formula, color: Hsla, size: Pixels, cx: &mut App) -> Option<Shape> {
+fn shape(formula: &Formula, color: Hsla, size: Pixels, scale: f32, cx: &mut App) -> Option<Shape> {
     let key = Key {
         tex: formula.tex.clone(),
         display: formula.display,
         color: rgb_of(color),
         size: f32::from(size).to_bits(),
+        scale: scale.to_bits(),
     };
+    let renderer = cx.svg_renderer();
     let shapes = &mut cx.default_global::<Shapes>().0;
     if let Some(shape) = shapes.get(&key) {
         return shape.clone();
     }
-    if shapes.len() >= KEPT {
-        shapes.clear();
-    }
-    let shape = catch_unwind(|| drawn(&key)).ok().flatten();
+    let old = match shapes.len() >= KEPT {
+        true => std::mem::take(shapes),
+        false => HashMap::default(),
+    };
+    let shape = catch_unwind(AssertUnwindSafe(|| drawn(&key, &renderer)))
+        .ok()
+        .flatten();
     shapes.insert(key, shape.clone());
+    for shape in old.into_values().flatten() {
+        cx.drop_image(shape.image, None);
+    }
     shape
 }
 
@@ -166,7 +185,7 @@ impl MarkdownPlugin for Math {
         let size = window.text_style().font_size.to_pixels(window.rem_size()) * 1.15;
         let shape = node
             .data::<Formula>()
-            .and_then(|formula| shape(formula, ink.text, size, cx));
+            .and_then(|formula| shape(formula, ink.text, size, window.scale_factor(), cx));
         let id = node.source_range().map_or(0, |range| range.start);
         div()
             .id(("math", id))
@@ -190,7 +209,7 @@ impl MarkdownPlugin for Math {
         &self,
         node: &MarkdownNode,
         context: &InlineRenderContext,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> Option<InlineElement> {
         let size = context.font_size() * 1.1;
@@ -198,6 +217,7 @@ impl MarkdownPlugin for Math {
             node.data::<Formula>()?,
             context.text_style().color,
             size,
+            window.scale_factor(),
             cx,
         )?;
         let picture = img(shape.image)
