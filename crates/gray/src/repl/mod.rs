@@ -908,7 +908,7 @@ pub async fn run_repl_mode(
                 if ticker_stop.load(AtomicOrdering::Relaxed) {
                     break;
                 }
-                tokio::time::sleep(std::time::Duration::from_millis(16)).await;
+                tokio::time::sleep(crate::composer::FRAME_INTERVAL).await;
                 if ticker_stop.load(AtomicOrdering::Relaxed) {
                     break;
                 }

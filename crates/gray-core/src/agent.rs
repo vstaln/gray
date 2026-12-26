@@ -675,6 +675,12 @@ impl TurnEndInfo {
     }
 }
 
+pub(crate) struct LateContext {
+    pub(crate) source: String,
+    pub(crate) session: Option<String>,
+    pub(crate) answer: tokio::task::JoinHandle<Option<String>>,
+}
+
 #[async_trait]
 pub trait PluginHooks: Send + Sync {
     fn repin_session(&self, _id: &str) {}
@@ -785,6 +791,7 @@ pub struct Agent {
     pub(crate) messages: Vec<Message>,
     pub(crate) tool_timeout: Duration,
     pub(crate) hooks: Vec<Arc<dyn PluginHooks>>,
+    pub(crate) late_context: Vec<LateContext>,
     pub(crate) context_window: Option<usize>,
 
     pub(crate) compact_reserve: Option<usize>,
@@ -888,6 +895,7 @@ impl Agent {
             messages: Vec::new(),
             tool_timeout: Duration::from_secs(120),
             hooks: Vec::new(),
+            late_context: Vec::new(),
             context_window: None,
             compact_reserve: None,
             compact_keep: None,

@@ -90,6 +90,25 @@ impl Tui {
             self.draw_intro();
             return Ok(());
         }
+        if self.batch_depth == 0 {
+            self.last_frame = Some(Instant::now());
+            self.frame_due = false;
+        }
         draw::draw(self)
+    }
+
+    pub(crate) fn between_frames(&self) -> bool {
+        self.reveal_pacing
+            && self
+                .last_frame
+                .is_some_and(|at| at.elapsed() < FRAME_INTERVAL)
+    }
+
+    pub(crate) fn draw_paced(&mut self) {
+        if self.between_frames() {
+            self.frame_due = true;
+        } else {
+            let _ = self.draw();
+        }
     }
 }
