@@ -33,6 +33,7 @@ use crate::jobs::Jobs;
 use crate::live::{self, Sight};
 use crate::machines::{self, Machines};
 use crate::model::{self, Fold, Kind, Level, Row, Shrunk, Turn, clock, day, text_of};
+use crate::named;
 use crate::pages::{self, Pages};
 use crate::parcel;
 use crate::paste::PasteInline;
@@ -1746,6 +1747,16 @@ impl Gray {
         if let Some(name) = id.strip_prefix('/') {
             self.settings = None;
             return self.act(Act::Slash(name.into()), window, cx);
+        }
+        if let Some((line, path)) = id.strip_prefix("show:").and_then(|s| s.split_once(':')) {
+            let path = PathBuf::from(path);
+            if let Some(there) = named::app_for(&path) {
+                return self.act(Act::Reveal(there), window, cx);
+            }
+            return match line.parse() {
+                Ok(line) if line > 0 => self.act(Act::Line(path, line), window, cx),
+                _ => self.act(Act::File(path), window, cx),
+            };
         }
         if let Some(url) = id.strip_prefix("visit:") {
             if self.browser.is_none() && browser::find().is_none() {

@@ -7,6 +7,7 @@
 ### Added
 - **A desktop app for Linux and macOS.** Chats with tabs and split panes, subagents, goals, routines, a Changes pane for staging and committing, and chats that work in their own Git worktree. The macOS app is not signed by Apple; the README says how to open it.
 - **Steps in the desktop app fold into one line that says what was done**, like `2 thoughts, 5 commands, 3 files read`. It opens in place, and a finished reply shows the same counts as icons; point at them for the full sentence. Tools are folded by default, and Settings can list them instead.
+- **Files named in a reply are links in the desktop app.** A name in code quotes that exists in the chat's folder or in Downloads gets its icon. Code, text and pictures open in the side pane, at the line if one was given, and videos, music and documents open in their own app.
 - **The desktop app shows which files a reply changed** and can undo them after asking.
 - **Snooze a chat in the desktop app** until later today, tomorrow or next week.
 - **Set a half-written message aside with Ctrl+S** and bring it back later, even after a restart.

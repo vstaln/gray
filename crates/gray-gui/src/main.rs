@@ -46,6 +46,7 @@ mod machines;
 mod math;
 mod mend;
 mod mermaid;
+mod named;
 mod minimap;
 mod model;
 mod openvsx;

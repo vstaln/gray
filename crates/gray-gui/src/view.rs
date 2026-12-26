@@ -46,6 +46,7 @@ use crate::mermaid;
 use crate::model::{
     self, Item, Kind, Level, Picture, READS, Report, Row, SEARCHES, Tool, ago, text_of, took,
 };
+use crate::named;
 use crate::pages;
 use crate::plugins;
 use crate::prefs::{self, AROUND, GAP, MESSAGE_BOX};
@@ -57,9 +58,18 @@ use crate::theme::{Ink, hex, ink};
 use crate::usage::tokens;
 use crate::views::{self, Place};
 
-fn follow_link(url: &SharedString, event: &ClickEvent, window: &mut Window, cx: &mut App) {
+fn follow_link(
+    url: &SharedString,
+    base: &Path,
+    event: &ClickEvent,
+    window: &mut Window,
+    cx: &mut App,
+) {
     if matches!(event, ClickEvent::Mouse(click) if click.up.button == MouseButton::Right) {
         return;
+    }
+    if let Some(order) = named::link(url, base) {
+        return window.dispatch_action(Box::new(app::Run(order)), cx);
     }
     match browser::local(url) {
         true => window.dispatch_action(Box::new(app::Run(format!("visit:{url}").into())), cx),
@@ -186,8 +196,11 @@ fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, cwd: Option<&Path>, 
             let code = find::text(&id, n, piece.to_string(), cx)
                 .motion(settling(ink.moves))
                 .style(style.clone().with_table(table))
-                .on_link_click(follow_link)
-                .markdown_extensions(math::extensions())
+                .on_link_click({
+                    let base = base.clone();
+                    move |url, event, window, cx| follow_link(url, &base, event, window, cx)
+                })
+                .markdown_extensions(named::extensions(drawn.then_some(base.as_path())))
                 .image_source({
                     let base = base.clone();
                     move |url| located(url, &base)
