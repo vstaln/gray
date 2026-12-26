@@ -429,7 +429,9 @@ impl Gray {
             let talk = &self.talks[side];
             if let Some(ix) = talk.rows.iter().position(|r| *r == Row::Item(t, i)) {
                 talk.list.pause_following_tail();
-                if moved {
+                let top = talk.list.logical_scroll_top().item_ix;
+                let measured = (top..=ix).all(|n| talk.list.bounds_for_item(n).is_some());
+                if moved || !measured {
                     talk.list.scroll_to(ListOffset {
                         item_ix: ix,
                         offset_in_item: gpui_kit::px(0.),
