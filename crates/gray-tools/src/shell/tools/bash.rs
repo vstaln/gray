@@ -26,7 +26,9 @@ use crate::shell::view::{
 };
 use crate::view::Attached;
 
-const READ_CHUNK: u64 = 4 * 1024;
+const READ_CHUNK: u64 = 16 * 1024;
+const DISK_VIEW_MAX_BYTES: u64 = 1024 * 1024;
+const SLOW_COMMAND: Duration = Duration::from_secs(30);
 use crate::{fail, get_opt_u64, get_str, resolve_path};
 
 mod jobs;
@@ -149,20 +151,19 @@ impl BashTool {
                 .push_str(&format!("\n[not run: `{}` ({why})]", tail.trim()));
             return out;
         }
-        match image_paths(tail).and_then(|paths| claim_images(&paths, cwd)) {
-            Some(mut shown) => {
+        match claim_images(&image_paths(tail).unwrap_or_default(), cwd) {
+            Ok(mut shown) => {
                 if earlier.content.trim() != "no output" {
                     shown.content.push_str("\n\n");
                     shown.content.push_str(&earlier.content);
                 }
                 shown
             }
-            None => {
+            Err(why) => {
                 let mut out = earlier;
-                out.content.push_str(&format!(
-                    "\n[not run: `{}` (no viewable file)]",
-                    tail.trim()
-                ));
+                out.content
+                    .push_str(&format!("\n[not run: `{}` ({why})]", tail.trim()));
+                out.is_error = true;
                 out
             }
         }
@@ -184,20 +185,91 @@ impl Tool for BashTool {
     }
 
     async fn execute(&self, ctx: &ToolContext, args: Value) -> ToolOutput {
+        let ignored = ignored_arguments(&args);
+        let millis = args
+            .get("timeout")
+            .and_then(Value::as_u64)
+            .filter(|n| in_milliseconds(*n));
+        let mut out = self.run(ctx, args).await;
+        if let Some(n) = millis {
+            out.content.push_str(&format!(
+                "\n[timeout {n} was read as milliseconds: {}s]",
+                timeout_seconds(n)
+            ));
+        }
+        if let Some(names) = ignored {
+            out.content
+                .push_str(&format!("\n[ignored unknown arguments: {names}]"));
+        }
+        out
+    }
+}
+
+fn accepted_arguments() -> String {
+    format!(
+        "Accepted: `command` (string, required), `timeout` (integer seconds, 1 to {MAX_TIMEOUT_SECS})"
+    )
+}
+
+fn in_milliseconds(timeout: u64) -> bool {
+    timeout >= 10_000 && timeout.is_multiple_of(1000)
+}
+
+fn timeout_seconds(timeout: u64) -> u64 {
+    let secs = if in_milliseconds(timeout) {
+        timeout / 1000
+    } else {
+        timeout
+    };
+    secs.min(MAX_TIMEOUT_SECS)
+}
+
+fn ignored_arguments(args: &Value) -> Option<String> {
+    let names: Vec<String> = args
+        .as_object()?
+        .keys()
+        .filter(|k| !matches!(k.as_str(), "command" | "timeout" | "description"))
+        .map(|k| format!("`{k}`"))
+        .collect();
+    (!names.is_empty()).then(|| names.join(", "))
+}
+
+fn bad_arguments(why: &str) -> ToolOutput {
+    fail(format!("{why}. {}", accepted_arguments()))
+}
+
+impl BashTool {
+    async fn run(&self, ctx: &ToolContext, args: Value) -> ToolOutput {
         if !args.is_object() {
-            return fail("bash arguments must be an object".into());
+            return bad_arguments("bash arguments must be an object");
+        }
+        if let Some(obj) = args.as_object() {
+            if let Some(key) = ["cwd", "workdir", "working_directory"]
+                .into_iter()
+                .find(|k| obj.contains_key(*k))
+            {
+                return bad_arguments(&format!(
+                    "unsupported argument '{key}': use `cd DIR && ...` inside `command`"
+                ));
+            }
+            if obj.get("run_in_background").and_then(Value::as_bool) == Some(true) {
+                return bad_arguments(
+                    "unsupported argument 'run_in_background': start detached processes in their own call with `nohup CMD > /tmp/name.log 2>&1 &`",
+                );
+            }
         }
         let command = match get_str(&args, "command") {
             Ok(c) if !c.trim().is_empty() => c,
-            Ok(_) => return fail("command must be non-empty".into()),
-            Err(e) => return e,
+            Ok(_) => return bad_arguments("command must be non-empty"),
+            Err(e) => return bad_arguments(&e.content),
         };
         if let Some(out) = self.jobs.intercept_stop(ctx, &command).await {
             return out;
         }
         let explicit = match get_opt_u64(&args, "timeout") {
-            Ok(v) => v.map(|s| s.clamp(1, MAX_TIMEOUT_SECS)),
-            Err(e) => return e,
+            Ok(Some(0)) => return bad_arguments("invalid argument 'timeout': must be at least 1"),
+            Ok(v) => v.map(timeout_seconds),
+            Err(e) => return bad_arguments(&e.content),
         };
         if ctx.cancel.is_cancelled() {
             return fail("command not started: cancelled".into());
@@ -284,13 +356,12 @@ impl Tool for BashTool {
 }
 
 fn tool_def(jobs: bool) -> ToolDef {
-    const VIEW: &str =
-        "`cat` an image, video, PDF or audio path (as the whole command) to view it.";
+    const VIEW: &str = "Long output keeps its start and end with the full log path on disk. To see an image, PDF, video or audio file, run `cat PATH` as the whole command: the file itself is shown to you, with no conversion needed.";
     if !jobs {
         return ToolDef::new(
             "bash",
             format!(
-                "Run a shell command. Calls in one reply run concurrently, so one can't use what another makes. Each starts in the original directory. At `timeout` it is stopped with everything it started, so start servers in their own call. {VIEW}"
+                "Run a non-interactive shell command (no `-i` flags). Calls in one reply run concurrently, so put dependent steps in one command or a later reply; never `sleep` to wait for another call. Each starts in the original directory. `timeout` is in seconds (default {BARE_TIMEOUT_SECS}, max {MAX_TIMEOUT_SECS}): run builds and tests in the foreground with a larger `timeout` if needed; at `timeout` it is stopped with everything it started, so start background servers in their own call with `nohup CMD > /tmp/name.log 2>&1 &`. {VIEW}"
             ),
             json!({
                 "type": "object",
@@ -307,9 +378,9 @@ fn tool_def(jobs: bool) -> ToolDef {
     ToolDef::new(
         "bash",
         format!(
-            "Run a shell command. Calls in one reply run concurrently from the same directory, so one can't use what another makes. Only a single call persists `cd`. \
+            "Run a non-interactive shell command (no `-i` flags). Calls in one reply run concurrently from the same directory, so put dependent steps in one command or a later reply; never `sleep` to wait for another call. Only a single call persists `cd`. \
              The user watches the output live and long output is trimmed for you, so don't pipe a slow command through `tail` or `grep`. \
-             A command still running at `timeout` moves to the background; end your turn and you are woken when it finishes. {VIEW}"
+             `timeout` is in seconds (default {default}, max {MAX_TIMEOUT_SECS}); a command still running at `timeout` moves to the background; end your turn and you are woken when it finishes. {VIEW}"
         ),
         json!({
             "type": "object",
@@ -557,10 +628,11 @@ pub fn split_image_tail(command: &str) -> Option<ImageTail<'_>> {
 }
 
 fn image_command(command: &str, cwd: &Path) -> Option<ToolOutput> {
-    claim_images(&image_paths(command)?, cwd)
+    let shown = claim_images(&image_paths(command)?, cwd);
+    Some(shown.unwrap_or_else(|why| fail(format!("nothing to view: {why}"))))
 }
 
-fn claim_images(paths: &[String], cwd: &Path) -> Option<ToolOutput> {
+fn claim_images(paths: &[String], cwd: &Path) -> Result<ToolOutput, String> {
     let mut files: Vec<PathBuf> = Vec::with_capacity(paths.len());
     let mut failed: Vec<String> = Vec::new();
     for raw in paths {
@@ -614,7 +686,7 @@ fn claim_images(paths: &[String], cwd: &Path) -> Option<ToolOutput> {
         }
     }
     if images.is_empty() && media.is_empty() && texts.is_empty() {
-        return None;
+        return Err(failed.join("; "));
     }
     let mut content = format!("Shown: {}", shown.join(", "));
     if capped {
@@ -629,7 +701,7 @@ fn claim_images(paths: &[String], cwd: &Path) -> Option<ToolOutput> {
         content.push_str("\n\n");
         content.push_str(&t);
     }
-    Some(ToolOutput {
+    Ok(ToolOutput {
         content,
         is_error: false,
         images,
@@ -1064,7 +1136,12 @@ fn finish_inline(
     killed: Option<String>,
 ) -> ToolOutput {
     let elapsed = start.elapsed();
-    let report = exit_report(status, command, pipe_stages.as_deref());
+    let report = exit_report(
+        status,
+        command,
+        pipe_stages.as_deref(),
+        summary.total_bytes == 0,
+    );
     let mut view = build_view(log_path, summary);
 
     view.body = squeeze_view(&view.body);
@@ -1094,20 +1171,33 @@ fn finish_inline(
             format!("dd if={path} bs=1 skip={start} count={count} 2>/dev/null")
         };
         out.push_str(&format!("\nRead more: {command}"));
+        if view.omitted_lines > 0 {
+            out.push_str(&format!(
+                "\nSearch all {} lines: grep -n PATTERN {path}",
+                view.total_lines
+            ));
+        }
     }
+    let is_error = killed.is_some() || report.failed;
     if let Some(killed) = killed {
         out.push('\n');
         out.push_str(&killed);
+    } else if elapsed >= SLOW_COMMAND {
+        out.push_str(&format!("\n[took {}]", format_elapsed(elapsed)));
     }
     ToolOutput {
         elapsed_ms: Some(elapsed.as_millis() as u64),
+        is_error,
         ..ToolOutput::ok(out)
     }
 }
 
 fn small_log_on_disk(log_path: &std::path::Path, summary: &PumpSummary) -> bool {
-    let file_len = std::fs::metadata(log_path).map(|m| m.len()).unwrap_or(0);
-    summary.total_bytes <= inline_bytes() as u64 && file_len <= inline_bytes() as u64
+    let Ok(meta) = std::fs::metadata(log_path) else {
+        return false;
+    };
+    let file_len = meta.len();
+    summary.total_bytes <= DISK_VIEW_MAX_BYTES && file_len <= DISK_VIEW_MAX_BYTES
 }
 
 fn build_view(log_path: &std::path::Path, summary: &PumpSummary) -> View {
@@ -1131,14 +1221,49 @@ fn build_view(log_path: &std::path::Path, summary: &PumpSummary) -> View {
         return view;
     }
 
-    let head_part = middle_out(&summary.head, usize::MAX, usize::MAX, 0);
-    let tail_part = middle_out(&summary.tail, usize::MAX, usize::MAX, 0);
+    let head_slice = if summary.total_bytes > summary.head.len() as u64 {
+        summary
+            .head
+            .iter()
+            .rposition(|&b| b == b'\n')
+            .map(|i| &summary.head[..=i])
+            .unwrap_or(&summary.head)
+    } else {
+        &summary.head
+    };
+    let tail_slice = if summary.total_bytes > summary.tail.len() as u64 {
+        summary
+            .tail
+            .iter()
+            .position(|&b| b == b'\n')
+            .and_then(|i| summary.tail.get(i + 1..))
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&summary.tail)
+    } else {
+        &summary.tail
+    };
+    let head_lines_cap =
+        (VIEW_BUDGET_LINES as f32 * crate::shell::contract::VIEW_HEAD_FRACTION).floor() as usize;
+    let tail_lines_cap = VIEW_BUDGET_LINES.saturating_sub(head_lines_cap);
+    let mut head_part = middle_out(head_slice, usize::MAX, usize::MAX, 0);
+    if head_part.total_lines > head_lines_cap {
+        let kept: Vec<&str> = head_part.body.lines().take(head_lines_cap).collect();
+        head_part.total_lines = kept.len();
+        head_part.body = kept.join("\n");
+    }
+    let mut tail_part = middle_out(tail_slice, usize::MAX, usize::MAX, 0);
+    if tail_part.total_lines > tail_lines_cap {
+        let lines: Vec<&str> = tail_part.body.lines().collect();
+        let kept = &lines[lines.len() - tail_lines_cap..];
+        tail_part.total_lines = kept.len();
+        tail_part.body = kept.join("\n");
+    }
     let shown = (head_part.total_lines, tail_part.total_lines);
     let omitted_lines = summary.total_lines.saturating_sub(shown.0 + shown.1);
     let omitted_bytes = usize::try_from(
         summary
             .total_bytes
-            .saturating_sub((summary.head.len() + summary.tail.len()) as u64),
+            .saturating_sub((head_slice.len() + tail_slice.len()) as u64),
     )
     .unwrap_or(usize::MAX);
     if omitted_lines == 0 && omitted_bytes == 0 {
@@ -1148,10 +1273,8 @@ fn build_view(log_path: &std::path::Path, summary: &PumpSummary) -> View {
     }
 
     let omitted_range = Some((
-        summary.head.len() as u64,
-        summary
-            .total_bytes
-            .saturating_sub(summary.tail.len() as u64),
+        head_slice.len() as u64,
+        summary.total_bytes.saturating_sub(tail_slice.len() as u64),
     ));
     let mut view = View {
         body: String::new(),

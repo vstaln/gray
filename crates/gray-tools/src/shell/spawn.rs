@@ -162,6 +162,8 @@ fn shell_env(
         ("MANPAGER", "cat"),
         ("GIT_PAGER", "cat"),
         ("SYSTEMD_PAGER", "cat"),
+        ("PIP_PROGRESS_BAR", "off"),
+        ("TQDM_DISABLE", "1"),
     ];
     if let Some(session) = session.filter(|s| !s.trim().is_empty()) {
         env.push(("GRAY_SESSION_ID", session.trim()));

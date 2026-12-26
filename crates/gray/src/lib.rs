@@ -203,12 +203,11 @@ pub(crate) fn sync_context_budget(agent: &mut gray_core::agent::Agent, config: &
     let model = config.model.as_deref().unwrap_or("");
     let window = crate::setup::context::resolve_model_context_length(model);
     let reserve = crate::setup::context::user_reserve_tokens_for(window);
-    let (ceiling, price_cliff) = crate::compact::ceiling_for(
-        config.compact_at,
-        window,
-        reserve,
-        crate::setup::model_price_cliff(config).map(|c| c as usize),
-    );
+    let price_cliff_limit = (!config.bare)
+        .then(|| crate::setup::model_price_cliff(config).map(|c| c as usize))
+        .flatten();
+    let (ceiling, price_cliff) =
+        crate::compact::ceiling_for(config.compact_at, window, reserve, price_cliff_limit);
     agent.set_context_budget(
         window,
         reserve,
@@ -350,11 +349,13 @@ async fn build_agent_inner(
         .ok()
         .map(|p| crate::setup::catalog::load_saved_config_at(&p))
         .unwrap_or_default();
-    gray_core::tool_out::set_inline_bytes(
+    gray_core::tool_out::set_inline_bytes(if config.bare {
+        gray_core::tool_out::DEFAULT_INLINE_BYTES
+    } else {
         saved
             .tool_inline_bytes
-            .unwrap_or(gray_core::tool_out::DEFAULT_INLINE_BYTES),
-    );
+            .unwrap_or(gray_core::tool_out::DEFAULT_INLINE_BYTES)
+    });
     crate::cache::set_cold_confirm_usd(if config.uses_plugin_credentials() {
         0.0
     } else {
@@ -381,10 +382,6 @@ async fn build_agent_inner(
     } else {
         None
     };
-    let budgeted = !config.bare
-        || config.context_window.is_some()
-        || config.context_reserve.is_some()
-        || config.compact_at.is_some();
     let agent = gray_plugin::builder::build_agent(gray_plugin::builder::BuilderOptions {
         model: wire_model.clone(),
         api_key: api_key.to_string(),
@@ -393,8 +390,7 @@ async fn build_agent_inner(
         temperature: config.temperature,
         top_p: config.top_p,
 
-        context_window: budgeted
-            .then(|| crate::setup::context::resolve_model_context_length(model)),
+        context_window: Some(crate::setup::context::resolve_model_context_length(model)),
         session_id: session_id.map(str::to_string),
         cwd: cwd.to_path_buf(),
 
@@ -440,9 +436,7 @@ async fn build_agent_inner(
     }
 
     let mut agent = agent;
-    if budgeted {
-        sync_context_budget(&mut agent, config);
-    }
+    sync_context_budget(&mut agent, config);
 
     agent.set_prefix_rewrite_ok(!config.uses_plugin_credentials() || plugin_warm_replay);
 

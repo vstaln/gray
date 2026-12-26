@@ -6,10 +6,23 @@ fn push_seg(segs: &mut Vec<String>, cur: &mut String) {
     }
 }
 
+#[derive(Default)]
+pub struct LastPipeline {
+    pub stages: Vec<String>,
+    pub required: Vec<String>,
+    pub alternative: bool,
+}
+
 pub fn split_pipeline(cmd: &str) -> Vec<String> {
+    last_pipeline(cmd).stages
+}
+
+pub fn last_pipeline(cmd: &str) -> LastPipeline {
     let chars: Vec<char> = cmd.chars().collect();
     let n = chars.len();
     let mut segs: Vec<String> = Vec::new();
+    let mut required: Vec<String> = Vec::new();
+    let mut alternative = false;
     let mut cur = String::new();
     let mut i = 0;
     let mut single = false;
@@ -119,10 +132,14 @@ pub fn split_pipeline(cmd: &str) -> Vec<String> {
             cur.push(c);
             i += 1;
         } else if depth == 0 && (c == '&' || c == '|') && i + 1 < n && chars[i + 1] == c {
+            alternative |= c == '|';
+            push_seg(&mut segs, &mut cur);
+            required.push(segs.join(" | "));
             segs.clear();
-            cur.clear();
             i += 2;
         } else if depth == 0 && (c == ';' || c == '\n') {
+            required.clear();
+            alternative = false;
             segs.clear();
             cur.clear();
             i += 1;
@@ -139,5 +156,9 @@ pub fn split_pipeline(cmd: &str) -> Vec<String> {
         }
     }
     push_seg(&mut segs, &mut cur);
-    segs
+    LastPipeline {
+        stages: segs,
+        required,
+        alternative,
+    }
 }

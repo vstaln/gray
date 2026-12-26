@@ -33,6 +33,12 @@
 - **The desktop app says what a monitor is watching.** Its description and running time sit above the message box. Click it for the output and a Stop button.
 
 ### Changed
+- **Failed commands are reported to the model as errors.** A non-zero exit, a kill or a timeout used to be marked as a successful call, with only the text saying otherwise. A search that finds nothing, a `diff` that finds a difference and a `test` that is false are answers and stay successful, also inside a pipe. The chat shows them as before.
+- **Wrong arguments to `bash` say what is accepted.** `timeout: 0` used to become one second, and unknown arguments were dropped without a word.
+- **A long line without a line break is no longer labelled "no output".**
+- **Viewing a file that is missing or unreadable says so.** `cat shot.png` used to fall back to the plain shell command. The tool description now says that PDFs and images need no conversion, and that calls sent together must not wait for each other.
+- **Cut-off output shows how to search the whole log**, and commands of 30 seconds or more tell the model how long they took. `pip` and `tqdm` progress bars are off.
+- **A `bash` timeout given in milliseconds is read as milliseconds.** `120000` used to become an hour. The result says how it was read.
 - **Subagents stopped by a usage limit continue as soon as any account is free,** instead of checking every 15 minutes.
 - **Subagents in the desktop app show their model's logo,** in the list, above the message box and in the side panel.
 - **`/continue` stays in the same chat.** Earlier messages remain on screen, but only a short note is sent to the model from then on. In a blank chat it reopens the chat it continues. Needs the matching essentials plugin.

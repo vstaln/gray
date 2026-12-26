@@ -41,10 +41,10 @@ pub fn format_elapsed(d: Duration) -> String {
 fn sanitize(log: &[u8]) -> String {
     let filtered: Vec<u8> = log
         .iter()
-        .filter(|&&b| b == 0x09 || b == 0x0A || b == 0x0D || b >= 0x20)
+        .filter(|&&b| b == 0x09 || b == 0x0A || b == 0x0D || b == 0x1B || b >= 0x20)
         .copied()
         .collect();
-    String::from_utf8_lossy(&filtered)
+    strip_ansi(&String::from_utf8_lossy(&filtered))
         .replace("\r\n", "\n")
         .split('\n')
         .map(|line| line.rsplit('\r').find(|s| !s.is_empty()).unwrap_or(""))
@@ -311,11 +311,10 @@ pub fn header(report: &ExitReport, view: Option<&View>) -> String {
     } else if report.code != 0 {
         parts.push(report.label.clone());
     }
-    let total = view.map(|v| v.total_lines).unwrap_or(0);
     if view.is_some_and(|v| v.has_cr) {
         parts.push("CR folded for display".to_string());
     }
-    if total == 0 {
+    if view.is_none_or(|v| v.total_lines == 0 && v.body.is_empty()) {
         parts.push("no output".to_string());
     }
     parts.join(" \u{00b7} ")
