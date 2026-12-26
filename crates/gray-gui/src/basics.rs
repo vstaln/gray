@@ -131,16 +131,12 @@ impl Gray {
         };
         let engine = rows(&ENGINE);
         let after = self.prefs.notify_after();
-        let waits = [
-            ("All", 0),
-            ("Over 1 minute", 60),
-            ("Over 5 minutes", 300),
-        ]
-        .map(|(name, secs)| {
-            let act = Act::Set(vec!["notify_after"], Some(json!(secs)));
-            (name.to_string(), secs == after, act)
-        })
-        .to_vec();
+        let waits = [("All", 0), ("Over 1 minute", 60), ("Over 5 minutes", 300)]
+            .map(|(name, secs)| {
+                let act = Act::Set(vec!["notify_after"], Some(json!(secs)));
+                (name.to_string(), secs == after, act)
+            })
+            .to_vec();
         let told = self.prefs.notify() || self.prefs.flag(&["sound"], false);
         let editors = editor::installed();
         let version = concat!("Version ", env!("CARGO_PKG_VERSION"));

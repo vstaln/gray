@@ -18,6 +18,7 @@ mod chime;
 mod command_ui;
 mod connect;
 mod content;
+mod depart;
 mod dither;
 mod edited;
 mod editor;

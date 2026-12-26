@@ -417,7 +417,8 @@ impl Gray {
                     .into_any_element(),
             );
         }
-        if !conv.blank() || remote::far(&conv.cwd) || git::top(&conv.cwd).is_none() {
+        let shown = conv.blank() || self.departing(conv.key).is_some();
+        if !shown || remote::far(&conv.cwd) || git::top(&conv.cwd).is_none() {
             return None;
         }
         if conv.creating {

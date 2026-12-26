@@ -290,6 +290,17 @@ pub fn loading_mark(width: f32, color: Hsla) -> AnyElement {
         .into_any_element()
 }
 
+pub fn leaving_mark(width: f32, color: Hsla, gone: f32) -> AnyElement {
+    let at = (DRAW_END_MS - (DRAW_END_MS - DRAW_START_MS) * gone) / SETTLE_END_MS;
+    let fade = 1.0 - ((gone - 0.5) / 0.5).clamp(0.0, 1.0);
+    div()
+        .w(px(width))
+        .h(px(width * (139.0 / 160.0)))
+        .opacity(fade)
+        .child(mark(at, color))
+        .into_any_element()
+}
+
 pub fn welcome_mark(width: f32, color: Hsla, chat: Option<usize>) -> AnyElement {
     let height = width * (139.0 / 160.0);
     let plate = div()

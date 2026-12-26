@@ -551,6 +551,7 @@ pub struct Gray {
     pub play_intro: bool,
     pub intro_started: Option<Instant>,
     pub intro_done: bool,
+    pub departed: Option<(usize, Option<Instant>)>,
     pub convs: Vec<Conv>,
     pub pointed: Option<(usize, usize)>,
     pub talks: [Talk; SLOTS],
@@ -1034,6 +1035,7 @@ impl Gray {
             play_intro: crate::basics::on("intro", true),
             intro_started: crate::basics::on("intro", true).then(Instant::now),
             intro_done: !crate::basics::on("intro", true),
+            departed: None,
             boxed: true,
             minute: 0,
             stopping: HashMap::new(),
@@ -5806,6 +5808,9 @@ impl Gray {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.known(key).is_some_and(Conv::blank) {
+            self.depart(key, cx);
+        }
         let Some(conv) = self.by_key(key) else { return };
         let Prompt { text, files, .. } = prompt;
         let row = json!({"type": "prompt", "text": text, "attachments": files});
@@ -6094,6 +6099,9 @@ impl Gray {
     fn order(&mut self, key: usize, line: &str, window: &mut Window, cx: &mut Context<Self>) {
         let name = line.split_whitespace().next().unwrap_or_default();
         let rewrites = REWRITES.contains(&name);
+        if !rewrites && self.known(key).is_some_and(Conv::blank) {
+            self.depart(key, cx);
+        }
         let Some(conv) = self.by_key(key) else { return };
         conv.rewriting = rewrites;
         conv.emptied |= rewrites && !conv.turns.is_empty();

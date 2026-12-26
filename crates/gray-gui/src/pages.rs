@@ -1431,6 +1431,10 @@ impl Gray {
         out
     }
 
+    pub fn has_welcome_page(&self, side: usize) -> bool {
+        !self.parts_at("welcome", side).is_empty()
+    }
+
     pub fn page_welcome(&self, side: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ink = ink(cx);
         let pages = self.parts_at("welcome", side);

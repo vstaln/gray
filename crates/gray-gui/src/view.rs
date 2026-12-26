@@ -1614,8 +1614,9 @@ impl Gray {
 
     fn strip(&self, hidden: bool, over_art: bool, cx: &mut Context<Self>) -> Div {
         let ink = ink(cx);
+        let shade = self.dimming().unwrap_or(1.);
         let front = self.settings.is_none() && !self.home;
-        let blank = ink.side.opacity(if over_art { 0. } else { 1. });
+        let blank = ink.side.opacity(if over_art { 0. } else { shade });
         let mut tabs = h_flex()
             .id("tabs")
             .flex_shrink_1()
@@ -1878,6 +1879,8 @@ impl Gray {
             },
             _ => false,
         };
+        let depart = self.departing(conv.key).map(|d| d.row(ix));
+        let rise = if ix == 0 { self.tall * 0.6 } else { 8. };
         let gap = match row {
             Row::Foot(_) => 8.,
             _ if listed => 4.,
@@ -1927,6 +1930,10 @@ impl Gray {
                     .max_w(px(self.prefs.width().1))
                     .min_w_0()
                     .when(grouped, |s| s.pl(px(24.)))
+                    .when_some(depart, |s, along| {
+                        let shown = if ix == 0 { (along * 2.).min(1.) } else { along };
+                        s.relative().top(px(rise * (1. - along))).opacity(shown)
+                    })
                     .child(body),
             )
             .into_any_element()
@@ -4542,6 +4549,24 @@ impl Gray {
             0
         };
         let running = self.conv_at(side).running;
+        let depart = self.departing(self.conv_at(side).key);
+        let logo = depart
+            .filter(|_| self.prefs.shows("logo") && !self.paired() && self.tall >= 480.)
+            .map(|depart| {
+                let width = if self.tall < 600. { 112. } else { 160. };
+                let color = crate::intro::logo_color(&ink, cx);
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(crate::intro::leaving_mark(width, color, depart.logo()))
+            });
+        let dock = match depart {
+            Some(depart) => self.settling_dock(depart, side, cx),
+            None => self.dock(side, cx),
+        };
         v_flex()
             .flex_1()
             .min_h_0()
@@ -4550,6 +4575,7 @@ impl Gray {
                     .relative()
                     .flex_1()
                     .min_h_0()
+                    .children(logo)
                     .child(
                         list(
                             list_state.clone(),
@@ -4626,12 +4652,12 @@ impl Gray {
                     .justify_center()
                     .px(px(20.))
                     .pb(px(2.))
-                    .child(self.dock(side, cx)),
+                    .child(dock),
             )
             .into_any_element()
     }
 
-    fn whereabouts(&self, side: usize, cx: &mut Context<Self>) -> Div {
+    pub fn whereabouts(&self, side: usize, cx: &mut Context<Self>) -> Div {
         let ink = ink(cx);
         let conv = self.conv_at(side);
         let far = remote::far(&conv.cwd);
@@ -5297,11 +5323,22 @@ impl Render for Gray {
             cx.on_next_frame(window, |_, _, cx| cx.notify());
         }
         self.settle_theme(window, cx);
+        self.keep_departing(window);
         let bare = self.uncovered();
         let page = self.home && self.settings.is_none() && self.pages.open.is_some();
         let art = (bare || !page && self.prefs.art_in_chats())
             .then(|| self.backdrop(0, bare, cx))
             .flatten();
+        let art = match self.dimming() {
+            Some(gone) => {
+                let bright = self.backdrop(0, true, cx);
+                bright.map(|bright| {
+                    let bright = bright.opacity(1. - gone);
+                    div().absolute().inset_0().children(art).child(bright)
+                })
+            }
+            None => art,
+        };
         let covered_by_art = art.is_some();
         let strip = self.strip(hidden, covered_by_art && bare, cx);
         let stage = if zen {

@@ -142,7 +142,7 @@ alone.
 | `pane.side` | `right`, `left` | `right` |
 | `accounts.hidden` | what Settings > Accounts and the limits panel leave out: a provider (`claude`) or one account (`claude/work`); hidden accounts keep working | none |
 | `accounts.emails` | show account emails in Settings > Accounts | `true` |
-| `motion` | hexagons that move, words that fade in and the theme change that spreads; off also when the computer asks for less motion | `true` |
+| `motion` | hexagons that move, words that fade in, the empty chat that gives way to the first message and the theme change that spreads; off also when the computer asks for less motion | `true` |
 | `spend.range` | days shown in Settings > Spend: `"7"`, `"30"`, `"90"` or `"all"` | `"30"` |
 | `spend.by` | what Settings > Spend adds up by: `"model"` or `"account"` | `"model"` |
 
