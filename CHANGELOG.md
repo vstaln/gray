@@ -47,6 +47,8 @@
 - **Math in replies is drawn in the desktop app.** Dollar amounts stay as text.
 - **Point at a link in a reply to see its address,** and search the list in Settings > Shortcuts.
 - **Steps that use a connected service show its logo in the desktop app**, for about 30 known names such as Neon, GitHub and Apify.
+- **Plugins can add to more of the desktop app:** a tab in the side pane, a section under the chat list, something under an empty chat or a reply, an entry in a message's menu or the palette, and a section in Settings. Settings > Layout hides and moves them.
+- **Plugins have their own page in the desktop app.** Open a plugin to sign in, switch accounts, see what is left of your usage and change its settings.
 
 ### Changed
 - **The line above a finished reply in the desktop app is shorter.** Icons with counts replace the long sentence, which shows when you point at them. The cache miss note is quieter and rounds the cost to cents.

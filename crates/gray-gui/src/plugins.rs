@@ -57,8 +57,15 @@ pub struct Plugin {
     pub models: bool,
     pub options: Vec<Choices>,
     pub asks: Vec<String>,
-    pub commands: Vec<(String, String)>,
     pub newer: bool,
+    pub parted: bool,
+}
+
+pub struct Part {
+    pub name: String,
+    pub title: String,
+    pub about: String,
+    pub on: bool,
 }
 
 pub struct Offer {
@@ -260,20 +267,12 @@ pub fn list() -> Vec<Plugin> {
                     .collect(),
                 newer: version(&index[name]["version"]) > version(&entry["version"]),
                 name: name.clone(),
-                commands: manifest["commands"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|c| {
-                        let said = &manifest["command_descriptions"][c.as_str()?];
-                        Some((c.as_str()?.into(), said.as_str().unwrap_or_default().into()))
-                    })
-                    .collect(),
                 title: manifest["display_name"]
                     .as_str()
                     .filter(|_| known(name).is_null())
                     .map_or_else(|| titled(name), Into::into),
                 enabled: entry["enabled"] != false,
+                parted: manifest["parts"].as_array().is_some_and(|p| !p.is_empty()),
                 models: manifest["providers"]
                     .as_array()
                     .is_some_and(|p| !p.is_empty()),
@@ -297,18 +296,37 @@ pub fn choose(plugin: &str, key: &str, value: Value) -> Result<(), String> {
     write_object(&path, &saved)
 }
 
+pub fn parts(plugin: &str) -> Result<Vec<Part>, String> {
+    let said = gray(plugin, &["plugin", "parts", plugin, "--json"])?;
+    let listed: Vec<Value> = serde_json::from_slice(&said).map_err(|e| e.to_string())?;
+    let part = |p: Value| {
+        let name = p["name"].as_str()?.to_string();
+        Some(Part {
+            title: readable(&name),
+            about: text_of(&p, "description"),
+            on: p["enabled"] == true,
+            name,
+        })
+    };
+    Ok(listed.into_iter().filter_map(part).collect())
+}
+
 pub fn change(verb: &str, name: &str) -> Result<(), String> {
     let mut args = vec!["plugin", verb, name];
     if verb == "capabilities" {
         args.push("--all");
     }
+    gray(name, &args).map(|_| ())
+}
+
+fn gray(name: &str, args: &[&str]) -> Result<Vec<u8>, String> {
     let out = Command::new(engine::binary())
         .args(args)
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("Gray did not start: {e}"))?;
     if out.status.success() {
-        return Ok(());
+        return Ok(out.stdout);
     }
     let said = String::from_utf8_lossy(&out.stderr);
     let last = said.lines().rev().find(|l| !l.trim().is_empty());

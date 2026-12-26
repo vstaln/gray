@@ -553,8 +553,8 @@ async fn run_plugin_inner(cmd: gray::PluginCmd) -> anyhow::Result<()> {
             }
             Ok(())
         }
-        PluginCmd::Parts { bundle } => {
-            gray::plugin_cli::print_parts(&gray::plugin_cli::home()?, &bundle)
+        PluginCmd::Parts { bundle, json } => {
+            gray::plugin_cli::print_parts(&gray::plugin_cli::home()?, &bundle, json)
         }
         PluginCmd::Install {
             specs,

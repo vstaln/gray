@@ -37,7 +37,7 @@ fn choice(icon: GIcon, title: String, act: Act) -> Choice {
 }
 
 impl Gray {
-    fn offers(&self) -> impl Iterator<Item = &Value> {
+    pub fn offers(&self) -> impl Iterator<Item = &Value> {
         let offers = self.catalog["offers"].as_array().into_iter().flatten();
         offers.filter(|o| !self.providers().any(|p| p["id"] == o["id"]))
     }

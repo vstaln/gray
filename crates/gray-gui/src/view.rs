@@ -47,7 +47,7 @@ use crate::model::{
 use crate::named;
 use crate::pages;
 use crate::plugins;
-use crate::prefs::{self, AROUND, GAP, MESSAGE_BOX};
+use crate::prefs::{self, AROUND, GAP, MESSAGE_BOX, PANE as TABS};
 use crate::shell::Verb;
 use crate::studio::WIDE;
 use crate::subagents::Subagent;
@@ -961,6 +961,7 @@ impl Gray {
                     .size_full(),
                 ),
             )
+            .child(self.page_beside(cx))
             .child(self.tree_view(cx))
             .child(
                 div()
@@ -971,18 +972,8 @@ impl Gray {
                     .child(self.nav(
                         "Settings".into(),
                         GIcon::Settings,
-                        self.settings.is_some_and(|tab| {
-                            tab != app::Tab::Plugins
-                                || !self.prefs.items().iter().any(|i| i == "plugins")
-                        }),
-                        match self.settings {
-                            Some(app::Tab::Plugins)
-                                if self.prefs.items().iter().any(|i| i == "plugins") =>
-                            {
-                                Act::Tab(app::Tab::General)
-                            }
-                            _ => Act::Settings,
-                        },
+                        self.settings.is_some_and(|tab| tab != app::Tab::Plugins),
+                        Act::Settings,
                         cx,
                     )),
             )
@@ -1029,7 +1020,7 @@ impl Gray {
         }
     }
 
-    fn nav(
+    pub fn nav(
         &self,
         name: String,
         icon: GIcon,
@@ -1123,7 +1114,7 @@ impl Gray {
             )
     }
 
-    fn dots(ink: &Ink) -> Icon {
+    pub fn dots(ink: &Ink) -> Icon {
         Icon::new(GIcon::More).size(px(14.)).text_color(ink.mute)
     }
 
@@ -2150,6 +2141,7 @@ impl Gray {
         };
         let undoable = self.undoable(&prompt.text);
         let text = prompt.text.clone();
+        let more = self.message_menu(side, format!("more-{side}-{t}-{i}"), &text, ink, cx);
         h_flex()
             .flex_none()
             .invisible()
@@ -2171,6 +2163,7 @@ impl Gray {
                     cx.listener(move |this, _, window, cx| this.undo_to(side, (t, i), window, cx)),
                 ))
             })
+            .children(more)
     }
 
     fn fold(open: bool) -> Icon {
@@ -2437,6 +2430,9 @@ impl Gray {
         let again = last && !conv.running && self.subagent(conv).is_none();
         let card = self.edited_card(side, t, ink, cx);
         let starred = conv.bookmarks.contains(&turn.started);
+        let more = self
+            .message_menu(side, format!("more-{side}-{t}"), &answer, ink, cx)
+            .map(|menu| div().when(!last && !pointed, |s| s.invisible()).child(menu));
         let line = h_flex()
             .h(ink.size(24.))
             .ml(px(-6.))
@@ -2518,7 +2514,9 @@ impl Gray {
                             this.act(Act::Slash("retry".into()), window, cx)
                         })),
                 )
-            });
+            })
+            .children(more)
+            .child(self.page_reply(side, t, ink, cx));
         v_flex()
             .gap(px(8.))
             .children(card)
@@ -3852,7 +3850,8 @@ impl Gray {
         side: usize,
         cx: &mut Context<Self>,
     ) -> Option<Button> {
-        let title = action.title.clone()?;
+        let shown = action.place.is_empty() && self.prefs.shows(&action.id);
+        let title = action.title.clone().filter(|_| shown)?;
         Some(
             Button::new(SharedString::from(action.id.clone()))
                 .ghost()
@@ -3861,7 +3860,7 @@ impl Gray {
                 .child(action.icon().size(px(17.)))
                 .tooltip(title)
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.start_job(&action.id, side, window, cx)
+                    this.start_job(&action.id, side, None, window, cx)
                 })),
         )
     }
@@ -4692,7 +4691,8 @@ impl Gray {
                     .when(self.prefs.shows("folder"), |s| {
                         s.child(self.whereabouts(side, cx))
                     })
-                    .child(self.dock(side, cx)),
+                    .child(self.dock(side, cx))
+                    .children(self.page_welcome(side, cx)),
             )
     }
 
@@ -4833,6 +4833,10 @@ impl Gray {
                 };
                 (titled(title), body)
             }
+            "plugin" => match self.pane_page() {
+                Some(_) => (div(), self.page_pane(cx)),
+                None => (titled("Plugin".into()), note("No plugin has a tab here")),
+            },
             "jobs" => (div(), self.jobs_pane(&ink, cx)),
             "browser" => match self.browser.clone() {
                 Some(browser) => {
@@ -4899,11 +4903,11 @@ impl Gray {
                 .and_then(|e| e.to_str())
                 .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "md" | "markdown"))
         });
-        let canvas_tab = |tab_id: &'static str, label: &'static str, cx: &mut Context<Self>| {
-            let on = id == tab_id;
-            Button::new(SharedString::from(format!("canvas-tab-{tab_id}")))
+        let canvas_tab = |label: String, on: bool, act: Act, cx: &mut Context<Self>| {
+            Button::new(SharedString::from(format!("canvas-tab-{label}")))
                 .ghost()
                 .xsmall()
+                .flex_none()
                 .rounded(ink.round)
                 .px(px(8.))
                 .when(on, |s| s.bg(ink.pick))
@@ -4914,24 +4918,36 @@ impl Gray {
                         .child(label),
                 )
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    if this.pane != Some(tab_id) {
-                        this.act(Act::Pane(tab_id), window, cx)
+                    if !on {
+                        this.act(act.clone(), window, cx)
                     }
                 }))
         };
-        let tabs = h_flex()
-            .flex_none()
+        let mut tabs = h_flex()
+            .id("pane-tabs")
+            .min_w_0()
             .ml(px(-8.))
             .gap(px(2.))
-            .child(canvas_tab("changes", "Changes", cx))
-            .when(self.viewed.is_some(), |s| {
-                s.child(canvas_tab("file", "File", cx))
-            })
-            .child(canvas_tab("browser", "Browser", cx))
-            .when(id == "jobs", |s| s.child(canvas_tab("jobs", "Jobs", cx)))
-            .when(self.widget.is_some(), |s| {
-                s.child(canvas_tab("widget", "Widget", cx))
-            });
+            .overflow_x_scroll();
+        let added = self.parts("pane");
+        for tab in self.prefs.order("pane", &TABS) {
+            let (own, label) = match tab.as_str() {
+                "changes" => ("changes", "Changes"),
+                "file" if self.viewed.is_some() => ("file", "File"),
+                "browser" => ("browser", "Browser"),
+                "jobs" if id == "jobs" => ("jobs", "Jobs"),
+                "widget" if self.widget.is_some() => ("widget", "Widget"),
+                _ => {
+                    if let Some(page) = added.iter().find(|p| p.id == tab) {
+                        let on = id == "plugin" && self.pages.pane.as_ref() == Some(&tab);
+                        let act = Act::PagePane(tab);
+                        tabs = tabs.child(canvas_tab(page.title.clone(), on, act, cx));
+                    }
+                    continue;
+                }
+            };
+            tabs = tabs.child(canvas_tab(label.into(), id == own, Act::Pane(own), cx));
+        }
         let title = h_flex()
             .gap(px(12.))
             .child(tabs)
@@ -5147,7 +5163,7 @@ impl Gray {
     }
 }
 
-pub fn choice(me: &WeakEntity<Gray>, name: &'static str, act: Act) -> PopupMenuItem {
+pub fn choice(me: &WeakEntity<Gray>, name: impl Into<SharedString>, act: Act) -> PopupMenuItem {
     let me = me.clone();
     PopupMenuItem::new(name).on_click(move |_, window, cx| {
         let act = act.clone();
@@ -5217,6 +5233,7 @@ impl Render for Gray {
             true => self.pane_width,
             false => 0.,
         };
+        self.pages.beside = docked || !zen && self.drawer && !wide;
         let covered = self.pane.is_some() && !self.home && full < TIGHT;
         let veiled = (self.home && !self.boxed, covered, self.conv().loading);
         if self.veiled != veiled {

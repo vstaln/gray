@@ -2,18 +2,22 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::Position;
-use gpui_kit::component::{Icon, h_flex};
+use gpui_kit::component::menu::DropdownMenu;
+use gpui_kit::component::{Icon, Sizable, h_flex};
 use gpui_kit::*;
 use serde_json::{Map, Value};
 
-use crate::app::{Gray, complain};
+use crate::app::{Act, Gray, complain};
 use crate::icons::GIcon;
 use crate::prefs::{gray_home, read_object, strokes};
 use crate::theme::{Ink, px};
-use crate::view::spinner;
+use crate::view::{choice, spinner};
+
+const LIMIT: Duration = Duration::from_secs(20);
 
 static ALL: RwLock<Vec<Action>> = RwLock::new(Vec::new());
 
@@ -23,6 +27,7 @@ pub struct Action {
     pub plugin: String,
     pub title: Option<String>,
     pub keys: Option<String>,
+    pub place: &'static str,
     argv: Vec<String>,
     busy: String,
     svg: Option<String>,
@@ -39,6 +44,7 @@ pub struct Job {
     ending: bool,
     submit: bool,
     _task: Task<()>,
+    _limit: Option<Task<()>>,
 }
 
 enum Said {
@@ -147,6 +153,10 @@ pub fn reload(cx: &App) {
                 plugin: plugin.clone(),
                 title,
                 keys,
+                place: ["message", "command"]
+                    .into_iter()
+                    .find(|p| action["place"] == *p)
+                    .unwrap_or_default(),
                 argv: cli.iter().cloned().chain(texts(&action["argv"])).collect(),
                 busy: text("busy").unwrap_or_else(|| plugin.clone()),
                 svg: text("icon").filter(draws),
@@ -168,6 +178,7 @@ impl Gray {
         &mut self,
         id: &str,
         side: usize,
+        text: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -181,7 +192,12 @@ impl Gray {
         let Some(action) = all().into_iter().find(|a| a.id == id) else {
             return;
         };
-        let started = Command::new(&action.argv[0])
+        let quiet = !action.place.is_empty();
+        let mut command = Command::new(&action.argv[0]);
+        if let Some(session) = self.conv_at(side).session.as_ref().filter(|_| quiet) {
+            command.env("GRAY_SESSION_ID", session);
+        }
+        let started = command
             .args(&action.argv[1..])
             .env("GRAY_ACTION_INSERT", "1")
             .env("GRAY_ACTION_PRESS", "1")
@@ -193,7 +209,10 @@ impl Gray {
             Ok(child) => child,
             Err(e) => return complain(format!("{} did not start: {e}", action.plugin), window, cx),
         };
-        let stdin = child.stdin.take();
+        let mut stdin = child.stdin.take();
+        if quiet && let Some(mut stdin) = stdin.take() {
+            std::thread::spawn(move || stdin.write_all(text.unwrap_or_default().as_bytes()));
+        }
         let (Some(mut stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
             return;
         };
@@ -217,7 +236,7 @@ impl Gray {
             let _ = stdout.read_to_string(&mut out);
             heard.push_str(out.trim());
             let ended = waiting.lock().ok().and_then(|mut c| c.wait().ok());
-            let done = if ended.is_some_and(|s| s.success()) && !heard.is_empty() {
+            let done = if ended.is_some_and(|s| s.success()) && (quiet || !heard.is_empty()) {
                 Ok(heard)
             } else {
                 Err(last)
@@ -240,6 +259,16 @@ impl Gray {
                 }
             }
         });
+        let limit = quiet.then(|| {
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(LIMIT).await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    let plugin = this.job.as_ref().map(|j| j.plugin.clone());
+                    let said = format!("{} did not answer.", plugin.unwrap_or_default());
+                    this.heard(Err(said), window, cx)
+                });
+            })
+        });
         self.at = side;
         let mut job = Job {
             key: self.talks[side].key,
@@ -249,9 +278,10 @@ impl Gray {
             text: String::new(),
             levels: Vec::new(),
             dot: false,
-            ending: false,
+            ending: quiet,
             submit: false,
             _task: task,
+            _limit: limit,
         };
         job.line(&action.busy);
         self.job = Some(job);
@@ -279,6 +309,7 @@ impl Gray {
             return;
         };
         let text = match said {
+            Ok(text) if text.is_empty() => return self.sync(cx),
             Ok(text) => text,
             Err(problem) => {
                 let problem = if problem.is_empty() {
@@ -318,6 +349,41 @@ impl Gray {
             self.submit(window, cx);
         }
         self.sync(cx);
+    }
+
+    pub fn actions_at(&self, area: &str) -> Vec<Action> {
+        let found = all();
+        let ids = self.prefs.order(area, &[]).into_iter();
+        ids.filter(|id| self.prefs.shows(id))
+            .filter_map(|id| {
+                let action = found.iter().find(|a| a.place == area && a.id == id)?;
+                action.title.is_some().then(|| action.clone())
+            })
+            .collect()
+    }
+
+    pub fn message_menu(
+        &self,
+        side: usize,
+        at: String,
+        text: &str,
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let found = self.actions_at("message");
+        if found.is_empty() || text.is_empty() {
+            return None;
+        }
+        let (me, text) = (cx.weak_entity(), text.to_string());
+        let button = Button::new(SharedString::from(at)).ghost().xsmall();
+        let button = button.child(Self::dots(ink)).tooltip("More");
+        let menu = button.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            found.iter().fold(menu, |menu, action| {
+                let act = Act::Job(action.id.clone(), side, Some(text.clone()));
+                menu.item(choice(&me, action.title.clone().unwrap_or_default(), act))
+            })
+        });
+        Some(menu.into_any_element())
     }
 
     pub fn job_bar(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {

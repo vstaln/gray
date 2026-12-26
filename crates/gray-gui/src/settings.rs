@@ -16,21 +16,20 @@ use crate::model::Fold;
 use crate::pages;
 use crate::plugins::{self, Field};
 use crate::prefs::{
-    AROUND, CODE_SIZE, DENSITIES, GROUPS, KINDS, MESSAGE_BOX, PIECES, Part, TEXT_SIZE, WIDTHS,
+    AROUND, CODE_SIZE, DENSITIES, GROUPS, KINDS, MESSAGE_BOX, PANE, PIECES, Part, TEXT_SIZE, WIDTHS,
     ZOOM, group, label, looks, number,
 };
 use crate::theme::{Ink, Mode, Skin, hex, ink, titled};
 use crate::view::spinner;
 use crate::views::{self, Place};
 
-const TABS: [(&str, Tab); 7] = [
+const TABS: [(&str, Tab); 6] = [
     ("General", Tab::General),
     ("Layout", Tab::Layout),
     ("Appearance", Tab::Appearance),
     ("Shortcuts", Tab::Shortcuts),
     ("Accounts", Tab::Accounts),
     ("Spend", Tab::Spend),
-    ("Plugins", Tab::Plugins),
 ];
 
 const TILES: usize = 4;
@@ -48,13 +47,13 @@ pub fn row(title: impl Into<SharedString>, control: impl IntoElement, ink: &Ink)
         .child(div().max_w_full().child(control))
 }
 
-pub fn section(title: &'static str, ink: &Ink) -> Div {
+pub fn section(title: impl Into<SharedString>, ink: &Ink) -> Div {
     div()
         .pt(ink.gap(28.))
         .pb(ink.gap(6.))
         .text_size(ink.size(16.))
         .font_weight(FontWeight::MEDIUM)
-        .child(title)
+        .child(title.into())
 }
 
 fn mark(name: &str, size: f32, ink: &Ink) -> Div {
@@ -648,6 +647,18 @@ impl Gray {
             .child(self.ordered("message_box", &MESSAGE_BOX, ink, cx))
             .child(section("Around the message box", ink))
             .child(self.ordered("around", &AROUND, ink, cx))
+            .child(section("Side pane tabs", ink))
+            .child(self.ordered("pane", &PANE, ink, cx))
+            .children(
+                pages::SPOTS
+                    .into_iter()
+                    .filter(|(area, _)| *area != "pane" && !pages::added(area).is_empty())
+                    .map(|(area, place)| {
+                        v_flex()
+                            .child(section(format!("From plugins, {place}"), ink))
+                            .child(self.ordered(area, &[], ink, cx))
+                    }),
+            )
             .child(section("Shown in the window", ink))
             .children(PIECES.map(|(name, key)| {
                 let on = self.prefs.shows(key);
@@ -712,9 +723,11 @@ impl Gray {
             let title = match part {
                 Some(part) => part.title.to_string(),
                 None => {
+                    let added = pages::added(area).into_iter().find(|a| a.0 == *id);
                     let action = crate::actions::all().into_iter().find(|a| a.id == *id);
-                    action
-                        .and_then(|a| a.title)
+                    added
+                        .map(|a| a.1)
+                        .or_else(|| action.and_then(|a| a.title))
                         .unwrap_or_else(|| id.to_string())
                 }
             };
@@ -747,6 +760,11 @@ impl Gray {
                 let at = part.switch?;
                 let on = self.prefs.flag(&at, true);
                 Some(self.switch(part.title, at.to_vec(), on, cx))
+            });
+            let switch = switch.or_else(|| {
+                let on = self.prefs.shows(id);
+                let act = Act::Shown(id.clone(), !on);
+                part.is_none().then(|| self.placed(id, &title, on, act, cx))
             });
             let control = h_flex()
                 .gap(px(6.))
@@ -972,7 +990,7 @@ impl Gray {
             h_flex()
                 .items_end()
                 .w_full()
-                .max_w(px(820.))
+                .max_w(px(760.))
                 .gap(px(12.))
                 .p(px(16.))
                 .rounded(ink.round)
@@ -1058,6 +1076,67 @@ impl Gray {
         out.when(!any, |s| s.child(nothing("No plugins found", ink)))
     }
 
+    fn plugin_parts(&self, plugin: &str, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        let fold = format!("{plugin}/");
+        let open = self.optioned.contains(&fold);
+        let ring = cx.theme().ring;
+        let chevron = match open {
+            true => GIcon::ChevronDown,
+            false => GIcon::ChevronRight,
+        };
+        let out = v_flex().child(
+            h_flex()
+                .id(SharedString::from(format!("parts-{plugin}")))
+                .min_h(ink.row(44.))
+                .gap(px(8.))
+                .border_1()
+                .border_color(transparent_black())
+                .tab_index(0)
+                .cursor_pointer()
+                .focus_visible(|s| s.border_color(ring))
+                .child("Parts")
+                .child(Icon::new(chevron).size(px(15.)).text_color(ink.mute))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.act(Act::Options(fold.clone()), window, cx)
+                })),
+        );
+        if !open {
+            return out;
+        }
+        let parts = self.parts.get(plugin).into_iter().flatten();
+        out.children(parts.map(|part| {
+            let id = format!("{plugin}/{}", part.name);
+            let busy = self.busy.contains(&id);
+            let switch = Switch::new(SharedString::from(format!("part-{id}")))
+                .checked(part.on)
+                .disabled(busy)
+                .accessibility_label(part.title.clone())
+                .on_change(cx.listener(move |this, on: &bool, window, cx| {
+                    let verb = if *on { "enable" } else { "disable" };
+                    this.act(Act::Change(verb, id.clone()), window, cx)
+                }));
+            h_flex()
+                .min_h(ink.row(48.))
+                .py(ink.gap(6.))
+                .gap(px(16.))
+                .border_b(ink.edge)
+                .border_color(ink.line)
+                .child(v_flex().flex_1().min_w_0().child(part.title.clone()).when(
+                    !part.about.is_empty(),
+                    |s| {
+                        s.child(
+                            div()
+                                .text_size(ink.size(13.))
+                                .text_color(ink.mute)
+                                .child(part.about.clone()),
+                        )
+                    },
+                ))
+                .when(busy, |s| s.child(spinner(ink.mute)))
+                .child(switch)
+        }))
+    }
+
     fn plugins(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
         let find = self.finder.read(cx).value().trim().to_lowercase();
         let places = [("Installed", false), ("Browse", true)]
@@ -1101,6 +1180,13 @@ impl Gray {
                         cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)),
                     )
             };
+            let update = |cx: &mut Context<Self>| {
+                press("update", "Update", Act::Change("update", name.clone()), cx)
+            };
+            let join = match plugin.models && plugin.enabled {
+                true => self.sign_in(&plugin.name),
+                false => None,
+            };
             out = out.child(
                 h_flex()
                     .min_h(ink.row(48.))
@@ -1131,27 +1217,27 @@ impl Gray {
                             })),
                     )
                     .when(busy, |s| s.child(spinner(ink.mute)))
-                    .when(plugin.newer, |s| {
-                        s.child(press(
-                            "update",
-                            "Update",
-                            Act::Change("update", name.clone()),
-                            cx,
-                        ))
-                    })
+                    .when(plugin.newer && !open, |s| s.child(update(cx)))
+                    .children(join.map(|act| press("sign-in", "Sign in", act, cx)))
                     .child(
                         Switch::new(SharedString::from(format!("plugin-{name}")))
                             .checked(plugin.enabled)
                             .disabled(busy)
                             .accessibility_label(plugin.title.clone())
-                            .on_change(cx.listener(move |this, on: &bool, window, cx| {
-                                let verb = if *on { "enable" } else { "disable" };
-                                this.act(Act::Change(verb, name.clone()), window, cx)
+                            .on_change(cx.listener({
+                                let name = name.clone();
+                                move |this, on: &bool, window, cx| {
+                                    let verb = if *on { "enable" } else { "disable" };
+                                    this.act(Act::Change(verb, name.clone()), window, cx)
+                                }
                             })),
                     ),
             );
             if !open {
                 continue;
+            }
+            if plugin.enabled {
+                out = out.child(self.plugin_accounts(&plugin.name, ink, cx).pl(px(34.)));
             }
             for option in plugin.options.iter().filter(|_| plugin.enabled) {
                 let id = format!("{}-{}", plugin.name, option.key);
@@ -1243,35 +1329,44 @@ impl Gray {
                 true => pages::of(&plugin.name),
                 false => Vec::new(),
             };
-            for page in pages.iter().filter(|p| p.inside) {
+            for page in pages.iter().filter(|p| p.place == "settings") {
                 out = out.child(self.page_inside(page, ink, cx).pl(px(34.)));
             }
-            let act = |verb| Act::Confirm(Some((verb, plugin.name.clone())));
-            let mut ways = Vec::new();
-            for page in pages.iter().filter(|p| !p.inside) {
+            for page in pages.iter().filter(|p| p.place.is_empty()) {
                 let act = Act::Page(page.id.clone());
-                ways.push(press(&page.id, "", act, cx).label(page.title.clone()));
+                let open = press(&page.id, "Open", act, cx);
+                out = out.child(row(page.title.clone(), open, ink).pl(px(34.)));
             }
-            for (command, about) in plugin.commands.iter().filter(|_| plugin.enabled) {
-                let act = Act::Draft(format!("{command} "));
-                let way = press(command, "", act, cx).label(command.clone());
-                ways.push(match about.is_empty() {
-                    true => way,
-                    false => way.tooltip(about.clone()),
-                });
+            for (area, place) in pages::SPOTS.into_iter().filter(|_| plugin.enabled) {
+                let from = format!("plugin.{}.", plugin.name);
+                for (id, title) in pages::added(area) {
+                    if !id.starts_with(&from) {
+                        continue;
+                    }
+                    let on = self.prefs.shows(&id);
+                    let act = Act::Shown(id.clone(), !on);
+                    let control = h_flex()
+                        .gap(px(12.))
+                        .child(div().text_color(ink.mute).child(format!("Shown {place}")))
+                        .child(self.placed(&id, &title, on, act, cx));
+                    out = out.child(row(title, control, ink).pl(px(34.)));
+                }
             }
+            if plugin.parted && plugin.enabled {
+                out = out.child(self.plugin_parts(&plugin.name, ink, cx).pl(px(34.)));
+            }
+            let act = |verb| Act::Confirm(Some((verb, plugin.name.clone())));
             out = out.child(
                 h_flex()
-                    .flex_wrap()
                     .py(ink.gap(10.))
                     .pl(px(34.))
                     .gap(px(8.))
                     .border_b(ink.edge)
                     .border_color(ink.line)
-                    .children(ways)
                     .when(!plugin.asks.is_empty(), |s| {
                         s.child(press("allow", "Permissions", act("capabilities"), cx))
                     })
+                    .when(plugin.newer, |s| s.child(update(cx)))
                     .child(press("remove", "Remove", act("remove"), cx)),
             );
         }
@@ -1293,7 +1388,16 @@ impl Gray {
             .map(|(name, t)| (name.to_string(), t == tab, Act::Tab(t)))
             .collect();
         let body = match tab {
-            Tab::General => self.basics(&ink, cx),
+            Tab::General => {
+                let open =
+                    Button::new("open-plugins")
+                        .small()
+                        .label("Open")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.act(Act::Tab(Tab::Plugins), window, cx)
+                        }));
+                self.basics(&ink, cx).child(row("Plugins", open, &ink))
+            }
             Tab::Layout => self.layout(&ink, cx),
             Tab::Appearance => self.appearance(&ink, cx),
             Tab::Shortcuts => self.shortcuts(&ink, cx),
@@ -1304,26 +1408,27 @@ impl Gray {
                 .child(self.usage_options(&ink, cx)),
             Tab::Spend => self.spend_tab(&ink, cx),
             Tab::Plugins => self.plugins(&ink, cx),
+        }
+        .children(self.page_settings(tab, &ink, cx));
+        let title = match tab {
+            Tab::Plugins => div().font_weight(FontWeight::MEDIUM).child("Plugins"),
+            _ => h_flex().child(self.segments("tab".into(), tabs, &ink, cx)),
         };
         v_flex()
             .track_focus(&self.settings_focus)
             .size_full()
             .child(
-                self.topbar(
-                    Some(h_flex().child(self.segments("tab".into(), tabs, &ink, cx))),
-                    hidden,
-                    cx,
-                )
-                .h_auto()
-                .min_h(ink.row(52.))
-                .py(px(8.))
-                .child(self.icon_button(
-                    "close-settings",
-                    GIcon::Close,
-                    "Close",
-                    Act::Settings,
-                    cx,
-                )),
+                self.topbar(Some(title), hidden, cx)
+                    .h_auto()
+                    .min_h(ink.row(52.))
+                    .py(px(8.))
+                    .child(self.icon_button(
+                        "close-settings",
+                        GIcon::Close,
+                        "Close",
+                        Act::Shut,
+                        cx,
+                    )),
             )
             .child(
                 div()
