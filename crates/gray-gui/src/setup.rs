@@ -15,6 +15,7 @@ use crate::app::Gray;
 use crate::git;
 use crate::prefs::Prefs;
 use crate::remote;
+use crate::slash::readable;
 use crate::worktree;
 
 pub const KEY: &str = "worktree_setup";
@@ -97,25 +98,10 @@ fn last_lines(said: &[u8]) -> String {
     let text = String::from_utf8_lossy(said);
     let lines: Vec<String> = text
         .lines()
-        .map(|line| plain(line.trim_end().rsplit('\r').next().unwrap_or_default()))
+        .map(|line| readable(line.trim_end().rsplit('\r').next().unwrap_or_default()))
         .filter(|line| !line.trim().is_empty())
         .collect();
     lines[lines.len().saturating_sub(SAID)..].join("\n")
-}
-
-fn plain(line: &str) -> String {
-    let mut out = String::new();
-    let mut letters = line.chars();
-    while let Some(c) = letters.next() {
-        if c == '\u{1b}' {
-            if letters.next() == Some('[') {
-                letters.by_ref().find(|c| c.is_ascii_alphabetic());
-            }
-        } else if !c.is_control() || c == '\t' {
-            out.push(c);
-        }
-    }
-    out
 }
 
 fn failed(why: String, window: &mut Window, cx: &mut App) {

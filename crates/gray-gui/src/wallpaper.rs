@@ -5,6 +5,7 @@ use std::time::SystemTime;
 use serde_json::{Map, Value, json};
 
 use crate::assets::ART;
+use crate::b64;
 use crate::prefs::gray_home;
 use crate::recipe::{Recipe, polar};
 use crate::theme::plain_seed;
@@ -22,7 +23,6 @@ pub const POSITIONS: [(&str, (f32, f32)); 9] = [
 ];
 pub const STRENGTH: (f32, f32) = (5., 100.);
 const SHARED: usize = 3 * 1024 * 1024;
-const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 #[derive(Clone, PartialEq)]
 pub struct Wallpaper {
@@ -113,7 +113,10 @@ impl Wallpaper {
     pub fn read(value: &Value) -> Option<Self> {
         let said = value.as_str().or_else(|| value["picture"].as_str())?.trim();
         let mut out = Self::new(said);
-        out.data = value["data"].as_str().and_then(unpack).map(Arc::new);
+        out.data = value["data"]
+            .as_str()
+            .and_then(|text| b64::decode(&text.split_ascii_whitespace().collect::<String>()))
+            .map(Arc::new);
         out.dithered = value["drawn"]
             .as_str()
             .is_some_and(|d| d.eq_ignore_ascii_case("dithered"));
@@ -139,7 +142,7 @@ impl Wallpaper {
             out.insert("position".into(), json!(self.position));
         }
         if let Some(data) = &self.data {
-            out.insert("data".into(), json!(pack(data)));
+            out.insert("data".into(), json!(b64::encode(data)));
         }
         match out.len() {
             1 => json!(self.picture),
@@ -321,45 +324,4 @@ fn colors(recipe: &Recipe) -> Option<[u32; 3]> {
         })
         .unwrap_or(main);
     Some([main, second, third])
-}
-
-fn pack(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for part in bytes.chunks(3) {
-        let all = (0..3).fold(0u32, |all, i| {
-            all << 8 | u32::from(part.get(i).copied().unwrap_or(0))
-        });
-        for i in 0..4 {
-            out.push(match i <= part.len() {
-                true => DIGITS[(all >> (18 - 6 * i) & 63) as usize] as char,
-                false => '=',
-            });
-        }
-    }
-    out
-}
-
-fn unpack(text: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(text.len() / 4 * 3);
-    let (mut held, mut bits) = (0u32, 0);
-    for c in text.bytes() {
-        let digit = match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            b'=' => break,
-            _ if c.is_ascii_whitespace() => continue,
-            _ => return None,
-        };
-        held = held << 6 | u32::from(digit);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((held >> bits) as u8);
-            held &= (1 << bits) - 1;
-        }
-    }
-    Some(out)
 }

@@ -176,7 +176,7 @@ impl Gray {
                     let place = live::place(&session);
                     let said = format!(
                         "Not stopped. {} is running an older Gray, so stop it there.",
-                        place[..1].to_uppercase() + &place[1..]
+                        crate::model::capital(place)
                     );
                     complain(said, window, cx)
                 });

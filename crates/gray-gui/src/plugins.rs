@@ -233,11 +233,7 @@ fn readable(name: &str) -> String {
     if !words.contains(['a', 'e', 'i', 'o', 'u', 'y', ' ']) {
         return words.to_uppercase();
     }
-    let mut letters = words.chars();
-    letters
-        .next()
-        .map(|first| first.to_uppercase().chain(letters).collect())
-        .unwrap_or_default()
+    crate::model::capital(&words)
 }
 
 pub fn list() -> Vec<Plugin> {

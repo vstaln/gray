@@ -413,11 +413,7 @@ pub fn plain_seed(dark: bool) -> Seed {
 pub fn titled(id: &str) -> String {
     id.split(['-', '_', ' '])
         .filter(|w| !w.is_empty())
-        .map(|w| {
-            let mut chars = w.chars();
-            let first = chars.next().into_iter().flat_map(char::to_uppercase);
-            first.chain(chars).collect::<String>()
-        })
+        .map(crate::model::capital)
         .collect::<Vec<_>>()
         .join(" ")
 }

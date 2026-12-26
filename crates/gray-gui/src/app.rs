@@ -666,16 +666,11 @@ pub fn effort_name(level: &str) -> String {
     if level == "xhigh" {
         return "XHigh".into();
     }
-    let mut letters = level.chars();
-    let first = letters.next().map(|c| c.to_uppercase());
-    first.into_iter().flatten().chain(letters).collect()
+    model::capital(level)
 }
 
 fn sentence(about: &str) -> String {
-    let about = about.split(" (").next().unwrap_or(about);
-    let mut letters = about.chars();
-    let first = letters.next().map(|c| c.to_uppercase());
-    first.into_iter().flatten().chain(letters).collect()
+    model::capital(about.split(" (").next().unwrap_or(about))
 }
 
 pub fn reading_dir(cwd: &Path) -> PathBuf {

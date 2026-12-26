@@ -315,10 +315,9 @@ fn perform(top: &Path, branch: &str, remote: &str, job: Job) -> Result<(), Strin
 fn readable(branch: &str) -> String {
     let last = branch.rsplit('/').next().unwrap_or(branch);
     let words = last.replace(['-', '_'], " ");
-    let mut letters = words.trim().chars();
-    match letters.next() {
-        Some(first) => first.to_uppercase().chain(letters).collect(),
-        None => branch.to_string(),
+    match words.trim() {
+        "" => branch.to_string(),
+        words => crate::model::capital(words),
     }
 }
 

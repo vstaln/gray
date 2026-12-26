@@ -292,12 +292,6 @@ async fn run() -> anyhow::Result<()> {
             gray::Commands::Plugin { cmd } => {
                 return run_plugin(cmd).await;
             }
-            gray::Commands::Send { .. } => {
-                unreachable!("send dispatch happens before configuration")
-            }
-            gray::Commands::Read { .. } => {
-                unreachable!("read dispatch happens before configuration")
-            }
             gray::Commands::Machines { machine } => {
                 match machine {
                     Some(machine) => gray::machines::open(&machine)?,
@@ -314,20 +308,15 @@ async fn run() -> anyhow::Result<()> {
             gray::Commands::Cmd { cmd } => {
                 return gray::cmd::run_cli(cmd, &mut config).await;
             }
-
-            gray::Commands::External(_) | gray::Commands::Install { .. } => {
-                unreachable!("plugin CLI dispatch happens before configuration")
-            }
-            gray::Commands::Kit { .. } | gray::Commands::Gateway { .. } => {
-                unreachable!("gateway CLI dispatch happens before configuration")
-            }
-            gray::Commands::Spill { .. } => {
-                unreachable!("spill CLI dispatch happens before configuration")
-            }
+            gray::Commands::Send { .. }
+            | gray::Commands::Read { .. }
+            | gray::Commands::External(_)
+            | gray::Commands::Install { .. }
+            | gray::Commands::Kit { .. }
+            | gray::Commands::Gateway { .. }
+            | gray::Commands::Spill { .. } => unreachable!("dispatched before configuration"),
             #[cfg(unix)]
-            gray::Commands::Serve { .. } => {
-                unreachable!("serve dispatch happens before configuration")
-            }
+            gray::Commands::Serve { .. } => unreachable!("dispatched before configuration"),
         }
     }
 

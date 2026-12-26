@@ -207,6 +207,22 @@ pub(super) fn push_notice(t: &mut crate::composer::Tui, verb: &str, detail: &str
     }
 }
 
+pub(super) fn tell(
+    tui: Option<&crate::composer::SharedTui>,
+    verb: &str,
+    detail: &str,
+    failed: bool,
+    plain: &str,
+) {
+    match tui {
+        Some(shared) => {
+            let mut t = shared.lock().expect("tui lock");
+            push_notice(&mut t, verb, detail, failed);
+        }
+        None => super::say(None, plain),
+    }
+}
+
 pub(crate) fn job_card_lines(
     card: &JobCard,
 ) -> (
