@@ -881,10 +881,12 @@ impl Gray {
                         h_flex()
                             .id("home-mark")
                             .gap(px(9.))
-                            .cursor_pointer()
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.act(Act::Home, window, cx)),
-                            )
+                            .when(!self.inbox().is_empty(), |s| {
+                                s.cursor_pointer()
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.act(Act::Home, window, cx)
+                                    }))
+                            })
                             .child(
                                 svg()
                                     .path("icons/gray-logo.svg")
