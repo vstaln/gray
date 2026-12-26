@@ -5657,7 +5657,7 @@ impl Gray {
     pub fn ask_key(
         &mut self,
         key: usize,
-        pressed: &str,
+        stroke: &Keystroke,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -5674,6 +5674,7 @@ impl Gray {
             return;
         }
         let label = |i: usize| options.get(i).map(|o| text_of(o, "label"));
+        let pressed = stroke.key.as_str();
         match pressed {
             "up" | "left" => ask.cursor = (ask.cursor + options.len() - 1) % options.len(),
             "down" | "right" => ask.cursor = (ask.cursor + 1) % options.len(),
@@ -5687,6 +5688,18 @@ impl Gray {
                 let picked = pressed.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
                 if let Some(label) = picked.and_then(label) {
                     return self.toggle_answer(key, &label, window, cx);
+                }
+                let held = stroke.modifiers;
+                let typed = stroke.key_char.clone().filter(|_| {
+                    !(held.control || held.alt || held.platform) && question["no_other"] != true
+                });
+                if let Some(typed) = typed.filter(|t| !t.chars().any(char::is_control)) {
+                    ask.reply.clone().update(cx, |r, cx| {
+                        let text = format!("{}{typed}", r.value());
+                        r.set_value(text.clone(), window, cx);
+                        r.set_selected_range(text.len()..text.len(), cx);
+                        r.focus(window, cx);
+                    });
                 }
             }
         }
