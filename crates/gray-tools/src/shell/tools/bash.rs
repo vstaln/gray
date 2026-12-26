@@ -1118,7 +1118,12 @@ fn finish_inline(
     killed: Option<String>,
 ) -> ToolOutput {
     let elapsed = start.elapsed();
-    let report = exit_report(status, command, pipe_stages.as_deref());
+    let report = exit_report(
+        status,
+        command,
+        pipe_stages.as_deref(),
+        summary.total_bytes == 0,
+    );
     let mut view = build_view(log_path, summary);
 
     view.body = squeeze_view(&view.body);
@@ -1155,7 +1160,7 @@ fn finish_inline(
             ));
         }
     }
-    let is_error = killed.is_some() || report.code != 0 || report.note.is_some();
+    let is_error = killed.is_some() || report.failed;
     if let Some(killed) = killed {
         out.push('\n');
         out.push_str(&killed);

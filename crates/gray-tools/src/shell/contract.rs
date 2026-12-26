@@ -32,6 +32,7 @@ pub struct ExitReport {
     pub label: String,
     pub note: Option<String>,
     pub code: i32,
+    pub failed: bool,
 }
 
 pub struct View {
