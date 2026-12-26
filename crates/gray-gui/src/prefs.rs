@@ -149,6 +149,20 @@ pub const COMMANDS: [Command; 49] = [
     command("quit", "Quit", "secondary-q", GIcon::Close),
 ];
 
+pub const GROUPS: [&str; 4] = ["Chats", "Messages", "Window", "Commands and plugins"];
+
+pub fn group(id: &str) -> usize {
+    match id {
+        "main" | "inbox" | "search" | "new" | "close" | "reopen" | "next-tab" | "previous-tab"
+        | "next" | "previous" | "find" | "history" | "undo" | "copy-chat" | "export-chat"
+        | "fork-chat" | "steps" | "fold-steps" => 0,
+        "folder" | "model" | "effort" | "accounts" | "stash" | "stashed" | "stop" | "jobs"
+        | "background" | "subagents" => 1,
+        id if COMMANDS.iter().any(|c| c.id == id) => 2,
+        _ => 3,
+    }
+}
+
 pub struct Shortcut {
     pub id: String,
     pub title: String,

@@ -16,7 +16,7 @@ use crate::model::Fold;
 use crate::pages;
 use crate::plugins::{self, Field};
 use crate::prefs::{
-    AROUND, CODE_SIZE, DENSITIES, KINDS, MESSAGE_BOX, PIECES, Part, TEXT_SIZE, WIDTHS, ZOOM, label,
+    AROUND, CODE_SIZE, DENSITIES, GROUPS, KINDS, MESSAGE_BOX, PIECES, Part, TEXT_SIZE, WIDTHS, ZOOM, group, label,
     looks, number,
 };
 use crate::theme::{Ink, Mode, Skin, hex, ink, titled};
@@ -839,6 +839,8 @@ impl Gray {
     }
 
     fn placed(&self, id: &str, title: &str, on: bool, act: Act, cx: &mut Context<Self>) -> Switch {
+        listed.sort_by_key(|s| group(&s.id));
+        let mut last = None;
         Switch::new(SharedString::from(format!("item-{id}")))
             .checked(on)
             .accessibility_label(title.to_string())
@@ -847,6 +849,10 @@ impl Gray {
             )
     }
 
+            let at = group(&shortcut.id);
+            if last.replace(at) != Some(at) {
+                out = out.child(section(GROUPS[at], ink));
+            }
     fn shortcuts(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
         let find = self.key_finder.read(cx).value().trim().to_lowercase();
         let mut any = false;
