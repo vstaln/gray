@@ -313,7 +313,8 @@ impl Gray {
     }
 
     fn repo_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if remote::far(&self.conv_at(0).cwd) {
+        let plain = self.review.repos.len() < 2 && self.review.added.is_empty();
+        if plain || remote::far(&self.conv_at(0).cwd) {
             return None;
         }
         let ink = ink(cx);
@@ -462,28 +463,22 @@ impl Gray {
         let many = self.review.repos.len() > 1;
         let menu = self.repo_menu(cx);
         let (first, last) = if many { (menu, None) } else { (None, menu) };
+        let edited = self
+            .conv_at(0)
+            .turns
+            .last()
+            .is_some_and(|t| t.changed() > 0);
+        if !many && !edited && !self.review.turn && !self.no_changes().is_empty() {
+            return div();
+        }
         h_flex()
             .min_w_0()
+            .justify_end()
+            .text_size(ink.size(13.))
             .gap(px(14.))
             .children(first)
             .child(tab("scope-all", "Uncommitted", false, cx))
             .when(own, |s| s.child(tab("scope-turn", "This turn", true, cx)))
-            .when(self.changes.is_some(), |s| {
-                s.child(
-                    h_flex()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .text_color(ink.add)
-                                .child(format!("+{}", self.stats.0)),
-                        )
-                        .child(
-                            div()
-                                .text_color(ink.del)
-                                .child(format!("−{}", self.stats.1)),
-                        ),
-                )
-            })
             .children(last)
     }
 
@@ -519,7 +514,7 @@ impl Gray {
             .chain(asked.map(|at| DiffAnnotation::file("discard", at)));
         let confirm = asking.map(|(_, row)| row);
         let controls = self.controls(cx);
-        let size = ink.size(14.);
+        let (size, small) = (ink.size(14.), ink.size(12.));
         let diff = Diff::new(&state)
             .soft_wrap(true)
             .hunk_separator(DiffHunkSeparator::Simple)
@@ -535,7 +530,46 @@ impl Gray {
                 }
             })
             .annotations(place)
-            .render_header_suffix(controls)
+            .render_header(move |file, window, cx| {
+                let path = file.path();
+                let cut = path.rfind('/').map_or(0, |at| at + 1);
+                let moved = file.original_path().filter(|old| *old != path);
+                let folder = match moved {
+                    Some(old) => format!("{old} → {}", &path[..cut]),
+                    None => path[..cut].to_string(),
+                };
+                let status = match file.status() {
+                    DiffFileStatus::Added => "Added",
+                    DiffFileStatus::Deleted => "Deleted",
+                    DiffFileStatus::Renamed => "Renamed",
+                    DiffFileStatus::Copied => "Copied",
+                    DiffFileStatus::Conflicted => "Conflicted",
+                    _ => "",
+                };
+                let quiet = || div().flex_none().text_size(small).text_color(ink.mute);
+                h_flex()
+                    .min_w_0()
+                    .gap(px(8.))
+                    .child(
+                        h_flex()
+                            .id("diff-path")
+                            .flex_1()
+                            .min_w_0()
+                            .font_weight(FontWeight::MEDIUM)
+                            .tooltip(crate::view::whole(path.to_string()))
+                            .child(div().min_w_0().truncate().child(folder))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .max_w_full()
+                                    .truncate()
+                                    .child(path[cut..].to_string()),
+                            ),
+                    )
+                    .child(quiet().child(format!("+{} −{}", file.additions(), file.deletions())))
+                    .when(!status.is_empty(), |s| s.child(quiet().child(status)))
+                    .child(controls(file, window, cx))
+            })
             .render_annotation(move |on, window, cx| {
                 if on.position().is_none() {
                     return div().children(confirm.as_ref().map(|c| c(window, cx)));
