@@ -8,8 +8,6 @@ use gpui_kit::component::diff::{Diff, DiffChangeIndicator};
 use gpui_kit::component::input::{Input, MoveDown, MoveLeft, MoveRight, MoveUp, Textarea};
 use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement;
-use gpui_kit::component::skeleton::Skeleton;
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
@@ -600,15 +598,34 @@ fn tool_icon(tool: &Tool) -> GIcon {
     }
 }
 
-pub fn spinner(color: Hsla) -> Spinner {
-    Spinner::new()
-        .with_size(px(14.))
-        .icon(GIcon::Working)
-        .color(color)
+fn looped(ms: u64, easing: impl Fn(f32) -> f32 + 'static) -> Animation {
+    Animation::new(Duration::from_millis(ms))
+        .repeat_synced()
+        .with_max_fps(30.)
+        .with_easing(easing)
 }
 
-pub fn bone(color: Hsla) -> Skeleton {
-    Skeleton::new().rounded(px(3.)).bg(color)
+pub fn spinner(color: Hsla) -> impl IntoElement {
+    div().child(
+        Icon::new(GIcon::Working)
+            .with_size(px(14.))
+            .text_color(color)
+            .with_animation("circle", looped(800, ease_in_out), |icon, at| {
+                icon.transform(Transformation::rotate(percentage(at)))
+            }),
+    )
+}
+
+fn pulse(color: Hsla) -> impl IntoElement {
+    div()
+        .absolute()
+        .inset_0()
+        .size_full()
+        .rounded(px(3.))
+        .bg(color)
+        .with_animation("pulse", looped(2000, bounce(ease_in_out)), |s, at| {
+            s.opacity(1. - at * 0.5)
+        })
 }
 
 fn risen(
@@ -657,7 +674,7 @@ fn pulsing(said: String, ink: &Ink) -> AnyElement {
         .relative()
         .min_w_0()
         .px(px(5.))
-        .child(bone(ink.pick).absolute().inset_0().h_full())
+        .child(pulse(ink.pick))
         .child(div().relative().truncate().child(said))
         .into_any_element()
 }
@@ -3196,7 +3213,7 @@ impl Gray {
                             .relative()
                             .flex_none()
                             .px(px(4.))
-                            .child(bone(ink.pick).absolute().inset_0().h_full())
+                            .child(pulse(ink.pick))
                             .child(div().relative().text_color(ink.text).child(title))
                     } else {
                         div().flex_none().child(title)
@@ -4466,7 +4483,7 @@ impl Gray {
                         let logo = crate::intro::logo_color(&ink, cx);
                         crate::intro::loading_mark(width, logo)
                     }
-                    false => spinner(ink.mute).small().into_any_element(),
+                    false => spinner(ink.mute).into_any_element(),
                 })
                 .into_any_element();
         }

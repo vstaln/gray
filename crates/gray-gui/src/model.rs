@@ -922,7 +922,10 @@ impl Turn {
     }
 
     pub fn answered(&self) -> bool {
-        !self.running && !self.answer().is_empty()
+        !self.running
+            && self.items[self.work_end()..]
+                .iter()
+                .any(|i| matches!(&i.kind, Kind::Text(text) if !text.trim().is_empty()))
     }
 
     pub fn only_thought(&self) -> bool {
@@ -1084,7 +1087,10 @@ impl Turn {
         let foldable = self.foldable(steps);
         let headed = !self.running && !self.interrupted && (self.failed || foldable);
         let told = self.running || !foldable || self.opened(steps);
-        let groups = self.groups(steps);
+        let groups = match told {
+            true => self.groups(steps),
+            false => Vec::new(),
+        };
         let single = !self.running && !self.interrupted && groups.len() == 1;
         let mut groups = groups.into_iter().peekable();
         let mut head = !headed;

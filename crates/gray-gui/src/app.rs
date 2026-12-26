@@ -2934,12 +2934,15 @@ impl Gray {
                         this.receive(key, generation, msg, window, cx);
                     }
                     this.sync(cx);
+                    this.seen(key)
                 });
-                if alive.is_err() {
-                    break;
-                }
+                let pause = match alive {
+                    Ok(true) => 16,
+                    Ok(false) => 200,
+                    Err(_) => break,
+                };
                 cx.background_executor()
-                    .timer(Duration::from_millis(16))
+                    .timer(Duration::from_millis(pause))
                     .await;
             }
         })
