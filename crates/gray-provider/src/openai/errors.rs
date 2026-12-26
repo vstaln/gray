@@ -7,7 +7,11 @@ pub(super) fn error_body_message(body: &str) -> Option<String> {
         .or_else(|| v.get("message"))
         .and_then(Value::as_str)?
         .trim();
-    (!msg.is_empty()).then(|| msg.to_string())
+    (!msg.is_empty()).then(|| clipped(msg))
+}
+
+fn clipped(text: &str) -> String {
+    text.chars().take(4000).collect()
 }
 
 pub(super) const QUOTA_EXHAUSTED_HINTS: &[&str] = &[
@@ -145,7 +149,7 @@ pub(super) fn classify_http_error_inner(
     cf_ray: Option<&str>,
     req_id: Option<&str>,
 ) -> ProviderError {
-    let shown = error_body_message(snippet).unwrap_or_else(|| snippet.to_string());
+    let shown = error_body_message(snippet).unwrap_or_else(|| clipped(snippet));
     let mut msg = if shown.is_empty() {
         format!("status {status}")
     } else {

@@ -660,18 +660,13 @@ async fn connect(
                     .get("request-id")
                     .and_then(|v| v.to_str().ok())
                     .map(str::to_string);
-                let snippet: String = resp
-                    .text()
-                    .await
-                    .unwrap_or_default()
-                    .chars()
-                    .take(800)
-                    .collect();
+                let text = resp.text().await.unwrap_or_default();
 
                 let err = if status.as_u16() == 529 {
+                    let snippet: String = text.chars().take(800).collect();
                     ProviderError::ServerError(format!("status 529 overloaded: {snippet}"))
                 } else {
-                    classify_http_error(status, &snippet, None, req_id.as_deref())
+                    classify_http_error(status, &text, None, req_id.as_deref())
                 };
                 (err, retry_after)
             }

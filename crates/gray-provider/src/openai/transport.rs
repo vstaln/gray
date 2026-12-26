@@ -116,10 +116,8 @@ pub(super) async fn send_json_once(
                 .text()
                 .await
                 .unwrap_or_else(|e| format!("(failed to read the error body: {e})"));
-
-            let snippet: String = text.chars().take(4000).collect();
             Err((
-                classify_http_error(status, &snippet, cf_ray.as_deref(), req_id.as_deref()),
+                classify_http_error(status, &text, cf_ray.as_deref(), req_id.as_deref()),
                 retry_after,
                 status.as_u16(),
             ))
