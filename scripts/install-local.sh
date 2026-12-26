@@ -95,7 +95,7 @@ install_ref() {
     fi
     place "$state" "$bin/gray"
     place "$state" "$lib/gray-gui"
-    rm -f "$lib/gray"
+    ln -sfn "$bin/gray" "$lib/gray"
     printf '#!/bin/sh\nGRAY_GUI_GRAY_BIN="${GRAY_GUI_GRAY_BIN:-$HOME/.local/bin/gray}" exec "$HOME/.local/lib/gray-gui/gray-gui" "$@"\n' > "$bin/gray-gui.new"
     chmod 755 "$bin/gray-gui.new"
     mv -f "$bin/gray-gui.new" "$bin/gray-gui"
