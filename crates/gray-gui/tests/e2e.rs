@@ -303,10 +303,12 @@ fn questions_answer_from_the_keyboard_and_a_crash_returns_the_prompt() {
     let gui = Gui::start("stub", 1, &stub, &[]);
     gui.send("ask me");
     gui.wait("the first question", |s| s["ask"]["id"] == "a");
+    sleep(Duration::from_millis(900));
     gui.shot("question");
     gui.key("Down");
     gui.key("Return");
     gui.wait("the second question", |s| s["ask"]["id"] == "b");
+    sleep(Duration::from_millis(900));
     gui.key("1");
     gui.key("Down");
     gui.key("Down");
@@ -314,6 +316,7 @@ fn questions_answer_from_the_keyboard_and_a_crash_returns_the_prompt() {
     gui.shot("several");
     gui.key("Return");
     gui.wait("the third question", |s| s["ask"]["id"] == "c");
+    sleep(Duration::from_millis(900));
     gui.type_text("a name");
     gui.key("Return");
     gui.wait("the answers", |s| {
