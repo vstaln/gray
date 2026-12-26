@@ -178,8 +178,23 @@ pub(crate) fn build_rail(
         .as_ref()
         .map(|home| ProviderRegistry::load_cached(home).installed())
         .unwrap_or_default();
-    let customs = load_custom_endpoints();
+    let mut customs = load_custom_endpoints();
     let mut items = build_connect_items(&catalog, &providers, &customs);
+    let base = normalize_custom_base_url(&config.base_url);
+    let listed = config.credential_source == "plugin"
+        || items.iter().any(|i| {
+            !matches!(i.auth, ConnectAuth::Plugin { .. })
+                && normalize_custom_base_url(&i.base_url) == base
+        });
+    let unsaved = (config.model.is_some() && !listed).then(|| catalog::custom_key_id(&base));
+    if unsaved.is_some() {
+        customs.push(catalog::CustomEndpoint {
+            name: catalog::custom_display_name(&base),
+            base_url: base,
+            keyless: config.api_key.as_deref().unwrap_or_default().is_empty(),
+        });
+        items = build_connect_items(&catalog, &providers, &customs);
+    }
     let mut auth = load_connect_auth();
     let registry_token = catalog::load_registry_token();
     if let Some(token) = registry_token.clone() {
@@ -207,7 +222,8 @@ pub(crate) fn build_rail(
             PaneProvider {
                 connected: item.is_connected(config, &auth),
                 native_connected: false,
-                removable: super::connect::is_removable(&item, config, &auth),
+                removable: unsaved.as_ref() != Some(&item.id)
+                    && super::connect::is_removable(&item, config, &auth),
                 list_key: PaneProvider::list_key(&item),
                 detected: detected.contains_key(&item.id),
                 installed,
