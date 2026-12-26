@@ -5,6 +5,7 @@ use gray_core::agent::{CommandOutcome, PanelSpan, PanelSpec};
 
 use crate::setup::BackgroundSnapshot;
 
+#[derive(PartialEq)]
 pub(crate) struct PagerPage {
     pub(crate) tab: String,
     pub(crate) lines: Vec<Line<'static>>,
@@ -234,37 +235,49 @@ where
     if pages.is_empty() {
         return Ok(());
     }
+    let mut dirty = true;
     loop {
         page = page.min(pages.len().saturating_sub(1));
-        terminal.draw(|frame| {
-            draw_pager(
-                frame,
-                bg,
-                &pages,
-                page,
-                &mut scroll,
-                refresh.is_some() && !follow,
-            )
-        })?;
+        if std::mem::take(&mut dirty) {
+            terminal.draw(|frame| {
+                draw_pager(
+                    frame,
+                    bg,
+                    &pages,
+                    page,
+                    &mut scroll,
+                    refresh.is_some() && !follow,
+                )
+            })?;
+        }
 
         if crate::composer::input::stdin_gone() {
             return Ok(());
         }
         if !poll(Duration::from_millis(250))? {
             if follow && let Some(f) = refresh.as_mut() {
-                pages = (**f)();
-                if at_end {
-                    scroll = usize::MAX;
+                let next = (**f)();
+                if next != pages {
+                    pages = next;
+                    dirty = true;
+                    if at_end {
+                        scroll = usize::MAX;
+                    }
                 }
             }
             continue;
+        }
+        let event = read()?;
+        dirty = true;
+        if at_end && matches!(event, Event::Resize(..)) {
+            scroll = usize::MAX;
         }
         let Event::Key(KeyEvent {
             code,
             modifiers,
             kind,
             ..
-        }) = read()?
+        }) = event
         else {
             continue;
         };

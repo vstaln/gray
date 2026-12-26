@@ -135,6 +135,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
     let (cols, rows) = crossterm::terminal::size().unwrap_or((80, 24));
     let screen_size = ratatui::layout::Size::new(cols, rows);
     let w = cols as usize;
+    let stream_tail: Vec<Line<'static>> = tui.stream_tail_rows(w);
 
     let text = tui.textarea.text().to_string();
     let cursor = tui.textarea.cursor().min(text.len());
@@ -204,7 +205,6 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
 
     let footer_h: u16 = u16::from(!home_mode);
 
-    let stream_tail: Vec<Line<'static>> = tui.stream_tail_rows(w);
     let needs_seam = needs_seam(&tui.transcript) && !tail_starts_blank(&stream_tail);
     let hint = tui.hint_active().map(str::to_string);
     let dock_live = tui.status.is_some() || hint.is_some();
@@ -230,26 +230,39 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
     };
     let search_h: u16 = u16::from(tui.search.is_some());
 
-    let ask_est: u16 = tui
+    let ask_full: Vec<Line<'static>> = tui
         .ask_modal
         .as_ref()
-        .map(|m| {
-            ask::ask_lines(m, w, usize::MAX)
-                .len()
-                .min(u16::MAX as usize) as u16
-        })
-        .unwrap_or(0);
+        .map(|m| ask::ask_lines(m, w, usize::MAX))
+        .unwrap_or_default();
+    let ask_est = ask_full.len().min(u16::MAX as usize) as u16;
 
-    let live_est: u16 = tui
-        .live_tool_rows(w)
+    let live_tail_counts: Vec<usize> = tui
+        .live_tools
         .iter()
-        .map(|l| {
-            crate::composer::transcript::wrap_styled_line(l.clone(), w.saturating_sub(4).max(1))
-                .len()
-                .max(1) as u16
-        })
-        .sum::<u16>()
-        .saturating_add(u16::from(tui.live_tool_overflow() > 0));
+        .take(super::MAX_LIVE_TOOLS)
+        .map(|t| t.tail.rows().len())
+        .collect();
+    let mut live_wrapped: Vec<Line<'static>> = Vec::new();
+    let mut live_wrapped_is_tail: Vec<bool> = Vec::new();
+    {
+        let mut card = 0usize;
+        let mut pos_in_card = 0usize;
+        for l in tui.live_tool_rows(w) {
+            let is_tail = pos_in_card > 0;
+            for r in crate::composer::transcript::wrap_styled_line(l, w.saturating_sub(4).max(1)) {
+                live_wrapped.push(r);
+                live_wrapped_is_tail.push(is_tail);
+            }
+            pos_in_card += 1;
+            if pos_in_card > live_tail_counts.get(card).copied().unwrap_or(0) {
+                card += 1;
+                pos_in_card = 0;
+            }
+        }
+    }
+    let live_est =
+        (live_wrapped.len() as u16).saturating_add(u16::from(tui.live_tool_overflow() > 0));
     let tail_est = stream_tail.len() as u16 + tail_gap;
 
     let chips = attachment_cells(&tui.attachments, &text);
@@ -374,13 +387,6 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
         return Ok(());
     }
 
-    let live_headers: Vec<Line<'static>> = tui.live_tool_rows(w);
-    let live_tail_counts: Vec<usize> = tui
-        .live_tools
-        .iter()
-        .take(super::MAX_LIVE_TOOLS)
-        .map(|t| t.tail.rows().len())
-        .collect();
     let live_overflow = tui.live_tool_overflow();
     let ask_modal: Option<super::AskModal> = tui.ask_modal.clone();
     let compaction_elapsed = tui.compaction_elapsed();
@@ -443,32 +449,11 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
         let mut queued_preview: Vec<Line<'static>> =
             queued_preview_lines(&tui.queued_inputs, &tui.queued_sends, w);
 
-        let mut live_rows: Vec<Line<'static>> = Vec::new();
-        let mut live_is_tail: Vec<bool> = Vec::new();
-        {
-            let mut card = 0usize;
-            let mut pos_in_card = 0usize;
-            for l in live_headers {
-                let is_tail = pos_in_card > 0;
-                for r in
-                    crate::composer::transcript::wrap_styled_line(l, w.saturating_sub(4).max(1))
-                {
-                    live_rows.push(r);
-                    live_is_tail.push(is_tail);
-                }
-                pos_in_card += 1;
-                if pos_in_card > live_tail_counts.get(card).copied().unwrap_or(0) {
-                    card += 1;
-                    pos_in_card = 0;
-                }
-            }
-        }
+        let mut live_rows = live_wrapped;
+        let mut live_is_tail = live_wrapped_is_tail;
         let mut tail_rows = stream_tail;
 
-        let mut ask_rows: Vec<Line<'static>> = ask_modal
-            .as_ref()
-            .map(|m| ask::ask_lines(m, w, usize::MAX))
-            .unwrap_or_default();
+        let mut ask_rows = ask_full;
 
         let mut rows_h = [
             ask_rows.len() as u16,
@@ -830,8 +815,15 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
 
             let pad_x: u16 = 2;
             let mut item_w = 24usize;
-            for (name, desc) in tui.matches.iter().skip(start).take(panel_rows) {
-                item_w = item_w.max(match_row_width(name, desc) + 1);
+            let swatches: Vec<Option<Vec<Span<'static>>>> = tui
+                .matches
+                .iter()
+                .skip(start)
+                .take(panel_rows)
+                .map(|(name, _)| theme_row_swatch(name))
+                .collect();
+            for ((name, desc), swatch) in tui.matches.iter().skip(start).zip(&swatches) {
+                item_w = item_w.max(match_row_width(name, desc, swatch_width(swatch)) + 1);
             }
             let pop_w = (item_w as u16 + pad_x * 2)
                 .min(area.width.saturating_sub(4))
@@ -871,17 +863,14 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
                 rect,
             );
 
-            for (i, (name, desc)) in tui.matches.iter().enumerate().skip(start).take(panel_rows) {
+            for ((i, (name, desc)), swatch) in
+                tui.matches.iter().enumerate().skip(start).zip(swatches)
+            {
                 let item_y = pop_y + (i - start) as u16;
                 popup_hits.push((item_y, rect.x, rect.right(), i));
                 let is_sel = i == tui.sel;
                 let cmd_str = row_label(name);
-                let swatch = theme_row_swatch(name);
-                let swatch_w = swatch
-                    .iter()
-                    .flatten()
-                    .map(|s| display_width(&s.content))
-                    .sum::<usize>();
+                let swatch_w = swatch_width(&swatch);
 
                 let marker = match (
                     i == start && hidden_above > 0,
@@ -1247,13 +1236,16 @@ fn row_label(name: &str) -> String {
     format!(" …{tail} ")
 }
 
-fn match_row_width(name: &str, desc: &str) -> usize {
-    let swatch = theme_row_swatch(name).map_or(0, |sw| {
-        sw.iter()
-            .map(|sp| display_width(sp.content.as_ref()))
-            .sum::<usize>()
-    });
-    display_width(&row_label(name)) + display_width(&format!(" {} ", brief(desc))) + swatch
+fn swatch_width(swatch: &Option<Vec<Span<'static>>>) -> usize {
+    swatch
+        .iter()
+        .flatten()
+        .map(|s| display_width(&s.content))
+        .sum()
+}
+
+fn match_row_width(name: &str, desc: &str, swatch_w: usize) -> usize {
+    display_width(&row_label(name)) + display_width(&format!(" {} ", brief(desc))) + swatch_w
 }
 
 fn brief(desc: &str) -> String {
@@ -1280,10 +1272,30 @@ fn theme_row_swatch(name: &str) -> Option<Vec<Span<'static>>> {
     let t = if crate::theme::is_builtin_name(theme_name) {
         crate::theme::GRAY_UI_THEME
     } else {
-        let dir = crate::theme::themes_dir().ok()?;
-        crate::theme::load_theme_in(&dir, theme_name).ok()?.0
+        cached_theme(&crate::theme::themes_dir().ok()?, theme_name)?
     };
     let mut spans = vec![Span::raw(" ")];
     spans.extend(crate::theme::swatch_spans(&t));
     Some(spans)
+}
+
+type ThemeCache = std::collections::BTreeMap<
+    std::path::PathBuf,
+    (Option<std::time::SystemTime>, Option<crate::theme::UiTheme>),
+>;
+
+fn cached_theme(dir: &std::path::Path, name: &str) -> Option<crate::theme::UiTheme> {
+    static CACHE: std::sync::Mutex<ThemeCache> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
+    let path = dir.join(format!("{name}.json"));
+    let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((seen, theme)) = cache.get(&path)
+        && *seen == modified
+    {
+        return *theme;
+    }
+    let theme = crate::theme::load_theme_in(dir, name).ok().map(|(t, _)| t);
+    cache.insert(path, (modified, theme));
+    theme
 }

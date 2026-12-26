@@ -1,6 +1,8 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::SystemTime;
 
 use gpui_kit::component::kbd::Kbd;
@@ -10,6 +12,7 @@ use serde_json::{Map, Value, json};
 use crate::icons::GIcon;
 use crate::model::{self, Fold, Steps};
 use crate::pages;
+use crate::remote::lock;
 use crate::setup;
 use crate::theme::Mode;
 use crate::views::{self, Place};
@@ -211,6 +214,23 @@ pub fn write_object(path: &Path, object: &Map<String, Value>) -> Result<(), Stri
         fs::rename(&part, &path)
     };
     write().map_err(|e| format!("{} could not be saved: {e}", path.display()))
+}
+
+static PENDING: Mutex<BTreeMap<PathBuf, Map<String, Value>>> = Mutex::new(BTreeMap::new());
+
+pub fn queue(path: PathBuf, object: Map<String, Value>) {
+    lock(&PENDING).insert(path, object);
+}
+
+pub fn flush() -> Result<(), String> {
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _writing = lock(&WRITING);
+    let pending = std::mem::take(&mut *lock(&PENDING));
+    let mut done = Ok(());
+    for (path, object) in &pending {
+        done = done.and(write_object(path, object));
+    }
+    done
 }
 
 pub fn strokes(keys: &str) -> Option<Vec<Keystroke>> {

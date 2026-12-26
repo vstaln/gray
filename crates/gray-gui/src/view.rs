@@ -1,3 +1,6 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -10,9 +13,7 @@ use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMe
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{
-    ActiveTheme, Disableable, Icon, IconNamed, Sizable, WindowExt, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconNamed, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -24,8 +25,8 @@ use serde_json::{Value, json};
 
 use crate::actions;
 use crate::app::{
-    self, Act, Conv, Gray, Kinds, NARROW, NO_MODEL, PANE, Prompt, RECENT, Resend, SIDEBAR, Side,
-    TIGHT, effort_name, folder_name, home, sidebar_width,
+    self, Act, Conv, Gray, Kinds, NARROW, NO_MODEL, PANE, Prompt, RECENT, ROWS_SHOWN, Resend,
+    SIDEBAR, Side, TIGHT, effort_name, folder_name, home, sidebar_width,
 };
 use crate::aside;
 use crate::brands;
@@ -271,6 +272,30 @@ fn cells(row: &str) -> Vec<String> {
 }
 
 fn table_width(text: &str, size: Pixels, cx: &App) -> Option<Pixels> {
+    thread_local! {
+        static WIDTHS: RefCell<HashMap<(u64, usize, u32), Option<Pixels>>> = Default::default();
+    }
+    if !text.contains('|') {
+        return None;
+    }
+    let family = &cx.theme().font_family;
+    let mut hasher = DefaultHasher::new();
+    (text, family).hash(&mut hasher);
+    let key = (hasher.finish(), text.len(), f32::from(size).to_bits());
+    if let Some(width) = WIDTHS.with_borrow(|widths| widths.get(&key).copied()) {
+        return width;
+    }
+    let width = measured_table(text, size, cx);
+    WIDTHS.with_borrow_mut(|widths| {
+        if widths.len() > 512 {
+            widths.clear();
+        }
+        widths.insert(key, width);
+    });
+    width
+}
+
+fn measured_table(text: &str, size: Pixels, cx: &App) -> Option<Pixels> {
     let ruled = |line: &str| {
         line.contains('|') && line.contains('-') && line.trim().chars().all(|c| "|:- ".contains(c))
     };
@@ -991,7 +1016,7 @@ impl Gray {
                     .on_click(cx.listener(|this, click: &ClickEvent, _, cx| {
                         if click.click_count() == 2 {
                             this.sidebar_width = SIDEBAR;
-                            this.save_window();
+                            this.save_window(cx);
                             cx.notify();
                         }
                     })),
@@ -3277,6 +3302,7 @@ impl Gray {
             let said = match picker.kind {
                 kind if kind.inline() => return None,
                 Kinds::Models if self.cataloguing => "Loading models…".to_string(),
+                Kinds::Branches if !self.branches_loaded() => "Loading branches…".into(),
                 Kinds::Models if self.search.read(cx).value().trim().is_empty() => NO_MODEL.into(),
                 Kinds::Accounts if self.accounts.loading => "Loading accounts…".into(),
                 Kinds::Bindable | Kinds::Placeable if self.commands.is_empty() => {
@@ -3328,8 +3354,11 @@ impl Gray {
                 .text_color(ink.mute)
                 .child(why)
         }));
+        let start = picker.first_row();
+        let end = picker.shown.len().min(start + ROWS_SHOWN);
+        let more = picker.shown.len() - (end - start);
         let mut group = "";
-        for (i, choice) in picker.shown.iter().enumerate() {
+        for (i, choice) in picker.shown.iter().enumerate().take(end).skip(start) {
             let act = choice.act.clone();
             let state = match &choice.act {
                 Act::Beside(id) | Act::Below(id) | Act::Open(id) => self.state(id, &ink),
@@ -3471,6 +3500,15 @@ impl Gray {
                     ),
             );
         }
+        body = body.children((more > 0).then(|| {
+            div()
+                .flex_none()
+                .px(px(10.))
+                .py(ink.gap(6.))
+                .text_size(ink.size(12.))
+                .text_color(ink.mute)
+                .child(format!("{more} more. Type to narrow the list."))
+        }));
         Some(
             div()
                 .relative()
@@ -4724,7 +4762,7 @@ impl Gray {
                     cx.notify();
                 }),
             )
-            .on_drop(cx.listener(|this, _: &TermEdge, _, _| this.save_window()))
+            .on_drop(cx.listener(|this, _: &TermEdge, _, cx| this.save_window(cx)))
             .child(self.conversation(side, cx))
             .when(!self.zen, |s| {
                 s.children(self.terminal_of(self.conv_at(side), cx))
@@ -5153,7 +5191,7 @@ impl Gray {
                     .on_click(cx.listener(|this, click: &ClickEvent, _, cx| {
                         if click.click_count() == 2 {
                             this.pane_width = PANE;
-                            this.save_window();
+                            this.save_window(cx);
                             cx.notify();
                         }
                     })),
@@ -5227,6 +5265,9 @@ impl Render for Gray {
         if self.tree_of != self.conv_at(0).cwd {
             self.load_tree(cx);
         }
+        if self.pane == Some("changes") {
+            self.watch_busy(cx);
+        }
         let zen = self.zen && !self.home && self.settings.is_none();
         let docked = !zen && self.sidebar && wide;
         let left = self.prefs.sidebar_left();
@@ -5246,18 +5287,6 @@ impl Render for Gray {
                 cx.on_next_frame(window, |this, window, cx| this.refocus(window, cx));
             }
         }
-        if self.find.is_some() {
-            cx.on_next_frame(window, |this, _, cx| this.find_fill(cx));
-        }
-        let held = window.focused(cx);
-        cx.on_next_frame(window, move |this, window, cx| {
-            if window.focused(cx) == held
-                && !window.has_active_dialog(cx)
-                && !this.root_focus.contains_focused(window, cx)
-            {
-                this.root_focus.focus(window, cx);
-            }
-        });
         if let Some(browser) = &self.browser {
             let shown = self.pane == Some("browser") && !self.home && self.settings.is_none();
             browser.update(cx, |browser, _| browser.show(shown));
@@ -5307,6 +5336,7 @@ impl Render for Gray {
                         .child(self.sidebar(cx)),
                 )
         });
+        let filler = self.find.is_some().then(|| find::filler(cx));
         div()
             .track_focus(&self.root_focus)
             .relative()
@@ -5391,8 +5421,8 @@ impl Render for Gray {
                     cx.notify();
                 }),
             )
-            .on_drop(cx.listener(|this, _: &SidebarEdge, _, _| this.save_window()))
-            .on_drop(cx.listener(|this, _: &PaneEdge, _, _| this.save_window()))
+            .on_drop(cx.listener(|this, _: &SidebarEdge, _, cx| this.save_window(cx)))
+            .on_drop(cx.listener(|this, _: &PaneEdge, _, cx| this.save_window(cx)))
             .when(docked && left, |s| s.child(self.sidebar(cx)))
             .child(
                 v_flex()
@@ -5469,6 +5499,7 @@ impl Render for Gray {
             .when(docked && !left, |s| s.child(self.sidebar(cx)))
             .children(drawer)
             .children(studio)
+            .children(filler)
             .children(self.inspector_view(cx))
             .children(self.overlay(cx))
             .children(self.command_picker_view(cx))

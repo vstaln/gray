@@ -268,7 +268,7 @@ impl Gray {
                 self.submit(window, cx);
                 self.at = was;
                 self.refresh_changes(cx);
-                self.save_window();
+                self.save_window(cx);
             }
             None => {
                 let Some(conv) = self.by_key(key) else { return };

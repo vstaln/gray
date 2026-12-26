@@ -20,6 +20,7 @@ use crate::{brands, link, plugins, view};
 
 pub const PLUGIN: &str = "subagents";
 const TICK: Duration = Duration::from_secs(1);
+const QUIET: Duration = Duration::from_secs(3);
 const ACTIVE: Duration = Duration::from_secs(2);
 const TIMES: u32 = 4;
 pub const ASKS: Duration = Duration::from_secs(4);
@@ -211,9 +212,11 @@ impl Gray {
             let mut seen = None;
             let mut next = Instant::now();
             loop {
-                let Ok(busy) = this.update(cx, |this, _| {
+                let Ok((busy, stirring)) = this.update(cx, |this, _| {
                     let mut near = this.subagents.iter().filter(|s| s.machine.is_none());
-                    near.any(|s| s.running)
+                    let busy = near.any(|s| s.running);
+                    let running = this.convs.iter().any(|c| c.running);
+                    (busy, busy || running || this.live.values().any(|w| *w))
                 }) else {
                     break;
                 };
@@ -231,7 +234,8 @@ impl Gray {
                         }
                     });
                 }
-                cx.background_executor().timer(TICK).await;
+                let pace = if stirring { TICK } else { QUIET };
+                cx.background_executor().timer(pace).await;
             }
         })
         .detach();

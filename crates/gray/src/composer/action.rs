@@ -25,6 +25,10 @@ static ACTIONS: RwLock<Vec<PluginAction>> = RwLock::new(Vec::new());
 static SOURCE: RwLock<Option<(std::path::PathBuf, Option<std::time::SystemTime>)>> =
     RwLock::new(None);
 
+static CHECKED: Mutex<Option<Instant>> = Mutex::new(None);
+
+const RECHECK: Duration = Duration::from_secs(2);
+
 fn keymap_mtime(home: &Path) -> Option<std::time::SystemTime> {
     std::fs::metadata(crate::keymap::path_in(home))
         .and_then(|m| m.modified())
@@ -32,6 +36,14 @@ fn keymap_mtime(home: &Path) -> Option<std::time::SystemTime> {
 }
 
 fn refresh() {
+    let Ok(mut checked) = CHECKED.lock() else {
+        return;
+    };
+    if checked.is_some_and(|at| at.elapsed() < RECHECK) {
+        return;
+    }
+    *checked = Some(Instant::now());
+    drop(checked);
     let Some((home, seen)) = SOURCE.read().ok().and_then(|g| g.clone()) else {
         return;
     };

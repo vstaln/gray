@@ -425,6 +425,7 @@ pub(crate) fn run_list_picker_keys<T>(
     let (_session, mut terminal) = crate::setup::open_modal()?;
     let mut query = crate::setup::take_typeahead();
     let mut sel = if query.is_empty() { picker.selected } else { 0 };
+    let mut dirty = true;
 
     loop {
         let q = query.to_lowercase();
@@ -439,14 +440,17 @@ pub(crate) fn run_list_picker_keys<T>(
         let footer_n = picker.footer.as_ref().map(|f| f().len()).unwrap_or(0);
         let list_h = list_rows_for(terminal.size()?.height, filtered.len(), footer_n);
 
-        terminal.draw(|frame| {
-            draw_list_picker(frame, bg, picker, &filtered, sel, &query, list_h, pick_keys)
-        })?;
+        if std::mem::take(&mut dirty) {
+            terminal.draw(|frame| {
+                draw_list_picker(frame, bg, picker, &filtered, sel, &query, list_h, pick_keys)
+            })?;
+        }
 
         if !poll(Duration::from_millis(100))? {
             continue;
         }
         let ev = read()?;
+        dirty = true;
         if let Event::Key(key) = ev
             && key.kind == KeyEventKind::Press
             && let Some(up) = crate::keymap::select_move(&key)

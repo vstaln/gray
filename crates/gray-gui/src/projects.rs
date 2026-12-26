@@ -1,7 +1,11 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::SystemTime;
 
 use serde_json::{Value, json};
 
+use crate::remote::lock;
 use crate::{git, prefs};
 
 pub const PAGE: &str = "projects";
@@ -20,11 +24,23 @@ fn file() -> PathBuf {
     prefs::gray_home().join("projects.json")
 }
 
+type Listed = BTreeMap<PathBuf, (Option<SystemTime>, Vec<PathBuf>)>;
+
+static LISTED: Mutex<Listed> = Mutex::new(BTreeMap::new());
+
 pub fn extras(project: &Path) -> Vec<PathBuf> {
+    let at = std::fs::metadata(file()).and_then(|m| m.modified()).ok();
+    if let Some((stamp, found)) = lock(&LISTED).get(project)
+        && *stamp == at
+    {
+        return found.clone();
+    }
     let saved = prefs::read_object(&file()).unwrap_or_default();
     let listed = project.to_str().and_then(|p| saved.get(p)?.as_array());
     let folders = listed.into_iter().flatten().filter_map(Value::as_str);
-    folders.map(PathBuf::from).collect()
+    let found: Vec<PathBuf> = folders.map(PathBuf::from).collect();
+    lock(&LISTED).insert(project.to_path_buf(), (at, found.clone()));
+    found
 }
 
 pub fn set(project: &Path, folder: &Path, add: bool) -> Result<(), String> {
@@ -44,7 +60,9 @@ pub fn set(project: &Path, folder: &Path, add: bool) -> Result<(), String> {
     if !folders.is_empty() {
         saved.insert(key.into(), folders.into());
     }
-    prefs::write_object(&file(), &saved)
+    let written = prefs::write_object(&file(), &saved);
+    lock(&LISTED).clear();
+    written
 }
 
 fn linked(dir: &Path) -> bool {

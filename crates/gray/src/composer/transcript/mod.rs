@@ -32,6 +32,7 @@ pub(crate) fn paint_insert_rows(
     rows: &[crate::composer::BatchedInsert],
 ) {
     let area = buf.area;
+    let mut probe = linkify::PathProbe::default();
     for (i, (line, hls, bg)) in rows.iter().enumerate() {
         let row_area = ratatui::layout::Rect {
             x: area.x,
@@ -47,7 +48,7 @@ pub(crate) fn paint_insert_rows(
         for h in hls {
             let mut covered = 0usize;
             let mut inside = false;
-            let url = linkify::openable(&h.url);
+            let url = linkify::openable(&h.url, &mut probe);
             for col in h.column_range.clone() {
                 let padded_col = col + GUTTER;
                 if padded_col >= area.width as usize {
@@ -333,10 +334,6 @@ impl Tui {
         });
     }
 
-    pub(crate) fn emit_rows(&mut self, rows: Vec<Line<'static>>, bg: Color) {
-        self.emit_rows_with_hyperlinks(rows, Vec::new(), bg);
-    }
-
     pub(crate) fn emit_rows_with_hyperlinks(
         &mut self,
         rows: Vec<Line<'static>>,
@@ -415,14 +412,18 @@ impl Tui {
 
         gray_core::event::append_thinking_chunk(&mut self.pending, &clean);
         self.live_width();
-        while let Some(idx) = self.pending.find('\n') {
-            let line: String = self.pending.drain(..=idx).collect();
-            let trimmed = line.trim_end_matches('\n').trim_end_matches('\r');
-
-            self.flush_thinking_fragment(trimmed, true);
+        if !self.pending.contains('\n') {
+            self.draw_paced();
+            return;
         }
+        self.atomic(|t| {
+            while let Some(idx) = t.pending.find('\n') {
+                let line: String = t.pending.drain(..=idx).collect();
+                let trimmed = line.trim_end_matches('\n').trim_end_matches('\r');
 
-        self.draw_paced();
+                t.flush_thinking_fragment(trimmed, true);
+            }
+        });
     }
 
     pub fn set_hide_thinking(&mut self, hide: bool) {
@@ -471,9 +472,6 @@ impl Tui {
             clean = format!("{held}{clean}");
         }
         self.feed_stream_text(&clean);
-        if !self.reveal_pacing {
-            let _ = self.draw();
-        }
     }
 
     pub(crate) fn enable_reveal_pacing(&mut self) {
@@ -488,7 +486,7 @@ impl Tui {
                 self.tick_reveal();
             }
         } else {
-            self.feed_markdown(clean);
+            self.atomic(|t| t.feed_markdown(clean));
         }
     }
 
@@ -510,21 +508,22 @@ impl Tui {
             }
             return;
         }
-        let chars: Vec<char> = self.reveal_buf.chars().collect();
-        let mut n = (chars.len().div_ceil(20).max(3) * steps).min(chars.len());
-        if n < chars.len() && !chars[n - 1].is_whitespace() {
-            let mut end = n;
-            while end < chars.len() && !chars[end].is_whitespace() {
-                end += 1;
-            }
-            if end - n <= 8 {
-                n = end;
+        let total = self.reveal_buf.chars().count();
+        let n = (total.div_ceil(20).max(3) * steps).min(total);
+        let mut cut = self
+            .reveal_buf
+            .char_indices()
+            .nth(n)
+            .map_or(self.reveal_buf.len(), |(i, _)| i);
+        if n < total && !self.reveal_buf[..cut].ends_with(char::is_whitespace) {
+            let rest = &self.reveal_buf[cut..];
+            let word = &rest[..rest.find(char::is_whitespace).unwrap_or(rest.len())];
+            if word.chars().count() <= 8 {
+                cut += word.len();
             }
         }
-        let released: String = chars[..n].iter().collect();
-        self.reveal_buf.drain(..released.len());
-        self.feed_markdown(&released);
-        let _ = self.draw();
+        let released: String = self.reveal_buf.drain(..cut).collect();
+        self.atomic(|t| t.feed_markdown(&released));
     }
 
     pub(crate) fn drain_reveal(&mut self) {

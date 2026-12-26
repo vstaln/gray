@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
@@ -34,6 +35,15 @@ struct Undone {
     before: Option<String>,
 }
 
+#[derive(Clone)]
+struct Meta {
+    work: PathBuf,
+    common: PathBuf,
+    exclude: PathBuf,
+    scope: String,
+}
+
+static METAS: Mutex<BTreeMap<PathBuf, Meta>> = Mutex::new(BTreeMap::new());
 static TURNS: Mutex<Vec<Turn>> = Mutex::new(Vec::new());
 static UNDONE: Mutex<Vec<Undone>> = Mutex::new(Vec::new());
 
@@ -94,13 +104,14 @@ fn source_git(cwd: &Path, args: &[&str]) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-fn open(cwd: &Path) -> Option<Repo> {
-    let cwd = std::fs::canonicalize(cwd).ok()?;
-    let home = std::env::var_os("HOME").and_then(|h| std::fs::canonicalize(h).ok());
-    if cwd.parent().is_none() || home.as_deref() == Some(cwd.as_path()) {
-        return None;
+fn metadata(cwd: &Path) -> Option<Meta> {
+    let cached = METAS.lock().expect("repo lock").get(cwd).cloned();
+    if let Some(meta) = cached
+        && cwd.ancestors().find(|dir| dir.join(".git").exists()) == Some(meta.work.as_path())
+    {
+        return Some(meta);
     }
-    let work = std::fs::canonicalize(source_git(&cwd, &["rev-parse", "--show-toplevel"])?).ok()?;
+    let work = std::fs::canonicalize(source_git(cwd, &["rev-parse", "--show-toplevel"])?).ok()?;
     let scope = cwd.strip_prefix(&work).ok()?.to_str()?.to_owned();
     let scope = if scope.is_empty() {
         ".".to_string()
@@ -108,11 +119,11 @@ fn open(cwd: &Path) -> Option<Repo> {
         scope
     };
     let common = PathBuf::from(source_git(
-        &cwd,
+        cwd,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )?);
     let exclude = PathBuf::from(source_git(
-        &cwd,
+        cwd,
         &[
             "rev-parse",
             "--path-format=absolute",
@@ -120,6 +131,31 @@ fn open(cwd: &Path) -> Option<Repo> {
             "info/exclude",
         ],
     )?);
+    let meta = Meta {
+        work,
+        common,
+        exclude,
+        scope,
+    };
+    METAS
+        .lock()
+        .expect("repo lock")
+        .insert(cwd.to_path_buf(), meta.clone());
+    Some(meta)
+}
+
+fn open(cwd: &Path) -> Option<Repo> {
+    let cwd = std::fs::canonicalize(cwd).ok()?;
+    let home = std::env::var_os("HOME").and_then(|h| std::fs::canonicalize(h).ok());
+    if cwd.parent().is_none() || home.as_deref() == Some(cwd.as_path()) {
+        return None;
+    }
+    let Meta {
+        work,
+        common,
+        exclude,
+        scope,
+    } = metadata(&cwd)?;
     use sha2::Digest;
     let key = sha2::Sha256::digest(work.to_string_lossy().as_bytes());
     let name: String = key[..8].iter().map(|b| format!("{b:02x}")).collect();
@@ -161,8 +197,11 @@ fn open(cwd: &Path) -> Option<Repo> {
             ));
         }
     }
-    std::fs::create_dir_all(repo.git_dir.join("info")).ok()?;
-    std::fs::write(repo.git_dir.join("info/exclude"), excludes).ok()?;
+    let ours = repo.git_dir.join("info/exclude");
+    if std::fs::read_to_string(&ours).ok().as_deref() != Some(excludes.as_str()) {
+        std::fs::create_dir_all(repo.git_dir.join("info")).ok()?;
+        std::fs::write(ours, excludes).ok()?;
+    }
     Some(repo)
 }
 
@@ -195,24 +234,51 @@ fn changed(repo: &Repo, from: &str, to: &str) -> anyhow::Result<Vec<String>> {
         .collect()
 }
 
+const PATHS_PER_GIT: usize = 100;
+
 fn restore(repo: &Repo, tree: &str, files: &[String]) -> anyhow::Result<()> {
     for file in files {
-        let target = repo.work.join(file);
-        if !target.starts_with(&repo.work) || file.split('/').any(|part| part == "..") {
+        if !repo.work.join(file).starts_with(&repo.work) || file.split('/').any(|part| part == "..")
+        {
             anyhow::bail!("refusing to restore a path outside the worktree: {file}");
         }
+    }
+    let mut listed = BTreeSet::new();
+    for chunk in files.chunks(PATHS_PER_GIT) {
         let mut probe = git(repo);
-        probe.args(["ls-tree", "--full-tree", "--name-only", tree, "--", file]);
-        if run(probe)?.is_empty() {
-            match std::fs::remove_file(&target) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-                _ => {}
+        probe
+            .args(["ls-tree", "-z", "--full-tree", "--name-only", tree, "--"])
+            .args(chunk);
+        listed.extend(
+            run(probe)?
+                .split(|b| *b == 0)
+                .filter(|p| !p.is_empty())
+                .map(<[u8]>::to_vec),
+        );
+    }
+    let (present, absent): (Vec<&String>, Vec<&String>) = files
+        .iter()
+        .partition(|file| listed.contains(file.as_bytes()));
+    for file in absent {
+        let target = repo.work.join(file);
+        let holds_restored = || {
+            let prefix = format!("{file}/");
+            present.iter().any(|p| p.starts_with(&prefix))
+        };
+        match std::fs::remove_file(&target) {
+            Err(e)
+                if e.kind() != std::io::ErrorKind::NotFound
+                    && !(target.is_dir() && holds_restored()) =>
+            {
+                return Err(e.into());
             }
-        } else {
-            let mut checkout = git(repo);
-            checkout.args(["checkout", tree, "--", file]);
-            run(checkout)?;
+            _ => {}
         }
+    }
+    for chunk in present.chunks(PATHS_PER_GIT) {
+        let mut checkout = git(repo);
+        checkout.args(["checkout", tree, "--"]).args(chunk);
+        run(checkout)?;
     }
     Ok(())
 }
@@ -443,6 +509,9 @@ pub(crate) async fn redo(session: Option<&str>, len: usize) -> Option<Redo> {
         let result = tokio::task::spawn_blocking(move || {
             let (mut done, mut failed) = (0, None);
             if let Some(repo) = repo {
+                if restore(&repo, &before, &back).is_ok() {
+                    return (back.len(), None);
+                }
                 for file in &back {
                     match restore(&repo, &before, std::slice::from_ref(file)) {
                         Ok(()) => done += 1,

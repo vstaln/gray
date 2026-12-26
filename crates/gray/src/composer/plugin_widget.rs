@@ -142,7 +142,12 @@ impl Widget {
                             }
                         }
                     }
-                    tokio::time::sleep(TICK).await;
+                    tokio::time::sleep(if gate.spec().is_some() {
+                        TICK
+                    } else {
+                        IDLE_POLL
+                    })
+                    .await;
                 }
             });
         });

@@ -91,6 +91,13 @@ fn slow_turn_end_step(step: &str, since: std::time::Instant) {
     }
 }
 
+fn is_tool_event(ev: &AgentEvent) -> bool {
+    matches!(
+        ev,
+        AgentEvent::ToolCallStart { .. } | AgentEvent::ToolCallEnd { .. }
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_prompt_turn(
     prompt_text: String,
@@ -336,7 +343,6 @@ pub(crate) async fn run_prompt_turn(
     let mut stream_clock = super::session::TurnStreamClock::default();
     let history_revision = agent.history_revision();
 
-    super::session::ensure_session_state(&mut *session_state, config, cwd).await;
     mark_turn_started(&*session_state);
 
     if let Some(sid) = session_state.as_ref().map(|s| s.session_id.as_str()) {
@@ -377,12 +383,11 @@ pub(crate) async fn run_prompt_turn(
                         }
                         return;
                     }
-                    for m in &fresh {
-                        if store.append(&sid, m).await.is_err() {
-                            failed.store(true, Relaxed);
-                            return;
+                    match store.append_many(&sid, &fresh).await {
+                        Ok(()) => {
+                            done.fetch_add(fresh.len(), Relaxed);
                         }
-                        done.fetch_add(1, Relaxed);
+                        Err(_) => failed.store(true, Relaxed),
                     }
                 })
             },
@@ -405,8 +410,10 @@ pub(crate) async fn run_prompt_turn(
     let snapshot_start =
         crate::snapshot::begin(cwd, snapshot_sid.as_deref(), agent.messages().len()).await;
 
+    let mut ran_tools = false;
     let mut run_result = {
         let mut on_event = |ev: &AgentEvent| {
+            ran_tools |= is_tool_event(ev);
             dispatch_agent_event(
                 ev,
                 tui_stream.as_ref(),
@@ -451,6 +458,7 @@ pub(crate) async fn run_prompt_turn(
         }
         let ctx2 = turn_tool_context(cwd, &cancel, session_state);
         let mut on_event2 = |ev: &AgentEvent| {
+            ran_tools |= is_tool_event(ev);
             dispatch_agent_event(
                 ev,
                 tui_stream.as_ref(),
@@ -475,10 +483,10 @@ pub(crate) async fn run_prompt_turn(
     turn_cancel.release();
     agent.set_checkpoint(None);
     let changed = match snapshot_start {
-        Some(start) => {
+        Some(start) if ran_tools => {
             crate::snapshot::finish(start, snapshot_sid.as_deref(), agent.messages()).await
         }
-        None => Vec::new(),
+        _ => Vec::new(),
     };
     let settled = matches!(&run_result, Ok(_) | Err(CoreError::Cancelled));
 

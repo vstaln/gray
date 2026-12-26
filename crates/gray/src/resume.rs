@@ -544,6 +544,7 @@ fn run_picker_sync(
     let mut notice: Option<String> = None;
 
     let result: anyhow::Result<Option<SessionId>> = (|| {
+        let mut redraw = true;
         loop {
             if rescan {
                 rescan = false;
@@ -554,6 +555,7 @@ fn run_picker_sync(
                 sel = 0;
                 scroll_top = 0;
                 dirty = true;
+                redraw = true;
             }
             while let Ok(event) = scan.try_recv() {
                 match event {
@@ -566,9 +568,11 @@ fn run_picker_sync(
                     SessionScanEvent::Done => scan_done = true,
                 }
                 dirty = true;
+                redraw = true;
             }
-            if scan.is_closed() {
+            if scan.is_closed() && !scan_done {
                 scan_done = true;
+                redraw = true;
             }
             if scan_done && summaries.is_empty() && show_all && window == SessionWindow::Full {
                 return Err(anyhow::anyhow!("no saved sessions"));
@@ -592,318 +596,321 @@ fn run_picker_sync(
                 }
             }
 
-            terminal.draw(|frame| {
-                let area = frame.area();
-                if area.width < 30 || area.height < 8 {
-                    return;
-                }
-                crate::setup::render_dimmed_background(frame, &bg_snapshot);
-
-                let modal_w = 84.min(area.width.saturating_sub(2)).max(40).min(area.width);
-
-                let modal_h = (filtered.len().clamp(1, 12) as u16 + 8)
-                    .min(20)
-                    .min(area.height.saturating_sub(2))
-                    .max(9)
-                    .min(area.height);
-                let modal_x = (area.width.saturating_sub(modal_w)) / 2;
-                let modal_y = (area.height.saturating_sub(modal_h)) / 3;
-                let modal_rect = Rect::new(modal_x, modal_y, modal_w, modal_h);
-
-                frame.render_widget(Clear, modal_rect);
-                let box_block = Block::default().style(Style::default().bg(box_bg));
-                frame.render_widget(box_block, modal_rect);
-
-                let pad_x = 2u16;
-                let inner_w = modal_w.saturating_sub(pad_x * 2);
-                let inner = Rect::new(
-                    modal_x + pad_x,
-                    modal_y + 1,
-                    inner_w,
-                    modal_h.saturating_sub(2),
-                );
-
-                let title = if show_all {
-                    "Sessions — all"
-                } else {
-                    "Sessions"
-                };
-                let th = crate::theme::theme();
-                let mut header_spans = vec![Span::styled(
-                    title,
-                    Style::default()
-                        .fg(th.text_bright)
-                        .add_modifier(Modifier::BOLD),
-                )];
-                if let Some(name) = current.as_ref() {
-                    header_spans.push(Span::styled("   this ", Style::default().fg(th.text_faint)));
-                    header_spans.push(Span::styled(
-                        name.to_string(),
-                        Style::default().fg(accent_peach),
-                    ));
-                }
-                let filter_hint = if query.is_empty() {
-                    Line::from(Span::styled(
-                        "type to filter",
-                        Style::default().fg(th.text_faint),
-                    ))
-                } else {
-                    Line::from(vec![
-                        Span::styled("filter ", Style::default().fg(th.text_faint)),
-                        Span::styled(
-                            query.clone(),
-                            Style::default()
-                                .fg(th.text_bright)
-                                .add_modifier(Modifier::UNDERLINED),
-                        ),
-                    ])
-                };
-                let header_row = Rect::new(inner.x, inner.y, inner.width, 1);
-                frame.render_widget(Paragraph::new(Line::from(header_spans)), header_row);
-                if takeover.is_none() && rename.is_none() {
-                    frame.render_widget(
-                        Paragraph::new(filter_hint).alignment(ratatui::layout::Alignment::Right),
-                        header_row,
-                    );
-                }
-
-                let search_line = if let Some((id, pid)) = &takeover {
-                    let who = match pid {
-                        Some(p) => format!("pid {p}"),
-                        None => "another process".to_string(),
-                    };
-                    Line::from(vec![
-                        Span::styled(
-                            "Take over: ",
-                            Style::default()
-                                .fg(accent_peach)
-                                .add_modifier(Modifier::BOLD)
-                                .bg(box_bg),
-                        ),
-                        Span::styled(
-                            format!(
-                                "'{}' is open in {who} — enter ends it, esc keeps it",
-                                short_id(id)
-                            ),
-                            Style::default()
-                                .fg(crate::theme::theme().text_bright)
-                                .bg(box_bg),
-                        ),
-                    ])
-                } else if let Some(n) = &notice {
-                    Line::from(Span::styled(
-                        n.clone(),
-                        Style::default().fg(accent_peach).bg(box_bg),
-                    ))
-                } else if let Some((_, text)) = &rename {
-                    Line::from(vec![
-                        Span::styled(
-                            "Rename: ",
-                            Style::default()
-                                .fg(accent_peach)
-                                .add_modifier(Modifier::BOLD)
-                                .bg(box_bg),
-                        ),
-                        Span::styled(
-                            text.clone(),
-                            Style::default()
-                                .fg(crate::theme::theme().text_bright)
-                                .add_modifier(Modifier::BOLD)
-                                .bg(box_bg),
-                        ),
-                        Span::styled("▎", Style::default().fg(accent_peach).bg(box_bg)),
-                    ])
-                } else {
-                    Line::default()
-                };
-
-                let mut filter_spans = if show_all {
-                    vec![Span::styled(
-                        "All directories",
-                        Style::default().fg(text_dim).bg(box_bg),
-                    )]
-                } else {
-                    vec![
-                        Span::styled("Filtered to ", Style::default().fg(text_dim).bg(box_bg)),
-                        Span::styled(
-                            cwd_display(&cwd, 40),
-                            Style::default()
-                                .fg(crate::theme::theme().text_bright)
-                                .bg(box_bg),
-                        ),
-                    ]
-                };
-                filter_spans.push(Span::styled(
-                    format!("  ·  {}", window.label()),
-                    Style::default().fg(text_dim).bg(box_bg),
-                ));
-                if !scan_done {
-                    filter_spans.push(Span::styled(
-                        "  ·  loading…",
-                        Style::default().fg(th.text_faint).bg(box_bg),
-                    ));
-                }
-                if state_filter != StateFilter::All {
-                    filter_spans.push(Span::styled(
-                        format!("  ·  {} ({})", state_filter.label(), filtered.len()),
-                        Style::default().fg(accent_peach).bg(box_bg),
-                    ));
-                }
-                if show_hidden {
-                    filter_spans.push(Span::styled(
-                        "  ·  + system",
-                        Style::default().fg(text_dim).bg(box_bg),
-                    ));
-                }
-                let status_line = if search_line.spans.is_empty() {
-                    Line::from(filter_spans)
-                } else {
-                    search_line
-                };
-                frame.render_widget(
-                    Paragraph::new(status_line),
-                    Rect::new(inner.x, inner.y + 1, inner.width, 1),
-                );
-
-                let date_w = 9usize;
-                let cwd_w = 14usize;
-                let id_w = if state_filter == StateFilter::Interrupted {
-                    15usize
-                } else {
-                    10usize
-                };
-
-                let prev_w = (inner.width as usize)
-                    .saturating_sub(1 + 2 + date_w + 2 + cwd_w + 2 + id_w + 2)
-                    .max(12);
-
-                let list_y = inner.y + 3;
-                let list_h = inner.height.saturating_sub(5) as usize;
-
-                if filtered.is_empty() {
-                    let msg = if summaries.is_empty() && !scan_done {
-                        "Scanning sessions…"
-                    } else if summaries.is_empty() {
-                        "No saved sessions yet"
-                    } else if state_filter == StateFilter::Interrupted {
-                        "No interrupted sessions — ⇧tab changes the filter"
-                    } else if state_filter == StateFilter::Running {
-                        "No sessions running right now — ⇧tab changes the filter"
-                    } else if query.is_empty() {
-                        "No sessions in this directory — press tab to show all"
-                    } else {
-                        "No matching sessions"
-                    };
-                    frame.render_widget(
-                        Paragraph::new(Line::from(Span::styled(
-                            format!("  {msg}"),
-                            Style::default().fg(text_dim).bg(box_bg),
-                        ))),
-                        Rect::new(inner.x, list_y, inner.width, 1),
-                    );
-                } else {
-                    let visible = list_h.max(1);
-                    if sel < scroll_top {
-                        scroll_top = sel;
-                    } else if sel >= scroll_top + visible {
-                        scroll_top = sel + 1 - visible;
+            if std::mem::take(&mut redraw) {
+                terminal.draw(|frame| {
+                    let area = frame.area();
+                    if area.width < 30 || area.height < 8 {
+                        return;
                     }
-                    for r in 0..visible {
-                        let idx = scroll_top + r;
-                        if idx >= filtered.len() {
-                            break;
-                        }
-                        let s = &summaries[filtered[idx]];
-                        let is_sel = idx == sel;
+                    crate::setup::render_dimmed_background(frame, &bg_snapshot);
 
-                        let date = format_relative(s.last_message_at);
-                        let cwd_s = cwd_display(&s.cwd, cwd_w);
-                        let prev = preview_text(s, prev_w);
-                        let st = session_state(s, &running);
-                        let (marker, marker_fg) = match st {
-                            SessionState::Interrupted => ("\u{26a0}", accent_peach),
-                            SessionState::Running => ("\u{25cf}", crate::theme::theme().success),
-                            SessionState::Done => (" ", crate::theme::theme().text_bright),
-                        };
-                        let right = match system_tag(s) {
-                            Some(tag) if show_hidden => tag,
-                            _ if state_filter == StateFilter::Interrupted => {
-                                end_label(s.last_end).to_string()
-                            }
-                            _ => short_id(&s.id),
-                        };
-                        let right = fit_chars(&right, id_w);
-                        let cwd_pad = " ".repeat(cwd_w.saturating_sub(display_width(&cwd_s)));
-                        let prev_pad = " ".repeat(prev_w.saturating_sub(display_width(&prev)));
-                        let rest = format!(
-                            " {date:>date_w$}  {cwd_s}{cwd_pad}  {prev}{prev_pad}  {right:>id_w$}"
-                        );
-                        let used = 1 + display_width(&rest);
-                        let fill = (inner.width as usize).saturating_sub(used);
-                        let line = if is_sel {
-                            Line::from(Span::styled(
-                                format!(" {marker}{rest}{}", " ".repeat(fill)),
+                    let modal_w = 84.min(area.width.saturating_sub(2)).max(40).min(area.width);
+
+                    let modal_h = (filtered.len().clamp(1, 12) as u16 + 8)
+                        .min(20)
+                        .min(area.height.saturating_sub(2))
+                        .max(9)
+                        .min(area.height);
+                    let modal_x = (area.width.saturating_sub(modal_w)) / 2;
+                    let modal_y = (area.height.saturating_sub(modal_h)) / 3;
+                    let modal_rect = Rect::new(modal_x, modal_y, modal_w, modal_h);
+
+                    frame.render_widget(Clear, modal_rect);
+                    let box_block = Block::default().style(Style::default().bg(box_bg));
+                    frame.render_widget(box_block, modal_rect);
+
+                    let pad_x = 2u16;
+                    let inner_w = modal_w.saturating_sub(pad_x * 2);
+                    let inner = Rect::new(
+                        modal_x + pad_x,
+                        modal_y + 1,
+                        inner_w,
+                        modal_h.saturating_sub(2),
+                    );
+
+                    let title = if show_all {
+                        "Sessions — all"
+                    } else {
+                        "Sessions"
+                    };
+                    let th = crate::theme::theme();
+                    let mut header_spans = vec![Span::styled(
+                        title,
+                        Style::default()
+                            .fg(th.text_bright)
+                            .add_modifier(Modifier::BOLD),
+                    )];
+                    if let Some(name) = current.as_ref() {
+                        header_spans.push(Span::styled("   this ", Style::default().fg(th.text_faint)));
+                        header_spans.push(Span::styled(
+                            name.to_string(),
+                            Style::default().fg(accent_peach),
+                        ));
+                    }
+                    let filter_hint = if query.is_empty() {
+                        Line::from(Span::styled(
+                            "type to filter",
+                            Style::default().fg(th.text_faint),
+                        ))
+                    } else {
+                        Line::from(vec![
+                            Span::styled("filter ", Style::default().fg(th.text_faint)),
+                            Span::styled(
+                                query.clone(),
                                 Style::default()
-                                    .fg(crate::theme::theme().on_selection)
-                                    .bg(accent_peach)
-                                    .add_modifier(Modifier::BOLD),
-                            ))
+                                    .fg(th.text_bright)
+                                    .add_modifier(Modifier::UNDERLINED),
+                            ),
+                        ])
+                    };
+                    let header_row = Rect::new(inner.x, inner.y, inner.width, 1);
+                    frame.render_widget(Paragraph::new(Line::from(header_spans)), header_row);
+                    if takeover.is_none() && rename.is_none() {
+                        frame.render_widget(
+                            Paragraph::new(filter_hint).alignment(ratatui::layout::Alignment::Right),
+                            header_row,
+                        );
+                    }
+
+                    let search_line = if let Some((id, pid)) = &takeover {
+                        let who = match pid {
+                            Some(p) => format!("pid {p}"),
+                            None => "another process".to_string(),
+                        };
+                        Line::from(vec![
+                            Span::styled(
+                                "Take over: ",
+                                Style::default()
+                                    .fg(accent_peach)
+                                    .add_modifier(Modifier::BOLD)
+                                    .bg(box_bg),
+                            ),
+                            Span::styled(
+                                format!(
+                                    "'{}' is open in {who} — enter ends it, esc keeps it",
+                                    short_id(id)
+                                ),
+                                Style::default()
+                                    .fg(crate::theme::theme().text_bright)
+                                    .bg(box_bg),
+                            ),
+                        ])
+                    } else if let Some(n) = &notice {
+                        Line::from(Span::styled(
+                            n.clone(),
+                            Style::default().fg(accent_peach).bg(box_bg),
+                        ))
+                    } else if let Some((_, text)) = &rename {
+                        Line::from(vec![
+                            Span::styled(
+                                "Rename: ",
+                                Style::default()
+                                    .fg(accent_peach)
+                                    .add_modifier(Modifier::BOLD)
+                                    .bg(box_bg),
+                            ),
+                            Span::styled(
+                                text.clone(),
+                                Style::default()
+                                    .fg(crate::theme::theme().text_bright)
+                                    .add_modifier(Modifier::BOLD)
+                                    .bg(box_bg),
+                            ),
+                            Span::styled("▎", Style::default().fg(accent_peach).bg(box_bg)),
+                        ])
+                    } else {
+                        Line::default()
+                    };
+
+                    let mut filter_spans = if show_all {
+                        vec![Span::styled(
+                            "All directories",
+                            Style::default().fg(text_dim).bg(box_bg),
+                        )]
+                    } else {
+                        vec![
+                            Span::styled("Filtered to ", Style::default().fg(text_dim).bg(box_bg)),
+                            Span::styled(
+                                cwd_display(&cwd, 40),
+                                Style::default()
+                                    .fg(crate::theme::theme().text_bright)
+                                    .bg(box_bg),
+                            ),
+                        ]
+                    };
+                    filter_spans.push(Span::styled(
+                        format!("  ·  {}", window.label()),
+                        Style::default().fg(text_dim).bg(box_bg),
+                    ));
+                    if !scan_done {
+                        filter_spans.push(Span::styled(
+                            "  ·  loading…",
+                            Style::default().fg(th.text_faint).bg(box_bg),
+                        ));
+                    }
+                    if state_filter != StateFilter::All {
+                        filter_spans.push(Span::styled(
+                            format!("  ·  {} ({})", state_filter.label(), filtered.len()),
+                            Style::default().fg(accent_peach).bg(box_bg),
+                        ));
+                    }
+                    if show_hidden {
+                        filter_spans.push(Span::styled(
+                            "  ·  + system",
+                            Style::default().fg(text_dim).bg(box_bg),
+                        ));
+                    }
+                    let status_line = if search_line.spans.is_empty() {
+                        Line::from(filter_spans)
+                    } else {
+                        search_line
+                    };
+                    frame.render_widget(
+                        Paragraph::new(status_line),
+                        Rect::new(inner.x, inner.y + 1, inner.width, 1),
+                    );
+
+                    let date_w = 9usize;
+                    let cwd_w = 14usize;
+                    let id_w = if state_filter == StateFilter::Interrupted {
+                        15usize
+                    } else {
+                        10usize
+                    };
+
+                    let prev_w = (inner.width as usize)
+                        .saturating_sub(1 + 2 + date_w + 2 + cwd_w + 2 + id_w + 2)
+                        .max(12);
+
+                    let list_y = inner.y + 3;
+                    let list_h = inner.height.saturating_sub(5) as usize;
+
+                    if filtered.is_empty() {
+                        let msg = if summaries.is_empty() && !scan_done {
+                            "Scanning sessions…"
+                        } else if summaries.is_empty() {
+                            "No saved sessions yet"
+                        } else if state_filter == StateFilter::Interrupted {
+                            "No interrupted sessions — ⇧tab changes the filter"
+                        } else if state_filter == StateFilter::Running {
+                            "No sessions running right now — ⇧tab changes the filter"
+                        } else if query.is_empty() {
+                            "No sessions in this directory — press tab to show all"
                         } else {
-                            let base = Style::default()
-                                .fg(crate::theme::theme().text_body)
-                                .bg(box_bg);
-                            Line::from(vec![
-                                Span::styled(" ", base),
-                                Span::styled(marker, Style::default().fg(marker_fg).bg(box_bg)),
-                                Span::styled(format!("{rest}{}", " ".repeat(fill)), base),
-                            ])
+                            "No matching sessions"
                         };
                         frame.render_widget(
-                            Paragraph::new(line),
-                            Rect::new(inner.x, list_y + r as u16, inner.width, 1),
+                            Paragraph::new(Line::from(Span::styled(
+                                format!("  {msg}"),
+                                Style::default().fg(text_dim).bg(box_bg),
+                            ))),
+                            Rect::new(inner.x, list_y, inner.width, 1),
                         );
-                    }
-                }
+                    } else {
+                        let visible = list_h.max(1);
+                        if sel < scroll_top {
+                            scroll_top = sel;
+                        } else if sel >= scroll_top + visible {
+                            scroll_top = sel + 1 - visible;
+                        }
+                        for r in 0..visible {
+                            let idx = scroll_top + r;
+                            if idx >= filtered.len() {
+                                break;
+                            }
+                            let s = &summaries[filtered[idx]];
+                            let is_sel = idx == sel;
 
-                let sel_running = filtered.get(sel).is_some_and(|&i| {
-                    session_state(&summaries[i], &running) == SessionState::Running
-                        && store.open_holder_pid(&summaries[i].id) != Some(std::process::id())
-                });
-                let keys = if takeover.is_some() {
-                    vec![("enter", "take over", true), ("esc", "back", true)]
-                } else if rename.is_some() {
-                    vec![("enter", "save", true), ("esc", "cancel", true)]
-                } else {
-                    vec![
-                        ("↑↓", "move", true),
-                        (
-                            "enter",
-                            if sel_running { "take over" } else { "resume" },
-                            true,
-                        ),
-                        ("tab", if show_all { "this dir" } else { "all" }, true),
-                        ("^t", "older", true),
-                        ("⇧tab", "status", true),
-                        ("^g", "system", true),
-                        ("^r", "rename", true),
-                        ("^d", "dismiss", true),
-                        ("esc", "close", true),
-                    ]
-                };
-                frame.render_widget(
-                    Paragraph::new(crate::repl::picker::key_hints(
-                        keys,
-                        &["^g", "⇧tab", "^t", "tab", "^r", "↑↓", "enter"],
-                        inner.width as usize,
-                    )),
-                    Rect::new(inner.x, inner.y + inner.height - 1, inner.width, 1),
-                );
-            })?;
+                            let date = format_relative(s.last_message_at);
+                            let cwd_s = cwd_display(&s.cwd, cwd_w);
+                            let prev = preview_text(s, prev_w);
+                            let st = session_state(s, &running);
+                            let (marker, marker_fg) = match st {
+                                SessionState::Interrupted => ("\u{26a0}", accent_peach),
+                                SessionState::Running => ("\u{25cf}", crate::theme::theme().success),
+                                SessionState::Done => (" ", crate::theme::theme().text_bright),
+                            };
+                            let right = match system_tag(s) {
+                                Some(tag) if show_hidden => tag,
+                                _ if state_filter == StateFilter::Interrupted => {
+                                    end_label(s.last_end).to_string()
+                                }
+                                _ => short_id(&s.id),
+                            };
+                            let right = fit_chars(&right, id_w);
+                            let cwd_pad = " ".repeat(cwd_w.saturating_sub(display_width(&cwd_s)));
+                            let prev_pad = " ".repeat(prev_w.saturating_sub(display_width(&prev)));
+                            let rest = format!(
+                                " {date:>date_w$}  {cwd_s}{cwd_pad}  {prev}{prev_pad}  {right:>id_w$}"
+                            );
+                            let used = 1 + display_width(&rest);
+                            let fill = (inner.width as usize).saturating_sub(used);
+                            let line = if is_sel {
+                                Line::from(Span::styled(
+                                    format!(" {marker}{rest}{}", " ".repeat(fill)),
+                                    Style::default()
+                                        .fg(crate::theme::theme().on_selection)
+                                        .bg(accent_peach)
+                                        .add_modifier(Modifier::BOLD),
+                                ))
+                            } else {
+                                let base = Style::default()
+                                    .fg(crate::theme::theme().text_body)
+                                    .bg(box_bg);
+                                Line::from(vec![
+                                    Span::styled(" ", base),
+                                    Span::styled(marker, Style::default().fg(marker_fg).bg(box_bg)),
+                                    Span::styled(format!("{rest}{}", " ".repeat(fill)), base),
+                                ])
+                            };
+                            frame.render_widget(
+                                Paragraph::new(line),
+                                Rect::new(inner.x, list_y + r as u16, inner.width, 1),
+                            );
+                        }
+                    }
+
+                    let sel_running = filtered.get(sel).is_some_and(|&i| {
+                        session_state(&summaries[i], &running) == SessionState::Running
+                            && store.open_holder_pid(&summaries[i].id) != Some(std::process::id())
+                    });
+                    let keys = if takeover.is_some() {
+                        vec![("enter", "take over", true), ("esc", "back", true)]
+                    } else if rename.is_some() {
+                        vec![("enter", "save", true), ("esc", "cancel", true)]
+                    } else {
+                        vec![
+                            ("↑↓", "move", true),
+                            (
+                                "enter",
+                                if sel_running { "take over" } else { "resume" },
+                                true,
+                            ),
+                            ("tab", if show_all { "this dir" } else { "all" }, true),
+                            ("^t", "older", true),
+                            ("⇧tab", "status", true),
+                            ("^g", "system", true),
+                            ("^r", "rename", true),
+                            ("^d", "dismiss", true),
+                            ("esc", "close", true),
+                        ]
+                    };
+                    frame.render_widget(
+                        Paragraph::new(crate::repl::picker::key_hints(
+                            keys,
+                            &["^g", "⇧tab", "^t", "tab", "^r", "↑↓", "enter"],
+                            inner.width as usize,
+                        )),
+                        Rect::new(inner.x, inner.y + inner.height - 1, inner.width, 1),
+                    );
+                })?;
+            }
 
             if !poll(Duration::from_millis(80))? {
                 continue;
             }
             let event = read()?;
+            redraw = true;
 
             if matches!(
                 event,

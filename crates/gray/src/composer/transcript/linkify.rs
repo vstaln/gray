@@ -1,4 +1,6 @@
+use std::collections::HashMap;
 use std::ops::Range;
+use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex, RwLock};
 
 use gray_markdown::HyperlinkTarget;
@@ -325,7 +327,7 @@ pub(crate) fn with_file_links(
     mut links: Vec<HyperlinkTarget>,
 ) -> Vec<HyperlinkTarget> {
     let next = links.iter().map(|h| h.id + 1).max().unwrap_or(0);
-    let files: Vec<HyperlinkTarget> = file_links(lines, next)
+    let files: Vec<HyperlinkTarget> = file_links(lines, next, &mut PathProbe::default())
         .into_iter()
         .filter(|f| {
             !links
@@ -340,9 +342,10 @@ pub(crate) fn with_file_links(
 pub(crate) fn merge_file_links(
     line: &Line<'static>,
     mut links: Vec<HyperlinkTarget>,
+    probe: &mut PathProbe,
 ) -> Vec<HyperlinkTarget> {
     let next = links.iter().map(|h| h.id + 1).max().unwrap_or(0);
-    let files: Vec<HyperlinkTarget> = file_links(std::slice::from_ref(line), next)
+    let files: Vec<HyperlinkTarget> = file_links(std::slice::from_ref(line), next, probe)
         .into_iter()
         .filter(|f| {
             !links
@@ -354,14 +357,18 @@ pub(crate) fn merge_file_links(
     links
 }
 
-pub(crate) fn file_links(lines: &[Line<'static>], first_id: u32) -> Vec<HyperlinkTarget> {
+fn file_links(
+    lines: &[Line<'static>],
+    first_id: u32,
+    probe: &mut PathProbe,
+) -> Vec<HyperlinkTarget> {
     let mut out = Vec::new();
     let mut id = first_id;
     for (line_index, line) in lines.iter().enumerate() {
         let content = line_text(line);
         for range in path_tokens(&content) {
             let token = &content[range.clone()];
-            let Some(path) = existing_path(token) else {
+            let Some(path) = probe.existing(token) else {
                 continue;
             };
             let column_range = margin_columns(&content, range);
@@ -381,29 +388,55 @@ static LINE_SUFFIX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?::\d+(?:[:-]\d+)?|#L\d+(?:-L?\d+)?)$").expect("line suffix pattern")
 });
 
-pub(crate) fn existing_path(token: &str) -> Option<std::path::PathBuf> {
-    let bare = LINE_SUFFIX.replace(token, "");
-    [token, bare.as_ref()].into_iter().find_map(|t| {
-        let path = match gray_core::paths::expand_tilde(t) {
-            Some(path) => path,
-            None => std::env::current_dir().ok()?.join(t),
-        };
-        path.exists().then_some(path)
-    })
+#[derive(Default)]
+pub(crate) struct PathProbe {
+    cwd: Option<Option<PathBuf>>,
+    seen: HashMap<String, Option<PathBuf>>,
 }
 
-pub(crate) fn openable(url: &str) -> String {
-    let local = url.strip_prefix("file://").unwrap_or(url);
-    if local.is_empty() || local.contains("://") {
+impl PathProbe {
+    pub(crate) fn existing(&mut self, token: &str) -> Option<PathBuf> {
+        if let Some(found) = self.seen.get(token) {
+            return found.clone();
+        }
+        let bare = LINE_SUFFIX.replace(token, "");
+        let cwd = &mut self.cwd;
+        let found = [token, bare.as_ref()].into_iter().find_map(|t| {
+            let path = match gray_core::paths::expand_tilde(t) {
+                Some(path) => path,
+                None => cwd
+                    .get_or_insert_with(|| std::env::current_dir().ok())
+                    .as_ref()?
+                    .join(t),
+            };
+            path.exists().then_some(path)
+        });
+        self.seen.insert(token.to_string(), found.clone());
+        found
+    }
+}
+
+pub(crate) fn openable(url: &str, probe: &mut PathProbe) -> String {
+    let file = url.strip_prefix("file://");
+    let local = file.unwrap_or(url);
+    let resolved =
+        file.is_some_and(|p| p.starts_with('/') && p.bytes().all(|b| b == b'%' || url_safe(b)));
+    if resolved || local.is_empty() || local.contains("://") {
         return url.to_string();
     }
-    existing_path(local).map_or_else(|| url.to_string(), |path| file_url(&path))
+    probe
+        .existing(local)
+        .map_or_else(|| url.to_string(), |path| file_url(&path))
+}
+
+fn url_safe(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'/')
 }
 
 pub(crate) fn file_url(path: &std::path::Path) -> String {
     let mut url = String::from("file://");
     for &b in path.as_os_str().as_encoded_bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'/') {
+        if url_safe(b) {
             url.push(char::from(b));
         } else {
             url.push_str(&format!("%{b:02X}"));

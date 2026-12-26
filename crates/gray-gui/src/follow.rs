@@ -13,6 +13,7 @@ use crate::model::{self, Kind, Row, Turn};
 use crate::{engine, prefs};
 
 const EVERY: Duration = Duration::from_millis(700);
+const QUIET: Duration = Duration::from_secs(2);
 const HEARD: Duration = Duration::from_secs(3);
 pub const LINGER: u64 = 20_000;
 const FROM: &str = "Gray window";
@@ -245,12 +246,15 @@ impl Gray {
 
     pub fn watch_shown(&self, window: &Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
+            let mut pace = EVERY;
+            let mut last = Vec::new();
             loop {
-                cx.background_executor().timer(EVERY).await;
+                cx.background_executor().timer(pace).await;
                 let Ok(wanted) = this.update(cx, |this, _| this.followed()) else {
                     break;
                 };
                 if wanted.is_empty() {
+                    pace = QUIET;
                     continue;
                 }
                 let looks = cx.background_executor().spawn(async move {
@@ -271,6 +275,15 @@ impl Gray {
                     wanted.into_iter().map(look).collect::<Vec<_>>()
                 });
                 let looks = looks.await;
+                let sights: Vec<(usize, Sight)> =
+                    looks.iter().map(|l| (l.key, l.sight.clone())).collect();
+                let still = |l: &Look| l.sight.working != Some(true) && l.fates.is_empty();
+                pace = if sights == last && looks.iter().all(still) {
+                    QUIET
+                } else {
+                    EVERY
+                };
+                last = sights;
                 let seen = this.update_in(cx, |this, window, cx| {
                     for look in looks {
                         this.notice_look(look, window, cx);

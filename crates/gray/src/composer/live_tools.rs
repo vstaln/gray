@@ -50,12 +50,12 @@ impl Tui {
         live_tool_rows(&self.live_tools, elapsed, w)
     }
 
-    pub(crate) fn stream_tail_rows(&self, w: usize) -> Vec<Line<'static>> {
+    pub(crate) fn stream_tail_rows(&mut self, w: usize) -> Vec<Line<'static>> {
         if self.thinking && !self.hide_thinking {
             return if self.pending.trim().is_empty() {
                 Vec::new()
             } else {
-                transcript::thinking_run_rows(&self.pending, transcript::prose_width(w), false)
+                self.thinking_tail_rows(transcript::prose_width(w))
             };
         }
         let view = self.markdown_renderer.view();
@@ -72,6 +72,25 @@ impl Tui {
             }
         }
         out
+    }
+
+    fn thinking_tail_rows(&mut self, width: usize) -> Vec<Line<'static>> {
+        let theme = crate::theme::theme();
+        if let Some(tail) = &self.thinking_tail
+            && tail.width == width
+            && tail.theme == theme
+            && tail.text == self.pending
+        {
+            return tail.rows.clone();
+        }
+        let rows = transcript::thinking_run_rows(&self.pending, width, false);
+        self.thinking_tail = Some(ThinkingTail {
+            text: self.pending.clone(),
+            width,
+            theme,
+            rows: rows.clone(),
+        });
+        rows
     }
 
     pub(crate) fn live_tool_overflow(&self) -> usize {

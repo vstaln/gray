@@ -128,6 +128,7 @@ impl Tui {
             by_line.entry(h.line_index).or_default().push(h);
         }
         let mut all_wrapped: Vec<(Line<'static>, Vec<HyperlinkTarget>)> = Vec::new();
+        let mut probe = super::linkify::PathProbe::default();
         for (idx, line) in lines.iter().enumerate() {
             let line_hyperlinks = by_line.get(&idx).cloned().unwrap_or_default();
             for (mut l, src_range) in wrap_styled_line_with_ranges(line.clone(), max_w) {
@@ -151,7 +152,7 @@ impl Tui {
                 if !l.spans.is_empty() {
                     l.spans.insert(0, left_pad());
                 }
-                let hl_owned = super::linkify::merge_file_links(&l, hl_owned);
+                let hl_owned = super::linkify::merge_file_links(&l, hl_owned, &mut probe);
                 all_wrapped.push((l, hl_owned));
             }
         }
@@ -889,6 +890,7 @@ fn extract_tool_hyperlinks(lines: &[Line<'static>]) -> Vec<HyperlinkTarget> {
     use unicode_width::UnicodeWidthStr;
     let mut out = Vec::new();
     let mut next_id = 1u32;
+    let mut probe = super::linkify::PathProbe::default();
     for (line_index, line) in lines.iter().enumerate() {
         let content: String = line
             .spans
@@ -924,7 +926,9 @@ fn extract_tool_hyperlinks(lines: &[Line<'static>]) -> Vec<HyperlinkTarget> {
             {
                 Some(tok.to_string())
             } else if tok.len() > 1 && (tok.contains('/') || tok.contains('.')) {
-                super::linkify::existing_path(tok).map(|path| super::linkify::file_url(&path))
+                probe
+                    .existing(tok)
+                    .map(|path| super::linkify::file_url(&path))
             } else {
                 None
             };

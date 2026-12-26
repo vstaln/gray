@@ -3,11 +3,13 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufWriter};
 use tokio::process::{ChildStderr, ChildStdout};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
 use super::contract::{PumpSummary, mem_head_bytes, mem_tail_bytes};
 
@@ -15,6 +17,7 @@ const READ_BUF_BYTES: usize = 8 * 1024;
 const PUMP_CHANNEL_CHUNKS: usize = 64;
 
 const CARRY_MAX_BYTES: usize = 4 * 1024;
+const LOG_FLUSH_EVERY: Duration = Duration::from_millis(200);
 
 pub const SHELL_LOG_MAX_BYTES: u64 = 10 * 1024 * 1024;
 
@@ -142,12 +145,36 @@ async fn pump_main(
     };
 
     let mut mem = MemView::new();
-    let mut log_bytes: u64 = tokio::fs::metadata(&log_path)
-        .await
-        .map(|m| m.len())
-        .unwrap_or(0);
+    let mut log_bytes: u64 = match &log {
+        Some(f) => f.get_ref().metadata().await.map(|m| m.len()).unwrap_or(0),
+        None => 0,
+    };
     let mut log_truncated = false;
-    while let Some(chunk) = rx.recv().await {
+    let mut flush_at: Option<Instant> = None;
+    loop {
+        let received = match flush_at {
+            Some(at) => match tokio::time::timeout_at(at, rx.recv()).await {
+                Ok(received) => received,
+                Err(_) => {
+                    flush_at = None;
+                    if let Some(f) = log.as_mut()
+                        && f.flush().await.is_err()
+                    {
+                        log::warn!(
+                            "shell pump: log write failed for {}; memory view continues",
+                            log_path.display()
+                        );
+                        log_failed = true;
+                        log = None;
+                    }
+                    continue;
+                }
+            },
+            None => rx.recv().await,
+        };
+        let Some(chunk) = received else {
+            break;
+        };
         let redacted = gray_core::redaction::redact_bytes_for_log(&chunk);
         mem.push(&redacted);
         if let Some(sink) = &output_sink {
@@ -165,25 +192,28 @@ async fn pump_main(
             }
             log = None;
             log_truncated = true;
+            flush_at = None;
             continue;
         }
-        let flushed = match log.as_mut() {
+        let written = match log.as_mut() {
             None => false,
             Some(f) => {
-                let ok = f.write_all(&redacted).await.is_ok() && f.flush().await.is_ok();
+                let ok = f.write_all(&redacted).await.is_ok();
                 if ok {
                     log_bytes += redacted.len() as u64;
+                    flush_at.get_or_insert_with(|| Instant::now() + LOG_FLUSH_EVERY);
                 }
                 ok
             }
         };
-        if !flushed && !log_failed && !log_truncated && log.is_some() {
+        if !written && !log_failed && !log_truncated && log.is_some() {
             log::warn!(
                 "shell pump: log write failed for {}; memory view continues",
                 log_path.display()
             );
             log_failed = true;
             log = None;
+            flush_at = None;
         }
     }
     if let Some(f) = log.as_mut()
@@ -234,7 +264,10 @@ where
                 last_output.store(now_grindmill(), Ordering::Relaxed);
                 carry.extend_from_slice(&buf[..n]);
                 let out = match carry.iter().rposition(|b| *b == b'\n' || *b == b'\r') {
-                    Some(end) => carry.drain(..=end).collect::<Vec<u8>>(),
+                    Some(end) => {
+                        let rest = carry.split_off(end + 1);
+                        std::mem::replace(&mut carry, rest)
+                    }
                     None if carry.len() >= CARRY_MAX_BYTES => std::mem::take(&mut carry),
                     None => continue,
                 };

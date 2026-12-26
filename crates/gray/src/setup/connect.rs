@@ -295,7 +295,7 @@ fn connect_modal(
     migrate_legacy_custom(config, &catalog);
 
     let result = (|| -> anyhow::Result<ConnectOutcome> {
-        loop {
+        let load = |config: &Config| -> anyhow::Result<_> {
             let auth = catalog::load_connect_auth();
             let providers =
                 crate::providers::ProviderRegistry::load_cached(&crate::setup::gray_home()?)
@@ -310,6 +310,16 @@ fn connect_modal(
                 {
                     item.sublabel = d.note.clone();
                 }
+            }
+            Ok((auth, providers, all_items))
+        };
+        let (mut auth, mut providers, mut all_items) = load(config)?;
+        let mut was_selecting = true;
+        let mut dirty = true;
+        loop {
+            if matches!(state, ModalState::Selecting) && !was_selecting {
+                (auth, providers, all_items) = load(config)?;
+                dirty = true;
             }
             if let Some(id) = preselect.take()
                 && let Some(item) = all_items.iter().find(|item| item.id == id)
@@ -346,6 +356,7 @@ fn connect_modal(
                     };
                 }
             }
+            was_selecting = matches!(state, ModalState::Selecting);
 
             if let ModalState::SelectingModel { item } = &state {
                 let item = item.clone();
@@ -412,99 +423,110 @@ fn connect_modal(
                 continue;
             }
 
-            terminal.draw(|frame| {
-                let area = frame.area();
-                if area.width < 20 || area.height < 6 {
-                    return;
-                }
-
-                render_dimmed_background(frame, &bg_snapshot);
-
-                match &mut state {
-                    ModalState::Selecting => super::connect_draw::render_selecting(
-                        frame,
-                        area,
-                        &all_items,
-                        filter.as_str(),
-                        sel,
-                        &mut scroll_top,
-                        config,
-                        &auth,
-                        &colors,
-                    ),
-                    ModalState::EnteringBaseUrl {
-                        url_buf,
-                        status_msg,
-                        suggestions,
-                        sel,
-                        ..
-                    } => super::connect_draw::render_entering_url(
-                        frame,
-                        area,
-                        url_buf,
-                        &filter_local_suggestions(suggestions, url_buf),
-                        *sel,
-                        status_msg,
-                        &colors,
-                    ),
-                    ModalState::EnteringKey {
-                        item,
-                        key_buf,
-                        existing_key,
-                        env_var,
-                        status_msg,
-                    } => super::connect_draw::render_entering_key(
-                        frame,
-                        area,
-                        item,
-                        key_buf,
-                        existing_key,
-                        env_var.as_deref(),
-                        status_msg,
-                        &colors,
-                    ),
-                    ModalState::ConfirmingRemove { item } => {
-                        super::connect_draw::render_confirm_remove(frame, area, item, &colors)
+            let animating = match &state {
+                ModalState::AuthorizingPlugin { status_msg, .. } => !status_msg
+                    .as_deref()
+                    .is_some_and(|m| m.starts_with(super::connect_draw::LOGIN_FAILED)),
+                ModalState::SigningIn { .. } => true,
+                _ => false,
+            };
+            if std::mem::take(&mut dirty) || animating {
+                terminal.draw(|frame| {
+                    let area = frame.area();
+                    if area.width < 20 || area.height < 6 {
+                        return;
                     }
 
-                    ModalState::SelectingModel { .. } => {}
-                    ModalState::AuthorizingPlugin {
-                        item,
-                        verification_uri,
-                        status_msg,
-                        started,
-                        sign_in,
-                        ..
-                    } => super::connect_draw::render_authorizing_plugin(
-                        frame,
-                        area,
-                        item,
-                        verification_uri.as_deref(),
-                        status_msg.as_deref(),
-                        started.elapsed(),
-                        sign_in.is_some(),
-                        &colors,
-                    ),
-                    ModalState::SigningIn { pane, .. } => {
-                        super::connect_draw::render_signing_in(frame, area, pane, &colors)
+                    render_dimmed_background(frame, &bg_snapshot);
+
+                    match &mut state {
+                        ModalState::Selecting => super::connect_draw::render_selecting(
+                            frame,
+                            area,
+                            &all_items,
+                            filter.as_str(),
+                            sel,
+                            &mut scroll_top,
+                            config,
+                            &auth,
+                            &colors,
+                        ),
+                        ModalState::EnteringBaseUrl {
+                            url_buf,
+                            status_msg,
+                            suggestions,
+                            sel,
+                            ..
+                        } => super::connect_draw::render_entering_url(
+                            frame,
+                            area,
+                            url_buf,
+                            &filter_local_suggestions(suggestions, url_buf),
+                            *sel,
+                            status_msg,
+                            &colors,
+                        ),
+                        ModalState::EnteringKey {
+                            item,
+                            key_buf,
+                            existing_key,
+                            env_var,
+                            status_msg,
+                        } => super::connect_draw::render_entering_key(
+                            frame,
+                            area,
+                            item,
+                            key_buf,
+                            existing_key,
+                            env_var.as_deref(),
+                            status_msg,
+                            &colors,
+                        ),
+                        ModalState::ConfirmingRemove { item } => {
+                            super::connect_draw::render_confirm_remove(frame, area, item, &colors)
+                        }
+
+                        ModalState::SelectingModel { .. } => {}
+                        ModalState::AuthorizingPlugin {
+                            item,
+                            verification_uri,
+                            status_msg,
+                            started,
+                            sign_in,
+                            ..
+                        } => super::connect_draw::render_authorizing_plugin(
+                            frame,
+                            area,
+                            item,
+                            verification_uri.as_deref(),
+                            status_msg.as_deref(),
+                            started.elapsed(),
+                            sign_in.is_some(),
+                            &colors,
+                        ),
+                        ModalState::SigningIn { pane, .. } => {
+                            super::connect_draw::render_signing_in(frame, area, pane, &colors)
+                        }
                     }
-                }
-            })?;
+                })?;
+            }
 
             if !matches!(
                 state,
                 ModalState::AuthorizingPlugin { .. } | ModalState::SigningIn { .. }
-            ) && !poll(Duration::from_millis(100))?
-            {
-                continue;
+            ) {
+                if !poll(Duration::from_millis(100))? {
+                    continue;
+                }
+                dirty = true;
             }
 
             match &mut state {
                 ModalState::Selecting => {
+                    let f = filter.to_lowercase();
                     let filtered: Vec<&ConnectItem> = all_items
                         .iter()
                         .filter(|item| {
-                            let f = filter.to_lowercase();
                             f.is_empty()
                                 || item.name.to_lowercase().contains(&f)
                                 || item.id.to_lowercase().contains(&f)
@@ -948,6 +970,7 @@ fn connect_modal(
                 } => {
                     let mut next_state: Option<ModalState> = None;
                     while let Ok(progress) = progress.try_recv() {
+                        dirty = true;
                         match progress {
                             PluginLoginProgress::Started {
                                 verification_uri: uri,
@@ -997,6 +1020,7 @@ fn connect_modal(
                     if !poll(Duration::from_millis(100))? {
                         continue;
                     }
+                    dirty = true;
                     match read()? {
                         Event::Key(KeyEvent {
                             code: KeyCode::Enter,
