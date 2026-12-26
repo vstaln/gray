@@ -55,9 +55,8 @@ impl Gray {
                             continue;
                         }
                         let center = bounds.origin + point(px(left), px(top));
-                        if let Some(path) = hexagon(center, REACH * 1.18 * (1. - opened)) {
-                            window.paint_path(path, ripple.page);
-                        }
+                        let path = hexagon(center, REACH * 1.18 * (1. - opened));
+                        window.paint_path(path, ripple.page);
                     }
                 }
             },

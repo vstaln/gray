@@ -694,12 +694,12 @@ fn swept(id: impl Into<ElementId>, said: String, ink: &Ink) -> AnyElement {
         .into_any_element()
 }
 
-fn pulsing(said: String, ink: &Ink) -> AnyElement {
+fn pulsing(said: String, ground: Hsla) -> AnyElement {
     div()
         .relative()
         .min_w_0()
         .px(px(5.))
-        .child(pulse(ink.pick))
+        .child(pulse(ground))
         .child(div().relative().truncate().child(said))
         .into_any_element()
 }
@@ -1320,9 +1320,13 @@ impl Gray {
             .then(|| self.busy_subagents(id))
             .flatten();
         let live = busy.is_some() || live_act.is_some();
+        let chip = match active {
+            true => ink.pick.blend(ink.text.opacity(0.1)),
+            false => ink.pick,
+        };
         let when = match (busy, live_act.clone()) {
-            (Some(said), _) => Some(pulsing(said, &ink)),
-            (None, Some(said)) => Some(pulsing(said, &ink)),
+            (Some(said), _) => Some(pulsing(said, chip)),
+            (None, Some(said)) => Some(pulsing(said, chip)),
             (None, None) => when.map(|when| {
                 h_flex()
                     .gap(px(6.))
@@ -2033,8 +2037,9 @@ impl Gray {
                 Button::new(("now", q))
                     .ghost()
                     .small()
-                    .label("Send now")
-                    .tooltip("Stops the reply and sends this")
+                    .icon(Icon::new(GIcon::ArrowUp).text_color(ink.text))
+                    .accessibility_label("Send now")
+                    .tooltip("Send now, stopping the reply")
             };
             h_flex()
                 .id(("queued", q))
@@ -2061,18 +2066,6 @@ impl Gray {
                     s.child(
                         h_flex()
                             .flex_none()
-                            .when(!ours && self.stoppable_elsewhere(side), |s| {
-                                s.child(send_now().on_click(cx.listener(
-                                    move |this, _, window, cx| {
-                                        this.stop_elsewhere(side, window, cx)
-                                    },
-                                )))
-                            })
-                            .when(ours && conv.running, |s| {
-                                s.child(send_now().on_click(
-                                    cx.listener(move |this, _, _, cx| this.send_now(side, q, cx)),
-                                ))
-                            })
                             .when(total_queued > 1 && can_move && q > 0, |s| {
                                 s.child(tool("up", GIcon::ChevronUp, "Move up").on_click(
                                     cx.listener(move |this, _, _, cx| {
@@ -2092,7 +2085,19 @@ impl Gray {
                             )))
                             .child(tool("remove", GIcon::Close, "Remove").on_click(
                                 cx.listener(move |this, _, _, cx| this.drop_queued(side, q, cx)),
-                            )),
+                            ))
+                            .when(!ours && self.stoppable_elsewhere(side), |s| {
+                                s.child(send_now().on_click(cx.listener(
+                                    move |this, _, window, cx| {
+                                        this.stop_elsewhere(side, window, cx)
+                                    },
+                                )))
+                            })
+                            .when(ours && conv.running, |s| {
+                                s.child(send_now().on_click(
+                                    cx.listener(move |this, _, _, cx| this.send_now(side, q, cx)),
+                                ))
+                            }),
                     )
                 })
                 .child(
@@ -3773,7 +3778,6 @@ impl Gray {
             ("dial", side),
             Dial {
                 at: full,
-                levels: count,
                 paint: Paint {
                     ends: self.ends(ink, cx),
                     unlit: ink.mute.opacity(0.35),

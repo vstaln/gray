@@ -721,6 +721,7 @@ impl Gray {
             std::mem::replace(&mut self.commands, commands),
             std::mem::replace(&mut self.command_args, command_args),
         );
+        self.names.take();
         self.machines.catalogs.insert(old, before);
         if fresh {
             self.load_catalog(cx);

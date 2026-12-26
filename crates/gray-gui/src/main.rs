@@ -50,6 +50,7 @@ mod mend;
 mod mermaid;
 mod model;
 mod named;
+mod names;
 mod openvsx;
 mod pages;
 mod palette;

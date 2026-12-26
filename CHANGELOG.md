@@ -8,7 +8,13 @@
 - **More settings in the desktop app:** the editor files open in, how long a reply must take before you are notified, new chats that start in a worktree, and keeping the cache warm in idle chats.
 - **The desktop app offers to restart when a new build is installed** while it is open.
 
+### Changed
+- **Queued messages have a small Send now arrow** next to when they will go out, so the row no longer jumps around.
+- **The effort slider has no marks on its track.**
+
 ### Fixed
+- **Spend in the desktop app shows each model once, by its proper name,** "Show more" lists the rest, and the page scrolls with less work.
+- **The selected chat shows what it is doing on the same chip as the others.**
 - **Pages from newly installed plugins show up in a sidebar you have customised.** Pages you removed stay removed.
 - **Plugin pages, buttons and settings update without a restart** when the plugin changes them.
 

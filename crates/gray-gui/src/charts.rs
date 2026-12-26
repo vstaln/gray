@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use gpui_kit::*;
 
-use crate::dither::{HEX, Moves, Paint, between, flow, hexagon};
+use crate::dither::{HEX, Moves, Paint, between, comb, flow, hexagon, hidden};
 
 fn risen(grown: f32, along: f32) -> f32 {
     let at = (grown * 1.7 - along * 0.7).clamp(0., 1.);
@@ -26,6 +26,10 @@ pub fn skyline(
             flow(id, 1., moves, window, cx)
         },
         move |bounds, pose, window, _| {
+            if hidden(bounds, window) {
+                return;
+            }
+            let mut drawn = Vec::new();
             let (wide, high) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
             let each = wide / heights.len().max(1) as f32;
             let fits = ((each - 2.) / HEX).floor().clamp(1., 14.);
@@ -58,12 +62,11 @@ pub fn skyline(
                         let across = (x as f32 + 0.5 + (y % 2) as f32 * 0.5) * pitch;
                         let center = bounds.origin
                             + point(px(left + across), px(high - reach - y as f32 * step));
-                        if let Some(path) = hexagon(center, reach * share) {
-                            window.paint_path(path, color);
-                        }
+                        drawn.push((hexagon(center, reach * share), color));
                     }
                 }
             }
+            comb(bounds, drawn, window);
         },
     )
     .size_full()
@@ -109,6 +112,10 @@ pub fn year(
             flow(id, 1., moves, window, cx)
         },
         move |bounds, pose, window, _| {
+            if hidden(bounds, window) {
+                return;
+            }
+            let mut drawn = Vec::new();
             for (i, shade) in shades.iter().enumerate() {
                 let (center, reach) = day_center(bounds, i);
                 let grown = risen(pose.shown, (i / 7) as f32 / WEEKS);
@@ -127,10 +134,9 @@ pub fn year(
                     (_, 0) => 0.3,
                     _ => 0.3 + (0.18 + much * 0.46) * grown,
                 };
-                if let Some(path) = hexagon(center, reach * share) {
-                    window.paint_path(path, color);
-                }
+                drawn.push((hexagon(center, reach * share), color));
             }
+            comb(bounds, drawn, window);
         },
     )
     .w_full();

@@ -20,14 +20,31 @@ pub fn between(from: Hsla, to: Hsla, along: f32) -> Hsla {
     }
 }
 
-pub fn hexagon(center: Point<Pixels>, radius: f32) -> Option<Path<Pixels>> {
-    let corners: [Point<Pixels>; 6] = std::array::from_fn(|i| {
-        let (up, right) = (i as f32 * std::f32::consts::FRAC_PI_3).sin_cos();
-        center + point(px(up * radius), px(right * radius))
+pub fn hexagon(center: Point<Pixels>, radius: f32) -> Path<Pixels> {
+    let (wide, high) = (radius * 0.5, radius * 3f32.sqrt() / 2.);
+    let at = |x: f32, y: f32| center + point(px(x), px(y));
+    let (left, right) = (at(-radius, 0.), at(radius, 0.));
+    let (top_left, top_right) = (at(-wide, -high), at(wide, -high));
+    let (low_left, low_right) = (at(-wide, high), at(wide, high));
+    let mut path = Path::new(left);
+    let solid = (point(0., 1.), point(0., 1.), point(0., 1.));
+    path.push_triangle((left, top_left, low_left), solid);
+    path.push_triangle((top_left, top_right, low_left), solid);
+    path.push_triangle((top_right, low_right, low_left), solid);
+    path.push_triangle((top_right, right, low_right), solid);
+    path
+}
+
+pub fn comb(bounds: Bounds<Pixels>, cells: Vec<(Path<Pixels>, Hsla)>, window: &mut Window) {
+    window.paint_layer(bounds, |window| {
+        for (path, color) in cells {
+            window.paint_path(path, color);
+        }
     });
-    let mut path = PathBuilder::fill();
-    path.add_polygon(&corners, true);
-    path.build().ok()
+}
+
+pub fn hidden(bounds: Bounds<Pixels>, window: &Window) -> bool {
+    !window.content_mask().bounds.intersects(&bounds)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -164,6 +181,9 @@ pub struct Paint {
 }
 
 fn fill_gauge(bounds: Bounds<Pixels>, pose: Pose, closing: f32, paint: Paint, window: &mut Window) {
+    if hidden(bounds, window) {
+        return;
+    }
     let (wide, high) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     let tone = |along: f32| match along <= pose.shown {
         true => between(paint.ends.0, paint.ends.1, along),
@@ -179,8 +199,9 @@ fn fill_gauge(bounds: Bounds<Pixels>, pose: Pose, closing: f32, paint: Paint, wi
         }
         return;
     }
-    let comb = Honeycomb::over(wide, high);
-    for (y, left, top) in comb.cells() {
+    let honey = Honeycomb::over(wide, high);
+    let mut drawn = Vec::new();
+    for (y, left, top) in honey.cells() {
         let along = left / wide;
         let mut share = 0.3 + along * 0.62;
         if along <= pose.shown {
@@ -188,10 +209,10 @@ fn fill_gauge(bounds: Bounds<Pixels>, pose: Pose, closing: f32, paint: Paint, wi
             share *= 1. + pose.wave(left, y as f32) * 0.42;
         }
         let center = bounds.origin + point(px(left), px(top));
-        if let Some(path) = hexagon(center, comb.reach * share.clamp(0.12, 0.96)) {
-            window.paint_path(path, tone(along));
-        }
+        let radius = honey.reach * share.clamp(0.12, 0.96);
+        drawn.push((hexagon(center, radius), tone(along)));
     }
+    comb(bounds, drawn, window);
 }
 
 pub fn gauge(
@@ -211,7 +232,6 @@ pub fn gauge(
 
 pub struct Dial {
     pub at: Option<f32>,
-    pub levels: usize,
     pub paint: Paint,
     pub thumb: Hsla,
     pub floor: Hsla,
@@ -243,18 +263,6 @@ pub fn dial(id: impl Into<ElementId>, dial: Dial) -> impl IntoElement + Styled {
                 window.paint_quad(fill(bounds, dial.floor).corner_radii(dial.rounded));
             }
             fill_gauge(bounds, pose, top, dial.paint, window);
-            let last = dial.levels.saturating_sub(1).max(1) as f32;
-            for i in 0..dial.levels {
-                let along = i as f32 / last;
-                if along <= pose.shown + 0.01 {
-                    continue;
-                }
-                let left = (THUMB / 2. + along * (wide - THUMB)).round();
-                let center = bounds.origin + point(px(left), px(high / 2.));
-                if let Some(path) = hexagon(center, 3.4) {
-                    window.paint_path(path, dial.thumb.opacity(0.55));
-                }
-            }
             if dial.at.is_some() {
                 let left = pose.shown * (wide - THUMB);
                 let area = Bounds::new(

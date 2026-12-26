@@ -53,7 +53,8 @@ pub fn tokens(count: f64) -> String {
     match count {
         c if c < 1000. => format!("{c:.0}"),
         c if c < 999_950. => short(c / 1000., "k"),
-        c => short(c / 1_000_000., "M"),
+        c if c < 999_950_000. => short(c / 1_000_000., "M"),
+        c => short(c / 1_000_000_000., "B"),
     }
 }
 

@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -34,6 +35,7 @@ use crate::live::{self, Sight};
 use crate::machines::{self, Machines};
 use crate::model::{self, Fold, Item, Kind, Level, Row, Shrunk, Turn, clock, day, text_of};
 use crate::named;
+use crate::names;
 use crate::pages::{self, Pages};
 use crate::parcel;
 use crate::paste::PasteInline;
@@ -552,6 +554,7 @@ pub struct Gray {
     pub intro_started: Option<Instant>,
     pub intro_done: bool,
     pub departed: Option<(usize, Option<Instant>)>,
+    pub names: RefCell<HashMap<(String, String), String>>,
     pub convs: Vec<Conv>,
     pub pointed: Option<(usize, usize)>,
     pub talks: [Talk; SLOTS],
@@ -1036,6 +1039,7 @@ impl Gray {
             intro_started: crate::basics::on("intro", true).then(Instant::now),
             intro_done: !crate::basics::on("intro", true),
             departed: None,
+            names: RefCell::default(),
             boxed: true,
             minute: 0,
             stopping: HashMap::new(),
@@ -2887,6 +2891,7 @@ impl Gray {
                     }
                     if let Some(answer) = answers.last_mut() {
                         this.catalog = answer["catalog"].take();
+                        this.names.take();
                     }
                     if let Some(lane) = this.wanted_lane.take()
                         && let Some(picker) = &mut this.picker
@@ -4580,6 +4585,10 @@ impl Gray {
     }
 
     pub fn model_called(&self, model: &str, provider: &str) -> String {
+        let of = (model.to_string(), provider.to_string());
+        if let Some(name) = self.names.borrow().get(&of) {
+            return name.clone();
+        }
         let matching = |p: &&Value| provider.is_empty() || p["id"] == provider;
         let known: Vec<&Value> = self
             .providers()
@@ -4587,20 +4596,9 @@ impl Gray {
             .chain(self.providers())
             .flat_map(|p| p["models"].as_array().into_iter().flatten())
             .collect();
-        let at_effort = |m: &Value| {
-            let of = m["id"].as_str().and_then(|id| model.strip_prefix(id));
-            let effort = of.and_then(|rest| rest.strip_prefix('-'));
-            let mut efforts = m["efforts"].as_array().into_iter().flatten();
-            effort.is_some_and(|e| efforts.any(|known| known == e))
-        };
-        let name = known
-            .iter()
-            .find(|m| m["id"] == model)
-            .or_else(|| known.iter().find(|m| at_effort(m)))
-            .and_then(|m| m["name"].as_str())
-            .filter(|n| !n.is_empty())
-            .unwrap_or(model.rsplit('/').next().unwrap_or_default());
-        name.split(" (").next().unwrap_or(name).to_string()
+        let name = names::called(model, &known);
+        self.names.borrow_mut().insert(of, name.clone());
+        name
     }
 
     pub fn move_pick(&mut self, by: isize, cx: &mut Context<Self>) -> bool {
