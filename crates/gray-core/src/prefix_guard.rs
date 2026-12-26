@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::fmt;
 use std::hash::{DefaultHasher, Hasher};
 use std::sync::Arc;
@@ -35,19 +36,40 @@ impl fmt::Display for Change {
     }
 }
 
-fn digest<T: serde::Serialize + ?Sized>(value: &T) -> u64 {
-    digest_into(value, &mut Vec::new())
+struct HashWriter(DefaultHasher);
+
+impl std::io::Write for HashWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.write(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
-fn digest_into<T: serde::Serialize + ?Sized>(value: &T, buf: &mut Vec<u8>) -> u64 {
-    buf.clear();
-    if serde_json::to_writer(&mut *buf, value).is_err() {
-        buf.clear();
+fn digest<T: serde::Serialize + ?Sized>(value: &T) -> u64 {
+    let mut out = HashWriter(DefaultHasher::new());
+    if serde_json::to_writer(&mut out, value).is_err() {
+        out = HashWriter(DefaultHasher::new());
     }
-    let mut h = DefaultHasher::new();
-    h.write(buf);
-    h.write_u8(0xff);
-    h.finish()
+    out.0.write_u8(0xff);
+    out.0.finish()
+}
+
+fn reuse<T>(slot: &mut Option<(T::Owned, u64)>, value: &T) -> u64
+where
+    T: serde::Serialize + PartialEq + ToOwned + ?Sized,
+{
+    if let Some((seen, known)) = slot
+        && Borrow::<T>::borrow(&*seen) == value
+    {
+        return *known;
+    }
+    let fresh = digest(value);
+    *slot = Some((value.to_owned(), fresh));
+    fresh
 }
 
 impl Fingerprint {
@@ -70,7 +92,6 @@ impl Fingerprint {
         tools: &[ToolDef],
         messages: &[Message],
     ) -> bool {
-        let mut buf = Vec::new();
         self.provider == digest(model_id)
             && self.system == digest(&system.unwrap_or_default())
             && self.tools == digest(&tools)
@@ -79,7 +100,7 @@ impl Fingerprint {
                 .messages
                 .iter()
                 .zip(messages.iter())
-                .all(|(stored, m)| *stored == digest_into(m, &mut buf))
+                .all(|(stored, m)| *stored == digest(m))
     }
 }
 
@@ -88,16 +109,11 @@ pub(crate) fn message_digest(m: &Message) -> u64 {
 }
 
 pub fn fingerprint(model_id: &str, req: &ChatRequest) -> Fingerprint {
-    let mut buf = Vec::new();
     Fingerprint {
         provider: digest(model_id),
         system: digest(req.system.as_deref().unwrap_or_default()),
         tools: digest(&req.tools),
-        messages: req
-            .messages
-            .iter()
-            .map(|m| digest_into(m, &mut buf))
-            .collect(),
+        messages: req.messages.iter().map(digest).collect(),
     }
 }
 
@@ -154,6 +170,9 @@ pub type FingerprintSink = Arc<dyn Fn(&Fingerprint) + Send + Sync>;
 pub struct PrefixGuard {
     last: Option<Fingerprint>,
     expected: Option<&'static str>,
+    system: Option<(String, u64)>,
+    tools: Option<(Vec<ToolDef>, u64)>,
+    messages: Vec<(Message, u64)>,
 }
 
 impl PrefixGuard {
@@ -176,10 +195,34 @@ impl PrefixGuard {
         model_id: &str,
         req: &ChatRequest,
     ) -> Option<(Change, Option<&'static str>)> {
-        let next = fingerprint(model_id, req);
+        let next = self.next_fingerprint(model_id, req);
         let change = self.last.as_ref().and_then(|prev| diff(prev, &next));
         self.last = Some(next);
         let expected = self.expected.take();
         change.map(|c| (c, expected))
+    }
+
+    fn next_fingerprint(&mut self, model_id: &str, req: &ChatRequest) -> Fingerprint {
+        for (i, message) in req.messages.iter().enumerate() {
+            if self
+                .messages
+                .get(i)
+                .is_some_and(|(seen, _)| seen == message)
+            {
+                continue;
+            }
+            let entry = (message.clone(), digest(message));
+            match self.messages.get_mut(i) {
+                Some(slot) => *slot = entry,
+                None => self.messages.push(entry),
+            }
+        }
+        self.messages.truncate(req.messages.len());
+        Fingerprint {
+            provider: digest(model_id),
+            system: reuse(&mut self.system, req.system.as_deref().unwrap_or_default()),
+            tools: reuse(&mut self.tools, req.tools.as_slice()),
+            messages: self.messages.iter().map(|(_, known)| *known).collect(),
+        }
     }
 }

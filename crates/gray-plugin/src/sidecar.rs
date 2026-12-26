@@ -1744,28 +1744,38 @@ fn scrub_media_for_frame(
     messages: &[Message],
 ) -> (
     Vec<Message>,
-    Vec<Vec<(usize, gray_core::message::ContentBlock)>>,
+    Vec<Vec<(usize, &gray_core::message::ContentBlock)>>,
 ) {
     let mut pulled_all = Vec::with_capacity(messages.len());
     let wire = messages
         .iter()
         .map(|m| {
-            let mut m = m.clone();
             let mut pulled = Vec::new();
-            for (i, b) in m.content.iter_mut().enumerate() {
-                if matches!(
-                    b,
-                    gray_core::message::ContentBlock::Image { .. }
-                        | gray_core::message::ContentBlock::Media { .. }
-                ) {
-                    pulled.push((i, b.clone()));
-                    *b = gray_core::message::ContentBlock::Text {
-                        text: "[media omitted from context/build payload]".to_string(),
-                    };
-                }
-            }
+            let content = m
+                .content
+                .iter()
+                .enumerate()
+                .map(|(i, b)| {
+                    if matches!(
+                        b,
+                        gray_core::message::ContentBlock::Image { .. }
+                            | gray_core::message::ContentBlock::Media { .. }
+                    ) {
+                        pulled.push((i, b));
+                        gray_core::message::ContentBlock::Text {
+                            text: "[media omitted from context/build payload]".to_string(),
+                        }
+                    } else {
+                        b.clone()
+                    }
+                })
+                .collect();
             pulled_all.push(pulled);
-            m
+            Message {
+                role: m.role,
+                content,
+                injected: m.injected,
+            }
         })
         .collect();
     (wire, pulled_all)
@@ -1773,14 +1783,14 @@ fn scrub_media_for_frame(
 
 fn restore_media(
     mut msgs: Vec<Message>,
-    media: &[Vec<(usize, gray_core::message::ContentBlock)>],
+    media: &[Vec<(usize, &gray_core::message::ContentBlock)>],
 ) -> Vec<Message> {
     if msgs.len() != media.len() {
         return msgs;
     }
     for (m, pulled) in msgs.iter_mut().zip(media.iter()) {
-        for (idx, block) in pulled {
-            let pos = (*idx).min(m.content.len());
+        for &(idx, block) in pulled {
+            let pos = idx.min(m.content.len());
             if matches!(
                 m.content.get(pos),
                 Some(gray_core::message::ContentBlock::Text { .. })

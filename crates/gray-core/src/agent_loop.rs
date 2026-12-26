@@ -591,6 +591,14 @@ impl Agent {
         *self.turn_billed.lock().unwrap_or_else(|e| e.into_inner()) = *usage;
     }
 
+    async fn notify_post_tool(&self, name: &str, output: &ToolOutput) {
+        let mut notices = Vec::with_capacity(self.hooks.len());
+        for hook in &self.hooks {
+            notices.push(hook.post_tool(name, output));
+        }
+        futures::future::join_all(notices).await;
+    }
+
     async fn preflight(
         &self,
         ctx: &ToolContext,
@@ -740,9 +748,11 @@ impl Agent {
         if self.turn_end_deferred {
             self.stash_turn_end(usage, info);
         } else {
+            let mut notices = Vec::with_capacity(self.hooks.len());
             for hook in &self.hooks {
-                hook.turn_end(&usage, &info).await;
+                notices.push(hook.turn_end(&usage, &info));
             }
+            futures::future::join_all(notices).await;
         }
         out
     }
@@ -940,7 +950,9 @@ impl Agent {
                     (room < OUTPUT_ROOM_CAP).then(|| room.max(1024) as u32)
                 }),
             };
-            log::debug!(target: "gray_agent", "request tools: {} defs, {} bytes json", req.tools.len(), serde_json::to_vec(&req.tools).map_or(0, |v| v.len()));
+            if log::log_enabled!(target: "gray_agent", log::Level::Debug) {
+                log::debug!(target: "gray_agent", "request tools: {} defs, {} bytes json", req.tools.len(), serde_json::to_vec(&req.tools).map_or(0, |v| v.len()));
+            }
             let prev_len = self.prefix_guard.last().map_or(0, |fp| fp.message_count());
             if let Some((change, announced)) =
                 self.prefix_guard.observe(self.provider.model_id(), &req)
@@ -1701,9 +1713,7 @@ impl Agent {
                                     &output,
                                     ctx.session_id.as_deref(),
                                 );
-                                for hook in &self.hooks {
-                                    hook.post_tool(name, &output).await;
-                                }
+                                self.notify_post_tool(name, &output).await;
                                 emit!(AgentEvent::tool_output(id.clone(), &output));
                                 self.messages.push(Message {
                                     role: Role::User,
@@ -1796,9 +1806,7 @@ impl Agent {
                         };
                         let report = self.apply_tool_after(name, &report).await;
                         Self::bill_tool_usage(&mut billed, name, &report, ctx.session_id.as_deref());
-                        for hook in &self.hooks {
-                            hook.post_tool(name, &report).await;
-                        }
+                        self.notify_post_tool(name, &report).await;
                         emit!(AgentEvent::tool_output(id.clone(), &report));
                         self.messages.push(Message {
                             role: Role::User,
@@ -1818,9 +1826,7 @@ impl Agent {
                 };
                 let output = self.apply_tool_after(name, &output).await;
                 Self::bill_tool_usage(&mut billed, name, &output, ctx.session_id.as_deref());
-                for hook in &self.hooks {
-                    hook.post_tool(name, &output).await;
-                }
+                self.notify_post_tool(name, &output).await;
 
                 emit!(AgentEvent::tool_output(id.clone(), &output));
                 self.messages.push(Message {
