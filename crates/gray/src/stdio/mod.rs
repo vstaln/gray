@@ -827,7 +827,10 @@ pub async fn run_stdio_mode(
             emit_say(
                 "warn",
                 &format!(
-                    "Thinking effort clamped from {old} to {new} (not supported by this model)"
+                    "Effort changed from {} to {}, because this model does not offer {}.",
+                    crate::setup::variants::effort_word(&old),
+                    crate::setup::variants::effort_word(&new),
+                    crate::setup::variants::effort_word(&old)
                 ),
             );
         }
@@ -848,10 +851,10 @@ pub async fn run_stdio_mode(
     }
 
     crate::setup::catalog::default_thinking_effort(config)?;
+    crate::setup::warm_unknown_context(config);
 
     sync_session(&sess);
     emit(
-    crate::setup::warm_unknown_context(config);
         Event::Hello,
         json!({
             "gray_version": env!("CARGO_PKG_VERSION"),

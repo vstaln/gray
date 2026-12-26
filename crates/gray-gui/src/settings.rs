@@ -628,12 +628,12 @@ impl Gray {
             ))
             .child(row("Width", width, ink))
             .child(row(
-                "Thinking",
+                "Show thinking",
                 self.options(vec!["thinking"], shown(steps.thinking), &thoughts, ink, cx),
                 ink,
             ))
             .child(row(
-                "Tools",
+                "Show tools",
                 self.options(vec!["tools"], shown(steps.tools), &modes, ink, cx),
                 ink,
             ))

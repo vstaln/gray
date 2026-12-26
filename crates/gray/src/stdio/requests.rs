@@ -364,7 +364,10 @@ pub(crate) async fn set_model(
                     emit_say(
                         "warn",
                         &format!(
-                            "Thinking effort clamped from {old} to {new} (not supported by this model)"
+                            "Effort changed from {} to {}, because this model does not offer {}.",
+                            crate::setup::variants::effort_word(old),
+                            crate::setup::variants::effort_word(new),
+                            crate::setup::variants::effort_word(old)
                         ),
                     );
                 }

@@ -3856,7 +3856,7 @@ impl Gray {
             choice(
                 GIcon::Effort,
                 "/effort",
-                "Set thinking effort",
+                "Change effort",
                 Act::Run("effort"),
             ),
             choice(
