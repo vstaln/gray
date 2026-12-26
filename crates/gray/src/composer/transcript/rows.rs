@@ -237,7 +237,11 @@ pub(crate) fn wrap_styled_line_with_ranges(
         let mut spans: Vec<Span<'static>> = Vec::new();
         let mut slice_range = r.clone();
         let start_col = anchor.1 + crate::tui::visible_width(&flat[anchor.0..r.start]);
-        if !has_escape && flat[..r.start].ends_with(char::is_whitespace) {
+        if !has_escape
+            && (flat[..r.start].ends_with(char::is_whitespace)
+                || (flat[..r.start].ends_with(stands_alone)
+                    && flat[r.start..].starts_with(stands_alone)))
+        {
             anchor = (r.start, start_col);
         }
         let end_col = anchor.1 + crate::tui::visible_width(&flat[anchor.0..r.end]);
@@ -280,6 +284,11 @@ pub(crate) fn wrap_styled_line_with_ranges(
         result.push((Line::from("").style(line.style), 0..0));
     }
     result
+}
+
+fn stands_alone(c: char) -> bool {
+    c.is_ascii_graphic()
+        || matches!(c, '\u{3040}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}' | '\u{ac00}'..='\u{d7a3}')
 }
 
 fn list_marker_len(rest: &str) -> usize {

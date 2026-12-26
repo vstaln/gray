@@ -1,8 +1,9 @@
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
 
 use base64::Engine;
 use ratatui::style::{Color, Style};
@@ -496,38 +497,23 @@ pub(crate) fn preview_lines(
     if !supported() {
         return None;
     }
-    let img = image::open(path).ok()?;
-    let img = trim_transparent_margins(img)?;
     let cols = max_w.clamp(8, 48) as u32;
-    let (cw, ch) = cell_pixels();
-    let (iw, ih) = (img.width().max(1), img.height().max(1));
-    let c_nat = iw.div_ceil(cw).clamp(1, cols);
-    let r_nat = ((ih as u64 * c_nat as u64 * cw as u64 + (iw as u64 * ch as u64) / 2)
-        / (iw as u64 * ch as u64))
-        .clamp(1, (DIACRITICS.len() - 1) as u64) as u32;
-    const MAX_PREVIEW_ROWS: u32 = 12;
-    let (c, r) = if r_nat > MAX_PREVIEW_ROWS {
-        let c2 = ((iw as u64 * MAX_PREVIEW_ROWS as u64 * ch as u64 + (ih as u64 * cw as u64) / 2)
-            / (ih as u64 * cw as u64))
-            .clamp(1, c_nat as u64) as u32;
-        (c2, MAX_PREVIEW_ROWS)
-    } else {
-        (c_nat, r_nat)
-    };
-    let thumb =
-        image::imageops::resize(&img, c * cw, r * ch, image::imageops::FilterType::Lanczos3);
-    let (tw, th) = thumb.dimensions();
-    if tw == 0 || th == 0 {
-        return None;
-    }
-    let id = image_id(path, c, r);
-    let key = (path.to_path_buf(), c, r);
-    {
-        let mut set = transmitted().lock().ok()?;
-        if set.insert(key) {
-            transmit(id, thumb.as_raw(), tw, th, c, r).ok()?;
+    let meta = std::fs::metadata(path).ok()?;
+    let key = (path.to_path_buf(), meta.len(), meta.modified().ok(), cols);
+    let known = sizes().lock().ok()?.get(&key).copied().filter(|&(c, r)| {
+        transmitted()
+            .lock()
+            .is_ok_and(|set| set.contains(&(path.to_path_buf(), c, r)))
+    });
+    let (c, r) = match known {
+        Some(size) => size,
+        None => {
+            let size = load_and_transmit(path, cols)?;
+            sizes().lock().ok()?.insert(key, size);
+            size
         }
-    }
+    };
+    let id = image_id(path, c, r);
     let [_, ir, ig, ib] = id.to_be_bytes();
     let id_color = Color::Rgb(ir, ig, ib);
     let surface = crate::theme::theme().surface_bg;
@@ -549,4 +535,43 @@ pub(crate) fn preview_lines(
         lines.push(Line::from(spans));
     }
     Some(lines)
+}
+
+type SizeKey = (PathBuf, u64, Option<SystemTime>, u32);
+
+fn sizes() -> &'static Mutex<HashMap<SizeKey, (u32, u32)>> {
+    static SIZES: OnceLock<Mutex<HashMap<SizeKey, (u32, u32)>>> = OnceLock::new();
+    SIZES.get_or_init(Default::default)
+}
+
+fn load_and_transmit(path: &Path, cols: u32) -> Option<(u32, u32)> {
+    let img = image::open(path).ok()?;
+    let img = trim_transparent_margins(img)?;
+    let (cw, ch) = cell_pixels();
+    let (iw, ih) = (img.width().max(1), img.height().max(1));
+    let c_nat = iw.div_ceil(cw).clamp(1, cols);
+    let r_nat = ((ih as u64 * c_nat as u64 * cw as u64 + (iw as u64 * ch as u64) / 2)
+        / (iw as u64 * ch as u64))
+        .clamp(1, (DIACRITICS.len() - 1) as u64) as u32;
+    const MAX_PREVIEW_ROWS: u32 = 12;
+    let (c, r) = if r_nat > MAX_PREVIEW_ROWS {
+        let c2 = ((iw as u64 * MAX_PREVIEW_ROWS as u64 * ch as u64 + (ih as u64 * cw as u64) / 2)
+            / (ih as u64 * cw as u64))
+            .clamp(1, c_nat as u64) as u32;
+        (c2, MAX_PREVIEW_ROWS)
+    } else {
+        (c_nat, r_nat)
+    };
+    let thumb =
+        image::imageops::resize(&img, c * cw, r * ch, image::imageops::FilterType::Lanczos3);
+    let (tw, th) = thumb.dimensions();
+    if tw == 0 || th == 0 {
+        return None;
+    }
+    let key = (path.to_path_buf(), c, r);
+    let mut set = transmitted().lock().ok()?;
+    if set.insert(key) {
+        transmit(image_id(path, c, r), thumb.as_raw(), tw, th, c, r).ok()?;
+    }
+    Some((c, r))
 }

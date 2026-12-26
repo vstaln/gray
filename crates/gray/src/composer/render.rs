@@ -2,6 +2,88 @@ use super::*;
 
 const REFLOW_REPLAY_ROWS: usize = 1000;
 
+enum Replay {
+    Welcome(Vec<Line<'static>>),
+    Rows(
+        Vec<Line<'static>>,
+        Vec<HyperlinkTarget>,
+        ratatui::style::Color,
+    ),
+    ToolBox(Vec<Line<'static>>, Vec<HyperlinkTarget>),
+    Styled(Vec<Line<'static>>, Vec<HyperlinkTarget>),
+    Gap,
+}
+
+impl Replay {
+    fn painted_rows_at_least(&self) -> usize {
+        match self {
+            Self::Welcome(lines)
+            | Self::Rows(lines, ..)
+            | Self::ToolBox(lines, _)
+            | Self::Styled(lines, _) => lines
+                .iter()
+                .filter(|l| !crate::composer::transcript::transcript_row_is_blank(l))
+                .count(),
+            Self::Gap => 0,
+        }
+    }
+
+    fn format(entry: &TranscriptEntry, w: usize, screen_h: u16) -> Self {
+        match entry {
+            TranscriptEntry::Welcome => Self::Welcome(build_welcome_lines(w)),
+            TranscriptEntry::UserPrompt(text, attached) => {
+                let (lines, links) =
+                    crate::composer::transcript::format_user_prompt_lines(text, attached, w);
+                Self::Rows(lines, links, crate::theme::theme().surface_bg)
+            }
+            TranscriptEntry::ToolBox { header, body } => Self::ToolBox(
+                crate::composer::transcript::format_tool_box_lines(header.clone(), body, w),
+                Vec::new(),
+            ),
+            TranscriptEntry::ToolBoxLines {
+                header,
+                body,
+                links,
+            } => {
+                let (lines, images) = crate::composer::transcript::format_tool_box_lines_multi(
+                    header, body, links, w,
+                );
+                Self::ToolBox(lines, images)
+            }
+            TranscriptEntry::StyledLines {
+                lines,
+                hyperlinks,
+                table_source,
+            } => {
+                let (lines, hyperlinks) = match table_source {
+                    Some(source) => crate::composer::transcript::redraw_tables(source, lines, w),
+                    None => (lines.clone(), hyperlinks.clone()),
+                };
+                Self::Styled(lines, hyperlinks)
+            }
+            TranscriptEntry::ThinkingRun(text) => Self::Rows(
+                crate::composer::transcript::thinking_run_rows(
+                    text,
+                    crate::composer::transcript::prose_width(w),
+                    false,
+                ),
+                Vec::new(),
+                crate::theme::theme().window_bg,
+            ),
+            TranscriptEntry::Gap(_) => Self::Gap,
+            TranscriptEntry::Mascot => Self::Styled(
+                crate::mascot::mascot_lines(
+                    u16::try_from(w).unwrap_or(u16::MAX),
+                    screen_h,
+                    Some(w),
+                )
+                .unwrap_or_default(),
+                Vec::new(),
+            ),
+        }
+    }
+}
+
 impl Tui {
     pub(crate) fn reanchor_viewport(&mut self, cols: u16) {
         self.last_width = cols;
@@ -128,7 +210,8 @@ impl Tui {
         self.painted_palette = crate::theme::theme();
         let _ = self.hide_background();
         self.last_width = new_cols;
-        if let Ok((_, rows)) = crossterm::terminal::size() {
+        let size = crossterm::terminal::size().ok();
+        if let Some((_, rows)) = size {
             self.last_height = rows;
         }
 
@@ -136,7 +219,7 @@ impl Tui {
 
         self.modal_pending.clear();
 
-        let (cols, rows) = crossterm::terminal::size().unwrap_or((new_cols, self.last_height));
+        let (cols, rows) = size.unwrap_or((new_cols, self.last_height));
         let _ = self
             .terminal
             .clear_scrollback_and_screen(ratatui::layout::Size::new(cols, rows));
@@ -146,64 +229,28 @@ impl Tui {
         self.gap_owed = false;
         self.begin_insert_batch();
         let entries = std::mem::take(&mut self.history_entries);
-        for entry in &entries {
-            match entry {
-                TranscriptEntry::Welcome => {
-                    let lines = build_welcome_lines(w);
+        let mut tail = Vec::new();
+        let mut painted = 0;
+        for entry in entries.iter().rev() {
+            if painted >= REFLOW_REPLAY_ROWS {
+                break;
+            }
+            let replay = Replay::format(entry, w, self.last_height.max(1));
+            painted += replay.painted_rows_at_least();
+            tail.push(replay);
+        }
+        for replay in tail.into_iter().rev() {
+            match replay {
+                Replay::Welcome(lines) => {
                     self.record_rows(lines.clone());
                     self.insert_paragraph(&lines, crate::theme::theme().window_bg);
                 }
-                TranscriptEntry::UserPrompt(text, attached) => {
-                    let (lines, links) =
-                        crate::composer::transcript::format_user_prompt_lines(text, attached, w);
-                    self.emit_rows_with_hyperlinks(lines, links, crate::theme::theme().surface_bg);
+                Replay::Rows(lines, links, bg) => {
+                    self.emit_rows_with_hyperlinks(lines, links, bg);
                 }
-                TranscriptEntry::ToolBox { header, body } => {
-                    let lines =
-                        crate::composer::transcript::format_tool_box_lines(header.clone(), body, w);
-                    self.emit_tool_box_rows(lines, Vec::new());
-                }
-                TranscriptEntry::ToolBoxLines {
-                    header,
-                    body,
-                    links,
-                } => {
-                    let (lines, images) = crate::composer::transcript::format_tool_box_lines_multi(
-                        header, body, links, w,
-                    );
-                    self.emit_tool_box_rows(lines, images);
-                }
-                TranscriptEntry::StyledLines {
-                    lines,
-                    hyperlinks,
-                    table_source,
-                } => {
-                    let (lines, hyperlinks) = match table_source {
-                        Some(source) => {
-                            crate::composer::transcript::redraw_tables(source, lines, w)
-                        }
-                        None => (lines.clone(), hyperlinks.clone()),
-                    };
-                    self.emit_styled(lines, hyperlinks);
-                }
-                TranscriptEntry::ThinkingRun(text) => {
-                    let rows = crate::composer::transcript::thinking_run_rows(
-                        text,
-                        crate::composer::transcript::prose_width(w),
-                        false,
-                    );
-                    self.emit_rows(rows, crate::theme::theme().window_bg);
-                }
-                TranscriptEntry::Gap(_) => self.gap_owed = true,
-                TranscriptEntry::Mascot => {
-                    if let Some(lines) = crate::mascot::mascot_lines(
-                        u16::try_from(w).unwrap_or(u16::MAX),
-                        self.last_height.max(1),
-                        Some(w),
-                    ) {
-                        self.emit_styled(lines, Vec::new());
-                    }
-                }
+                Replay::ToolBox(lines, images) => self.emit_tool_box_rows(lines, images),
+                Replay::Styled(lines, hyperlinks) => self.emit_styled(lines, hyperlinks),
+                Replay::Gap => self.gap_owed = true,
             }
         }
         self.history_entries = entries;

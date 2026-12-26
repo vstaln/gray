@@ -136,6 +136,7 @@ pub struct Tui {
 
     pub local_command: Option<String>,
     pending: String,
+    thinking_tail: Option<ThinkingTail>,
     thinking: bool,
     hide_thinking: bool,
     pub(crate) history: Vec<crate::prompt_history::Entry>,
@@ -169,7 +170,9 @@ pub struct Tui {
 
     pub(crate) cache: crate::cache::CacheTracker,
 
-    pub(crate) cache_was_warm: bool,
+    pub(crate) painted_cache_clock: Option<String>,
+
+    pub(crate) painted_widget: Vec<Line<'static>>,
 
     pub(crate) warm_refreshed: Option<gray_core::cache_warm::WarmRefreshed>,
 
@@ -219,6 +222,13 @@ pub struct Tui {
     pub(crate) replay_queue: Option<Box<ReplayQueue>>,
 
     status_line_seen: u64,
+}
+
+struct ThinkingTail {
+    text: String,
+    width: usize,
+    theme: crate::theme::UiTheme,
+    rows: Vec<Line<'static>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -407,6 +417,7 @@ impl Tui {
             queued_sends: Vec::new(),
             local_command: None,
             pending: String::new(),
+            thinking_tail: None,
             thinking: false,
             hide_thinking: false,
             history: Vec::new(),
@@ -431,7 +442,8 @@ impl Tui {
             latest_usage: None,
             cumulative_usage: None,
             cache: crate::cache::CacheTracker::default(),
-            cache_was_warm: false,
+            painted_cache_clock: None,
+            painted_widget: Vec::new(),
             warm_refreshed: None,
             cold_confirm_armed: None,
             markdown_renderer: gray_markdown::StreamingMarkdownRenderer::new(
