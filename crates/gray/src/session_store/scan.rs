@@ -64,12 +64,18 @@ pub(super) fn user_summary_text(message: &Message) -> String {
     }
 }
 
-pub(super) fn is_helper_run(path: &Path) -> bool {
+pub(super) fn in_folder(at: &Path, cwd: &Path) -> bool {
+    at == cwd || at.canonicalize().ok().as_deref() == Some(cwd)
+}
+
+pub(super) fn not_listed(path: &Path, cwd: Option<&Path>) -> bool {
     let mut line = String::new();
     std::fs::File::open(path)
         .and_then(|file| std::io::BufRead::read_line(&mut std::io::BufReader::new(file), &mut line))
         .is_ok()
-        && serde_json::from_str::<Header>(&line).is_ok_and(|header| header.origin.is_some())
+        && serde_json::from_str::<Header>(&line).is_ok_and(|header| {
+            header.origin.is_some() || cwd.is_some_and(|cwd| !in_folder(&header.cwd, cwd))
+        })
 }
 
 fn read_model(root: &Path, id: &str) -> Option<String> {
@@ -103,8 +109,7 @@ pub(super) fn summarize_session_file(
         },
     };
     if let Some(cwd) = cwd
-        && core.cwd != cwd
-        && core.cwd.canonicalize().ok().as_deref() != Some(cwd)
+        && !in_folder(&core.cwd, cwd)
     {
         return None;
     }

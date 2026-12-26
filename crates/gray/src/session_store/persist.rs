@@ -795,7 +795,7 @@ impl JsonlSessionStore {
                 {
                     break;
                 }
-                if is_helper_run(&path) {
+                if not_listed(&path, cwd.as_deref()) {
                     continue;
                 }
                 let Some(SessionFileRead::Summary(s)) =
