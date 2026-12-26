@@ -3195,7 +3195,7 @@ impl Gray {
                 self.drafts.insert(new, text);
                 self.keep(cx);
             }
-            self.save_window();
+            self.save_window(cx);
         }
         let tells = self.prefs.shows("cache_misses");
         let modal = self.command_picker.as_ref().is_some_and(|p| p.key == key)
