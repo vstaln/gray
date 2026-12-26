@@ -417,6 +417,7 @@ pub enum Act {
     Go(isize),
     Folder(PathBuf),
     Branch(String, bool),
+    Isolate,
     Browse,
     Machine(String),
     Place(Option<String>),
@@ -503,7 +504,7 @@ impl Picker {
         let hidden = 8..chats.max(8);
         let cap = if self.kind == Kinds::Slash { 500 } else { 200 };
         let all = self.all.iter().enumerate();
-        all.filter(|(i, _)| !hidden.contains(i))
+        all.filter(|(i, c)| !hidden.contains(i) && c.group != "Pages")
             .take(cap)
             .map(|(_, c)| c.clone())
             .collect()
@@ -552,6 +553,8 @@ pub struct Gray {
     pub machines: Machines,
     pub catalog: Value,
     pub cataloguing: bool,
+    pub near: bool,
+    catalog_load: Option<Task<()>>,
     pub accounts: Accounts,
     pub ripple: Option<Ripple>,
     pub spend: Spend,
@@ -1020,6 +1023,8 @@ impl Gray {
             machines: Machines::load(),
             catalog: Value::Null,
             cataloguing: false,
+            near: false,
+            catalog_load: None,
             accounts: Accounts::default(),
             ripple: None,
             spend: Spend::default(),
@@ -2299,18 +2304,12 @@ impl Gray {
         let steps = self.prefs.steps();
         let conv = self.conv();
         let rows = model::rows(&conv.turns, steps);
-        let hint = if rows.is_empty() && !conv.loading {
-            "Ask Gray"
-        } else {
-            "Message"
-        };
         let talk = &mut self.talks[side];
         talk.rows = rows;
         talk.slack = px(0.);
         self.arrive(side, cx);
         let talk = &mut self.talks[side];
         talk.composer.update(cx, |c, cx| {
-            c.set_placeholder(hint, window, cx);
             let end = draft.len();
             c.set_value(draft, window, cx);
             c.set_selected_range(end..end, cx);
@@ -2679,23 +2678,22 @@ impl Gray {
         let dir = reading_dir(&self.conv().cwd);
         self.cataloguing = true;
         let signing = self.signing.clone();
-        let task = cx.background_executor().spawn(async move {
-            let commands = query_with_plugins(&dir, &[json!({"type": "list_commands"})]);
+        let place = dir.clone();
+        let commands = cx
+            .background_executor()
+            .spawn(async move { query_with_plugins(&place, &[json!({"type": "list_commands"})]) });
+        let models = cx.background_executor().spawn(async move {
             let mut asks = vec![json!({"type": "list_models"})];
             if let Some(id) = signing {
                 asks.insert(0, json!({"type": "connect", "provider": id}));
             }
-            (query(&dir, &asks), commands)
+            query(&dir, &asks)
         });
-        cx.spawn(async move |this, cx| {
-            let (models, commands) = task.await;
+        self.catalog_load = Some(cx.spawn(async move |this, cx| {
+            let models = models.await;
             let _ = this.update(cx, |this, cx| {
-                this.cataloguing = false;
                 if this.machines.catalog_of != machine {
                     return;
-                }
-                if let Ok((_, answers)) = commands {
-                    this.apply_commands(&answers[0]);
                 }
                 if let Ok((_, mut answers)) = models {
                     if answers.len() > 1
@@ -2718,12 +2716,26 @@ impl Gray {
                 this.snapshot(cx);
                 cx.notify();
             });
-        })
-        .detach();
+            let commands = commands.await;
+            let _ = this.update(cx, |this, cx| {
+                this.cataloguing = false;
+                if this.machines.catalog_of != machine {
+                    return;
+                }
+                if let Ok((_, answers)) = commands {
+                    this.apply_commands(&answers[0]);
+                }
+                this.refresh_open_picker(cx);
+                this.snapshot(cx);
+                cx.notify();
+            });
+        }));
     }
 
     fn apply_commands(&mut self, answer: &Value) {
-        const HIDDEN: [&str; 6] = ["new", "sessions", "update", "reload", "agentsmd", "help"];
+        const HIDDEN: [&str; 9] = [
+            "new", "sessions", "update", "reload", "agentsmd", "help", "qol", "intro", "hotkeys",
+        ];
         let rows = answer["commands"].as_array();
         self.commands = rows
             .into_iter()
@@ -3488,19 +3500,28 @@ impl Gray {
     ) {
         let side = self.side_of(key);
         let Some(conv) = self.by_key(key) else { return };
+        let slot = conv.slot();
+        let typed = match side {
+            Some(side) => self.typed_in(side, cx),
+            None => self.draft(&slot).to_string(),
+        };
+        let alone = unsent.len() == 1 && typed.trim().is_empty();
+        let (skipped, unsent): (Vec<_>, Vec<_>) =
+            unsent.into_iter().partition(|p| p.command && !alone);
+        for prompt in skipped {
+            let said = format!("{} did not run.", prompt.text);
+            window.push_notification(Notification::new().message(said), cx);
+        }
+        let Some(conv) = self.by_key(key) else { return };
         let mut texts = Vec::new();
         for prompt in unsent {
             texts.push(prompt.text);
             conv.files.extend(prompt.files);
         }
-        let slot = conv.slot();
         if texts.is_empty() {
             return;
         }
-        texts.push(match side {
-            Some(side) => self.typed_in(side, cx),
-            None => self.draft(&slot).to_string(),
-        });
+        texts.push(typed);
         texts.retain(|t| !t.is_empty());
         let text = texts.join("\n\n");
         if let Some(side) = side {
@@ -3856,7 +3877,7 @@ impl Gray {
                 Act::Tab(Tab::General),
             ),
             choice(
-                GIcon::Settings,
+                GIcon::Account,
                 "/accounts",
                 "Manage accounts",
                 Act::Tab(Tab::Accounts),
@@ -3876,13 +3897,13 @@ impl Gray {
             choice(
                 GIcon::Effort,
                 "/effort",
-                "Set thinking effort",
+                "Change effort",
                 Act::Run("effort"),
             ),
             choice(
                 GIcon::ExternalLink,
                 "/machines",
-                "Open another computer",
+                "Open another machine",
                 Act::Pick(Kinds::Machines),
             ),
             choice(GIcon::Search, "/find", "Find in chat", Act::Run("find")),
@@ -3899,6 +3920,7 @@ impl Gray {
                 out.push(extra);
             }
         }
+        out.sort_by(|a, b| a.title.cmp(&b.title));
         out
     }
 
@@ -3973,6 +3995,16 @@ impl Gray {
                     })
                     .collect();
                 out.sort_by_key(|c| c.icon != GIcon::Check);
+                let conv = self.conv_at(0);
+                if conv.blank() && worktree::of(&conv.cwd).is_none() {
+                    let icon = if conv.isolate {
+                        GIcon::Check
+                    } else {
+                        GIcon::Plus
+                    };
+                    let about = "Without your edits";
+                    out.push(choice(icon, "New worktree", about, Act::Isolate));
+                }
                 out
             }
             Kinds::Models => {
@@ -4526,6 +4558,7 @@ impl Gray {
         if kind == Kinds::Everything {
             self.load_older(cx);
         }
+        self.near = false;
         if kind == Kinds::Folders && self.picker.is_none() {
             self.settle_place();
         }
@@ -4560,7 +4593,7 @@ impl Gray {
                 Kinds::Folders => "Folder",
                 Kinds::Extra => "Folder to add",
                 Kinds::Branches => "Branch",
-                Kinds::Machines => "Machine, or user@host",
+                Kinds::Machines => "user@host",
                 Kinds::Roam => "Folder on the machine",
                 Kinds::Password => "Password",
                 Kinds::TextFonts | Kinds::CodeFonts => "Font",
@@ -4783,6 +4816,13 @@ impl Gray {
                     let id = self.trail[to].clone();
                     self.show_session(0, &id, window, cx)
                 }
+            }
+            Act::Isolate => {
+                let key = self.talks[0].key;
+                if let Some(conv) = self.by_key(key) {
+                    conv.isolate = !conv.isolate;
+                }
+                cx.notify();
             }
             Act::Branch(name, create) => {
                 if self.branch.as_ref() == Some(&name) {
@@ -5480,8 +5520,6 @@ impl Gray {
         }
         self.sync(cx);
         let talk = &mut self.talks[side];
-        talk.composer
-            .update(cx, |c, cx| c.set_placeholder("Message", window, cx));
         talk.slack = px(0.);
         talk.place = None;
         talk.list.set_follow_mode(FollowMode::Tail);
@@ -5631,6 +5669,11 @@ impl Gray {
     ) {
         self.at = side;
         let key = self.talks[side].key;
+        let command = self.conv().queued.get(q).is_some_and(|p| p.command);
+        if command && !self.typed_in(side, cx).trim().is_empty() {
+            let said = "Send or clear the message in the box first.";
+            return window.push_notification(Notification::new().message(said), cx);
+        }
         self.conv_mut().recall(&[q], Back::Edit);
         if let Some(prompt) = self.unsent(q) {
             self.put_back(key, vec![prompt], window, cx);

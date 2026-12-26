@@ -67,11 +67,12 @@ impl Gray {
                 row
             })
             .collect();
-        out.push(choice(
+        let custom = choice(
             GIcon::Plus,
             "Custom server".into(),
             Act::Connect(String::new()),
-        ));
+        );
+        out.insert(0, custom);
         out
     }
 
@@ -248,6 +249,7 @@ impl Gray {
         }
         self.joining = None;
         self.wanted_lane = Some(text_of(&row, "provider"));
+        self.catalog = Value::Null;
         self.picker = None;
         self.open_picker(Kinds::Models, window, cx);
     }

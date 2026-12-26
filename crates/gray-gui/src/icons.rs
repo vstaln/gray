@@ -40,6 +40,7 @@ macro_rules! icons {
 }
 
 icons! {
+    Account "account",
     Archive "archive",
     ArrowDown "arrow-down",
     ArrowUp "arrow-up",

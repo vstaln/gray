@@ -191,12 +191,7 @@ impl Gray {
             false => Act::Machine(at.clone()),
         };
         let mut seen = HashSet::new();
-        let mut out = vec![choice(
-            GIcon::FolderOpen,
-            "Browse".into(),
-            String::new(),
-            browse,
-        )];
+        let mut out = Vec::new();
         for session in &self.sessions {
             let cwd = &session.cwd;
             let (machine, path) = match remote::split(cwd) {
@@ -220,19 +215,21 @@ impl Gray {
                 Act::Folder(cwd.clone()),
             ));
         }
+        out.push(choice(
+            GIcon::FolderOpen,
+            "Browse".into(),
+            String::new(),
+            browse,
+        ));
         out
     }
 
     pub fn place_kind(kind: Kinds) -> bool {
-        matches!(
-            kind,
-            Kinds::Folders | Kinds::Machines | Kinds::Roam | Kinds::Password
-        )
+        matches!(kind, Kinds::Folders | Kinds::Roam | Kinds::Password)
     }
 
     pub fn place_at(&self, kind: Kinds) -> &str {
         match kind {
-            Kinds::Machines => ADD,
             Kinds::Folders => &self.machines.at,
             _ => self.machines.roam.as_ref().map_or("", |r| &r.machine),
         }
@@ -270,7 +267,7 @@ impl Gray {
         cx: &mut Context<Self>,
     ) {
         let names = self.machines.list.keys().map(String::as_str);
-        let places: Vec<&str> = [""].into_iter().chain(names).chain([ADD]).collect();
+        let places: Vec<&str> = [""].into_iter().chain(names).collect();
         let now = self.place_at(kind);
         let at = places.iter().position(|p| *p == now).unwrap_or(0) as isize;
         let next = places[(at + by).rem_euclid(places.len() as isize) as usize].to_string();
@@ -309,7 +306,7 @@ impl Gray {
             entry(name, name, GIcon::SquareTerminal, state)
         });
         let machines: Vec<_> = machines.collect();
-        let here = entry("", "This computer", GIcon::SquareTerminal, None);
+        let here = entry("", "This machine", GIcon::SquareTerminal, None);
         let add = entry(ADD, "Add a machine", GIcon::Plus, None);
         lanes_column(ink).child(here).children(machines).child(add)
     }
@@ -320,7 +317,7 @@ impl Gray {
         let me = cx.weak_entity();
         let title = match place.as_deref() {
             None => "All chats".to_string(),
-            Some("") => "This computer".to_string(),
+            Some("") => "This machine".to_string(),
             Some(name) => name.to_string(),
         };
         let icon = Icon::new(GIcon::ChevronDown);
@@ -347,7 +344,7 @@ impl Gray {
                 };
                 let mut menu = menu
                     .item(show("All chats", None))
-                    .item(show("This computer", Some(String::new())));
+                    .item(show("This machine", Some(String::new())));
                 for name in &names {
                     menu = menu.item(show(name, Some(name.clone())));
                 }

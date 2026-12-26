@@ -1705,6 +1705,17 @@ impl Gray {
                 menu
             }));
         }
+        if self.settings.is_some() {
+            tabs = tabs.child(
+                h_flex()
+                    .h_full()
+                    .flex_none()
+                    .px(px(14.))
+                    .bg(ink.page)
+                    .text_color(ink.text)
+                    .child("Settings"),
+            );
+        }
         let seat = if over_art {
             ink.page.opacity(0.6)
         } else {
@@ -3422,6 +3433,9 @@ impl Gray {
                                         .when(!slash, |s| s.flex_none().max_w(relative(share)))
                                         .when(agents, |s| s.w(px(190.)))
                                         .truncate()
+                                        .when(matches!(choice.act, Act::Folder(_)), |s| {
+                                            s.text_ellipsis_start()
+                                        })
                                         .text_size(ink.size(12.))
                                         .text_color(ink.mute)
                                         .child(choice.detail.clone()),
@@ -3510,6 +3524,55 @@ impl Gray {
             .children(logo)
             .child(div().min_w_0().truncate().child(label))
             .on_click(cx.listener(move |this, _, window, cx| this.open_picker(kind, window, cx)))
+    }
+
+    fn place_picker(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let picker = self.picker.as_ref()?;
+        if !self.near || self.at != side {
+            return None;
+        }
+        let room = (self.span(side) - 56.).clamp(200., self.prefs.width().1);
+        let folders = picker.kind == Kinds::Folders;
+        let panel = h_flex()
+            .items_start()
+            .w(px(room.min(if folders { 620. } else { 460. })))
+            .when(folders, |s| s.h(px(380.)))
+            .border(ink.edge)
+            .border_color(ink.line)
+            .rounded(ink.round)
+            .bg(ink.frame)
+            .overflow_hidden()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .when(folders, |s| {
+                s.child(self.place_column(picker.kind, ink, cx))
+            })
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .when(folders, |s| s.h_full())
+                    .child(
+                        div()
+                            .flex_none()
+                            .px(px(6.))
+                            .pt(px(8.))
+                            .child(self.search_row(picker.kind, ink, cx)),
+                    )
+                    .children(self.choices_list(cx)),
+            );
+        let menu = anchored()
+            .anchor(Anchor::BottomLeft)
+            .snap_to_window_with_margin(px(8.))
+            .child(risen(("place-in", side), panel, ink.moves));
+        Some(
+            div()
+                .absolute()
+                .top(px(-8.))
+                .left_0()
+                .child(deferred(menu).with_priority(1))
+                .into_any_element(),
+        )
     }
 
     fn model_menu(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -4519,6 +4582,7 @@ impl Gray {
         let branch = self.branch.clone().filter(|_| side == 0);
         let branch = branch.filter(|_| worktree::of(&conv.cwd).is_none());
         h_flex()
+            .relative()
             .pb(px(8.))
             .gap(px(4.))
             .child(crate::editor::menu(
@@ -4536,11 +4600,13 @@ impl Gray {
                     .child(Icon::new(GIcon::ChevronDown).size(px(12.)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.at = side;
-                        this.open_picker(Kinds::Folders, window, cx)
+                        this.open_picker(Kinds::Folders, window, cx);
+                        this.near = true;
                     })),
                 conv.cwd.clone(),
                 cx,
             ))
+            .children(self.place_picker(side, &ink, cx))
             .when_some(branch, |s, branch| {
                 s.child(
                     h_flex()
@@ -4554,7 +4620,8 @@ impl Gray {
                                 .hover(|s| s.bg(ink.hover))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.at = 0;
-                                    this.open_picker(Kinds::Branches, window, cx)
+                                    this.open_picker(Kinds::Branches, window, cx);
+                                    this.near = true;
                                 }))
                         })
                         .bg(ink.page.opacity(0.6))
@@ -4928,7 +4995,7 @@ impl Gray {
         if picker.kind == Kinds::Themes {
             return self.gallery(cx);
         }
-        if matches!(picker.kind, Kinds::Efforts | Kinds::Models) {
+        if self.near || matches!(picker.kind, Kinds::Efforts | Kinds::Models) {
             return Some(
                 div()
                     .absolute()

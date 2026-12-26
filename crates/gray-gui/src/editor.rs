@@ -135,7 +135,7 @@ impl Gray {
         }
         if !(asked(path) || preferred(path) || known(path)) {
             complain(
-                "No editor was found. Set VISUAL to your editor's command and restart Gray.".into(),
+                "No editor was found. Install one, such as VS Code or Zed, then try again.".into(),
                 window,
                 cx,
             );

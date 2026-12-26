@@ -111,7 +111,7 @@ impl Gray {
         }
         let roomy = room >= 820.;
         let inbox = self.inbox();
-        let mut column = v_flex().w_full().max_w(px(920.)).pb(ink.gap(48.));
+        let mut column = v_flex().w_full().max_w(px(760.)).pb(ink.gap(48.));
         let waiting = inbox.waiting.iter().filter_map(|k| self.known(*k));
         for (i, conv) in waiting.enumerate() {
             if i == 0 {

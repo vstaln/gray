@@ -208,11 +208,11 @@ fn problem(machine: &str, said: &str, ended: Option<ExitStatus>) -> Problem {
     if said.contains("Host key verification failed") {
         let Some(print) = fingerprint(machine) else {
             return lasting(format!(
-                "This computer does not know {machine} yet. Run ssh {machine} once in a terminal, check its key and accept it."
+                "This machine does not know {machine} yet. Run ssh {machine} once in a terminal, check its key and accept it."
             ));
         };
         return lasting(format!(
-            "This computer has not connected to {machine} before. Its key is {print}. Continue only if this is your machine."
+            "This machine has not connected to {machine} before. Its key is {print}. Continue only if {machine} is yours."
         ))
         .cured(Cure::Trust(print));
     }
@@ -269,7 +269,7 @@ impl Line {
             .spawn()
             .map_err(|e| match e.kind() {
                 std::io::ErrorKind::NotFound => {
-                    failed("ssh is not installed on this computer.".into())
+                    failed("ssh is not installed on this machine.".into())
                 }
                 _ => failed(format!("ssh did not start: {e}")),
             })?;

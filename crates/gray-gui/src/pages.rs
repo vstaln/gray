@@ -45,7 +45,7 @@ struct Edit {
     argv: Vec<String>,
     input: Entity<TextareaState>,
     was: String,
-    _enter: Option<Subscription>,
+    _typed: Subscription,
 }
 
 #[derive(Default)]
@@ -57,7 +57,7 @@ pub struct Pages {
     sure: Option<String>,
     edit: Option<Edit>,
     typed: BTreeMap<(String, Vec<String>), String>,
-    unfolded: BTreeSet<String>,
+    pub unfolded: BTreeSet<String>,
     sub: Option<Page>,
     strips: BTreeMap<(String, String), Value>,
     stale: BTreeSet<(String, String)>,
@@ -739,19 +739,23 @@ impl Gray {
             input
         });
         input.update(cx, |input, cx| input.focus(window, cx));
-        let _enter = fresh.then(|| {
-            cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { shift: false, .. } = ev {
-                    this.page_keep(true, window, cx);
+        let _typed = cx.subscribe_in(
+            &input,
+            window,
+            move |this, _, ev: &InputEvent, window, cx| match ev {
+                InputEvent::PressEnter { shift: false, .. } if fresh => {
+                    this.page_keep(true, window, cx)
                 }
-            })
-        });
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            },
+        );
         self.pages.edit = Some(Edit {
             page,
             argv,
             input,
             was: text,
-            _enter,
+            _typed,
         });
         cx.notify();
     }
@@ -856,11 +860,12 @@ impl Gray {
         let save = action["save"].as_str().unwrap_or("Save").to_string();
         let start = edit.argv.join(" ");
         let busy = self.pages.busy.iter().any(|key| key.starts_with(&start));
+        let empty = edit.input.read(cx).value().trim().is_empty();
         let press = |name: String, keep: bool, cx: &mut Context<Self>| {
             Button::new(SharedString::from(format!("{at}-{name}")))
                 .small()
                 .label(name)
-                .disabled(busy)
+                .disabled(busy || keep && empty)
                 .on_click(cx.listener(move |this, _, window, cx| this.page_keep(keep, window, cx)))
         };
         Some(
@@ -917,6 +922,13 @@ impl Gray {
                 _ => Act::PageDo(page.into(), argv, asks.is_none()),
             }
         };
+        if let Act::PageEdit(_, argv, ..) = &act
+            && let Some(edit) = &self.pages.edit
+            && edit.page == page
+            && edit.argv == *argv
+        {
+            return None;
+        }
         let off = action["disabled"] == true || self.pages.busy.contains(&key) && !key.is_empty();
         let button = Button::new(SharedString::from(format!("{at}-{label}")))
             .small()

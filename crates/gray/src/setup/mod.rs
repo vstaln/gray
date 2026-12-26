@@ -181,6 +181,13 @@ pub(crate) fn plain_thinking_levels() -> &'static [(&'static str, &'static str)]
     &THINKING_LEVELS[..modes.unwrap_or(THINKING_LEVELS.len())]
 }
 
+pub fn warm_unknown_context(config: &Config) {
+    let known = |m: &str| context::known_context_window(m).is_some();
+    if !config.uses_plugin_credentials() && config.model.as_deref().is_some_and(|m| !known(m)) {
+        warm_model_context_cache(config);
+    }
+}
+
 pub fn warm_model_context_cache(config: &Config) {
     let base = config.base_url.clone();
     let key = config.api_key.clone();

@@ -98,21 +98,16 @@ pub const COMMANDS: [Command; 50] = [
         "steps",
         "Show or fold the last steps",
         "secondary-shift-s",
-        GIcon::SquareTerminal,
+        GIcon::Eye,
     ),
     command(
         "fold-steps",
         "Show or fold all steps",
         "secondary-shift-o",
-        GIcon::SquareTerminal,
-    ),
-    command(
-        "setup",
-        "Worktree setup command…",
-        "",
-        GIcon::SquareTerminal,
+        GIcon::Eye,
     ),
     command("add-folder", "Add folder to project", "", GIcon::Folder),
+    command("setup", "Worktree setup command…", "", GIcon::Tasks),
     command("subagents", "Subagents", "", GIcon::Bot),
     command("find", "Find in chat", "secondary-f", GIcon::Search),
     command("history", "Earlier messages", "secondary-r", GIcon::Clock),
@@ -129,7 +124,7 @@ pub const COMMANDS: [Command; 50] = [
         "",
         GIcon::ArrowDown,
     ),
-    command("accounts", "Switch account", "", GIcon::Bot),
+    command("accounts", "Switch account", "", GIcon::Account),
     command("spend", "Open Spend", "", GIcon::Chart),
     command("usage", "Context used", "", GIcon::Chart),
     command("limits", "Subscription usage", "", GIcon::Clock),
@@ -149,6 +144,20 @@ pub const COMMANDS: [Command; 50] = [
     command("restart", "Restart Gray", "", GIcon::Refresh),
     command("quit", "Quit", "secondary-q", GIcon::Close),
 ];
+
+pub const GROUPS: [&str; 4] = ["Chats", "Messages", "Window", "Commands and plugins"];
+
+pub fn group(id: &str) -> usize {
+    match id {
+        "main" | "inbox" | "search" | "new" | "close" | "reopen" | "next-tab" | "previous-tab"
+        | "next" | "previous" | "find" | "history" | "undo" | "copy-chat" | "export-chat"
+        | "fork-chat" | "steps" | "fold-steps" => 0,
+        "folder" | "model" | "effort" | "accounts" | "stash" | "stashed" | "stop" | "jobs"
+        | "background" | "subagents" => 1,
+        id if COMMANDS.iter().any(|c| c.id == id) => 2,
+        _ => 3,
+    }
+}
 
 pub struct Shortcut {
     pub id: String,
@@ -267,7 +276,7 @@ pub const MESSAGE_BOX: [Part; 8] = [
     part("attach", "Attach button"),
     part("model", "Model"),
     part("effort", "Effort"),
-    fixed(GAP, "Empty space"),
+    fixed(GAP, "Where the right side starts"),
     Part {
         id: "limits",
         title: "Subscription use",
@@ -275,15 +284,15 @@ pub const MESSAGE_BOX: [Part; 8] = [
     },
     part("context", "Context use"),
     part("plugin_buttons", "Plugin buttons"),
-    fixed("send", "Send button"),
+    fixed("send", "Send button position"),
 ];
 
 pub const AROUND: [Part; 6] = [
-    fixed("widget", "Plugin widget"),
+    fixed("widget", "Plugin widget position"),
     part("worktree", "Worktree line"),
     part("subagents", "Subagents line"),
     part("jobs", "Background jobs line"),
-    fixed("message_box", "Message box"),
+    fixed("message_box", "Message box position"),
     part("status", "Status line"),
 ];
 

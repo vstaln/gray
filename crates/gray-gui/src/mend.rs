@@ -138,7 +138,7 @@ fn public_key() -> Result<String, String> {
         .arg(&fresh)
         .stdin(Stdio::null())
         .output();
-    open(&fresh).ok_or_else(|| "An SSH key could not be made on this computer.".into())
+    open(&fresh).ok_or_else(|| "An SSH key could not be made on this machine.".into())
 }
 
 fn sign_in(machine: &str, password: &str) -> Result<(), String> {
@@ -210,7 +210,7 @@ fn install(machine: &str) -> Result<Option<Next>, String> {
     }
     Ok(Some(Next {
         text: format!(
-            "Gray is installed on {machine}, but it has no model to use there. You can copy the API keys saved on this computer. Subscription logins are not copied."
+            "Gray is installed on {machine}, but it has no model to use there. You can copy the API keys saved on this machine. Subscription logins are not copied."
         ),
         cures: vec![Cure::Share, Cure::Skip],
     }))

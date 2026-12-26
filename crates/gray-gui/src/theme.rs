@@ -537,7 +537,8 @@ pub fn derive(seed: Seed) -> Shade {
         .find(|c| contrast(*c, page) >= 7.)
         .unwrap_or(end);
     let grey = |much| mix(page, text, much);
-    let (code, frame, pick) = (grey(0.045), grey(0.09), grey(0.12));
+    let code = grey(if end == 0 { 0.06 } else { 0.045 });
+    let (frame, pick) = (grey(0.09), grey(0.12));
     let accent = reach(seed.accent, &[page, pick], text, 3.);
     let mut on_accent = if contrast(page, accent) > contrast(text, accent) {
         page

@@ -450,6 +450,9 @@ impl Gray {
             );
         }
         let (key, on) = (conv.key, conv.isolate);
+        if !on && side == 0 && self.branch.is_some() {
+            return None;
+        }
         let button = chip()
             .id(("new-worktree", side))
             .flex_none()

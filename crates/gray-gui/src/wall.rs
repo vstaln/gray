@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -73,7 +73,7 @@ impl Gray {
             .or_else(|| self.skin(worn_dark(cx)).cloned())
     }
 
-    fn wall(&self, cx: &App) -> Option<(Wallpaper, Source)> {
+    pub fn wall(&self, cx: &App) -> Option<(Wallpaper, Source)> {
         if self.prefs.plain() {
             return None;
         }
@@ -365,23 +365,11 @@ impl Gray {
                     cx.notify();
                 }))
         });
-        let buttons = h_flex()
-            .gap(px(4.))
-            .child(
-                Button::new("choose-picture")
-                    .ghost()
-                    .small()
-                    .label("Choose a picture")
-                    .on_click(cx.listener(|this, _, window, cx| this.choose_wall(window, cx))),
-            )
-            .child(
-                Button::new("theme-from-picture")
-                    .ghost()
-                    .small()
-                    .label("Make a theme from it")
-                    .disabled(self.studio.is_some() || self.wall(cx).is_none())
-                    .on_click(cx.listener(|this, _, window, cx| this.theme_from_wall(window, cx))),
-            );
+        let buttons = Button::new("choose-picture")
+            .ghost()
+            .small()
+            .label("Choose a picture")
+            .on_click(cx.listener(|this, _, window, cx| this.choose_wall(window, cx)));
         let over = cx.theme().primary;
         let mut out = v_flex()
             .id("wallpapers")
@@ -499,7 +487,7 @@ impl Gray {
         .detach();
     }
 
-    fn theme_from_wall(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn theme_from_wall(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((paper, source)) = self.wall(cx) else {
             return;
         };

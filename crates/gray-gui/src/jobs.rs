@@ -173,7 +173,9 @@ impl Gray {
         let jobs = &self.conv_at(side).jobs;
         if jobs.list.is_empty() {
             let said = match jobs.refused {
-                true => "This version of Gray cannot list background jobs",
+                true => {
+                    "This version of Gray cannot list background jobs. Update Gray to see them."
+                }
                 false => "No background jobs",
             };
             return div()

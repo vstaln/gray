@@ -194,8 +194,8 @@ fn list(chats: &[Chat]) -> Value {
     json!({
         "version": 1,
         "title": "Projects",
+        "about": "Chats in a project share its instructions and files.",
         "sections": [{
-            "text": "Chats in a project share its instructions and files.",
             "rows": rows,
             "empty": "No projects yet",
         }],
@@ -261,6 +261,7 @@ fn show(name: &str, chats: &[Chat]) -> Result<Value, String> {
                 "title": "Instructions",
                 "id": "rules",
                 "text": rules,
+                "empty": if rules.is_empty() { "Every chat in the project reads these." } else { "" },
                 "actions": write,
             },
             {
