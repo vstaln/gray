@@ -1,9 +1,9 @@
 use std::borrow::Borrow;
 use std::fmt;
-use std::hash::{DefaultHasher, Hasher};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
-use crate::message::{ChatRequest, Message, ToolDef};
+use crate::message::{ChatRequest, ContentBlock, Message, ToolDef};
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Fingerprint {
@@ -47,6 +47,148 @@ impl std::io::Write for HashWriter {
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
     }
+}
+
+fn hash_json_value(v: &serde_json::Value, h: &mut impl Hasher) {
+    match v {
+        serde_json::Value::Null => 0u8.hash(h),
+        serde_json::Value::Bool(b) => {
+            1u8.hash(h);
+            b.hash(h);
+        }
+        serde_json::Value::Number(n) => {
+            2u8.hash(h);
+            if let Some(u) = n.as_u64() {
+                0u8.hash(h);
+                u.hash(h);
+            } else if let Some(i) = n.as_i64() {
+                1u8.hash(h);
+                i.hash(h);
+            } else if let Some(f) = n.as_f64() {
+                2u8.hash(h);
+                f.to_bits().hash(h);
+            }
+        }
+        serde_json::Value::String(s) => {
+            3u8.hash(h);
+            s.hash(h);
+        }
+        serde_json::Value::Array(arr) => {
+            4u8.hash(h);
+            arr.len().hash(h);
+            for item in arr {
+                hash_json_value(item, h);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            5u8.hash(h);
+            map.len().hash(h);
+            for (k, val) in map {
+                k.hash(h);
+                hash_json_value(val, h);
+            }
+        }
+    }
+}
+
+fn hash_block(block: &ContentBlock, h: &mut impl Hasher) {
+    match block {
+        ContentBlock::Text { text } => {
+            0u8.hash(h);
+            text.hash(h);
+        }
+        ContentBlock::Image { media_type, data } => {
+            1u8.hash(h);
+            media_type.hash(h);
+            data.hash(h);
+        }
+        ContentBlock::Media {
+            media_type,
+            data,
+            fallback,
+        } => {
+            2u8.hash(h);
+            media_type.hash(h);
+            data.hash(h);
+            fallback.len().hash(h);
+            for fb in fallback {
+                hash_block(fb, h);
+            }
+        }
+        ContentBlock::ToolUse {
+            id,
+            name,
+            args,
+            thought_signature,
+        } => {
+            3u8.hash(h);
+            id.hash(h);
+            name.hash(h);
+            hash_json_value(args, h);
+            if let Some(ts) = thought_signature {
+                1u8.hash(h);
+                ts.signature.hash(h);
+                ts.model.hash(h);
+            } else {
+                0u8.hash(h);
+            }
+        }
+        ContentBlock::ToolResult {
+            id,
+            content,
+            is_error,
+            elapsed_ms,
+        } => {
+            4u8.hash(h);
+            id.hash(h);
+            content.hash(h);
+            is_error.hash(h);
+            elapsed_ms.hash(h);
+        }
+        ContentBlock::Thinking {
+            text,
+            encrypted_content,
+            item_id,
+            model,
+        } => {
+            5u8.hash(h);
+            text.hash(h);
+            encrypted_content.hash(h);
+            item_id.hash(h);
+            model.hash(h);
+        }
+        ContentBlock::StructuredInput {
+            protocol,
+            version,
+            kind,
+            payload,
+        } => {
+            6u8.hash(h);
+            protocol.hash(h);
+            version.hash(h);
+            kind.hash(h);
+            hash_json_value(payload, h);
+        }
+    }
+}
+
+fn hash_message(message: &Message, seed: u64) -> u64 {
+    let mut h = DefaultHasher::new();
+    seed.hash(&mut h);
+    message.role.hash(&mut h);
+    message.injected.hash(&mut h);
+    message.content.len().hash(&mut h);
+    for block in &message.content {
+        hash_block(block, &mut h);
+    }
+    h.finish()
+}
+
+fn message_sig(message: &Message) -> (u64, u64) {
+    (
+        hash_message(message, 0x9e37_79b9_7f4a_7c15),
+        hash_message(message, 0xbf58_476d_1ce4_e5b9),
+    )
 }
 
 fn digest<T: serde::Serialize + ?Sized>(value: &T) -> u64 {
@@ -172,7 +314,7 @@ pub struct PrefixGuard {
     expected: Option<&'static str>,
     system: Option<(String, u64)>,
     tools: Option<(Vec<ToolDef>, u64)>,
-    messages: Vec<(Message, u64)>,
+    messages: Vec<((u64, u64), u64)>,
 }
 
 impl PrefixGuard {
@@ -204,14 +346,11 @@ impl PrefixGuard {
 
     fn next_fingerprint(&mut self, model_id: &str, req: &ChatRequest) -> Fingerprint {
         for (i, message) in req.messages.iter().enumerate() {
-            if self
-                .messages
-                .get(i)
-                .is_some_and(|(seen, _)| seen == message)
-            {
+            let sig = message_sig(message);
+            if self.messages.get(i).is_some_and(|(seen, _)| *seen == sig) {
                 continue;
             }
-            let entry = (message.clone(), digest(message));
+            let entry = (sig, digest(message));
             match self.messages.get_mut(i) {
                 Some(slot) => *slot = entry,
                 None => self.messages.push(entry),
