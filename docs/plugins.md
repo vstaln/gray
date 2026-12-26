@@ -294,9 +294,9 @@ button stand out. `badge` is the number beside the sidebar row. When it rises
 while the app is in the background, `notice` is sent as a notification. `seen`
 runs when the page is opened. Every call must finish within 20 seconds.
 
-With `"place": "settings"` the page is drawn inside the plugin's own section
-under Settings, Plugins, and gets no sidebar row. It only runs while that
-section is open. On any page, `"fold": true` on a section with a `title` starts
+With `"place": "settings"` the page is drawn where the plugin is opened on the
+Plugins page, and gets no sidebar row. It only runs while that is open. On any
+page, `"fold": true` on a section with a `title` starts
 it closed, and an action with `"edit": "current text"` opens a text box and adds
 what was typed to the end of `argv`. The box stays open if the command fails.
 
@@ -305,6 +305,108 @@ can answer `{"version": 1, "strip": {"icon": "check", "title": "Goal", "count":
 "2 of 5", "step": "Now: tests", "rows": [], "actions": []}}`, drawn as a folded
 strip above the message box. With `"chat_in": "general"` it is only asked for the
 General chat.
+
+### Other places
+
+`place` puts a page somewhere else in the window. All of them are drawn from the
+same JSON.
+
+| `place` | Where | Session and folder |
+| --- | --- | --- |
+| none | a page with a row in the sidebar | none, home folder |
+| `settings` | inside the plugin on the Plugins page | none, home folder |
+| `settings:general`, `settings:layout`, `settings:appearance`, `settings:accounts` | at the end of that tab of Settings, under the plugin's name | none, home folder |
+| `sidebar` | a folded section under the chat list | none, home folder |
+| `pane` | a tab in the side pane | those of the chat |
+| `welcome` | under the message box of an empty chat | those of the chat |
+| `reply` | one line under the last finished reply: `about` and `actions` | those of the chat |
+
+"Those of the chat" means that `GRAY_SESSION_ID` is set, once the chat has one,
+and that the program runs in the chat's folder. A chat on another machine runs
+it in the home folder. A `reply` page is asked once for each reply, when it ends
+or when an old chat is opened. The others run only while they can be seen. One
+that fails, hangs or prints something else shows nothing. Only a `pane` tab says
+so, because you opened it yourself. `badge`, `notice` and `seen` belong to
+sidebar pages.
+
+`"message": 3` on a row or an action jumps to your third message in the chat.
+
+A `composer_actions` entry can have a `place` too. `"message"` puts it in the
+menu of each message and gives it that message's text on stdin. `"command"`
+lists it in the palette (Ctrl+K). Anything it prints goes into the message box.
+
+Everyone can hide or move all of these under Settings, Layout, or by id,
+`plugin.<plugin>.<id>`, with `show` and `order` in `settings.json`.
+
+### Example: your messages in the side pane
+
+This one file lists what you wrote in the chat and jumps to a message when you
+click it. Save it as `gray-mine`, run `chmod +x gray-mine`, then
+`gray plugin install ./gray-mine`.
+
+```python
+#!/usr/bin/env python3
+import json, os, subprocess, sys
+
+MANIFEST = {
+    "name": "mine", "display_name": "My messages", "version": "0.1.0",
+    "protocol": "1.0", "tools": [], "hooks": [],
+    "pages": [{"id": "list", "title": "Mine", "icon": "message",
+               "place": "pane", "argv": ["page"]}],
+}
+
+def messages():
+    session = os.environ.get("GRAY_SESSION_ID")
+    if not session:
+        return []
+    ask = json.dumps({"type": "history", "id": 1, "session": session})
+    said = subprocess.run(["gray", "--stdio", "--bare"], input=ask + "\n",
+                          capture_output=True, text=True).stdout
+    for row in map(json.loads, said.splitlines()):
+        if row["type"] == "result":
+            return [i["text"] for i in row["items"] if i["kind"] == "user"]
+    return []
+
+if sys.argv[1:] == ["manifest"]:
+    print(json.dumps(MANIFEST))
+elif sys.argv[1:] == ["page"]:
+    rows = [{"id": str(n), "title": " ".join(text.split())[:80], "message": n}
+            for n, text in enumerate(messages(), 1)]
+    print(json.dumps({"version": 1, "sections": [
+        {"title": "Your messages", "empty": "Nothing sent yet.", "rows": rows}]}))
+else:
+    for line in sys.stdin:
+        ask = json.loads(line)
+        if ask.get("method") == "plugin/shutdown":
+            break
+        if "id" in ask:
+            known = ask["method"] == "plugin/manifest"
+            answer = {"result": MANIFEST} if known else {
+                "error": {"code": -32601, "message": "unknown method"}}
+            print(json.dumps({"id": ask["id"], **answer}), flush=True)
+```
+
+### Changing Gray's own look and layout
+
+The desktop app reads `~/.gray/gui/settings.json` again when it changes, so a
+plugin changes the theme, the sidebar or anything else listed in
+[customization.md](customization.md) by writing that file. Read it first and keep
+what you do not change, then replace it in one step:
+
+```python
+import json, os, pathlib
+
+path = pathlib.Path.home() / ".gray/gui/settings.json"
+prefs = json.loads(path.read_text()) if path.exists() else {}
+prefs.setdefault("show", {})["edits"] = False
+new = path.with_suffix(".new")
+new.write_text(json.dumps(prefs, indent=2))
+os.replace(new, path)
+```
+
+Which plugins are trusted and what they are allowed to do is not in this file.
+Only the person using Gray changes that, on the Plugins page or with
+`gray plugin`.
 
 ## Settings
 

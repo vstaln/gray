@@ -25,7 +25,8 @@ Read a file before changing it, change only the keys you need and keep the rest.
 | another look: colors, fonts, sizes, spacing, corners, icons, a picture | files below, no restart |
 | a part hidden, or the parts of the message box and the lines around it in another order | `show` and `order` in `settings.json` |
 | the sidebar or the side pane on the other side, other sidebar entries | `sidebar` and `pane` in `settings.json` |
-| a new sidebar page, a button in the message box, a strip above it, a setting | a plugin: `pages`, `composer_actions` and `settings` in its manifest |
+| a new sidebar page or section, a tab in the side pane, something under an empty chat or a reply, a section in Settings, a strip above the message box | a plugin: `pages` in its manifest, with a `place` |
+| a button in the message box, an entry in a message's menu or the palette, a setting | a plugin: `composer_actions` and `settings` in its manifest |
 | anything else in the window: a new kind of control, another message layout, moving the tabs | not possible from files or plugins; it means changing Gray's source, which is Rust with GPUI |
 
 The window is not a web page, so there is no CSS, HTML or JavaScript to add. A
@@ -130,7 +131,7 @@ alone.
 | `usage.account`, `usage.limit`, `usage.bar` | show the account's name (when there are several), the limit's name and the bar | `true` |
 | `usage.resets` | show the time until that limit resets | `false` |
 | `sidebar.side` | `left`, `right` | `left` |
-| `sidebar.items` | ordered list of `main` (one chat that always stays the same), `inbox`, `new`, `search`, `projects`, `plugins` or any slash command; what is left out is hidden | `main`, `new`, `search` |
+| `sidebar.items` | ordered list of `main` (one chat that always stays the same), `inbox`, `new`, `search`, `projects`, `plugins` or any slash command; what is left out is hidden | `main`, `new`, `search`, `plugins` |
 | `sidebar.group` | `date`, `project`, `none` | `date` |
 | `sidebar.icons` | icons beside the sidebar items | `true` |
 | `sidebar.files` | show the files of the open folder below the sessions | `false` |
@@ -189,6 +190,12 @@ by itself with its id, such as `plugin.voice.dictate`; `plugin_buttons` holds
 the others. Name only the parts to move: a part left out keeps its usual place
 after the parts that come before it, so nothing disappears by accident. To hide
 a part, use `show`.
+
+What plugins add has its own lists: `order.sidebar`, `order.welcome`,
+`order.reply`, `order.message` and `order.command` hold ids like
+`plugin.voice.dictate`. `order.pane` holds those together with the tabs
+`changes`, `file`, `browser`, `jobs` and `widget`. `"show": {"plugin.voice.dictate": false}`
+hides one.
 
 ### Colors
 
@@ -426,8 +433,9 @@ its title bar to move it.
 Unsent drafts and unread marks survive a restart; they are kept in
 `~/.gray/gui/unsent.json`.
 
-The Plugins page turns plugins on and off and shows the `settings` each one
-declares in its manifest. The plugin named in `~/.gray/plugins/widgets.json`
+The Plugins page turns plugins on and off. Open a plugin there for its accounts,
+the `settings` it declares in its manifest, its pages, permissions, updates and
+removal. The plugin named in `~/.gray/plugins/widgets.json`
 draws above the composer, as it does in the terminal, or in the pane.
 
 ### Chats on another machine
