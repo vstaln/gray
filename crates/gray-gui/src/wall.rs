@@ -368,7 +368,7 @@ impl Gray {
         let buttons = Button::new("choose-picture")
             .ghost()
             .small()
-            .label("Choose a picture")
+            .label("Choose a picture or video")
             .on_click(cx.listener(|this, _, window, cx| this.choose_wall(window, cx)));
         let over = cx.theme().primary;
         let mut out = v_flex()
@@ -378,17 +378,19 @@ impl Gray {
             .child(row("Your own picture", buttons, ink));
         if let Some(own) = &own {
             out = out
-                .child(row(
-                    "Drawn",
-                    self.options(
-                        vec!["art_drawn"],
-                        if own.dithered { "dithered" } else { "plain" },
-                        &[("Plain", "plain"), ("Dithered", "dithered")],
+                .when(!own.moves(), |s| {
+                    s.child(row(
+                        "Drawn",
+                        self.options(
+                            vec!["art_drawn"],
+                            if own.dithered { "dithered" } else { "plain" },
+                            &[("Plain", "plain"), ("Dithered", "dithered")],
+                            ink,
+                            cx,
+                        ),
                         ink,
-                        cx,
-                    ),
-                    ink,
-                ))
+                    ))
+                })
                 .child(row(
                     "Position",
                     self.options(
@@ -467,6 +469,9 @@ impl Gray {
             }
             let bytes = Bytes::File(path.clone(), None);
             if hexart::open(&bytes).is_none() {
+                if crate::film::is(&path) {
+                    return Err(crate::film::MISSING.into());
+                }
                 return Err(format!("{name} is not a picture Gray can open."));
             }
             let raw = bytes.read().ok_or(format!("{name} could not be read."))?;

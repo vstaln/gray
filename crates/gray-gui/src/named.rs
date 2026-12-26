@@ -16,7 +16,7 @@ use crate::brands;
 use crate::icons::GIcon;
 use crate::math;
 use crate::remote;
-use crate::theme::ink;
+use crate::theme::{Ink, ink};
 
 const LONGEST: usize = 48;
 const PICTURES: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif"];
@@ -99,6 +99,90 @@ pub fn app_for(path: &Path) -> Option<PathBuf> {
     Some(folder.to_path_buf())
 }
 
+fn picture(found: &Found, size: f32, ink: &Ink) -> AnyElement {
+    let name = found.path.file_name().unwrap_or_default().to_string_lossy();
+    let end = ending(&found.path);
+    match brands::file(&name).filter(|_| !found.folder) {
+        Some((brand, color)) => brands::mark(brands::path(brand), size, ink)
+            .text_color(color)
+            .into_any_element(),
+        None => Icon::new(match end.as_str() {
+            _ if found.folder => GIcon::Folder,
+            end if PICTURES.contains(&end) => GIcon::Image,
+            end if FILMS.contains(&end) => GIcon::Film,
+            _ => GIcon::FileText,
+        })
+        .with_size(px(size))
+        .text_color(ink.mute)
+        .into_any_element(),
+    }
+}
+
+#[derive(Clone)]
+enum Target {
+    Site(Option<&'static str>),
+    File(Found),
+}
+
+struct Linked {
+    cwd: PathBuf,
+}
+
+fn site(url: &str) -> Option<Option<&'static str>> {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
+    let host = rest.split(['/', '?', '#', ':']).next()?;
+    let name = host.rsplit('.').nth(1).unwrap_or("");
+    Some(brands::server(name))
+}
+
+impl MarkdownPlugin for Linked {
+    fn name(&self) -> &str {
+        "linked"
+    }
+
+    fn parse(&self, node: &Node, _: &MarkdownParseContext<'_>) -> Option<MarkdownNode> {
+        let Node::Link(link) = node else {
+            return None;
+        };
+        match link.children.first()? {
+            Node::Text(_) | Node::Strong(_) | Node::Emphasis(_) => {}
+            Node::InlineCode(code) if find(&code.value, &self.cwd).is_none() => {}
+            _ => return None,
+        }
+        let target = match site(&link.url) {
+            Some(brand) => Target::Site(brand),
+            None if remote::far(&self.cwd) => return None,
+            None => Target::File(find(&link.url.replace("%20", " "), &self.cwd)?),
+        };
+        Some(MarkdownNode::new(self.name().to_string(), target))
+    }
+
+    fn render_inline(
+        &self,
+        node: &MarkdownNode,
+        context: &InlineRenderContext,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Option<InlineElement> {
+        let ink = ink(cx);
+        let size = f32::from(context.font_size());
+        let icon = match node.data::<Target>()? {
+            Target::Site(Some(brand)) => {
+                brands::mark(brands::path(brand), size, &ink).into_any_element()
+            }
+            Target::Site(None) => Icon::new(GIcon::Globe)
+                .with_size(px(size))
+                .text_color(ink.mute)
+                .into_any_element(),
+            Target::File(found) => picture(found, size, &ink),
+        };
+        let row = h_flex().h(px(size)).pr(px(4.)).cursor_pointer().child(icon);
+        Some(InlineElement::new(row).with_baseline(px(size * 0.85)))
+    }
+}
+
 impl MarkdownPlugin for Named {
     fn name(&self) -> &str {
         "named-file"
@@ -130,21 +214,7 @@ impl MarkdownPlugin for Named {
             false => said.to_string(),
         };
         let size = f32::from(context.font_size());
-        let end = ending(&found.path);
-        let icon = match brands::file(&name).filter(|_| !found.folder) {
-            Some((brand, color)) => brands::mark(brands::path(brand), size, &ink)
-                .text_color(color)
-                .into_any_element(),
-            None => Icon::new(match end.as_str() {
-                _ if found.folder => GIcon::Folder,
-                end if PICTURES.contains(&end) => GIcon::Image,
-                end if FILMS.contains(&end) => GIcon::Film,
-                _ => GIcon::FileText,
-            })
-            .with_size(px(size))
-            .text_color(ink.mute)
-            .into_any_element(),
-        };
+        let icon = picture(&found, size, &ink);
         let about = match found.path.strip_prefix(home()) {
             Ok(rest) => format!("~/{}", rest.display()),
             Err(_) => found.path.display().to_string(),
@@ -170,7 +240,7 @@ impl MarkdownPlugin for Named {
 
 pub fn extensions(cwd: Option<&Path>) -> MarkdownExtensions {
     static MADE: Mutex<Option<HashMap<PathBuf, MarkdownExtensions>>> = Mutex::new(None);
-    let Some(cwd) = cwd.filter(|cwd| !remote::far(cwd)) else {
+    let Some(cwd) = cwd else {
         return math::extensions();
     };
     let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
@@ -179,11 +249,16 @@ pub fn extensions(cwd: Option<&Path>) -> MarkdownExtensions {
         .or_insert_with(|| {
             let mut hasher = DefaultHasher::new();
             cwd.hash(&mut hasher);
-            math::extensions()
-                .plugin(Named {
+            let linked = math::extensions().plugin(Linked {
+                cwd: cwd.to_path_buf(),
+            });
+            let all = match remote::far(cwd) {
+                true => linked,
+                false => linked.plugin(Named {
                     cwd: cwd.to_path_buf(),
-                })
-                .parser_revision(hasher.finish())
+                }),
+            };
+            all.parser_revision(hasher.finish())
         })
         .clone()
 }

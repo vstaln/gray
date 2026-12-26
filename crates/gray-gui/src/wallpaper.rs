@@ -159,6 +159,10 @@ impl Wallpaper {
             .filter(|p| p.is_file())
     }
 
+    pub fn moves(&self) -> bool {
+        self.data.is_none() && crate::film::is(Path::new(&self.picture))
+    }
+
     pub fn is_picture(&self) -> bool {
         self.data.is_some() || self.file().is_some()
     }
@@ -185,7 +189,7 @@ impl Wallpaper {
         let known = POSITIONS.iter().find(|p| p.0 == self.position);
         Some(Source::Picture {
             bytes,
-            dithered: self.dithered,
+            dithered: self.dithered && !self.moves(),
             at: known.map_or((0.5, 0.5), |p| p.1),
         })
     }
@@ -224,6 +228,12 @@ impl Wallpaper {
     }
 
     pub fn embed(&mut self) -> Result<(), String> {
+        if self.moves()
+            && let Some(path) = self.file()
+        {
+            let still = crate::film::still(&path).and_then(|i| crate::hexart::jpeg(i, 75));
+            self.data = Some(Arc::new(still.ok_or(crate::film::MISSING)?));
+        }
         let Some(bytes) = self.data.take().or_else(|| {
             self.file()
                 .and_then(|p| std::fs::read(p).ok())
@@ -244,8 +254,15 @@ impl Wallpaper {
 }
 
 pub fn shelve(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
-    let kind = image::guess_format(bytes).map_err(|_| "This is not a picture Gray can open.")?;
-    let end = kind.extensions_str().first().copied().unwrap_or("png");
+    let end = match crate::film::kind(bytes) {
+        Some(end) => end,
+        None => image::guess_format(bytes)
+            .map_err(|_| "This is not a picture Gray can open.")?
+            .extensions_str()
+            .first()
+            .copied()
+            .unwrap_or("png"),
+    };
     let save = || -> std::io::Result<PathBuf> {
         std::fs::create_dir_all(dir)?;
         let place = |n: usize| match n {

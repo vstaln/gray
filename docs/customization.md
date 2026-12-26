@@ -303,7 +303,7 @@ object with these keys:
 
 | Key | Values | Default |
 | --- | --- | --- |
-| `picture` | `athena`, `saturn`, `glitch`, `horizon`, `victory`, `none`, or an image file in `~/.gray/themes` such as `nightfall.jpg` (PNG, JPEG, WebP, GIF or BMP) | |
+| `picture` | `athena`, `saturn`, `glitch`, `horizon`, `victory`, `none`, or an image file in `~/.gray/themes` such as `nightfall.jpg` (PNG, JPEG, WebP, GIF or BMP) or a video (MP4 or WebM) | |
 | `drawn` | `plain`, or `dithered` like Gray's own art; for image files | `plain` |
 | `strength` | 5 to 100 | 75 in a dark theme, 35 in a light one |
 | `position` | the part that stays in view: `center`, `top`, `bottom`, `left`, `right`, `top left`, `top right`, `bottom left`, `bottom right` | `center` |
@@ -496,6 +496,10 @@ is appended per turn.
 `art_drawn`, `art_strength` and `art_position` say how it is shown, with the values that `drawn`, `strength` and `position` have in a theme.
 
 Settings > Appearance shows them all. Choose a picture there, or drop one on the page; a copy is kept in `~/.gray/gui/wallpapers`. Collections of pictures come from wallpaper packs, which are folders in `~/.gray/wallpapers`, each with a `pack.json`; Gray itself ships none. "Make a theme from it" takes a dark and a light theme from the colors of the picture and opens them for you to change and save.
+
+A video or an animated GIF plays in a loop, without sound. This needs `ffmpeg`. It stops while the window is in the background and when Motion is off. `art_fps` is how many frames a second are drawn, from 1 to 60; the default is 15, and fewer use less power.
+
+In a `pack.json`, a picture has a `url` to download it from, or a `file` that lies beside the `pack.json`.
 
 `art_in_chats` keeps the same picture behind an open chat: `dimmed` or `off`.
 

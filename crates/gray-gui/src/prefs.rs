@@ -633,6 +633,11 @@ impl Prefs {
         Some(out)
     }
 
+    pub fn art_fps(&self) -> f32 {
+        let said = self.at(&["art_fps"]).as_f64().unwrap_or(15.);
+        (said as f32).clamp(1., 60.)
+    }
+
     pub fn strength(&self) -> Option<f32> {
         let said = self.at(&["art_strength"]).as_f64()?;
         Some((said as f32).clamp(STRENGTH.0, STRENGTH.1))

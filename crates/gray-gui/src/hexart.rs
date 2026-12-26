@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Cursor;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::*;
 use image::codecs::jpeg::JpegEncoder;
@@ -13,6 +13,8 @@ use image::imageops::{FilterType, resize};
 use image::metadata::Orientation;
 use image::{DynamicImage, Frame, ImageDecoder, ImageReader, RgbaImage};
 
+use crate::film::{self, Film};
+use crate::theme::ink;
 use crate::wallpaper::{Bytes, Source};
 pub use plate::tints;
 
@@ -47,6 +49,7 @@ struct Shelf {
     want: Option<Want>,
     shown: Option<Shown>,
     work: Option<Task<()>>,
+    seen: Option<async_channel::Sender<()>>,
 }
 
 #[derive(Default)]
@@ -106,8 +109,13 @@ fn paint(
         exact,
     };
     ask(slot, &want, window, cx);
+    let playing = !exact && ink(cx).moves && window.is_window_active();
     let shelves = cx.global::<Shelves>();
-    let own = shelves.0.get(&slot).and_then(|shelf| shelf.shown.as_ref());
+    let shelf = shelves.0.get(&slot);
+    if let Some(seen) = shelf.and_then(|s| s.seen.as_ref()).filter(|_| playing) {
+        let _ = seen.try_send(());
+    }
+    let own = shelf.and_then(|shelf| shelf.shown.as_ref());
     let Some(shown) = own.or_else(|| {
         let mut shown = shelves.0.values().filter_map(|shelf| shelf.shown.as_ref());
         shown.find(|shown| shown.want.source == want.source)
@@ -140,12 +148,16 @@ fn ask(slot: usize, want: &Want, window: &mut Window, cx: &mut App) {
     }
     shelf.want = Some(want.clone());
     shelf.work = None;
+    shelf.seen = None;
     let had = shelf.shown.as_ref().map(|shown| &shown.want);
     if had == Some(want) {
         return;
     }
     let resized = had.is_some_and(|had| had.source == want.source);
     let want = want.clone();
+    let (seen, sight) = async_channel::bounded(1);
+    let film = want.film().filter(|_| !want.exact);
+    let (screen, view) = ((want.wide, want.high), window.current_view());
     let work = window.spawn(cx, async move |cx| {
         if resized {
             cx.background_executor().timer(SETTLE).await;
@@ -164,9 +176,80 @@ fn ask(slot: usize, want: &Want, window: &mut Window, cx: &mut App) {
             }
             window.refresh();
         });
+        if let Some((from, at)) = film {
+            play(slot, from, at, screen, view, sight, cx).await;
+        }
     });
     let shelf = cx.default_global::<Shelves>().0.entry(slot).or_default();
     shelf.work = Some(work);
+    shelf.seen = Some(seen);
+}
+
+impl Want {
+    fn film(&self) -> Option<(Bytes, (f32, f32))> {
+        match &self.source {
+            Source::Picture {
+                bytes: bytes @ Bytes::File(path, _),
+                at,
+                ..
+            } if film::is(path) => Some((bytes.clone(), *at)),
+            _ => None,
+        }
+    }
+}
+
+fn start(from: &Bytes, screen: (u32, u32), at: (f32, f32), fps: f32) -> Option<Film> {
+    let Bytes::File(path, _) = from else {
+        return None;
+    };
+    let still = open(from)?;
+    Film::open(path, (still.width(), still.height()), screen, at, fps)
+}
+
+async fn play(
+    slot: usize,
+    from: Bytes,
+    at: (f32, f32),
+    screen: (u32, u32),
+    view: EntityId,
+    sight: async_channel::Receiver<()>,
+    cx: &mut AsyncWindowContext,
+) {
+    let Ok(fps) = cx.update(|_, cx| ink(cx).fps) else {
+        return;
+    };
+    let gap = Duration::from_secs_f32(1. / fps);
+    let mut film = None;
+    let mut last = Instant::now();
+    while sight.recv().await.is_ok() {
+        let early = gap.saturating_sub(last.elapsed());
+        if !early.is_zero() {
+            cx.background_executor().timer(early).await;
+        }
+        last = Instant::now();
+        let (held, from) = (film.take(), from.clone());
+        let read = cx.background_spawn(async move {
+            let mut film = match held {
+                Some(film) => film,
+                None => start(&from, screen, at, fps)?,
+            };
+            let frame = film.next()?;
+            Some((film, frame))
+        });
+        let Some((held, frame)) = read.await else {
+            return;
+        };
+        film = Some(held);
+        let _ = cx.update(|window, cx| {
+            let shelf = cx.default_global::<Shelves>().0.entry(slot).or_default();
+            if let Some(shown) = &mut shelf.shown {
+                let new = Arc::new(RenderImage::new(vec![Frame::new(frame)]));
+                let old = std::mem::replace(&mut shown.image, new);
+                cx.drop_image(old, Some(window));
+                cx.notify(view);
+            }
+        });
+    }
 }
 
 fn draw(want: &Want) -> Option<(Frame, Light)> {
@@ -245,7 +328,14 @@ pub fn open(bytes: &Bytes) -> Option<Arc<DynamicImage>> {
     if let Some((_, image)) = held.filter(|(from, _)| from == bytes) {
         return Some(image);
     }
-    let image = Arc::new(decode(&bytes.read()?)?);
+    let moving = match bytes {
+        Bytes::File(path, _) if film::is(path) => film::still(path),
+        _ => None,
+    };
+    let image = Arc::new(match moving {
+        Some(image) => image,
+        None => decode(&bytes.read()?)?,
+    });
     if let Ok(mut held) = OPENED.lock() {
         *held = Some((bytes.clone(), image.clone()));
     }
@@ -253,7 +343,11 @@ pub fn open(bytes: &Bytes) -> Option<Arc<DynamicImage>> {
 }
 
 pub fn shrunk(bytes: &[u8], quality: u8) -> Option<Vec<u8>> {
-    let image = DynamicImage::from(decode(bytes)?.into_rgb8());
+    jpeg(decode(bytes)?, quality)
+}
+
+pub fn jpeg(image: DynamicImage, quality: u8) -> Option<Vec<u8>> {
+    let image = DynamicImage::from(image.into_rgb8());
     let mut out = Cursor::new(Vec::new());
     let encoder = JpegEncoder::new_with_quality(&mut out, quality);
     image.write_with_encoder(encoder).ok()?;

@@ -45,12 +45,14 @@
 - **Another model can take over when a usage limit is reached.** List the models in order in Settings > Accounts. The list starts empty, so nothing switches unless you add one. Limited accounts can also switch before the limit where the plugin supports it.
 - **Move a long command to the background** in the desktop app with "Run in background" on the running step.
 - **Set the context limits from the message box in the desktop app.** Click the context figure to compact now, or to choose when a chat compacts and how large its context is.
+- **Wallpapers in the desktop app can move.** Choose a video or an animated GIF in Settings > Appearance, or install a pack of them. They need `ffmpeg`, and they stop while the window is in the background or when Motion is off.
 - **Math in replies is drawn in the desktop app.** Dollar amounts stay as text.
 - **Point at a link in a reply to see its address,** and search the list in Settings > Shortcuts.
 - **Steps that use a connected service show its logo in the desktop app**, for about 30 known names such as Neon, GitHub and Apify.
 - **Plugins can add to more of the desktop app:** a tab in the side pane, a section under the chat list, something under an empty chat or a reply, an entry in a message's menu or the palette, and a section in Settings. Settings > Layout hides and moves them.
 - **Plugins have their own page in the desktop app.** Open a plugin to sign in, switch accounts, see what is left of your usage and change its settings. A plugin made of several parts has a switch for each.
 - **A reply in the terminal ends with the files it changed,** and `/undo` puts them back.
+- **Links in replies have an icon.** Known sites such as GitHub show their logo, other sites a globe, and links to files the same icon as file names.
 
 ### Changed
 - **The desktop app does about half the drawing work while a chat is busy.**

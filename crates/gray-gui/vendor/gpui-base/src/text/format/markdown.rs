@@ -763,6 +763,20 @@ fn parse_paragraph(
     let parse_cx = MarkdownParseContext::new(source, cx.offset);
     if let Some(mut custom) = cx.markdown_extensions.parse_inline(node, &parse_cx) {
         custom.set_span(span);
+        if let Node::Link(link) = node
+            && custom.as_text().is_empty()
+        {
+            let mark = TextMark {
+                link: Some(LinkMark {
+                    url: link.url.clone().into(),
+                    title: link.title.clone().map(Into::into),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            paragraph.push(InlineNode::custom(custom).marks(vec![(0..0, mark.clone())]));
+            return merge_children_with_mark(source, paragraph, &link.children, mark, cx);
+        }
         let custom = custom.with_inline_source(parse_cx.node_source(node).unwrap_or_default());
         let text = custom.as_text().to_string();
         paragraph.push(InlineNode::custom(custom));
