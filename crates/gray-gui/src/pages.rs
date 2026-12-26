@@ -1136,14 +1136,14 @@ impl Gray {
         let brand = said["logo"].as_str().filter(|name| brands::drawn(name));
         let icon = said["icon"].as_str().and_then(GIcon::named);
         let sign = match (brand, icon) {
-            (Some(name), _) => Some(brands::logo(Some(name), 18., ink)),
-            (None, Some(icon)) => Some(brands::mark(icon.path(), 18., ink).into_any_element()),
+            (Some(name), _) => Some(brands::logo(Some(name), 26.4, ink)),
+            (None, Some(icon)) => Some(brands::mark(icon.path(), 28.8, ink).into_any_element()),
             (None, None) => None,
         };
         let tile = sign.map(|sign| {
             h_flex()
                 .flex_none()
-                .size(px(36.))
+                .size(px(38.4))
                 .justify_center()
                 .rounded(px(8.))
                 .bg(ink.text.opacity(0.06))
