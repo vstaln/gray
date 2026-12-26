@@ -370,7 +370,7 @@ impl Gray {
     pub fn usage_options(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
         let flag = |key: &'static str| self.prefs.flag(&["usage", key], true);
         let mut out = v_flex().child(row(
-            "Show it",
+            "Show usage",
             self.switch("Show usage", vec!["usage", "shown"], flag("shown"), cx),
             ink,
         ));
@@ -404,7 +404,7 @@ impl Gray {
         };
         let counts = [("Left", "left"), ("Used", "used")];
         out.child(row(
-            "Count what is",
+            "Show usage as",
             self.options(vec!["usage", "count"], count, &counts, ink, cx),
             ink,
         ))
@@ -424,7 +424,7 @@ impl Gray {
             ink,
         ))
         .child(row(
-            "Bar",
+            "Usage bar",
             self.switch("Usage bar", vec!["usage", "bar"], flag("bar"), cx),
             ink,
         ))
@@ -1110,6 +1110,9 @@ impl Gray {
         }
         out.when(self.accounts.list.is_empty(), |s| {
             s.child(nothing(self.no_accounts(), ink))
+                .when(!self.accounts.loading, |s| {
+                    s.child(crate::settings::browse(cx))
+                })
         })
     }
 

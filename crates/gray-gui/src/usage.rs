@@ -238,9 +238,15 @@ impl Usage {
         let context = format!("{} of {}", tokens(self.used), tokens(self.window));
         let mut rows = vec![
             ("Context", context),
-            ("Full", format!("{:.0}%", self.full() * 100.)),
+            (
+                "Used",
+                match self.full() * 100. {
+                    full if full > 0. && full < 1. => "<1%".into(),
+                    full => format!("{full:.0}%"),
+                },
+            ),
         ];
-        rows.extend(self.cached.map(|c| ("From cache", format!("{c:.1}%"))));
+        rows.extend(self.cached.map(|c| ("Cached", format!("{c:.1}%"))));
         if self.misses > 0 {
             rows.push(("Cache misses", self.misses.to_string()));
             let cost = match self.rebilled >= 0.01 {
@@ -352,13 +358,13 @@ impl Gray {
                         figure()
                             .gap(px(6.))
                             .text_color(color)
-                            .child(ring(full as f32, on.line, fill_color))
+                            .child(ring(full as f32, on.mute.opacity(0.35), fill_color))
                             .child(context),
                     )
                     .children(
                         usage
                             .cached
-                            .map(|c| figure().child(format!("{c:.1}% cache"))),
+                            .map(|c| figure().child(format!("{c:.1}% cached"))),
                     )
                     .children(timer),
             );

@@ -26,7 +26,7 @@ impl Render for Flash {
         let ink = ink(cx);
         div()
             .absolute()
-            .top(px(48.))
+            .top(px(92.))
             .left_0()
             .right_0()
             .flex()

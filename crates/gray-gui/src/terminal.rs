@@ -20,10 +20,10 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
-use crate::app::{Conv, Gray, Run};
+use crate::app::{Act, Conv, Gray, Run, TIGHT};
 use crate::icons::GIcon;
 use crate::remote;
-use crate::theme::{ink, px};
+use crate::theme::{ink, px, scale};
 
 const PAD: f32 = 12.;
 const DARK: [u32; 16] = [
@@ -915,8 +915,13 @@ impl Gray {
         let away = std::mem::take(&mut self.home);
         let conv = self.conv();
         let (key, cwd) = (conv.key, conv.cwd.clone());
+        let full = f32::from(window.viewport_size().width) / scale();
+        let covered = full < TIGHT && self.pane.is_some() && !self.choosing();
+        if covered {
+            self.act(Act::Unpane, window, cx);
+        }
         if let Some(drawer) = &mut self.conv_mut().drawer {
-            drawer.open = away || !drawer.open;
+            drawer.open = away || covered || !drawer.open;
             if drawer.open {
                 let focus = drawer.terminal.read(cx).focus.clone();
                 focus.focus(window, cx);
@@ -979,6 +984,7 @@ impl Gray {
                 .max_h(relative(0.7))
                 .border_t_1()
                 .border_color(ink.line)
+                .bg(ink.page)
                 .child(drawer.terminal.clone())
                 .child(
                     div()

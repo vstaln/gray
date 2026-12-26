@@ -593,6 +593,10 @@ impl Gray {
         }
     }
 
+    pub fn finds(&self, side: usize) -> bool {
+        self.find.as_ref().is_some_and(|f| f.side == side)
+    }
+
     pub fn find_bar(&self, side: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
         let find = self.find.as_ref().filter(|f| f.side == side)?;
         let ink = ink(cx);

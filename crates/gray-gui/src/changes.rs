@@ -504,7 +504,7 @@ impl Gray {
                     }),
                 );
         }
-        let (me, hovering) = (cx.weak_entity(), cx.weak_entity());
+        let (me, hovering, noting) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
         let draft = self.review.draft.as_ref();
         let input = draft.map(|d| d.input.clone());
         let place = draft.map(|d| {
@@ -540,11 +540,39 @@ impl Gray {
                 if on.position().is_none() {
                     return div().children(confirm.as_ref().map(|c| c(window, cx)));
                 }
-                div().children(
-                    input
-                        .as_ref()
-                        .map(|i| Textarea::new(i).appearance(false).text_size(size)),
-                )
+                let (keep, drop) = (noting.clone(), noting.clone());
+                v_flex().children(input.as_ref().map(|i| {
+                    v_flex()
+                        .child(Textarea::new(i).appearance(false).text_size(size))
+                        .child(
+                            h_flex()
+                                .justify_end()
+                                .gap(px(6.))
+                                .p(px(6.))
+                                .child(
+                                    Button::new("note-drop")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Cancel")
+                                        .on_click(move |_, window, cx| {
+                                            let _ = drop
+                                                .update(cx, |this, cx| this.close_note(window, cx));
+                                        }),
+                                )
+                                .child(
+                                    Button::new("note-keep")
+                                        .primary()
+                                        .xsmall()
+                                        .label("Comment")
+                                        .on_click(move |_, window, cx| {
+                                            let _ = keep.update(cx, |this, cx| {
+                                                this.keep_note(cx);
+                                                this.close_note(window, cx);
+                                            });
+                                        }),
+                                ),
+                        )
+                }))
             });
         div()
             .flex_1()
@@ -613,7 +641,8 @@ impl Gray {
                     Button::new("edit")
                         .ghost()
                         .xsmall()
-                        .label("Open in editor")
+                        .icon(GIcon::Compose)
+                        .tooltip("Open in editor")
                         .on_click(move |_, window, cx| {
                             let act = Act::Edit(path.clone());
                             let _ = me.update(cx, |this, cx| this.act(act, window, cx));
@@ -626,8 +655,13 @@ impl Gray {
             if turn || (!far && entries.is_empty()) {
                 return row;
             }
-            let button = |id: &'static str, title: &'static str| {
-                Button::new(id).ghost().xsmall().label(title).disabled(busy)
+            let button = |id: &'static str, icon: GIcon, title: &'static str| {
+                Button::new(id)
+                    .ghost()
+                    .xsmall()
+                    .icon(icon)
+                    .tooltip(title)
+                    .disabled(busy)
             };
             let conflict = entries.iter().any(|(_, e)| e.conflict);
             let picked = |staged: bool| {
@@ -641,17 +675,20 @@ impl Gray {
                 .when(far || !stage.is_empty(), |s| {
                     let me = me.clone();
                     let title = if conflict { "Mark resolved" } else { "Stage" };
-                    s.child(button("stage", title).on_click(move |_, window, cx| {
+                    let icon = if conflict { GIcon::Check } else { GIcon::Plus };
+                    s.child(button("stage", icon, title).on_click(move |_, window, cx| {
                         let work = Work::Stage(stage.clone());
                         let _ = me.update(cx, |this, cx| this.work(work, window, cx));
                     }))
                 })
                 .when(!unstage.is_empty(), |s| {
                     let me = me.clone();
-                    s.child(button("unstage", "Unstage").on_click(move |_, window, cx| {
-                        let work = Work::Unstage(unstage.clone());
-                        let _ = me.update(cx, |this, cx| this.work(work, window, cx));
-                    }))
+                    s.child(button("unstage", GIcon::Minus, "Unstage").on_click(
+                        move |_, window, cx| {
+                            let work = Work::Unstage(unstage.clone());
+                            let _ = me.update(cx, |this, cx| this.work(work, window, cx));
+                        },
+                    ))
                 });
             if entries.iter().any(|(_, e)| e.fixed) {
                 return row;
@@ -670,7 +707,7 @@ impl Gray {
             let at = file.path().clone();
             let me = me.clone();
             row.child(
-                button("discard", "Discard")
+                button("discard", GIcon::Undo, "Discard")
                     .disabled(busy || asking || stopped.is_some())
                     .tooltip(stopped.unwrap_or("Discard changes"))
                     .on_click(move |_, window, cx| {
@@ -977,7 +1014,15 @@ impl Gray {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .child(Input::new(&input).small().aria_label("Commit message")),
+                                    .rounded(ink.round)
+                                    .border_1()
+                                    .border_color(ink.line)
+                                    .child(
+                                        Input::new(&input)
+                                            .small()
+                                            .appearance(false)
+                                            .aria_label("Commit message"),
+                                    ),
                             )
                             .child(
                                 Button::new("stage-all")

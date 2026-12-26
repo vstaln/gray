@@ -70,6 +70,17 @@ fn matches(find: &str, texts: &[&str]) -> bool {
     texts.iter().any(|t| t.to_lowercase().contains(find))
 }
 
+pub fn browse(cx: &mut Context<Gray>) -> Div {
+    h_flex().child(
+        Button::new("browse-plugins")
+            .label("Browse plugins")
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.act(Act::Tab(Tab::Plugins), window, cx);
+                this.act(Act::Shelf(true), window, cx);
+            })),
+    )
+}
+
 pub fn nothing(said: &'static str, ink: &Ink) -> Div {
     div().py(ink.gap(28.)).text_color(ink.mute).child(said)
 }
@@ -176,10 +187,13 @@ impl Gray {
             .child(step("−", -by))
             .child(
                 div()
-                    .w(px(28.))
+                    .w(px(40.))
                     .text_center()
                     .text_color(ink.text)
-                    .child(format!("{size}")),
+                    .child(match key {
+                        "zoom" | "art_strength" => format!("{size}%"),
+                        _ => format!("{size}"),
+                    }),
             )
             .child(step("+", by))
     }
@@ -213,13 +227,19 @@ impl Gray {
     }
 
     fn tile(&self, skin: &Skin, on: bool, ink: &Ink, cx: &mut Context<Self>) -> impl IntoElement {
+        let ring = cx.theme().ring;
         let act = skin.wear();
         let edge = if on { ink.text } else { hex(skin.shade.line) };
         v_flex()
             .id(SharedString::from(format!("theme-{}", skin.id)))
-            .w(px(156.))
+            .w(px(161.))
             .gap(px(6.))
             .cursor_pointer()
+            .tab_index(0)
+            .border_1()
+            .border_color(transparent_black())
+            .focus_visible(|s| s.border_color(ring))
+            .hover(|s| s.opacity(0.85))
             .on_click(cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)))
             .child(miniature(skin, self.wall_of(skin), 104., edge))
             .child(
@@ -273,7 +293,11 @@ impl Gray {
             );
         }
         for (name, state) in &self.swatches {
-            let title = titled(name);
+            let title = match *name {
+                "side" => "Sidebar".into(),
+                "code" => "Code blocks".into(),
+                name => titled(name),
+            };
             colors = colors.child(
                 h_flex()
                     .gap(px(8.))
@@ -318,7 +342,7 @@ impl Gray {
                 ink,
             ))
             .child(row(
-                "Text",
+                "Font",
                 h_flex()
                     .gap(px(8.))
                     .child(self.font(Kinds::TextFonts, self.prefs.text_font(), ink, cx))
@@ -422,7 +446,7 @@ impl Gray {
             ))
             .when(!plain, |s| {
                 s.child(row(
-                    "Behind chats",
+                    "Wallpaper behind chats",
                     self.options(
                         vec!["art_in_chats"],
                         if self.prefs.art_in_chats() {
@@ -440,7 +464,7 @@ impl Gray {
             .when(worn.is_some() || !looks().is_empty(), |s| {
                 s.child(row("Saved look", picker, ink))
             })
-            .child(row("Save the current look", save, ink))
+            .child(row("Save this look", save, ink))
             .when(self.prefs.differs(), |s| {
                 s.child(row(
                     reset,
@@ -769,7 +793,7 @@ impl Gray {
                 .cursor_pointer()
                 .hover(|s| s.bg(ink.hover))
                 .child(match keys {
-                    _ if live => "Press keys".into(),
+                    _ if live => "Press keys, or Esc".into(),
                     Some(keys) => keys,
                     None => "None".into(),
                 })
@@ -901,7 +925,6 @@ impl Gray {
                     h_flex()
                         .w(relative(0.5))
                         .min_w(px(300.))
-                        .flex_grow(1.)
                         .min_h(ink.row(60.))
                         .px(px(12.))
                         .gap(px(14.))
@@ -1162,7 +1185,10 @@ impl Gray {
             true => "No plugins installed",
             false => "No plugins found",
         };
-        out.when(!any, |s| s.child(nothing(none, ink)))
+        out.when(!any, |s| {
+            s.child(nothing(none, ink))
+                .when(self.plugins.is_empty(), |s| s.child(browse(cx)))
+        })
     }
 
     pub fn settings(&self, hidden: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -1214,13 +1240,10 @@ impl Gray {
                     .items_start()
                     .px(px(24.))
                     .pb(px(32.))
-                    .child(
-                        body.w_full()
-                            .max_w(px(match tab == Tab::Plugins && self.shelf {
-                                true => 820.,
-                                false => 680.,
-                            })),
-                    ),
+                    .child(body.w_full().max_w(px(match tab == Tab::Plugins {
+                        true => 820.,
+                        false => 680.,
+                    }))),
             )
             .when(tab == Tab::Plugins, |s| {
                 s.children(

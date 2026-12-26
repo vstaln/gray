@@ -90,8 +90,12 @@ fn counts(added: usize, removed: usize, ink: &Ink) -> Div {
     h_flex()
         .flex_none()
         .gap(px(8.))
-        .child(div().text_color(ink.add).child(format!("+{added}")))
-        .child(div().text_color(ink.del).child(format!("−{removed}")))
+        .when(added > 0 || removed == 0, |s| {
+            s.child(div().text_color(ink.add).child(format!("+{added}")))
+        })
+        .when(removed > 0, |s| {
+            s.child(div().text_color(ink.del).child(format!("−{removed}")))
+        })
 }
 
 impl Gray {
@@ -167,7 +171,17 @@ impl Gray {
                 .gap(px(10.))
                 .px(px(12.))
                 .py(px(3.))
-                .child(div().flex_1().min_w_0().truncate().child(file.0.clone()))
+                .child({
+                    let (dir, name) = match file.0.rsplit_once('/') {
+                        Some((dir, name)) => (format!("{dir}/"), name.to_string()),
+                        None => (String::new(), file.0.clone()),
+                    };
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().min_w_0().truncate().child(dir))
+                        .child(div().flex_none().max_w_full().truncate().child(name))
+                })
                 .child(counts(file.1, file.2, ink))
                 .when(side == 0, |s| {
                     s.cursor_pointer()

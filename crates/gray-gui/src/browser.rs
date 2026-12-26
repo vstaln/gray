@@ -17,7 +17,7 @@ use crate::icons::GIcon;
 use crate::prefs::{read_object, write_object};
 use crate::theme::{ink, px};
 
-const MISSING: &str = "Install Chrome, Chromium, Edge or Brave to browse here";
+const MISSING: &str = "Install Chrome, Chromium, Edge or Brave, then reopen this panel";
 const LONGEST: usize = 500;
 const DESCRIBE: &str = r#"function() {
     const el = this.nodeType === 1 ? this : this.parentElement;
@@ -1194,7 +1194,13 @@ impl Browser {
                     .bg(ink.page)
                     .border(ink.edge)
                     .border_color(ink.line)
-                    .child(Input::new(&self.address).appearance(false).small().p_0()),
+                    .child(
+                        Input::new(&self.address)
+                            .appearance(false)
+                            .small()
+                            .p_0()
+                            .disabled(matches!(self.state, State::Missing)),
+                    ),
             )
             .child(
                 button("add-page", GIcon::Clip, "Add to message")
@@ -1305,8 +1311,15 @@ impl Render for Browser {
                 .child(said)
         };
         let body = match &self.state {
-            State::Missing => note(MISSING.into()).into_any_element(),
-            State::Starting => note("Starting the browser".into()).into_any_element(),
+            State::Missing => note(MISSING.into())
+                .child(
+                    Button::new("get-browser")
+                        .small()
+                        .label("Get Chrome")
+                        .on_click(|_, _, cx| cx.open_url("https://www.google.com/chrome/")),
+                )
+                .into_any_element(),
+            State::Starting => note("Starting the browser…".into()).into_any_element(),
             State::Stopped(why) => note(why.clone())
                 .child(
                     Button::new("restart-browser")

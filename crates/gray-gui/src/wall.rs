@@ -198,7 +198,7 @@ impl Gray {
                 hexart::preview(slot, source).into_any_element()
             }
         });
-        self.wall_tile(name, shown, on, ink)
+        self.wall_tile(name, shown, on, ink, cx)
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.set_global(Coming::default());
                 this.act(Act::Set(vec!["art"], value.clone()), window, cx)
@@ -212,15 +212,22 @@ impl Gray {
         shown: Option<AnyElement>,
         on: bool,
         ink: &Ink,
+        cx: &App,
     ) -> Stateful<Div> {
+        let ring = cx.theme().ring;
         v_flex()
             .id(SharedString::from(format!("wall-{name}")))
-            .w(px(212.))
+            .w(px(218.))
             .gap(px(6.))
             .cursor_pointer()
+            .tab_index(0)
+            .border_1()
+            .border_color(transparent_black())
+            .focus_visible(|s| s.border_color(ring))
+            .hover(|s| s.opacity(0.85))
             .child(
                 div()
-                    .h(px(119.))
+                    .h(px(123.))
                     .overflow_hidden()
                     .border_2()
                     .border_color(if on { ink.text } else { ink.line })
@@ -257,7 +264,7 @@ impl Gray {
         };
         let slot = hexart::slot(&format!("wall {}", source.key()));
         let shown = hexart::preview(slot, source).into_any_element();
-        self.wall_tile(name, Some(shown), on || coming, ink)
+        self.wall_tile(name, Some(shown), on || coming, ink, cx)
             .id(picture.id.as_str())
             .tooltip(whole(picture.credit()))
             .on_click(
@@ -307,7 +314,7 @@ impl Gray {
         let mut cards = h_flex().flex_wrap().gap(px(12.)).pt(px(12.)).pb(px(8.));
         cards = cards.child(self.wall_card(
             &match ART.contains(&themed.picture.as_str()) {
-                true => format!("{}, from the theme", titled(&themed.picture)),
+                true => format!("{} (theme)", titled(&themed.picture)),
                 false => "The theme's own".into(),
             },
             None,
@@ -380,7 +387,7 @@ impl Gray {
             .id("wallpapers")
             .on_drag_move(cx.listener(|_, _: &DragMoveEvent<ExternalPaths>, _, cx| cx.notify()))
             .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(over.opacity(0.12)))
-            .child(row("Picture", buttons, ink));
+            .child(row("Your own picture", buttons, ink));
         if let Some(own) = &own {
             out = out
                 .child(row(
@@ -432,7 +439,7 @@ impl Gray {
                     .when(asked >= most && most < STRENGTH.1, |s| {
                         s.tooltip(whole("Any stronger and text on it is hard to read".into()))
                     })
-                    .child(row("Strength", steps, ink)),
+                    .child(row("Wallpaper strength", steps, ink)),
             )
         });
         Some(div().child(out.child(cards).children(more.map(|b| h_flex().child(b)))))

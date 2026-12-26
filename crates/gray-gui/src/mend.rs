@@ -195,7 +195,7 @@ fn install(machine: &str) -> Result<Option<Next>, String> {
     if !out.status.success() && !send(machine)? {
         return Err(match out.status.code() {
             Some(LACKING) => format!(
-                "Gray is installed on {machine}, but the public version cannot run chats from another computer yet. It needs version 0.3 or newer."
+                "Gray on {machine} is too old to run chats from here. Update it to 0.3 or newer."
             ),
             _ => format!("Gray could not be installed on {machine}. {}", last(&out)),
         });

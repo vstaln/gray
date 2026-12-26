@@ -610,6 +610,7 @@ pub struct Gray {
     pub previews: HashMap<String, (Option<crate::live::Stamp>, crate::live::Preview)>,
     pub tall: f32,
     pub unfolded: BTreeSet<PathBuf>,
+    pub tree_shut: bool,
     pub viewed: Option<(PathBuf, Shown)>,
     pub goto: Option<usize>,
     trail: Vec<String>,
@@ -1077,6 +1078,7 @@ impl Gray {
             tree_of: PathBuf::new(),
             tall: 0.,
             unfolded: BTreeSet::new(),
+            tree_shut: false,
             viewed: None,
             goto: None,
             _subs: subs,
@@ -3650,7 +3652,13 @@ impl Gray {
                         groups.push(choice.group);
                     }
                 }
-                found.sort_by_key(|(s, c)| (groups.iter().position(|g| *g == c.group), *s));
+                found.sort_by_key(|(s, c)| {
+                    (
+                        matches!(c.act, Act::Connect(_)),
+                        groups.iter().position(|g| *g == c.group),
+                        *s,
+                    )
+                });
                 picker.shown = found
                     .into_iter()
                     .take(200)
@@ -3807,7 +3815,10 @@ impl Gray {
             group: "",
             act,
         };
-        let commands = self.commands.iter().map(|(name, about)| {
+        let twice =
+            |name: &str| kind == Kinds::Everything && prefs::COMMANDS.iter().any(|c| c.id == name);
+        let commands = self.commands.iter().filter(|(name, _)| !twice(name));
+        let commands = commands.map(|(name, about)| {
             choice(
                 GIcon::SquareTerminal,
                 &format!("/{name}"),
@@ -3910,7 +3921,11 @@ impl Gray {
                         .any(|w| name.contains(w))
                 };
                 let mut names = cx.text_system().all_font_names();
-                names.retain(|n| !n.starts_with('.') && n != own);
+                names.retain(|n| {
+                    !n.starts_with('.')
+                        && n != own
+                        && !["D050000L", "Standard Symbols PS"].contains(&n.as_str())
+                });
                 names.sort_by_key(|n| (code && !mono(n), n != prefs::SERIF_FONT, n.to_lowercase()));
                 names.dedup();
                 std::iter::once((own.to_string(), None))
@@ -3997,7 +4012,7 @@ impl Gray {
                 };
                 let chats = self.sessions.iter().map(|s| {
                     choice(
-                        GIcon::Inbox,
+                        GIcon::Message,
                         &s.title,
                         &folder_name(&s.cwd),
                         Act::Open(s.id.clone()),
@@ -4430,7 +4445,7 @@ impl Gray {
         self.search.update(cx, |s, cx| {
             let hint = match kind {
                 Kinds::Connect => join_hint.as_str(),
-                Kinds::Models => "Model",
+                Kinds::Models => "Search models",
                 Kinds::Accounts => "Account",
                 Kinds::Efforts => "Effort",
                 Kinds::Folders => "Folder",
@@ -4444,10 +4459,11 @@ impl Gray {
                 Kinds::Bindable | Kinds::Placeable => "Command",
                 Kinds::Looks => "Look",
                 Kinds::Split => "Chat or panel",
-                Kinds::Subagents => "Subagent",
+                Kinds::Subagents => "Search subagents",
                 Kinds::Undo => "Undo to",
                 Kinds::History => "Earlier messages",
                 Kinds::Stash => "Stashed messages",
+                Kinds::Everything => "Search chats and commands",
                 _ => "Search",
             };
             s.set_placeholder(hint.to_string(), window, cx);

@@ -37,7 +37,12 @@ pub const VIEWS: [View; 8] = [
         GIcon::Inbox,
         &[Place::Sidebar, Place::Home],
     ),
-    view("new", "New", GIcon::Plus, &[Place::Sidebar, Place::Home]),
+    view(
+        "new",
+        "New chat",
+        GIcon::Plus,
+        &[Place::Sidebar, Place::Home],
+    ),
     view("search", "Search", GIcon::Search, &[Place::Sidebar]),
     view("plugins", "Plugins", GIcon::Plug, &[Place::Sidebar]),
     view("changes", "Changes", GIcon::Columns, &[Place::Pane]),

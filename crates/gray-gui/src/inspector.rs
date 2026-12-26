@@ -35,7 +35,7 @@ impl Gray {
             cx.notify();
             return;
         }
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Steer subagent…"));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Message subagent…"));
         let sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, window, cx| {
             if matches!(ev, InputEvent::PressEnter { .. }) {
                 this.steer_inspected(window, cx);
@@ -253,7 +253,7 @@ impl Gray {
                     .ghost()
                     .xsmall()
                     .child(Icon::new(GIcon::Close).size(px(13.)).text_color(ink.mute))
-                    .tooltip("Close inspector")
+                    .tooltip("Close")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.inspector = None;
                         cx.notify();
@@ -358,7 +358,7 @@ impl Gray {
                         .xsmall()
                         .disabled(insp.sending)
                         .child(Icon::new(GIcon::ArrowUp).size(px(13.)).text_color(ink.text))
-                        .tooltip("Steer subagent")
+                        .tooltip("Message subagent")
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.steer_inspected(window, cx);
                         })),

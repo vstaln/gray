@@ -119,7 +119,8 @@ impl Subagent {
             "running" | "completed" => "",
             _ => self.state(),
         };
-        let parts = [&self.model, state, &self.time];
+        let model = self.short_model();
+        let parts = [model.as_str(), state, &self.time];
         let parts: Vec<&str> = parts.into_iter().filter(|p| !p.is_empty()).collect();
         parts.join(", ")
     }
@@ -304,7 +305,7 @@ impl Gray {
             detail: s.brief(),
             group: match s.running {
                 true => "Working",
-                false => "Done",
+                false => "Finished",
             },
             act: Act::Subagent(s.run.clone()),
         };

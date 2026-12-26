@@ -270,8 +270,7 @@ impl Gray {
 
     pub fn tree_view(&self, cx: &mut Context<Self>) -> Div {
         let ink = ink(cx);
-        let open = self.prefs.flag(&["sidebar", "files"], false);
-        let turn = Act::Set(vec!["sidebar", "files"], Some(json!(!open)));
+        let open = !self.tree_shut;
         let chevron = |open: bool| {
             Icon::new(if open {
                 GIcon::ChevronDown
@@ -281,7 +280,7 @@ impl Gray {
             .size(px(12.))
             .text_color(ink.mute)
         };
-        if !open {
+        if !self.prefs.flag(&["sidebar", "files"], false) {
             return div();
         }
         let head = h_flex()
@@ -294,7 +293,10 @@ impl Gray {
             .text_size(ink.size(12.))
             .text_color(ink.mute)
             .hover(|s| s.text_color(ink.text))
-            .on_click(cx.listener(move |this, _, window, cx| this.act(turn.clone(), window, cx)))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.tree_shut = !this.tree_shut;
+                cx.notify();
+            }))
             .child(
                 div()
                     .min_w_0()

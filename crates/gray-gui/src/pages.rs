@@ -732,7 +732,7 @@ impl Gray {
         let typed = self.pages.typed.remove(&(page.clone(), argv.clone()));
         let input = cx.new(|cx| {
             let mut input = TextareaState::new(window, cx)
-                .auto_grow(2, 12)
+                .auto_grow(if names { 1 } else { 2 }, 12)
                 .submit_on_enter(fresh);
             input.set_placeholder(hint, window, cx);
             input.set_value(typed.unwrap_or_else(|| text.clone()), window, cx);

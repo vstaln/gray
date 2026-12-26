@@ -197,6 +197,7 @@ fn list(chats: &[Chat]) -> Value {
         "sections": [{
             "text": "Chats in a project share its instructions and files.",
             "rows": rows,
+            "empty": "No projects yet",
         }],
         "actions": [{
             "label": "New project",
@@ -276,7 +277,7 @@ fn show(name: &str, chats: &[Chat]) -> Result<Value, String> {
                 "empty": "Folders you add stay where they are.",
                 "actions": [{"label": "Add a folder", "argv": ["link", name], "pick": "folder"}],
             },
-            {"title": "Chats", "id": "chats", "rows": chats, "empty": "No chats yet."},
+            {"title": "Chats", "id": "chats", "rows": chats, "empty": "No chats yet"},
         ],
     }))
 }

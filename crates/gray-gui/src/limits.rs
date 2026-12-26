@@ -185,7 +185,9 @@ impl Gray {
         let line = match (&left, clock(back)) {
             (Some(left), Some(at)) => {
                 let then = match limit.carries_on {
-                    true => " Gray will continue by itself then, or sooner if another account is free.",
+                    true => {
+                        " Gray will continue by itself then, or sooner if another account is free."
+                    }
                     false => "",
                 };
                 format!("Back in {left}, {at}.{then}")

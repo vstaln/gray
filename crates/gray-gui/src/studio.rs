@@ -841,7 +841,10 @@ impl Studio {
         for (group, colors) in GROUPS {
             let rows: Vec<Div> = colors
                 .iter()
-                .filter(|(_, title)| {
+                .filter(|(name, title)| {
+                    if wanted.is_empty() && matches!(*name, "page" | "accent") {
+                        return false;
+                    }
                     group.to_lowercase().contains(&wanted) || title.to_lowercase().contains(&wanted)
                 })
                 .filter_map(|(name, title)| self.color(name, title, false, ink, cx))
@@ -1385,7 +1388,7 @@ impl Gray {
         let name = worn.map(|s| s.name.clone()).unwrap_or_default();
         vec![
             (
-                name,
+                format!("{name} theme"),
                 line()
                     .child(button(if own { "Edit" } else { "Edit a copy" }, Do::Edit))
                     .when(own, |s| {

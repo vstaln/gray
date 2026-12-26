@@ -468,87 +468,92 @@ impl Gray {
                 });
             }
         };
-        let line =
-            line.when_some(pull.clone(), |line, p| {
-                let state = match p.state.as_str() {
-                    "OPEN" if p.draft => "Draft",
-                    "OPEN" => "Open",
-                    "MERGED" => "Merged",
-                    _ => "Closed",
-                };
-                let mut sums = Vec::new();
-                for (n, word) in [
-                    (p.passed, "passed"),
-                    (p.failed.len(), "failed"),
-                    (p.running, "running"),
-                ] {
-                    if n > 0 {
-                        sums.push(format!("{n} {word}"));
-                    }
+        let line = line.when_some(pull.clone(), |line, p| {
+            let state = match p.state.as_str() {
+                "OPEN" if p.draft => "Draft",
+                "OPEN" => "Open",
+                "MERGED" => "Merged",
+                _ => "Closed",
+            };
+            let mut sums = Vec::new();
+            for (n, word) in [
+                (p.passed, "passed"),
+                (p.failed.len(), "failed"),
+                (p.running, "running"),
+            ] {
+                if n > 0 {
+                    sums.push(format!("{n} {word}"));
                 }
-                let (url, number) = (p.url.clone(), p.number);
-                let fix = format!(
-                    "Fix the failing checks on pull request #{number}: {}\n{url}",
-                    p.failed.join(", ")
-                );
-                let why = p
-                    .stuck
-                    .or(methods.is_empty().then_some("No merge method is allowed"));
-                line.child(
-                    h_flex()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .child(format!("#{number} {}", p.title)),
-                        )
-                        .child(div().flex_none().text_color(ink.mute).child(state)),
-                )
-                .when(!sums.is_empty(), |s| {
-                    s.child(
+            }
+            let (url, number) = (p.url.clone(), p.number);
+            let fix = format!(
+                "Fix the failing checks on pull request #{number}: {}\n{url}",
+                p.failed.join(", ")
+            );
+            let why = p
+                .stuck
+                .or(methods.is_empty().then_some("No merge method is allowed"));
+            line.child(
+                h_flex()
+                    .gap(px(8.))
+                    .child(
                         div()
-                            .text_color(if p.failed.is_empty() {
-                                ink.mute
-                            } else {
-                                ink.del
-                            })
-                            .child(sums.join(", ")),
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(format!("#{number} {}", p.title)),
                     )
-                })
-                .child(
-                    h_flex()
-                        .flex_wrap()
-                        .gap(px(8.))
-                        .child(Button::new("pr-open").small().label("Open").on_click(
-                            move |_, _, cx| {
+                    .child(div().flex_none().text_color(ink.mute).child(state)),
+            )
+            .when(!sums.is_empty(), |s| {
+                s.child(
+                    div()
+                        .text_color(if p.failed.is_empty() {
+                            ink.mute
+                        } else {
+                            ink.del
+                        })
+                        .child(sums.join(", ")),
+                )
+            })
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .child(
+                        Button::new("pr-open")
+                            .small()
+                            .label("Open on GitHub")
+                            .on_click(move |_, _, cx| {
                                 if url.starts_with("https://") {
                                     cx.open_url(&url);
                                 }
-                            },
-                        ))
-                        .when(open && unpushed, |s| {
-                            s.child(
-                                Button::new("pr-push")
-                                    .small()
-                                    .label("Push")
-                                    .disabled(busy)
-                                    .on_click(job(Job::Push)),
-                            )
-                        })
-                        .when(open && p.draft, |s| {
-                            s.child(
-                                Button::new("pr-ready")
-                                    .small()
-                                    .label("Ready for review")
-                                    .disabled(busy)
-                                    .on_click(job(Job::Ready(number))),
-                            )
-                        })
-                        .when(open && !p.failed.is_empty(), |s| {
-                            s.child(Button::new("pr-fix").small().label("Fix").on_click(
-                                cx.listener(move |this, _, window, cx| {
+                            }),
+                    )
+                    .when(open && unpushed, |s| {
+                        s.child(
+                            Button::new("pr-push")
+                                .small()
+                                .label("Push")
+                                .disabled(busy)
+                                .on_click(job(Job::Push)),
+                        )
+                    })
+                    .when(open && p.draft, |s| {
+                        s.child(
+                            Button::new("pr-ready")
+                                .small()
+                                .label("Ready for review")
+                                .disabled(busy)
+                                .on_click(job(Job::Ready(number))),
+                        )
+                    })
+                    .when(open && !p.failed.is_empty(), |s| {
+                        s.child(
+                            Button::new("pr-fix")
+                                .small()
+                                .label("Ask Gray to fix")
+                                .on_click(cx.listener(move |this, _, window, cx| {
                                     this.at = 0;
                                     let typed = this.typed_in(0, cx);
                                     let text = match typed.trim().is_empty() {
@@ -556,28 +561,28 @@ impl Gray {
                                         false => format!("{typed}\n\n{fix}"),
                                     };
                                     this.fill(&text, window, cx);
-                                }),
-                            ))
-                        })
-                        .when(open, |s| {
-                            let sha = p.sha.clone();
-                            s.child(
-                                Button::new("pr-merge")
-                                    .small()
-                                    .label("Merge")
-                                    .disabled(busy || why.is_some())
-                                    .when_some(why, |s, why| s.tooltip(why))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.review.pr.merging = Some((number, sha.clone()));
-                                        cx.notify();
-                                    })),
-                            )
-                        }),
-                )
-                .when_some(why.filter(|_| open), |s, why| {
-                    s.child(div().text_color(ink.mute).child(why))
-                })
-            });
+                                })),
+                        )
+                    })
+                    .when(open, |s| {
+                        let sha = p.sha.clone();
+                        s.child(
+                            Button::new("pr-merge")
+                                .small()
+                                .label("Merge")
+                                .disabled(busy || why.is_some())
+                                .when_some(why, |s, why| s.tooltip(why))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.review.pr.merging = Some((number, sha.clone()));
+                                    cx.notify();
+                                })),
+                        )
+                    }),
+            )
+            .when_some(why.filter(|_| open), |s, why| {
+                s.child(div().text_color(ink.mute).child(why))
+            })
+        });
         let asking = self.review.pr.merging.clone().filter(|_| open);
         let line = line.when_some(asking, |line, (number, sha)| {
             let into = pull.as_ref().map_or(&base, |p| &p.base);
@@ -601,11 +606,11 @@ impl Gray {
                                 cx.notify();
                             })),
                     )
-                    .children(methods.iter().map(|(label, flag)| {
+                    .children(methods.iter().enumerate().map(|(n, (label, flag))| {
                         let (top, branch) = (top.clone(), branch.clone());
                         let (remote, sha, flag) = (remote.clone(), sha.clone(), *flag);
                         Button::new(SharedString::from(*label))
-                            .primary()
+                            .when(n == 0, |b| b.primary())
                             .small()
                             .label(*label)
                             .disabled(busy)

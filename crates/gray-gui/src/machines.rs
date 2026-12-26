@@ -936,6 +936,7 @@ impl Gray {
         let add = Button::new("add-machine")
             .ghost()
             .small()
+            .icon(GIcon::Plus)
             .label("Add a machine")
             .on_click(
                 cx.listener(|this, _, window, cx| this.act(Act::Pick(Kinds::Machines), window, cx)),

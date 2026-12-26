@@ -61,7 +61,7 @@ fn parse(line: &str) -> Option<Result<Value, String>> {
         return Some(Ok(row));
     }
     Some(Err(
-        "This Gray speaks a different protocol. Update both.".into()
+        "The app and the gray command are different versions. Update both, then restart.".into(),
     ))
 }
 
