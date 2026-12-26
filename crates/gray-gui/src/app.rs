@@ -4994,7 +4994,12 @@ impl Gray {
                     conv.recall(&sent, Back::Edit);
                     conv.halting = conv.running;
                     conv.jumping = false;
+                    let (sent, unsent) = std::mem::take(&mut conv.queued)
+                        .into_iter()
+                        .partition(|p| p.sent);
+                    conv.queued = sent;
                     conv.post("interrupt", json!({"type": "interrupt"}));
+                    self.put_back(key, unsent, window, cx);
                 } else if conv.engine.is_some() {
                     self.lost(key, String::new(), window, cx);
                     self.conv_mut().trouble = None;
