@@ -2439,7 +2439,9 @@ fn completion_table<'a>(
     cache.table.as_ref()
 }
 
-pub(crate) fn command_entries() -> Vec<(String, String, Vec<(String, String)>)> {
+type CommandEntry = (String, String, Vec<(String, String)>);
+
+pub(crate) fn command_entries() -> Vec<CommandEntry> {
     if slash_commands_off() {
         return Vec::new();
     }

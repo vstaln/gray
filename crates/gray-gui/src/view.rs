@@ -493,8 +493,7 @@ fn mentioned_files(text: &str) -> Vec<String> {
                 end += 1;
             }
             let raw = &text[start..end];
-            let clean =
-                raw.trim_end_matches(|c: char| matches!(c, ',' | ';' | ')' | ']' | ':' | '.'));
+            let clean = raw.trim_end_matches([',', ';', ')', ']', ':', '.']);
             if !clean.is_empty()
                 && (clean.contains('/') || clean.contains('.'))
                 && !clean.starts_with("http")
