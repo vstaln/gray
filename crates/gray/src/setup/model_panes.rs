@@ -1502,10 +1502,13 @@ pub(crate) fn model_panes_loop(
     let committed = (|| -> anyhow::Result<PanesOutcome> {
         let saved = catalog::saved_config_locked();
         let saved_lists = SavedLists::load();
+        let mut dirty = true;
+        let mut seen = None;
         loop {
             if let Ok(up) = ollama_rx.try_recv()
                 && up != ollama
             {
+                dirty = true;
                 ollama = up;
                 let keep = row_provider(&rail, &rows, rail_sel).map(|p| p.item.id.clone());
                 (rail, keys) = ranked_rail(config, ollama, provider_index.as_ref());
@@ -1518,6 +1521,7 @@ pub(crate) fn model_panes_loop(
                     .min(rows.len().saturating_sub(1));
             }
             if let Ok(index) = index_rx.try_recv() {
+                dirty = true;
                 provider_index = index;
                 let keep = row_provider(&rail, &rows, rail_sel).map(|p| p.item.id.clone());
                 (rail, keys) = ranked_rail(config, ollama, provider_index.as_ref());
@@ -1531,6 +1535,7 @@ pub(crate) fn model_panes_loop(
             }
             logins.pump();
             while let Ok(job) = job_rx.try_recv() {
+                dirty = true;
                 let reload = match job {
                     Job::Login(Ok(_)) => {
                         portal = None;
@@ -1567,6 +1572,7 @@ pub(crate) fn model_panes_loop(
                 }
             }
             while let Ok((list_key, live)) = refresh_rx.try_recv() {
+                dirty = true;
                 if list_key != viewed_list {
                     viewed_list.clear();
                 }
@@ -1782,6 +1788,28 @@ pub(crate) fn model_panes_loop(
                     .as_deref()
                     .is_some_and(|id| fast_wire(scope, id, shown, &models).is_some());
 
+            let tags: Vec<_> = rail
+                .iter()
+                .map(|p| {
+                    let tag = p.installed.as_ref().and_then(|i| logins.rail_tag(i));
+                    let tag = tag.map(|tag| match tag {
+                        super::logins::Tag::Pct(pct) => format!("{pct}"),
+                        super::logins::Tag::Loading(pct) => format!("loading {pct:?}"),
+                        super::logins::Tag::Expired => "expired".to_string(),
+                    });
+                    (p.native_connected, tag)
+                })
+                .collect();
+            let refreshing = strip
+                .as_ref()
+                .and_then(|st| st.plugin())
+                .is_some_and(|p| logins.refreshing(p));
+            let now_seen = Some((term, tags, strip_lines.clone(), refreshing));
+            if seen != now_seen {
+                seen = now_seen;
+                dirty = true;
+            }
+
             let backlog = !first_draw && poll(std::time::Duration::ZERO)?;
             if !backlog {
                 if let Some(id) = highlighted.as_deref()
@@ -1802,43 +1830,45 @@ pub(crate) fn model_panes_loop(
                 } else if focus == Focus::Slots {
                     focus = Focus::Models;
                 }
-                terminal.draw(|f| {
-                    draw(
-                        f,
-                        &bg_snapshot,
-                        &PaneView {
-                            rail: &rail,
-                            rows: &rows,
-                            open,
-                            rail_sel,
-                            rail_top,
-                            scoped: &scoped,
-                            saved: &saved,
-                            efforts: &efforts,
-                            models: &models,
-                            model_sel,
-                            model_top,
-                            focus,
-                            filter: &filter,
-                            adoptable,
-                            toggles,
-                            config,
-                            confirm_remove,
-                            notice: notice.as_deref(),
-                            logins: &logins,
-                            strip_lines: &strip_lines,
-                            strip_live,
-                            usage_plugin: strip.as_ref().and_then(|st| st.plugin()),
-                            pty: pty.as_ref(),
-                            portal: portal.as_ref(),
-                            portal_in,
-                            adding: adding.is_some(),
-                            slot_sel,
-                            slot_parts: &slot_parts,
-                            slot_effort: slot_effort.as_deref(),
-                        },
-                    )
-                })?;
+                if std::mem::take(&mut dirty) || pty.is_some() {
+                    terminal.draw(|f| {
+                        draw(
+                            f,
+                            &bg_snapshot,
+                            &PaneView {
+                                rail: &rail,
+                                rows: &rows,
+                                open,
+                                rail_sel,
+                                rail_top,
+                                scoped: &scoped,
+                                saved: &saved,
+                                efforts: &efforts,
+                                models: &models,
+                                model_sel,
+                                model_top,
+                                focus,
+                                filter: &filter,
+                                adoptable,
+                                toggles,
+                                config,
+                                confirm_remove,
+                                notice: notice.as_deref(),
+                                logins: &logins,
+                                strip_lines: &strip_lines,
+                                strip_live,
+                                usage_plugin: strip.as_ref().and_then(|st| st.plugin()),
+                                pty: pty.as_ref(),
+                                portal: portal.as_ref(),
+                                portal_in,
+                                adding: adding.is_some(),
+                                slot_sel,
+                                slot_parts: &slot_parts,
+                                slot_effort: slot_effort.as_deref(),
+                            },
+                        )
+                    })?;
+                }
             }
             if std::mem::take(&mut first_draw) {
                 log::debug!(target: "gray_timing", "model_panes first_draw elapsed_ms={}", opened.elapsed().as_millis());
@@ -1848,6 +1878,7 @@ pub(crate) fn model_panes_loop(
             if !poll(std::time::Duration::from_millis(wait))? {
                 continue;
             }
+            dirty = true;
             let key = match read()? {
                 Event::Key(key) if key.kind != KeyEventKind::Release => key,
                 Event::Paste(text) => {

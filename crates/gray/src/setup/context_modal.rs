@@ -93,6 +93,7 @@ pub fn run_context_modal(
     let setting_labels = ["Window", "Reserve", "Keep"];
 
     let result = (|| -> anyhow::Result<ContextModalExit> {
+        let mut dirty = true;
         loop {
             let window = resolve_model_context_length(model);
             let max = model_max_context(model);
@@ -106,220 +107,229 @@ pub fn run_context_modal(
                 .unwrap_or(0);
             let cells = parts.grid_cells(window, reserve);
 
-            terminal.draw(|frame| {
-                let area = frame.area();
-                if area.width < 20 || area.height < 6 {
-                    return;
-                }
-                render_dimmed_background(frame, &bg_snapshot);
-                let modal_w = 76.min(area.width.saturating_sub(2)).max(60).min(area.width);
-
-                let modal_h = 22
-                    .min(area.height.saturating_sub(1))
-                    .max(20)
-                    .min(area.height);
-                let modal_rect = centered_modal(frame, area, modal_w, modal_h, box_bg);
-                let inner = Rect::new(
-                    modal_rect.x + 3,
-                    modal_rect.y + 1,
-                    modal_w.saturating_sub(6),
-                    modal_h.saturating_sub(2),
-                );
-
-                let title = "Context Usage";
-                let esc = "esc";
-                let pad = (inner.width as usize)
-                    .saturating_sub(title.chars().count() + esc.chars().count());
-                frame.render_widget(
-                    Paragraph::new(Line::from(vec![
-                        Span::styled(
-                            title,
-                            Style::default()
-                                .fg(crate::theme::theme().text_bright)
-                                .add_modifier(Modifier::BOLD)
-                                .bg(box_bg),
-                        ),
-                        Span::styled(" ".repeat(pad), Style::default().bg(box_bg)),
-                        Span::styled(esc, Style::default().fg(text_dim).bg(box_bg)),
-                    ])),
-                    Rect::new(inner.x, inner.y, inner.width, 1),
-                );
-                let head = format!(
-                    "{} · {} / {} tokens · {pct}% used",
-                    if model.is_empty() { "no model" } else { model },
-                    format_context_length(used),
-                    format_context_length(window),
-                );
-                frame.render_widget(
-                    Paragraph::new(Line::from(Span::styled(
-                        head,
-                        Style::default()
-                            .fg(crate::theme::theme().text_bright)
-                            .bg(box_bg),
-                    ))),
-                    Rect::new(inner.x, inner.y + 1, inner.width, 1),
-                );
-
-                let pct_of = |n: usize| {
-                    n.checked_mul(100)
-                        .and_then(|v| v.checked_div(window))
-                        .unwrap_or(0)
-                };
-
-                let bar_y = inner.y + 3;
-                let bar_w = inner.width as usize;
-                let colors = [c_sys, c_ctx, c_tools, c_msgs, c_free, c_reserve];
-                let total: usize = cells.iter().sum::<usize>().max(1);
-                let mut spans = Vec::with_capacity(6);
-                let (mut cum, mut drawn) = (0usize, 0usize);
-                for (kind, n) in cells.iter().enumerate() {
-                    cum += n;
-                    let end = (cum * bar_w + total / 2) / total;
-                    let w = end.saturating_sub(drawn);
-                    drawn = end.max(drawn);
-                    if w == 0 {
-                        continue;
+            if std::mem::take(&mut dirty) {
+                terminal.draw(|frame| {
+                    let area = frame.area();
+                    if area.width < 20 || area.height < 6 {
+                        return;
                     }
-                    let glyph = match kind {
-                        4 => "░",
-                        5 => "▒",
-                        _ => "█",
-                    };
-                    spans.push(Span::styled(
-                        glyph.repeat(w),
-                        Style::default().fg(colors[kind]).bg(box_bg),
-                    ));
-                }
-                let bar = Line::from(spans);
-                for dy in 0..2 {
-                    frame.render_widget(
-                        Paragraph::new(bar.clone()),
-                        Rect::new(inner.x, bar_y + dy, inner.width, 1),
-                    );
-                }
+                    render_dimmed_background(frame, &bg_snapshot);
+                    let modal_w = 76.min(area.width.saturating_sub(2)).max(60).min(area.width);
 
-                let legend = [
-                    ("■", c_sys, "System prompt", parts.system_prompt, false),
-                    ("■", c_ctx, "Project context", parts.project_context, false),
-                    ("■", c_tools, "Tools", parts.tools, false),
-                    ("■", c_msgs, "Messages", parts.messages, false),
-                    ("░", c_free, "Free", free, true),
-                    ("▒", c_reserve, "Compact buffer", reserve, true),
-                ];
-                let legend_y = bar_y + 3;
-                for (i, (glyph, color, label, n, dim)) in legend.iter().enumerate() {
-                    let fg = if *dim {
-                        text_dim
-                    } else {
-                        crate::theme::theme().text_bright
-                    };
-                    let line = Line::from(vec![
-                        Span::styled(format!("{glyph} "), Style::default().fg(*color).bg(box_bg)),
-                        Span::styled(format!("{label:<16}"), Style::default().fg(fg).bg(box_bg)),
-                        Span::styled(
-                            format!("{:>8}", format_context_length(*n)),
-                            Style::default().fg(fg).bg(box_bg),
-                        ),
-                        Span::styled(
-                            format!("{:>6}", format!("{}%", pct_of(*n))),
-                            Style::default().fg(text_dim).bg(box_bg),
-                        ),
-                    ]);
-                    frame.render_widget(
-                        Paragraph::new(line),
-                        Rect::new(inner.x, legend_y + i as u16, inner.width, 1),
+                    let modal_h = 22
+                        .min(area.height.saturating_sub(1))
+                        .max(20)
+                        .min(area.height);
+                    let modal_rect = centered_modal(frame, area, modal_w, modal_h, box_bg);
+                    let inner = Rect::new(
+                        modal_rect.x + 3,
+                        modal_rect.y + 1,
+                        modal_w.saturating_sub(6),
+                        modal_h.saturating_sub(2),
                     );
-                }
 
-                let set_y = legend_y + 8;
-                let win_src = context_source(model);
-                let set_rows = [
-                    format!(
-                        "{:<16}{:>8}   {win_src} · max {}",
-                        "Window",
-                        format_context_length(window),
-                        format_context_length(max)
-                    ),
-                    format!("{:<16}{:>8}", "Reserve", format_context_length(reserve)),
-                    format!("{:<16}{:>8}", "Keep", format_context_length(keep)),
-                    format!("{:<16}{}", "Compaction", compaction_label(config)),
-                ];
-                for (i, text) in set_rows.iter().enumerate() {
-                    if set_y + i as u16 >= inner.y + inner.height - 2 {
-                        break;
-                    }
-                    let y = set_y + i as u16;
-                    if i == sel && editing.is_none() {
-                        let raw = format!("> {text}");
-                        let fill = (inner.width as usize).saturating_sub(raw.chars().count());
-                        frame.render_widget(
-                            Paragraph::new(Line::from(Span::styled(
-                                format!("{raw}{}", " ".repeat(fill)),
+                    let title = "Context Usage";
+                    let esc = "esc";
+                    let pad = (inner.width as usize)
+                        .saturating_sub(title.chars().count() + esc.chars().count());
+                    frame.render_widget(
+                        Paragraph::new(Line::from(vec![
+                            Span::styled(
+                                title,
                                 Style::default()
-                                    .fg(crate::theme::theme().on_selection)
-                                    .bg(accent_peach)
-                                    .add_modifier(Modifier::BOLD),
-                            ))),
-                            Rect::new(inner.x, y, inner.width, 1),
-                        );
-                    } else {
-                        frame.render_widget(
-                            Paragraph::new(Line::from(vec![Span::styled(
-                                format!("  {text}"),
-                                Style::default()
-                                    .fg(if i == sel {
-                                        crate::theme::theme().text_bright
-                                    } else {
-                                        text_dim
-                                    })
+                                    .fg(crate::theme::theme().text_bright)
+                                    .add_modifier(Modifier::BOLD)
                                     .bg(box_bg),
-                            )])),
-                            Rect::new(inner.x, y, inner.width, 1),
-                        );
-                    }
-                }
-
-                let foot_y = inner.y + inner.height - 1;
-                if let Some(idx) = editing {
-                    let line = format!("> {}: {buf}█", setting_labels[idx]);
+                            ),
+                            Span::styled(" ".repeat(pad), Style::default().bg(box_bg)),
+                            Span::styled(esc, Style::default().fg(text_dim).bg(box_bg)),
+                        ])),
+                        Rect::new(inner.x, inner.y, inner.width, 1),
+                    );
+                    let head = format!(
+                        "{} · {} / {} tokens · {pct}% used",
+                        if model.is_empty() { "no model" } else { model },
+                        format_context_length(used),
+                        format_context_length(window),
+                    );
                     frame.render_widget(
                         Paragraph::new(Line::from(Span::styled(
-                            line,
+                            head,
                             Style::default()
                                 .fg(crate::theme::theme().text_bright)
                                 .bg(box_bg),
                         ))),
-                        Rect::new(inner.x, foot_y - 1, inner.width, 1),
+                        Rect::new(inner.x, inner.y + 1, inner.width, 1),
                     );
-                    if !status.is_empty() {
+
+                    let pct_of = |n: usize| {
+                        n.checked_mul(100)
+                            .and_then(|v| v.checked_div(window))
+                            .unwrap_or(0)
+                    };
+
+                    let bar_y = inner.y + 3;
+                    let bar_w = inner.width as usize;
+                    let colors = [c_sys, c_ctx, c_tools, c_msgs, c_free, c_reserve];
+                    let total: usize = cells.iter().sum::<usize>().max(1);
+                    let mut spans = Vec::with_capacity(6);
+                    let (mut cum, mut drawn) = (0usize, 0usize);
+                    for (kind, n) in cells.iter().enumerate() {
+                        cum += n;
+                        let end = (cum * bar_w + total / 2) / total;
+                        let w = end.saturating_sub(drawn);
+                        drawn = end.max(drawn);
+                        if w == 0 {
+                            continue;
+                        }
+                        let glyph = match kind {
+                            4 => "░",
+                            5 => "▒",
+                            _ => "█",
+                        };
+                        spans.push(Span::styled(
+                            glyph.repeat(w),
+                            Style::default().fg(colors[kind]).bg(box_bg),
+                        ));
+                    }
+                    let bar = Line::from(spans);
+                    for dy in 0..2 {
+                        frame.render_widget(
+                            Paragraph::new(bar.clone()),
+                            Rect::new(inner.x, bar_y + dy, inner.width, 1),
+                        );
+                    }
+
+                    let legend = [
+                        ("■", c_sys, "System prompt", parts.system_prompt, false),
+                        ("■", c_ctx, "Project context", parts.project_context, false),
+                        ("■", c_tools, "Tools", parts.tools, false),
+                        ("■", c_msgs, "Messages", parts.messages, false),
+                        ("░", c_free, "Free", free, true),
+                        ("▒", c_reserve, "Compact buffer", reserve, true),
+                    ];
+                    let legend_y = bar_y + 3;
+                    for (i, (glyph, color, label, n, dim)) in legend.iter().enumerate() {
+                        let fg = if *dim {
+                            text_dim
+                        } else {
+                            crate::theme::theme().text_bright
+                        };
+                        let line = Line::from(vec![
+                            Span::styled(
+                                format!("{glyph} "),
+                                Style::default().fg(*color).bg(box_bg),
+                            ),
+                            Span::styled(
+                                format!("{label:<16}"),
+                                Style::default().fg(fg).bg(box_bg),
+                            ),
+                            Span::styled(
+                                format!("{:>8}", format_context_length(*n)),
+                                Style::default().fg(fg).bg(box_bg),
+                            ),
+                            Span::styled(
+                                format!("{:>6}", format!("{}%", pct_of(*n))),
+                                Style::default().fg(text_dim).bg(box_bg),
+                            ),
+                        ]);
+                        frame.render_widget(
+                            Paragraph::new(line),
+                            Rect::new(inner.x, legend_y + i as u16, inner.width, 1),
+                        );
+                    }
+
+                    let set_y = legend_y + 8;
+                    let win_src = context_source(model);
+                    let set_rows = [
+                        format!(
+                            "{:<16}{:>8}   {win_src} · max {}",
+                            "Window",
+                            format_context_length(window),
+                            format_context_length(max)
+                        ),
+                        format!("{:<16}{:>8}", "Reserve", format_context_length(reserve)),
+                        format!("{:<16}{:>8}", "Keep", format_context_length(keep)),
+                        format!("{:<16}{}", "Compaction", compaction_label(config)),
+                    ];
+                    for (i, text) in set_rows.iter().enumerate() {
+                        if set_y + i as u16 >= inner.y + inner.height - 2 {
+                            break;
+                        }
+                        let y = set_y + i as u16;
+                        if i == sel && editing.is_none() {
+                            let raw = format!("> {text}");
+                            let fill = (inner.width as usize).saturating_sub(raw.chars().count());
+                            frame.render_widget(
+                                Paragraph::new(Line::from(Span::styled(
+                                    format!("{raw}{}", " ".repeat(fill)),
+                                    Style::default()
+                                        .fg(crate::theme::theme().on_selection)
+                                        .bg(accent_peach)
+                                        .add_modifier(Modifier::BOLD),
+                                ))),
+                                Rect::new(inner.x, y, inner.width, 1),
+                            );
+                        } else {
+                            frame.render_widget(
+                                Paragraph::new(Line::from(vec![Span::styled(
+                                    format!("  {text}"),
+                                    Style::default()
+                                        .fg(if i == sel {
+                                            crate::theme::theme().text_bright
+                                        } else {
+                                            text_dim
+                                        })
+                                        .bg(box_bg),
+                                )])),
+                                Rect::new(inner.x, y, inner.width, 1),
+                            );
+                        }
+                    }
+
+                    let foot_y = inner.y + inner.height - 1;
+                    if let Some(idx) = editing {
+                        let line = format!("> {}: {buf}█", setting_labels[idx]);
                         frame.render_widget(
                             Paragraph::new(Line::from(Span::styled(
-                                status.clone(),
-                                Style::default().fg(c_reserve).bg(box_bg),
+                                line,
+                                Style::default()
+                                    .fg(crate::theme::theme().text_bright)
+                                    .bg(box_bg),
+                            ))),
+                            Rect::new(inner.x, foot_y - 1, inner.width, 1),
+                        );
+                        if !status.is_empty() {
+                            frame.render_widget(
+                                Paragraph::new(Line::from(Span::styled(
+                                    status.clone(),
+                                    Style::default().fg(c_reserve).bg(box_bg),
+                                ))),
+                                Rect::new(inner.x, foot_y, inner.width, 1),
+                            );
+                        }
+                    } else {
+                        let foot = if status.is_empty() {
+                            "↑↓ navigate · enter edit · esc close".to_string()
+                        } else {
+                            status.clone()
+                        };
+                        frame.render_widget(
+                            Paragraph::new(Line::from(Span::styled(
+                                foot,
+                                Style::default().fg(text_dim).bg(box_bg),
                             ))),
                             Rect::new(inner.x, foot_y, inner.width, 1),
                         );
                     }
-                } else {
-                    let foot = if status.is_empty() {
-                        "↑↓ navigate · enter edit · esc close".to_string()
-                    } else {
-                        status.clone()
-                    };
-                    frame.render_widget(
-                        Paragraph::new(Line::from(Span::styled(
-                            foot,
-                            Style::default().fg(text_dim).bg(box_bg),
-                        ))),
-                        Rect::new(inner.x, foot_y, inner.width, 1),
-                    );
-                }
-            })?;
+                })?;
+            }
 
             if !poll(Duration::from_millis(100))? {
                 continue;
             }
             let ev = read()?;
+            dirty = true;
             if editing.is_none()
                 && let Event::Key(key) = ev
                 && key.kind == KeyEventKind::Press
