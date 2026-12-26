@@ -1,5 +1,6 @@
 use std::ops::Range;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use gpui_kit::base::TextViewStyle;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -32,7 +33,7 @@ use crate::aside;
 use crate::brands;
 use crate::browser;
 use crate::connect::OFFERS;
-use crate::dither::gauge;
+use crate::dither::{Dial, Paint, dial};
 use crate::files::Shown;
 use crate::find;
 use crate::flash;
@@ -542,6 +543,21 @@ pub fn spinner(color: Hsla) -> Spinner {
 
 pub fn bone(color: Hsla) -> Skeleton {
     Skeleton::new().rounded(px(3.)).bg(color)
+}
+
+fn risen(
+    id: impl Into<ElementId>,
+    panel: impl IntoElement + Styled + 'static,
+    moves: bool,
+) -> impl IntoElement {
+    panel.with_animation(
+        id,
+        Animation::new(Duration::from_millis(140)).with_easing(ease_out_quint()),
+        move |s, along| match moves {
+            true => s.opacity(along).mt(px(5. * (1. - along))),
+            false => s,
+        },
+    )
 }
 
 fn pulsing(said: String, ink: &Ink) -> AnyElement {
@@ -3311,7 +3327,7 @@ impl Gray {
         let menu = anchored()
             .anchor(Anchor::BottomLeft)
             .snap_to_window_with_margin(px(8.))
-            .child(panel);
+            .child(risen(("models-in", side), panel, ink.moves));
         Some(
             div()
                 .absolute()
@@ -3354,9 +3370,42 @@ impl Gray {
         let efforts = self.efforts_of(conv);
         let (at, count) = (picker.at, efforts.len());
         let steps = count.saturating_sub(1).max(1) as f32;
-        let full = if count > 1 { at as f32 / steps } else { 1. };
-        let solid = !self.prefs.dithered();
-        let ends = self.ends(ink, cx);
+        let level = efforts.get(at);
+        let full = level.map(|_| if count > 1 { at as f32 / steps } else { 1. });
+        let moves = ink.moves;
+        let name = match level {
+            Some(level) => effort_name(level),
+            None if conv.effort.is_empty() => "Standard".into(),
+            None => effort_name(&conv.effort),
+        };
+        let name = div()
+            .relative()
+            .font_weight(FontWeight::MEDIUM)
+            .child(name)
+            .with_animation(
+                ("effort-name", at),
+                Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()),
+                move |s, along| match moves {
+                    true => s.opacity(along).top(px(5. * (1. - along))),
+                    false => s,
+                },
+            );
+        let track = dial(
+            ("dial", side),
+            Dial {
+                at: full,
+                levels: count,
+                paint: Paint {
+                    ends: self.ends(ink, cx),
+                    unlit: ink.mute.opacity(0.35),
+                    solid: !self.prefs.dithered(),
+                },
+                thumb: ink.text,
+                floor: ink.pick,
+                rounded: ink.round,
+                moves,
+            },
+        );
         let stops = (0..count).map(|i| {
             div()
                 .id(("stop", i))
@@ -3375,14 +3424,6 @@ impl Gray {
                     }
                 }))
         });
-        let handle = div()
-            .absolute()
-            .top_0()
-            .h_full()
-            .w(px(9.))
-            .left(relative(full))
-            .ml(px(-9. * full))
-            .bg(ink.text);
         let panel = v_flex()
             .id("dial")
             .track_focus(&self.dial_focus)
@@ -3394,6 +3435,7 @@ impl Gray {
             .bg(ink.pick)
             .on_key_down(cx.listener(move |this, key: &KeyDownEvent, window, cx| {
                 match key.keystroke.key.as_str() {
+                    "left" | "down" | "right" | "up" if at >= count => this.turn_dial(0, cx),
                     "left" | "down" => this.turn_dial(at.saturating_sub(1), cx),
                     "right" | "up" => this.turn_dial(at + 1, cx),
                     "home" => this.turn_dial(0, cx),
@@ -3418,17 +3460,26 @@ impl Gray {
                     h_flex()
                         .justify_between()
                         .child(div().text_color(ink.mute).child("Effort"))
-                        .child(efforts.get(at).map(|e| effort_name(e)).unwrap_or_default()),
+                        .child(name),
                 )
                 .child(
                     div()
                         .relative()
                         .h(px(30.))
                         .cursor_pointer()
-                        .child(gauge(full, ends, ink.mute.opacity(0.35), solid))
-                        .child(handle)
+                        .child(track)
                         .child(h_flex().relative().size_full().children(stops)),
                 )
+                .when(count > 1, |s| {
+                    s.child(
+                        h_flex()
+                            .justify_between()
+                            .text_size(ink.size(12.))
+                            .text_color(ink.mute)
+                            .child("Faster")
+                            .child("Smarter"),
+                    )
+                })
             })
             .when(self.has_fast(conv), |s| {
                 s.child(
@@ -3453,9 +3504,13 @@ impl Gray {
                 )
             });
         Some(
-            deferred(div().absolute().bottom(ink.row(36.)).left_0().child(panel))
-                .with_priority(1)
-                .into_any_element(),
+            deferred(div().absolute().bottom(ink.row(36.)).left_0().child(risen(
+                ("dial-in", side),
+                panel,
+                moves,
+            )))
+            .with_priority(1)
+            .into_any_element(),
         )
     }
 

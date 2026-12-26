@@ -353,6 +353,11 @@ impl Gray {
                 ink,
             ))
             .child(row(
+                "Moving hexagons",
+                self.switch("Moving hexagons", vec!["motion"], self.prefs.moves(), cx),
+                ink,
+            ))
+            .child(row(
                 "Divider lines",
                 self.switch(
                     "Divider lines",

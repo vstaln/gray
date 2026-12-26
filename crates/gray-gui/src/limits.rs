@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::accounts;
 use crate::app::{Act, Gray, Kinds};
-use crate::dither;
+use crate::dither::{self, Moves, Paint};
 use crate::model::{self, Kind, Level, Turn};
 use crate::theme::{Ink, px};
 
@@ -227,10 +227,17 @@ impl Gray {
             )
             .when(left.is_some(), |s| {
                 s.child(div().relative().w_full().h(px(16.)).child(dither::gauge(
+                    id("wait"),
                     waited.clamp(0., 1.),
-                    self.ends(ink, cx),
-                    ink.mute.opacity(0.22),
-                    !self.prefs.dithered(),
+                    Paint {
+                        ends: self.ends(ink, cx),
+                        unlit: ink.mute.opacity(0.22),
+                        solid: !self.prefs.dithered(),
+                    },
+                    match ink.moves {
+                        true => Moves::Follow,
+                        false => Moves::Never,
+                    },
                 )))
             })
             .child(

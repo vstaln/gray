@@ -4391,7 +4391,7 @@ impl Gray {
                 slash_cmd: None,
                 all: Vec::new(),
                 shown: Vec::new(),
-                at: at.unwrap_or_default(),
+                at: at.unwrap_or(usize::MAX),
                 scroll: ScrollHandle::new(),
                 seek: None,
                 lane: String::new(),

@@ -137,6 +137,7 @@ alone.
 | `pane.side` | `right`, `left` | `right` |
 | `accounts.hidden` | what Settings > Accounts and the limits panel leave out: a provider (`claude`) or one account (`claude/work`); hidden accounts keep working | none |
 | `accounts.emails` | show account emails in Settings > Accounts | `true` |
+| `motion` | hexagons that move; off also when the computer asks for less motion | `true` |
 
 Settings and Plugins can always be reached from the palette (Ctrl+K), even when
 the sidebar does not list them.

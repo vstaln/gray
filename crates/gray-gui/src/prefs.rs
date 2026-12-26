@@ -339,6 +339,7 @@ fn defaults() -> Map<String, Value> {
         "recall": "chat",
         "density": "normal",
         "corners": 0,
+        "motion": true,
         "art": THEMED,
         "art_in_chats": "dimmed",
         "style": "gray",
@@ -576,6 +577,10 @@ impl Prefs {
 
     pub fn emails(&self) -> bool {
         self.flag(&["accounts", "emails"], true)
+    }
+
+    pub fn moves(&self) -> bool {
+        self.flag(&["motion"], true)
     }
 
     pub fn dithered(&self) -> bool {
