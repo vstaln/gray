@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::b64;
 use crate::mend::fingerprint;
 use crate::model::text_of;
 
@@ -540,7 +541,7 @@ pub fn picture(path: &Path) -> Option<PathBuf> {
 }
 
 pub fn keep_picture(path: &Path, data: &str) -> Option<()> {
-    let bytes = decode(data)?;
+    let bytes = b64::decode(data)?;
     let mut hasher = DefaultHasher::new();
     bytes.hash(&mut hasher);
     let dir = crate::git::scratch().join("pictures");
@@ -585,7 +586,7 @@ pub fn put(machine: &str, path: &Path) -> Result<PathBuf, String> {
         if bytes.is_empty() && at > 0 {
             break;
         }
-        let data = encode(&bytes);
+        let data = b64::encode(&bytes);
         let row = json!({"op": "put", "key": key, "name": name, "at": at, "data": data});
         let mut said = ask(machine, &row);
         for _ in 0..TRIES {
@@ -604,46 +605,6 @@ pub fn put(machine: &str, path: &Path) -> Result<PathBuf, String> {
     let there = join(machine, &there);
     lock(drawn()).insert(there.clone(), path.to_path_buf());
     Ok(there)
-}
-
-fn encode(bytes: &[u8]) -> String {
-    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for three in bytes.chunks(3) {
-        let at = |i: usize| u32::from(three.get(i).copied().unwrap_or_default());
-        let held = at(0) << 16 | at(1) << 8 | at(2);
-        for i in 0..4 {
-            out.push(match i <= three.len() {
-                true => LETTERS[(held >> (18 - 6 * i)) as usize & 63] as char,
-                false => '=',
-            });
-        }
-    }
-    out
-}
-
-fn decode(text: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(text.len() / 4 * 3);
-    let (mut held, mut bits) = (0u32, 0);
-    for c in text.bytes() {
-        let value = match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            b'=' => break,
-            _ => return None,
-        };
-        held = held << 6 | u32::from(value);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((held >> bits) as u8);
-            held &= (1 << bits) - 1;
-        }
-    }
-    Some(out)
 }
 
 pub fn token() -> String {

@@ -246,16 +246,7 @@ pub(crate) async fn handle_resume(
                     Ok(_) => Some(sid),
                     Err(e) => {
                         let msg = format!("no session matching '{raw}': {e}");
-                        if let Some(shared) = &tui {
-                            super::notice::push_notice(
-                                &mut shared.lock().expect("tui lock"),
-                                "Resume failed",
-                                &msg,
-                                true,
-                            );
-                        } else {
-                            say(None, &msg);
-                        }
+                        super::notice::tell(tui, "Resume failed", &msg, true, &msg);
                         return;
                     }
                 }
@@ -278,16 +269,7 @@ pub(crate) async fn handle_resume(
                 } else {
                     "no saved sessions in this directory (try /sessions all)"
                 };
-                if let Some(shared) = &tui {
-                    super::notice::push_notice(
-                        &mut shared.lock().expect("tui lock"),
-                        "Sessions",
-                        msg,
-                        false,
-                    );
-                } else {
-                    say(None, msg);
-                }
+                super::notice::tell(tui, "Sessions", msg, false, msg);
                 return;
             }
         }
@@ -328,16 +310,13 @@ pub(crate) async fn handle_resume(
                 return;
             }
             Err(e) => {
-                if let Some(shared) = &tui {
-                    super::notice::push_notice(
-                        &mut shared.lock().expect("tui lock"),
-                        "Resume picker failed",
-                        &e.to_string(),
-                        true,
-                    );
-                } else {
-                    say(None, &format!("resume picker error: {e}"));
-                }
+                super::notice::tell(
+                    tui,
+                    "Resume picker failed",
+                    &e.to_string(),
+                    true,
+                    &format!("resume picker error: {e}"),
+                );
                 return;
             }
         }
@@ -472,31 +451,13 @@ pub(crate) async fn handle_resume(
                 }
                 Err(e) => {
                     let msg = format!("could not resume (no provider): {e}");
-                    if let Some(shared) = &tui {
-                        super::notice::push_notice(
-                            &mut shared.lock().expect("tui lock"),
-                            "Resume failed",
-                            &msg,
-                            true,
-                        );
-                    } else {
-                        say(None, &msg);
-                    }
+                    super::notice::tell(tui, "Resume failed", &msg, true, &msg);
                 }
             }
         }
         Err(e) => {
             let msg = format!("could not resume session {}: {e}", sid.as_str());
-            if let Some(shared) = &tui {
-                super::notice::push_notice(
-                    &mut shared.lock().expect("tui lock"),
-                    "Resume failed",
-                    &msg,
-                    true,
-                );
-            } else {
-                say(None, &msg);
-            }
+            super::notice::tell(tui, "Resume failed", &msg, true, &msg);
         }
     }
 }

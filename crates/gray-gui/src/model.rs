@@ -195,6 +195,12 @@ pub fn took(ms: u64) -> String {
     }
 }
 
+pub fn capital(text: &str) -> String {
+    let mut letters = text.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(letters).collect()
+}
+
 pub fn ago(at: u64) -> String {
     let minutes = now().saturating_sub(at) / 60_000;
     match minutes {
@@ -252,12 +258,10 @@ impl Tool {
             "bash" | "shell" => return "Run".into(),
             _ => {}
         }
-        let words = name.replace(['_', '-'], " ");
-        let mut chars = words.chars();
-        match chars.next() {
-            Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-            None => "Tool".into(),
+        if name.is_empty() {
+            return "Tool".into();
         }
+        capital(&name.replace(['_', '-'], " "))
     }
 
     fn stopped(&self) -> bool {

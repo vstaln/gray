@@ -617,16 +617,13 @@ pub(crate) async fn dispatch_command(
                     }
                 }
                 Err(e) => {
-                    if let Some((shared, _)) = tui {
-                        super::notice::push_notice(
-                            &mut shared.lock().expect("tui lock"),
-                            "Provider error",
-                            &e.to_string(),
-                            true,
-                        );
-                    } else {
-                        say(None, &format!("provider error: {e}"));
-                    }
+                    super::notice::tell(
+                        tui.as_ref().map(|(shared, _)| shared),
+                        "Provider error",
+                        &e.to_string(),
+                        true,
+                        &format!("provider error: {e}"),
+                    );
                 }
             }
             Flow::Continue

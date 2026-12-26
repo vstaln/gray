@@ -548,16 +548,13 @@ pub(crate) async fn handle_compact(
 
     let messages = ag.messages().to_vec();
     if messages.is_empty() {
-        if let Some(shared) = tui {
-            super::notice::push_notice(
-                &mut shared.lock().expect("tui lock"),
-                "Nothing to compact",
-                "(conversation is empty)",
-                false,
-            );
-        } else {
-            say(None, "nothing to compact (conversation is empty)");
-        }
+        super::notice::tell(
+            tui,
+            "Nothing to compact",
+            "(conversation is empty)",
+            false,
+            "nothing to compact (conversation is empty)",
+        );
         return;
     }
 
@@ -664,31 +661,22 @@ pub(crate) async fn handle_compact(
             }
         }
         Ok(None) => {
-            if let Some(shared) = tui {
-                super::notice::push_notice(
-                    &mut shared.lock().expect("tui lock"),
-                    "Nothing to compact",
-                    "(a summary would not be smaller than the history it replaces)",
-                    false,
-                );
-            } else {
-                say(
-                    None,
-                    "nothing to compact (a summary would not be smaller than the history it replaces)",
-                );
-            }
+            super::notice::tell(
+                tui,
+                "Nothing to compact",
+                "(a summary would not be smaller than the history it replaces)",
+                false,
+                "nothing to compact (a summary would not be smaller than the history it replaces)",
+            );
         }
         Err(e) => {
-            if let Some(shared) = tui {
-                super::notice::push_notice(
-                    &mut shared.lock().expect("tui lock"),
-                    "Compaction failed",
-                    &e.to_string(),
-                    true,
-                );
-            } else {
-                say(None, &format!("compaction failed: {e}"));
-            }
+            super::notice::tell(
+                tui,
+                "Compaction failed",
+                &e.to_string(),
+                true,
+                &format!("compaction failed: {e}"),
+            );
         }
     }
 }

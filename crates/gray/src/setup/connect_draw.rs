@@ -326,102 +326,29 @@ pub(crate) fn render_confirm_remove(
     item: &ConnectItem,
     colors: &ConnectColors,
 ) {
-    let dialog_w = 64.min(area.width.saturating_sub(4)).max(40).min(area.width);
-    let dialog_h = 9.min(area.height.saturating_sub(2)).max(7).min(area.height);
-    let dialog_x = (area.width.saturating_sub(dialog_w)) / 2;
-    let dialog_y = (area.height.saturating_sub(dialog_h)) / 3;
-    let dialog_rect = Rect::new(dialog_x, dialog_y, dialog_w, dialog_h);
+    let inner = centered_dialog(frame, area, 64, 9, 40, 7, colors);
+    render_header_esc(frame, inner, "Remove provider", colors);
 
-    frame.render_widget(Clear, dialog_rect);
-    frame.render_widget(
-        Block::default().style(Style::default().bg(colors.box_bg)),
-        dialog_rect,
-    );
-
-    let pad_x = 3u16;
-    let inner_w = dialog_w.saturating_sub(pad_x * 2);
-    let inner = Rect::new(
-        dialog_x + pad_x,
-        dialog_y + 1,
-        inner_w,
-        dialog_h.saturating_sub(2),
-    );
-
-    let title_str = "Remove provider";
-    let esc_str = "esc";
-    let pad_len =
-        (inner.width as usize).saturating_sub(title_str.chars().count() + esc_str.chars().count());
-    frame.render_widget(
-        Paragraph::new(Line::from(vec![
-            Span::styled(
-                title_str,
-                Style::default()
-                    .fg(crate::theme::theme().text_bright)
-                    .add_modifier(Modifier::BOLD)
-                    .bg(colors.box_bg),
-            ),
-            Span::styled(" ".repeat(pad_len), Style::default().bg(colors.box_bg)),
-            Span::styled(
-                esc_str,
-                Style::default().fg(colors.text_dim).bg(colors.box_bg),
-            ),
-        ])),
-        Rect::new(inner.x, inner.y, inner.width, 1),
-    );
-
-    let rows = [
-        Line::from(vec![Span::styled(
+    let theme = crate::theme::theme();
+    let plain = Style::default().bg(colors.box_bg);
+    let rows = vec![
+        Line::styled(
             format!("Remove {}?", item.name),
-            Style::default()
-                .fg(crate::theme::theme().accent)
-                .add_modifier(Modifier::BOLD)
-                .bg(colors.box_bg),
-        )]),
-        Line::from(vec![Span::styled(
-            format!(" {}", item.base_url),
-            Style::default()
-                .fg(crate::theme::theme().text_dim)
-                .bg(colors.box_bg),
-        )]),
-        Line::from(vec![Span::styled(
+            plain.fg(theme.accent).add_modifier(Modifier::BOLD),
+        ),
+        Line::styled(format!(" {}", item.base_url), plain.fg(theme.text_dim)),
+        Line::styled(
             "The stored API key will be deleted.",
-            Style::default().fg(colors.text_dim).bg(colors.box_bg),
-        )]),
+            plain.fg(colors.text_dim),
+        ),
     ];
-    for (i, row) in rows.iter().enumerate() {
-        frame.render_widget(
-            Paragraph::new(row.clone()),
-            Rect::new(inner.x, inner.y + 2 + i as u16, inner.width, 1),
-        );
-    }
-
     frame.render_widget(
-        Paragraph::new(Line::from(vec![
-            Span::styled(
-                "enter ",
-                Style::default()
-                    .fg(crate::theme::theme().text_bright)
-                    .add_modifier(Modifier::BOLD)
-                    .bg(colors.box_bg),
-            ),
-            Span::styled(
-                "confirm    ",
-                Style::default().fg(colors.text_dim).bg(colors.box_bg),
-            ),
-            Span::styled(
-                "esc ",
-                Style::default()
-                    .fg(crate::theme::theme().text_bright)
-                    .add_modifier(Modifier::BOLD)
-                    .bg(colors.box_bg),
-            ),
-            Span::styled(
-                "cancel",
-                Style::default().fg(colors.text_dim).bg(colors.box_bg),
-            ),
-        ])),
-        Rect::new(inner.x, inner.y + inner.height - 1, inner.width, 1),
+        Paragraph::new(rows),
+        Rect::new(inner.x, inner.y + 2, inner.width, 3),
     );
+
+    let keys = footer_key_spans(&[("enter ", "confirm    "), ("esc ", "cancel")], colors);
+    render_footer(frame, inner, keys);
 }
 
 pub(crate) fn render_entering_url(

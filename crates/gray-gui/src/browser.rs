@@ -12,6 +12,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
+use crate::b64;
 use crate::cdp::{Cdp, CdpMsg};
 use crate::icons::GIcon;
 use crate::prefs::{read_object, write_object};
@@ -313,30 +314,15 @@ async fn attach(cdp: &mut Cdp) -> Result<String, String> {
     Ok(page)
 }
 
-fn unbase64(text: &str) -> Vec<u8> {
-    let mut out = Vec::with_capacity(text.len() / 4 * 3);
-    let (mut held, mut bits) = (0u32, 0);
-    for byte in text.bytes() {
-        let value = match byte {
-            b'A'..=b'Z' => byte - b'A',
-            b'a'..=b'z' => byte - b'a' + 26,
-            b'0'..=b'9' => byte - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => continue,
-        };
-        held = held << 6 | u32::from(value);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((held >> bits) as u8);
-        }
-    }
-    out
+fn picture_of(shot: &Value) -> Vec<u8> {
+    shot["data"]
+        .as_str()
+        .and_then(b64::decode)
+        .unwrap_or_default()
 }
 
 fn decode(data: &str) -> Option<Arc<RenderImage>> {
-    let bytes = unbase64(data);
+    let bytes = b64::decode(data)?;
     let mut picture = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg)
         .ok()?
         .into_rgba8();
@@ -935,7 +921,7 @@ impl Browser {
                         "From the web page (untrusted):\n> Address: {url}\n> Selector: {}\n> Text: {text}",
                         line(&about["selector"]),
                     );
-                    let png = unbase64(shot["data"].as_str().unwrap_or_default());
+                    let png = picture_of(&shot);
                     cx.emit(Said::Attach(png, block));
                 }
                 Err(_) => {
@@ -955,7 +941,7 @@ impl Browser {
             let shot = asked.await;
             let _ = this.update(cx, |this, cx| match shot {
                 Ok(shot) => {
-                    let png = unbase64(shot["data"].as_str().unwrap_or_default());
+                    let png = picture_of(&shot);
                     cx.emit(Said::Attach(png, block));
                 }
                 Err(_) => {

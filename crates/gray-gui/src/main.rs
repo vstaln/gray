@@ -6,6 +6,7 @@ mod app;
 mod aside;
 mod assets;
 mod awake;
+mod b64;
 mod basics;
 mod bookmarks;
 mod brands;

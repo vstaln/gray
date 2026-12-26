@@ -154,11 +154,7 @@ fn opening(said: &str) -> String {
         .match_indices(['.', '?', '!'])
         .find(|(at, _)| rest[at + 1..].starts_with(' '))
         .map_or(rest.len(), |(at, _)| at + 1);
-    let mut chars = rest[..end].chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => String::new(),
-    }
+    crate::model::capital(&rest[..end])
 }
 
 fn changed() -> Option<SystemTime> {
