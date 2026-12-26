@@ -55,6 +55,10 @@
 ### Fixed
 - **Typing no longer answers a question that appears in the desktop app.** The next space could press the first option, even Allow on a permission request. What you were typing stays in the message box.
 - **You can type your own answer on a question card** in the desktop app.
+- **Pictures on your computer show in replies** in the desktop app. They used to leave an empty gap.
+- **A failed reply offers Retry** in the desktop app, and a reached limit offers Change model.
+- **Diffs in the desktop app use your code text size.** They were drawn smaller than other code.
+- **Commands that leave a program running no longer hold up the reply for 30 seconds.**
 - **A message sent with no model connected goes back to the message box,** and Stop returns queued messages in the order you sent them.
 - **Find goes to the right message in very long chats** in the desktop app.
 - **Very long provider errors show what the provider said** instead of only the status code.
