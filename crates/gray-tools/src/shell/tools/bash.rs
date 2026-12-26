@@ -761,8 +761,6 @@ async fn settle_command(
     #[cfg(unix)]
     let mut detached_group = false;
     #[cfg(unix)]
-    let mut pipe_open = false;
-    #[cfg(unix)]
     if matches!(cause, Cause::Exit) && (track_group || crate::shell::kill::group_alive(target)) {
         if track_group {
             let exited_ms = now_grindmill();
@@ -784,13 +782,10 @@ async fn settle_command(
                 }
             }
             detached_group = crate::shell::kill::group_alive(target);
-            pipe_open = !pump.is_finished();
         } else {
             detached_group = true;
         }
     }
-    #[cfg(not(unix))]
-    let pipe_open = false;
     #[cfg(not(unix))]
     let detached_group = false;
 
@@ -831,7 +826,7 @@ async fn settle_command(
     guard.disarm();
     let status = exited.expect("every cause resolves a status");
     let pipe_stages = read_pipestatus(ps_report);
-    let drain_timeout = if detached_group || pipe_open {
+    let drain_timeout = if cfg!(unix) {
         DETACHED_DRAIN_TIMEOUT
     } else {
         PUMP_DRAIN_TIMEOUT
