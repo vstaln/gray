@@ -16,8 +16,8 @@ use crate::model::Fold;
 use crate::pages;
 use crate::plugins::{self, Field};
 use crate::prefs::{
-    AROUND, CODE_SIZE, DENSITIES, GROUPS, KINDS, MESSAGE_BOX, PANE, PIECES, Part, TEXT_SIZE, WIDTHS,
-    ZOOM, group, label, looks, number,
+    AROUND, CODE_SIZE, DENSITIES, GROUPS, KINDS, MESSAGE_BOX, PANE, PIECES, Part, TEXT_SIZE,
+    WIDTHS, ZOOM, group, label, looks, number,
 };
 use crate::theme::{Ink, Mode, Skin, hex, ink, titled};
 use crate::view::spinner;

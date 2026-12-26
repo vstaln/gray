@@ -50,6 +50,7 @@ drawings![
     "kotlin",
     "linear",
     "lua",
+    "manus",
     "markdown",
     "meta",
     "microsoft",
@@ -60,6 +61,7 @@ drawings![
     "notion",
     "nvidia",
     "obsidian",
+    "openclaw",
     "openjdk",
     "openrouter",
     "perplexity",
@@ -215,6 +217,10 @@ pub fn server(name: &str) -> Option<&'static str> {
     let name = name.trim_end_matches("-mcp").trim_start_matches("mcp-");
     let named = |(_, words): &&(&str, &[&str])| words.contains(&name);
     SERVERS.iter().find(named).map(|(brand, _)| *brand)
+}
+
+pub fn drawn(name: &str) -> bool {
+    matches!(name, "antigravity" | "gray") || drawing(name).is_some()
 }
 
 pub fn logo(brand: Option<&str>, size: f32, ink: &Ink) -> AnyElement {

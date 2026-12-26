@@ -294,6 +294,10 @@ button stand out. `badge` is the number beside the sidebar row. When it rises
 while the app is in the background, `notice` is sent as a notification. `seen`
 runs when the page is opened. Every call must finish within 20 seconds.
 
+A row can start with a picture. `"logo"` names a brand the app has a drawing for,
+such as `claude`, `grok` or `openclaw`, and `"icon"` names one of the app's own
+icons, which is also used when the app does not know the logo.
+
 With `"place": "settings"` the page is drawn where the plugin is opened on the
 Plugins page, and gets no sidebar row. It only runs while that is open. On any
 page, `"fold": true` on a section with a `title` starts

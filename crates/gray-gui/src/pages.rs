@@ -8,7 +8,7 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconNamed, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::{Map, Value};
@@ -21,7 +21,7 @@ use crate::projects::Chat;
 use crate::settings::section;
 use crate::theme::{Ink, ink, px};
 use crate::view::{markdown, spinner};
-use crate::{actions, plugins, projects, remote};
+use crate::{actions, brands, plugins, projects, remote};
 
 const OPEN: Duration = Duration::from_secs(3);
 const AWAY: Duration = Duration::from_secs(60);
@@ -1133,6 +1133,22 @@ impl Gray {
                 .child(tick)
                 .when(!checked, |s| s.child(empty))
         });
+        let brand = said["logo"].as_str().filter(|name| brands::drawn(name));
+        let icon = said["icon"].as_str().and_then(GIcon::named);
+        let sign = match (brand, icon) {
+            (Some(name), _) => Some(brands::logo(Some(name), 18., ink)),
+            (None, Some(icon)) => Some(brands::mark(icon.path(), 18., ink).into_any_element()),
+            (None, None) => None,
+        };
+        let tile = sign.map(|sign| {
+            h_flex()
+                .flex_none()
+                .size(px(36.))
+                .justify_center()
+                .rounded(px(8.))
+                .bg(ink.text.opacity(0.06))
+                .child(sign)
+        });
         let open = actions::texts(&said["open"]);
         let jump = said["message"].as_u64().map(|n| Act::PageJump(n as usize));
         let opens = match open.is_empty() {
@@ -1173,6 +1189,7 @@ impl Gray {
                     .gap(px(16.))
                     .items_center()
                     .children(tick)
+                    .children(tile)
                     .child(
                         v_flex()
                             .id(SharedString::from(format!("{at}-head")))
