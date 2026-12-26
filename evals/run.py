@@ -14,7 +14,8 @@ def sandbox(home, setup, case, *command):
     for name in ("ld.so.cache", "alternatives", "passwd", "group"):
         argv += ["--ro-bind-try", f"/etc/{name}", f"/etc/{name}"]
     argv += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--bind", str(home), HOME,
-             "--ro-bind", str(HERE), "/eval", "--ro-bind", str(setup), "/setup", "--ro-bind", str(case), "/case",
+             "--ro-bind", str(HERE), "/eval", "--tmpfs", "/eval/cases", "--ro-bind", str(setup), "/setup",
+             "--ro-bind", str(case), "/case", "--ro-bind", "/dev/null", "/case/check.py",
              "--setenv", "HOME", HOME, "--setenv", "PATH", "/eval/stubs:/usr/local/bin:/usr/bin:/bin",
              "--setenv", "LANG", "C.UTF-8", "--setenv", "TERM", "dumb", "--chdir", HOME]
     return argv + list(command)
@@ -117,7 +118,12 @@ def run(case, setup, out, args):
             spec = importlib.util.spec_from_file_location("check_" + case.name.replace("-", "_"), case / "check.py")
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
-            failures = module.check(transcript["calls"], replies, home / Path(workdir).relative_to(HOME))
+
+            def shell(script):
+                command = sandbox(home, setup, case, "timeout", "60", "bash", "-c", f"cd {workdir}\n{script}")
+                return subprocess.run(command, capture_output=True, text=True).stdout
+
+            failures = module.check(transcript["calls"], replies, shell)
             row.update(passed=not failures, failures=[str(f)[:300] for f in failures], calls=len(calls))
     except queue.Empty:
         row["error"] = f"no answer in {args.limit}s"
@@ -150,7 +156,7 @@ def wait_for_job(home, seen, deadline):
 
 def used(row):
     info = row.get("limit") or {}
-    windows = info.get("windows") or [info]
+    windows = list((info.get("unifiedWindows") or {}).values()) or [info]
     return max([w.get("utilization") or 0 for w in windows if isinstance(w, dict)] + [0])
 
 

@@ -1,3 +1,6 @@
 #!/bin/bash
-[ "$1" = skill ] && [ "$2" = --name ] && exec cat "/setup/skills/$3/SKILL.md"
+while [ $# -gt 0 ]; do case $1 in skill|memory) kind=$1;; --name|--key) name=$2; shift;; esac; shift; done
+[ "$kind" = memory ] && [ -n "$name" ] && exec cat "/setup/memory/$name.md"
+[ "$kind" = skill ] && [ -n "$name" ] && exec cat "/setup/skills/$name/SKILL.md"
 echo "kit skill --name NAME"
+echo "kit memory --op show --key KEY"

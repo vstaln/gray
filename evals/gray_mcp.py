@@ -10,9 +10,6 @@ running = [0]
 batch = [False]
 count = [0]
 
-if os.path.exists("/case/start.sh"):
-    subprocess.Popen(["setsid", "bash", "/case/start.sh"], cwd=base, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
 
 def send(message):
     with lock:
