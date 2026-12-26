@@ -851,6 +851,7 @@ pub async fn run_stdio_mode(
 
     sync_session(&sess);
     emit(
+    crate::setup::warm_unknown_context(config);
         Event::Hello,
         json!({
             "gray_version": env!("CARGO_PKG_VERSION"),

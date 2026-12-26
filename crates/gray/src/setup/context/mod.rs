@@ -275,6 +275,10 @@ pub fn model_max_context(model_name: &str) -> usize {
     known_model_context(model_name).unwrap_or(256_000)
 }
 
+pub(crate) fn known_context_window(model_name: &str) -> Option<usize> {
+    get_user_context_window().or_else(|| known_model_context(model_name))
+}
+
 pub(crate) fn known_model_context(model_name: &str) -> Option<usize> {
     ensure_disk_loaded();
     get_cached_model_context(model_name)

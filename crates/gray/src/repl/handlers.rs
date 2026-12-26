@@ -636,12 +636,7 @@ async fn finish_model_pick(
             &format!("Thinking effort clamped from {old} to {new} (not supported by this model)"),
         );
     }
-    if let Some(m) = config.model.clone()
-        && crate::setup::get_user_context_window().is_none()
-        && crate::setup::get_cached_model_context(&m).is_none()
-    {
-        crate::setup::warm_model_context_cache(config);
-    }
+    crate::setup::warm_unknown_context(config);
     switch_agent_model(agent, config, cwd, session_id, tui).await;
 }
 

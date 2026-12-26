@@ -177,21 +177,16 @@ pub(crate) fn chat_account(v: &Value, id: &Value) {
     emit_result(id, true, json!({"account": account}));
 }
 
-pub(crate) fn context_window(config: &Config) -> usize {
-    config
-        .model
-        .as_deref()
-        .map(crate::setup::resolve_model_context_length)
-        .unwrap_or(0)
-}
-
 pub(crate) fn status(sess: &mut Session, config: &Config, cwd: &std::path::Path, id: &Value) {
     let last = *lock(&LAST_USAGE);
     let used = match &sess.agent {
         Some(agent) => agent.estimate_tokens(),
         None => crate::compact::estimate_context_tokens(&sess.pending_history, None),
     };
-    let window = context_window(config);
+    let window = config
+        .model
+        .as_deref()
+        .and_then(crate::setup::context::known_context_window);
     let t = &sess.totals;
     let cache_pct =
         (t.cache_input > 0).then_some(t.cache_read as f64 * 100.0 / t.cache_input as f64);
@@ -400,6 +395,7 @@ pub(crate) async fn set_model(
     {
         agent.set_messages(crate::repl::take_pending_history(&mut sess.pending_history));
     }
+    crate::setup::warm_unknown_context(config);
     sess.unconfigured = config.model.is_none();
     emit_result(
         id,
