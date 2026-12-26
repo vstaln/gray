@@ -475,54 +475,16 @@ fn verb_icon(verb: Verb) -> GIcon {
         Verb::Run => GIcon::SquareTerminal,
         Verb::Named(SEARCHES) => GIcon::Search,
         Verb::Named(READS) => GIcon::ExternalLink,
-        Verb::Named(_) => GIcon::Settings,
+        Verb::Named(_) => GIcon::Plug,
     }
 }
 
 fn file_badge(about: &str, ink: &Ink) -> Option<AnyElement> {
-    let token = about.split_whitespace().next()?;
-    let trimmed =
-        token.trim_matches(|c: char| matches!(c, '\'' | '"' | ',' | ';' | ':' | '(' | ')'));
-    let ext = std::path::Path::new(trimmed)
-        .extension()
-        .and_then(|e| e.to_str())?
-        .to_ascii_lowercase();
-    let (tag, color) = match ext.as_str() {
-        "rs" => ("rs", rgb(0xe07a5f)),
-        "ts" | "tsx" => ("ts", rgb(0x4ea1f3)),
-        "js" | "jsx" | "mjs" | "cjs" => ("js", rgb(0xe6c35c)),
-        "py" => ("py", rgb(0x5da9e9)),
-        "go" => ("go", rgb(0x4dc4d6)),
-        "md" | "markdown" => ("md", rgb(0x9aa5b1)),
-        "json" | "jsonl" => ("{}", rgb(0xd9a74a)),
-        "toml" | "yaml" | "yml" => ("cf", rgb(0xc389e6)),
-        "sh" | "bash" | "zsh" => ("sh", rgb(0x6ec97c)),
-        "css" | "scss" => ("cs", rgb(0x6b9ef2)),
-        "html" | "htm" | "xml" | "svg" => ("<>", rgb(0xe07a5f)),
-        "sql" => ("sq", rgb(0x5ab7d8)),
-        "c" | "h" | "cc" | "cpp" | "hpp" => ("c", rgb(0x7ca2e8)),
-        "java" | "kt" | "swift" => ("jv", rgb(0xe0895c)),
-        "rb" => ("rb", rgb(0xd95f6b)),
-        _ => return None,
-    };
-    let tint: Hsla = color.into();
-    Some(
-        div()
-            .size(px(16.))
-            .rounded(px(3.5))
-            .bg(tint.opacity(0.16))
-            .border(ink.edge)
-            .border_color(tint.opacity(0.32))
-            .flex()
-            .items_center()
-            .justify_center()
-            .font_family(ink.mono.clone())
-            .text_size(px(8.5))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(tint)
-            .child(tag)
-            .into_any_element(),
-    )
+    let name = about.split_whitespace().next()?;
+    let name = name.trim_matches(['\'', '"', ',', ';', ':', '(', ')']);
+    let (brand, color) = brands::file(name)?;
+    let drawn = brands::mark(brands::path(brand), 14., ink).text_color(color);
+    Some(drawn.into_any_element())
 }
 
 fn mentioned_files(text: &str) -> Vec<String> {
@@ -567,6 +529,41 @@ fn tool_brand(tool: &Tool) -> Option<&'static str> {
         .find_map(|rest| brands::server(rest.split_whitespace().next()?))
 }
 
+fn line_glyph(verb: Option<Verb>, title: &str, about: &str, ink: &Ink) -> AnyElement {
+    let plain = |icon: GIcon| Icon::new(icon).size(px(14.)).into_any_element();
+    let Some(verb) = verb else {
+        return plain(GIcon::Plug);
+    };
+    if matches!(verb, Verb::View | Verb::Edit | Verb::Write | Verb::Delete) {
+        return file_badge(about, ink).unwrap_or_else(|| plain(verb_icon(verb)));
+    }
+    if !matches!(verb, Verb::Named(_)) {
+        return plain(verb_icon(verb));
+    }
+    let named = title.split(' ').next().unwrap_or_default().to_lowercase();
+    if let Some(brand) = brands::server(&named) {
+        return brands::mark(brands::path(brand), 14., ink)
+            .text_color(ink.mute)
+            .into_any_element();
+    }
+    plain(match named.as_str() {
+        "browser" | "web" => GIcon::Globe,
+        "comms" => GIcon::Message,
+        "db" => GIcon::Database,
+        "desktop" | "device" => GIcon::Eye,
+        "goal" => GIcon::Target,
+        "life" => GIcon::Tasks,
+        "loop" => GIcon::Refresh,
+        "memory" | "skill" | "skills" => GIcon::Book,
+        "monitor" | "schedule" => GIcon::Clock,
+        "narrow" | "subagent" => GIcon::Subagents,
+        "plugin" | "mcp" | "kit" => GIcon::Plug,
+        "recall" | "ctx" => GIcon::Search,
+        "voice" => GIcon::Voice,
+        _ => verb_icon(verb),
+    })
+}
+
 fn tool_icon(tool: &Tool) -> GIcon {
     if let Some(verb) = tool.verb() {
         return verb_icon(verb);
@@ -586,7 +583,7 @@ fn tool_icon(tool: &Tool) -> GIcon {
     } else if has(&["agent", "task"]) {
         GIcon::Bot
     } else {
-        GIcon::Settings
+        GIcon::Plug
     }
 }
 
@@ -1531,7 +1528,7 @@ impl Gray {
                 ))
                 .child(self.icon_button(
                     "new-top",
-                    GIcon::Compose,
+                    GIcon::Plus,
                     "New chat",
                     Act::New,
                     cx,
@@ -1581,6 +1578,7 @@ impl Gray {
             let rest = if active { ink.page } else { ink.side };
             let over = if active { ink.page } else { ink.hover };
             let mark = conv.session.as_ref().and_then(|id| self.mark(id, &ink));
+            let asks = conv.ask.is_some();
             let title = self.title_of(conv);
             let room = title.chars().count() as f32 * 8.5 + 68.;
             let held = format!("tab-{key}");
@@ -1619,7 +1617,10 @@ impl Gray {
                 }))
                 .child(faded(title.clone().into_any_element(), rest, over, "tab"))
                 .when(self.menu.as_ref() != Some(&held), |s| {
-                    s.tooltip(whole(title))
+                    s.tooltip(whole(match asks {
+                        true => format!("{title} · Waiting for you"),
+                        false => title,
+                    }))
                 })
                 .on_mouse_down(
                     MouseButton::Right,
@@ -1724,7 +1725,11 @@ impl Gray {
                             .h_full()
                             .px(px(10.))
                             .bg(if active { ink.pick } else { seat })
-                            .tooltip("Toggle changes")
+                            .tooltip(if active {
+                                "Hide changes"
+                            } else {
+                                "Show changes"
+                            })
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.act(Act::Pane("changes"), window, cx)
                             }))
@@ -1925,9 +1930,16 @@ impl Gray {
             let tool = |name: &'static str, icon: GIcon, tip: &'static str| {
                 Button::new((name, q))
                     .ghost()
-                    .xsmall()
+                    .small()
                     .icon(Icon::new(icon).text_color(ink.mute))
                     .tooltip(tip)
+            };
+            let send_now = || {
+                Button::new(("now", q))
+                    .ghost()
+                    .small()
+                    .label("Send now")
+                    .tooltip("Stops the reply and sends this")
             };
             h_flex()
                 .id(("queued", q))
@@ -1955,22 +1967,16 @@ impl Gray {
                         h_flex()
                             .flex_none()
                             .when(!ours && self.stoppable_elsewhere(side), |s| {
-                                s.child(
-                                    tool("now", GIcon::ArrowUp, "Interrupt and send now").on_click(
-                                        cx.listener(move |this, _, window, cx| {
-                                            this.stop_elsewhere(side, window, cx)
-                                        }),
-                                    ),
-                                )
+                                s.child(send_now().on_click(cx.listener(
+                                    move |this, _, window, cx| {
+                                        this.stop_elsewhere(side, window, cx)
+                                    },
+                                )))
                             })
                             .when(ours && conv.running, |s| {
-                                s.child(
-                                    tool("now", GIcon::ArrowUp, "Interrupt and send now").on_click(
-                                        cx.listener(move |this, _, _, cx| {
-                                            this.send_now(side, q, cx)
-                                        }),
-                                    ),
-                                )
+                                s.child(send_now().on_click(
+                                    cx.listener(move |this, _, _, cx| this.send_now(side, q, cx)),
+                                ))
                             })
                             .when(total_queued > 1 && can_move && q > 0, |s| {
                                 s.child(tool("up", GIcon::ChevronUp, "Move up").on_click(
@@ -1996,8 +2002,9 @@ impl Gray {
                 })
                 .child(
                     Button::new(("when", q))
-                        .ghost()
+                        .map(|b| if turns { b.outline() } else { b.ghost() })
                         .xsmall()
+                        .rounded(ink.round)
                         .disabled(!turns)
                         .child(
                             div()
@@ -2965,27 +2972,16 @@ impl Gray {
                 let detail = crate::quote::selectable(detail, side, cx).into_any_element();
                 let mut lines = tool.lines(self.prefs.steps().hidden).into_iter();
                 let (first_verb, title, about) = lines.next().unwrap_or_default();
-                let glyph = if !tool.failed
-                    && (tool.done || asking)
-                    && matches!(
-                        first_verb,
-                        Some(Verb::View | Verb::Edit | Verb::Write | Verb::Delete)
-                    ) {
-                    file_badge(&about, ink).unwrap_or(glyph)
-                } else {
-                    glyph
+                let glyph = match first_verb {
+                    Some(_) if !tool.failed && (tool.done || asking) => {
+                        line_glyph(first_verb, &title, &about, ink)
+                    }
+                    _ => glyph,
                 };
                 let last = lines.len();
                 let more = lines.enumerate().map(|(n, (verb, title, about))| {
                     let fault = tool.fault().filter(|_| n + 1 == last);
-                    let icon = verb.map_or(GIcon::Settings, verb_icon);
-                    let sub_glyph = match verb {
-                        Some(Verb::View | Verb::Edit | Verb::Write | Verb::Delete) => {
-                            file_badge(&about, ink)
-                                .unwrap_or_else(|| Icon::new(icon).size(px(14.)).into_any_element())
-                        }
-                        _ => Icon::new(icon).size(px(14.)).into_any_element(),
-                    };
+                    let sub_glyph = line_glyph(verb, &title, &about, ink);
                     h_flex()
                         .h(ink.row(26.))
                         .min_w_0()
@@ -3743,6 +3739,14 @@ impl Gray {
         let conv = self.conv_at(side);
         let empty = self.typed_in(side, cx).trim().is_empty() && conv.bare();
         let sub = self.subagent(conv);
+        if sub.is_some_and(|s| !s.managed) {
+            return div()
+                .py(px(12.))
+                .text_size(ink.size(14.))
+                .text_color(ink.mute)
+                .child("You can only watch this one. It was started outside this Gray.")
+                .into_any_element();
+        }
         let busy = conv.running || sub.is_some_and(|s| s.running) || self.stoppable_elsewhere(side);
         let stop = busy && empty;
         let entity = cx.entity();
@@ -5231,7 +5235,7 @@ impl Render for Gray {
                                                     Button::new("exit-zen")
                                                         .ghost()
                                                         .xsmall()
-                                                        .rounded(px(999.))
+                                                        .rounded(ink.round)
                                                         .px(px(10.))
                                                         .border(ink.edge)
                                                         .border_color(ink.line)

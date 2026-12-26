@@ -640,7 +640,7 @@ impl Gray {
                 s.child(
                     Button::new("edit")
                         .ghost()
-                        .xsmall()
+                        .small()
                         .icon(GIcon::Compose)
                         .tooltip("Open in editor")
                         .on_click(move |_, window, cx| {
@@ -658,7 +658,7 @@ impl Gray {
             let button = |id: &'static str, icon: GIcon, title: &'static str| {
                 Button::new(id)
                     .ghost()
-                    .xsmall()
+                    .small()
                     .icon(icon)
                     .tooltip(title)
                     .disabled(busy)
@@ -707,7 +707,10 @@ impl Gray {
             let at = file.path().clone();
             let me = me.clone();
             row.child(
-                button("discard", GIcon::Undo, "Discard")
+                Button::new("discard")
+                    .ghost()
+                    .small()
+                    .label("Discard")
                     .disabled(busy || asking || stopped.is_some())
                     .tooltip(stopped.unwrap_or("Discard changes"))
                     .on_click(move |_, window, cx| {

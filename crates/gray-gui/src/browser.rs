@@ -1194,7 +1194,7 @@ impl Browser {
                     .on_click(cx.listener(|this, _, _, cx| this.add(cx))),
             )
             .child(
-                button("pick-element", GIcon::Target, "Pick element")
+                button("pick-element", GIcon::Target, "Point at part of the page")
                     .disabled(!running)
                     .when(self.picking, |s| s.bg(ink.pick))
                     .on_click(cx.listener(|this, _, window, cx| this.pick(window, cx))),

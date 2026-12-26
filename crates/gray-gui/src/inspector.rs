@@ -37,6 +37,9 @@ impl Gray {
         }
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Message subagent…"));
         let sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, window, cx| {
+            if matches!(ev, InputEvent::Change) {
+                cx.notify();
+            }
             if matches!(ev, InputEvent::PressEnter { .. }) {
                 this.steer_inspected(window, cx);
             }
@@ -178,6 +181,7 @@ impl Gray {
             .unwrap_or_else(|| insp.run.clone());
         let running = sub.is_some_and(|s| s.running);
         let managed = sub.is_some_and(|s| s.managed);
+        let stopping = matches!(self.stopping.get(&insp.run), Some(None));
         let model = sub.map(|s| s.model.clone()).unwrap_or_default();
         let brand = sub.and_then(|s| s.brand());
         let time = sub.map(|s| s.time.clone()).unwrap_or_default();
@@ -230,8 +234,9 @@ impl Gray {
                     Button::new("insp-stop")
                         .ghost()
                         .xsmall()
-                        .child(Icon::new(GIcon::Square).size(px(12.)).text_color(ink.del))
-                        .tooltip("Stop subagent")
+                        .icon(Icon::new(GIcon::Square).size(px(12.)).text_color(ink.del))
+                        .label(if stopping { "Stopping" } else { "Stop" })
+                        .disabled(stopping)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.stop_subagents(vec![run_stop.clone()], cx);
                         })),
@@ -356,7 +361,7 @@ impl Gray {
                     Button::new("insp-send")
                         .ghost()
                         .xsmall()
-                        .disabled(insp.sending)
+                        .disabled(insp.sending || insp.input.read(cx).value().trim().is_empty())
                         .child(Icon::new(GIcon::ArrowUp).size(px(13.)).text_color(ink.text))
                         .tooltip("Message subagent")
                         .on_click(cx.listener(|this, _, window, cx| {
