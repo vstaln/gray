@@ -2435,7 +2435,7 @@ impl Gray {
         let sight = session.as_deref().map(live::sight);
         conv.sight = sight.clone();
         if let Some((id, sight)) = session.as_ref().zip(sight) {
-            self.see(id, sight.working);
+            self.see(id, sight.working, cx);
         }
         let request = match &session {
             Some(id) => json!({"type": "history", "session": id}),

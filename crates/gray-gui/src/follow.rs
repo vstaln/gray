@@ -338,7 +338,7 @@ impl Gray {
         moved |= conv.queued.len() != before;
         let settled = conv.sight.as_ref() == Some(&look.sight);
         if !settled && look.sight.stamp.is_some() && conv.rested() {
-            self.see(&look.session, look.sight.working);
+            self.see(&look.session, look.sight.working, cx);
             self.reread(look.key, cx);
         } else if settled && conv.rested() && !held {
             moved |= self.take_over(look.key, window, cx);
@@ -348,11 +348,14 @@ impl Gray {
         }
     }
 
-    pub fn see(&mut self, session: &str, working: Option<bool>) {
-        match working {
+    pub fn see(&mut self, session: &str, working: Option<bool>, cx: &mut Context<Self>) {
+        let before = match working {
             Some(working) => self.live.insert(session.to_string(), working),
             None => self.live.remove(session),
         };
+        if before != working {
+            self.refresh_sessions(cx);
+        }
     }
 
     fn take_over(&mut self, key: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
