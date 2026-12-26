@@ -43,6 +43,7 @@ use crate::ripple::Ripple;
 use crate::setup;
 use crate::slash::{self, Route};
 use crate::snooze;
+use crate::spend::Spend;
 use crate::studio::{Do, Question, Studio};
 use crate::subagents::Subagent;
 use crate::terminal::Drawer;
@@ -350,6 +351,7 @@ pub enum Tab {
     Appearance,
     Shortcuts,
     Accounts,
+    Spend,
     Plugins,
 }
 
@@ -533,6 +535,7 @@ pub struct Gray {
     pub cataloguing: bool,
     pub accounts: Accounts,
     pub ripple: Option<Ripple>,
+    pub spend: Spend,
     pub joining: Option<Joining>,
     pub signing: Option<String>,
     pub wanted_lane: Option<String>,
@@ -1000,6 +1003,7 @@ impl Gray {
             cataloguing: false,
             accounts: Accounts::default(),
             ripple: None,
+            spend: Spend::default(),
             joining: None,
             signing: None,
             wanted_lane: None,
@@ -1759,6 +1763,7 @@ impl Gray {
             }
             "effort" => Act::Pick(Kinds::Efforts),
             "accounts" => Act::Pick(Kinds::Accounts),
+            "spend" => Act::Tab(Tab::Spend),
             "theme" => Act::Pick(Kinds::Themes),
             "inbox" => Act::Home,
             "main" => Act::Main,
@@ -3773,6 +3778,12 @@ impl Gray {
             ),
             choice(
                 GIcon::Chart,
+                "/spend",
+                "What your chats used",
+                Act::Tab(Tab::Spend),
+            ),
+            choice(
+                GIcon::Chart,
                 "/usage",
                 "Usage and limits",
                 Act::Run("limits"),
@@ -4925,6 +4936,9 @@ impl Gray {
                 self.settings = Some(tab);
                 if tab == Tab::Accounts {
                     self.load_accounts(cx);
+                }
+                if tab == Tab::Spend {
+                    self.load_spend(cx);
                 }
                 self.refocus(window, cx);
             }
@@ -6198,6 +6212,7 @@ impl Gray {
             "prefs": self.prefs.own,
             "cataloguing": self.cataloguing,
             "accounts": self.accounts_state(),
+            "spend": self.spend_state(),
             "recording": self.recording,
             "skins": self.skins.iter().map(|s| &s.id).collect::<Vec<_>>(),
             "plugins": self.plugins.iter().map(|p| json!([

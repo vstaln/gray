@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- **See what your chats would cost in the desktop app.** Settings > Spend, or `/spend`, adds up tokens and an estimate at API prices by day, model and account, for 7, 30 or 90 days or all of it. It says how much of that a subscription covered, and shows a year of use. Which account paid is only known for turns from this version on.
 - **The hexagons in the desktop app move.** Gauges fill in when they appear and drift while they load, the effort dial drifts faster the higher it is set, and the Effort and Model menus rise into place. Turn it off with "Moving hexagons" in Settings > Appearance. It also stops when the computer asks for less motion.
 - **New words fade in as a reply is written,** and light passes over the line that says what the model is doing.
 - **Changing the theme spreads across the window in hexagons** from where you clicked.

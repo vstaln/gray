@@ -138,6 +138,8 @@ alone.
 | `accounts.hidden` | what Settings > Accounts and the limits panel leave out: a provider (`claude`) or one account (`claude/work`); hidden accounts keep working | none |
 | `accounts.emails` | show account emails in Settings > Accounts | `true` |
 | `motion` | hexagons that move, words that fade in and the theme change that spreads; off also when the computer asks for less motion | `true` |
+| `spend.range` | days shown in Settings > Spend: `"7"`, `"30"`, `"90"` or `"all"` | `"30"` |
+| `spend.by` | what Settings > Spend adds up by: `"model"` or `"account"` | `"model"` |
 
 Settings and Plugins can always be reached from the palette (Ctrl+K), even when
 the sidebar does not list them.
@@ -328,7 +330,7 @@ name and switches between looks, so a whole look can be shared as one file.
 `editor`, `model`, `effort`, `theme`, `changes`, `browser`, `terminal`, `split`,
 `split-down`, `sidebar`, `settings`, `next`, `previous`, `steps`, `fold-steps`,
 `setup`, `subagents`, `find`, `history`, `stash`, `stashed`, `undo`,
-`copy-chat`, `export-chat`, `fork-chat`, `jobs`, `accounts`, `usage`, `limits`,
+`copy-chat`, `export-chat`, `fork-chat`, `jobs`, `accounts`, `spend`, `usage`, `limits`,
 `stop`, `reopen`, `zoom-in`, `zoom-out`, `zoom-reset`, `full-screen`, `zen`,
 `expand-composer`, `update`, `restart`, `quit`) or any slash command to a shortcut, and `null` removes one.
 Stop is Ctrl+., Change effort is Ctrl+Shift+E and Ctrl+Shift+S opens or closes

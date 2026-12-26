@@ -23,12 +23,13 @@ use crate::theme::{Ink, Mode, Skin, hex, ink, titled};
 use crate::view::spinner;
 use crate::views::{self, Place};
 
-const TABS: [(&str, Tab); 6] = [
+const TABS: [(&str, Tab); 7] = [
     ("General", Tab::General),
     ("Layout", Tab::Layout),
     ("Appearance", Tab::Appearance),
     ("Shortcuts", Tab::Shortcuts),
     ("Accounts", Tab::Accounts),
+    ("Spend", Tab::Spend),
     ("Plugins", Tab::Plugins),
 ];
 
@@ -1251,6 +1252,7 @@ impl Gray {
                 .accounts_tab(&ink, cx)
                 .child(section("Usage under the message box", &ink))
                 .child(self.usage_options(&ink, cx)),
+            Tab::Spend => self.spend_tab(&ink, cx),
             Tab::Plugins => self.plugins(&ink, cx),
         };
         v_flex()

@@ -21,12 +21,13 @@ pub(crate) enum Request {
     Accounts,
     Account,
     ChatAccount,
+    Spend,
     Returned,
     Shutdown,
 }
 
 impl Request {
-    const ALL: [Request; 23] = [
+    const ALL: [Request; 24] = [
         Request::Prompt,
         Request::Command,
         Request::Steer,
@@ -48,6 +49,7 @@ impl Request {
         Request::Accounts,
         Request::Account,
         Request::ChatAccount,
+        Request::Spend,
         Request::Returned,
         Request::Shutdown,
     ];
@@ -157,6 +159,11 @@ impl Request {
                 "chat_account",
                 "`provider`, `account?`",
                 "the account this chat uses, saved with it, also during a turn and from the next request on: `provider` is an `id` from `accounts` whose row has `per_chat`, `account` one of its labels; without `account` the chat goes back to the provider's own choice, which also serves while the chat's account cannot; answers with `account` = `{provider, label}` or null, as `hello`, `status` and `history` do",
+            ),
+            Request::Spend => (
+                "spend",
+                "—",
+                "what every saved chat used, also during a turn: `rows` = `[{day, model, provider, provider_name, plan, account, helper, turns, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, cost_usd}]`, one for each combination on each local day. `cost_usd` is an estimate at today's API prices, null when no price is known; `plan` is true where a subscription served the turns, so nothing was charged for them, and null where the chat did not record its provider. Reads saved chats for about 1.5 s at a time, newest first: ask again while `left`, the chats still to read, is above 0",
             ),
             Request::Returned => (
                 "returned",

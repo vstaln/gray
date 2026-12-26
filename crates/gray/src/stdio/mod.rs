@@ -338,6 +338,7 @@ fn route_incoming(tx: &tokio::sync::mpsc::UnboundedSender<Value>, v: Value) {
         Some(Request::Accounts) => requests::accounts(v, id),
         Some(Request::Account) => requests::account(v, id),
         Some(Request::ChatAccount) => requests::chat_account(&v, &id),
+        Some(Request::Spend) => requests::spend(id),
         Some(Request::Rewind) if is_turn_active() => {
             emit_result(
                 &id,
@@ -955,6 +956,10 @@ pub async fn run_stdio_mode(
                     }
                     Some(Request::ListCommands) => {
                         requests::list_commands(&sess, &cwd, &id);
+                        Ok(())
+                    }
+                    Some(Request::Spend) => {
+                        requests::spend(id.clone());
                         Ok(())
                     }
                     Some(Request::ListModels) => {
