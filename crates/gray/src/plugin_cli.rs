@@ -797,10 +797,16 @@ async fn install_spec_body(
         }
     }
 
-    if let gray_pkg::ops::NameOrUrl::Name(name) = &parsed
-        && let Some(entry) = index_entry(name).await
-        && !entry.trusted()
-    {
+    let (name, unverified) = match &parsed {
+        gray_pkg::ops::NameOrUrl::Name(name) => {
+            let entry = index_entry(name).await;
+            (name, entry.is_some_and(|entry| !entry.trusted()))
+        }
+        gray_pkg::ops::NameOrUrl::Url(url) => {
+            (url, matches!(gate, TrustGate::Lines | TrustGate::Consent))
+        }
+    };
+    if unverified {
         let warning = format!(
             "warning: '{name}' is an unverified community plugin — installing runs third-party code with your permissions"
         );

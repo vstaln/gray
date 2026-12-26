@@ -262,7 +262,11 @@ fn format_model_limit(detail: &str) -> Option<String> {
 }
 
 fn provider_detail_text(d: &ProviderDetail) -> String {
-    let mut out = d.vendor_message.clone().unwrap_or_default();
+    let said = d.vendor_message.as_deref().unwrap_or_default();
+    let mut out = truncate_chars(said, 600).to_string();
+    if out.len() < said.len() {
+        out.push('…');
+    }
     if out.is_empty()
         && let Some(status) = d.status
     {

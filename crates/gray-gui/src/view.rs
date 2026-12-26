@@ -3774,7 +3774,7 @@ impl Gray {
             .id(("ask", key))
             .track_focus(&ask.focus)
             .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, window, cx| {
-                this.ask_key(key, &ev.keystroke.key, window, cx)
+                this.ask_key(key, &ev.keystroke, window, cx)
             }))
             .on_click(|_, _, cx| cx.stop_propagation())
             .w_full()
@@ -3911,12 +3911,7 @@ impl Gray {
     pub fn dock(&self, side: usize, cx: &mut Context<Self>) -> Div {
         let ink = ink(cx);
         let conv = self.conv_at(side);
-        let told = conv.turns.last().is_some_and(|turn| {
-            turn.items
-                .iter()
-                .any(|i| matches!(&i.kind, Kind::Notice { text, .. } if text == NO_MODEL))
-        });
-        let setup = self.unconfigured && conv.trouble.is_none() && !told;
+        let setup = self.unconfigured && conv.trouble.is_none();
         let asking = self.question(conv.key, cx).map(|question| {
             div()
                 .p(px(16.))
