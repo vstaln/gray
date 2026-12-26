@@ -117,7 +117,7 @@ pub(crate) const REGISTRY: &[CmdDef] = &[
     },
     CmdDef {
         name: "retry",
-        desc: "drop the last exchange and ask again",
+        desc: "drop the last turn and ask again",
         aliases: &[],
         scope: CmdScope::Conversation,
         surface: CmdSurface::Text,

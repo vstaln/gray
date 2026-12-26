@@ -20,9 +20,10 @@ name: release
 # tarball + manifest over HTTP — readers never see a manifest pointing at a
 # half-published set after the manifest swap. Downloads during promotion may retry.
 #
-# Rollback: re-point the manifest at the previous set. Old tarballs are never
-# deleted by deploy, so: echo '<prev-ver>' | ssh <host> "tee
-# /var/www/gray/dl/latest-<channel>.txt". Manual single-leg uploads are
+# Rollback: file names carry no version, so a deploy overwrites the last set.
+# The finalize job first copies that set to dl/previous/<channel>/. To go back:
+# ssh <host> "cp -p /var/www/gray/dl/previous/<channel>/* /var/www/gray/dl/".
+# Installers are not in that copy. Manual single-leg uploads are
 # NOT atomic — re-run the finalize job after any manual upload.
 
 on:
@@ -151,7 +152,7 @@ jobs:
         shell: bash
         run: |
           TAR=gray-${{ needs.meta.outputs.channel }}-${{ matrix.plat }}.tar.gz
-          tar czf "$TAR" -C target/${{ matrix.target }}/release gray
+          tar czf "$TAR" -C target/${{ matrix.target }}/release gray -C "$PWD" LICENSE THIRD_PARTY_NOTICES.md
           sha256sum "$TAR" > "SHA256SUMS-${{ matrix.plat }}"
           echo "TAR=$TAR" >> "$GITHUB_ENV"
 
@@ -378,6 +379,7 @@ jobs:
           CHANNEL="${{ needs.meta.outputs.channel }}"
           VER=$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)"/\1/')
           SSH="ssh -i ~/.config/gray-deploy/key -o StrictHostKeyChecking=yes -o BatchMode=yes opc@168.110.210.65"
+          $SSH "cd /var/www/gray/dl && if [ -f latest-$CHANNEL-build.txt ] && [ \"\$(cat latest-$CHANNEL-build.txt)\" != '${{ github.sha }}' ]; then rm -rf previous/$CHANNEL && mkdir -p previous/$CHANNEL && cp -p gray-$CHANNEL-* SHA256SUMS-$CHANNEL latest-$CHANNEL.txt latest-$CHANNEL-build.txt previous/$CHANNEL/ && { cp -p gray-gui-$CHANNEL-* previous/$CHANNEL/ 2>/dev/null || true; }; fi"
           $SSH "cd /var/www/gray/dl/.staging/$CHANNEL/${{ github.run_id }} && cat SHA256SUMS-* > /tmp/SHA256SUMS-$CHANNEL && sha256sum -c /tmp/SHA256SUMS-$CHANNEL && install -m 644 /tmp/SHA256SUMS-$CHANNEL /var/www/gray/dl/SHA256SUMS-$CHANNEL"
           $SSH "cp /var/www/gray/dl/.staging/$CHANNEL/${{ github.run_id }}/gray-$CHANNEL-*.tar.gz /var/www/gray/dl/ && cp /var/www/gray/dl/.staging/$CHANNEL/${{ github.run_id }}/gray-$CHANNEL-*.zip /var/www/gray/dl/"
           $SSH "rm -f /var/www/gray/dl/gray-gui-$CHANNEL-*-darwin.zip && cp /var/www/gray/dl/.staging/$CHANNEL/${{ github.run_id }}/gray-gui-$CHANNEL-* /var/www/gray/dl/"

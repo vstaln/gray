@@ -54,6 +54,21 @@ signed yet. Background auto-update (`GRAY_AUTO_UPDATE=1`) runs on the
 stable channel only — beta redeploys on every push to main. Operators who
 need signed updates should build from source at a reviewed tag.
 
+## What Gray sends to us
+
+When an install finishes, the install script reports the operating system,
+processor type, channel, Gray version and install type to `gray.alignment.id`.
+Set `GRAY_TELEMETRY=0` for the script to turn that off:
+`curl -fsSL https://gray.alignment.id/install.sh | GRAY_TELEMETRY=0 sh`.
+
+The site also logs downloads and update checks, which that setting does not
+stop. For each record it keeps a salted hash of the IP address, the country and
+region, the user agent and the referring page. It looks up the country and
+region by sending the IP address to `ipwho.is`.
+
+Gray downloads its lists of providers and models from `gray.alignment.id` and
+`openrouter.ai`. Your prompts and files go to the model provider you choose.
+
 ## Reporting
 
 Private vulnerability reporting is currently disabled on this repository.
