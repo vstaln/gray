@@ -41,7 +41,7 @@ pub struct Part<'a> {
     pub diagram: Option<&'a str>,
 }
 
-fn run(line: &str) -> Option<(&str, &str)> {
+pub fn run(line: &str) -> Option<(&str, &str)> {
     let mark = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
     let rest = line.trim_start_matches(mark);
     let run = &line[..line.len() - rest.len()];

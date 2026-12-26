@@ -32,7 +32,7 @@
 - **Mermaid diagrams in replies are drawn in the desktop app,** in the colours of the theme. Choose Source under a diagram to read and copy its text.
 - **The desktop app says what a monitor is watching.** Its description and running time sit above the message box. Click it for the output and a Stop button.
 - **See what your chats would cost in the desktop app.** Settings > Spend, or `/spend`, adds up tokens and an estimate at API prices by day, model and account, for 7, 30 or 90 days or all of it. It says how much of that a subscription covered, and shows a year of use. Which account paid is only known for turns from this version on.
-- **The hexagons in the desktop app move.** Gauges fill in when they appear and drift while they load, the effort dial drifts faster the higher it is set, and the Effort and Model menus rise into place. Turn it off with "Moving hexagons" in Settings > Appearance. It also stops when the computer asks for less motion.
+- **The hexagons in the desktop app move.** Gauges fill in when they appear and drift while they load, the effort dial drifts faster the higher it is set, and the Effort and Model menus rise into place. Turn it off with "Motion" in Settings > Appearance. It also stops when the computer asks for less motion.
 - **New words fade in as a reply is written,** and light passes over the line that says what the model is doing.
 - **Changing the theme spreads across the window in hexagons** from where you clicked.
 - **Move the parts of the message box and the lines around it** with arrows in Settings > Layout, or with `order` in the settings file. A plugin's button can have its own place too.
@@ -42,6 +42,8 @@
 - **Open project rules** in the desktop app's palette opens the `AGENTS.md` or `CLAUDE.md` that applies to the chat.
 - **Another model can take over when a usage limit is reached.** List the models in order in Settings > Accounts. The list starts empty, so nothing switches unless you add one. Limited accounts can also switch before the limit where the plugin supports it.
 - **Move a long command to the background** in the desktop app with the button beside Stop, which appears after 3 seconds.
+- **Math in replies is drawn in the desktop app.** Dollar amounts stay as text.
+- **Point at a link in a reply to see its address,** and search the list in Settings > Shortcuts.
 
 ### Changed
 - **The line above a finished reply in the desktop app is shorter.** Icons with counts replace the long sentence, which shows when you point at them. The cache miss note is quieter and rounds the cost to cents.
@@ -51,6 +53,8 @@
 - **A long line without a line break is no longer labelled "no output".**
 - **Viewing a file that is missing or unreadable says so.** `cat shot.png` used to fall back to the plain shell command. The tool description now says that PDFs and images need no conversion, and that calls sent together must not wait for each other.
 - **Cut-off output shows how to search the whole log**, and commands of 30 seconds or more tell the model how long they took. `pip` and `tqdm` progress bars are off.
+- **Your own messages survive every summary word for word.** After a second summary they used to be left only as a paraphrase. The newest are kept first, up to 20,000 tokens.
+- **Less waiting around each request.** Gray no longer waits for the disk or a slow plugin before it sends a message, and it reuses its connection to the model between steps. After a power cut, the last moments of a chat can be missing.
 - **A `bash` timeout given in milliseconds is read as milliseconds.** `120000` used to become an hour. The result says how it was read.
 - **Subagents stopped by a usage limit continue as soon as any account is free,** instead of checking every 15 minutes.
 - **Subagents in the desktop app show their model's logo,** in the list, above the message box and in the side panel.
@@ -73,6 +77,7 @@
 
 ### Fixed
 - **Typing no longer answers a question that appears in the desktop app.** The next space could press the first option, even Allow on a permission request. What you were typing stays in the message box.
+- **A picture that cannot be found says so** in the desktop app instead of leaving a gap.
 - **You can type your own answer on a question card** in the desktop app.
 - **Pictures on your computer show in replies** in the desktop app. They used to leave an empty gap.
 - **Changing the model of a reopened chat before sending keeps the conversation** in the desktop app. The model used to start with none of it.

@@ -43,6 +43,7 @@ mod link;
 mod live;
 mod loupe;
 mod machines;
+mod math;
 mod mend;
 mod mermaid;
 mod minimap;
@@ -135,6 +136,7 @@ fn main() {
         .with_assets(assets::GrayAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            cx.set_global(gpui_kit::base::LinkTip(view::address));
             if let Some(program) = program {
                 cx.set_restart_path(program.clone());
             }

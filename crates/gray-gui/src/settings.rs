@@ -1,6 +1,6 @@
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::color_picker::ColorPicker;
-use gpui_kit::component::input::Input;
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconNamed, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
@@ -89,6 +89,16 @@ pub fn nothing(said: &'static str, ink: &Ink) -> Div {
 
 fn shown(value: &Value) -> String {
     value.as_str().map_or_else(|| value.to_string(), Into::into)
+}
+
+fn sought(input: &Entity<InputState>, label: &'static str, ink: &Ink) -> Div {
+    h_flex()
+        .flex_1()
+        .pl(px(12.))
+        .rounded(ink.round)
+        .bg(ink.frame)
+        .child(Icon::new(GIcon::Search).size(px(16.)).text_color(ink.mute))
+        .child(Input::new(input).appearance(false).aria_label(label))
 }
 
 impl Gray {
@@ -378,8 +388,8 @@ impl Gray {
                 ink,
             ))
             .child(row(
-                "Moving hexagons",
-                self.switch("Moving hexagons", vec!["motion"], self.prefs.moves(), cx),
+                "Motion",
+                self.switch("Motion", vec!["motion"], self.prefs.moves(), cx),
                 ink,
             ))
             .child(row(
@@ -838,7 +848,15 @@ impl Gray {
     }
 
     fn shortcuts(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
-        let mut out = v_flex().pt(ink.gap(16.));
+        let find = self.key_finder.read(cx).value().trim().to_lowercase();
+        let mut any = false;
+        let mut out = v_flex()
+            .pt(ink.gap(16.))
+            .child(h_flex().pb(ink.gap(8.)).child(sought(
+                &self.key_finder,
+                "Search shortcuts",
+                ink,
+            )));
         let mut listed = self.prefs.shortcuts();
         if let Some(id) = &self.recording
             && listed.iter().all(|s| s.id != *id)
@@ -853,6 +871,11 @@ impl Gray {
         for shortcut in listed {
             let live = self.recording.as_ref() == Some(&shortcut.id);
             let keys = shortcut.keys.as_deref().map(label);
+            let shown = keys.clone().unwrap_or_default();
+            if !live && !matches(&find, &[&shortcut.title, &shortcut.id, &shown]) {
+                continue;
+            }
+            any = true;
             let (record, unset) = (shortcut.id.clone(), shortcut.id.clone());
             let command = shortcut.id.starts_with('/');
             let chip = h_flex()
@@ -896,6 +919,9 @@ impl Gray {
                 })
                 .child(chip);
             out = out.child(row(shortcut.title, control, ink));
+        }
+        if !any {
+            out = out.child(nothing("No shortcuts found", ink));
         }
         out.child(
             h_flex().py(px(14.)).ml(px(-8.)).child(
@@ -1041,19 +1067,7 @@ impl Gray {
             h_flex()
                 .pb(ink.gap(8.))
                 .gap(px(12.))
-                .child(
-                    h_flex()
-                        .flex_1()
-                        .pl(px(12.))
-                        .rounded(ink.round)
-                        .bg(ink.frame)
-                        .child(Icon::new(GIcon::Search).size(px(16.)).text_color(ink.mute))
-                        .child(
-                            Input::new(&self.finder)
-                                .appearance(false)
-                                .aria_label("Search plugins"),
-                        ),
-                )
+                .child(sought(&self.finder, "Search plugins", ink))
                 .child(self.segments("shelf".into(), places.into(), ink, cx)),
         );
         if self.shelf {

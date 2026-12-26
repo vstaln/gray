@@ -6,14 +6,15 @@ use std::{
     ops::Range,
     rc::Rc,
     sync::{Arc, Mutex, Weak},
+    time::{Duration, Instant},
 };
 
 use gpui::{
-    App, BorderStyle, Bounds, ClickEvent, CursorStyle, Edges, Element, ElementId, GlobalElementId,
-    Half, HighlightStyle, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId,
-    MouseButton, MouseClickEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    SharedString, StyledText, TextAlign, TextLayout, TextRun, TextStyle, Window, point, px, quad,
-    size,
+    AnyTooltip, AnyView, App, BorderStyle, Bounds, ClickEvent, CursorStyle, Edges, Element,
+    ElementId, Global, GlobalElementId, Half, HighlightStyle, Hitbox, HitboxBehavior, Hsla,
+    InspectorElementId, IntoElement, LayoutId, MouseButton, MouseClickEvent, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, StyledText, TextAlign, TextLayout,
+    TextRun, TextStyle, Window, point, px, quad, size,
 };
 
 use crate::{
@@ -240,7 +241,15 @@ pub(crate) struct InlineState {
     pub(super) text: SharedString,
     pub(super) selection: Option<Selection>,
     pressed: Option<Point<Pixels>>,
+    tip: Option<(Range<usize>, Instant, Point<Pixels>)>,
 }
+
+const TIP_DELAY: Duration = Duration::from_millis(500);
+
+/// Builds the tooltip shown over a link whose text is not its address.
+pub struct LinkTip(pub fn(SharedString, &mut Window, &mut App) -> AnyView);
+
+impl Global for LinkTip {}
 
 const CLICK_SLOP: f64 = 5.;
 
@@ -347,6 +356,40 @@ impl Inline {
             },
         );
         self.handed_over = true;
+    }
+
+    fn show_link_tip(&self, window: &mut Window, cx: &mut App) {
+        let Some(LinkTip(build)) = cx.try_global::<LinkTip>() else {
+            return;
+        };
+        let build = *build;
+        let tip = self.state.lock().ok().and_then(|state| state.tip.clone());
+        let Some((range, _, at)) = tip.filter(|(_, since, _)| since.elapsed() >= TIP_DELAY) else {
+            return;
+        };
+        let layout = self.styled_text.layout().clone();
+        let links = self.links.clone();
+        let hovers = move |window: &Window| {
+            Self::link_range_for_position(&layout, &links, window.mouse_position())
+                == Some(range.clone())
+        };
+        if !hovers(window) {
+            return;
+        }
+        let link = Self::link_for_position(
+            self.styled_text.layout(),
+            &self.links,
+            window.mouse_position(),
+        );
+        let Some(link) = link.filter(|link| !self.text.contains(link.url.as_ref())) else {
+            return;
+        };
+        let view = build(link.url.clone(), window, cx);
+        window.set_tooltip(AnyTooltip {
+            view,
+            mouse_position: at,
+            check_visible_and_update: Rc::new(move |_, window, _| hovers(window)),
+        });
     }
 
     /// Takes the shaped text back from the table for painting. `false` when
@@ -938,6 +981,7 @@ impl Element for Inline {
         }
 
         self.request_reveal(window);
+        self.show_link_tip(window, cx);
 
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         self.retain_styled_text();
@@ -1134,13 +1178,32 @@ impl Element for Inline {
                 let text_layout = text_layout.clone();
                 let links = self.links.clone();
                 let mut hovered_link = hovered_link;
+                let inline_state = self.state.clone();
                 move |event: &MouseMoveEvent, phase, window, cx| {
-                    if !phase.bubble() || !hitbox.is_hovered(window) {
+                    if !phase.bubble() {
                         return;
                     }
 
-                    let updated =
-                        Self::link_range_for_position(&text_layout, &links, event.position);
+                    let updated = hitbox
+                        .is_hovered(window)
+                        .then(|| {
+                            Self::link_range_for_position(&text_layout, &links, event.position)
+                        })
+                        .flatten();
+                    if let Ok(mut state) = inline_state.lock()
+                        && state.tip.as_ref().map(|(range, ..)| range) != updated.as_ref()
+                    {
+                        state.tip = updated
+                            .clone()
+                            .map(|range| (range, Instant::now(), event.position));
+                        if updated.is_some() {
+                            cx.spawn(async move |cx| {
+                                cx.background_executor().timer(TIP_DELAY).await;
+                                cx.update(|cx| cx.notify(current_view));
+                            })
+                            .detach();
+                        }
+                    }
                     if hovered_link != updated {
                         hovered_link = updated;
                         cx.notify(current_view);
@@ -1170,9 +1233,8 @@ impl Element for Inline {
                     let clicked = !GlobalState::is_touch_press(cx)
                         && event.click_count == 1
                         && !event.modifiers.shift
-                        && pressed.is_some_and(|at| {
-                            (event.position - at).magnitude() <= CLICK_SLOP
-                        });
+                        && pressed
+                            .is_some_and(|at| (event.position - at).magnitude() <= CLICK_SLOP);
                     if !clicked
                         && text_view_state
                             .as_ref()

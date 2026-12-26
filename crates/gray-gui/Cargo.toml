@@ -41,6 +41,10 @@ image = { version = "0.25", default-features = false, features = ["bmp", "gif", 
 flate2 = "1"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
+ratex-layout = "=0.1.16"
+ratex-parser = "=0.1.16"
+ratex-svg = { version = "=0.1.16", features = ["embed-fonts"] }
+ratex-types = "=0.1.16"
 mermaid-rs-renderer = { version = "=0.3.1", default-features = false }
 
 [workspace]

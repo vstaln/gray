@@ -605,6 +605,7 @@ pub struct Gray {
     pub shelf: bool,
     pub confirm: Option<(&'static str, String)>,
     pub finder: Entity<InputState>,
+    pub key_finder: Entity<InputState>,
     pub settings_focus: FocusHandle,
     pub recording: Option<String>,
     pub widget: Option<String>,
@@ -837,6 +838,7 @@ impl Gray {
         });
         let search = cx.new(|cx| InputState::new(window, cx));
         let finder = cx.new(|cx| InputState::new(window, cx).placeholder("Search plugins"));
+        let key_finder = cx.new(|cx| InputState::new(window, cx).placeholder("Search shortcuts"));
         let look_name = cx.new(|cx| InputState::new(window, cx).placeholder("Name this look"));
         let swatches: Vec<_> = COLORS
             .into_iter()
@@ -844,6 +846,7 @@ impl Gray {
             .collect();
         let mut subs = vec![
             cx.observe(&finder, |_, _, cx| cx.notify()),
+            cx.observe(&key_finder, |_, _, cx| cx.notify()),
             cx.on_app_quit(|this, cx| {
                 if let Some(browser) = &this.browser {
                     browser.update(cx, |browser, _| browser.stop());
@@ -1075,6 +1078,7 @@ impl Gray {
             shelf: false,
             confirm: None,
             finder,
+            key_finder,
             settings_focus: cx.focus_handle(),
             recording: None,
             widget: None,

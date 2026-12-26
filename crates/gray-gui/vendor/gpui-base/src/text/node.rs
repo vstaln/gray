@@ -2547,6 +2547,7 @@ impl Paragraph {
                 let link_click_handler = node_cx.link_click_handler.clone();
                 child_nodes.push(
                     img(node_cx.image_source(image))
+                        .with_fallback(super::inline_flow::missing_image(&image.title()))
                         .id(ix)
                         .object_fit(ObjectFit::Contain)
                         .max_w(relative(1.))

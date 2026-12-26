@@ -9,9 +9,10 @@ use unicode_segmentation::UnicodeSegmentation as _;
 use gpui::{
     AbsoluteLength, AnyElement, App, AvailableSpace, Bounds, DefiniteLength, Element, ElementId,
     GlobalElementId, Hsla, ImageSource, InspectorElementId, InteractiveElement as _, IntoElement,
-    LayoutId, LineFragment as WrapLineFragment, ObjectFit, Pixels, Refineable as _, ShapedLine,
-    SharedString, Size, StatefulInteractiveElement as _, Styled, StyledImage as _, TextRun,
-    TextStyle, WhiteSpace, Window, img, point, prelude::FluentBuilder as _, px, relative, size,
+    LayoutId, LineFragment as WrapLineFragment, ObjectFit, ParentElement as _, Pixels,
+    Refineable as _, ShapedLine, SharedString, Size, StatefulInteractiveElement as _, Styled,
+    StyledImage as _, TextRun, TextStyle, WhiteSpace, Window, div, img, point,
+    prelude::FluentBuilder as _, px, relative, size,
 };
 
 use crate::text::text_view::{LinkClickHandlerFn, handle_link_click};
@@ -215,6 +216,7 @@ enum MeasureItem {
     },
     Image {
         source: ImageSource,
+        title: String,
         width: Option<DefiniteLength>,
         height: Option<DefiniteLength>,
     },
@@ -258,11 +260,12 @@ impl InlineFlow {
         ix: usize,
         source: &ImageSource,
         link: &Option<LinkMark>,
-        _title: &str,
+        title: &str,
         size: Size<Pixels>,
         link_click_handler: Option<Arc<LinkClickHandlerFn>>,
     ) -> AnyElement {
         img(source.clone())
+            .with_fallback(missing_image(title))
             .id(ix)
             .object_fit(ObjectFit::Contain)
             .max_w(relative(1.))
@@ -345,11 +348,13 @@ impl Element for InlineFlow {
             .map(|(ix, item)| match item {
                 MeasureItem::Image {
                     source,
+                    title,
                     width,
                     height,
                 } => Some(measure_image_size(
                     ix,
                     source,
+                    title,
                     *width,
                     *height,
                     typography.line_height,
@@ -712,11 +717,13 @@ impl From<&InlineFlowItem> for MeasureItem {
             },
             InlineFlowItem::Image {
                 source,
+                title,
                 width,
                 height,
                 ..
             } => MeasureItem::Image {
                 source: source.clone(),
+                title: title.clone(),
                 width: *width,
                 height: *height,
             },
@@ -776,11 +783,13 @@ pub(super) fn intrinsic_width(
         .map(|(ix, item)| match item {
             MeasureItem::Image {
                 source,
+                title,
                 width,
                 height,
             } => Some(measure_image_size(
                 ix,
                 source,
+                title,
                 *width,
                 *height,
                 line_height,
@@ -1511,6 +1520,7 @@ fn push_text_wrap_fragments<'a>(
 fn measure_image_size(
     ix: usize,
     source: &ImageSource,
+    title: &str,
     width: Option<DefiniteLength>,
     height: Option<DefiniteLength>,
     line_height: Pixels,
@@ -1521,20 +1531,31 @@ fn measure_image_size(
     let intrinsic_size = if width.is_some() && height.is_some() {
         None
     } else {
-        intrinsic_image_size(ix, source, width, height, window, cx)
+        intrinsic_image_size(ix, source, title, width, height, window, cx)
     };
     image_size(width, height, intrinsic_size, line_height, rem_size)
 }
 
+pub(super) fn missing_image(title: &str) -> impl Fn() -> AnyElement + 'static {
+    let title = match title.trim() {
+        "" => "Picture not found".to_string(),
+        title => format!("Picture not found: {title}"),
+    };
+    move || div().opacity(0.6).child(title.clone()).into_any_element()
+}
+
+#[allow(clippy::too_many_arguments)]
 fn intrinsic_image_size(
     ix: usize,
     source: &ImageSource,
+    title: &str,
     width: Option<DefiniteLength>,
     height: Option<DefiniteLength>,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<Size<Pixels>> {
     let mut element = img(source.clone())
+        .with_fallback(missing_image(title))
         .id(ix)
         .object_fit(ObjectFit::Contain)
         .max_w(relative(1.))
@@ -1868,6 +1889,7 @@ mod tests {
             },
             MeasureItem::Image {
                 source: SharedUri::from("https://example.com/badge.png").into(),
+                title: String::new(),
                 width: None,
                 height: None,
             },
@@ -1960,6 +1982,7 @@ mod tests {
             let items = vec![
                 MeasureItem::Image {
                     source: SharedUri::from("https://example.com/icon.png").into(),
+                    title: String::new(),
                     width: None,
                     height: None,
                 },

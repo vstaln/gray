@@ -41,6 +41,7 @@ use crate::follow::Relay;
 use crate::grid::Way;
 use crate::icons::GIcon;
 use crate::lens;
+use crate::math;
 use crate::mermaid;
 use crate::model::{
     self, Item, Kind, Level, Picture, READS, Report, Row, SEARCHES, Tool, ago, text_of, took,
@@ -165,7 +166,8 @@ fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, cwd: Option<&Path>, 
     let text_size = ink.size(14.);
     let (mute, small) = (ink.mute, ink.size(12.));
     let id = id.into();
-    let views = pieces(text, true)
+    let text = math::marked(text);
+    let views = pieces(&text, true)
         .into_iter()
         .flat_map(|piece| match drawn {
             true => mermaid::split(piece),
@@ -185,6 +187,7 @@ fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, cwd: Option<&Path>, 
                 .motion(settling(ink.moves))
                 .style(style.clone().with_table(table))
                 .on_link_click(follow_link)
+                .markdown_extensions(math::extensions())
                 .image_source({
                     let base = base.clone();
                     move |url| located(url, &base)
@@ -687,6 +690,10 @@ fn pressable(icon: GIcon, on: bool, ink: &Ink) -> Div {
         .bg(ground)
         .when(on, |s| s.hover(|s| s.bg(ground.opacity(0.85))))
         .child(Icon::new(icon).size(px(17.)).text_color(mark))
+}
+
+pub fn address(url: SharedString, window: &mut Window, cx: &mut App) -> AnyView {
+    whole(url.to_string())(window, cx)
 }
 
 pub fn whole(title: String) -> impl Fn(&mut Window, &mut App) -> AnyView {
