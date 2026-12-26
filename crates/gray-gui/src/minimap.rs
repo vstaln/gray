@@ -56,33 +56,30 @@ impl Gray {
         let bookmarked = conv.bookmarks.contains(&turn.started);
         Some(
             h_flex()
+                .id(("sticky-prompt", side))
                 .absolute()
                 .top_0()
                 .left_0()
                 .right_0()
                 .justify_center()
+                .h(ink.row(30.))
                 .px(px(24.))
-                .pt(px(8.))
+                .bg(ink.frame)
+                .border_b(px(1.))
+                .border_color(ink.line)
+                .cursor_pointer()
+                .text_size(ink.size(12.5))
+                .text_color(ink.mute)
+                .hover(|s| s.text_color(ink.text))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.at = side;
+                    this.act(Act::Jump(t), window, cx);
+                }))
                 .child(
                     h_flex()
-                        .id(("sticky-prompt", side))
-                        .max_w(px(self.prefs.width().1.min(540.)))
-                        .h(ink.row(28.))
-                        .px(px(12.))
+                        .w_full()
+                        .max_w(px(self.prefs.width().1))
                         .gap(px(7.))
-                        .rounded(px(999.))
-                        .border(ink.edge)
-                        .border_color(ink.line)
-                        .bg(ink.frame)
-                        .shadow_sm()
-                        .cursor_pointer()
-                        .text_size(ink.size(12.5))
-                        .text_color(ink.mute)
-                        .hover(|s| s.text_color(ink.text).bg(ink.pick))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.at = side;
-                            this.act(Act::Jump(t), window, cx);
-                        }))
                         .child(
                             Icon::new(GIcon::ArrowUp)
                                 .size(px(12.))
