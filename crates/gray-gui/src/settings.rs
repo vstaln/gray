@@ -185,11 +185,13 @@ impl Gray {
     ) -> Div {
         let step = |sign: &'static str, by: f32| {
             let to = size + by;
+            let off = !(low..=high).contains(&to);
             Button::new(SharedString::from(format!("{key}{sign}")))
                 .ghost()
                 .small()
                 .label(sign)
-                .disabled(!(low..=high).contains(&to))
+                .disabled(off)
+                .when(off, |s| s.text_color(ink.mute))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.act(Act::Set(vec![key], Some(number(to))), window, cx)
                 }))
@@ -402,6 +404,31 @@ impl Gray {
                 ),
                 ink,
             ))
+            .child(section("Save", ink))
+            .child(self.save_look(ink, cx))
+    }
+
+    fn save_look(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        let typed = !self.look_name.read(cx).value().trim().is_empty();
+        let save = h_flex()
+            .gap(px(8.))
+            .child(
+                div()
+                    .w(px(220.))
+                    .rounded(ink.round)
+                    .bg(ink.frame)
+                    .child(Input::new(&self.look_name).appearance(false)),
+            )
+            .child(
+                Button::new("save-look")
+                    .small()
+                    .label("Save look")
+                    .disabled(!typed)
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.act(Act::SaveLook, window, cx)),
+                    ),
+            );
+        row("Save this look", save, ink)
     }
 
     fn look(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
@@ -424,24 +451,6 @@ impl Gray {
             .child(Icon::new(GIcon::ChevronDown).size(px(12.)))
             .on_click(
                 cx.listener(|this, _, window, cx| this.open_picker(Kinds::Looks, window, cx)),
-            );
-        let typed = !self.look_name.read(cx).value().trim().is_empty();
-        let save = h_flex()
-            .gap(px(8.))
-            .child(
-                div()
-                    .w(px(220.))
-                    .rounded(ink.round)
-                    .bg(ink.frame)
-                    .child(Input::new(&self.look_name).appearance(false)),
-            )
-            .child(
-                Button::new("save-look")
-                    .label("Save look")
-                    .disabled(!typed)
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.act(Act::SaveLook, window, cx)),
-                    ),
             );
         let reset = match worn {
             Some(name) => format!("Undo changes made on top of {name}"),
@@ -481,11 +490,10 @@ impl Gray {
             .when(worn.is_some() || !looks().is_empty(), |s| {
                 s.child(row("Saved look", picker, ink))
             })
-            .child(row("Save this look", save, ink))
             .when(self.prefs.differs(), |s| {
                 s.child(row(
                     reset,
-                    Button::new("clear").ghost().label("Reset").on_click(
+                    Button::new("clear").ghost().small().label("Reset").on_click(
                         cx.listener(|this, _, window, cx| this.act(Act::Clear, window, cx)),
                     ),
                     ink,
@@ -554,11 +562,6 @@ impl Gray {
                 ink,
             ))
             .child(row(
-                "Notifications",
-                self.switch("Notifications", vec!["notify"], self.prefs.notify(), cx),
-                ink,
-            ))
-            .child(row(
                 "Gray logo while a chat loads",
                 self.switch(
                     "Gray logo while a chat loads",
@@ -568,38 +571,6 @@ impl Gray {
                 ),
                 ink,
             ))
-            .child(row(
-                "Play a sound for replies and questions",
-                self.switch(
-                    "Play a sound for replies and questions",
-                    vec!["sound"],
-                    self.prefs.flag(&["sound"], false),
-                    cx,
-                ),
-                ink,
-            ))
-            .child(row(
-                "Warn before sending a large chat again",
-                self.switch(
-                    "Warn before sending a large chat again",
-                    vec!["warn_cold"],
-                    self.prefs.flag(&["warn_cold"], true),
-                    cx,
-                ),
-                ink,
-            ))
-            .children((!cfg!(windows)).then(|| {
-                row(
-                    "Keep the computer awake while a reply runs",
-                    self.switch(
-                        "Keep the computer awake while a reply runs",
-                        vec!["keep_awake"],
-                        self.prefs.flag(&["keep_awake"], true),
-                        cx,
-                    ),
-                    ink,
-                )
-            }))
             .child(section("Conversation", ink))
             .child(row(
                 "Your messages",
@@ -839,8 +810,6 @@ impl Gray {
     }
 
     fn placed(&self, id: &str, title: &str, on: bool, act: Act, cx: &mut Context<Self>) -> Switch {
-        listed.sort_by_key(|s| group(&s.id));
-        let mut last = None;
         Switch::new(SharedString::from(format!("item-{id}")))
             .checked(on)
             .accessibility_label(title.to_string())
@@ -849,10 +818,6 @@ impl Gray {
             )
     }
 
-            let at = group(&shortcut.id);
-            if last.replace(at) != Some(at) {
-                out = out.child(section(GROUPS[at], ink));
-            }
     fn shortcuts(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
         let find = self.key_finder.read(cx).value().trim().to_lowercase();
         let mut any = false;
@@ -874,6 +839,8 @@ impl Gray {
                 changed: false,
             });
         }
+        listed.sort_by_key(|s| group(&s.id));
+        let mut last = None;
         for shortcut in listed {
             let live = self.recording.as_ref() == Some(&shortcut.id);
             let keys = shortcut.keys.as_deref().map(label);
@@ -882,6 +849,10 @@ impl Gray {
                 continue;
             }
             any = true;
+            let at = group(&shortcut.id);
+            if last.replace(at) != Some(at) {
+                out = out.child(section(GROUPS[at], ink));
+            }
             let (record, unset) = (shortcut.id.clone(), shortcut.id.clone());
             let command = shortcut.id.starts_with('/');
             let chip = h_flex()

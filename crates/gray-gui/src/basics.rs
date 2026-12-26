@@ -118,7 +118,6 @@ impl Gray {
         };
         let busy = self.busy.contains("update");
         let update = Button::new("update-gray")
-            .ghost()
             .small()
             .label(if busy { "Updating" } else { "Update" })
             .disabled(busy)
@@ -128,6 +127,44 @@ impl Gray {
             .child(section("Gray", ink))
             .child(row(version, update, ink))
             .children(rows(&ENGINE))
+            .child(section("While you work", ink))
+            .child(row(
+                "Notifications",
+                self.switch("Notifications", vec!["notify"], self.prefs.notify(), cx),
+                ink,
+            ))
+            .child(row(
+                "Play a sound for replies and questions",
+                self.switch(
+                    "Play a sound for replies and questions",
+                    vec!["sound"],
+                    self.prefs.flag(&["sound"], false),
+                    cx,
+                ),
+                ink,
+            ))
+            .child(row(
+                "Warn before sending a large chat again",
+                self.switch(
+                    "Warn before sending a large chat again",
+                    vec!["warn_cold"],
+                    self.prefs.flag(&["warn_cold"], true),
+                    cx,
+                ),
+                ink,
+            ))
+            .children((!cfg!(windows)).then(|| {
+                row(
+                    "Keep the machine awake while a reply runs",
+                    self.switch(
+                        "Keep the machine awake while a reply runs",
+                        vec!["keep_awake"],
+                        self.prefs.flag(&["keep_awake"], true),
+                        cx,
+                    ),
+                    ink,
+                )
+            }))
             .child(section("Terminal", ink))
             .children(rows(&TERMINAL))
             .child(self.machine_rows(ink, cx))
