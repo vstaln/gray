@@ -3073,7 +3073,7 @@ impl Gray {
                 conv.statuses = said(&row["statuses"]);
                 conv.ask_jobs();
             }
-            "cache" => conv.usage.expire(&row),
+            "cache" => conv.usage.renew(&row),
             "compacted" => {
                 conv.usage.compacted(&row);
                 conv.turn().push(Kind::Compacted(Shrunk::read(&row)));

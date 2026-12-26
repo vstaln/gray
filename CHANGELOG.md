@@ -21,6 +21,7 @@
 - **Neon's AI Gateway works with tools.** OpenAI models use its Responses endpoint, and the other models use chat completions.
 - **Plugins can start a new conversation** with `host/new_session`.
 - **`gray -p --trajectory FILE` records the run** as an ATIF 1.7 file, the format Harbor and the Harness Leaderboard read. The file is replaced after every tool call, so a run that is killed keeps its steps.
+- **The desktop app shows when an idle chat is kept warm.** A line under the message box says how often its cache was renewed and how long it lasts.
 - **Fast mode in the desktop app.** Models that offer it have a Fast switch in the Effort menu.
 - **The desktop app draws the Gray logo while a chat loads.** Turn it off in Settings to get the small spinner back.
 - **Hide any part of the desktop app you don't use.** Settings > Layout has a switch for each button in the message box, the lines around it, the logo, the folder row and the tab buttons.

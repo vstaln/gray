@@ -34,6 +34,7 @@ pub struct Usage {
     keeps: Duration,
     until: Option<Instant>,
     shown: Option<u64>,
+    renewed: u32,
 }
 
 pub fn tokens(count: f64) -> String {
@@ -161,6 +162,20 @@ impl Usage {
         }
     }
 
+    pub fn renew(&mut self, row: &Value) {
+        self.renewed += 1;
+        self.expire(row);
+    }
+
+    fn kept(&self) -> Option<String> {
+        let left = span(self.left().filter(|_| self.renewed > 0)?);
+        let times = match self.renewed {
+            1 => "once".into(),
+            n => format!("{n} times"),
+        };
+        Some(format!("Kept warm {times}, {left} left"))
+    }
+
     pub fn compacted(&mut self, row: &Value) {
         if let Some(used) = row["tokens_after"].as_f64() {
             self.used = used;
@@ -182,6 +197,7 @@ impl Usage {
         self.limits(row);
         self.warm_for = named(model);
         self.lapsed = false;
+        self.renewed = 0;
         let usage = &row["usage"];
         let count = |key: &str| usage[key].as_f64().unwrap_or_default();
         let sent = count("input_tokens") + count("output_tokens");
@@ -298,7 +314,8 @@ impl Gray {
             .filter(|(key, _)| !self.stripped(side, key) && !conv.jobs.lists(key))
             .map(|(_, text)| text.as_str())
             .collect();
-        if statuses.is_empty() && conv.wake.is_none() {
+        let kept = conv.usage.kept();
+        if statuses.is_empty() && conv.wake.is_none() && kept.is_none() {
             return None;
         }
         Some(
@@ -316,6 +333,7 @@ impl Gray {
                         .truncate()
                         .child(statuses.join("   ")),
                 )
+                .children(kept.map(|k| div().flex_none().px(px(8.)).child(k)))
                 .children(conv.wake.clone().map(|w| div().px(px(8.)).child(w)))
                 .into_any_element(),
         )

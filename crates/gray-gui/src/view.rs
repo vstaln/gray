@@ -631,9 +631,10 @@ fn swept(id: impl Into<ElementId>, said: String, ink: &Ink) -> AnyElement {
 fn pulsing(said: String, ink: &Ink) -> AnyElement {
     div()
         .relative()
+        .min_w_0()
         .px(px(5.))
         .child(bone(ink.pick).absolute().inset_0().h_full())
-        .child(div().relative().child(said))
+        .child(div().relative().truncate().child(said))
         .into_any_element()
 }
 
@@ -1259,6 +1260,7 @@ impl Gray {
             .is_none_or(|c| c.ask.is_none())
             .then(|| self.busy_subagents(id))
             .flatten();
+        let live = busy.is_some() || live_act.is_some();
         let when = match (busy, live_act.clone()) {
             (Some(said), _) => Some(pulsing(said, &ink)),
             (None, Some(said)) => Some(pulsing(said, &ink)),
@@ -1283,7 +1285,13 @@ impl Gray {
             }
         });
         let place = match model.is_empty() {
+            true if live => div(),
             true => div().min_w_0().truncate().children(folder),
+            false if live => {
+                let name = self.model_called(model, from);
+                let logo = brands::logo(brands::serving(model, &name, from), 12., &ink);
+                div().flex_none().opacity(0.7).child(logo)
+            }
             false => {
                 let name = self.model_called(model, from);
                 let logo = brands::logo(brands::serving(model, &name, from), 12., &ink);
@@ -1454,7 +1462,14 @@ impl Gray {
                     .text_size(ink.size(12.))
                     .text_color(ink.mute)
                     .child(place)
-                    .children(when.map(|when| div().flex_none().child(when))),
+                    .children(when.map(|when| {
+                        div()
+                            .map(|s| match live {
+                                true => s.flex_1().min_w_0().overflow_hidden(),
+                                false => s.flex_none(),
+                            })
+                            .child(when)
+                    })),
             )
             .context_menu(menu);
         div().w_full().px(px(8.)).pb(ink.gap(1.)).child(card)
