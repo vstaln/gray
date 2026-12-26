@@ -15,6 +15,7 @@
 - **Chats run right down to the message box** in the desktop app. The worktree, subagents and background jobs moved from their own row above the box to the status line below it.
 
 ### Fixed
+- **Plugin pages in the desktop app line up,** whole rows can be clicked, and links from one inner page to another open. A page can keep a search field open with `"open": true`.
 - **Spend in the desktop app shows each model once, by its proper name,** "Show more" lists the rest, and the page scrolls with less work.
 - **The selected chat shows what it is doing on the same chip as the others.**
 - **Settings in the desktop app line up.** Wallpapers and themes fill the page, and Plugins sits at the top of General.
