@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -189,7 +189,7 @@ impl Gray {
         let rows = jobs.list.iter().enumerate().map(|(at, job)| {
             let id = job.id.clone();
             let stop = Button::new(("stop-job", at))
-                .outline()
+                .ghost()
                 .small()
                 .rounded(ink.round)
                 .label(if job.stopping { "Stopping" } else { "Stop" })
