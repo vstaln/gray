@@ -21,7 +21,7 @@ pub enum Verb {
 impl Verb {
     fn words(self) -> [&'static str; 3] {
         match self {
-            Verb::View => ["View", "Viewing", "Viewed"],
+            Verb::View => ["Read", "Reading", "Read"],
             Verb::List => ["List", "Listing", "Listed"],
             Verb::Search => ["Search for", "Searching for", "Searched for"],
             Verb::Edit => ["Edit", "Editing", "Edited"],
