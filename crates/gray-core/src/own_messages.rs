@@ -23,6 +23,7 @@ const AUTOMATED_PREFIXES: &[&str] = &[
     "<monitor-event ",
     "<system-reminder>",
     "Your usage limit has reset. Continue the task",
+    "Continue where you left off.",
 ];
 
 const RELAYED_PREFIX: &str = "↳ from ";
