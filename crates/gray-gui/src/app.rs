@@ -549,6 +549,7 @@ pub struct Gray {
     pub machines: Machines,
     pub catalog: Value,
     pub cataloguing: bool,
+    catalog_load: Option<Task<()>>,
     pub accounts: Accounts,
     pub ripple: Option<Ripple>,
     pub spend: Spend,
@@ -1016,6 +1017,7 @@ impl Gray {
             machines: Machines::load(),
             catalog: Value::Null,
             cataloguing: false,
+            catalog_load: None,
             accounts: Accounts::default(),
             ripple: None,
             spend: Spend::default(),
@@ -2636,23 +2638,23 @@ impl Gray {
         let dir = reading_dir(&self.conv().cwd);
         self.cataloguing = true;
         let signing = self.signing.clone();
-        let task = cx.background_executor().spawn(async move {
-            let commands = query_with_plugins(&dir, &[json!({"type": "list_commands"})]);
+        let place = dir.clone();
+        let commands = cx.background_executor().spawn(async move {
+            query_with_plugins(&place, &[json!({"type": "list_commands"})])
+        });
+        let models = cx.background_executor().spawn(async move {
             let mut asks = vec![json!({"type": "list_models"})];
             if let Some(id) = signing {
                 asks.insert(0, json!({"type": "connect", "provider": id}));
             }
-            (query(&dir, &asks), commands)
+            query(&dir, &asks)
         });
-        cx.spawn(async move |this, cx| {
-            let (models, commands) = task.await;
+        self.catalog_load = Some(cx.spawn(async move |this, cx| {
+            let models = models.await;
             let _ = this.update(cx, |this, cx| {
                 this.cataloguing = false;
                 if this.machines.catalog_of != machine {
                     return;
-                }
-                if let Ok((_, answers)) = commands {
-                    this.apply_commands(&answers[0]);
                 }
                 if let Ok((_, mut answers)) = models {
                     if answers.len() > 1
@@ -2675,8 +2677,20 @@ impl Gray {
                 this.snapshot(cx);
                 cx.notify();
             });
-        })
-        .detach();
+            let commands = commands.await;
+            let _ = this.update(cx, |this, cx| {
+                this.cataloguing = false;
+                if this.machines.catalog_of != machine {
+                    return;
+                }
+                if let Ok((_, answers)) = commands {
+                    this.apply_commands(&answers[0]);
+                }
+                this.refresh_open_picker(cx);
+                this.snapshot(cx);
+                cx.notify();
+            });
+        }));
     }
 
     fn apply_commands(&mut self, answer: &Value) {

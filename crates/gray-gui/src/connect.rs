@@ -249,6 +249,7 @@ impl Gray {
         self.joining = None;
         self.wanted_lane = Some(text_of(&row, "provider"));
         self.picker = None;
+        self.catalog = Value::Null;
         self.open_picker(Kinds::Models, window, cx);
     }
 
