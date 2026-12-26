@@ -1237,6 +1237,9 @@ impl Gray {
                     this.tell_rebuilt(programs, window, cx);
                     let minute = model::now() / 60_000;
                     let turned = std::mem::replace(&mut this.minute, minute) != minute;
+                    if turned {
+                        this.turn_wall(window, cx);
+                    }
                     let mut moved = this.wake_snoozed(cx);
                     moved |= turned && this.convs.iter().any(|c| c.running);
                     let talks = this.talks.each_ref().map(|t| t.key);
@@ -5357,6 +5360,9 @@ impl Gray {
             }
             Act::Set(at, value) => {
                 self.save(&at, value, window, cx);
+                if at == ["art"] || at == ["art_every"] {
+                    crate::pictures::turned();
+                }
                 if at == ["isolate"] {
                     let on = self.prefs.flag(&["isolate"], false);
                     for conv in self.convs.iter_mut().filter(|c| c.blank()) {

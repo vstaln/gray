@@ -3,7 +3,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::{Keystroke, SharedString};
@@ -379,6 +379,7 @@ fn defaults() -> Map<String, Value> {
         "motion": true,
         "art": THEMED,
         "art_in_chats": "dimmed",
+        "art_every": "never",
         "style": "gray",
         "lines": false,
         "pane": {"side": "right"},
@@ -634,6 +635,17 @@ impl Prefs {
         out.dithered = self.word(&["art_drawn"], &["plain", "dithered"]) == "dithered";
         out.position = self.text("art_position", "center").to_lowercase();
         Some(out)
+    }
+
+    pub fn art_every(&self) -> (&'static str, Option<Duration>) {
+        let said = self.word(&["art_every"], &["never", "15 minutes", "hour", "day"]);
+        let minutes = match said {
+            "15 minutes" => Some(15),
+            "hour" => Some(60),
+            "day" => Some(24 * 60),
+            _ => None,
+        };
+        (said, minutes.map(|m| Duration::from_secs(m * 60)))
     }
 
     pub fn art_fps(&self) -> f32 {

@@ -7,6 +7,7 @@
 - **Plugin pages can open the terminal** with a `terminal` action, for setup that asks questions.
 - **More settings in the desktop app:** the editor files open in, how long a reply must take before you are notified, new chats that start in a worktree, and keeping the cache warm in idle chats.
 - **The desktop app offers to restart when a new build is installed** while it is open.
+- **The wallpaper can change by itself** every 15 minutes, hour or day in the desktop app. Settings > Appearance has the choice.
 
 ### Changed
 - **Queued messages have a small Send now arrow** next to when they will go out, so the row no longer jumps around.

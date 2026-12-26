@@ -10,6 +10,7 @@ use crate::app::{Act, Gray, complain};
 use crate::assets::ART;
 use crate::fade::Behind;
 use crate::hexart::{self, Light};
+use crate::model::now;
 use crate::pictures::{self, COLLECTIONS, Coming, Picture, ShowAll};
 use crate::settings::row;
 use crate::studio::Do;
@@ -304,6 +305,29 @@ impl Gray {
         cx.notify();
     }
 
+    pub fn turn_wall(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(every) = self.prefs.art_every().1 else {
+            return;
+        };
+        let Some((paper, _)) = self.wall(cx).filter(|_| pictures::due(every)) else {
+            return;
+        };
+        let drawn = ART.into_iter().map(String::from);
+        let files = pictures::here().into_iter();
+        let mut next: Vec<String> = drawn
+            .chain(files.map(|p| p.to_string_lossy().into()))
+            .filter(|p| *p != paper.picture && Wallpaper::new(p).moves() == paper.moves())
+            .collect();
+        if next.is_empty() {
+            return;
+        }
+        let picture = next.swap_remove(now() as usize % next.len());
+        let position = pictures::hung(Path::new(&picture)).map(|p| p.position.as_str());
+        let position = position.filter(|p| *p != "center").map(|p| json!(p));
+        let _ = self.prefs.clone().set(&["art_position"], position);
+        self.act(Act::Set(vec!["art"], Some(json!(picture))), window, cx);
+    }
+
     pub fn wall_rows(&self, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {
         let skin = self.shown_skin(cx)?;
         let chosen = self.prefs.wallpaper();
@@ -436,6 +460,22 @@ impl Gray {
                     })
                     .child(row("Wallpaper strength", steps, ink)),
             )
+            .child(row(
+                "Change by itself",
+                self.options(
+                    vec!["art_every"],
+                    self.prefs.art_every().0,
+                    &[
+                        ("Never", "never"),
+                        ("Every 15 minutes", "15 minutes"),
+                        ("Every hour", "hour"),
+                        ("Every day", "day"),
+                    ],
+                    ink,
+                    cx,
+                ),
+                ink,
+            ))
         });
         Some(div().child(out.child(cards).children(more.map(|b| h_flex().child(b)))))
     }
