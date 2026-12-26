@@ -8,9 +8,12 @@ isolation — run gray in a container/VM for untrusted work.
 
 ## Tool execution
 
-There is no destructive-command guard and no approval prompt. Model-generated
-commands run with your user privileges. `GRAY_GUARD_BYPASS` and
-`GRAY_PERMISSION` are not supported controls. The default tool surface is
+Model-generated commands run with your user privileges. Gray itself has no
+destructive-command guard and no approval prompt. The essentials plugin, part of
+a default install, asks before commands in a chat; `/permissions` changes that.
+It does not ask in print mode (`gray -p`), and nothing asks with `gray --bare`
+or without that plugin. An approval prompt is a check on accidents, not
+isolation. The default tool surface is
 `bash`; optional plugins may add tools. Treat model and tool output as
 untrusted, and use a container or VM when isolation is required.
 
