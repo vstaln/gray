@@ -15,7 +15,7 @@ use crate::engine::query;
 use crate::icons::GIcon;
 use crate::model::text_of;
 use crate::remote;
-use crate::settings::{nothing, headed, row, section};
+use crate::settings::{headed, nothing, row, section};
 use crate::theme::{Ink, ink, px};
 use crate::view::spinner;
 

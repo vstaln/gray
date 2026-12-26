@@ -342,9 +342,9 @@ impl MarkdownPlugin for Named {
             .child(div().whitespace_nowrap().child(shown))
             .hover(|s| s.underline())
             .tooltip(move |window, cx| match cx.has_global::<Asking>() {
- true => cx.new(|_| EmptyView).into(),
- false => Tooltip::new(about.clone()).build(window, cx),
- })
+                true => cx.new(|_| EmptyView).into(),
+                false => Tooltip::new(about.clone()).build(window, cx),
+            })
             .on_aux_click({
                 let order = order(&found);
                 move |event, window, cx| {
