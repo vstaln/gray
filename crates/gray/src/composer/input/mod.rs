@@ -14,7 +14,7 @@ use keys::KeyOutcome;
 
 use attach::{attach_image, is_attachable_path};
 pub(crate) use attach::{attachments_ready, try_attach_clipboard_image, try_attach_image_paste};
-pub(crate) use clipboard::{paste_from_system_clipboard, write_system_clipboard_text};
+pub(crate) use clipboard::{copy_text, paste_from_system_clipboard};
 
 #[cfg(unix)]
 fn fd_dead(fd: i32) -> bool {

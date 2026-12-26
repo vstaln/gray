@@ -308,16 +308,14 @@ pub(crate) fn copy_reply(
         );
         return;
     };
-    if crate::composer::input::write_system_clipboard_text(&text) {
-        let what = if code { "code block" } else { "reply" };
-        let n = text.lines().count();
-        let s = if n == 1 { "" } else { "s" };
-        say(tui, &format!("\u{2713} copied {what} ({n} line{s})"));
-    } else {
-        say_err(
-            tui,
-            "copy failed: no clipboard tool worked (install wl-clipboard, xclip or xsel)",
-        );
+    match crate::composer::input::copy_text(&text) {
+        Ok(done) => {
+            let what = if code { "code block" } else { "reply" };
+            let n = text.lines().count();
+            let s = if n == 1 { "" } else { "s" };
+            say(tui, &format!("\u{2713} {done} {what} ({n} line{s})"));
+        }
+        Err(e) => say_err(tui, &format!("copy failed: {e}")),
     }
 }
 

@@ -995,10 +995,9 @@ fn export_conversation(
         return;
     }
     if path.as_deref() == Some(std::path::Path::new("clip")) {
-        if crate::composer::input::write_system_clipboard_text(&markdown) {
-            say(tui, "copied conversation to clipboard");
-        } else {
-            say_err(tui, "export failed: no clipboard tool available");
+        match crate::composer::input::copy_text(&markdown) {
+            Ok(done) => say(tui, &format!("{done} conversation")),
+            Err(e) => say_err(tui, &format!("export failed: {e}")),
         }
         return;
     }

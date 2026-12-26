@@ -39,6 +39,20 @@ fn emit(seq: &str) {
     let _ = out.flush();
 }
 
+pub(crate) fn copy(text: &str) {
+    use base64::Engine as _;
+    let data = base64::engine::general_purpose::STANDARD.encode(text);
+    let seq = format!("\x1b]52;c;{data}\x07");
+    let in_tmux = std::env::var_os("TMUX").is_some()
+        || std::env::var("TERM").is_ok_and(|term| term.starts_with("tmux"));
+    if in_tmux {
+        let inner = seq.replace('\x1b', "\x1b\x1b");
+        emit(&format!("{seq}\x1bPtmux;{inner}\x1b\\"));
+    } else {
+        emit(&seq);
+    }
+}
+
 fn dir_label(cwd: &Path) -> String {
     cwd.file_name()
         .map(|n| n.to_string_lossy().into_owned())
