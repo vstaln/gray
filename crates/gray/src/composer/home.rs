@@ -12,6 +12,7 @@ impl Tui {
         if self.model_name != model {
             self.cold_confirm_armed = None;
         }
+        crate::setup::context::set_active_model(&model);
         self.model_name = model;
     }
 

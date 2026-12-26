@@ -2,6 +2,7 @@
 pub(super) struct ProviderModels {
     pub(super) active: String,
     pub(super) scope: String,
+    pub(super) model: String,
     pub(super) ids: std::collections::HashMap<String, Vec<String>>,
 }
 
@@ -16,7 +17,22 @@ pub fn set_active_model_provider(config: &crate::Config) {
     if let Ok(mut cache) = provider_models_cell().write() {
         cache.active = config.base_url.trim_end_matches('/').to_string();
         cache.scope = crate::setup::variants::models_scope(config);
+        cache.model = config.model.clone().unwrap_or_default();
     }
+}
+
+pub(crate) fn set_active_model(model: &str) {
+    if let Ok(mut cache) = provider_models_cell().write() {
+        cache.model = model.to_string();
+    }
+}
+
+pub(crate) fn active_model() -> String {
+    provider_models_cell()
+        .read()
+        .ok()
+        .map(|cache| cache.model.clone())
+        .unwrap_or_default()
 }
 
 pub(crate) fn active_models_scope() -> String {

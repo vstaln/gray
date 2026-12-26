@@ -474,9 +474,13 @@ pub(crate) async fn run_prompt_turn(
     }
     turn_cancel.release();
     agent.set_checkpoint(None);
-    if let Some(start) = snapshot_start {
-        crate::snapshot::finish(start, snapshot_sid.as_deref(), agent.messages()).await;
-    }
+    let changed = match snapshot_start {
+        Some(start) => {
+            crate::snapshot::finish(start, snapshot_sid.as_deref(), agent.messages()).await
+        }
+        None => Vec::new(),
+    };
+    let settled = matches!(&run_result, Ok(_) | Err(CoreError::Cancelled));
 
     if checkpoint_failed.load(std::sync::atomic::Ordering::Relaxed) {
         if let Some(state) = session_state.as_mut() {
@@ -652,6 +656,9 @@ pub(crate) async fn run_prompt_turn(
         s.lock()
             .expect("tui lock")
             .end_turn(stream_clock.streamed_ms().unwrap_or(0));
+        if settled && let Some(line) = changed_line(&changed) {
+            say(Some(s), &line);
+        }
     }
 
     let model_switch = {
@@ -703,6 +710,26 @@ pub(crate) async fn run_prompt_turn(
     let _ = crate::host::take_new_session(None);
     crate::term_signals::turn_end(cwd);
     Ok(())
+}
+
+fn changed_line(files: &[String]) -> Option<String> {
+    const NAMED: usize = 3;
+    if files.is_empty() {
+        return None;
+    }
+    let mut line = format!("Changed {}", files[..files.len().min(NAMED)].join(", "));
+    line.retain(|c| !c.is_control());
+    if files.len() > NAMED {
+        line.push_str(&format!(" and {} more", files.len() - NAMED));
+    }
+    if crate::plugin_cli::completions("diff")
+        .iter()
+        .any(|(name, _)| name == "diff")
+    {
+        line.push_str(" · /diff");
+    }
+    line.push_str(" · /undo");
+    Some(line)
 }
 
 pub(crate) fn drain_queued_input(

@@ -201,7 +201,7 @@ pub(crate) fn render_selecting(
 
     if filtered.is_empty() {
         let empty_msg = Paragraph::new(Line::from(vec![Span::styled(
-            "  No matching providers found",
+            "  No provider matches. This box only searches providers.",
             Style::default().fg(colors.text_dim).bg(colors.box_bg),
         )]));
         frame.render_widget(empty_msg, Rect::new(inner.x, list_y + 1, inner.width, 1));

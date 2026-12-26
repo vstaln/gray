@@ -108,10 +108,11 @@ pub(crate) fn continue_ghost(
 }
 
 pub(crate) fn footer_badge_visible(model: &str, snapshot: Option<bool>) -> bool {
-    snapshot.unwrap_or_else(|| {
-        let scope = crate::setup::context::active_models_scope();
-        crate::setup::context::model_supports_reasoning(&scope, model) != Some(false)
-    })
+    !model.is_empty()
+        && snapshot.unwrap_or_else(|| {
+            let scope = crate::setup::context::active_models_scope();
+            crate::setup::context::model_supports_reasoning(&scope, model) != Some(false)
+        })
 }
 
 pub(crate) fn draw(tui: &mut Tui) -> anyhow::Result<()> {

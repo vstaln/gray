@@ -420,14 +420,18 @@ fn complete_agentsmd_args(cmd: &str, arg_text: &str) -> Vec<(String, String)> {
 }
 
 fn complete_effort_args(cmd: &str, arg_text: &str) -> Vec<(String, String)> {
-    const LEVELS: &[(&str, &str)] = &[
-        ("low", "light reasoning"),
-        ("medium", "moderate reasoning"),
-        ("high", "deep reasoning"),
-        ("xhigh", "very deep reasoning"),
-        ("off", "no reasoning"),
-    ];
-    complete_from_table(cmd, arg_text, LEVELS)
+    let accepted = crate::setup::row_levels(
+        &crate::setup::context::active_models_scope(),
+        &crate::setup::context::active_model(),
+        false,
+        &Default::default(),
+    );
+    let levels: Vec<(&str, &str)> = crate::setup::THINKING_LEVELS
+        .iter()
+        .filter(|(level, _)| accepted.contains(level))
+        .copied()
+        .collect();
+    complete_from_table(cmd, arg_text, &levels)
 }
 
 fn complete_model_args(cmd: &str, arg_text: &str) -> Vec<(String, String)> {

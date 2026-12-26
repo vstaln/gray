@@ -1,10 +1,10 @@
 mod providers;
 
 pub(crate) use providers::{
-    EndpointProbe, LocalEndpointSuggestion, active_models_scope, ensure_disk_loaded,
+    EndpointProbe, LocalEndpointSuggestion, active_model, active_models_scope, ensure_disk_loaded,
     fetch_plugin_provider_models, load_provider_model_list, ollama_last_seen, ollama_running,
     plugin_catalog_rows, probe_custom_endpoint_detached, probe_local_endpoints,
-    provider_model_list_in, provider_model_lists, save_provider_model_rows,
+    provider_model_list_in, provider_model_lists, save_provider_model_rows, set_active_model,
     warm_plugin_model_context, warm_rates_from_disk_cache,
 };
 pub use providers::{

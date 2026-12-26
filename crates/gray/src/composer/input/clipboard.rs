@@ -175,7 +175,27 @@ fn pipe_with_timeout(full: &std::path::Path, args: &[&str], input: Vec<u8>) -> b
     }
 }
 
-pub(crate) fn write_system_clipboard_text(text: &str) -> bool {
+const TERMINAL_COPY_MAX_BYTES: usize = 75_000;
+
+pub(crate) fn copy_text(text: &str) -> Result<&'static str, String> {
+    use std::io::IsTerminal as _;
+    if write_system_clipboard_text(text) {
+        return Ok("copied");
+    }
+    if crate::stdio::is_active() || !std::io::stdout().is_terminal() {
+        return Err("no clipboard tool worked (install wl-clipboard, xclip or xsel)".to_string());
+    }
+    if text.len() > TERMINAL_COPY_MAX_BYTES {
+        return Err(format!(
+            "no clipboard tool worked, and {} KB is too much to send through the terminal (use /export)",
+            text.len() / 1000
+        ));
+    }
+    crate::term_signals::copy(text);
+    Ok("sent to the terminal's clipboard:")
+}
+
+fn write_system_clipboard_text(text: &str) -> bool {
     let paths = std::env::var_os("PATH").unwrap_or_default();
     let paths = paths.to_string_lossy();
     clipboard_write_candidates().into_iter().any(|(cmd, args)| {

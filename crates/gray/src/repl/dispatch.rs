@@ -995,10 +995,9 @@ fn export_conversation(
         return;
     }
     if path.as_deref() == Some(std::path::Path::new("clip")) {
-        if crate::composer::input::write_system_clipboard_text(&markdown) {
-            say(tui, "copied conversation to clipboard");
-        } else {
-            say_err(tui, "export failed: no clipboard tool available");
+        match crate::composer::input::copy_text(&markdown) {
+            Ok(done) => say(tui, &format!("{done} conversation")),
+            Err(e) => say_err(tui, &format!("export failed: {e}")),
         }
         return;
     }
@@ -1020,6 +1019,7 @@ fn export_conversation(
 
 const LAST_TURN_TOOL_TABS: usize = 8;
 const LAST_TURN_PAGE_LINES: usize = 4000;
+const LAST_TURN_TAB_CHARS: usize = 18;
 
 fn last_turn_lines(
     text: &str,
@@ -1044,6 +1044,29 @@ fn last_turn_lines(
             )
         })
         .collect()
+}
+
+fn last_turn_tab(name: &str, args: Option<&serde_json::Value>) -> String {
+    use gray_tools::shell::label::{core_command, headline};
+    let arg = |key: &str| args.and_then(|a| a.get(key)).and_then(|v| v.as_str());
+    let label = match (name, arg("command"), arg("path")) {
+        ("bash", Some(full), _) => core_command(headline(full)).command.to_string(),
+        (_, _, Some(path)) => {
+            let file = std::path::Path::new(path).file_name();
+            format!("{name} {}", file.unwrap_or_default().to_string_lossy())
+        }
+        _ => String::new(),
+    };
+    let label = label.lines().next().unwrap_or_default().trim();
+    if label.is_empty() {
+        return name.to_string();
+    }
+    let short: String = label.chars().take(LAST_TURN_TAB_CHARS).collect();
+    if short.len() < label.len() {
+        format!("{}…", short.trim_end())
+    } else {
+        short
+    }
 }
 
 fn last_turn_pages(messages: &[Message]) -> Vec<super::pager::PagerPage> {
@@ -1080,7 +1103,7 @@ fn last_turn_pages(messages: &[Message]) -> Vec<super::pager::PagerPage> {
         for block in &message.content {
             match block {
                 ContentBlock::ToolUse { id, name, args, .. } => {
-                    calls.insert(id.as_str(), (name.as_str(), args.to_string()));
+                    calls.insert(id.as_str(), (name.as_str(), args));
                 }
                 ContentBlock::ToolResult {
                     id,
@@ -1090,8 +1113,9 @@ fn last_turn_pages(messages: &[Message]) -> Vec<super::pager::PagerPage> {
                 } => {
                     let (name, args) = calls
                         .get(id.as_str())
-                        .map_or(("tool", ""), |(n, a)| (n, a.as_str()));
-                    let mut lines = last_turn_lines(args, width, theme.text_dim);
+                        .map_or(("tool", None), |(n, a)| (*n, Some(*a)));
+                    let shown = args.map(ToString::to_string).unwrap_or_default();
+                    let mut lines = last_turn_lines(&shown, width, theme.text_dim);
                     lines.push(Line::default());
                     let color = if *is_error {
                         theme.error
@@ -1099,7 +1123,7 @@ fn last_turn_pages(messages: &[Message]) -> Vec<super::pager::PagerPage> {
                         theme.text_body
                     };
                     lines.extend(last_turn_lines(content, width, color));
-                    tools.push((name.to_string(), lines));
+                    tools.push((last_turn_tab(name, args), lines));
                 }
                 _ => {}
             }
@@ -1171,19 +1195,28 @@ async fn handle_effort(
     session_id: Option<&str>,
     hide_thinking: &mut bool,
 ) {
-    const USAGE: &str = "usage: /effort [low|medium|high|xhigh|off]";
+    let accepted = crate::setup::row_levels(
+        &crate::setup::variants::models_scope(config),
+        config.model.as_deref().unwrap_or_default(),
+        config.fast_mode == Some(true),
+        &config.model_parts,
+    );
+    let usage = format!("usage: /effort [{}]", accepted.join("|"));
     let Some(level) = level.map(|l| l.to_lowercase()) else {
         let current = config.thinking_effort.as_deref().unwrap_or("default");
-        say(tui, &format!("thinking effort: {current}\n{USAGE}"));
+        say(tui, &format!("thinking effort: {current}\n{usage}"));
         return;
     };
-    if !["low", "medium", "high", "xhigh", "off"].contains(&level.as_str()) {
-        say(tui, USAGE);
+    if !accepted.contains(&level.as_str()) {
+        let model = config.model.as_deref().unwrap_or("this model");
+        say(
+            tui,
+            &format!("{model} does not take effort {level}\n{usage}"),
+        );
         return;
     }
-    config.thinking_effort = Some(level.clone());
-    let clamped = super::clamp_thinking_to_model(config);
-    let effort = config.thinking_effort.clone().unwrap_or(level);
+    let effort = level;
+    config.thinking_effort = Some(effort.clone());
     if std::env::var_os("GRAY_THINKING_EFFORT").is_none() {
         let saved = crate::setup::saved_config_path()
             .map_err(|e| format!("{e:#}"))
@@ -1207,18 +1240,12 @@ async fn handle_effort(
         }
     }
     *hide_thinking = config.reasoning_hidden();
-    let message = match clamped {
-        Some((old, new)) => {
-            format!("Thinking effort clamped from {old} to {new} (not supported by this model)")
-        }
-        None => format!("✓ Thinking effort set to {effort}"),
-    };
     if let Some(shared) = tui {
         let mut t = shared.lock().expect("tui lock");
         t.set_thinking_effort(crate::setup::effort_chip(&effort, config));
         t.set_hide_thinking(*hide_thinking);
     }
-    say(tui, &message);
+    say(tui, &format!("✓ Thinking effort set to {effort}"));
     if agent.is_some() {
         super::handlers::switch_agent_model(agent, config, cwd, session_id, tui).await;
     }
