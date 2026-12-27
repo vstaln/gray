@@ -360,11 +360,10 @@ impl Gray {
         let ink = ink(cx);
         let mine = self.subagents(self.conv_at(side));
         let busy = mine.iter().filter(|s| s.running).count();
-        let said = match (busy, mine.len()) {
-            (_, 0) => return None,
-            (0, all) => counted(all),
-            _ => format!("{} working", counted(busy)),
-        };
+        if busy == 0 {
+            return None;
+        }
+        let said = format!("{} working", counted(busy));
         let line = h_flex()
             .id(("subagents", side))
             .flex_none()
@@ -375,10 +374,7 @@ impl Gray {
                 this.at = side;
                 this.act(Act::Pick(Kinds::Subagents), window, cx)
             }))
-            .map(|s| match busy {
-                0 => s.child(Icon::new(GIcon::Bot).size(px(14.))),
-                _ => s.child(view::spinner(ink.mute)),
-            })
+            .child(view::spinner(ink.mute))
             .child(said)
             .child(Icon::new(GIcon::ChevronRight).size(px(12.)));
         Some(line.into_any_element())

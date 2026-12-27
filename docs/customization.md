@@ -164,7 +164,7 @@ each one.
 | `worktree` | the name of the worktree a chat works in, on the line under the message box |
 | `context` | how full the chat is; point at it for the cache, the cost and the subscription |
 | `status` | the line under the message box |
-| `subagents`, `jobs` | the counts of subagents and background jobs on the line under the message box |
+| `subagents`, `jobs` | the counts of working subagents and background jobs on the line under the message box |
 | `logo` | the Gray logo in an empty chat |
 | `folder` | the folder and branch buttons in an empty chat |
 | `new_tab`, `split`, `zen` | the buttons at the end of the tabs |
