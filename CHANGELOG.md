@@ -102,6 +102,7 @@
 ### Fixed
 - **Long shell commands work on Windows.** Commands over about 32 KB failed to start, and some shorter ones arrived cut off. They now reach Git Bash whole.
 - **`--stdio` exits on Windows when its input closes.** With plugins loaded it used to hang.
+- **Chats on an API key no longer show a subscription's limits.** A reopened or followed chat could show Devin's usage when Devin offered a model with the same name.
 - **Settings saved by PowerShell or Notepad load.** Both can add an invisible marker to the start of a file or save it as UTF-16, and Gray ignored such `config.json`, theme, keybinding and `AGENTS.md` files.
 - **Images open from Git Bash paths on Windows.** `/c/...` and `/tmp/...` now work, as well as `C:\...`.
 - **Subagents start on Windows when Gray is not on `PATH`.** Plugins are now told which Gray started them.

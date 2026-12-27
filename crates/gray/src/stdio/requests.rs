@@ -475,7 +475,10 @@ pub(crate) async fn history(
     };
     let current = kept("model");
     let chosen = kept("effort").filter(|_| current.is_some());
-    let served = kept("provider_id").filter(|_| current.is_some());
+    let served = frozen["provider_id"]
+        .as_str()
+        .filter(|_| current.is_some())
+        .map(str::to_string);
     let (first, entries) = JsonlSessionStore::new(root.clone())
         .read_transcript_with_model(&sid)
         .await?;
