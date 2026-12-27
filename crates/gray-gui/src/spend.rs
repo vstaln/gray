@@ -570,7 +570,10 @@ impl Gray {
         for row in rows {
             let name = match by {
                 "account" => self.who(row),
-                _ => self.model_called(&row.model, &row.provider),
+                _ => {
+                    let name = self.model_called(&row.model, &row.provider);
+                    name.strip_suffix(" 1M").map_or(name.clone(), String::from)
+                }
             };
             let entry = sums.entry(name).or_insert_with(|| (Sum::default(), row));
             entry.0.add(&row.sum);
@@ -753,6 +756,7 @@ impl Gray {
                 div()
                     .id("spend-days")
                     .relative()
+                    .mt(px(4.))
                     .w_full()
                     .child(chart)
                     .on_mouse_move(cx.listener(move |this, moved: &MouseMoveEvent, _, cx| {

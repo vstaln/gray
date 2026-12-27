@@ -4,7 +4,7 @@ use std::rc::Rc;
 use gpui_kit::*;
 
 use crate::dither::{
-    HEX, Moves, Paint, between, comb, flow, flush_cell, flush_row, hexagon, hidden,
+    HEX, Moves, Paint, between, capped_hexagon, comb, flow, flush_cell, flush_row, hexagon, hidden,
 };
 
 fn risen(grown: f32, along: f32) -> f32 {
@@ -79,22 +79,31 @@ pub fn skyline(
 }
 
 const WEEKS: f32 = 53.;
-const YEAR_SHAPE: f32 = (WEEKS + 0.34) / (7.5 * 1.1547);
+const YEAR_SHAPE: f32 = (WEEKS + 0.34) / (7. * 1.1547);
 
-fn day_center(area: Bounds<Pixels>, i: usize) -> (Point<Pixels>, f32) {
+fn day_spots(area: Bounds<Pixels>, i: usize) -> impl Iterator<Item = (Point<Pixels>, f32)> {
     let column = f32::from(area.size.width) / (WEEKS + 0.34);
-    let (week, day) = ((i / 7) as f32, (i % 7) as f32);
-    let down = day + 0.5 + (i / 7 % 2) as f32 * 0.5;
-    let at = point(px((week + 0.67) * column), px(down * column * 1.1547));
-    (area.origin + at, column / 1.5)
+    let (week, day) = (i / 7, i % 7);
+    let spots = match (week % 2, day) {
+        (0, _) => [Some((day as f32 + 0.5, 0.)), None],
+        (_, 6) => [Some((7., -1.)), Some((0., 1.))],
+        _ => [Some((day as f32 + 1., 0.)), None],
+    };
+    spots.into_iter().flatten().map(move |(down, cut)| {
+        let across = px((week as f32 + 0.67) * column);
+        let at = point(across, px(down * column * 1.1547));
+        (area.origin + at, cut)
+    })
 }
 
 pub fn year_cell(area: Bounds<Pixels>, at: Point<Pixels>) -> Option<usize> {
     let column = f32::from(area.size.width) / (WEEKS + 0.34);
     let far = |i: &usize| {
-        let (center, _) = day_center(area, *i);
-        let (x, y) = (f32::from(center.x - at.x), f32::from(center.y - at.y));
-        x * x + y * y
+        let spots = day_spots(area, *i).map(|(center, _)| {
+            let (x, y) = (f32::from(center.x - at.x), f32::from(center.y - at.y));
+            x * x + y * y
+        });
+        spots.fold(f32::MAX, f32::min)
     };
     let week = (f32::from(at.x - area.origin.x) / column - 0.67).round();
     let near = (week - 1.).max(0.) as usize * 7..(week + 2.).clamp(0., WEEKS) as usize * 7;
@@ -122,8 +131,9 @@ pub fn year(
                 return;
             }
             let mut drawn = Vec::new();
-            for (i, shade) in shades.iter().enumerate() {
-                let (center, reach) = day_center(bounds, i);
+            let reach = f32::from(bounds.size.width) / (WEEKS + 0.34) / 1.5;
+            for i in 0..WEEKS as usize * 7 {
+                let shade = shades.get(i).unwrap_or(&0);
                 let grown = risen(pose.shown, (i / 7) as f32 / WEEKS);
                 let much = f32::from(*shade) / 4.;
                 let color = match (over == Some(i), shade) {
@@ -140,7 +150,13 @@ pub fn year(
                     (_, 0) => 0.3,
                     _ => 0.3 + (0.18 + much * 0.46) * grown,
                 };
-                drawn.push((hexagon(center, reach * share), color));
+                drawn.extend(day_spots(bounds, i).map(|(center, cut)| {
+                    let cell = match cut {
+                        0. => hexagon(center, reach * share),
+                        way => capped_hexagon(center, reach * share, way),
+                    };
+                    (cell, color)
+                }));
             }
             comb(bounds, drawn, window);
         },

@@ -48,6 +48,18 @@ fn half_hexagon(center: Point<Pixels>, radius: f32) -> Path<Pixels> {
     path
 }
 
+pub fn capped_hexagon(center: Point<Pixels>, radius: f32, way: f32) -> Path<Pixels> {
+    let high = radius * 3f32.sqrt() / 2. * way;
+    let at = |x: f32, y: f32| center + point(px(x), px(y));
+    let (left, right) = (at(-radius, 0.), at(radius, 0.));
+    let (left_out, right_out) = (at(-radius * 0.5, high), at(radius * 0.5, high));
+    let mut path = Path::new(left);
+    let solid = (point(0., 1.), point(0., 1.), point(0., 1.));
+    path.push_triangle((left, left_out, right), solid);
+    path.push_triangle((left_out, right_out, right), solid);
+    path
+}
+
 pub fn flush_row(y: usize, columns: usize) -> impl Iterator<Item = f32> {
     let odd = y % 2;
     (0..columns + odd).map(move |x| x as f32 + 0.5 * (1 - odd) as f32)
