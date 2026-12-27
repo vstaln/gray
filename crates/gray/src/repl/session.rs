@@ -631,6 +631,8 @@ pub(crate) struct PendingTool {
     pub(crate) name: String,
     pub(crate) args: Option<serde_json::Value>,
     pub(crate) started: Option<std::time::Instant>,
+    /// stdio has already sent all it shows of the arguments, so it can stop.
+    pub(crate) args_shown: bool,
 }
 
 impl PendingTool {
@@ -639,6 +641,7 @@ impl PendingTool {
             name: name.into(),
             args: None,
             started: None,
+            args_shown: false,
         }
     }
 }
@@ -727,7 +730,11 @@ pub(crate) fn dispatch_agent_event(
                     display.label(name),
                     display.preview(name),
                 );
-                let preview = args_so_far.split_whitespace().collect::<Vec<_>>().join(" ");
+                let preview = args_so_far
+                    .split_whitespace()
+                    .take(60)
+                    .collect::<Vec<_>>()
+                    .join(" ");
                 let preview = crate::repl::format::truncate_chars(&preview, 60);
 
                 t.atomic(|t| {

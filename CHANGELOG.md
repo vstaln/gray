@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- **Long commands and files no longer slow gray down while the model writes them.** With Claude models, gray read everything written so far again for every few letters. A 100 KB file cost about 20 seconds of processor time, and now costs about 1 or 2.
+
 ## [0.3.0] - 2026-12-25
 
 ### Added

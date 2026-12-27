@@ -232,7 +232,10 @@ impl Event {
             Event::Text => ("text", "`delta`"),
             Event::Thinking => ("thinking", "`delta`"),
             Event::ToolStart => ("tool_start", "`id`, `name`"),
-            Event::ToolProgress => ("tool_progress", "`id`, `name`, `args_so_far`"),
+            Event::ToolProgress => (
+                "tool_progress",
+                "`id`, `name`, `args_so_far` (~4K; not repeated once it is cut)",
+            ),
             Event::ToolCall => ("tool_call", "`id`, `name`, `args`"),
             Event::ToolOutput => (
                 "tool_output",

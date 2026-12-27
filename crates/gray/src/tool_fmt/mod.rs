@@ -100,7 +100,8 @@ pub fn format_live_tool_header(
         return vec![tool_name_line(name, label)];
     }
 
-    if let Ok(v) = serde_json::from_str::<serde_json::Value>(trimmed) {
+    let unfinished = trimmed.starts_with('{') && !trimmed.ends_with('}');
+    if !unfinished && let Ok(v) = serde_json::from_str::<serde_json::Value>(trimmed) {
         return format_tool_card_lines(name, &v, cwd, label, preview);
     }
 
@@ -216,6 +217,7 @@ fn find_key_value_start(raw: &str, key: &str) -> Option<usize> {
 
 fn decode_partial_string(raw: &str, cap: usize) -> Option<(String, bool)> {
     let mut out = String::new();
+    let mut len = 0;
     let mut chars = raw.chars();
     let mut closed = false;
     while let Some(c) = chars.next() {
@@ -234,7 +236,8 @@ fn decode_partial_string(raw: &str, cap: usize) -> Option<(String, bool)> {
                 None => break,
             }
         }
-        if out.chars().count() > cap {
+        len += 1;
+        if len > cap {
             return None;
         }
     }
@@ -1667,3 +1670,25 @@ mod subagent;
 mod web;
 
 pub use plain::{format_tool_call_lines_plain, format_tool_result_plain_with_context};
+
+#[cfg(test)]
+mod partial_string_tests {
+    use super::*;
+
+    #[test]
+    fn cap_counts_characters() {
+        assert_eq!(
+            decode_partial_string(r"é\né", 3),
+            Some(("é\né".to_string(), false))
+        );
+        assert_eq!(decode_partial_string("éééé", 3), None);
+    }
+
+    #[test]
+    fn a_long_string_is_read_in_one_pass() {
+        let raw = "x".repeat(1_000_000);
+        let start = std::time::Instant::now();
+        assert!(decode_partial_string(&raw, usize::MAX).is_some());
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    }
+}

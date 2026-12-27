@@ -72,7 +72,7 @@ Turn-local events carry `turn_id` + `req`; ambient ones carry `req: null`.
 | `text` | `delta` |
 | `thinking` | `delta` |
 | `tool_start` | `id`, `name` |
-| `tool_progress` | `id`, `name`, `args_so_far` |
+| `tool_progress` | `id`, `name`, `args_so_far` (~4K; not repeated once it is cut) |
 | `tool_call` | `id`, `name`, `args` |
 | `tool_output` | `id`, `lines` (the last few lines a running command printed, secrets redacted; each row replaces the one before) |
 | `tool_result` | `id`, `name`, `args`, `output`, `exit?`, `is_error`, `images` (output ~8K, secrets redacted; `images` = paths of the pictures the tool returned) |

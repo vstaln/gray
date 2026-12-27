@@ -193,9 +193,13 @@ pub(crate) fn on_agent_event(
             name,
             args_so_far,
         } => {
-            pending_tools
+            let entry = pending_tools
                 .entry(id.clone())
                 .or_insert_with(|| crate::repl::session::PendingTool::new(name.clone()));
+            if entry.args_shown {
+                return;
+            }
+            entry.args_shown = args_so_far.chars().count() > DETAIL_CAP * 2;
             emit(
                 Event::ToolProgress,
                 json!({
@@ -354,5 +358,32 @@ pub(crate) fn on_agent_event(
                 }),
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn progress_stops_once_the_shown_arguments_are_cut() {
+        let mut pending = HashMap::new();
+        let mut hear = |ev: AgentEvent| {
+            on_agent_event(
+                &ev,
+                &mut pending,
+                &mut None,
+                "test-model",
+                &mut Default::default(),
+                Instant::now(),
+                &mut None,
+            );
+            pending["a"].args_shown
+        };
+        assert!(!hear(AgentEvent::tool_call_start("a", "bash")));
+        assert!(!hear(AgentEvent::tool_call_progress("a", "bash", "x")));
+        let long = "x".repeat(DETAIL_CAP * 2 + 1);
+        assert!(hear(AgentEvent::tool_call_progress("a", "bash", long)));
+        assert!(!hear(AgentEvent::tool_call_start("a", "bash")));
     }
 }
