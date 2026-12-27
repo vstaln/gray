@@ -205,6 +205,7 @@ impl Gray {
         };
         prompt.relay = Some(Relay::Sending(token));
         conv.queued.push(prompt);
+        conv.tray.scroll_to_bottom();
         let task = cx
             .background_executor()
             .spawn(async move { send(&cwd, &session, &text, &files) });

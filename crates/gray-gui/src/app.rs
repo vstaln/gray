@@ -288,6 +288,7 @@ pub struct Conv {
     pub cwd: PathBuf,
     pub turns: Vec<Turn>,
     pub queued: Vec<Prompt>,
+    pub tray: ScrollHandle,
     pub drawer: Option<Drawer>,
     engine: Option<Engine>,
     generation: usize,
@@ -5802,6 +5803,7 @@ impl Gray {
                 conv.jumping = true;
             }
             conv.queued.push(prompt);
+            conv.tray.scroll_to_bottom();
             conv.pass_all();
             self.fill("", window, cx);
         } else {
@@ -6109,6 +6111,7 @@ impl Gray {
             return;
         }
         conv.queued.push(Prompt::command(line));
+        conv.tray.scroll_to_bottom();
     }
 
     fn order(&mut self, key: usize, line: &str, window: &mut Window, cx: &mut Context<Self>) {

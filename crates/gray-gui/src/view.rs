@@ -2150,14 +2150,25 @@ impl Gray {
                         .on_click(cx.listener(move |this, _, _, cx| this.defer(side, q, cx))),
                 )
         });
+        let fit = (self.tall * 0.4 / 32.).floor().max(3.);
+        let shown = match total_queued as f32 > fit {
+            true => fit - 0.5,
+            false => total_queued as f32,
+        };
         Some(
-            v_flex()
-                .id("tray")
-                .max_h(ink.row(32.) * 5.)
-                .overflow_y_scroll()
+            div()
+                .relative()
                 .border_b_1()
                 .border_color(ink.line)
-                .children(rows)
+                .child(
+                    v_flex()
+                        .id("tray")
+                        .h(ink.row(32.) * shown)
+                        .overflow_y_scroll()
+                        .track_scroll(&conv.tray)
+                        .children(rows),
+                )
+                .vertical_scrollbar(&conv.tray)
                 .into_any_element(),
         )
     }
