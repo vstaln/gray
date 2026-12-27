@@ -49,6 +49,7 @@ pub(super) enum DynamicState {
         completed: bool,
         trail: EventTrail,
         reasoning_deltas: HashSet<String>,
+        last_text_part: Option<(u64, u64)>,
         relayed: bool,
     },
     Done,
@@ -489,6 +490,23 @@ fn relay_quota_error(event: &Value) -> Option<ProviderError> {
     })
 }
 
+fn part_text(event: &mut Value, last: &mut Option<(u64, u64)>) {
+    if event["type"] != "response.output_text.delta"
+        || event["delta"].as_str().is_none_or(str::is_empty)
+    {
+        return;
+    }
+    let part = (
+        event["output_index"].as_u64().unwrap_or(0),
+        event["content_index"].as_u64().unwrap_or(0),
+    );
+    if last.replace(part).is_some_and(|before| before != part)
+        && let Some(Value::String(delta)) = event.get_mut("delta")
+    {
+        delta.insert_str(0, "\n\n");
+    }
+}
+
 pub(super) async fn dynamic_step(
     initial: DynamicState,
 ) -> Option<(Result<StreamEvent, ProviderError>, DynamicState)> {
@@ -526,6 +544,7 @@ pub(super) async fn dynamic_step(
                             completed: false,
                             trail: EventTrail::default(),
                             reasoning_deltas: HashSet::new(),
+                            last_text_part: None,
                             relayed: lease.metadata.contains_key("relay_url"),
                         };
                     }
@@ -541,6 +560,7 @@ pub(super) async fn dynamic_step(
                 mut completed,
                 mut trail,
                 mut reasoning_deltas,
+                mut last_text_part,
                 relayed,
             } => {
                 if completed && pending.is_empty() {
@@ -578,6 +598,7 @@ pub(super) async fn dynamic_step(
                                 completed,
                                 trail,
                                 reasoning_deltas,
+                                last_text_part,
                                 relayed,
                             };
                             continue;
@@ -595,7 +616,7 @@ pub(super) async fn dynamic_step(
                                 DynamicState::Done,
                             ));
                         }
-                        let value: Value = match serde_json::from_str(data) {
+                        let mut value: Value = match serde_json::from_str(data) {
                             Ok(value) => value,
                             Err(e) => {
                                 return Some((
@@ -610,6 +631,7 @@ pub(super) async fn dynamic_step(
                             return Some((Err(error), DynamicState::Done));
                         }
                         trail.push(value.get("type").and_then(|v| v.as_str()).unwrap_or(""));
+                        part_text(&mut value, &mut last_text_part);
                         match process_dynamic_event(
                             value,
                             &mut pending,
@@ -632,6 +654,7 @@ pub(super) async fn dynamic_step(
                                 completed,
                                 trail,
                                 reasoning_deltas,
+                                last_text_part,
                                 relayed,
                             };
                             return Some((Ok(event), state));
@@ -648,6 +671,7 @@ pub(super) async fn dynamic_step(
                             completed,
                             trail,
                             reasoning_deltas,
+                            last_text_part,
                             relayed,
                         };
                     }
