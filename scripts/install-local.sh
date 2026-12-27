@@ -46,6 +46,7 @@ build() {
         export PATH=\$HOME/.cargo/bin:\$HOME/zigvenv/bin:\$PATH
         cd $src
         git checkout -q -f --detach $1
+        git update-ref refs/heads/built $1
         git update-ref -d refs/builds/$1
         export CARGO_TARGET_DIR=$src/target
         mkdir -p out
