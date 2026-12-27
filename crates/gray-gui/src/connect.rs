@@ -5,7 +5,6 @@ use crate::app::{Act, Choice, Gray, Kinds, plainly, reading_dir};
 use crate::engine::query;
 use crate::icons::GIcon;
 use crate::model::text_of;
-use crate::remote;
 
 pub const OFFERS: &str = "offers";
 
@@ -233,12 +232,14 @@ impl Gray {
             }
         };
         if let Some(run) = row["run"].as_array() {
-            let words = run.iter().filter_map(Value::as_str).map(remote::quote);
-            let line = words.collect::<Vec<_>>().join(" ");
+            let run = run.iter().filter_map(Value::as_str).map(str::to_string);
+            let run = run.collect::<Vec<_>>();
+            let offer = self.offers().find(|o| o["id"] == id.as_str());
+            let name = offer.map_or_else(|| id.clone(), |o| text_of(o, "name"));
             self.signing = Some(id);
             self.joining = None;
             self.picker = None;
-            return self.type_in_terminal(format!("{line}\r"), window, cx);
+            return self.start_sign_in(name, run, None, window, cx);
         }
         if row["needs"] == "key" {
             j.ask = Ask::Key;

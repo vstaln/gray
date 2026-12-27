@@ -875,9 +875,7 @@ impl Gray {
                 return self.show_lane(OFFERS.into(), window, cx);
             }
             Account::Again(id, label) => {
-                let label = remote::quote(&label);
-                let line = format!("gray {id} account login {label}\r");
-                return self.type_in_terminal(line, window, cx);
+                return self.sign_in_account(id, label, "login", window, cx);
             }
             Account::Chat(id, label) => {
                 let row = json!({"type": "chat_account", "provider": id, "account": label});
@@ -924,6 +922,26 @@ impl Gray {
         cx.notify();
     }
 
+    fn sign_in_account(
+        &mut self,
+        id: String,
+        label: String,
+        verb: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let provider = self.accounts.list.iter().find(|p| p["id"] == id.as_str());
+        let name = provider.map_or_else(|| id.clone(), named);
+        let run = vec![
+            "gray".into(),
+            id.clone(),
+            "account".into(),
+            verb.into(),
+            label.clone(),
+        ];
+        self.start_sign_in(name, run, Some((id, label)), window, cx);
+    }
+
     fn ask_account(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         let provider = self.accounts.list.iter().find(|p| p["id"] == id.as_str());
         let Some(provider) = provider else { return };
@@ -940,7 +958,7 @@ impl Gray {
             alert
                 .confirm()
                 .title(title.clone())
-                .description("Give it a name so you can tell your accounts apart. Gray then opens the sign-in in the terminal.")
+                .description("Give it a name so you can tell your accounts apart.")
                 .child(Input::new(&field))
                 .ok_text("Sign in")
                 .on_ok(move |_, window, cx| {
@@ -952,8 +970,12 @@ impl Gray {
                             return false;
                         }
                     };
-                    let line = format!("gray {id} account add {label}\r");
-                    let _ = me.update(cx, |this, cx| this.type_in_terminal(line, window, cx));
+                    let (me, id) = (me.clone(), id.clone());
+                    window.defer(cx, move |window, cx| {
+                        let _ = me.update(cx, |this, cx| {
+                            this.sign_in_account(id, label, "add", window, cx)
+                        });
+                    });
                     true
                 })
         });

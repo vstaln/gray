@@ -71,6 +71,7 @@ mod ripple;
 mod settings;
 mod setup;
 mod shell;
+mod signin;
 mod slash;
 mod snooze;
 mod spend;
