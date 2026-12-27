@@ -480,7 +480,6 @@ pub enum Act {
     Wear(String, bool),
     Theme(Do),
     Basic(&'static str, bool),
-    Budget(&'static str, Option<u64>),
     Look(Option<String>),
     SaveLook,
     Clear,
@@ -5425,7 +5424,6 @@ impl Gray {
                     }
                 }
             }
-            Act::Budget(key, size) => self.budget(key, size, window, cx),
             Act::Look(name) => {
                 self.save(&["look"], name.map(|n| json!(n)), window, cx);
             }
