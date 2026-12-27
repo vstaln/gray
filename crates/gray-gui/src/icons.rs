@@ -60,6 +60,7 @@ icons! {
     Columns "columns",
     Compose "compose",
     Copy "copy",
+    Corner "corner",
     Database "database",
     Effort "effort",
     Expand "expand",

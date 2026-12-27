@@ -48,6 +48,7 @@ use crate::setup;
 use crate::slash::{self, Route};
 use crate::snooze;
 use crate::spend::Spend;
+use crate::stage;
 use crate::studio::{Do, Question, Studio};
 use crate::subagents::Subagent;
 use crate::terminal::Drawer;
@@ -251,6 +252,7 @@ pub struct Talk {
     pub rows: Vec<Row>,
     pub list: ListState,
     pub slack: Pixels,
+    pub below: bool,
     pub place: Option<ListOffset>,
     pub drawn: bool,
     pub seen: usize,
@@ -421,6 +423,9 @@ pub enum Act {
     StopSubagents(Vec<String>),
     Unfold(PathBuf),
     File(PathBuf),
+    Play(PathBuf),
+    Enlarge(PathBuf),
+    Keep(PathBuf),
     Line(PathBuf, usize),
     Reveal(PathBuf),
     Edit(PathBuf),
@@ -583,6 +588,8 @@ pub struct Gray {
     pub detail: Option<usize>,
     pub limits: Option<usize>,
     pub lens: Option<crate::lens::Lens>,
+    pub easel: Option<crate::lens::Easel>,
+    pub float: crate::float::Float,
     pub renaming: Option<(String, Entity<InputState>, Subscription)>,
     pub awake: awake::Hold,
     pub menu: Option<String>,
@@ -876,6 +883,7 @@ impl Gray {
             Talk {
                 key: 0,
                 slack: px(0.),
+                below: true,
                 place: None,
                 drawn: false,
                 seen: 0,
@@ -1068,6 +1076,8 @@ impl Gray {
             renaming: None,
             awake: awake::Hold::default(),
             lens: None,
+            easel: None,
+            float: Default::default(),
             menu: None,
             asked: None,
             carrying: false,
@@ -4686,7 +4696,8 @@ impl Gray {
         if self.picker.is_none() && self.renaming.is_none() && self.find_close(window, cx) {
             return;
         }
-        if self.inspector.take().is_some() {
+        if self.in_front(crate::float::Showing::Subagent) {
+            self.close_float(crate::float::Showing::Subagent, cx);
             self.refocus(window, cx);
             cx.notify();
             return;
@@ -4951,7 +4962,7 @@ impl Gray {
                 self.pane = Some("browser");
                 self.refocus(window, cx);
                 let browser = self.open_browser(window, cx);
-                browser.update(cx, |browser, cx| browser.navigate(url, cx));
+                browser.update(cx, |browser, cx| browser.visit(url, window, cx));
             }
             Act::Page(id) => self.show_page(id, window, cx),
             Act::PagePane(id) => {
@@ -4979,11 +4990,22 @@ impl Gray {
                 self.typed(window, cx);
             }
             Act::Unfold(path) => self.unfold(path, cx),
+            Act::Enlarge(path) => {
+                let shown = crate::lens::sized(&[path]);
+                if !shown.is_empty() {
+                    self.magnify(shown, 0, window, cx);
+                }
+            }
+            Act::Keep(path) => self.keep_picture(path, cx),
+            Act::Play(path) => self.play(path, window, cx),
             Act::File(path) => {
+                let path = remote::placed(&self.conv().cwd, path);
+                if stage::plays(&path) {
+                    return self.play(path, window, cx);
+                }
                 self.home = false;
                 self.settings = None;
                 self.pane = Some("file");
-                let path = remote::placed(&self.conv().cwd, path);
                 self.view_file(path, cx);
                 self.refocus(window, cx);
             }

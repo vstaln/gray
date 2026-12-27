@@ -267,6 +267,10 @@ impl Gray {
         let text = match read {
             Ok(text) => text,
             Err(shown) => {
+                match shown {
+                    Shown::Picture => self.put_up(&path, cx),
+                    _ => self.easel = None,
+                }
                 self.viewed = Some((path, shown));
                 return;
             }

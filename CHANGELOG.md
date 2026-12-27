@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Added
+- **The floating window also holds pictures and background jobs.** Drag or flick it and it settles in the nearest corner. "Keep in a corner" is on enlarged pictures, on picture files and on each background job.
+- **The floating subagent window shows the pictures a subagent looked at,** links the files it names, and can be moved by its top bar.
+- **Videos, music, PDFs and 3D models open inside the desktop app.** Click one in a reply and it plays in the browser pane, `.glb` and `.vrm` models included. This needs Chrome, Chromium, Edge or Brave; without one, they open in their own app as before. HTML files have "Open as a page" in the right-click menu, and a picture in the side pane zooms with the scroll wheel or a click, moves when dragged, and has an Enlarge button.
+- **File names and paths in plain text are links in the desktop app,** not only the ones in code quotes. A name is also looked for in every folder the same reply mentions.
 - **The first message of a chat eases in** in the desktop app. It rises from the message box while the logo un-draws and the wallpaper dims. Turn off Motion to skip it.
 - **Plugin pages can open the terminal** with a `terminal` action, for setup that asks questions.
 - **More settings in the desktop app:** the editor files open in, how long a reply must take before you are notified, new chats that start in a worktree, and keeping the cache warm in idle chats.
@@ -27,6 +31,9 @@
 - **The usage popup shows every account.** The accounts of the provider a chat uses are open with all their limits, and the other providers are folded under them. The bars no longer drift while limits are checked.
 
 ### Fixed
+- **What is left of your subscription shows in every chat again.** It was hidden until an account fell under 20%, so it appeared in some chats and not in others. It is the logo and a bar; right-click it to add the amount, account, limit or reset time.
+- **Text fades out above the message box in long chats that were only partly loaded,** and the Latest button appears there too.
+- **Two messages in one Gemini reply no longer run together.** Providers that come from a plugin now get a blank line between them, as the built-in ones do.
 - **The subagents count in the desktop app goes away when they finish.** `/subagents` still lists the finished ones.
 - **Tool names in the desktop app are capitalized throughout**: "Apify Search Actors", not "Apify search actors".
 - **More than five queued messages can be seen** above the message box in the desktop app. The list grows with the window, scrolls to the newest message, and shows when there is more.
@@ -43,7 +50,7 @@
 ### Added
 - **A desktop app for Linux and macOS.** Chats with tabs and split panes, subagents, goals, routines, a Changes pane for staging and committing, and chats that work in their own Git worktree. The macOS app is not signed by Apple; the README says how to open it.
 - **Steps in the desktop app fold into one line that says what was done**, like `2 thoughts, 5 commands, 3 files read`. It opens in place, and a finished reply shows the same counts as icons; point at them for the full sentence. Tools are folded by default, and Settings can list them instead.
-- **Files named in a reply are links in the desktop app.** A name in code quotes that exists in the chat's folder or in Downloads gets its icon. Code, text and pictures open in the side pane, at the line if one was given, and videos, music and documents open in their own app.
+- **Files named in a reply are links in the desktop app.** A name in code quotes that exists in the chat's folder or in Downloads gets its icon. Code, text and pictures open in the side pane, at the line if one was given, and Office documents open in their own app.
 - **The desktop app shows which files a reply changed** and can undo them after asking.
 - **Snooze a chat in the desktop app** until later today, tomorrow or next week.
 - **Set a half-written message aside with Ctrl+S** and bring it back later, even after a restart.

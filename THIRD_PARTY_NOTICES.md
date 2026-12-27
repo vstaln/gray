@@ -24,6 +24,15 @@ also carries this file next to `LICENSE`.
 | `crates/gray/src/term_keys.rs` | `codex-rs/tui/src/tui/keyboard_modes.rs` | port: Kitty enhancement flags + Ghostty/iTerm/tmux degrade rules, own wording |
 | `crates/gray/src/composer/text_area.rs`, `crates/gray-core/src/event.rs`, `crates/gray-core/src/agent.rs`, `crates/gray-core/src/agent_loop.rs`, `crates/gray-provider/src/openai.rs`, `crates/gray/src/repl/format.rs`, `crates/gray/src/print.rs` | codex TUI / core | design parity: studied, rewritten in gray's own shape |
 
+## Apache-2.0 — google/model-viewer
+
+Upstream: https://github.com/google/model-viewer (Apache-2.0), 4.4.0.
+
+Copyright 2019 Google LLC. The desktop app ships `model-viewer-umd.min.js`
+unchanged, gzipped, as `crates/gray-gui/assets/model-viewer.js.gz`, to show
+3D models. It contains three.js (MIT, Copyright (c) 2010-2026 three.js
+authors) and Lit (BSD-3-Clause, Copyright (c) 2017 Google LLC).
+
 ## MIT — Ari
 
 Copyright (c) 2026 Ari contributors.

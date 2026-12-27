@@ -1,5 +1,5 @@
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
@@ -17,7 +17,7 @@ use crate::model::text_of;
 use crate::remote;
 use crate::settings::{headed, nothing, row, section};
 use crate::theme::{Ink, ink, px};
-use crate::view::spinner;
+use crate::view::{choice, spinner};
 
 const OUTDATED: &str = "Update Gray to manage accounts here.";
 const STALE: Duration = Duration::from_secs(600);
@@ -163,6 +163,14 @@ fn chosen<'a>(account: &'a Value, limit: Option<&str>) -> Option<&'a Value> {
         .and_then(|id| rows(&account["windows"]).find(|w| w["id"] == id))
         .or_else(|| tightest(account))
 }
+
+const PARTS: [(&str, &str); 5] = [
+    ("bar", "Usage bar"),
+    ("amount", "Amount left"),
+    ("account", "Account name"),
+    ("limit", "Limit name"),
+    ("resets", "Time until reset"),
+];
 
 #[derive(Default)]
 pub struct Limited {
@@ -328,9 +336,11 @@ impl Gray {
         if show("limit") {
             said.push(text_of(window, "label"));
         }
-        said.push(format!("{share:.0}% {word}"));
+        if show("amount") {
+            said.push(format!("{share:.0}% {word}"));
+        }
         said.extend(until(&window["resets_at"]).filter(|_| show("resets")));
-        Some(said.join(", "))
+        (!said.is_empty()).then(|| said.join(", "))
     }
 
     pub fn limits_chip(&self, side: usize, on: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -342,9 +352,6 @@ impl Gray {
         let account = active(provider, self.conv_at(side))?;
         let id = text_of(provider, "id");
         let window = chosen(account, self.prefs.limit(&id))?;
-        if left(window) >= 20. && self.limits != Some(side) {
-            return None;
-        }
         let (share, word) = self.count(window);
         let name = named(provider);
         let brand = brands::provider(&id, &name);
@@ -361,6 +368,8 @@ impl Gray {
             about.push_str(&format!(", resets in {resets}"));
         }
         let me = cx.weak_entity();
+        let asked = me.clone();
+        let shown = PARTS.map(|(key, name)| (key, name, show(key)));
         let chip = Button::new(("limits", side))
             .ghost()
             .small()
@@ -380,24 +389,42 @@ impl Gray {
                     .children(self.limit_said(side)),
             );
         Some(
-            Popover::new(("limits-detail", side))
-                .anchor(Anchor::BottomRight)
-                .rounded(on.round)
-                .trigger(chip)
-                .open(self.limits == Some(side))
-                .on_open_change(cx.listener(move |this, open: &bool, window, cx| {
-                    match open {
-                        true => this.show_limits(side, cx),
-                        false => {
-                            this.limits = None;
-                            this.refocus(window, cx);
-                        }
-                    }
-                    cx.notify();
-                }))
-                .content(move |_, _, cx| match me.upgrade() {
-                    Some(gray) => gray.update(cx, |gray, cx| gray.limits_panel(side, cx)),
-                    None => div().into_any_element(),
+            div()
+                .id(("limits-shown", side))
+                .child(
+                    Popover::new(("limits-detail", side))
+                        .anchor(Anchor::BottomRight)
+                        .rounded(on.round)
+                        .trigger(chip)
+                        .open(self.limits == Some(side))
+                        .on_open_change(cx.listener(move |this, open: &bool, window, cx| {
+                            match open {
+                                true => this.show_limits(side, cx),
+                                false => {
+                                    this.limits = None;
+                                    this.refocus(window, cx);
+                                }
+                            }
+                            cx.notify();
+                        }))
+                        .content(move |_, _, cx| match me.upgrade() {
+                            Some(gray) => gray.update(cx, |gray, cx| gray.limits_panel(side, cx)),
+                            None => div().into_any_element(),
+                        }),
+                )
+                .context_menu(move |menu, _, _| {
+                    shown
+                        .iter()
+                        .fold(menu, |menu, (key, name, on)| {
+                            let act = Act::Set(vec!["usage", key], Some(json!(!on)));
+                            menu.item(choice(&asked, *name, act).checked(*on))
+                        })
+                        .separator()
+                        .item(choice(
+                            &asked,
+                            "Hide",
+                            Act::Set(vec!["usage", "shown"], Some(json!(false))),
+                        ))
                 })
                 .into_any_element(),
         )
@@ -442,6 +469,11 @@ impl Gray {
         out.child(row(
             "Show usage as",
             self.options(vec!["usage", "count"], count, &counts, ink, cx),
+            ink,
+        ))
+        .child(row(
+            "Amount left",
+            self.switch("Amount left", vec!["usage", "amount"], flag("amount"), cx),
             ink,
         ))
         .child(row(

@@ -105,7 +105,7 @@ pub fn markdown(id: impl Into<ElementId>, text: &str, cx: &App) -> Div {
     prose(id, text, ink(cx).text, None, cx)
 }
 
-fn reply(id: impl Into<ElementId>, text: &str, cwd: &Path, cx: &App) -> Div {
+pub fn reply(id: impl Into<ElementId>, text: &str, cwd: &Path, cx: &App) -> Div {
     prose(id, text, ink(cx).text, Some(cwd), cx)
 }
 
@@ -176,7 +176,11 @@ fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, cwd: Option<&Path>, 
     let text_size = ink.size(14.);
     let (mute, small) = (ink.mute, ink.size(12.));
     let id = id.into();
-    let text = math::marked(text);
+    let maths = math::marked(text);
+    let text = match drawn {
+        true => named::marked(&maths, &base),
+        false => maths.as_ref().into(),
+    };
     let views = pieces(&text, true)
         .into_iter()
         .flat_map(|piece| match drawn {
@@ -649,18 +653,6 @@ pub fn spinner(color: Hsla) -> impl IntoElement {
     )
 }
 
-fn pulse(color: Hsla) -> impl IntoElement {
-    div()
-        .absolute()
-        .inset_0()
-        .size_full()
-        .rounded(px(3.))
-        .bg(color)
-        .with_animation("pulse", looped(2000, bounce(ease_in_out)), |s, at| {
-            s.opacity(1. - at * 0.5)
-        })
-}
-
 fn risen(
     id: impl Into<ElementId>,
     panel: impl IntoElement + Styled + 'static,
@@ -699,16 +691,6 @@ fn swept(id: impl Into<ElementId>, said: String, ink: &Ink) -> AnyElement {
                 s.child(StyledText::new(said.clone()).with_highlights(runs))
             },
         )
-        .into_any_element()
-}
-
-fn pulsing(said: String, ground: Hsla) -> AnyElement {
-    div()
-        .relative()
-        .min_w_0()
-        .px(px(5.))
-        .child(pulse(ground))
-        .child(div().relative().truncate().child(said))
         .into_any_element()
 }
 
@@ -1349,13 +1331,14 @@ impl Gray {
             .then(|| self.busy_subagents(id))
             .flatten();
         let live = busy.is_some() || live_act.is_some();
-        let chip = match active {
-            true => ink.pick.blend(ink.text.opacity(0.1)),
-            false => ink.pick,
+        let shining = |said: String| {
+            let key = SharedString::from(format!("doing-{id}"));
+            let line = div().min_w_0().truncate().child(swept(key, said, &ink));
+            line.into_any_element()
         };
         let when = match (busy, live_act.clone()) {
-            (Some(said), _) => Some(pulsing(said, chip)),
-            (None, Some(said)) => Some(pulsing(said, chip)),
+            (Some(said), _) => Some(shining(said)),
+            (None, Some(said)) => Some(shining(said)),
             (None, None) => when.map(|when| {
                 h_flex()
                     .gap(px(6.))
@@ -3269,16 +3252,12 @@ impl Gray {
                             .justify_center()
                             .child(glyph),
                     )
-                    .child(if active_step && !waiting {
+                    .child(
                         div()
-                            .relative()
                             .flex_none()
-                            .px(px(4.))
-                            .child(pulse(ink.pick))
-                            .child(div().relative().text_color(ink.text).child(title))
-                    } else {
-                        div().flex_none().child(title)
-                    })
+                            .when(active_step, |s| s.text_color(ink.text))
+                            .child(title),
+                    )
                     .when(!summary.is_empty(), |s| {
                         s.child(
                             div()
@@ -3290,7 +3269,15 @@ impl Gray {
                                         s.font_family(ink.mono.clone()).text_size(ink.mono_size)
                                     }
                                 })
-                                .child(StyledText::new(summary).with_highlights(lit)),
+                                .child(match active_step && !waiting && lit.is_empty() {
+                                    true => {
+                                        let key = format!("sweep-{side}-{t}-{i}");
+                                        swept(SharedString::from(key), summary.to_string(), ink)
+                                    }
+                                    false => StyledText::new(summary)
+                                        .with_highlights(lit)
+                                        .into_any_element(),
+                                }),
                         )
                     })
                     .children(fault.map(|f| faulted(f, ink)))
@@ -4569,7 +4556,18 @@ impl Gray {
         let list_state = talk.list.clone();
         self.close_gap(side);
         let talk = &self.talks[side];
-        let away = !talk.list.is_following_tail() && talk.list.is_scrolled_to_end() == Some(false);
+        let area = talk.list.viewport_bounds();
+        let end = talk.list.bounds_for_item(talk.rows.len() - 1);
+        let below = match (talk.list.is_scrolled_to_end(), end) {
+            _ if area.is_empty() => false,
+            (Some(ended), _) => !ended,
+            (None, Some(last)) => last.bottom() - talk.slack > area.bottom() + px(1.),
+            (None, None) => talk.below,
+        };
+        let following = talk.list.is_following_tail();
+        self.talks[side].below = below || following;
+        let talk = &self.talks[side];
+        let away = below && !following;
         let unseen = if away {
             talk.rows.len().saturating_sub(talk.seen)
         } else {
@@ -4968,16 +4966,9 @@ impl Gray {
                             .flex_1()
                             .min_h_0()
                             .into_any_element(),
-                        Shown::Picture => div()
-                            .flex_1()
-                            .min_h_0()
-                            .p(px(20.))
-                            .child(
-                                img(remote::picture(path).unwrap_or_default())
-                                    .size_full()
-                                    .object_fit(ObjectFit::ScaleDown),
-                            )
-                            .into_any_element(),
+                        Shown::Picture => self
+                            .easel_view(false, cx)
+                            .unwrap_or_else(|| note("This picture cannot be shown")),
                         Shown::Nothing(said) => note(said),
                     };
                     let near = path.strip_prefix(&self.tree_of).unwrap_or(path);
@@ -5076,6 +5067,32 @@ impl Gray {
                                 })),
                         )
                     })
+                    .children(
+                        self.viewed
+                            .as_ref()
+                            .filter(|(_, shown)| id == "file" && matches!(shown, Shown::Picture))
+                            .into_iter()
+                            .flat_map(|(path, _)| {
+                                let large = Act::Enlarge(path.clone());
+                                let keep = Act::Keep(path.clone());
+                                [
+                                    self.icon_button(
+                                        "large-file",
+                                        GIcon::Expand,
+                                        "Enlarge",
+                                        large,
+                                        cx,
+                                    ),
+                                    self.icon_button(
+                                        "keep-file",
+                                        GIcon::Corner,
+                                        "Keep in a corner",
+                                        keep,
+                                        cx,
+                                    ),
+                                ]
+                            }),
+                    )
                     .children(file.into_iter().flat_map(|path| {
                         let shown = if remote::far(&path) { 1 } else { 3 };
                         [
@@ -5555,7 +5572,7 @@ impl Render for Gray {
             .children(drawer)
             .children(studio)
             .children(filler)
-            .children(self.inspector_view(cx))
+            .children(self.float_view(window, cx))
             .children(self.overlay(cx))
             .children(self.asked.as_ref().map(named::Asked::draw))
             .children(self.command_picker_view(cx))

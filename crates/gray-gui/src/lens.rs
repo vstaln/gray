@@ -1,7 +1,9 @@
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{Icon, h_flex};
@@ -9,6 +11,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::app::{Act, Gray, complain};
+use crate::float::{Panel, Showing};
 use crate::icons::GIcon;
 use crate::loupe::{Loupe, Tracks, magnified};
 use crate::model::Picture;
@@ -42,18 +45,39 @@ struct Held {
     glass: bool,
 }
 
+fn written(path: &Path) -> Option<SystemTime> {
+    path.metadata().and_then(|about| about.modified()).ok()
+}
+
+pub struct Easel {
+    lens: Lens,
+    written: Option<SystemTime>,
+    area: Rc<Cell<Bounds<Pixels>>>,
+}
+
+impl Easel {
+    fn place(&self, at: Point<Pixels>) -> (Point<Pixels>, (f32, f32)) {
+        let area = self.area.get();
+        let view = (f32::from(area.size.width), f32::from(area.size.height));
+        (at - area.origin, view)
+    }
+}
+
 fn dimensions(path: &Path) -> Option<(f32, f32)> {
-    static KNOWN: OnceLock<Mutex<HashMap<PathBuf, (f32, f32)>>> = OnceLock::new();
+    type Known = HashMap<(PathBuf, Option<SystemTime>), (f32, f32)>;
+    static KNOWN: OnceLock<Mutex<Known>> = OnceLock::new();
+    let key = (path.to_path_buf(), written(path));
     let mut known = KNOWN
         .get_or_init(Mutex::default)
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    if let Some(size) = known.get(path) {
+    if let Some(size) = known.get(&key) {
         return Some(*size);
     }
-    let (w, h) = image::image_dimensions(path).ok()?;
+    let file = image::ImageReader::open(path).ok()?;
+    let (w, h) = file.with_guessed_format().ok()?.into_dimensions().ok()?;
     let size = (w.max(1) as f32, h.max(1) as f32);
-    known.insert(path.to_path_buf(), size);
+    known.insert(key, size);
     Some(size)
 }
 
@@ -71,15 +95,45 @@ fn view(window: &Window) -> (f32, f32) {
     (f32::from(size.width), f32::from(size.height))
 }
 
+fn fitted((w, h): (f32, f32), view: (f32, f32)) -> (f32, f32) {
+    let fit = (view.0 * 0.9 / w).min(view.1 * 0.84 / h).min(1.);
+    (w * fit, h * fit)
+}
+
 impl Lens {
-    fn fitted(&self, view: (f32, f32)) -> (f32, f32) {
-        let (w, h) = self.pictures[self.at].size;
-        let fit = (view.0 * 0.9 / w).min(view.1 * 0.84 / h).min(1.);
-        (w * fit, h * fit)
+    fn new(pictures: Vec<Picture>, at: usize, focus: FocusHandle, loupe: Loupe) -> Self {
+        Self {
+            pictures,
+            at,
+            zoom: 1.,
+            off: (0., 0.),
+            held: None,
+            focus,
+            loupe,
+            tracks: Default::default(),
+            menu: None,
+            glass: None,
+        }
+    }
+
+    fn drag(&mut self, to: Point<Pixels>, view: (f32, f32)) -> bool {
+        let Some(held) = &mut self.held else {
+            return false;
+        };
+        let x = f32::from(to.x - held.from.x);
+        let y = f32::from(to.y - held.from.y);
+        held.at = to;
+        held.moved |= x.hypot(y) > STILL;
+        if held.moved && !held.glass {
+            self.off = (held.off.0 + x, held.off.1 + y);
+            self.settle(view);
+            return true;
+        }
+        held.moved
     }
 
     fn shown(&self, view: (f32, f32)) -> (f32, f32) {
-        let (w, h) = self.fitted(view);
+        let (w, h) = fitted(self.pictures[self.at].size, view);
         (w * self.zoom, h * self.zoom)
     }
 
@@ -137,19 +191,217 @@ impl Gray {
     ) {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        self.lens = Some(Lens {
-            pictures,
-            at,
-            zoom: 1.,
-            off: (0., 0.),
-            held: None,
-            focus,
-            loupe: Loupe::load(&self.prefs),
-            tracks: Default::default(),
-            menu: None,
-            glass: None,
-        });
+        self.lens = Some(Lens::new(pictures, at, focus, Loupe::load(&self.prefs)));
         cx.notify();
+    }
+
+    pub fn put_up(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let Some(picture) = remote::picture(path) else {
+            self.easel = None;
+            return;
+        };
+        let written = written(&picture);
+        if let Some(easel) = &self.easel
+            && easel.lens.pictures[0].path == picture
+        {
+            if easel.written == written {
+                return;
+            }
+            cx.remove_asset::<ImgResourceLoader>(&Resource::from(picture.clone()));
+        }
+        let pictures = sized(&[path.to_path_buf()]);
+        let loupe = Loupe::load(&self.prefs);
+        self.easel = (!pictures.is_empty()).then(|| Easel {
+            lens: Lens::new(pictures, 0, cx.focus_handle(), loupe),
+            written,
+            area: Default::default(),
+        });
+    }
+
+    fn easel_in(&mut self, afloat: bool) -> Option<&mut Easel> {
+        match afloat {
+            true => self.float.pictures.as_mut(),
+            false => self.easel.as_mut(),
+        }
+    }
+
+    pub fn keep_pictures(&mut self, pictures: Vec<Picture>, at: usize, cx: &mut Context<Self>) {
+        if pictures.is_empty() {
+            return;
+        }
+        self.float.pictures = Some(Easel {
+            written: None,
+            lens: Lens::new(pictures, at, cx.focus_handle(), Loupe::load(&self.prefs)),
+            area: Default::default(),
+        });
+        self.surface(Showing::Pictures, cx);
+    }
+
+    pub fn pictures_panel(&self, cx: &mut Context<Self>) -> Option<Panel> {
+        let lens = &self.float.pictures.as_ref()?.lens;
+        let ink = ink(cx);
+        let path = &lens.pictures[lens.at].path;
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let hashed = name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit());
+        let name = match hashed {
+            true => "Picture".to_string(),
+            false => name.into_owned(),
+        };
+        let count = lens.pictures.len();
+        let tool = |id: &'static str, icon, about: &'static str| {
+            Button::new(id)
+                .ghost()
+                .size(px(24.))
+                .p_0()
+                .child(Icon::new(icon).size(px(13.)).text_color(ink.mute))
+                .tooltip(about)
+        };
+        let turn = |id, icon, about, by: isize, cx: &mut Context<Self>| {
+            tool(id, icon, about).on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(easel) = this.easel_in(true) {
+                    easel.lens.turn(by);
+                    cx.notify();
+                }
+            }))
+        };
+        let title = h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap(px(8.))
+            .text_size(ink.size(13.))
+            .child(div().min_w_0().truncate().child(name))
+            .when(count > 1, |s| {
+                let said = format!("{} of {count}", lens.at + 1);
+                s.child(div().flex_none().text_color(ink.mute).child(said))
+            });
+        let tools = h_flex()
+            .flex_none()
+            .when(count > 1, |s| {
+                s.child(turn("float-before", GIcon::ChevronLeft, "Previous", -1, cx))
+                    .child(turn("float-after", GIcon::ChevronRight, "Next", 1, cx))
+            })
+            .child(
+                tool("float-large", GIcon::Expand, "Enlarge").on_click(cx.listener(
+                    |this, _, window, cx| {
+                        if let Some(easel) = &this.float.pictures {
+                            let (all, at) = (easel.lens.pictures.clone(), easel.lens.at);
+                            this.magnify(all, at, window, cx);
+                        }
+                    },
+                )),
+            );
+        Some(Panel {
+            title: title.into_any_element(),
+            tools: tools.into_any_element(),
+            body: self.easel_view(true, cx)?,
+        })
+    }
+
+    pub fn easel_view(&self, afloat: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let easel = match afloat {
+            true => self.float.pictures.as_ref()?,
+            false => self.easel.as_ref()?,
+        };
+        let path = easel.lens.pictures[easel.lens.at].path.clone();
+        let raw = gpui_kit::px;
+        let (zoom, off) = (easel.lens.zoom, easel.lens.off);
+        let area = easel.area.clone();
+        let me = cx.entity().downgrade();
+        let drawn = canvas(
+            move |now, _, cx| {
+                if area.replace(now) != now {
+                    let me = me.clone();
+                    cx.defer(move |cx| {
+                        let _ = me.update(cx, |this, cx| {
+                            if let Some(easel) = this.easel_in(afloat) {
+                                let (_, view) = easel.place(Default::default());
+                                easel.lens.settle(view);
+                                cx.notify();
+                            }
+                        });
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        );
+        let (_, view) = easel.place(Default::default());
+        let (w, h) = easel.lens.shown(view);
+        let body = div()
+            .id(("file-picture", usize::from(afloat)))
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_hidden()
+            .map(|s| match zoom > 1. {
+                true => s.cursor_grab(),
+                false => s.cursor_pointer(),
+            })
+            .on_scroll_wheel(cx.listener(move |this, event: &ScrollWheelEvent, _, cx| {
+                let Some(easel) = this.easel_in(afloat) else {
+                    return;
+                };
+                let (at, view) = easel.place(event.position);
+                let delta = event.delta.pixel_delta(gpui_kit::px(40.));
+                let by = (f32::from(delta.y) * 0.002 * easel.lens.loupe.speed()).exp();
+                easel.lens.zoom(easel.lens.zoom * by, at, view);
+                cx.stop_propagation();
+                cx.notify();
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, _| {
+                    let Some(easel) = this.easel_in(afloat) else {
+                        return;
+                    };
+                    easel.lens.held = Some(Held {
+                        from: event.position,
+                        off: easel.lens.off,
+                        moved: false,
+                        at: event.position,
+                        since: Instant::now(),
+                        glass: false,
+                    });
+                }),
+            )
+            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                let Some(easel) = this.easel_in(afloat) else {
+                    return;
+                };
+                if event.pressed_button != Some(MouseButton::Left) {
+                    easel.lens.held = None;
+                }
+                let (_, view) = easel.place(event.position);
+                if easel.lens.drag(event.position, view) {
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseUpEvent, _, cx| {
+                    let Some(easel) = this.easel_in(afloat) else {
+                        return;
+                    };
+                    let (at, view) = easel.place(event.position);
+                    let still = easel.lens.held.take().is_some_and(|held| !held.moved);
+                    if still && easel.lens.covers(at, view) {
+                        let to = if easel.lens.zoom > 1. { 1. } else { CLOSER };
+                        easel.lens.zoom(to, at, view);
+                        cx.notify();
+                    }
+                }),
+            )
+            .child(
+                img(path)
+                    .absolute()
+                    .left(raw((view.0 - w) / 2. + off.0))
+                    .top(raw((view.1 - h) / 2. + off.1))
+                    .w(raw(w))
+                    .h(raw(h))
+                    .object_fit(ObjectFit::Contain),
+            )
+            .child(drawn.absolute().inset_0());
+        Some(body.into_any_element())
     }
 
     pub fn put_down(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -305,6 +557,16 @@ impl Gray {
         });
         let corner = still(h_flex().absolute().top(px(12.)).right(px(16.)).gap(px(4.)))
             .child(
+                tool("lens-keep", GIcon::Corner, "Keep in a corner").on_click(cx.listener(
+                    |this, _, window, cx| {
+                        let Some(lens) = &this.lens else { return };
+                        let (all, at) = (lens.pictures.clone(), lens.at);
+                        this.put_down(window, cx);
+                        this.keep_pictures(all, at, cx);
+                    },
+                )),
+            )
+            .child(
                 tool("lens-out", GIcon::ExternalLink, "Open in another app").on_click(cx.listener(
                     move |this, _, window, cx| this.act(Act::Reveal(path.clone()), window, cx),
                 )),
@@ -412,16 +674,7 @@ impl Gray {
                 if event.pressed_button != Some(MouseButton::Left) && lens.held.take().is_some() {
                     cx.notify();
                 }
-                let Some(held) = &mut lens.held else { return };
-                let x = f32::from(event.position.x - held.from.x);
-                let y = f32::from(event.position.y - held.from.y);
-                held.at = event.position;
-                held.moved |= x.hypot(y) > STILL;
-                if held.moved && held.glass {
-                    cx.notify();
-                } else if held.moved {
-                    lens.off = (held.off.0 + x, held.off.1 + y);
-                    lens.settle(view);
+                if lens.drag(event.position, view) {
                     cx.notify();
                 }
             }))

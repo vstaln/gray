@@ -1,5 +1,8 @@
+use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -19,6 +22,7 @@ use crate::flash;
 use crate::icons::GIcon;
 use crate::math;
 use crate::remote;
+use crate::stage;
 use crate::theme::{Ink, ink};
 use crate::view::choice;
 
@@ -57,6 +61,10 @@ fn numbered(said: &str) -> (&str, Option<usize>) {
 }
 
 fn find(said: &str, cwd: &Path) -> Option<Found> {
+    find_among(said, cwd, &[])
+}
+
+fn find_among(said: &str, cwd: &Path, told: &[PathBuf]) -> Option<Found> {
     let (said, line) = numbered(said.strip_prefix("file://").unwrap_or(said));
     let near = Path::new(said);
     near.file_name()?;
@@ -67,6 +75,9 @@ fn find(said: &str, cwd: &Path) -> Option<Found> {
         Some(rest) => vec![home().join(rest)],
         None => vec![cwd.join(near)],
     };
+    if !said.starts_with(['/', '~']) {
+        places.extend(told.iter().map(|dir| dir.join(near)));
+    }
     if !said.contains('/') {
         places.push(home().join("Downloads").join(near));
     }
@@ -86,6 +97,135 @@ pub fn link(url: &str, cwd: &Path) -> Option<SharedString> {
         return None;
     }
     find(&url.replace("%20", " "), cwd).map(|found| order(&found))
+}
+
+fn words(text: &str) -> Vec<(Range<usize>, bool)> {
+    let (mut out, mut at) = (Vec::new(), 0);
+    let mut fence: Option<&str> = None;
+    for line in text.split_inclusive('\n') {
+        let start = at;
+        at += line.len();
+        let bare = line.trim();
+        let mark = ['`', '~'].into_iter().find_map(|c| {
+            let run = bare.len() - bare.trim_start_matches(c).len();
+            (run >= 3).then(|| &bare[..run])
+        });
+        match (fence, mark) {
+            (Some(open), Some(mark)) if mark.starts_with(open) && mark == bare => fence = None,
+            (Some(_), _) => {}
+            (None, Some(mark)) if !bare[mark.len()..].contains('`') => fence = Some(mark),
+            _ if line.starts_with(['\t', ' '])
+                && line.len() - line.trim_start().len() >= 4
+                && !bare.starts_with(['-', '*', '+'])
+                && !bare.starts_with(|c: char| c.is_ascii_digit()) => {}
+            _ => spoken(line, start, &mut out),
+        }
+    }
+    out
+}
+
+fn spoken(line: &str, start: usize, out: &mut Vec<(Range<usize>, bool)>) {
+    let mut at = 0;
+    while let Some(first) = line[at..].chars().next() {
+        let rest = &line[at..];
+        at += match first {
+            '`' => {
+                let ticks = &rest[..rest.len() - rest.trim_start_matches('`').len()];
+                match rest[ticks.len()..].find(ticks) {
+                    Some(n) => {
+                        let whole = n + 2 * ticks.len();
+                        if ticks.len() == 1 {
+                            out.push((start + at..start + at + whole, true));
+                        }
+                        whole
+                    }
+                    None => ticks.len(),
+                }
+            }
+            '[' => {
+                let label = rest.find("](").filter(|n| !rest[1..*n].contains('['));
+                let end = label.and_then(|n| Some(n + rest[n..].find(')')? + 1));
+                end.unwrap_or(1)
+            }
+            '<' => rest.find('>').map_or(1, |n| n + 1),
+            c if c.is_whitespace() || "|()]".contains(c) => c.len_utf8(),
+            _ => {
+                let stop = |c: char| c.is_whitespace() || "`[]<|()".contains(c);
+                let end = rest.find(stop).unwrap_or(rest.len());
+                let word = &rest[..end];
+                let left = word.trim_start_matches(['"', '\'', '*', '“', '‘']);
+                let said = left.trim_end_matches(|c| "\"'*”’.,;:!?}".contains(c));
+                if !said.is_empty() && !said.contains("://") {
+                    let from = start + at + word.len() - left.len();
+                    out.push((from..from + said.len(), false));
+                }
+                end
+            }
+        };
+    }
+}
+
+fn linked(text: &str, cwd: &Path) -> Option<String> {
+    let bare = |(at, code): &(Range<usize>, bool)| match code {
+        true => text[at.start + 1..at.end - 1].to_string(),
+        false => text[at.clone()].replace("\\_", "_"),
+    };
+    let rooted = |said: &str| said.starts_with('/') || said.starts_with("~/");
+    let mut said = words(text);
+    said.retain(|word| text[word.0.clone()].contains(['.', '/']));
+    let mut told: Vec<PathBuf> = Vec::new();
+    for word in said.iter().map(bare).filter(|word| rooted(word)) {
+        let dir = find(&word, cwd).and_then(|found| match found.folder {
+            true => Some(found.path),
+            false => Some(found.path.parent()?.to_path_buf()),
+        });
+        told.extend(dir.filter(|dir| !told.contains(dir)));
+    }
+    let (mut out, mut done) = (String::new(), 0);
+    for word in &said {
+        let name = bare(word);
+        if word.1 && find(&name, cwd).is_some() {
+            continue;
+        }
+        let Some(found) = find_among(&name, cwd, &told) else {
+            continue;
+        };
+        let deep = rooted(&name) && name.trim_end_matches('/').matches('/').count() > 1;
+        let path = found.path.display().to_string();
+        if found.folder && !deep && !name.starts_with('~') || path.contains(['<', '>', '\n']) {
+            continue;
+        }
+        let line = found.line.map(|line| format!(":{line}"));
+        let label = &text[word.0.clone()];
+        out.push_str(&text[done..word.0.start]);
+        out.push_str(&format!("[{label}](<{path}{}>)", line.unwrap_or_default()));
+        done = word.0.end;
+    }
+    (done > 0).then(|| out + &text[done..])
+}
+
+pub fn marked<'a>(text: &'a str, cwd: &Path) -> Cow<'a, str> {
+    thread_local! {
+        static MADE: RefCell<HashMap<(u64, usize), Option<String>>> = Default::default();
+    }
+    if remote::far(cwd) || !text.contains(['.', '/']) {
+        return text.into();
+    }
+    let mut hasher = DefaultHasher::new();
+    (text, cwd).hash(&mut hasher);
+    let key = (hasher.finish(), text.len());
+    let made = MADE.with_borrow(|made| made.get(&key).cloned());
+    let made = made.unwrap_or_else(|| {
+        let fresh = linked(text, cwd);
+        MADE.with_borrow_mut(|made| {
+            if made.len() > 512 {
+                made.clear();
+            }
+            made.insert(key, fresh.clone());
+        });
+        fresh
+    });
+    made.map_or(text.into(), Cow::Owned)
 }
 
 pub fn ask(target: &str, window: &mut Window, cx: &mut App) {
@@ -141,11 +281,16 @@ fn offers(menu: PopupMenu, target: String, me: &WeakEntity<Gray>) -> PopupMenu {
             Some(line) => Act::Line(path.clone(), line),
             None => Act::File(path.clone()),
         };
-        menu = menu.item(choice(me, "Open", act)).item(choice(
-            me,
-            "Open in editor",
-            Act::Edit(path.clone()),
-        ));
+        menu = menu.item(choice(me, "Open", act));
+        if crate::parcel::picture(&path) {
+            menu = menu.item(choice(me, "Keep in a corner", Act::Keep(path.clone())));
+        }
+        if stage::page(&path) {
+            menu = menu.item(choice(me, "Open as a page", Act::Play(path.clone())));
+        }
+        if !stage::plays(&path) {
+            menu = menu.item(choice(me, "Open in editor", Act::Edit(path.clone())));
+        }
     }
     let name = if folder { "Open" } else { "Open in its app" };
     menu = menu.item(choice(me, name, Act::Reveal(path.clone())));
@@ -197,6 +342,9 @@ impl Gray {
 
 pub fn app_for(path: &Path) -> Option<PathBuf> {
     let end = ending(path);
+    if stage::plays(path) {
+        return None;
+    }
     if path.is_dir() || FILMS.contains(&end.as_str()) || PLAYED.contains(&end.as_str()) {
         return Some(path.to_path_buf());
     }

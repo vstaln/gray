@@ -82,33 +82,31 @@ fn ring(fraction: f32, track: Hsla, fill: Hsla) -> Div {
             move |bounds, _, window, _| {
                 let cx = f32::from(bounds.origin.x) + f32::from(bounds.size.width) * 0.5;
                 let cy = f32::from(bounds.origin.y) + f32::from(bounds.size.height) * 0.5;
-                let outer = f32::from(bounds.size.width).min(f32::from(bounds.size.height)) * 0.46;
-                let inner = outer * 0.66;
-                let steps = 28usize;
+                let outer = f32::from(bounds.size.width).min(f32::from(bounds.size.height)) * 0.5;
+                let inner = outer * 0.68;
+                let corner = |side: usize| {
+                    let turn = std::f32::consts::FRAC_PI_3 * side as f32;
+                    (turn.sin(), -turn.cos())
+                };
                 let draw_arc = |window: &mut Window, end: f32, color: Hsla| {
-                    let segs = ((steps as f32) * end).ceil().max(1.) as usize;
-                    let start_a = -std::f32::consts::FRAC_PI_2;
-                    let total_a = std::f32::consts::TAU * end;
-                    for i in 0..segs {
-                        let a0 = start_a + total_a * (i as f32 / segs as f32);
-                        let a1 = start_a + total_a * ((i + 1) as f32 / segs as f32);
+                    for side in 0..6 {
+                        let part = (end * 6. - side as f32).min(1.);
+                        if part <= 0. {
+                            break;
+                        }
+                        let (from, to) = (corner(side), corner(side + 1));
+                        let to = (
+                            from.0 + (to.0 - from.0) * part,
+                            from.1 + (to.1 - from.1) * part,
+                        );
+                        let at = |(x, y): (f32, f32), far: f32| {
+                            point(gpui_kit::px(cx + x * far), gpui_kit::px(cy + y * far))
+                        };
                         let pts = [
-                            point(
-                                gpui_kit::px(cx + a0.cos() * outer),
-                                gpui_kit::px(cy + a0.sin() * outer),
-                            ),
-                            point(
-                                gpui_kit::px(cx + a1.cos() * outer),
-                                gpui_kit::px(cy + a1.sin() * outer),
-                            ),
-                            point(
-                                gpui_kit::px(cx + a1.cos() * inner),
-                                gpui_kit::px(cy + a1.sin() * inner),
-                            ),
-                            point(
-                                gpui_kit::px(cx + a0.cos() * inner),
-                                gpui_kit::px(cy + a0.sin() * inner),
-                            ),
+                            at(from, outer),
+                            at(to, outer),
+                            at(to, inner),
+                            at(from, inner),
                         ];
                         let mut path = PathBuilder::fill();
                         path.add_polygon(&pts, true);

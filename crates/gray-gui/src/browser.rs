@@ -16,6 +16,7 @@ use crate::b64;
 use crate::cdp::{Cdp, CdpMsg};
 use crate::icons::GIcon;
 use crate::prefs::{read_object, write_object};
+use crate::stage;
 use crate::theme::{ink, px};
 
 const MISSING: &str = "Install Chrome, Chromium, Edge or Brave, then reopen this panel";
@@ -34,6 +35,7 @@ const DESCRIBE: &str = r#"function() {
     }
     return { selector: parts.join(' > '), text: String(text) };
 }"#;
+const HUSH: &str = "document.querySelectorAll('video, audio').forEach(m => m.pause())";
 const SELECTED: &str = r#"(() => {
     let doc = document, el = doc.activeElement;
     while (el && el.contentDocument) { doc = el.contentDocument; el = doc.activeElement; }
@@ -239,6 +241,7 @@ fn launch(binary: &Path, scale: f32, kept: &Kept) -> Result<Opened, String> {
     let child = Command::new(binary)
         .args([
             "--headless=new",
+            "--enable-gpu",
             "--remote-debugging-address=127.0.0.1",
             "--remote-debugging-port=0",
             "--no-first-run",
@@ -636,6 +639,13 @@ impl Browser {
         }
     }
 
+    pub fn visit(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.address.focus_handle(cx).is_focused(window) {
+            self.focus.focus(window, cx);
+        }
+        self.navigate(url, cx);
+    }
+
     pub fn navigate(&mut self, url: String, cx: &mut Context<Self>) {
         self.notice = None;
         self.going = Some(url.clone());
@@ -647,7 +657,12 @@ impl Browser {
     }
 
     fn typed(&mut self, typed: &str, window: &mut Window, cx: &mut Context<Self>) {
-        match address(typed) {
+        let same = stage::label(&self.url).is_some_and(|label| label == typed.trim());
+        let wanted = match same {
+            true => Ok(self.url.clone()),
+            false => address(typed),
+        };
+        match wanted {
             Ok(url) => {
                 self.focus.focus(window, cx);
                 self.navigate(url, cx);
@@ -661,10 +676,9 @@ impl Browser {
 
     fn name_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let url = match self.going.as_deref().unwrap_or(&self.url) {
-            "about:blank" => "",
-            url => url,
-        }
-        .to_string();
+            "about:blank" => String::new(),
+            url => stage::label(url).unwrap_or_else(|| url.to_string()),
+        };
         self.address
             .update(cx, |field, cx| field.set_value(url, window, cx));
     }
@@ -676,7 +690,12 @@ impl Browser {
         self.shown = shown;
         match shown {
             true => self.view = (0, 0),
-            false => self.send("Page.stopScreencast", json!({})),
+            false => {
+                if self.url.starts_with("file:") {
+                    self.send("Runtime.evaluate", json!({"expression": HUSH}));
+                }
+                self.send("Page.stopScreencast", json!({}))
+            }
         }
     }
 
@@ -732,7 +751,8 @@ impl Browser {
     }
 
     fn keep(&self) {
-        if self.blank() || self.folder.as_os_str().is_empty() {
+        let file = self.url.starts_with("file:");
+        if file || self.blank() || self.folder.as_os_str().is_empty() {
             return;
         }
         let path = remembered();
