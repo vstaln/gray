@@ -461,6 +461,8 @@ pub fn base(path: &str) -> String {
     path.rsplit('/').next().unwrap_or(path).to_string()
 }
 
+const ANSWERS: [&str; 3] = ["no match", "files differ", "false"];
+
 fn exit_of(v: &Value) -> Option<String> {
     let label = match v {
         Value::String(s) if s.starts_with("exit ") => s.clone(),
@@ -468,7 +470,8 @@ fn exit_of(v: &Value) -> Option<String> {
         Value::Number(n) => format!("exit {n}"),
         _ => return None,
     };
-    (label != "exit 0").then_some(label)
+    let answer = ANSWERS.iter().any(|a| label == format!("exit 1 ({a})"));
+    (label != "exit 0" && !answer).then_some(label)
 }
 
 const DRAFT: usize = 8;
