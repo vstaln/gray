@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Changed
+- **Large chats open faster in the desktop app.** Hiding keys and passwords in old output takes about a quarter of the time it did, so a 120 MB chat needs half the processor time to load.
+
 ## [0.3.0] - 2026-12-25
 
 ### Added
