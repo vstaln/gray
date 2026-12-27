@@ -19,6 +19,7 @@
 - **The page fills the desktop app's window** instead of leaving a dark margin at its edges.
 - **Retry under a reply is an icon** in the desktop app, like Copy beside it.
 - **API keys show their provider's logo** in Settings > Accounts.
+- **The @ in Gray Sans is the one from the AGI@home logo,** a rounded hexagon around a circle.
 - **None comes first among the wallpapers** in Settings > Appearance.
 - **The browser pane is no longer a white sheet before a page is open.** It says how to open one, and which shortcut shows or hides the pane.
 - **Folded steps show icons with counts** in the desktop app, the same way a finished reply does. Point at them for the words.

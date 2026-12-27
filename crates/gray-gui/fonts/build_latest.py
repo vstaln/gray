@@ -5,6 +5,7 @@ from fontTools.misc.transform import Transform
 from fontTools.pens.cu2quPen import Cu2QuPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
+from fontTools.svgLib.path import parse_path
 from fontTools.ttLib import TTFont
 
 HERE = Path(__file__).parent
@@ -15,6 +16,13 @@ FILL = {
     "Mono": {"Regular": "CommitMono-400.ttf", "Bold": "CommitMono-700.ttf"},
 }
 TIGHT, ROOM, ROOMY = 120, 24, 12
+AT_RING = "M64.5 50A14.5 14.5 0 1 1 35.5 50A14.5 14.5 0 1 1 64.5 50Z"
+AT_FRAME = (
+    "M64.5 33V57.5A7 7 0 0 0 71.5 64.5L78.69 64.5A12 12 0 0 0 89.08 58.5L90.51 56.02"
+    "A12 12 0 0 0 90.51 43.98L75.47 17.99A12 12 0 0 0 65.08 12L34.92 12A12 12 0 0 0 24.53 17.99"
+    "L9.48 43.99A12 12 0 0 0 9.48 56.01L24.53 82.01A12 12 0 0 0 34.92 88H74"
+)
+AT_SIZE, AT_LINE, AT_SIDE = 0.01368, 0.85, 0.07
 
 
 def space(font):
@@ -64,6 +72,26 @@ def thicken(font, grow, mono):
         if glyph is not None:
             font["glyf"][name] = glyph
         font["hmtx"][name] = (advance, 0)
+
+
+def at_sign(font):
+    glyphs, have = font.getGlyphSet(), font.getBestCmap()
+    height = draw(glyphs, have[ord("H")]).bounds[3]
+    left, _, right, _ = draw(glyphs, have[ord("I")]).bounds
+    scale = height * AT_SIZE
+    whole = pathops.Path()
+    for shape in (AT_RING, AT_FRAME):
+        line = pathops.Path()
+        parse_path(shape, line.getPen())
+        line.stroke((right - left) * AT_LINE / scale, pathops.LineCap.BUTT_CAP, pathops.LineJoin.ROUND_JOIN, 4)
+        whole = pathops.op(whole, line, pathops.PathOp.UNION)
+    whole.convertConicsToQuads()
+    low, _, high, _ = whole.bounds
+    side = height * AT_SIDE
+    name = have[ord("@")]
+    move = Transform(scale, 0, 0, -scale, side - low * scale, height / 2 + 50 * scale)
+    font["glyf"][name] = outline(whole, move)
+    font["hmtx"][name] = (round((high - low) * scale + 2 * side), 0)
 
 
 def draw(glyphs, name):
@@ -153,6 +181,8 @@ for kind, fills in FILL.items():
         if grow:
             thicken(font, grow, kind == "Mono")
         fill(font, other, kind == "Mono")
+        if kind == "Sans":
+            at_sign(font)
         if kind == "Serif":
             fill(font, TTFont(HERE / f"Inter-{style}.ttf"), False)
         label(font, f"Gray {kind}", style, weight)
