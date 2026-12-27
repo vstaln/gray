@@ -712,7 +712,7 @@ fn claim_images(paths: &[String], cwd: &Path) -> Result<ToolOutput, String> {
 }
 
 fn resolve_bare_path(cwd: &Path, raw: &str) -> Option<PathBuf> {
-    let full = match gray_core::paths::expand_tilde(raw) {
+    let full = match gray_core::paths::expand_shell_path(raw) {
         Some(expanded) => resolve_path(cwd, &expanded.to_string_lossy()),
         None => resolve_path(cwd, raw),
     };

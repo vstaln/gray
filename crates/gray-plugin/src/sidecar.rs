@@ -277,6 +277,10 @@ fn spawn_child(argv: &[String]) -> anyhow::Result<(Child, ChildStdin, ChildStdou
             .arg(script)
             .args(args)
             .env("GRAY_HOME", gray_core::paths::gray_home_or_temp())
+            .env(
+                "GRAY_BIN",
+                gray_core::paths::gray_exe().unwrap_or_else(|| "gray".into()),
+            )
             .creation_flags(0x0000_0200);
         let child = spawn_retrying_etxtbsy(|| {
             cmd.stdin(std::process::Stdio::piped())
@@ -290,7 +294,11 @@ fn spawn_child(argv: &[String]) -> anyhow::Result<(Child, ChildStdin, ChildStdou
     }
     let mut cmd = Command::new(prog);
     cmd.args(args)
-        .env("GRAY_HOME", gray_core::paths::gray_home_or_temp());
+        .env("GRAY_HOME", gray_core::paths::gray_home_or_temp())
+        .env(
+            "GRAY_BIN",
+            gray_core::paths::gray_exe().unwrap_or_else(|| "gray".into()),
+        );
     #[cfg(windows)]
     cmd.creation_flags(0x0000_0200);
     let child = spawn_retrying_etxtbsy(|| {

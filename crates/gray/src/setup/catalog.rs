@@ -193,7 +193,7 @@ pub(crate) fn saved_config_locked_at(path: &Path) -> SavedConfig {
 }
 
 pub fn load_saved_config_at(path: &Path) -> SavedConfig {
-    let body = match std::fs::read_to_string(path) {
+    let body = match gray_core::paths::read_text(path) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return SavedConfig::default(),
         Err(e) => {
@@ -988,7 +988,7 @@ pub fn load_custom_endpoints() -> Vec<CustomEndpoint> {
 }
 
 pub(crate) fn load_custom_endpoints_at(path: &Path) -> Vec<CustomEndpoint> {
-    let Ok(body) = std::fs::read_to_string(path) else {
+    let Ok(body) = gray_core::paths::read_text(path) else {
         return Vec::new();
     };
     serde_json::from_str::<Vec<CustomEndpoint>>(&body).unwrap_or_default()

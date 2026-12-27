@@ -61,16 +61,8 @@ impl KitBridge {
             let _ = std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755));
         }
 
-        let gray_bin = std::env::current_exe()
-            .ok()
-            .map(|p| {
-                let path = p.to_string_lossy().into_owned();
-                match path.strip_suffix(" (deleted)") {
-                    Some(live) if std::path::Path::new(live).is_file() => live.to_string(),
-                    _ => path,
-                }
-            })
-            .unwrap_or_else(|| "gray".to_string());
+        let gray_bin = crate::paths::gray_exe()
+            .map_or_else(|| "gray".to_string(), |p| p.to_string_lossy().into_owned());
 
         #[cfg(unix)]
         let (sock_addr, token, task, state) = {
