@@ -1662,6 +1662,7 @@ impl Gray {
         self.offers = plugins::offers();
         actions::reload(cx);
         pages::reload();
+        crate::brands::reload();
         if let Err(e) = self.prefs.meet_pages() {
             complain(e, window, cx);
         }

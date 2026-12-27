@@ -993,7 +993,7 @@ pub fn stamps() -> Vec<(PathBuf, Option<SystemTime>)> {
 
 pub fn command_stamps() -> Vec<(PathBuf, Option<SystemTime>)> {
     let dir = gray_home().join("plugins");
-    let mut files = vec![dir.join("lock.json")];
+    let mut files = vec![dir.join("lock.json"), gray_home().join("mcp.json")];
     for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
         let path = entry.path();
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");

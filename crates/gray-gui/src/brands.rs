@@ -1,8 +1,11 @@
+use std::sync::RwLock;
+
 use gpui_kit::component::IconNamed;
 use gpui_kit::*;
 
 use crate::icons::GIcon;
 use crate::plugins;
+use crate::prefs::{gray_home, read_object};
 use crate::theme::{Ink, px};
 
 macro_rules! drawings {
@@ -217,6 +220,25 @@ pub fn server(name: &str) -> Option<&'static str> {
     let name = name.trim_end_matches("-mcp").trim_start_matches("mcp-");
     let named = |(_, words): &&(&str, &[&str])| words.contains(&name);
     SERVERS.iter().find(named).map(|(brand, _)| *brand)
+}
+
+static CONNECTED: RwLock<Vec<String>> = RwLock::new(Vec::new());
+
+pub fn reload() {
+    let listed = read_object(&gray_home().join("mcp.json")).unwrap_or_default();
+    let servers = listed.get("mcpServers").and_then(|s| s.as_object());
+    let names = servers.into_iter().flatten().map(|(name, _)| name);
+    if let Ok(mut all) = CONNECTED.write() {
+        *all = names.map(|name| name.to_lowercase()).collect();
+    }
+}
+
+pub fn connected(name: &str) -> Option<&'static str> {
+    let first = |server: &String| server.split(['-', '_']).next() == Some(name);
+    server(name).or_else(|| {
+        let all = CONNECTED.read().ok()?;
+        all.iter().any(|s| s == name || first(s)).then_some("mcp")
+    })
 }
 
 pub fn drawn(name: &str) -> bool {

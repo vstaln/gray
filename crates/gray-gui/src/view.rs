@@ -554,7 +554,7 @@ fn mentioned_files(text: &str) -> Vec<String> {
 
 fn tool_brand(tool: &Tool) -> Option<&'static str> {
     if let Some(rest) = tool.name.strip_prefix("mcp__") {
-        return brands::server(rest.split("__").next()?);
+        return brands::server(rest.split("__").next()?).or(Some("mcp"));
     }
     if !tool.shell() {
         return None;
@@ -563,7 +563,7 @@ fn tool_brand(tool: &Tool) -> Option<&'static str> {
     command
         .split(['\n', ';', '&', '|'])
         .filter_map(|part| part.trim().strip_prefix("kit "))
-        .find_map(|rest| brands::server(rest.split_whitespace().next()?))
+        .find_map(|rest| brands::connected(rest.split_whitespace().next()?))
 }
 
 fn line_glyph(verb: Option<Verb>, title: &str, about: &str, ink: &Ink) -> AnyElement {
@@ -578,10 +578,13 @@ fn line_glyph(verb: Option<Verb>, title: &str, about: &str, ink: &Ink) -> AnyEle
         return plain(verb_icon(verb));
     }
     let named = title.split(' ').next().unwrap_or_default().to_lowercase();
-    if let Some(brand) = brands::server(&named) {
-        return brands::mark(brands::path(brand), 14., ink)
+    let logo = |brand| {
+        brands::mark(brands::path(brand), 14., ink)
             .text_color(ink.mute)
-            .into_any_element();
+            .into_any_element()
+    };
+    if let Some(brand) = brands::server(&named) {
+        return logo(brand);
     }
     plain(match named.as_str() {
         "browser" | "web" => GIcon::Globe,
@@ -594,10 +597,14 @@ fn line_glyph(verb: Option<Verb>, title: &str, about: &str, ink: &Ink) -> AnyEle
         "memory" | "skill" | "skills" => GIcon::Book,
         "monitor" | "schedule" => GIcon::Clock,
         "narrow" | "subagent" => GIcon::Subagents,
-        "plugin" | "mcp" | "kit" => GIcon::Plug,
+        "mcp" => return logo("mcp"),
+        "plugin" | "kit" => GIcon::Plug,
         "recall" | "ctx" => GIcon::Search,
         "voice" => GIcon::Voice,
-        _ => verb_icon(verb),
+        name => match brands::connected(name) {
+            Some(brand) => return logo(brand),
+            None => verb_icon(verb),
+        },
     })
 }
 
