@@ -52,3 +52,8 @@ mermaid-rs-renderer = { version = "=0.3.1", default-features = false }
 [patch.crates-io]
 gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
 gpui-base = { path = "vendor/gpui-base" }
+
+[profile.quick]
+inherits = "release"
+codegen-units = 256
+incremental = true

@@ -77,3 +77,9 @@ debug = false
 strip = true
 lto = "thin"
 codegen-units = 1
+
+[profile.quick]
+inherits = "release"
+lto = false
+codegen-units = 256
+incremental = true
