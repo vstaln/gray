@@ -1016,7 +1016,7 @@ async fn run_command(
             #[cfg(not(windows))]
             let stop = format!("kill -- -{}", spawned.pgid);
             #[cfg(windows)]
-            let stop = format!("taskkill /T /F /PID {}", spawned.pid);
+            let stop = format!("taskkill //T //F //PID {}", spawned.pid);
             let (id, tx, worker_ctx) =
                 jobs.register(&ctx, &command, log_path.clone(), start, stop.clone());
             let notice = handoff_notice(&id, &stop, &log_path, by_user);
@@ -1055,7 +1055,7 @@ async fn run_command(
 fn handoff_notice(id: &str, stop: &str, log: &Path, by_user: bool) -> ToolOutput {
     let mut text = format!(
         "still running \u{b7} job {id} \u{b7} log {} \u{b7} stop: `{stop}`",
-        log.display()
+        crate::shell::view::shell_path(log)
     );
     if by_user {
         text.push_str("\nThe user moved this to the background. Carry on without waiting for it.");

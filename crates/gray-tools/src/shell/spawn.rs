@@ -300,26 +300,15 @@ pub fn spawn_with_prefix(
         env.push(("PATH".to_string(), joined.to_string_lossy().into_owned()));
     }
     match &prefix {
-        Some(_) => {
-            let script = write_script(command, &env)?;
-            let file = std::fs::File::open(&script);
-
-            cmd.stdin(std::process::Stdio::from(file?));
-            match spawn_child(&mut cmd) {
-                Ok(spawned) => {
-                    let _ = std::fs::remove_file(&script);
-                    Ok(spawned)
-                }
-                Err(e) => {
-                    let _ = std::fs::remove_file(&script);
-                    Err(e)
-                }
-            }
-        }
+        Some(_) => spawn_script(&mut cmd, command, &env),
+        #[cfg(windows)]
         None => {
-            #[cfg(windows)]
-            cmd.arg("-c").arg(command);
-            #[cfg(not(windows))]
+            cmd.arg("-c")
+                .arg("IFS= read -r -d '' __gray_c; exec </dev/null; eval \"$__gray_c\"");
+            spawn_script(&mut cmd, command, &[])
+        }
+        #[cfg(not(windows))]
+        None => {
             cmd.arg("-c")
                 .arg(format!(
                     "__gray_c=${COMMAND_ENV}; unset {COMMAND_ENV}; eval \"$__gray_c\""
@@ -329,6 +318,16 @@ pub fn spawn_with_prefix(
             spawn_child(&mut cmd)
         }
     }
+}
+
+fn spawn_script(cmd: &mut Command, command: &str, env: &[(String, String)]) -> io::Result<Spawned> {
+    let script = write_script(command, env)?;
+    let spawned = std::fs::File::open(&script).and_then(|file| {
+        cmd.stdin(std::process::Stdio::from(file));
+        spawn_child(cmd)
+    });
+    let _ = std::fs::remove_file(&script);
+    spawned
 }
 
 fn local_command() -> io::Result<Command> {

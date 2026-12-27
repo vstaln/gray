@@ -16,7 +16,12 @@ pub fn tilde(path: &std::path::Path, home: &std::path::Path) -> Option<String> {
     Some(if rest.as_os_str().is_empty() {
         "~".to_string()
     } else {
-        format!("~/{}", rest.display())
+        let rest = rest.display().to_string();
+        if cfg!(windows) {
+            format!("~/{}", rest.replace('\\', "/"))
+        } else {
+            format!("~/{rest}")
+        }
     })
 }
 

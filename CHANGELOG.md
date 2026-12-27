@@ -100,6 +100,9 @@
 - **The voice waveform is mirrored and has twice the detail.** It fades at both ends and glows brighter the louder you speak. With text already in the input box, it gets its own row below the text instead of being squeezed against the edge.
 
 ### Fixed
+- **Long shell commands work on Windows.** Commands over about 32 KB failed to start, and some shorter ones arrived cut off. They now reach Git Bash whole.
+- **`--stdio` exits on Windows when its input closes.** With plugins loaded it used to hang.
+- **Background job notices on Windows can be used as written.** The stop command and log path now work inside Git Bash.
 - **Two messages in one Gemini reply no longer run together.** Providers that come from a plugin now get a blank line between them, as the built-in ones do.
 - **`/redo` works right after you resume a chat.** It used to say there was nothing to redo until you had sent a message.
 - **Commands that leave a program running no longer hold up the reply for 30 seconds.**

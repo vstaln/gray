@@ -72,6 +72,15 @@ fn looks_binary(sample: &[u8]) -> bool {
             .is_some_and(|e| e.error_len().is_some())
 }
 
+pub fn shell_path(path: &Path) -> String {
+    let raw = path.display().to_string();
+    if cfg!(windows) {
+        raw.replace('\\', "/")
+    } else {
+        raw
+    }
+}
+
 pub fn binary_notice(
     head: &[u8],
     tail: &[u8],
@@ -91,7 +100,7 @@ pub fn binary_notice(
         body: format!(
             "[binary output, {} bytes suppressed; raw bytes in {}. To view an image, run `cat <path>` as the whole command]",
             fmt_num(total_bytes as usize),
-            log_path.display(),
+            shell_path(log_path),
         ),
         shown_lines: (0, 0),
         omitted_lines: 0,

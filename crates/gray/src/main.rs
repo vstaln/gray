@@ -268,12 +268,13 @@ async fn run() -> anyhow::Result<()> {
             .as_ref()
             .and_then(|r| r.as_deref())
             .or(cli.session.as_deref());
-        return Box::pin(gray::stdio::run_stdio_mode(
+        let result = Box::pin(gray::stdio::run_stdio_mode(
             &mut config,
             resume_last,
             session_arg,
         ))
         .await;
+        exit_after_print(result);
     }
 
     if let Some(cmd) = cli.command {
