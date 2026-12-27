@@ -5478,76 +5478,67 @@ impl Render for Gray {
             .on_drop(cx.listener(|this, _: &PaneEdge, _, cx| this.save_window(cx)))
             .when(docked && left, |s| s.child(self.sidebar(cx)))
             .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .pb(px(8.))
-                    .when(!docked || left, |s| s.pr(px(8.)))
-                    .when(!docked || !left, |s| s.pl(px(8.)))
-                    .child(
-                        v_flex()
-                            .relative()
-                            .size_full()
-                            .overflow_hidden()
-                            .when(art.is_some(), |s| s.rounded(ink.round).bg(ink.page))
-                            .children(art)
-                            .when(covered_by_art && bare && self.intro_active(), |s| {
-                                s.child(crate::intro::welcome_wash(ink.page))
-                            })
-                            .when(!zen, |s| s.child(strip))
-                            .child(
-                                div()
-                                    .relative()
-                                    .flex_1()
-                                    .min_h_0()
-                                    .overflow_hidden()
-                                    .rounded(ink.round)
-                                    .when(!covered_by_art, |s| s.bg(ink.page))
-                                    .child(stage)
-                                    .when(zen, |s| {
-                                        s.child(
-                                            div()
-                                                .absolute()
-                                                .top(px(10.))
-                                                .right(px(if self.grid.many() { 48. } else { 12. }))
-                                                .opacity(0.75)
-                                                .hover(|s| s.opacity(1.))
-                                                .child(
-                                                    Button::new("exit-zen")
-                                                        .ghost()
-                                                        .xsmall()
-                                                        .rounded(ink.round)
-                                                        .px(px(10.))
-                                                        .border(ink.edge)
-                                                        .border_color(ink.line)
-                                                        .bg(ink.frame)
-                                                        .child(
-                                                            h_flex()
-                                                                .gap(px(5.))
-                                                                .text_size(ink.size(12.))
-                                                                .text_color(ink.mute)
-                                                                .child(
-                                                                    Icon::new(GIcon::Zen)
-                                                                        .size(px(12.)),
-                                                                )
-                                                                .child("Exit Zen mode"),
-                                                        )
-                                                        .on_click(cx.listener(
-                                                            |this, _, window, cx| {
-                                                                this.act(Act::Zen, window, cx)
-                                                            },
-                                                        )),
-                                                ),
-                                        )
-                                    })
-                                    .children(
-                                        (self.home || self.settings.is_some())
-                                            .then(|| self.landing(0, cx))
-                                            .flatten(),
-                                    ),
-                            ),
-                    ),
+                v_flex().flex_1().min_w_0().h_full().child(
+                    v_flex()
+                        .relative()
+                        .size_full()
+                        .overflow_hidden()
+                        .when(art.is_some(), |s| s.bg(ink.page))
+                        .children(art)
+                        .when(covered_by_art && bare && self.intro_active(), |s| {
+                            s.child(crate::intro::welcome_wash(ink.page))
+                        })
+                        .when(!zen, |s| s.child(strip))
+                        .child(
+                            div()
+                                .relative()
+                                .flex_1()
+                                .min_h_0()
+                                .overflow_hidden()
+                                .when(!covered_by_art, |s| s.bg(ink.page))
+                                .child(stage)
+                                .when(zen, |s| {
+                                    s.child(
+                                        div()
+                                            .absolute()
+                                            .top(px(10.))
+                                            .right(px(if self.grid.many() { 48. } else { 12. }))
+                                            .opacity(0.75)
+                                            .hover(|s| s.opacity(1.))
+                                            .child(
+                                                Button::new("exit-zen")
+                                                    .ghost()
+                                                    .xsmall()
+                                                    .rounded(ink.round)
+                                                    .px(px(10.))
+                                                    .border(ink.edge)
+                                                    .border_color(ink.line)
+                                                    .bg(ink.frame)
+                                                    .child(
+                                                        h_flex()
+                                                            .gap(px(5.))
+                                                            .text_size(ink.size(12.))
+                                                            .text_color(ink.mute)
+                                                            .child(
+                                                                Icon::new(GIcon::Zen).size(px(12.)),
+                                                            )
+                                                            .child("Exit Zen mode"),
+                                                    )
+                                                    .on_click(cx.listener(
+                                                        |this, _, window, cx| {
+                                                            this.act(Act::Zen, window, cx)
+                                                        },
+                                                    )),
+                                            ),
+                                    )
+                                })
+                                .children(
+                                    (self.home || self.settings.is_some())
+                                        .then(|| self.landing(0, cx))
+                                        .flatten(),
+                                ),
+                        ),
+                ),
             )
             .when(docked && !left, |s| s.child(self.sidebar(cx)))
             .children(drawer)

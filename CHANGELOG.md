@@ -16,6 +16,7 @@
 - **Every sidebar entry is on by default** in the desktop app, now including Activity. A sidebar changed before plugin pages existed gets them once; anything you turn off after that stays off.
 - **Steps that use an MCP server without a logo of its own show the MCP logo** in the desktop app instead of a plug.
 - **Hexagon charts have straight edges** in the desktop app, Spend counts a model and its 1M version as one, and token counts go up to B, T and Q.
+- **The page fills the desktop app's window** instead of leaving a dark margin at its edges.
 - **Retry under a reply is an icon** in the desktop app, like Copy beside it.
 - **API keys show their provider's logo** in Settings > Accounts.
 - **None comes first among the wallpapers** in Settings > Appearance.
