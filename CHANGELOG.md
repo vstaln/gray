@@ -17,6 +17,7 @@
 - **The desktop app shows which files a reply changed** and can undo them after asking.
 - **Choose what the desktop app's browser pane searches with:** DuckDuckGo, Google or Bing.
 - **Context size is a slider** in the desktop app. Click the context meter to set how much a chat holds before it is compacted.
+- **Go through your messages in a chat** in the desktop app. The line above it names the message you are reading the reply to, with buttons for the previous and next one.
 - **Snooze a chat in the desktop app** until later today, tomorrow or next week.
 - **Set a half-written message aside with Ctrl+S** and bring it back later, even after a restart.
 - **Open a project or file in your editor,** and add selected command output to your message.

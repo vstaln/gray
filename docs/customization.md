@@ -168,6 +168,7 @@ each one.
 | `subagents`, `jobs` | the counts of working subagents and background jobs on the line under the message box |
 | `logo` | the Gray logo in an empty chat |
 | `folder` | the folder and branch buttons in an empty chat |
+| `prompt_bar` | the line above a chat with the message you are reading the reply to, and buttons for the previous and next one |
 | `new_tab`, `split`, `zen` | the buttons at the end of the tabs |
 | `changed_lines` | the count of added and removed lines beside the tabs |
 | `bookmark` | the star under a reply |

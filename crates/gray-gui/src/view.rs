@@ -4534,6 +4534,102 @@ impl Gray {
         if self.tall < 600. { 112. } else { 160. }
     }
 
+    fn scroll_end(&mut self, side: usize, cx: &mut Context<Self>) {
+        let talk = &mut self.talks[side];
+        talk.place = None;
+        talk.seen = talk.rows.len();
+        talk.list.set_follow_mode(FollowMode::Tail);
+        talk.list.scroll_to_end();
+        cx.notify();
+    }
+
+    fn prompt_bar(
+        &self,
+        side: usize,
+        below: bool,
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.prefs.shows("prompt_bar") {
+            return None;
+        }
+        let talk = &self.talks[side];
+        let top = talk.list.logical_scroll_top();
+        let at = match *talk.rows.get(top.item_ix).or(talk.rows.last())? {
+            Row::Head(t) | Row::Group(t, _) | Row::Item(t, _) | Row::Foot(t) => t,
+        };
+        let turns = &self.conv_at(side).turns;
+        let asked = turns.iter().enumerate();
+        let mut asked = asked.filter_map(|(t, turn)| Some((t, turn.prompt()?)));
+        let first = asked.next()?;
+        let many = asked.next();
+        let past = top.item_ix > 0 || top.offset_in_item > px(0.);
+        if many.is_none() && !past {
+            return None;
+        }
+        let back = turns[..=at.min(turns.len() - 1)].iter().enumerate().rev();
+        let mut back = back.filter_map(|(t, turn)| Some((t, turn.prompt()?)));
+        let (turn, text) = back.next().unwrap_or(first);
+        let step = |next: bool| {
+            let (id, icon, tip) = match next {
+                true => ("next-prompt", GIcon::ArrowDown, "Next message"),
+                false => ("previous-prompt", GIcon::ArrowUp, "Previous message"),
+            };
+            Button::new((id, side))
+                .ghost()
+                .small()
+                .w(px(28.))
+                .h(ink.row(24.))
+                .child(Icon::new(icon).size(px(15.)))
+                .tooltip(tip)
+                .disabled(if next { !below } else { !past })
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.at = side;
+                    match this.turn_beside(next, true) {
+                        Some(turn) => this.act(Act::Jump(turn), window, cx),
+                        None if next => this.scroll_end(side, cx),
+                        None => this.scroll_row(0),
+                    }
+                    cx.notify();
+                }))
+        };
+        Some(
+            h_flex()
+                .flex_none()
+                .justify_center()
+                .h(ink.row(30.))
+                .px(px(24.))
+                .border_b(px(1.))
+                .border_color(ink.line)
+                .text_size(ink.size(12.5))
+                .text_color(ink.mute)
+                .child(
+                    h_flex()
+                        .w_full()
+                        .max_w(px(self.prefs.width().1))
+                        .gap(px(4.))
+                        .child(
+                            div()
+                                .id(("prompt-bar", side))
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .cursor_pointer()
+                                .hover(|s| s.text_color(ink.text))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.at = side;
+                                    this.act(Act::Jump(turn), window, cx);
+                                    cx.notify();
+                                }))
+                                .child(text),
+                        )
+                        .child(step(false))
+                        .child(step(true)),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn conversation(&mut self, side: usize, cx: &mut Context<Self>) -> AnyElement {
         let ink = ink(cx);
         let conv = self.conv_at(side);
@@ -4615,9 +4711,11 @@ impl Gray {
             Some(depart) => self.settling_dock(depart, side, cx),
             None => self.dock(side, cx),
         };
+        let prompts = self.prompt_bar(side, below && !following, &ink, cx);
         v_flex()
             .flex_1()
             .min_h_0()
+            .children(prompts)
             .child(
                 div()
                     .relative()
@@ -4683,12 +4781,7 @@ impl Gray {
                                                 .child(label),
                                         )
                                         .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.talks[side].place = None;
-                                            this.talks[side].seen = this.talks[side].rows.len();
-                                            let list = &this.talks[side].list;
-                                            list.set_follow_mode(FollowMode::Tail);
-                                            list.scroll_to_end();
-                                            cx.notify();
+                                            this.scroll_end(side, cx)
                                         })),
                                 ),
                         )

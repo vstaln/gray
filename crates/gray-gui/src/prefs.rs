@@ -258,9 +258,10 @@ pub const KINDS: [(&str, &str, u8); 5] = [
     ("Other tools", "other_tools", model::OTHERS),
 ];
 
-pub const PIECES: [(&str, &str); 7] = [
+pub const PIECES: [(&str, &str); 8] = [
     ("Logo in empty chats", "logo"),
     ("Folder and branch", "folder"),
+    ("Your messages at the top of a chat", "prompt_bar"),
     ("Bookmark button", "bookmark"),
     ("New chat button", "new_tab"),
     ("Changed lines beside the tabs", "changed_lines"),
@@ -355,6 +356,7 @@ fn defaults() -> Map<String, Value> {
             "status": true,
             "logo": true,
             "folder": true,
+            "prompt_bar": true,
             "bookmark": false,
             "new_tab": true,
             "changed_lines": true,

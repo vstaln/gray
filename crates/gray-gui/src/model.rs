@@ -931,6 +931,20 @@ impl Turn {
                 .any(|i| matches!(&i.kind, Kind::Text(text) if !text.trim().is_empty()))
     }
 
+    pub fn prompt(&self) -> Option<String> {
+        self.items.iter().find_map(|item| match &item.kind {
+            Kind::User { text, files } => {
+                let line = crate::view::first_line(text);
+                Some(match files.len() {
+                    1 if line.is_empty() => "1 file".into(),
+                    n if line.is_empty() && n > 0 => format!("{n} files"),
+                    _ => line,
+                })
+            }
+            _ => None,
+        })
+    }
+
     pub fn only_thought(&self) -> bool {
         let tool = |i: &Item| matches!(i.kind, Kind::Tool(_));
         self.has_steps() && !self.items.iter().any(tool)

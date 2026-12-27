@@ -2042,7 +2042,7 @@ impl Gray {
             }
             "retry" | "compact" if !self.home && self.settings.is_none() => Act::Slash(id.into()),
             "next-turn" | "previous-turn" if !self.home && self.settings.is_none() => {
-                let Some(turn) = self.turn_beside(id == "next-turn") else {
+                let Some(turn) = self.turn_beside(id == "next-turn", false) else {
                     return;
                 };
                 Act::Jump(turn)
@@ -2127,10 +2127,12 @@ impl Gray {
         });
     }
 
-    fn turn_beside(&self, next: bool) -> Option<usize> {
+    pub fn turn_beside(&self, next: bool, prompts: bool) -> Option<usize> {
         let top = self.talks[self.at].list.logical_scroll_top();
-        let mut starts =
-            (0..self.conv().turns.len()).filter_map(|t| self.turn_start(t).map(|ix| (t, ix)));
+        let turns = &self.conv().turns;
+        let mut starts = (0..turns.len())
+            .filter(|t| !prompts || turns[*t].prompt().is_some())
+            .filter_map(|t| self.turn_start(t).map(|ix| (t, ix)));
         let found = match next {
             true => starts.find(|(_, ix)| *ix > top.item_ix),
             false => starts.rfind(|(_, ix)| {
