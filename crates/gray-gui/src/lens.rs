@@ -34,6 +34,7 @@ pub struct Lens {
     pub tracks: Tracks,
     pub menu: Option<Point<Pixels>>,
     glass: Option<Arc<RenderImage>>,
+    fills: bool,
 }
 
 struct Held {
@@ -113,7 +114,12 @@ impl Lens {
             tracks: Default::default(),
             menu: None,
             glass: None,
+            fills: false,
         }
+    }
+
+    fn scrolls(&self, view: (f32, f32)) -> bool {
+        self.fills && fitted(self.pictures[self.at].size, view).0 < view.0 * 0.5
     }
 
     fn drag(&mut self, to: Point<Pixels>, view: (f32, f32)) -> bool {
@@ -133,7 +139,11 @@ impl Lens {
     }
 
     fn shown(&self, view: (f32, f32)) -> (f32, f32) {
-        let (w, h) = fitted(self.pictures[self.at].size, view);
+        let size = self.pictures[self.at].size;
+        let (w, h) = match self.scrolls(view) {
+            true => fitted(size, (view.0, f32::INFINITY)),
+            false => fitted(size, view),
+        };
         (w * self.zoom, h * self.zoom)
     }
 
@@ -212,7 +222,11 @@ impl Gray {
         let pictures = sized(&[path.to_path_buf()]);
         let loupe = Loupe::load(&self.prefs);
         self.easel = (!pictures.is_empty()).then(|| Easel {
-            lens: Lens::new(pictures, 0, cx.focus_handle(), loupe),
+            lens: Lens {
+                fills: true,
+                off: (0., 1e6),
+                ..Lens::new(pictures, 0, cx.focus_handle(), loupe)
+            },
             written,
             area: Default::default(),
         });
@@ -343,8 +357,14 @@ impl Gray {
                 };
                 let (at, view) = easel.place(event.position);
                 let delta = event.delta.pixel_delta(gpui_kit::px(40.));
-                let by = (f32::from(delta.y) * 0.002 * easel.lens.loupe.speed()).exp();
-                easel.lens.zoom(easel.lens.zoom * by, at, view);
+                if easel.lens.scrolls(view) && !event.modifiers.secondary() {
+                    easel.lens.off.0 += f32::from(delta.x);
+                    easel.lens.off.1 += f32::from(delta.y);
+                    easel.lens.settle(view);
+                } else {
+                    let by = (f32::from(delta.y) * 0.002 * easel.lens.loupe.speed()).exp();
+                    easel.lens.zoom(easel.lens.zoom * by, at, view);
+                }
                 cx.stop_propagation();
                 cx.notify();
             }))
