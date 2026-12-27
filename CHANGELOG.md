@@ -27,6 +27,7 @@
 - **The usage popup shows every account.** The accounts of the provider a chat uses are open with all their limits, and the other providers are folded under them. The bars no longer drift while limits are checked.
 
 ### Fixed
+- **Tool names in the desktop app are capitalized throughout**: "Apify Search Actors", not "Apify search actors".
 - **More than five queued messages can be seen** above the message box in the desktop app. The list grows with the window, scrolls to the newest message, and shows when there is more.
 - **A search that finds nothing no longer counts as a failed step** in the desktop app. The same goes for a file comparison that finds differences.
 - **Plugin pages in the desktop app line up,** whole rows can be clicked, and links from one inner page to another open. A page can keep a search field open with `"open": true`.

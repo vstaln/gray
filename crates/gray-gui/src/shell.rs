@@ -424,13 +424,17 @@ fn git(words: &[String]) -> Option<(Verb, Vec<String>)> {
     }
 }
 
-fn title(tool: &str) -> String {
-    let spoken = tool.replace(['_', '-'], " ");
-    let mut chars = spoken.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => spoken,
-    }
+pub fn title(tool: &str) -> String {
+    let words = tool.split(['_', '-', ' ']).filter(|w| !w.is_empty());
+    let words = words.map(|w| match w {
+        "ai" | "api" | "db" | "id" | "mcp" | "pdf" | "sql" | "ui" | "url" => w.to_uppercase(),
+        _ => {
+            let mut chars = w.chars();
+            let first = chars.next().into_iter().flat_map(char::to_uppercase);
+            first.chain(chars).collect()
+        }
+    });
+    words.collect::<Vec<_>>().join(" ")
 }
 
 fn kit(words: &[String]) -> Option<(Verb, Vec<String>)> {
@@ -454,12 +458,12 @@ fn kit(words: &[String]) -> Option<(Verb, Vec<String>)> {
     ];
     let tool = match words.first() {
         Some(tool) if !tool.starts_with('-') => tool.as_str(),
-        _ => return Some((Verb::Named(OTHERS), vec!["Kit list".into()])),
+        _ => return Some((Verb::Named(OTHERS), vec!["Kit List".into()])),
     };
     let rest = &words[1..];
     let inner = rest.first().filter(|w| !w.starts_with('-'));
     let (name, told) = match inner {
-        Some(_) if tool == "search" => ("Kit search".into(), Some(rest.join(" "))),
+        Some(_) if tool == "search" => ("Kit Search".into(), Some(rest.join(" "))),
         Some(inner) => {
             let own = inner.strip_prefix(&format!("{tool}_")).unwrap_or(inner);
             (title(&format!("{tool} {own}")), None)
@@ -472,7 +476,7 @@ fn kit(words: &[String]) -> Option<(Verb, Vec<String>)> {
         _ => OTHERS,
     };
     let told = match rest.iter().any(|w| w == "--help") {
-        true => Some("help".into()),
+        true => Some("Help".into()),
         false => told.or_else(|| TOLD.iter().find_map(|flag| flagged(rest, &[*flag]))),
     };
     let told = told.map(|t| match t.contains("://") {

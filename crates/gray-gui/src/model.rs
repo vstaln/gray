@@ -262,7 +262,7 @@ impl Tool {
         if name.is_empty() {
             return "Tool".into();
         }
-        capital(&name.replace(['_', '-'], " "))
+        crate::shell::title(name)
     }
 
     fn stopped(&self) -> bool {
