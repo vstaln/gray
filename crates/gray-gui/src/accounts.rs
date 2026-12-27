@@ -166,7 +166,7 @@ fn chosen<'a>(account: &'a Value, limit: Option<&str>) -> Option<&'a Value> {
 
 const PARTS: [(&str, &str); 5] = [
     ("bar", "Usage bar"),
-    ("amount", "Amount left"),
+    ("amount", "Percentage"),
     ("account", "Account name"),
     ("limit", "Limit name"),
     ("resets", "Time until reset"),
@@ -433,8 +433,8 @@ impl Gray {
     pub fn usage_options(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
         let flag = |key: &'static str| self.prefs.flag(&["usage", key], true);
         let mut out = v_flex().child(row(
-            "Show usage",
-            self.switch("Show usage", vec!["usage", "shown"], flag("shown"), cx),
+            "Subscription use",
+            self.switch("Subscription use", vec!["usage", "shown"], flag("shown"), cx),
             ink,
         ));
         for provider in &self.accounts.list {
@@ -466,14 +466,17 @@ impl Gray {
             false => "used",
         };
         let counts = [("Left", "left"), ("Used", "used")];
-        out.child(row(
+        let out = out.child(row(
             "Show usage as",
             self.options(vec!["usage", "count"], count, &counts, ink, cx),
             ink,
-        ))
-        .child(row(
-            "Amount left",
-            self.switch("Amount left", vec!["usage", "amount"], flag("amount"), cx),
+        ));
+        if !flag("shown") {
+            return out;
+        }
+        out.child(row(
+            "Percentage",
+            self.switch("Percentage", vec!["usage", "amount"], flag("amount"), cx),
             ink,
         ))
         .child(row(

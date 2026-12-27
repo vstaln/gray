@@ -90,7 +90,43 @@ pub(super) struct AccumulatedToolCall {
     pub(super) id: String,
     pub(super) name: String,
     pub(super) args: String,
+    pub(super) drafted: usize,
     pub(super) thought_signature: Option<String>,
+}
+
+impl AccumulatedToolCall {
+    fn draft(&mut self) -> Option<StreamEvent> {
+        let fresh = &self.args[self.drafted..];
+        if self.id.is_empty() || self.name.is_empty() || fresh.is_empty() {
+            return None;
+        }
+        let draft = StreamEvent::ToolCallDraft {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            arguments_delta: fresh.to_string(),
+        };
+        self.drafted = self.args.len();
+        Some(draft)
+    }
+}
+
+fn responses_draft(
+    tools: &BTreeMap<String, (usize, String, String)>,
+    item_id: &str,
+    delta: &str,
+) -> Option<StreamEvent> {
+    let (index, name, _) = tools.get(item_id).filter(|(_, name, _)| !name.is_empty())?;
+    let mut ids = tools
+        .iter()
+        .filter(|(_, (at, ..))| at == index)
+        .map(|(id, _)| id);
+    let first = ids.clone().next()?;
+    let id = ids.rfind(|id| id.starts_with("call_")).unwrap_or(first);
+    Some(StreamEvent::ToolCallDraft {
+        id: id.clone(),
+        name: name.clone(),
+        arguments_delta: delta.to_string(),
+    })
 }
 
 const CONTENT_FILTER_STREAM_HINTS: [&str; 3] =
@@ -682,6 +718,7 @@ pub(super) fn stream_unfold_step(
                                                             entry.args.push_str(&args);
                                                         }
                                                     }
+                                                    pending_events.extend(entry.draft());
                                                 }
                                             }
 
@@ -1087,6 +1124,11 @@ pub(super) fn stream_unfold_step(
                                     if !delta.is_empty() && !item_id.is_empty() {
                                         if let Some(entry) = tools_by_call_id.get_mut(item_id) {
                                             entry.2.push_str(delta);
+                                            pending_events.extend(responses_draft(
+                                                &tools_by_call_id,
+                                                item_id,
+                                                delta,
+                                            ));
                                         } else {
                                             let idx = tools_by_call_id.len();
                                             tools_by_call_id.insert(

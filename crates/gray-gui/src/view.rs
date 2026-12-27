@@ -71,7 +71,8 @@ fn follow_link(
     if let Some(order) = file {
         return window.dispatch_action(Box::new(app::Run(order)), cx);
     }
-    match browser::local(url) {
+    let web = url.starts_with("https://") || url.starts_with("http://");
+    match web || browser::local(url) {
         true => window.dispatch_action(Box::new(app::Run(format!("visit:{url}").into())), cx),
         false => cx.open_url(url),
     }
@@ -1128,6 +1129,10 @@ impl Gray {
                         (false, false) => s.child("Chats"),
                     }),
             )
+            .when(archived || snoozed, |s| {
+                let act = if snoozed { Act::Snoozed } else { Act::Archived };
+                s.child(self.icon_button("chats-back", GIcon::Close, "Back to chats", act, cx))
+            })
             .child(
                 Button::new("chats-more")
                     .ghost()
@@ -2321,6 +2326,19 @@ impl Gray {
                 !listed && conv.waits() && busy.is_some_and(|(tool, _)| tool.shell()),
                 |s| s.child(self.to_background(side, cx)),
             )
+            .when(turn.running && !listed && busy.is_some(), |s| {
+                s.child(
+                    Button::new(("head-live", t))
+                        .ghost()
+                        .xsmall()
+                        .icon(Icon::new(GIcon::Columns).text_color(ink.mute))
+                        .tooltip("Watch on the side")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.at = side;
+                            this.watch(None, window, cx)
+                        })),
+                )
+            })
             .when(!turn.running && turn.foldable(steps), |s| {
                 let groups = turn.groups(steps);
                 let tally = turn.tally(&groups.concat());
@@ -2495,6 +2513,7 @@ impl Gray {
                     Button::new(("changed", t))
                         .ghost()
                         .xsmall()
+                        .disabled(side != 0)
                         .child(
                             div()
                                 .text_size(ink.size(12.))
@@ -2502,7 +2521,7 @@ impl Gray {
                                 .child(format!("{changed} {files} changed")),
                         )
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            if side == 0 && this.pane != Some("changes") {
+                            if this.pane != Some("changes") {
                                 this.act(Act::Pane("changes"), window, cx)
                             }
                         })),
@@ -2835,7 +2854,7 @@ impl Gray {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(div().size(px(6.)).rounded_full().bg(color)),
+                            .child(Icon::new(GIcon::Clock).size(px(14.)).text_color(color)),
                     )
                     .child(div().min_w_0().flex_1().child(said))
                     .child(
@@ -3228,6 +3247,30 @@ impl Gray {
             Kind::Tool(tool) if tool.lines(self.prefs.steps().hidden).len() == 1 => tool.fault(),
             _ => None,
         };
+        let beside = match kind {
+            Kind::Tool(tool) if crate::watch::opens(tool) => {
+                let (key, id) = (conv.key, tool.id.clone());
+                Some(
+                    div()
+                        .flex_none()
+                        .invisible()
+                        .group_hover("step", |s| s.visible())
+                        .child(
+                            Button::new(SharedString::from(format!("beside-{side}-{t}-{i}")))
+                                .ghost()
+                                .xsmall()
+                                .icon(Icon::new(GIcon::Columns).text_color(ink.mute))
+                                .tooltip("Open on the side")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.at = side;
+                                    this.open_step(key, id.clone(), window, cx)
+                                })),
+                        ),
+                )
+            }
+            _ => None,
+        };
         v_flex()
             .child(
                 h_flex()
@@ -3288,6 +3331,7 @@ impl Gray {
                             && matches!(kind, Kind::Tool(tool) if !tool.done && tool.shell()),
                         |s| s.child(self.to_background(side, cx)),
                     )
+                    .children(beside)
                     .child(Self::chevron(open, "step", ink)),
             )
             .when(!under.is_empty(), |s| {
@@ -5053,6 +5097,7 @@ impl Gray {
                 Some(_) => (div(), self.page_pane(cx)),
                 None => (titled("Plugin".into()), note("No plugin has a tab here")),
             },
+            "live" => (self.live_title(&ink, cx), self.live_pane(&ink, cx)),
             "jobs" => (div(), self.jobs_pane(&ink, cx)),
             "browser" => match self.browser.clone() {
                 Some(browser) => {
@@ -5143,6 +5188,7 @@ impl Gray {
         for tab in self.prefs.order("pane", &TABS) {
             let (own, label) = match tab.as_str() {
                 "changes" => ("changes", "Changes"),
+                "live" => ("live", "Live"),
                 "file" if self.viewed.is_some() => ("file", "File"),
                 "browser" => ("browser", "Browser"),
                 "jobs" if id == "jobs" => ("jobs", "Jobs"),

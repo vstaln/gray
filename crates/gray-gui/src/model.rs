@@ -315,6 +315,12 @@ impl Tool {
         Some(vec![(verb, vec![what])])
     }
 
+    pub fn files(&self) -> Vec<String> {
+        let deeds = self.deeds.iter().flatten();
+        let kept = deeds.filter(|(verb, _)| matches!(verb, Verb::Edit | Verb::Write | Verb::View));
+        kept.flat_map(|(_, what)| what.iter().cloned()).collect()
+    }
+
     pub fn verb(&self) -> Option<Verb> {
         if self.stopped() {
             return None;
@@ -406,7 +412,13 @@ impl Tool {
                 .find_map(|key| self.args[*key].as_str());
             let what = match path {
                 Some(path) => base(path),
-                None if self.title() == "Run" => "a command".into(),
+                None if self.title() == "Run" => {
+                    let script = self.subject();
+                    let line = script.lines().find(|l| l.contains("<<")).unwrap_or("");
+                    let to = line.split_once('>').map(|(_, to)| to.trim_start_matches('>'));
+                    let to = to.and_then(|to| to.split_whitespace().next()).map(base);
+                    to.unwrap_or("a command".into())
+                }
                 None => self.title(),
             };
             return ("Writing".into(), what);
@@ -798,7 +810,15 @@ impl Turn {
         })
     }
 
+    fn drop_drafts(&mut self) {
+        self.items
+            .retain(|item| !matches!(&item.kind, Kind::Tool(tool) if tool.draft && !tool.done));
+    }
+
     pub fn finish(&mut self, ok: bool, interrupted: bool, duration: Option<u64>) {
+        if !interrupted {
+            self.drop_drafts();
+        }
         self.running = false;
         self.interrupted = interrupted;
         self.failed = !ok && !interrupted;

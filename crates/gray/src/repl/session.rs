@@ -648,6 +648,7 @@ pub(crate) struct PendingTool {
     pub(crate) name: String,
     pub(crate) args: Option<serde_json::Value>,
     pub(crate) started: Option<std::time::Instant>,
+    pub(crate) shown: Option<std::time::Instant>,
 }
 
 impl PendingTool {
@@ -656,6 +657,7 @@ impl PendingTool {
             name: name.into(),
             args: None,
             started: None,
+            shown: None,
         }
     }
 }

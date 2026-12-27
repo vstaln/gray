@@ -1011,6 +1011,7 @@ impl Agent {
 
             let mut pending_reasoning: Option<(String, String)> = None;
             let mut pending: Vec<PendingToolCall> = Vec::new();
+            let mut drafts: std::collections::HashMap<String, AgentEvent> = Default::default();
             let mut last_progress_index = None;
             let (stop_reason, usage) = {
                 let mut stream = self.provider.stream(req);
@@ -1062,6 +1063,7 @@ impl Agent {
                         Some(Ok(StreamEvent::TextDelta { .. }
                             | StreamEvent::ThinkingDelta { .. }
                             | StreamEvent::ToolCallDelta { .. }
+                            | StreamEvent::ToolCallDraft { .. }
                             | StreamEvent::ReasoningItem { .. }
                             | StreamEvent::MessageComplete { .. }))
                     ) {
@@ -1095,6 +1097,24 @@ impl Agent {
                             encrypted_content,
                         }) => {
                             pending_reasoning = Some((item_id, encrypted_content));
+                        }
+                        Ok(StreamEvent::ToolCallDraft {
+                            id,
+                            name,
+                            arguments_delta,
+                        }) => {
+                            if let Some(cb) = sink.as_deref_mut()
+                                && !(self.toolbox && crate::kit::is_kit_name(&name))
+                            {
+                                let draft = drafts.entry(id).or_insert_with_key(|id| {
+                                    cb(&AgentEvent::tool_call_start(id.as_str(), name.as_str()));
+                                    AgentEvent::tool_call_progress(id.as_str(), name.as_str(), "")
+                                });
+                                if let AgentEvent::ToolCallProgress { args_so_far, .. } = draft {
+                                    args_so_far.push_str(&arguments_delta);
+                                }
+                                cb(draft);
+                            }
                         }
                         Ok(StreamEvent::ToolCallDelta {
                             index,
@@ -1165,7 +1185,9 @@ impl Agent {
                             {
                                 let live_id = slot.id.clone().unwrap();
                                 let live_name = slot.name.clone().unwrap();
-                                if !self.toolbox || !crate::kit::is_kit_name(&live_name) {
+                                if drafts.contains_key(&live_id) {
+                                    events.push(AgentEvent::tool_call_start(live_id, live_name));
+                                } else if !self.toolbox || !crate::kit::is_kit_name(&live_name) {
                                     emit!(AgentEvent::tool_call_start(live_id, live_name));
                                 }
                                 slot.started = true;

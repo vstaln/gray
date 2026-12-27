@@ -592,12 +592,12 @@ impl Gray {
                 ink,
             ))
             .child(row(
-                "Side pane",
+                "Side pane position",
                 self.options(vec!["pane", "side"], pane, &sides, ink, cx),
                 ink,
             ))
             .child(row(
-                "Sidebar side",
+                "Sidebar position",
                 self.options(vec!["sidebar", "side"], side, &sides, ink, cx),
                 ink,
             ))
@@ -612,7 +612,7 @@ impl Gray {
                 ink,
             ))
             .child(row(
-                "Your messages",
+                "Your message style",
                 self.options(
                     vec!["question"],
                     asked,
@@ -693,9 +693,9 @@ impl Gray {
                 ink,
             ))
             .child(row(
-                "Cache misses",
+                "Say when the cache was missed",
                 self.switch(
-                    "Cache misses",
+                    "Say when the cache was missed",
                     vec!["show", "cache_misses"],
                     self.prefs.shows("cache_misses"),
                     cx,

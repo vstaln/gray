@@ -695,6 +695,7 @@ pub struct Gray {
     pub tree_shut: bool,
     pub viewed: Option<(PathBuf, Shown)>,
     pub goto: Option<usize>,
+    pub watch: crate::watch::Watch,
     trail: Vec<String>,
     place: usize,
     pub side: Vec<Side>,
@@ -1183,6 +1184,7 @@ impl Gray {
             tree_shut: false,
             viewed: None,
             goto: None,
+            watch: Default::default(),
             _subs: subs,
         };
         for tab in saved["tabs"].as_array().into_iter().flatten().take(20) {
@@ -1932,7 +1934,8 @@ impl Gray {
             };
         }
         if let Some(url) = id.strip_prefix("visit:") {
-            if self.browser.is_none() && browser::find().is_none() {
+            let outside = !self.prefs.links_here() && !browser::local(url);
+            if outside || self.browser.is_none() && browser::find().is_none() {
                 return cx.open_url(url);
             }
             return self.act(Act::Visit(url.into()), window, cx);
@@ -1979,6 +1982,7 @@ impl Gray {
             "split" => Act::Split(Way::Right),
             "split-down" => Act::Split(Way::Down),
             "changes" => Act::Pane("changes"),
+            "live" => Act::Pane("live"),
             "browser" => Act::Pane("browser"),
             "jobs" => Act::Pane("jobs"),
             "add-folder" => Act::Pick(Kinds::Extra),
@@ -3320,7 +3324,10 @@ impl Gray {
                 conv.turn().tool(&row);
                 conv.time_command();
             }
-            "tool_progress" => conv.turn().drafting(&row),
+            "tool_progress" => {
+                conv.turn().drafting(&row);
+                conv.time_command();
+            }
             "tool_output" => conv.turn().printed(&row),
             "tool_result" => {
                 conv.turn().tool(&row);
@@ -4161,8 +4168,8 @@ impl Gray {
             ),
             choice(
                 GIcon::Chart,
-                "/usage",
-                "Usage and limits",
+                "/limits",
+                "Subscription use",
                 Act::Run("limits"),
             ),
             choice(
@@ -4706,8 +4713,10 @@ impl Gray {
         if self.picker.is_none() && self.renaming.is_none() && self.find_close(window, cx) {
             return;
         }
-        if self.in_front(crate::float::Showing::Subagent) {
-            self.close_float(crate::float::Showing::Subagent, cx);
+        use crate::float::Showing;
+        let shown = [Showing::Subagent, Showing::Pictures, Showing::Job];
+        if let Some(what) = shown.into_iter().find(|what| self.in_front(*what)) {
+            self.close_float(what, cx);
             self.refocus(window, cx);
             cx.notify();
             return;

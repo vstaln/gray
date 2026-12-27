@@ -12,6 +12,8 @@ use super::protocol::Event;
 use super::{CURRENT_REQ, CURRENT_SESSION, LAST_USAGE, OUT, SEQ, current_turn_id, lock};
 
 const DETAIL_CAP: usize = 4_000;
+const DRAFT_CAP: usize = 32_000;
+const DRAFT_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
 const OUTPUT_CAP: usize = 8_000;
 const LINE_CAP: usize = 300;
 const OUTPUT_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
@@ -217,15 +219,20 @@ pub(crate) fn on_agent_event(
             name,
             args_so_far,
         } => {
-            pending_tools
+            let pending = pending_tools
                 .entry(id.clone())
                 .or_insert_with(|| crate::repl::session::PendingTool::new(name.clone()));
+            let soon = pending.shown.is_some_and(|at| at.elapsed() < DRAFT_EVERY);
+            if args_so_far.len() > DETAIL_CAP && soon {
+                return;
+            }
+            pending.shown = Some(Instant::now());
             emit(
                 Event::ToolProgress,
                 json!({
                     "id": id,
                     "name": name,
-                    "args_so_far": disclose(args_so_far, DETAIL_CAP),
+                    "args_so_far": disclose(args_so_far, DRAFT_CAP),
                 }),
             );
         }

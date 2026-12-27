@@ -411,6 +411,12 @@ pub enum StreamEvent {
         thought_signature: Option<String>,
     },
 
+    ToolCallDraft {
+        id: String,
+        name: String,
+        arguments_delta: String,
+    },
+
     MessageComplete {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stop_reason: Option<StopReason>,

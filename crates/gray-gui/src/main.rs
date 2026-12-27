@@ -88,6 +88,7 @@ mod views;
 mod vscode;
 mod wall;
 mod wallpaper;
+mod watch;
 mod worktree;
 
 use gpui_kit::*;

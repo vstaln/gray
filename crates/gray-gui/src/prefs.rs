@@ -55,7 +55,7 @@ const fn command(
 
 pub const DENSITIES: [(&str, f32); 3] = [("Compact", 0.75), ("Normal", 1.), ("Roomy", 1.3)];
 
-pub const COMMANDS: [Command; 50] = [
+pub const COMMANDS: [Command; 51] = [
     command("main", "Open General chat", "", GIcon::Message),
     command("inbox", "Open Activity", "secondary-i", GIcon::Inbox),
     command("search", "Search", "secondary-k", GIcon::Search),
@@ -79,6 +79,7 @@ pub const COMMANDS: [Command; 50] = [
     ),
     command("theme", "Change theme", "", GIcon::Theme),
     command("changes", "Toggle changes", "secondary-d", GIcon::Columns),
+    command("live", "Toggle live work", "", GIcon::Eye),
     command(
         "browser",
         "Toggle browser",
@@ -129,8 +130,8 @@ pub const COMMANDS: [Command; 50] = [
     ),
     command("accounts", "Switch account", "", GIcon::Account),
     command("spend", "Open Spend", "", GIcon::Chart),
-    command("usage", "Context used", "", GIcon::Chart),
-    command("limits", "Subscription usage", "", GIcon::Clock),
+    command("usage", "Context use", "", GIcon::Chart),
+    command("limits", "Subscription use", "", GIcon::Clock),
     command("stop", "Stop", "secondary-.", GIcon::Square),
     command(
         "reopen",
@@ -317,8 +318,9 @@ pub const AROUND: [Part; 6] = [
     part("status", "Status line"),
 ];
 
-pub const PANE: [Part; 5] = [
+pub const PANE: [Part; 6] = [
     fixed("changes", "Changes"),
+    fixed("live", "Live"),
     fixed("file", "File"),
     fixed("browser", "Browser"),
     fixed("jobs", "Jobs"),
@@ -370,6 +372,7 @@ fn defaults() -> Map<String, Value> {
         "isolate": false,
         "editor": "auto",
         "search": "duckduckgo",
+        "links": "gray",
         "warn_cold": true,
         "keep_awake": true,
         "loading_logo": true,
@@ -741,6 +744,10 @@ impl Prefs {
         write_object(&path(), &saved.own)?;
         *self = saved;
         Ok(())
+    }
+
+    pub fn links_here(&self) -> bool {
+        self.word(&["links"], &["gray", "browser"]) == "gray"
     }
 
     pub fn order(&self, area: &str, parts: &[Part]) -> Vec<String> {

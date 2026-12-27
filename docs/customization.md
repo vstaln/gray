@@ -128,6 +128,7 @@ alone.
 | `notify_after` | how many seconds a reply must take before you are told it finished; failures and questions always tell you | `0` |
 | `isolate` | start new chats in a Git project in their own worktree | `false` |
 | `editor` | the program files and folders open in, such as `zed`, `cursor` or `code`; `auto` uses `$VISUAL`, `$EDITOR` or the computer's default | `auto` |
+| `links` | where a web link in a reply opens: `gray` (the browser pane) or `browser` (your own) | `gray` |
 | `search` | where words typed in the browser pane's address bar are searched: `duckduckgo`, `google` or `bing` | `duckduckgo` |
 | `usage.shown` | show how much of your subscription is left: in the context card, and in the message box when under 20% is left | `true` |
 | `usage.limits` | which limit to show, by provider, e.g. `{"claude": "five_hour"}`; the lowest one otherwise | `{}` |
@@ -201,7 +202,7 @@ a part, use `show`.
 What plugins add has its own lists: `order.sidebar`, `order.welcome`,
 `order.reply`, `order.message` and `order.command` hold ids like
 `plugin.voice.dictate`. `order.pane` holds those together with the tabs
-`changes`, `file`, `browser`, `jobs` and `widget`. `"show": {"plugin.voice.dictate": false}`
+`changes`, `live`, `file`, `browser`, `jobs` and `widget`. `"show": {"plugin.voice.dictate": false}`
 hides one.
 
 ### Colors
@@ -325,7 +326,7 @@ name. Only its shape is used; the color comes from the theme. A broken file
 falls back to the built-in icon. Names: `arrow-down`, `arrow-up`, `bot`,
 `chart`, `check`, `chevron-down`, `chevron-left`, `chevron-right`, `circle-x`,
 `clip`, `clock`, `close`, `columns`, `compose`, `copy`, `effort`, `external-link`,
-`file`, `file-text`, `folder`, `folder-open`, `inbox`, `panel-left`, `pin`,
+`file`, `file-text`, `folder`, `folder-open`, `gateway`, `inbox`, `panel-left`, `pin`,
 `plug`, `plus`, `search`, `settings`, `square`, `square-terminal`, `theme`,
 `undo`, `working`.
 
@@ -425,7 +426,7 @@ left out.
 
 Hover a session in the sidebar to pin it to the top. The edges of the sidebar
 and the pane can be dragged, and their widths are remembered. The pane holds
-the changes, a file or the plugin widget. In a window narrower than 1100 px it
+the changes, what Gray is writing or running, a file, web pages or the plugin widget. In a window narrower than 1100 px it
 covers the conversation.
 
 Up to eight chats can be open at once. Drag a tab or a session onto any edge of

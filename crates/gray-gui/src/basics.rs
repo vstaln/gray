@@ -119,6 +119,10 @@ impl Gray {
             }
         };
         let update = self.update_button(cx).ghost();
+        let update = match self.busy.contains("update") {
+            true => update,
+            false => update.label("Check for updates"),
+        };
         let rows = |all: &'static [Basic]| -> Vec<Div> {
             all.iter()
                 .map(|c| {
@@ -135,7 +139,7 @@ impl Gray {
         };
         let engine = rows(&ENGINE);
         let after = self.prefs.notify_after();
-        let waits = [("All", 0), ("Over 1 minute", 60), ("Over 5 minutes", 300)]
+        let waits = [("Any time", 0), ("Over 1 minute", 60), ("Over 5 minutes", 300)]
             .map(|(name, secs)| {
                 let act = Act::Set(vec!["notify_after"], Some(json!(secs)));
                 (name.to_string(), secs == after, act)
@@ -174,7 +178,7 @@ impl Gray {
             ))
             .children(told.then(|| {
                 row(
-                    "Replies to notify about",
+                    "Alert me after replies that take",
                     self.segments("notify_after".into(), waits, ink, cx),
                     ink,
                 )
@@ -196,6 +200,17 @@ impl Gray {
                     ink,
                 )
             }))
+            .child(row(
+                "Open links in",
+                self.options(
+                    vec!["links"],
+                    if self.prefs.links_here() { "gray" } else { "browser" },
+                    &[("Gray", "gray"), ("Your browser", "browser")],
+                    ink,
+                    cx,
+                ),
+                ink,
+            ))
             .child(row(
                 "Search the web with",
                 self.options(

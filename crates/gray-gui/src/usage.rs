@@ -640,7 +640,7 @@ impl Gray {
             let parts = [
                 ("Subscription use", "shown"),
                 ("Account name", "account"),
-                ("Reset time", "resets"),
+                ("Time until reset", "resets"),
             ];
             let kept = if on("shown") { parts.len() } else { 1 };
             body = body.children(parts[..kept].iter().map(|(name, key)| {

@@ -115,7 +115,7 @@ impl Conv {
     }
 
     pub fn time_command(&mut self) {
-        let waits = |t: &crate::model::Tool| !t.done && t.name == "bash";
+        let waits = |t: &crate::model::Tool| !t.done && !t.draft && t.name == "bash";
         let waits = self.turns.last().is_some_and(|turn| {
             let mut items = turn.items.iter();
             items.any(|i| matches!(&i.kind, Kind::Tool(tool) if waits(tool)))

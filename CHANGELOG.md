@@ -15,6 +15,8 @@
 - **Steps in the desktop app fold into one line that says what was done**, like `2 thoughts, 5 commands, 3 files read`. It opens in place, and a finished reply shows the same counts as icons; point at them for the full sentence. Tools are folded by default, and Settings can list them instead.
 - **Files named in a reply are links in the desktop app,** in plain text and in code quotes. A name is looked for in the chat's folder, in every folder the same reply mentions and in Downloads. Code, text and pictures open in the side pane, at the line if one was given, and Office documents open in their own app.
 - **The desktop app shows which files a reply changed** and can undo them after asking.
+- **Watch Gray write and run things in the side pane** of the desktop app. The Live tab follows the file or script while it is being written, then its output. Each step has a button that opens the file it changed, its page or its script there.
+- **Web links in replies open in the side pane** of the desktop app when Chrome, Chromium, Edge or Brave is installed. Settings can send them to your own browser instead.
 - **Choose what the desktop app's browser pane searches with:** DuckDuckGo, Google or Bing.
 - **Context size is a slider** in the desktop app. Click the context meter to set how much a chat holds before it is compacted.
 - **Go through your messages in a chat** in the desktop app. The line above it names the message you are reading the reply to, with buttons for the previous and next one.

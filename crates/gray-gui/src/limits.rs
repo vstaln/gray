@@ -263,7 +263,7 @@ impl Gray {
         let remains = back.saturating_sub(model::now() / 1000) as f32;
         let waited = 1. - remains / limit.secs.max(1) as f32;
         let id = |what: &str| SharedString::from(format!("limit-{what}-{side}-{t}-{i}"));
-        let button = |what: &str, label: &'static str| {
+        let button = |what: &str, label: SharedString| {
             Button::new(id(what))
                 .ghost()
                 .small()
@@ -325,7 +325,7 @@ impl Gray {
                             .flex_wrap()
                             .mx(px(-8.))
                             .gap(px(4.))
-                            .child(button("model", "Change model").on_click(cx.listener(
+                            .child(button("model", "Change model".into()).on_click(cx.listener(
                                 move |this, _, window, cx| {
                                     this.at = side;
                                     this.act(Act::Pick(Kinds::Models), window, cx)
@@ -333,8 +333,7 @@ impl Gray {
                             )))
                             .when_some(provider.switch, |s, (from, to)| {
                                 s.child(
-                                    button("account", "Switch account")
-                                        .tooltip(format!("Use {to}"))
+                                    button("account", format!("Use {to}").into())
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             this.at = side;
                                             let what = this.picking(&from, &to);
@@ -342,7 +341,7 @@ impl Gray {
                                         })),
                                 )
                             })
-                            .child(button("limits", "See limits").on_click(cx.listener(
+                            .child(button("limits", "See limits".into()).on_click(cx.listener(
                                 move |this, _, _, cx| {
                                     this.show_limits(side, cx);
                                     cx.notify();

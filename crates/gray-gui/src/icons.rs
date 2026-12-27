@@ -71,6 +71,7 @@ icons! {
     Film "film",
     Folder "folder",
     FolderOpen "folder-open",
+    Gateway "gateway",
     Globe "globe",
     Hexagon "hexagon",
     Image "image",

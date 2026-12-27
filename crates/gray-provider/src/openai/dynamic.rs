@@ -316,6 +316,16 @@ pub(super) fn process_dynamic_event(
                 }
             }
         }
+        "gray.tool_draft" => {
+            let text = |key: &str| value[key].as_str().unwrap_or("").to_string();
+            if !text("call_id").is_empty() && !text("name").is_empty() {
+                pending.push_back(StreamEvent::ToolCallDraft {
+                    id: text("call_id"),
+                    name: text("name"),
+                    arguments_delta: text("delta"),
+                });
+            }
+        }
         "response.function_call_arguments.delta" => {
             let id = value
                 .get("item_id")
