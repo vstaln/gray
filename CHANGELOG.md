@@ -15,6 +15,7 @@
 - **The effort slider has no marks on its track.**
 - **Every sidebar entry is on by default** in the desktop app, now including Activity. A sidebar changed before plugin pages existed gets them once; anything you turn off after that stays off.
 - **Steps that use an MCP server without a logo of its own show the MCP logo** in the desktop app instead of a plug.
+- **Bars made of hexagons have straight sides** in the desktop app, and token counts go up to B, T and Q.
 - **Retry under a reply is an icon** in the desktop app, like Copy beside it.
 - **API keys show their provider's logo** in Settings > Accounts.
 - **None comes first among the wallpapers** in Settings > Appearance.

@@ -3,7 +3,9 @@ use std::rc::Rc;
 
 use gpui_kit::*;
 
-use crate::dither::{HEX, Moves, Paint, between, comb, flow, hexagon, hidden};
+use crate::dither::{
+    HEX, Moves, Paint, between, comb, flow, flush_cell, flush_row, hexagon, hidden,
+};
 
 fn risen(grown: f32, along: f32) -> f32 {
     let at = (grown * 1.7 - along * 0.7).clamp(0., 1.);
@@ -32,8 +34,9 @@ pub fn skyline(
             let mut drawn = Vec::new();
             let (wide, high) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
             let each = wide / heights.len().max(1) as f32;
-            let fits = ((each - 2.) / HEX).floor().clamp(1., 14.);
-            let pitch = ((each - 2.) / (fits + 0.5)).min(HEX * 1.35);
+            let room = each - (each * 0.16).clamp(2., 8.);
+            let fits = (room / HEX).floor().clamp(1., 14.);
+            let pitch = (room / fits).min(HEX * 1.35);
             let reach = pitch / 3f32.sqrt();
             let step = reach * 1.5;
             for (i, height) in heights.iter().enumerate() {
@@ -41,13 +44,13 @@ pub fn skyline(
                     true => bright,
                     false => between(paint.ends.0, paint.ends.1, up),
                 };
-                let left = i as f32 * each + (each - pitch * (fits + 0.5)) / 2.;
+                let left = i as f32 * each + (each - pitch * fits) / 2.;
                 let tall = height * risen(pose.shown, (i as f32 + 0.5) / heights.len() as f32);
                 if paint.solid {
                     let tall = (tall * (high - 2.)).max(2.);
                     let area = Bounds::new(
                         bounds.origin + point(px(left), px(high - tall)),
-                        size(px(pitch * (fits + 0.5)), px(tall)),
+                        size(px(pitch * fits), px(tall)),
                     );
                     let color = if *height > 0. { tone(0.) } else { paint.unlit };
                     window.paint_quad(fill(area, color));
@@ -58,11 +61,14 @@ pub fn skyline(
                     let up = y as f32 * step / high;
                     let color = if y < lit { tone(up) } else { paint.unlit };
                     let share = if y < lit { 0.42 + up * 0.52 } else { 0.42 };
-                    for x in 0..fits as usize {
-                        let across = (x as f32 + 0.5 + (y % 2) as f32 * 0.5) * pitch;
+                    for across in flush_row(y, fits as usize) {
                         let center = bounds.origin
-                            + point(px(left + across), px(high - reach - y as f32 * step));
-                        drawn.push((hexagon(center, reach * share), color));
+                            + point(
+                                px(left + across * pitch),
+                                px(high - reach - y as f32 * step),
+                            );
+                        let cell = flush_cell(center, reach * share, across, fits as usize);
+                        drawn.push((cell, color));
                     }
                 }
             }

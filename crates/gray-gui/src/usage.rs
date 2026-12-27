@@ -54,7 +54,9 @@ pub fn tokens(count: f64) -> String {
         c if c < 1000. => format!("{c:.0}"),
         c if c < 999_950. => short(c / 1000., "k"),
         c if c < 999_950_000. => short(c / 1_000_000., "M"),
-        c => short(c / 1_000_000_000., "B"),
+        c if c < 999_950_000_000. => short(c / 1e9, "B"),
+        c if c < 999_950_000_000_000. => short(c / 1e12, "T"),
+        c => short(c / 1e15, "Q"),
     }
 }
 

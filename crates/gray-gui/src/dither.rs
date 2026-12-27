@@ -35,6 +35,32 @@ pub fn hexagon(center: Point<Pixels>, radius: f32) -> Path<Pixels> {
     path
 }
 
+fn half_hexagon(center: Point<Pixels>, radius: f32) -> Path<Pixels> {
+    let high = radius.abs() * 3f32.sqrt() / 2.;
+    let at = |x: f32, y: f32| center + point(px(x), px(y));
+    let (top, low, tip) = (at(0., -high), at(0., high), at(radius, 0.));
+    let (top_out, low_out) = (at(radius * 0.5, -high), at(radius * 0.5, high));
+    let mut path = Path::new(top);
+    let solid = (point(0., 1.), point(0., 1.), point(0., 1.));
+    path.push_triangle((top, top_out, low), solid);
+    path.push_triangle((top_out, low_out, low), solid);
+    path.push_triangle((top_out, tip, low_out), solid);
+    path
+}
+
+pub fn flush_row(y: usize, columns: usize) -> impl Iterator<Item = f32> {
+    let odd = y % 2;
+    (0..columns + odd).map(move |x| x as f32 + 0.5 * (1 - odd) as f32)
+}
+
+pub fn flush_cell(center: Point<Pixels>, radius: f32, across: f32, columns: usize) -> Path<Pixels> {
+    match across {
+        a if a <= 0. => half_hexagon(center, radius),
+        a if a >= columns as f32 => half_hexagon(center, -radius),
+        _ => hexagon(center, radius),
+    }
+}
+
 pub fn comb(bounds: Bounds<Pixels>, cells: Vec<(Path<Pixels>, Hsla)>, window: &mut Window) {
     window.paint_layer(bounds, |window| {
         for (path, color) in cells {
@@ -151,7 +177,7 @@ struct Honeycomb {
 impl Honeycomb {
     fn over(wide: f32, high: f32) -> Self {
         let columns = (wide / HEX).floor().max(1.);
-        let pitch = wide / (columns + 0.5);
+        let pitch = wide / columns;
         let reach = pitch / 3f32.sqrt();
         let rows = ((high - reach * 2.) / (reach * 1.5)).floor().max(0.) as usize + 1;
         Self {
@@ -165,10 +191,8 @@ impl Honeycomb {
 
     fn cells(&self) -> impl Iterator<Item = (usize, f32, f32)> + '_ {
         (0..self.rows).flat_map(move |y| {
-            (0..self.columns).map(move |x| {
-                let left = (x as f32 + 0.5 + (y % 2) as f32 * 0.5) * self.pitch;
-                (y, left, self.top + y as f32 * self.reach * 1.5)
-            })
+            let top = self.top + y as f32 * self.reach * 1.5;
+            flush_row(y, self.columns).map(move |across| (y, across, top))
         })
     }
 }
@@ -201,7 +225,8 @@ fn fill_gauge(bounds: Bounds<Pixels>, pose: Pose, closing: f32, paint: Paint, wi
     }
     let honey = Honeycomb::over(wide, high);
     let mut drawn = Vec::new();
-    for (y, left, top) in honey.cells() {
+    for (y, across, top) in honey.cells() {
+        let left = across * honey.pitch;
         let along = left / wide;
         let mut share = 0.3 + along * 0.62;
         if along <= pose.shown {
@@ -210,7 +235,8 @@ fn fill_gauge(bounds: Bounds<Pixels>, pose: Pose, closing: f32, paint: Paint, wi
         }
         let center = bounds.origin + point(px(left), px(top));
         let radius = honey.reach * share.clamp(0.12, 0.96);
-        drawn.push((hexagon(center, radius), tone(along)));
+        let cell = flush_cell(center, radius, across, honey.columns);
+        drawn.push((cell, tone(along)));
     }
     comb(bounds, drawn, window);
 }
