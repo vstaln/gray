@@ -649,7 +649,8 @@ async fn compact_before_expiry(sess: &mut Session, config: &Config, cwd: &std::p
     let warmed = lock(&WARMED)
         .as_ref()
         .and_then(|cell| *lock(cell))
-        .and_then(|at| SystemTime::now().checked_sub(at.elapsed()));
+        .and_then(|at| SystemTime::now().checked_sub(at.elapsed()))
+        .filter(|_| crate::cache::cache_ttl() >= crate::cache::USUAL_LIFE);
     let fresh = [*lock(&CACHED_AT), warmed]
         .into_iter()
         .flatten()
