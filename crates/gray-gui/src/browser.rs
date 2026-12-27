@@ -251,6 +251,7 @@ fn launch(binary: &Path, scale: f32, kept: &Kept) -> Result<Opened, String> {
         ])
         .arg(format!("--force-device-scale-factor={scale}"))
         .arg(profile)
+        .args(cfg!(target_os = "linux").then_some("--disable-accelerated-video-decode"))
         .args(extra.split_whitespace())
         .arg("about:blank")
         .stdin(Stdio::null())
