@@ -24,7 +24,7 @@ const PAGE: &str = r#"<!doctype html>
 <script>
 const bytes = Uint8Array.from(atob(model), c => c.charCodeAt(0));
 const viewer = document.querySelector('model-viewer');
-const failed = why => { document.body.textContent = typeof why === 'string' ? why : 'This model cannot be shown here'; document.body.style.color = '#999'; };
+const failed = why => { document.body.textContent = typeof why === 'string' ? why : 'This model cannot be shown here'; document.body.style.cssText = 'display: grid; place-items: center; color: #999; font: 14px sans-serif'; };
 try {
     const size = new DataView(bytes.buffer).getUint32(12, true);
     const about = JSON.parse(new TextDecoder().decode(bytes.subarray(20, 20 + size)));

@@ -3388,6 +3388,9 @@ impl Gray {
                 let text = text_of(&row, if kind == "say" { "text" } else { "message" });
                 if text.trim_start().starts_with("no provider configured") {
                     self.unconfigured = true;
+                    if self.conv().key == key {
+                        self.act(Act::Pick(Kinds::Models), window, cx);
+                    }
                     return;
                 }
                 let retry = row["kind"] == "provider_retry";
@@ -5812,6 +5815,9 @@ impl Gray {
         }
         let key = self.talks[self.at].key;
         let held = self.held_elsewhere(key);
+        if self.unconfigured && !held {
+            return self.act(Act::Pick(Kinds::Models), window, cx);
+        }
         if !held && !self.ensure_engine(key, window, cx) {
             self.sync(cx);
             return;

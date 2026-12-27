@@ -30,10 +30,14 @@ const ENGINE: [Basic; 5] = [
         "Add a Co-Authored-By line to commits",
         false,
     ),
-    basic("auto_update", "Auto-update after a restart", true),
+    basic(
+        "auto_update",
+        "Update Gray automatically (restart to apply)",
+        true,
+    ),
     basic(
         "background_compaction",
-        "Background compaction after a restart",
+        "Compact long chats in the background (restart to apply)",
         true,
     ),
     basic("cache_warming", "Keep the cache warm in idle chats", true),

@@ -4978,7 +4978,8 @@ impl Gray {
                             .unwrap_or_else(|| note("This picture cannot be shown")),
                         Shown::Nothing(said) => note(said),
                     };
-                    let near = path.strip_prefix(&self.tree_of).unwrap_or(path);
+                    let near = path.strip_prefix(&self.tree_of).ok();
+                    let near = near.or(path.file_name().map(Path::new)).unwrap_or(path);
                     (titled(near.display().to_string()), body)
                 }
                 None => (div(), note("No file is open")),
