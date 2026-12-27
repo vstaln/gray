@@ -102,6 +102,7 @@
 ### Fixed
 - **Long shell commands work on Windows.** Commands over about 32 KB failed to start, and some shorter ones arrived cut off. They now reach Git Bash whole.
 - **`--stdio` exits on Windows when its input closes.** With plugins loaded it used to hang.
+- **Adding an account has a button.** Each provider in Settings > Accounts ends with Add account, which asks for a name and starts the sign-in. It was hidden in a menu and left a half-typed command in the terminal. Connect another provider opens the list of ones you haven't connected.
 - **`/cd` moves the chat itself.** In the app it opens a folder picker, or takes a path, and the chat carries on in the new folder. It no longer asks you to quit Gray and paste a command.
 - **Chats on an API key no longer show a subscription's limits.** A reopened or followed chat could show Devin's usage when Devin offered a model with the same name.
 - **Settings saved by PowerShell or Notepad load.** Both can add an invisible marker to the start of a file or save it as UTF-16, and Gray ignored such `config.json`, theme, keybinding and `AGENTS.md` files.

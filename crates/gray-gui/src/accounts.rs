@@ -1,8 +1,11 @@
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme, Disableable, Icon, Sizable, WindowExt as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -10,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use crate::app::{Act, Choice, Conv, Gray, Kinds, Tab, plainly, reading_dir};
 use crate::brands;
+use crate::connect::OFFERS;
 use crate::dither::{self, Moves, Paint};
 use crate::engine::query;
 use crate::icons::GIcon;
@@ -52,10 +56,31 @@ pub enum Account {
     Remove(String, String),
     Stay,
     Add(String),
+    Provider,
     Hide(String),
     Reveal,
     Emails(bool),
     Again(String, String),
+}
+
+fn account_name(typed: &str, taken: &[String]) -> Result<String, String> {
+    let name = typed.split_whitespace().collect::<Vec<_>>().join("-");
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
+    if name.is_empty() {
+        return Err("Type a name for this account.".into());
+    }
+    if name.len() > 40
+        || !name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        || !name.chars().all(plain)
+    {
+        return Err(
+            "Use up to 40 letters, numbers, - or _, starting with a letter or number.".into(),
+        );
+    }
+    if name == "default" || taken.iter().any(|t| t.eq_ignore_ascii_case(&name)) {
+        return Err(format!("There is already an account called {name}."));
+    }
+    Ok(name)
 }
 
 fn rows(value: &Value) -> impl Iterator<Item = &Value> {
@@ -434,7 +459,12 @@ impl Gray {
         let flag = |key: &'static str| self.prefs.flag(&["usage", key], true);
         let mut out = v_flex().child(row(
             "Subscription use",
-            self.switch("Subscription use", vec!["usage", "shown"], flag("shown"), cx),
+            self.switch(
+                "Subscription use",
+                vec!["usage", "shown"],
+                flag("shown"),
+                cx,
+            ),
             ink,
         ));
         for provider in &self.accounts.list {
@@ -838,9 +868,11 @@ impl Gray {
                 let act = Act::Set(vec!["accounts", "emails"], Some(json!(on)));
                 return self.act(act, window, cx);
             }
-            Account::Add(id) => {
-                let line = format!("gray {id} account add ");
-                return self.type_in_terminal(line, window, cx);
+            Account::Add(id) => return self.ask_account(id, window, cx),
+            Account::Provider => {
+                self.picker = None;
+                self.open_picker(Kinds::Models, window, cx);
+                return self.show_lane(OFFERS.into(), window, cx);
             }
             Account::Again(id, label) => {
                 let label = remote::quote(&label);
@@ -890,6 +922,44 @@ impl Gray {
         })
         .detach();
         cx.notify();
+    }
+
+    fn ask_account(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let provider = self.accounts.list.iter().find(|p| p["id"] == id.as_str());
+        let Some(provider) = provider else { return };
+        let title = format!("Add a {} account", named(provider));
+        let taken: Vec<String> = rows(&provider["accounts"])
+            .map(|a| text_of(a, "label"))
+            .collect();
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("work"));
+        let me = cx.weak_entity();
+        let field = input.clone();
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let (me, id, field) = (me.clone(), id.clone(), field.clone());
+            let taken = taken.clone();
+            alert
+                .confirm()
+                .title(title.clone())
+                .description("Give it a name so you can tell your accounts apart. Gray then opens the sign-in in the terminal.")
+                .child(Input::new(&field))
+                .ok_text("Sign in")
+                .on_ok(move |_, window, cx| {
+                    let typed = field.read(cx).value().to_string();
+                    let label = match account_name(&typed, &taken) {
+                        Ok(label) => label,
+                        Err(why) => {
+                            crate::app::complain(why, window, cx);
+                            return false;
+                        }
+                    };
+                    let line = format!("gray {id} account add {label}\r");
+                    let _ = me.update(cx, |this, cx| this.type_in_terminal(line, window, cx));
+                    true
+                })
+        });
+        window.defer(cx, move |window, cx| {
+            input.update(cx, |input, cx| input.focus(window, cx));
+        });
     }
 
     fn serving(&self, id: &str) -> Option<String> {
@@ -1006,7 +1076,6 @@ impl Gray {
         let pinned = provider["pinned"] == true;
         let order = text_of(provider, "strategy");
         let ahead = rows(&provider["strategies"]).any(|s| s == "auto");
-        let addable = provider["add"] == true;
         let emails = self.prefs.emails();
         let mut hideable = vec![(named(provider), id.clone())];
         let shown: Vec<&Value> = rows(&provider["accounts"])
@@ -1050,10 +1119,6 @@ impl Gray {
                             .item(by("Use in order", "fill_first"))
                             .item(by("Use least used first", "least_used"))
                     });
-                let menu = menu.when(addable, |menu| {
-                    menu.separator()
-                        .item(item("Add account".into(), Account::Add(id.clone())))
-                });
                 let menu = hideable.iter().fold(menu.separator(), |menu, (name, key)| {
                     menu.item(item(
                         format!("Hide {name}").into(),
@@ -1234,6 +1299,20 @@ impl Gray {
         for account in shown {
             out = out.child(self.account_row(provider, account, ink, cx));
         }
+        if all > 0 && provider["add"] == true {
+            let add = Account::Add(id.clone());
+            out = out.child(
+                h_flex().pt(ink.gap(8.)).child(
+                    Button::new(SharedString::from(format!("accounts-more-{id}")))
+                        .small()
+                        .icon(GIcon::Plus)
+                        .label("Add account")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.act(Act::Account(add.clone()), window, cx)
+                        })),
+                ),
+            );
+        }
         (Some(out), hidden)
     }
 
@@ -1323,6 +1402,18 @@ impl Gray {
             out = out.children(group);
             hidden += more;
         }
+        out = out.when(!self.accounts.list.is_empty(), |s| {
+            s.child(
+                h_flex().pt(ink.gap(28.)).child(
+                    Button::new("accounts-provider")
+                        .icon(GIcon::Plus)
+                        .label("Connect another provider")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.act(Act::Account(Account::Provider), window, cx)
+                        })),
+                ),
+            )
+        });
         out = out
             .children(self.reveal(hidden, ink, cx))
             .children(self.api_keys(ink, cx));
