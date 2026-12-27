@@ -4,7 +4,6 @@ use std::time::{Duration, Instant, SystemTime};
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Icon, h_flex};
-use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
