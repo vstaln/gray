@@ -4530,23 +4530,46 @@ impl Gray {
         dock
     }
 
+    fn logo_width(&self) -> f32 {
+        if self.tall < 600. { 112. } else { 160. }
+    }
+
     fn conversation(&mut self, side: usize, cx: &mut Context<Self>) -> AnyElement {
         let ink = ink(cx);
         let conv = self.conv_at(side);
         if conv.loading {
-            return div()
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(match self.prefs.flag(&["loading_logo"], true) {
-                    true => {
-                        let width = (self.tall * 0.3).clamp(96., 220.);
-                        let logo = crate::intro::logo_color(&ink, cx);
-                        crate::intro::loading_mark(width, logo)
-                    }
-                    false => spinner(ink.mute).into_any_element(),
+            let mark = match self.prefs.flag(&["loading_logo"], true) {
+                true => {
+                    let logo = crate::intro::logo_color(&ink, cx);
+                    crate::intro::loading_mark(self.logo_width(), logo)
+                }
+                false => spinner(ink.mute).into_any_element(),
+            };
+            let held = v_flex()
+                .w_full()
+                .max_w(px(self.prefs.width().1))
+                .invisible()
+                .when(self.prefs.shows("folder"), |s| {
+                    s.child(self.whereabouts(side, cx))
                 })
+                .child(self.dock(side, cx));
+            return v_flex()
+                .flex_1()
+                .min_h_0()
+                .overflow_hidden()
+                .items_center()
+                .px(px(20.))
+                .pb(px(20.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(mark),
+                )
+                .child(held)
                 .into_any_element();
         }
         let talk = &self.talks[side];
@@ -4578,7 +4601,7 @@ impl Gray {
         let logo = depart
             .filter(|_| self.prefs.shows("logo") && !self.paired() && self.tall >= 480.)
             .map(|depart| {
-                let width = if self.tall < 600. { 112. } else { 160. };
+                let width = self.logo_width();
                 let color = crate::intro::logo_color(&ink, cx);
                 div()
                     .absolute()
@@ -4776,7 +4799,7 @@ impl Gray {
                     .when(
                         self.prefs.shows("logo") && !self.paired() && self.tall >= 480.,
                         |s| {
-                            let width = if self.tall < 600. { 112. } else { 160. };
+                            let width = self.logo_width();
                             let chat = self.play_intro.then(|| self.conv_at(side).key);
                             let logo = crate::intro::logo_color(&ink, cx);
                             s.child(crate::intro::welcome_mark(width, logo, chat))
