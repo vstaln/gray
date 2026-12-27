@@ -367,6 +367,7 @@ fn defaults() -> Map<String, Value> {
         "notify_after": 0,
         "isolate": false,
         "editor": "auto",
+        "search": "duckduckgo",
         "warn_cold": true,
         "keep_awake": true,
         "loading_logo": true,
@@ -474,8 +475,7 @@ pub struct Prefs {
 
 impl Prefs {
     pub fn load() -> Result<Self, String> {
-        let mut own = read_object(&path())?;
-        modernise(&mut own);
+        let own = read_object(&path())?;
         let mut problem = None;
         let mut base = Map::new();
         if let Some(name) = own.get("look").and_then(Value::as_str) {
@@ -484,10 +484,7 @@ impl Prefs {
                 _ => Err(format!("There is no look called {name}.")),
             };
             match found {
-                Ok(look) => {
-                    base = look;
-                    modernise(&mut base);
-                }
+                Ok(look) => base = look,
                 Err(e) => problem = Some(e),
             }
         }
@@ -705,6 +702,10 @@ impl Prefs {
         self.at(&["notify_after"]).as_u64().unwrap_or_default()
     }
 
+    pub fn search(&self) -> &'static str {
+        self.word(&["search"], &["duckduckgo", "google", "bing"])
+    }
+
     pub fn editor(&self) -> &str {
         self.at(&["editor"]).as_str().unwrap_or("auto")
     }
@@ -720,14 +721,11 @@ impl Prefs {
         };
         let known = ids("known");
         let mut met = known.clone().unwrap_or_default();
-        if known.is_none() && !items.iter().any(|i| i == "plugins") {
-            items.push("plugins".into());
-        }
         for page in pages::all() {
             if met.contains(&page.id) {
                 continue;
             }
-            if !items.contains(&page.id) {
+            if known.is_some() && !items.contains(&page.id) {
                 items.push(page.id.clone());
             }
             met.push(page.id);
@@ -931,16 +929,6 @@ pub fn theme_key(dark: bool) -> &'static str {
 
 pub fn colors_key(dark: bool) -> &'static str {
     if dark { "dark_colors" } else { "light_colors" }
-}
-
-fn modernise(map: &mut Map<String, Value>) {
-    let Some(open) = map.remove("open_steps").and_then(|v| v.as_bool()) else {
-        return;
-    };
-    for key in ["thinking", "tools"] {
-        map.entry(key)
-            .or_insert_with(|| json!(if open { "open" } else { "folded" }));
-    }
 }
 
 fn put(map: &mut Map<String, Value>, at: &[&str], value: Option<Value>) {

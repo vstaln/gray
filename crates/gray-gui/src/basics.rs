@@ -197,6 +197,21 @@ impl Gray {
                 )
             }))
             .child(row(
+                "Search the web with",
+                self.options(
+                    vec!["search"],
+                    self.prefs.search(),
+                    &[
+                        ("DuckDuckGo", "duckduckgo"),
+                        ("Google", "google"),
+                        ("Bing", "bing"),
+                    ],
+                    ink,
+                    cx,
+                ),
+                ink,
+            ))
+            .child(row(
                 "Warn before sending a large chat again",
                 self.switch(
                     "Warn before sending a large chat again",

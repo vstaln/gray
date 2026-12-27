@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use crate::b64;
 use crate::cdp::{Cdp, CdpMsg};
 use crate::icons::GIcon;
-use crate::prefs::{read_object, write_object};
+use crate::prefs::{Prefs, read_object, write_object};
 use crate::stage;
 use crate::theme::{ink, px};
 
@@ -367,7 +367,12 @@ fn address(typed: &str) -> Result<String, &'static str> {
         return Ok(text.into());
     }
     let search = || {
-        let mut url = String::from("https://duckduckgo.com/?q=");
+        let engine = Prefs::load().map_or("duckduckgo", |prefs| prefs.search());
+        let mut url = String::from(match engine {
+            "google" => "https://www.google.com/search?q=",
+            "bing" => "https://www.bing.com/search?q=",
+            _ => "https://duckduckgo.com/?q=",
+        });
         for byte in text.bytes() {
             match byte {
                 b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {

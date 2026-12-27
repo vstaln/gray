@@ -128,6 +128,7 @@ alone.
 | `notify_after` | how many seconds a reply must take before you are told it finished; failures and questions always tell you | `0` |
 | `isolate` | start new chats in a Git project in their own worktree | `false` |
 | `editor` | the program files and folders open in, such as `zed`, `cursor` or `code`; `auto` uses `$VISUAL`, `$EDITOR` or the computer's default | `auto` |
+| `search` | where words typed in the browser pane's address bar are searched: `duckduckgo`, `google` or `bing` | `duckduckgo` |
 | `usage.shown` | show how much of your subscription is left: in the context card, and in the message box when under 20% is left | `true` |
 | `usage.limits` | which limit to show, by provider, e.g. `{"claude": "five_hour"}`; the lowest one otherwise | `{}` |
 | `usage.count` | `left` or `used` | `left` |
@@ -349,9 +350,6 @@ the steps of the last turn. Ctrl+Shift+O shows every step in the chat, or folds
 them all if any are open.
 A plugin's message box action is `plugin.<plugin>.<id>` and starts out on the
 key it has in the terminal. The plugin supplies its button's name and icon.
-
-An older `open_steps: true` still works and means `open` for both `thinking` and
-`tools`. The next change made in Settings writes it in the new form.
 
 ### Find in a chat
 
