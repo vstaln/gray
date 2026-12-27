@@ -365,6 +365,7 @@ pub enum Kinds {
     History,
     Stash,
     Extra,
+    Move,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -402,6 +403,8 @@ pub enum Act {
     Main,
     Repo(PathBuf),
     AddFolder(PathBuf),
+    Move(String),
+    BrowseMove,
     DropFolder(PathBuf),
     BrowseExtra,
     Open(String),
@@ -1986,6 +1989,7 @@ impl Gray {
             "browser" => Act::Pane("browser"),
             "jobs" => Act::Pane("jobs"),
             "add-folder" => Act::Pick(Kinds::Extra),
+            "move-chat" if !self.home && self.settings.is_none() => Act::Pick(Kinds::Move),
             "setup" => return self.ask_setup(self.conv().cwd.clone(), window, cx),
             "usage" => {
                 self.detail = self.conv().usage.known().then_some(self.at);
@@ -4049,23 +4053,29 @@ impl Gray {
                     .take(200)
                     .map(|(_, c)| c.clone())
                     .collect();
-                let extra = picker.kind == Kinds::Extra;
-                if (extra || picker.kind == Kinds::Folders && near)
+                let kind = picker.kind;
+                if (matches!(kind, Kinds::Extra | Kinds::Move) || kind == Kinds::Folders && near)
                     && let Some(path) = typed_folder(query)
                 {
-                    let same = |c: &Choice| matches!(&c.act, Act::Folder(p) | Act::AddFolder(p) if *p == path);
+                    let detail = path.display().to_string();
+                    let same = |c: &Choice| match &c.act {
+                        Act::Folder(p) | Act::AddFolder(p) => *p == path,
+                        Act::Move(to) => *to == detail,
+                        _ => false,
+                    };
                     picker.shown.retain(|c| !same(c));
                     picker.shown.insert(
                         0,
                         Choice {
                             icon: GIcon::Folder,
                             title: folder_name(&path),
-                            detail: path.display().to_string(),
                             group: "",
-                            act: match extra {
-                                true => Act::AddFolder(path),
-                                false => Act::Folder(path),
+                            act: match kind {
+                                Kinds::Extra => Act::AddFolder(path),
+                                Kinds::Move => Act::Move(detail.clone()),
+                                _ => Act::Folder(path),
                             },
+                            detail,
                         },
                     );
                 }
@@ -4136,6 +4146,12 @@ impl Gray {
                 Act::Pick(Kinds::Models),
             ),
             choice(GIcon::Plus, "/new", "New chat", Act::New),
+            choice(
+                GIcon::Folder,
+                "/cd",
+                "Move this chat to another folder",
+                Act::Pick(Kinds::Move),
+            ),
             choice(
                 GIcon::Inbox,
                 "/resume",
@@ -4239,6 +4255,22 @@ impl Gray {
                 let mut out = self.folder_choices();
                 out.retain(|c| !matches!(&c.act, Act::Folder(p) if worktree::of(p).is_some()));
                 out
+            }
+            Kinds::Move => {
+                let now = &self.conv().cwd;
+                self.folder_choices()
+                    .into_iter()
+                    .filter_map(|c| {
+                        let act = match c.act {
+                            Act::Folder(p) if !remote::far(&p) && p != *now => {
+                                Act::Move(p.display().to_string())
+                            }
+                            Act::Browse | Act::Machine(_) => Act::BrowseMove,
+                            _ => return None,
+                        };
+                        Some(Choice { act, ..c })
+                    })
+                    .collect()
             }
             Kinds::Extra => {
                 let project = worktree::project_of(&self.conv_at(0).cwd);
@@ -4884,6 +4916,7 @@ impl Gray {
                 Kinds::Efforts => "Effort",
                 Kinds::Folders => "Folder",
                 Kinds::Extra => "Folder to add",
+                Kinds::Move => "Move this chat to",
                 Kinds::Branches => "Branch",
                 Kinds::Machines => "user@host",
                 Kinds::Roam => "Folder on the machine",
@@ -5192,7 +5225,9 @@ impl Gray {
                 self.reread(key, cx);
             }
             Act::Browse => self.browse(true, window, cx),
-            Act::BrowseExtra => self.browse_extra(window, cx),
+            Act::BrowseExtra => self.browse_extra(false, window, cx),
+            Act::BrowseMove => self.browse_extra(true, window, cx),
+            Act::Move(to) => return self.move_chat(&to, window, cx),
             Act::Repo(top) => self.repo_picked(top, cx),
             Act::AddFolder(folder) => self.set_folder(folder, true, window, cx),
             Act::DropFolder(folder) => self.set_folder(folder, false, window, cx),
@@ -5599,7 +5634,7 @@ impl Gray {
         .detach();
     }
 
-    fn browse_extra(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn browse_extra(&mut self, moves: bool, window: &mut Window, cx: &mut Context<Self>) {
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -5611,7 +5646,10 @@ impl Gray {
             let _ = this.update_in(cx, |this, window, cx| match picked {
                 Ok(Ok(Some(paths))) => {
                     if let Some(folder) = paths.into_iter().next() {
-                        this.set_folder(folder, true, window, cx);
+                        match moves {
+                            true => this.move_chat(&folder.display().to_string(), window, cx),
+                            false => this.set_folder(folder, true, window, cx),
+                        }
                     }
                 }
                 Ok(Err(_)) => complain(
@@ -5620,6 +5658,74 @@ impl Gray {
                     cx,
                 ),
                 _ => {}
+            });
+        })
+        .detach();
+    }
+
+    fn move_chat(&mut self, to: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let conv = self.conv();
+        let (key, from) = (conv.key, conv.cwd.clone());
+        let (busy, session) = (
+            conv.running || !conv.jobs.shown().is_empty(),
+            conv.session.clone(),
+        );
+        if remote::far(&from) {
+            return complain(remote::NOT_YET.into(), window, cx);
+        }
+        let to = to.trim().trim_matches(['"', '\'']);
+        let place = match to.starts_with('~') {
+            true => typed_folder(to),
+            false => from.join(to).canonicalize().ok().filter(|p| p.is_dir()),
+        };
+        let Some(place) = place else {
+            return complain(format!("There is no folder at {to}."), window, cx);
+        };
+        if place == from {
+            let said = format!("This chat is already in {}.", folder_name(&place));
+            return complain(said, window, cx);
+        }
+        let Some(session) = session.filter(|_| !self.conv().blank()) else {
+            return self.act(Act::Folder(place), window, cx);
+        };
+        if self.refuse(key, "Move it", window, cx) {
+            return;
+        }
+        if busy {
+            let said = "Wait for Gray to finish, or stop it, before you move this chat.";
+            return complain(said.into(), window, cx);
+        }
+        if let Some(conv) = self.by_key(key) {
+            conv.release();
+        }
+        let ask = json!({"type": "relocate", "session": session, "cwd": place});
+        let task = cx
+            .background_executor()
+            .spawn(async move { query(&home(), &[ask]) });
+        cx.spawn_in(window, async move |this, cx| {
+            let said = task.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let trouble = match &said {
+                    Ok((_, answers)) if answers[0]["ok"] == true => None,
+                    Ok((_, answers)) => Some(text_of(&answers[0], "error")),
+                    Err(e) => Some(e.clone()),
+                };
+                if let Some(why) = trouble {
+                    complain(format!("This chat could not be moved: {why}"), window, cx);
+                    return this.reread(key, cx);
+                }
+                if let Some(row) = this.sessions.iter_mut().find(|s| s.id == session) {
+                    row.cwd = place.clone();
+                }
+                if let Some(conv) = this.by_key(key).filter(|c| c.engine.is_none()) {
+                    conv.cwd = place.clone();
+                }
+                let said = format!("Moved to {}.", folder_name(&place));
+                window.push_notification(Notification::new().message(said), cx);
+                this.refresh_changes(cx);
+                this.save_window(cx);
+                this.refresh_sessions(cx);
+                this.reread(key, cx);
             });
         })
         .detach();

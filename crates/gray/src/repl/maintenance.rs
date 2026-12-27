@@ -87,14 +87,16 @@ pub(crate) async fn handle_restart(tui: &TuiOpt) {
 pub(crate) async fn restart_with(tui: &TuiOpt, resume: bool, cwd: Option<&std::path::Path>) {
     let shared = tui.as_ref().map(|(s, _)| s);
 
-    match restart_gateway().await {
-        GatewayRestart::Restarted(line) => super::say(shared, &line),
-        GatewayRestart::NotRunning => {
-            super::say(shared, "gateway is not running — nothing to restart there")
-        }
-        GatewayRestart::Skipped => super::say(shared, "gateway: skipped (scratch GRAY_HOME)"),
-        GatewayRestart::Failed(e) => {
-            super::say_err(shared, &format!("gateway restart failed: {e}"))
+    if cwd.is_none() {
+        match restart_gateway().await {
+            GatewayRestart::Restarted(line) => super::say(shared, &line),
+            GatewayRestart::NotRunning => {
+                super::say(shared, "gateway is not running — nothing to restart there")
+            }
+            GatewayRestart::Skipped => super::say(shared, "gateway: skipped (scratch GRAY_HOME)"),
+            GatewayRestart::Failed(e) => {
+                super::say_err(shared, &format!("gateway restart failed: {e}"))
+            }
         }
     }
 
@@ -118,12 +120,24 @@ pub(crate) async fn restart_with(tui: &TuiOpt, resume: bool, cwd: Option<&std::p
     };
     let resumed = args.first().map(|a| a == "resume").unwrap_or(false);
 
+    if resume
+        && let Some(cwd) = cwd
+        && let Some(id) = crate::host::live_session()
+        && let Some(root) = crate::session_store::default_root()
+    {
+        let store = crate::session_store::JsonlSessionStore::new(root);
+        let id = crate::session_store::SessionId::new(id);
+        if let Err(e) = store.relocate(&id, cwd).await {
+            return super::say_err(shared, &format!("could not move this chat: {e}"));
+        }
+    }
+
     let _ = crossterm::terminal::disable_raw_mode();
     super::restore_viewport(shared);
-    let line = if resumed {
-        "\r\nrestarting Gray (new build, same conversation)…\r\n"
-    } else {
-        "\r\nrestarting Gray (new build)…\r\n"
+    let line = match (cwd, resumed) {
+        (Some(cwd), _) => format!("\r\nmoving to {}…\r\n", cwd.display()),
+        (None, true) => "\r\nrestarting Gray (new build, same conversation)…\r\n".into(),
+        (None, false) => "\r\nrestarting Gray (new build)…\r\n".into(),
     };
     print!("{line}");
     use std::io::Write as _;

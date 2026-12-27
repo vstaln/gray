@@ -52,6 +52,7 @@ turn, `{"steered": true}` if the running turn consumed them, or
 | `status` | — | session/model/context/usage snapshot, `turn_in_flight`, `queued_inputs`, `cache_ttl_ms`, `cache_left_ms`, `statuses` |
 | `list_sessions` | `all?`, `limit?` | saved sessions for this cwd, newest first |
 | `history` | `session?` | a saved session as ordered `items` (`user`, `thinking`, `text`, `tool`, `relay`, `report`, `notice`, `compacted`, `turn_end` with `interrupted` when the turn was stopped), compacted turns included, with your `context_window?`, `cache_ttl_ms` and `cache_left_ms`; reads the file without opening the session |
+| `relocate` | `session`, `cwd` | makes `cwd` the folder a saved session belongs to; close the session first, then reopen it there |
 | `resume` | `session`, `last?`, `all?` | `/resume` through the real handler |
 | `rewind` | `text`, `skip?`, `files?`, `ask?` | `/undo` back to a chosen message, dropping it and everything after it; see Rewind |
 | `jobs` | — | running background jobs and what plugins are watching, also during a turn: `jobs` = `[{id, command, elapsed_ms, stopping, log?, output, title?, status?}]`, where a watch has a `title` and the key of the `statuses` entry that counts it, `command` is the shell line without setup steps and `output` is the end of the log |

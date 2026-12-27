@@ -49,6 +49,8 @@ fn route(line: &str, known: &[(String, String)]) -> Option<Route> {
         "models" | "model" | "provider" if bare => Route::Window(Act::Pick(Kinds::Models)),
         "effort" if bare => Route::Window(Act::Run("effort")),
         "theme" if bare => Route::Window(Act::Run("theme")),
+        "cd" if bare => Route::Window(Act::Pick(Kinds::Move)),
+        "cd" => Route::Window(Act::Move(line.trim_start()[name.len()..].trim().into())),
         "fork" if bare => Route::Window(Act::Run("fork-chat")),
         "copy" if bare => Route::Window(Act::Run("copy-chat")),
         "export" if bare => Route::Window(Act::Run("export-chat")),

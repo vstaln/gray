@@ -764,6 +764,7 @@ pub async fn run_stdio_mode(
         let _ = crate::plugin_status::ensure_boot(Some(crate::host::default_handler(cwd.clone())));
     }
     crate::host::set_repl_active(true);
+    crate::host::pin_folder();
 
     let mut sess = Session::new(config.model.is_none(), config.reasoning_hidden());
     let tui: repl::TuiOpt = None;
@@ -995,6 +996,10 @@ pub async fn run_stdio_mode(
                     }
                     Some(Request::ListSessions) => requests::list_sessions(&v, &id).await,
                     Some(Request::History) => requests::history(&sess, config, &v, &id).await,
+                    Some(Request::Relocate) => {
+                        requests::relocate(&v, &id).await;
+                        Ok(())
+                    }
                     Some(Request::Resume) => {
                         requests::resume(&mut sess, config, &cwd, &tui, &v, &id).await;
                         Ok(())

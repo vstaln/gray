@@ -374,6 +374,11 @@ pub(crate) struct Restart {
 }
 
 static RESTART: Mutex<Option<Restart>> = Mutex::new(None);
+static FOLDER_PINNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn pin_folder() {
+    FOLDER_PINNED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
 
 pub(crate) fn set_repl_active(on: bool) {
     REPL_ACTIVE.store(on, std::sync::atomic::Ordering::Relaxed);
@@ -394,6 +399,9 @@ fn request_restart(params: &serde_json::Value) -> serde_json::Value {
         .unwrap_or(true);
     let cwd = match str_param(params, "cwd") {
         "" => None,
+        _ if FOLDER_PINNED.load(std::sync::atomic::Ordering::Relaxed) => {
+            return serde_json::json!({"error": "host/restart: this session cannot change folder"});
+        }
         dir => {
             let dir = std::path::PathBuf::from(dir);
             if !dir.is_absolute() || !dir.is_dir() {

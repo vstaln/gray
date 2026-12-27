@@ -55,7 +55,7 @@ const fn command(
 
 pub const DENSITIES: [(&str, f32); 3] = [("Compact", 0.75), ("Normal", 1.), ("Roomy", 1.3)];
 
-pub const COMMANDS: [Command; 51] = [
+pub const COMMANDS: [Command; 52] = [
     command("main", "Open General chat", "", GIcon::Message),
     command("inbox", "Open Activity", "secondary-i", GIcon::Inbox),
     command("search", "Search", "secondary-k", GIcon::Search),
@@ -121,6 +121,7 @@ pub const COMMANDS: [Command; 51] = [
     command("copy-chat", "Copy chat", "", GIcon::Copy),
     command("export-chat", "Export chat", "", GIcon::FileText),
     command("fork-chat", "Fork chat", "", GIcon::Branch),
+    command("move-chat", "Move chat to a folder", "", GIcon::Folder),
     command("jobs", "Background jobs", "", GIcon::Working),
     command(
         "background",
@@ -155,7 +156,7 @@ pub fn group(id: &str) -> usize {
     match id {
         "main" | "inbox" | "search" | "new" | "close" | "reopen" | "next-tab" | "previous-tab"
         | "next" | "previous" | "find" | "history" | "undo" | "copy-chat" | "export-chat"
-        | "fork-chat" | "steps" | "fold-steps" => 0,
+        | "fork-chat" | "move-chat" | "steps" | "fold-steps" => 0,
         "folder" | "model" | "effort" | "accounts" | "stash" | "stashed" | "stop" | "jobs"
         | "background" | "subagents" => 1,
         id if COMMANDS.iter().any(|c| c.id == id) => 2,

@@ -14,6 +14,7 @@ pub(crate) enum Request {
     Status,
     ListSessions,
     History,
+    Relocate,
     Resume,
     Rewind,
     Jobs,
@@ -29,7 +30,7 @@ pub(crate) enum Request {
 }
 
 impl Request {
-    const ALL: [Request; 26] = [
+    const ALL: [Request; 27] = [
         Request::Prompt,
         Request::Command,
         Request::Steer,
@@ -44,6 +45,7 @@ impl Request {
         Request::Status,
         Request::ListSessions,
         Request::History,
+        Request::Relocate,
         Request::Resume,
         Request::Rewind,
         Request::Jobs,
@@ -128,6 +130,11 @@ impl Request {
                 "history",
                 "`session?`",
                 "a saved session as ordered `items` (`user`, `thinking`, `text`, `tool`, `relay`, `report`, `notice`, `compacted`, `turn_end` with `interrupted` when the turn was stopped), compacted turns included, with your `context_window?`, `cache_ttl_ms` and `cache_left_ms`; reads the file without opening the session",
+            ),
+            Request::Relocate => (
+                "relocate",
+                "`session`, `cwd`",
+                "makes `cwd` the folder a saved session belongs to; close the session first, then reopen it there",
             ),
             Request::Resume => (
                 "resume",
