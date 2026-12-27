@@ -304,7 +304,9 @@ fn offers(menu: PopupMenu, target: String, me: &WeakEntity<Gray>) -> PopupMenu {
         let (me, path) = (me.clone(), path.clone());
         menu = menu.item(
             PopupMenuItem::new("Add to message").on_click(move |_, window, cx| {
-                let _ = me.update(cx, |this, cx| this.attach(&[path.clone()], window, cx));
+                let _ = me.update(cx, |this, cx| {
+                    this.attach(std::slice::from_ref(&path), window, cx)
+                });
             }),
         );
     }

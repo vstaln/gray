@@ -4759,6 +4759,7 @@ impl Gray {
             })
             .child(
                 div()
+                    .relative()
                     .w_full()
                     .flex_1()
                     .min_h_0()
@@ -4766,6 +4767,12 @@ impl Gray {
                     .flex()
                     .items_center()
                     .justify_center()
+                    .child({
+                        let blank = self.float.blank.clone();
+                        canvas(move |area, _, _| blank.set(area), |_, _, _, _| {})
+                            .absolute()
+                            .size_full()
+                    })
                     .when(
                         self.prefs.shows("logo") && !self.paired() && self.tall >= 480.,
                         |s| {

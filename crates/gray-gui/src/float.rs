@@ -1,4 +1,6 @@
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -7,7 +9,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::json;
 
-use crate::app::Gray;
+use crate::app::{Gray, NARROW};
 use crate::icons::GIcon;
 use crate::jobs::Watched;
 use crate::lens::Easel;
@@ -77,6 +79,7 @@ pub struct Float {
     born: Instant,
     leaving: Option<Instant>,
     grab: Option<Grab>,
+    pub blank: Rc<Cell<Bounds<Pixels>>>,
 }
 
 impl Default for Float {
@@ -92,6 +95,7 @@ impl Default for Float {
             born: Instant::now(),
             leaving: None,
             grab: None,
+            blank: Rc::default(),
         }
     }
 }
@@ -169,23 +173,34 @@ impl Gray {
     fn room(&self, window: &Window) -> Bounds<Pixels> {
         let view = window.viewport_size();
         let top = gpui_kit::px(40. * scale());
-        let whole = Bounds::new(
-            point(gpui_kit::px(0.), top),
-            size(view.width, view.height - top),
-        );
-        if self.home || self.settings.is_some() {
+        let docked = self.sidebar && f32::from(view.width) / scale() >= NARROW;
+        let side = match docked {
+            true => px(self.sidebar_width),
+            false => gpui_kit::px(0.),
+        };
+        let left = match self.prefs.sidebar_left() {
+            true => side,
+            false => gpui_kit::px(0.),
+        };
+        let whole = Bounds::new(point(left, top), size(view.width - side, view.height - top));
+        if self.settings.is_some() || self.home && !self.boxed {
             return whole;
+        }
+        let least = gpui_kit::px(280. * scale());
+        let roomy = |area: &Bounds<Pixels>| area.size.width > least && area.size.height > least;
+        let blank = Some(self.float.blank.get()).filter(roomy).unwrap_or(whole);
+        if self.home {
+            return blank;
         }
         let chats = self.grid.slots().filter_map(|side| {
             let talk = self.talks.get(side)?;
             let area = talk.list.viewport_bounds();
             (!talk.rows.is_empty() && !area.is_empty()).then_some(area)
         });
-        let least = gpui_kit::px(280. * scale());
         chats
             .reduce(|all, one| all.union(&one))
-            .filter(|area| area.size.width > least && area.size.height > least)
-            .unwrap_or(whole)
+            .filter(roomy)
+            .unwrap_or(blank)
     }
 
     fn rest_at(&mut self, middle: Pair, window: &mut Window, cx: &mut Context<Self>) {
