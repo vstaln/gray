@@ -461,7 +461,7 @@ impl Gray {
                     .child(row("Wallpaper strength", steps, ink)),
             )
             .child(row(
-                "Change by itself",
+                "Switch to another wallpaper",
                 self.options(
                     vec!["art_every"],
                     self.prefs.art_every().0,

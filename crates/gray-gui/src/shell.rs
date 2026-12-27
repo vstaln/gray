@@ -619,11 +619,6 @@ fn deed(part: &Part) -> Option<(Verb, Vec<String>)> {
         }
         "git" => git(words),
         "kit" => kit(words),
-        "gray-comms" => {
-            let act = words.first().filter(|w| !w.starts_with('-'));
-            let name = act.map_or("Comms".into(), |w| title(&format!("comms {w}")));
-            some(Verb::Named(OTHERS), vec![name])
-        }
         _ if program.starts_with(|c: char| c.is_alphanumeric() || c == '_')
             && !program.contains(['=', '{', '}', '*', '"', '\'', ',']) =>
         {

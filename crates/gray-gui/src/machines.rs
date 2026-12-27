@@ -390,8 +390,12 @@ impl Gray {
                     Cure::Share => (GIcon::Check, format!("Copy my API keys to {name}")),
                     Cure::Skip => (GIcon::Folder, "Continue without them".into()),
                 };
+                let detail = match cure {
+                    Cure::Password | Cure::SignIn(_) => "Adds this computer's SSH key to it",
+                    _ => "",
+                };
                 let act = Act::Mend(name.clone(), cure.clone());
-                choice(icon, title, String::new(), act)
+                choice(icon, title, detail.into(), act)
             };
             return roam.cures.iter().map(offer).collect();
         };

@@ -220,8 +220,8 @@ fn clock(at: u64) -> Option<String> {
     let at = chrono::DateTime::from_timestamp(at as i64, 0)?.with_timezone(&chrono::Local);
     let far = at.signed_duration_since(chrono::Local::now()).num_hours() >= 24;
     let shown = match far {
-        true => at.format("on %b %-d at %-I:%M %p"),
-        false => at.format("at %-I:%M %p"),
+        true => at.format("on %b %-d at %H:%M"),
+        false => at.format("at %H:%M"),
     };
     Some(shown.to_string())
 }

@@ -10,11 +10,13 @@
 - **Plugin pages can open the terminal** with a `terminal` action, for setup that asks questions.
 - **More settings in the desktop app:** the editor files open in, how long a reply must take before you are notified, new chats that start in a worktree, and keeping the cache warm in idle chats.
 - **The desktop app offers to restart when a new build is installed** while it is open.
-- **The wallpaper can change by itself** every 15 minutes, hour or day in the desktop app. Settings > Appearance has the choice.
+- **The wallpaper can switch to another one** every 15 minutes, hour or day in the desktop app. Settings > Appearance has the choice.
 - **Right-click a file or link in a reply** in the desktop app to open it, open its folder, add it to your message or copy its path or address.
 - **Steps in the desktop app fold into one line that says what was done**, like `2 thoughts, 5 commands, 3 files read`. It opens in place, and a finished reply shows the same counts as icons; point at them for the full sentence. Tools are folded by default, and Settings can list them instead.
 - **Files named in a reply are links in the desktop app,** in plain text and in code quotes. A name is looked for in the chat's folder, in every folder the same reply mentions and in Downloads. Code, text and pictures open in the side pane, at the line if one was given, and Office documents open in their own app.
 - **The desktop app shows which files a reply changed** and can undo them after asking.
+- **Choose what the desktop app's browser pane searches with:** DuckDuckGo, Google or Bing.
+- **Context size is a slider** in the desktop app. Click the context meter to set how much a chat holds before it is compacted.
 - **Snooze a chat in the desktop app** until later today, tomorrow or next week.
 - **Set a half-written message aside with Ctrl+S** and bring it back later, even after a restart.
 - **Open a project or file in your editor,** and add selected command output to your message.
