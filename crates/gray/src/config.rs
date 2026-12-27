@@ -424,6 +424,28 @@ impl Config {
     }
 }
 
+static BORROWED: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
+
+pub fn borrows(cli: &Cli) -> bool {
+    let set = |name: &str| nonempty(std::env::var(name).ok().as_deref()).is_some();
+    cli.provider.is_some()
+        || cli.base_url.is_some()
+        || cli.api_key.is_some()
+        || ["GRAY_BASE_URL", "GRAY_API_KEY", "GRAY_PROVIDER_ID"]
+            .into_iter()
+            .any(set)
+}
+
+pub fn borrow_connection(config: &Config) {
+    let _ = BORROWED.set((config.base_url.clone(), config.provider_id.clone()));
+}
+
+pub(crate) fn is_borrowed(config: &Config) -> bool {
+    BORROWED
+        .get()
+        .is_some_and(|(url, id)| *url == config.base_url && *id == config.provider_id)
+}
+
 pub(crate) fn export_provider_env(config: &Config) {
     unsafe {
         if config.uses_plugin_credentials() {

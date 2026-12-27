@@ -219,14 +219,21 @@ impl Gray {
     pub fn job_panel(&self, cx: &mut Context<Self>) -> Option<Panel> {
         let job = self.float.job.as_ref()?;
         let ink = ink(cx);
-        let mark = match job.over {
-            true => Icon::new(GIcon::Check)
-                .size(px(14.))
-                .text_color(ink.add)
-                .into_any_element(),
+        let lost = !self.convs.iter().any(|c| c.key == job.key && c.ready);
+        let over = job.over || lost;
+        let mark = match over {
+            true => Icon::new(if job.over {
+                GIcon::Check
+            } else {
+                GIcon::Square
+            })
+            .size(px(14.))
+            .text_color(if job.over { ink.add } else { ink.mute })
+            .into_any_element(),
             false => view::spinner(ink.mute).into_any_element(),
         };
-        let time = match job.over {
+        let time = match over {
+            true if !job.over => "Stopped".to_string(),
             true => "Finished".to_string(),
             false => ran(job.elapsed),
         };
@@ -239,7 +246,7 @@ impl Gray {
             .child(div().min_w_0().truncate().child(job.name.clone()))
             .child(div().flex_none().text_color(ink.mute).child(time));
         let (key, id) = (job.key, job.id.clone());
-        let tools = div().flex_none().when(!job.over, |s| {
+        let tools = div().flex_none().when(!over, |s| {
             s.child(
                 Button::new("float-stop")
                     .ghost()

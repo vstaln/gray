@@ -341,7 +341,8 @@ impl Gray {
                 }),
             )
             .flex_none()
-            .h(ink.row(38.))
+            .h(ink.row(46.))
+            .line_height(relative(1.3))
             .px(px(12.))
             .gap(px(8.))
             .border_b(ink.edge)

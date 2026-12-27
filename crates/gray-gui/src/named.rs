@@ -118,6 +118,7 @@ fn words(text: &str) -> Vec<(Range<usize>, bool)> {
                 && line.len() - line.trim_start().len() >= 4
                 && !bare.starts_with(['-', '*', '+'])
                 && !bare.starts_with(|c: char| c.is_ascii_digit()) => {}
+            _ if bare.starts_with('[') && bare.contains("]:") => {}
             _ => spoken(line, start, &mut out),
         }
     }

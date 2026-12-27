@@ -57,6 +57,7 @@ mod pages;
 mod palette;
 mod parcel;
 mod paste;
+mod path;
 mod pictures;
 mod plugins;
 mod pr;
@@ -133,6 +134,7 @@ fn main() {
         }
         _ => {}
     }
+    path::widen();
     let folder = std::env::args()
         .nth(1)
         .map(PathBuf::from)

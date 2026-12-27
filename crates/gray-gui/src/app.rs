@@ -2211,6 +2211,12 @@ impl Gray {
     }
 
     fn update_gray(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if cfg!(target_os = "macos") {
+            let said =
+                "The newest Gray is downloading in your browser. Unzip it and replace the app.";
+            window.push_notification(Notification::new().message(said), cx);
+            return cx.open_url(&update::zip());
+        }
         if !self.busy.insert("update".into()) {
             return;
         }

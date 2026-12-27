@@ -185,6 +185,13 @@ pub(crate) fn drop_pending() {
     }
 }
 
+static CLOSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn close() {
+    CLOSED.store(true, std::sync::atomic::Ordering::SeqCst);
+    drop_pending();
+}
+
 pub fn shutdown() {
     let mut guard = SERVICE.lock().expect("ask service");
     if let Some(svc) = guard.take() {
@@ -232,6 +239,9 @@ pub async fn handle_ask(params: serde_json::Value) -> serde_json::Value {
         .lock()
         .expect("ask pending")
         .insert(id, PendingAsk { questions, tx });
+    if CLOSED.load(std::sync::atomic::Ordering::SeqCst) {
+        drop_pending();
+    }
 
     let drive_svc = svc.clone();
     let drive = tokio::spawn(async move {

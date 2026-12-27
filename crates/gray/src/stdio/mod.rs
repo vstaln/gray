@@ -901,6 +901,7 @@ pub async fn run_stdio_mode(
                 ),
             }
         }
+        crate::ask::close();
     });
     drop(tx);
 

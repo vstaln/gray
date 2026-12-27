@@ -16,6 +16,11 @@ pub fn programs() -> Vec<Option<SystemTime>> {
         .collect()
 }
 
+pub fn zip() -> String {
+    let arch = std::env::consts::ARCH;
+    format!("https://gray.alignment.id/dl/gray-gui-stable-{arch}-darwin.zip")
+}
+
 pub fn run() -> Result<bool, String> {
     let before = programs();
     let out = Command::new(engine::binary())

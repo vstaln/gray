@@ -1,5 +1,7 @@
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use flate2::read::GzDecoder;
 use gpui_kit::*;
@@ -41,13 +43,15 @@ fn among(path: &Path, kinds: &[&str]) -> bool {
 
 pub fn plays(path: &Path) -> bool {
     let fits = || path.metadata().is_ok_and(|m| m.len() <= LARGEST);
-    !remote::far(path)
-        && (among(path, &PLAYED) || among(path, &MODELS) && fits())
-        && browser::find().is_some()
+    !remote::far(path) && (among(path, &PLAYED) || among(path, &MODELS) && fits()) && shows()
+}
+
+fn shows() -> bool {
+    browser::find().is_some() && boxed() != Boxed::Snap
 }
 
 pub fn page(path: &Path) -> bool {
-    !remote::far(path) && among(path, &["html", "htm"]) && browser::find().is_some()
+    !remote::far(path) && among(path, &["html", "htm"]) && shows()
 }
 
 fn address(path: &Path) -> String {
@@ -86,23 +90,37 @@ pub fn label(url: &str) -> Option<String> {
     })
 }
 
-fn sandboxed() -> bool {
+#[derive(Clone, Copy, PartialEq)]
+enum Boxed {
+    No,
+    Flatpak,
+    Snap,
+}
+
+fn boxed() -> Boxed {
+    static KIND: OnceLock<Boxed> = OnceLock::new();
+    *KIND.get_or_init(kind)
+}
+
+fn kind() -> Boxed {
     let Some(browser) = browser::find().filter(|_| cfg!(target_os = "linux")) else {
-        return false;
+        return Boxed::No;
     };
     let real = browser.canonicalize().unwrap_or(browser);
     let mut head = Vec::new();
     let read = std::fs::File::open(&real).and_then(|f| f.take(4096).read_to_end(&mut head));
     let said = String::from_utf8_lossy(&head);
-    real.starts_with("/snap")
-        || real.ends_with("bin/snap")
-        || read.is_ok()
-            && said.starts_with("#!")
-            && ["flatpak", "/snap/"].iter().any(|n| said.contains(n))
+    let script = read.is_ok() && said.starts_with("#!");
+    let snap = real.starts_with("/snap") || real.ends_with("bin/snap");
+    match () {
+        _ if snap || script && said.contains("/snap/") => Boxed::Snap,
+        _ if script && said.contains("flatpak") => Boxed::Flatpak,
+        _ => Boxed::No,
+    }
 }
 
 fn reachable(path: &Path) -> std::io::Result<PathBuf> {
-    if path.starts_with(home()) || !sandboxed() {
+    if path.starts_with(home()) || boxed() == Boxed::No {
         return Ok(path.to_path_buf());
     }
     let dir = git::scratch().join("shown");
@@ -113,7 +131,10 @@ fn reachable(path: &Path) -> std::io::Result<PathBuf> {
 }
 
 fn modelled(path: &Path) -> std::io::Result<PathBuf> {
-    let dir = git::scratch().join("model");
+    let mut hasher = DefaultHasher::new();
+    path.hash(&mut hasher);
+    let own = format!("{:016x}", hasher.finish());
+    let dir = git::scratch().join("model").join(own);
     std::fs::create_dir_all(&dir)?;
     let mut viewer = Vec::new();
     GzDecoder::new(VIEWER).read_to_end(&mut viewer)?;
