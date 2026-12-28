@@ -81,8 +81,8 @@ impl Bytes {
 }
 
 fn own_path(said: &str) -> Option<PathBuf> {
-    match said.strip_prefix("~/") {
-        Some(rest) => Some(PathBuf::from(std::env::var_os("HOME")?).join(rest)),
+    match said.strip_prefix("~/").or_else(|| said.strip_prefix("~\\")) {
+        Some(rest) => Some(crate::user_home()?.join(rest)),
         None => Some(PathBuf::from(said)).filter(|p| p.is_absolute()),
     }
 }

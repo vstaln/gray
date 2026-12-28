@@ -18,6 +18,7 @@ pub const NOT_YET: &str = "This does not work yet for chats on another machine."
 const SPEAKS: u64 = 1;
 const GREETING: Duration = Duration::from_secs(20);
 const ANSWER: Duration = Duration::from_secs(90);
+#[cfg(unix)]
 const LONGEST_SOCKET: usize = 104;
 const SPARE: usize = 3;
 const TRIES: usize = 4;
@@ -135,7 +136,7 @@ fn place() -> Option<String> {
 }
 
 pub fn ssh(machine: &str) -> Command {
-    let mut ssh = Command::new("ssh");
+    let mut ssh = crate::command("ssh");
     ssh.arg("-T");
     for option in [
         "BatchMode=yes",
@@ -157,7 +158,7 @@ pub fn ssh(machine: &str) -> Command {
 
 pub fn hang_up(machine: &str) {
     let Some(path) = sharing() else { return };
-    let _ = Command::new("ssh")
+    let _ = crate::command("ssh")
         .args(["-o", &path, "-O", "exit", "--", machine])
         .stdin(Stdio::null())
         .stdout(Stdio::null())

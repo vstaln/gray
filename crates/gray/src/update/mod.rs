@@ -424,7 +424,11 @@ fn clean_stale_update_files() {
     };
     for entry in entries.flatten() {
         let name = entry.file_name();
-        if name == "gray.exe.old" || name == ".gray-new.exe" {
+        if name == "gray.exe.old"
+            || name == ".gray-new.exe"
+            || name == "gray-gui.exe.old"
+            || name == ".gray-gui-new.exe"
+        {
             let _ = std::fs::remove_file(entry.path());
         }
     }

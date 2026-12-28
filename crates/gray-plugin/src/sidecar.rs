@@ -316,7 +316,11 @@ const SIDECAR_LOG_MAX_BYTES: u64 = 10 * 1024 * 1024;
 
 fn sidecar_stderr(prog: &str) -> std::process::Stdio {
     use std::io::Write;
-    let Some(home) = std::env::var_os("HOME") else {
+    let Some(home) = std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(std::env::home_dir)
+    else {
         return std::process::Stdio::inherit();
     };
     let dir = std::path::Path::new(&home).join(".gray").join("logs");

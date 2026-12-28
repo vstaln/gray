@@ -247,12 +247,14 @@ pub(crate) fn job_card_lines(
         )
     });
     spans.push(Span::styled(format!("  {}", card.elapsed), dim));
-    let log = match std::env::var("HOME") {
-        Ok(home) if !home.is_empty() => card
-            .log
-            .strip_prefix(home.as_str())
-            .map_or_else(|| card.log.clone(), |rest| format!("~{rest}")),
-        _ => card.log.clone(),
+    let log = match gray_core::paths::user_home() {
+        Some(home) => {
+            let home = home.to_string_lossy();
+            card.log
+                .strip_prefix(home.as_ref())
+                .map_or_else(|| card.log.clone(), |rest| format!("~{rest}"))
+        }
+        None => card.log.clone(),
     };
     let body = vec![Line::from(vec![
         Span::styled("  log ", dim),

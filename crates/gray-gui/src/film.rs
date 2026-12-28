@@ -1,6 +1,6 @@
 use std::io::{Cursor, Read};
 use std::path::Path;
-use std::process::{Child, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdout, Stdio};
 
 use image::{DynamicImage, ImageFormat, RgbaImage};
 
@@ -46,7 +46,7 @@ fn run(path: &Path, before: &[&str], after: &[&str]) -> Option<Child> {
     let mut from = std::ffi::OsString::from("file:");
     from.push(path);
     PLAYERS.iter().find_map(|player| {
-        Command::new(player)
+        crate::command(player)
             .args([
                 "-nostdin",
                 "-v",

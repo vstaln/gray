@@ -637,6 +637,7 @@ pub(crate) fn read_line(
             _ => false,
         } {
             crate::presence::activity();
+            crate::host::note_user_input();
         }
         tui.home_reveal = None;
         if tui.intro_started.is_some() {

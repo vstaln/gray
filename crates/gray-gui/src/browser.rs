@@ -1,6 +1,6 @@
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -238,7 +238,7 @@ fn launch(binary: &Path, scale: f32, kept: &Kept) -> Result<Opened, String> {
     let extra = std::env::var("GRAY_GUI_BROWSER_ARGS").unwrap_or_default();
     let mut profile = std::ffi::OsString::from("--user-data-dir=");
     profile.push(&dir);
-    let child = Command::new(binary)
+    let child = crate::command(binary)
         .args([
             "--headless=new",
             "--enable-gpu",

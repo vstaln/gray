@@ -101,7 +101,7 @@ impl Drop for Link {
 
 fn stop(process: u32) {
     let _ = match cfg!(windows) {
-        true => Command::new("taskkill")
+        true => crate::command("taskkill")
             .args(["/F", "/PID", &process.to_string()])
             .spawn(),
         false => Command::new("kill").arg(process.to_string()).spawn(),

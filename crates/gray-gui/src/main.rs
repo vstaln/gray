@@ -1,4 +1,5 @@
 #![recursion_limit = "256"]
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod accounts;
 mod actions;
@@ -95,12 +96,26 @@ mod worktree;
 use gpui_kit::*;
 use std::path::PathBuf;
 
+pub fn user_home() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+        .or_else(std::env::home_dir)
+}
+
+pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut cmd = std::process::Command::new(program);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
+    cmd
+}
+
 pub fn data_dir() -> PathBuf {
     std::env::var_os("GRAY_GUI_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            std::env::var_os("HOME")
-                .map(PathBuf::from)
+            user_home()
                 .unwrap_or_else(|| PathBuf::from("."))
                 .join(".gray")
                 .join("gui")

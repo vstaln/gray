@@ -618,8 +618,9 @@ pub struct Gray {
     pub sign_ins: Vec<String>,
     pub command_args: HashMap<String, Vec<(String, String)>>,
     command_stamps: Vec<(PathBuf, Option<std::time::SystemTime>)>,
-    programs: Vec<Option<SystemTime>>,
-    rebuilt: Vec<Option<SystemTime>>,
+    programs: update::Stamps,
+    rebuilt: update::Stamps,
+    gui_update_pending: bool,
     pub unconfigured: bool,
     pub search: Entity<InputState>,
     pub look_name: Entity<InputState>,
@@ -732,7 +733,7 @@ pub fn complain(message: String, window: &mut Window, cx: &mut App) {
 }
 
 pub fn home() -> PathBuf {
-    std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from)
+    crate::user_home().unwrap_or_else(|| PathBuf::from(if cfg!(windows) { "." } else { "/" }))
 }
 
 pub fn folder_name(path: &Path) -> String {
@@ -1106,7 +1107,8 @@ impl Gray {
             command_args: HashMap::new(),
             command_stamps: prefs::command_stamps(),
             programs: update::programs(),
-            rebuilt: Vec::new(),
+            rebuilt: update::Stamps::default(),
+            gui_update_pending: false,
             left: None,
             unconfigured: false,
             search,
@@ -1253,6 +1255,8 @@ impl Gray {
                         cx.notify();
                     }
                     this.tell_rebuilt(programs, window, cx);
+                    this.recycle_stale(window, cx);
+                    this.maybe_auto_restart(window, cx);
                     let minute = model::now() / 60_000;
                     let turned = std::mem::replace(&mut this.minute, minute) != minute;
                     if turned {
@@ -1684,21 +1688,96 @@ impl Gray {
         }
     }
 
+    fn can_recycle(conv: &Conv) -> bool {
+        conv.engine.is_some()
+            && !remote::far(&conv.cwd)
+            && !conv.running
+            && !conv.halting
+            && conv.ask.is_none()
+            && conv.aside.is_none()
+            && conv.outbox.is_empty()
+            && conv.pending.is_empty()
+            && conv.queued.is_empty()
+            && !conv.jobs.lists("running")
+            && (!conv.worked || conv.session.is_some())
+    }
+
+    fn recycle_stale(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let keys: Vec<usize> = self
+            .convs
+            .iter()
+            .filter(|c| c.stale && Self::can_recycle(c))
+            .map(|c| c.key)
+            .collect();
+        for key in keys {
+            if let Some(conv) = self.by_key(key) {
+                conv.release();
+            }
+            if self.side_of(key).is_some() {
+                self.ensure_engine(key, window, cx);
+            }
+        }
+    }
+
+    fn mark_local_stale(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for conv in &mut self.convs {
+            if conv.engine.is_some() && !remote::far(&conv.cwd) {
+                conv.stale = true;
+            }
+        }
+        self.replug(window, cx);
+        self.load_catalog(cx);
+        self.load_commands(cx);
+        self.recycle_stale(window, cx);
+    }
+
+    fn maybe_auto_restart(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.gui_update_pending
+            || std::env::var_os("GRAY_GUI_NO_AUTO_RESTART").is_some()
+            || std::env::var_os("GRAY_GUI_STATE").is_some()
+            || self.busy.contains("update")
+            || self.settings.is_some()
+            || self.studio.is_some()
+            || self.asking.is_some()
+            || self.picker.is_some()
+            || self.command_picker.is_some()
+            || self.command_panel.is_some()
+            || self.undo.is_some()
+            || self.recall.is_some()
+            || self
+                .convs
+                .iter()
+                .any(|c| c.running || c.setup.is_some() || c.jobs.lists("running"))
+        {
+            return false;
+        }
+        self.gui_update_pending = false;
+        let _ = prefs::flush();
+        cx.restart();
+        true
+    }
+
     fn tell_rebuilt(
         &mut self,
-        programs: Vec<Option<SystemTime>>,
+        programs: update::Stamps,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let settled = self.rebuilt == programs;
         self.rebuilt = programs;
-        if settled
-            && self.rebuilt != self.programs
-            && self.rebuilt.iter().all(Option::is_some)
-            && !self.busy.contains("update")
-        {
-            self.programs.clone_from(&self.rebuilt);
-            self.offer_restart("Gray was updated.", window, cx);
+        if !settled || self.busy.contains("update") {
+            return;
+        }
+        if self.rebuilt.cli.is_some() && self.rebuilt.cli != self.programs.cli {
+            self.programs.cli = self.rebuilt.cli;
+            self.mark_local_stale(window, cx);
+        }
+        if self.rebuilt.gui.is_some() && self.rebuilt.gui != self.programs.gui {
+            self.programs.gui = self.rebuilt.gui;
+            self.gui_update_pending = true;
+            if !self.maybe_auto_restart(window, cx) {
+                self.offer_restart("Gray was updated.", window, cx);
+            }
         }
     }
 
@@ -2094,6 +2173,7 @@ impl Gray {
                     let said = "A chat is still working. Restart when it is done.";
                     return window.push_notification(Notification::new().message(said), cx);
                 }
+                let _ = prefs::flush();
                 return cx.restart();
             }
             "quit" => return cx.quit(),
@@ -2232,22 +2312,37 @@ impl Gray {
         }
         window.push_notification(Notification::new().message("Updating Gray."), cx);
         cx.notify();
+        let before = self.programs.clone();
         let task = cx.background_executor().spawn(async { update::run() });
         cx.spawn_in(window, async move |this, cx| {
             let done = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.busy.remove("update");
                 cx.notify();
-                let changed = match done {
-                    Ok(changed) => changed,
+                let after = match done {
+                    Ok(after) => after,
                     Err(e) => return complain(e, window, cx),
                 };
-                if !changed {
+                if after == before {
                     let said = Notification::new().message("Gray is up to date.");
                     return window.push_notification(said, cx);
                 }
-                this.programs = update::programs();
-                this.offer_restart("Gray was updated.", window, cx);
+                let cli_changed = after.cli.is_some() && after.cli != before.cli;
+                let gui_changed = after.gui.is_some() && after.gui != before.gui;
+                this.programs = after.clone();
+                this.rebuilt = after;
+                if cli_changed {
+                    this.mark_local_stale(window, cx);
+                }
+                if gui_changed {
+                    this.gui_update_pending = true;
+                    if !this.maybe_auto_restart(window, cx) {
+                        this.offer_restart("Gray was updated.", window, cx);
+                    }
+                } else {
+                    let said = Notification::new().message("Gray was updated.");
+                    window.push_notification(said, cx);
+                }
             });
         })
         .detach();
@@ -2328,12 +2423,11 @@ impl Gray {
 
     fn renew(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for conv in &mut self.convs {
-            conv.stale = conv.engine.is_some();
+            if conv.engine.is_some() && !remote::far(&conv.cwd) {
+                conv.stale = true;
+            }
         }
-        if self.convs.iter().any(|c| c.stale && c.worked) {
-            let said = "Chats already in use change after you restart Gray.";
-            self.offer_restart(said, window, cx);
-        }
+        self.recycle_stale(window, cx);
         self.load_catalog(cx);
     }
 
@@ -3130,7 +3224,7 @@ impl Gray {
         let Some(conv) = self.by_key(key) else {
             return false;
         };
-        if conv.stale && !conv.running && !conv.worked {
+        if conv.stale && Self::can_recycle(conv) {
             conv.release();
         }
         if conv.engine.is_some() {
@@ -6073,6 +6167,9 @@ impl Gray {
                 Some(line) => self.order(key, line, window, cx),
                 None => self.ask_model(key, next, window, cx),
             }
+        } else {
+            self.recycle_stale(window, cx);
+            self.maybe_auto_restart(window, cx);
         }
     }
 

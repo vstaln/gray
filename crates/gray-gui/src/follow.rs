@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::WindowExt;
@@ -49,7 +49,7 @@ pub fn unsent(why: String) -> String {
 }
 
 fn send(cwd: &Path, session: &str, text: &str, files: &[PathBuf]) -> Result<String, String> {
-    let mut command = Command::new(engine::binary());
+    let mut command = crate::command(engine::binary());
     command
         .args(["send", "--from", FROM])
         .env_remove("GRAY_SESSION_ID")

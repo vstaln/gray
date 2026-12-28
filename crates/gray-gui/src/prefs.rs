@@ -174,8 +174,8 @@ pub struct Shortcut {
 pub fn gray_home() -> PathBuf {
     std::env::var_os("GRAY_HOME").map_or_else(
         || {
-            std::env::var_os("HOME")
-                .map_or_else(|| PathBuf::from("."), PathBuf::from)
+            crate::user_home()
+                .unwrap_or_else(|| PathBuf::from("."))
                 .join(".gray")
         },
         PathBuf::from,

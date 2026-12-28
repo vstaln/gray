@@ -374,7 +374,42 @@ pub(crate) struct Restart {
 }
 
 static RESTART: Mutex<Option<Restart>> = Mutex::new(None);
+static AUTO_RESTART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static LAST_USER_INPUT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static FOLDER_PINNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn request_auto_restart() {
+    AUTO_RESTART.store(true, std::sync::atomic::Ordering::Release);
+    request_wake();
+}
+
+pub(crate) fn auto_restart_requested() -> bool {
+    AUTO_RESTART.load(std::sync::atomic::Ordering::Acquire)
+}
+
+pub(crate) fn clear_auto_restart() {
+    AUTO_RESTART.store(false, std::sync::atomic::Ordering::Release);
+}
+
+pub(crate) fn note_user_input() {
+    let ms = crate::turn_caps::process_start()
+        .elapsed()
+        .as_millis()
+        .min(u64::MAX as u128) as u64;
+    LAST_USER_INPUT_MS.store(ms.max(1), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn idle_input_ms() -> u64 {
+    let last = LAST_USER_INPUT_MS.load(std::sync::atomic::Ordering::Relaxed);
+    if last == 0 {
+        return u64::MAX;
+    }
+    let now = crate::turn_caps::process_start()
+        .elapsed()
+        .as_millis()
+        .min(u64::MAX as u128) as u64;
+    now.saturating_sub(last)
+}
 
 pub(crate) fn pin_folder() {
     FOLDER_PINNED.store(true, std::sync::atomic::Ordering::Relaxed);

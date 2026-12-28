@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffLineRange, DiffSide, DiffState};
@@ -39,7 +39,7 @@ pub enum Shown {
 }
 
 fn ignored(dir: &Path, names: &[String]) -> HashSet<String> {
-    let child = Command::new("git")
+    let child = crate::command("git")
         .arg("-C")
         .arg(dir)
         .args(["check-ignore", "-z", "--stdin"])

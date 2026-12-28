@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 use std::sync::Once;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -12,7 +12,7 @@ use crate::remote;
 pub type Marks = HashMap<String, u64>;
 
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new("git")
+    let out = crate::command("git")
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -57,7 +57,7 @@ pub fn branches(dir: &Path) -> Vec<(String, Option<PathBuf>)> {
 }
 
 pub fn switch(dir: &Path, name: &str, create: bool) -> Result<(), String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::command("git");
     cmd.arg("-C").arg(dir).args(["switch", "--no-guess"]);
     if create {
         cmd.arg("--create");
@@ -128,7 +128,7 @@ impl Scratch {
     }
 
     fn run(&self, args: &[&str], paths: &[String]) -> Option<String> {
-        let out = Command::new("git")
+        let out = crate::command("git")
             .arg("-C")
             .arg(&self.dir)
             .arg("--literal-pathspecs")
@@ -358,7 +358,7 @@ fn stamp(path: &Path) -> String {
 }
 
 fn tell(dir: &Path, args: &[&str], paths: &[u8]) -> Result<Vec<u8>, String> {
-    let mut child = Command::new("git")
+    let mut child = crate::command("git")
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -486,7 +486,7 @@ pub fn commit(dir: &Path, index: &str, message: &str) -> Result<(), String> {
     if desk(dir)?.index() != index {
         return Err("What is staged has changed. Check it, then commit again.".into());
     }
-    let out = Command::new("git")
+    let out = crate::command("git")
         .arg("-C")
         .arg(dir)
         .args(["commit", "-m", message])
@@ -502,6 +502,7 @@ pub fn commit(dir: &Path, index: &str, message: &str) -> Result<(), String> {
 enum Kept {
     Gone,
     File(PathBuf),
+    #[cfg_attr(not(unix), allow(dead_code))]
     Link(PathBuf),
 }
 

@@ -1,6 +1,5 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::SystemTime;
 
@@ -95,7 +94,7 @@ fn titled(path: &Path) -> Option<String> {
 }
 
 fn run(dir: &Path, args: &[&std::ffi::OsStr]) -> Result<String, String> {
-    let out = Command::new("git")
+    let out = crate::command("git")
         .arg("-C")
         .arg(dir)
         .args(args)

@@ -250,7 +250,7 @@ fn metadata(cwd: &Path) -> Option<Meta> {
 
 fn open(cwd: &Path) -> Option<Repo> {
     let cwd = std::fs::canonicalize(cwd).ok()?;
-    let home = std::env::var_os("HOME").and_then(|h| std::fs::canonicalize(h).ok());
+    let home = gray_core::paths::user_home().and_then(|h| std::fs::canonicalize(h).ok());
     if cwd.parent().is_none() || home.as_deref() == Some(cwd.as_path()) {
         return None;
     }

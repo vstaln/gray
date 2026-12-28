@@ -36,7 +36,7 @@ pub fn binary() -> String {
 }
 
 fn command(cwd: &Path, args: &[&str]) -> Command {
-    let mut cmd = Command::new(binary());
+    let mut cmd = crate::command(binary());
     cmd.arg("--stdio")
         .args(args)
         .current_dir(cwd)
