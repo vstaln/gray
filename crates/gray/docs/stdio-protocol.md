@@ -101,7 +101,9 @@ Turn-local events carry `turn_id` + `req`; ambient ones carry `req: null`.
 ## Concurrency
 
 One turn at a time per process, like the REPL. `interrupt`, `approve` and
-`steer` are answered immediately even mid-turn. `prompt`/`command`/`steer`
+`steer` are answered immediately even mid-turn. A `command` for a turn-local
+`/btw` runs alongside the turn. Its asynchronous answer is an ambient `say`
+with `kind: "btw"` and no `turn_id`. Other `prompt`/`command`/`steer` requests
 sent mid-turn are queued: the running turn may consume them as a steer,
 leftovers run in order after it, and the deferred `turn_start` carries their
 original `req`. Background work (jobs, cron, mailbox) emits `say` and may run

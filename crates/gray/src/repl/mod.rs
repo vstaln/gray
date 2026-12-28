@@ -512,7 +512,7 @@ fn plugin_help_entries(hooks: &[Arc<dyn PluginHooks>]) -> Vec<(String, String)> 
         .collect()
 }
 
-async fn run_plugin_command(
+pub(crate) async fn run_plugin_command(
     hooks: &[Arc<dyn PluginHooks>],
     name: &str,
     argv: Vec<String>,

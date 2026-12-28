@@ -290,6 +290,7 @@ pub struct Conv {
     pub cwd: PathBuf,
     pub turns: Vec<Turn>,
     pub queued: Vec<Prompt>,
+    pub btw: Option<String>,
     pub tray: ScrollHandle,
     pub drawer: Option<Drawer>,
     engine: Option<Engine>,
@@ -3072,8 +3073,8 @@ impl Gray {
             .map(|c| (text_of(c, "name"), text_of(c, "description")))
             .filter(|(name, _)| !HIDDEN.contains(&name.as_str()))
             .collect();
-        const NO_ARGS: [&str; 7] = [
-            "sessions", "resume", "machines", "machine", "remote", "agentsmd", "sys",
+        const NO_ARGS: [&str; 8] = [
+            "btw", "sessions", "resume", "machines", "machine", "remote", "agentsmd", "sys",
         ];
         let mut arg_map: HashMap<String, Vec<(String, String)>> = HashMap::new();
         for c in rows.into_iter().flatten() {
@@ -3477,6 +3478,13 @@ impl Gray {
                 self.open_command_panel(key, &row, window, cx);
                 return;
             }
+            "say"
+                if row["kind"] == "btw"
+                    || row["req"].as_u64().and_then(|id| conv.pending.get(&id)) == Some(&"btw") =>
+            {
+                conv.btw = Some(text_of(&row, "text"));
+                return;
+            }
             "say" if row["kind"] == "in_turn" => return,
             "say" | "error" => {
                 if kind == "say"
@@ -3604,6 +3612,12 @@ impl Gray {
             "result" => {
                 let asked = row["id"].as_u64().and_then(|id| conv.pending.remove(&id));
                 let ok = row["ok"].as_bool().unwrap_or(false);
+                if asked == Some("btw") {
+                    if !ok {
+                        conv.btw = Some(text_of(&row, "error"));
+                    }
+                    return;
+                }
                 if asked == Some("unqueue") {
                     return self.taken_back(key, &row, window, cx);
                 }
@@ -5682,6 +5696,9 @@ impl Gray {
                 self.at = self.jobs_side;
                 self.conv_mut().stop_job(&id);
             }
+            Act::Slash(line) if line == "btw" && picked == Some(Kinds::Slash) => {
+                self.fill("/btw ", window, cx);
+            }
             Act::Slash(line) => match self.route(&line) {
                 Some(Route::Window(act)) => return self.act(act, window, cx),
                 Some(Route::Terminal) => {
@@ -6381,6 +6398,15 @@ impl Gray {
             return self.page_run_in(chat, format!("/{line}"), window, cx);
         }
         if self.refuse(key, &format!("Run /{name}"), window, cx) {
+            return;
+        }
+        if name == "btw" {
+            let row = json!({"type": "command", "line": format!("/{line}")});
+            if self.send(key, "btw", row, window, cx) {
+                let conv = self.conv_mut();
+                conv.worked = true;
+                conv.btw = Some(format!("Asking… {}", line[name.len()..].trim()));
+            }
             return;
         }
         let conv = self.conv_mut();

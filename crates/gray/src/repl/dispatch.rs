@@ -662,7 +662,7 @@ pub(crate) async fn dispatch_command(
                 let sid = session_state.as_ref().map(|s| s.session_id.as_str());
                 match build_agent(config, cwd, sid).await {
                     Ok(built) => {
-                        if tui.is_some() {
+                        if tui.is_some() || crate::stdio::is_active() {
                             crate::host::set_live_session(sid);
                             crate::host::set_live_provider(Some(built.provider_handle()));
                         }
@@ -692,7 +692,8 @@ pub(crate) async fn dispatch_command(
                 );
                 return Ok(Flow::Continue);
             };
-            let mut handled = false;
+            let mut handled =
+                name == "/btw" && super::key_watcher::is_turn_local_command(&cmd, &hooks);
             let mut outcome =
                 run_plugin_command(&hooks, &name, argv.clone(), Some(raw.clone())).await;
             if matches!(

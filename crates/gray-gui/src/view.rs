@@ -4265,6 +4265,41 @@ impl Gray {
                     .bg(ink.code)
                     .children(self.page_strips(side, &ink, cx))
                     .children(self.chill(side, &ink, cx))
+                    .when_some(conv.btw.as_deref(), |s, text| {
+                        let key = conv.key;
+                        s.child(
+                            h_flex()
+                                .items_start()
+                                .gap(px(10.))
+                                .px(px(12.))
+                                .py(px(8.))
+                                .border_b_1()
+                                .border_color(ink.line)
+                                .child(div().text_color(ink.mute).child("/btw"))
+                                .child(
+                                    div()
+                                        .id(("btw-scroll", side))
+                                        .flex_1()
+                                        .min_w_0()
+                                        .max_h(ink.row(160.))
+                                        .overflow_y_scroll()
+                                        .child(markdown(("btw-answer", side), text, cx)),
+                                )
+                                .child(
+                                    Button::new(("btw-close", side))
+                                        .ghost()
+                                        .small()
+                                        .icon(Icon::new(GIcon::Close).text_color(ink.mute))
+                                        .tooltip("Dismiss side question")
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if let Some(conv) = this.by_key(key) {
+                                                conv.btw = None;
+                                            }
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                    })
                     .children(self.tray(side, &ink, cx))
                     .when(has_context, |s| s.child(files))
                     .children(self.notes(side, cx))

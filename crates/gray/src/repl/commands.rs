@@ -304,7 +304,7 @@ pub(crate) fn completion_matches_dyn(
     if let Some(inner) = cur_text.strip_prefix('/') {
         if let Some(idx) = inner.find(char::is_whitespace) {
             let (cmd, _) = inner.split_at(idx);
-            if cmd.is_empty() || cmd.contains(':') {
+            if cmd.is_empty() || cmd.contains(':') || cmd == "btw" {
                 return Vec::new();
             }
 

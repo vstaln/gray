@@ -276,6 +276,17 @@ pub(crate) fn queue_say(text: String) {
     ));
 }
 
+pub(crate) fn take_side_answer() -> Option<SayBlock> {
+    let mut q = SAY_QUEUE.lock().ok()?;
+    let pos = q
+        .iter()
+        .position(|e| matches!(e, SayEntry::Card(t, _) if t == "btw"))?;
+    let SayEntry::Card(title, text) = q.remove(pos) else {
+        return None;
+    };
+    Some(SayBlock::Card(title, text))
+}
+
 pub(crate) fn drop_card(title: &str) {
     if let Ok(mut q) = SAY_QUEUE.lock() {
         q.retain(|e| !matches!(e, SayEntry::Card(t, _) if t == title));
@@ -283,11 +294,23 @@ pub(crate) fn drop_card(title: &str) {
 }
 
 pub(crate) fn queue_card(title: String, text: String) {
+    if title == "btw" && crate::stdio::is_active() {
+        crate::stdio::emit(
+            crate::stdio::protocol::Event::Say,
+            serde_json::json!({
+                "kind": "btw", "level": "info", "req": null, "turn_id": null,
+                "text": crate::stdio::events::strip_ansi(&text),
+            }),
+        );
+        return;
+    }
     if title == "Recap" && !crate::presence::recap_fresh() {
         return;
     }
     if let Ok(mut q) = SAY_QUEUE.lock() {
-        q.retain(|e| !matches!(e, SayEntry::Card(t, _) if *t == title));
+        if title != "btw" {
+            q.retain(|e| !matches!(e, SayEntry::Card(t, _) if *t == title));
+        }
         push_say(&mut q, SayEntry::Card(title, text));
     }
     request_wake();

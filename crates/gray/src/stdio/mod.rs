@@ -322,6 +322,39 @@ fn emit_result(id: &Value, ok: bool, extra: Value) {
     emit(Event::Result, row);
 }
 
+async fn run_btw(text: String, id: Value) {
+    let Some((_, _, hooks)) = crate::host::background_source() else {
+        emit_result(
+            &id,
+            false,
+            json!({"error": "The session is still starting. Try /btw again in a moment."}),
+        );
+        return;
+    };
+    let Some((name, argv, raw)) = repl::key_watcher::plugin_turn_local_args(&text, &hooks) else {
+        emit_result(
+            &id,
+            false,
+            json!({"error": "/btw is not available during this turn."}),
+        );
+        return;
+    };
+    match repl::run_plugin_command(&hooks, &name, argv, Some(raw)).await {
+        Some(gray_core::agent::CommandOutcome::Say(text)) => {
+            emit(
+                Event::Say,
+                json!({"req": id, "turn_id": null, "level": "info", "text": events::strip_ansi(&text)}),
+            );
+        }
+        None => {}
+        Some(_) => {
+            emit_result(&id, false, json!({"error": "Unexpected /btw response."}));
+            return;
+        }
+    }
+    emit_result(&id, true, json!({}));
+}
+
 fn route_incoming(tx: &tokio::sync::mpsc::UnboundedSender<Value>, v: Value) {
     let ty = v
         .get("type")
@@ -371,6 +404,10 @@ fn route_incoming(tx: &tokio::sync::mpsc::UnboundedSender<Value>, v: Value) {
             } else {
                 command_line(&v)
             };
+            if req == Request::Command && text.split_whitespace().next() == Some("/btw") {
+                tokio::spawn(run_btw(text, id));
+                return;
+            }
             let images = if req == Request::Prompt {
                 parse_attachments(&v)
             } else {
