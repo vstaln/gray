@@ -1,6 +1,7 @@
 use std::io::Cursor;
 use std::path::Path;
 
+use crate::buffers::CodeBefore;
 use syntect::{
     easy::HighlightLines,
     highlighting::{Theme as SyntectTheme, ThemeSet},
@@ -272,24 +273,28 @@ pub(crate) fn syntax_highlight_raw(
     syntect: Option<&Syntect>,
     fence_info: &str,
     text: &str,
+    before: CodeBefore,
 ) -> Option<Vec<Vec<(syntect::highlighting::Style, String)>>> {
     use syntect::util::LinesWithEndings;
 
     let syn = syntect?;
     let key = syn.id;
-    let cached = OPEN_BLOCK
-        .with(|c| c.borrow_mut().take())
-        .filter(|b| b.syntect == key && b.fence == fence_info && text.starts_with(&b.done));
-    let (mut hl, mut lines, mut done) = match cached {
+    let cached = OPEN_BLOCK.with(|c| c.borrow_mut().take()).filter(|b| {
+        let done = b.done.get(before.bytes..);
+        b.syntect == key && b.fence == fence_info && done.is_some_and(|d| text.starts_with(d))
+    });
+    let (mut hl, mut lines, mut done, id) = match cached {
         Some(b) => (
             HighlightLines::from_state(&syn.theme, b.highlight, b.parse),
             b.lines,
             b.done,
+            b.id,
         ),
         None => (
             syn.highlight_lines_for_fence_info(fence_info)?,
             Vec::new(),
             String::new(),
+            0,
         ),
     };
     let highlight = |hl: &mut HighlightLines, line: &str| {
@@ -299,7 +304,7 @@ pub(crate) fn syntax_highlight_raw(
                 .collect::<Vec<_>>()
         })
     };
-    let rest = &text[done.len()..];
+    let rest = &text[done.len().saturating_sub(before.bytes)..];
     let mut partial = None;
     for line in LinesWithEndings::from(rest) {
         if line.ends_with('\n') {
@@ -310,13 +315,14 @@ pub(crate) fn syntax_highlight_raw(
         }
     }
     let (hs, ps) = hl.state();
-    let mut out = lines.clone();
+    let mut out = lines[before.lines.min(lines.len())..].to_vec();
     if let Some(line) = partial {
         let mut tail = HighlightLines::from_state(&syn.theme, hs.clone(), ps.clone());
         out.push(highlight(&mut tail, line)?);
     }
     OPEN_BLOCK.with(|c| {
         *c.borrow_mut() = Some(OpenBlock {
+            id: if before.bytes > 0 { id } else { next_id() },
             syntect: key,
             fence: fence_info.to_string(),
             done,
@@ -328,7 +334,18 @@ pub(crate) fn syntax_highlight_raw(
     Some(out)
 }
 
+/// The code block highlighted last. The id changes when a block is highlighted
+/// from its first line, so a caller can tell whether the block is still its own.
+pub(crate) fn open_block(syntect: Option<&Syntect>) -> Option<u64> {
+    let key = syntect?.id;
+    OPEN_BLOCK.with(|c| {
+        let block = c.borrow();
+        block.as_ref().filter(|b| b.syntect == key).map(|b| b.id)
+    })
+}
+
 struct OpenBlock {
+    id: u64,
     syntect: u64,
     fence: String,
     done: String,

@@ -186,6 +186,13 @@ pub struct RenderEvent {
     pub is_end: bool,
 }
 
+/// Code of an open block that was drawn earlier and left out of the text.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct CodeBefore {
+    pub bytes: usize,
+    pub lines: usize,
+}
+
 pub struct MarkdownBuffers {
     pub highlights: Vec<Highlight>,
     pub replaces: Vec<Replace>,
@@ -196,6 +203,9 @@ pub struct MarkdownBuffers {
 
     pub current_spans: Vec<Span<'static>>,
     pub active_highlights: Vec<usize>,
+
+    pub(crate) last_fence: Option<usize>,
+    pub(crate) code_before: CodeBefore,
 }
 
 impl MarkdownBuffers {
@@ -209,6 +219,8 @@ impl MarkdownBuffers {
             link_targets: Vec::new(),
             current_spans: Vec::new(),
             active_highlights: Vec::new(),
+            last_fence: None,
+            code_before: CodeBefore::default(),
         }
     }
 
@@ -221,6 +233,7 @@ impl MarkdownBuffers {
         self.link_targets.clear();
         self.current_spans.clear();
         self.active_highlights.clear();
+        self.last_fence = None;
     }
 }
 
