@@ -62,16 +62,27 @@ impl Tui {
         let start = self.committed_markdown_lines.min(view.lines.len());
         let lines = &view.lines[start..];
         let max_w = transcript::prose_width(w);
-        let mut out = Vec::new();
-        for line in lines {
-            for mut row in transcript::wrap_styled_line(line.clone(), max_w) {
-                if !row.spans.is_empty() {
-                    row.spans.insert(0, transcript::left_pad());
-                }
-                out.push(row);
+        let wrapped = |line: &Line<'static>| {
+            let mut rows = transcript::wrap_styled_line(line.clone(), max_w);
+            for row in rows.iter_mut().filter(|row| !row.spans.is_empty()) {
+                row.spans.insert(0, transcript::left_pad());
             }
+            rows
+        };
+        // Only the end of a long tail fits on the screen. The first line stays,
+        // because the gap above the tail depends on it.
+        let mut shown = 0;
+        let mut kept: Vec<Vec<Line<'static>>> = Vec::new();
+        let mut rest = lines.iter();
+        while shown < usize::from(self.last_height)
+            && let Some(line) = rest.next_back()
+        {
+            let rows = wrapped(line);
+            shown += rows.len();
+            kept.push(rows);
         }
-        out
+        kept.extend(rest.next().map(wrapped));
+        kept.into_iter().rev().flatten().collect()
     }
 
     pub(crate) fn live_tool_overflow(&self) -> usize {

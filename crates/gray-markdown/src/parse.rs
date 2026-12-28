@@ -7,8 +7,8 @@ use ratatui::text::{Line, Span};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::buffers::{
-    Highlight, LinkTarget, MarkdownBuffers, Replace, StyledCell, TableHyperlink, TableReplace,
-    TableState, Transform, unicode_display_width,
+    CodeBefore, Highlight, LinkTarget, MarkdownBuffers, Replace, StyledCell, TableHyperlink,
+    TableReplace, TableState, Transform, unicode_display_width,
 };
 use crate::checkpoint::CheckpointKind;
 use crate::colors::anstyle_to_ratatui_style;
@@ -389,7 +389,12 @@ impl<'a, 'b, 'syn> MarkdownParser<'a, 'b, 'syn> {
 
                 if let Some(parent_code_block) = parent_code_block {
                     let highlighted = match parent_code_block {
-                        Some(lang) => syntax_highlight_raw(self.syntect, &lang, &text),
+                        Some(lang) => syntax_highlight_raw(
+                            self.syntect,
+                            &lang,
+                            &text,
+                            self.buffers.code_before,
+                        ),
                         None => None,
                     };
                     if let Some(highlighted) = highlighted {
@@ -475,7 +480,8 @@ impl<'a, 'b, 'syn> MarkdownParser<'a, 'b, 'syn> {
                 } else if let Some(ref mut state) = self.table_state {
                     state.push_text(&html);
                     self.push_highlight(Some(self.ms.text), &range);
-                } else if let Some(highlighted) = syntax_highlight_raw(self.syntect, "html", &html)
+                } else if let Some(highlighted) =
+                    syntax_highlight_raw(self.syntect, "html", &html, CodeBefore::default())
                 {
                     self.buffers.replaces.push(Replace {
                         highlighted,
@@ -495,7 +501,8 @@ impl<'a, 'b, 'syn> MarkdownParser<'a, 'b, 'syn> {
                     let outer_text = &self.text[range.clone()];
                     if let Some(r) = find_substring(outer_text, &math, true, false) {
                         let inner_range = (range.start + r.start)..(range.start + r.end);
-                        if let Some(highlighted) = syntax_highlight_raw(self.syntect, "tex", &math)
+                        if let Some(highlighted) =
+                            syntax_highlight_raw(self.syntect, "tex", &math, CodeBefore::default())
                         {
                             self.buffers.replaces.push(Replace {
                                 highlighted,
@@ -605,6 +612,8 @@ impl<'a, 'b, 'syn> MarkdownParser<'a, 'b, 'syn> {
                 None
             }
             Tag::CodeBlock(code) => {
+                let top_level = self.depth == 0 && matches!(code, CodeBlockKind::Fenced(_));
+                self.buffers.last_fence = top_level.then_some(range.start);
                 let line_start = self.text[..range.start].rfind('\n').map_or(0, |p| p + 1);
                 let fence_start = if self.text[line_start..range.start]
                     .bytes()

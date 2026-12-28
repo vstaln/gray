@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- **Long code blocks and paragraphs no longer slow the terminal down as they grow.** gray drew the whole block again for every word. Now it draws only the lines that can still change.
+
 ## [0.3.0] - 2026-12-25
 
 ### Added

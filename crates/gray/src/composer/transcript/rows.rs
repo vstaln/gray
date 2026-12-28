@@ -35,12 +35,10 @@ fn slice_line_spans<'a>(
     let start_byte = range.start;
     let end_byte = range.end;
     let mut acc: Vec<Span<'a>> = Vec::new();
-    for (i, (r, style)) in span_bounds.iter().enumerate() {
+    let first = span_bounds.partition_point(|(r, _)| r.end <= start_byte);
+    for (i, (r, style)) in span_bounds.iter().enumerate().skip(first) {
         let s = r.start;
         let e = r.end;
-        if e <= start_byte {
-            continue;
-        }
         if s >= end_byte {
             break;
         }
@@ -230,16 +228,21 @@ pub(crate) fn wrap_styled_line_with_ranges(
     }
 
     let mut result: Vec<(Line<'static>, Range<usize>)> = Vec::new();
+    let content_col = crate::tui::visible_width(&flat[..content_start]);
+    let plain = !flat.contains('\x1b');
+    let mut counted = (0usize, 0usize);
     for (row_idx, r) in out_ranges.into_iter().enumerate() {
         let mut spans: Vec<Span<'static>> = Vec::new();
         let mut slice_range = r.clone();
-        let column = |byte: usize| crate::tui::visible_width(&flat[..byte]);
-        let prefix_w = if row_idx == 0 {
-            column(r.start)
-        } else {
-            column(content_start)
-        };
-        let out_range = column(r.start) - prefix_w..column(r.end);
+        let (from, col) = counted;
+        let start_col = col + crate::tui::visible_width(&flat[from..r.start]);
+        if plain && flat[..r.start].ends_with(char::is_whitespace) {
+            counted = (r.start, start_col);
+        }
+        let (from, col) = counted;
+        let end_col = col + crate::tui::visible_width(&flat[from..r.end]);
+        let prefix_w = if row_idx == 0 { start_col } else { content_col };
+        let out_range = start_col - prefix_w..end_col;
         if let (Some(c_str), Some(g_style)) = (&cont_gutter_str, gutter_style) {
             if row_idx == 0 {
                 let g_sliced = slice_line_spans(&line, &span_bounds, &(0..content_start));
