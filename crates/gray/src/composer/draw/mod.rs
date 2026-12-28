@@ -131,6 +131,10 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
     if tui.modal_open {
         return Ok(());
     }
+    if paint {
+        tui.last_draw = Some(std::time::Instant::now());
+        tui.draw_owed = false;
+    }
     let (cols, rows) = crossterm::terminal::size().unwrap_or((80, 24));
     let screen_size = ratatui::layout::Size::new(cols, rows);
     let w = cols as usize;

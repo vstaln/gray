@@ -15,6 +15,9 @@ use draw::footer_badge_visible;
 
 pub(crate) const PANEL_ROWS: usize = 6;
 
+/// Streamed text is drawn at most this often, however fast it arrives.
+pub(crate) const FRAME: Duration = Duration::from_millis(16);
+
 pub(crate) const MIN_VIEWPORT_H: u16 = 4;
 
 pub(crate) mod action;
@@ -178,6 +181,9 @@ pub struct Tui {
     committed_markdown_bytes: usize,
     reveal_buf: String,
     reveal_pacing: bool,
+    reveal_steps: usize,
+    last_draw: Option<Instant>,
+    draw_owed: bool,
     feeding_markdown: bool,
     pub(crate) pending_resize: Option<(u16, Instant)>,
 
@@ -437,6 +443,9 @@ impl Tui {
             committed_markdown_bytes: 0,
             reveal_buf: String::new(),
             reveal_pacing: false,
+            reveal_steps: 0,
+            last_draw: None,
+            draw_owed: false,
             feeding_markdown: false,
             pending_resize: None,
             turn_billed_output: None,

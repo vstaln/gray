@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Changed
+- **The terminal draws a streaming reply at most 60 times a second.** It used to draw twice for every token, so a fast model spent more time on the screen than on the reply.
+
 ## [0.3.0] - 2026-12-25
 
 ### Added
