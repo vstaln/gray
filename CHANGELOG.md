@@ -86,6 +86,7 @@
 - **Subagents stopped by a usage limit continue as soon as any account is free,** instead of checking every 15 minutes.
 - **`/continue` stays in the same chat.** Earlier messages remain on screen, but only a short note is sent to the model from then on. In a blank chat it reopens the chat it continues. Needs the matching essentials plugin.
 - **Running commands are easier to read.** A script is titled by the command it runs instead of the file it writes first, and a command that only writes a file reads `Wrote notes.md`. Live output sits behind a thin line in a lighter gray, and long times read `18m 40s` instead of `1120.8s`. The speed is hidden while a command runs, because the model is not writing then.
+- **A subagent's report sits in its own box in the desktop app,** in slightly smaller, grayer text, so it no longer looks like Gray's own reply. Click its header to fold it.
 - **Long chat lists and large chats open much faster.** Saved chat summaries are kept between runs instead of being read again from every file, and runs started by subagents are skipped after their first line.
 - **Ctrl+B moves running commands to the background.** The turn carries on at once, and you hear when the command ends. `/jobs` now shows the command itself, opens its live output with enter and stops it with `u`.
 - **`gray --bare` stops a command after 300 seconds unless it asks for longer.** There was no limit before, so one stuck command could hang a whole run.

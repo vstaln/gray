@@ -1934,7 +1934,7 @@ impl Gray {
         let rise = if ix == 0 { self.tall * 0.6 } else { 8. };
         let gap = match row {
             Row::Foot(_) => 8.,
-            _ if listed => 4.,
+            _ if listed => 8.,
             _ if user(row) => 40.,
             _ if step(row) && previous.is_some_and(step) => 4.,
             _ if step(row) && matches!(previous, Some(Row::Head(_))) => 6.,
@@ -2829,35 +2829,48 @@ impl Gray {
                 } else {
                     ink.mute
                 };
-                let (icon, mut title) = match report.event {
+                let (icon, name) = match report.event {
                     true => (GIcon::SquareTerminal, report.name.clone()),
                     false => (GIcon::Bot, format!("Subagent {}", report.name)),
                 };
                 let glyph = Icon::new(icon).size(px(14.)).text_color(color);
                 let turn = &conv.turns[t];
+                let mut note = String::new();
                 if report.stopped() {
                     if !turn.all_like(i, Report::stopped) {
-                        title.push_str(", stopped");
+                        note.push_str(", stopped");
                     }
                 } else if report.failed
                     && !report.event
                     && !turn.all_like(i, |r| r.failed && !r.stopped())
                 {
-                    title.push_str(", failed");
+                    note.push_str(", failed");
                 }
                 if report.took > 0 {
-                    title = format!("{title}, {}", took(report.took));
+                    note = format!("{note}, {}", took(report.took));
                 }
+                let title = h_flex()
+                    .min_w_0()
+                    .child(div().min_w_0().truncate().child(name))
+                    .child(div().flex_none().child(note));
+                let soft = ink.text.blend(ink.mute.opacity(0.5));
                 let detail = v_flex()
-                    .pl(px(24.))
-                    .pt(px(8.))
-                    .gap(px(12.))
-                    .text_size(ink.size(15.))
-                    .line_height(ink.size(24.))
-                    .child(match report.event {
-                        true => verbatim(id("report"), "", &report.text, cx).into_any_element(),
-                        false => markdown(id("report"), &report.text, cx).into_any_element(),
+                    .map(|s| match report.event {
+                        true => s
+                            .pl(px(24.))
+                            .pt(px(8.))
+                            .text_size(ink.size(15.))
+                            .line_height(ink.size(24.))
+                            .child(verbatim(id("report"), "", &report.text, cx)),
+                        false => s
+                            .px(px(14.))
+                            .pt(px(10.))
+                            .pb(px(14.))
+                            .text_size(ink.size(14.))
+                            .line_height(ink.size(22.))
+                            .child(prose(id("report"), &report.text, soft, None, cx)),
                     })
+                    .gap(px(12.))
                     .when(!report.files.is_empty(), |s| {
                         s.child(self.sent(format!("report-{side}-{t}-{i}"), &report.files, ink, cx))
                     })
@@ -3286,6 +3299,7 @@ impl Gray {
         let kind = &turn.items[i].kind;
         let active_step = matches!(kind, Kind::Tool(tool) if !tool.done);
         let waiting = active_step && conv.ask.is_some();
+        let boxed = matches!(kind, Kind::Report(report) if !report.event);
         let spent = turn.spent(&[i]).filter(|s| !waiting && *s != summary);
         let spoken = matches!(kind, Kind::Relay { .. });
         let summary = if open && spoken {
@@ -3323,11 +3337,22 @@ impl Gray {
             _ => None,
         };
         v_flex()
+            .when(boxed, |s| {
+                s.rounded(ink.round)
+                    .border(ink.edge)
+                    .border_color(ink.line)
+                    .bg(ink.frame)
+            })
             .child(
                 h_flex()
                     .id(SharedString::from(format!("step-{t}-{i}")))
                     .group("step")
-                    .h(ink.row(26.))
+                    .h(ink.row(if boxed { 32. } else { 26. }))
+                    .when(boxed, |s| {
+                        s.px(px(12.))
+                            .text_size(ink.size(13.))
+                            .when(open, |s| s.border_b_1().border_color(ink.line))
+                    })
                     .min_w_0()
                     .gap(px(8.))
                     .cursor_pointer()
@@ -3348,7 +3373,7 @@ impl Gray {
                     )
                     .child(
                         div()
-                            .flex_none()
+                            .map(|s| if boxed { s.min_w_0() } else { s.flex_none() })
                             .when(active_step, |s| s.text_color(ink.text))
                             .child(title),
                     )
