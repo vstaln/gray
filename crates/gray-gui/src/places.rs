@@ -1,14 +1,14 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Mutex;
 
 use gpui_kit::component::button::Button;
-use gpui_kit::component::{Icon, Sizable, h_flex};
+use gpui_kit::component::notification::{Notification, NotificationType};
+use gpui_kit::component::{Icon, Sizable, WindowExt as _, h_flex};
 use gpui_kit::*;
 use serde_json::{Value, json};
 
-use crate::app::{Act, Choice, Gray, Kinds, folder_name, home};
+use crate::app::{Act, Choice, Gray, Kinds, complain, folder_name, home};
 use crate::icons::GIcon;
 use crate::machines::{Machines, Roam, choice};
 use crate::model::text_of;
@@ -27,17 +27,13 @@ struct Spot {
     starts: bool,
 }
 
-struct Chosen {
-    place: String,
-    over: String,
-}
-
 #[derive(Default)]
 pub struct Places {
     spots: BTreeMap<String, Spot>,
     default: Option<String>,
     configured: bool,
-    chosen: Option<Chosen>,
+    chosen: Option<String>,
+    pub trouble: Option<String>,
     folders: BTreeMap<String, String>,
 }
 
@@ -49,12 +45,8 @@ fn texts(row: &Value) -> BTreeMap<String, String> {
 
 impl Places {
     pub fn load(saved: &Value) -> Self {
-        let chosen = saved["place"].as_str().map(|place| Chosen {
-            place: place.into(),
-            over: text_of(saved, "over"),
-        });
         let mut places = Self {
-            chosen,
+            chosen: saved["place"].as_str().map(str::to_string),
             folders: texts(&saved["folders"]),
             ..Self::default()
         };
@@ -64,8 +56,7 @@ impl Places {
 
     pub fn saved(&self) -> Value {
         json!({
-            "place": self.chosen.as_ref().map(|c| &c.place),
-            "over": self.chosen.as_ref().map(|c| &c.over),
+            "place": self.chosen,
             "folders": self.folders,
         })
     }
@@ -73,7 +64,9 @@ impl Places {
     pub fn read(&mut self) {
         self.configured = !remote::configured().is_empty();
         let file = prefs::gray_home().join("places.json");
-        let Ok(said) = prefs::read_object(&file) else {
+        let read = prefs::read_object(&file);
+        self.trouble = read.as_ref().err().cloned();
+        let Ok(said) = read else {
             return;
         };
         let default = said.get("default").and_then(Value::as_str);
@@ -96,19 +89,18 @@ impl Places {
         let off = |(name, s): &(&String, &Spot)| s.starts && s.host.as_ref() != Some(*name);
         let off = self.spots.iter().filter(off);
         *remote::lock(&remote::OFF) = off.map(|(name, _)| name.clone()).collect();
-        let default = self.default.as_deref().unwrap_or_default();
-        let settled = self.default.is_some();
-        self.chosen
-            .take_if(|c| c.over != default || (settled && c.place == default));
     }
 
     fn standing(&self) -> Option<&str> {
-        let chosen = self.chosen.as_ref().map(|c| c.place.as_str());
-        chosen.or(self.default.as_deref())
+        self.chosen.as_deref().or(self.default.as_deref())
     }
 
     fn starts(&self, place: &str) -> bool {
         self.spots.get(place).is_some_and(|s| s.starts)
+    }
+
+    fn on(&self, place: &str) -> bool {
+        self.spots.get(place).is_some_and(|s| s.host.is_some())
     }
 
     fn host(&self, place: &str) -> Option<String> {
@@ -146,28 +138,9 @@ impl Places {
             .insert(self.of(cwd), path.display().to_string());
     }
 
-    fn choose(&mut self, place: &str) {
-        if self.standing().unwrap_or_default() == place {
-            return;
-        }
-        self.chosen = Some(Chosen {
-            place: place.into(),
-            over: self.default.clone().unwrap_or_default(),
-        });
-        let name = match place {
-            "" => LOCAL.to_string(),
-            place => place.to_string(),
-        };
-        std::thread::spawn(move || {
-            static TURN: Mutex<()> = Mutex::new(());
-            let _turn = remote::lock(&TURN);
-            let _ = ask(&["default", &name]);
-        });
-    }
-
     pub fn forget(&mut self, machine: &str) {
         self.folders.remove(machine);
-        self.chosen.take_if(|c| c.place == machine);
+        self.chosen.take_if(|c| c == machine);
     }
 }
 
@@ -243,7 +216,9 @@ impl Gray {
             Act::RunOn(String::new()),
         )];
         out.extend(self.machines.choosable().into_iter().map(|name| {
-            let detail = match self.machines.places.starts(&name) {
+            let places = &self.machines.places;
+            let detail = match places.starts(&name) {
+                true if places.on(&name) => "On, may be costing money",
                 true => "Starts when chosen",
                 false => "",
             };
@@ -264,7 +239,11 @@ impl Gray {
 
     pub fn runs_on(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
         let places = &self.machines.places;
-        if !places.configured && places.spots.is_empty() && !self.roams() {
+        if !places.configured
+            && places.spots.is_empty()
+            && places.trouble.is_none()
+            && !self.roams()
+        {
             return None;
         }
         let place = Some(places.of(&self.conv_at(side).cwd)).filter(|p| !p.is_empty());
@@ -336,7 +315,11 @@ impl Gray {
     pub fn new_folder(&mut self, here: PathBuf) -> PathBuf {
         let machines = &mut self.machines;
         machines.places.read();
-        let Some(place) = machines.places.standing().map(str::to_string) else {
+        let known = |p: &&str| {
+            p.is_empty() || machines.places.spots.contains_key(*p) || machines.list.contains_key(*p)
+        };
+        let standing = machines.places.standing().filter(known);
+        let Some(place) = standing.map(str::to_string) else {
             return here;
         };
         if machines.places.of(&here) == place {
@@ -353,6 +336,9 @@ impl Gray {
 
     pub fn find_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let machines = &self.machines;
+        if let Some(why) = &machines.places.trouble {
+            complain(why.clone(), window, cx);
+        }
         let place = machines.places.standing().unwrap_or_default().to_string();
         let known = place.is_empty() || machines.last_folder(&place).is_some();
         if !known && !machines.places.starts(&place) && self.runs_here(&place) {
@@ -363,7 +349,7 @@ impl Gray {
     pub fn moved_to(&mut self, cwd: &Path) {
         let place = self.machines.places.of(cwd);
         self.machines.places.keep(cwd);
-        self.machines.places.choose(&place);
+        self.machines.places.chosen = Some(place);
         self.machines.save();
     }
 
@@ -390,9 +376,9 @@ impl Gray {
             let said = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 let waited = this.settling() == Some(place.as_str());
+                this.machines.places.read();
                 match said {
                     Ok(host) => {
-                        this.machines.places.read();
                         if let Some(spot) = this.machines.places.spots.get_mut(&place) {
                             spot.host = Some(host.clone());
                         }
@@ -404,8 +390,14 @@ impl Gray {
                         }
                         this.machines.save();
                         if waited {
-                            this.settle_on(place, window, cx);
+                            return this.settle_on(place, window, cx);
                         }
+                        let said = format!(
+                            "{place} is on and may be costing money. \
+                             To stop it, run gray subagents places down {place}."
+                        );
+                        let said = Notification::new().message(said).autohide(false);
+                        window.push_notification(said, cx);
                     }
                     Err(why) if waited => {
                         if let Some(roam) = &mut this.machines.roam {
@@ -414,7 +406,11 @@ impl Gray {
                         this.refill(Kinds::Roam, cx);
                         cx.notify();
                     }
-                    Err(_) => {}
+                    Err(why) => {
+                        let why = why.lines().last().unwrap_or_default().to_string();
+                        let said = Notification::new().message(why).autohide(false);
+                        window.push_notification(said.with_type(NotificationType::Error), cx);
+                    }
                 }
             });
         })
@@ -453,7 +449,7 @@ impl Gray {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.machines.places.choose(place);
+        self.machines.places.chosen = Some(place.into());
         self.act(Act::Folder(folder), window, cx);
     }
 

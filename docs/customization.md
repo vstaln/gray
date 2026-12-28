@@ -447,14 +447,17 @@ draws above the composer, as it does in the terminal, or in the pane.
 
 Once a host is in `~/.ssh/config` or a machine is added, an empty chat shows a
 Runs on button beside the folder. It lists this computer, your machines and Add
-a machine, and moves the chat to the last folder used there. Your choice is the
-default for new chats. A chat that has started never moves. If the machine
+a machine, and moves the chat to the last folder used there. Your choice is kept
+for new chats in the desktop app only. Opening a folder also counts as choosing
+the computer it is on. A chat that has started never moves. If the machine
 cannot be reached, the chat says so and offers This computer; it never switches
 by itself.
 
 The list also shows the places in `~/.gray/places.json`, which
-`gray subagents places` manages, and follows the default set there. A place with
-an `up` command is started only when you choose it. New chats use the model set
+`gray subagents places` manages. Until you choose, new chats use the default set
+there; the app never changes it. `gray subagents places default NAME` sets it for
+subagents. A place with an `up` command is started only when you choose it, and
+the list says when it is on and may be costing money. New chats use the model set
 on the machine, not the one on this computer.
 
 To add a machine, pick a host from `~/.ssh/config` or type `user@host`, then

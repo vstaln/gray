@@ -167,6 +167,9 @@ impl Machines {
     }
 
     pub fn trouble(&self, kind: Kinds) -> Option<String> {
+        if kind == Kinds::Runs {
+            return self.places.trouble.clone();
+        }
         if kind == Kinds::Folders {
             return self.list.get(&self.at)?.trouble.clone();
         }
