@@ -325,15 +325,15 @@ pub(crate) async fn dispatch_command(
         }
         ReplCommand::Carry(note) => {
             let shared = tui.as_ref().map(|(s, _)| s);
-            if super::session::start_over(agent.as_mut(), session_state, pending_history, shared)
-                .await
+            if super::session::start_over(
+                &note,
+                agent.as_mut(),
+                session_state,
+                pending_history,
+                shared,
+            )
+            .await
             {
-                if let Some(shared) = shared {
-                    shared
-                        .lock()
-                        .expect("tui lock")
-                        .push_user_prompt(&note, &[], true);
-                }
                 *pending_command = Some(ReplCommand::Prompt(note));
             }
             Flow::Continue
@@ -731,7 +731,13 @@ pub(crate) async fn dispatch_command(
                     }
 
                     CommandOutcome::HostPicker { kind, arg, .. } if kind == "slash" => {
-                        *pending_command = Some(super::parse_command(&arg));
+                        let typed =
+                            |note: String| crate::composer::transcript::command_prompt(&cmd, &note);
+                        *pending_command = Some(match super::parse_command(&arg) {
+                            ReplCommand::Carry(note) => ReplCommand::Carry(typed(note)),
+                            ReplCommand::New(note) => ReplCommand::New(note.map(typed)),
+                            command => command,
+                        });
                     }
 
                     CommandOutcome::Terminal {

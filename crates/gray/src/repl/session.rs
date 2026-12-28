@@ -1103,6 +1103,7 @@ pub(crate) async fn persist_compaction_tail(
 }
 
 pub(crate) async fn start_over(
+    note: &str,
     agent: Option<&mut Agent>,
     session_state: &mut Option<SessionState>,
     pending_history: &mut std::sync::Arc<Vec<Message>>,
@@ -1130,7 +1131,7 @@ pub(crate) async fn start_over(
     if let Some(agent) = agent {
         agent.set_messages(Vec::new());
     }
-    crate::stdio::compacted(before, &[], "asked");
+    crate::stdio::carried_over(before, note);
     if let Some(shared) = tui {
         let mut t = shared.lock().expect("tui lock");
         t.seed_estimate_usage(0);

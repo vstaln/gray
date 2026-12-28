@@ -671,6 +671,13 @@ pub(crate) fn typed_part(text: &str) -> &str {
         .map_or(text, |(typed, _)| typed)
 }
 
+pub(crate) fn prompt_part(text: &str) -> &str {
+    text.split_once(COMMAND_PROMPT_OPEN)
+        .map_or(text, |(_, prompt)| {
+            prompt.strip_suffix("\n</command-prompt>").unwrap_or(prompt)
+        })
+}
+
 pub(crate) fn is_command_prompt(text: &str) -> bool {
     text.contains(COMMAND_PROMPT_OPEN)
 }

@@ -105,12 +105,26 @@ pub(crate) fn compacted(
     messages: &[gray_core::Message],
     reason: &'static str,
 ) {
+    let summary = gray_core::agent_compact::last_summary(messages);
+    report_compaction(before, messages, summary, reason);
+}
+
+pub(crate) fn carried_over(before: (usize, usize), note: &str) {
+    let note = crate::composer::transcript::prompt_part(note);
+    report_compaction(before, &[], note.to_string(), "asked");
+}
+
+fn report_compaction(
+    before: (usize, usize),
+    messages: &[gray_core::Message],
+    summary: String,
+    reason: &'static str,
+) {
     if !is_active() {
         return;
     }
     COMPACTING.store(false, Ordering::Relaxed);
     forget_cached();
-    let summary = gray_core::agent_compact::last_summary(messages);
     events::emit(
         protocol::Event::Compacted,
         json!({

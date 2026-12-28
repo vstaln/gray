@@ -4,7 +4,8 @@ use serde_json::{Value, json};
 
 use super::events::tool_result_view;
 use crate::composer::transcript::{
-    SyntheticNotice, is_media_stub_text, media_stub_saved_path, split_synthetic_prompt,
+    SyntheticNotice, is_command_prompt, is_media_stub_text, media_stub_saved_path, prompt_part,
+    split_synthetic_prompt,
 };
 use crate::config::Config;
 use crate::session_store::{Interrupt, SessionEntry, is_synthetic_user_text};
@@ -98,6 +99,11 @@ pub(crate) fn items(entries: &[SessionEntry], interrupts: &[Interrupt]) -> Vec<V
                 })
                 .map(|e| weigh(e))
                 .sum();
+            let summary = summary.or_else(|| {
+                let first = kept.iter().find(|e| e.message.role == Role::User);
+                let text = first.filter(|_| after == 0)?.message.text_content();
+                is_command_prompt(&text).then(|| prompt_part(&text).to_string())
+            });
             out.push(json!({
                 "kind": "compacted",
                 "tokens_before": entries[since..index].iter().map(weigh).sum::<usize>(),
