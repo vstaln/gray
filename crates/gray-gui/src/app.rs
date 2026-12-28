@@ -663,6 +663,7 @@ pub struct Gray {
     pub root_focus: FocusHandle,
     pub pinned: Vec<String>,
     recent: Vec<(String, String)>,
+    usual: HashMap<Option<String>, Value>,
     pub prefs: Prefs,
     pub skins: Vec<Skin>,
     pub studio: Option<(Entity<Studio>, Subscription)>,
@@ -1170,6 +1171,7 @@ impl Gray {
             side_list: ListState::new(0, ListAlignment::Top, px(300.)),
             pinned: strings(&saved["pinned"]),
             recent,
+            usual: HashMap::new(),
             prefs: Prefs::default(),
             skins: Vec::new(),
             studio: None,
@@ -2727,13 +2729,8 @@ impl Gray {
     ) {
         self.keys += 1;
         let key = self.keys;
-        let (model, provider, effort) = self
-            .convs
-            .iter()
-            .filter(|c| remote::machine(&c.cwd) == remote::machine(&cwd))
-            .max_by_key(|c| c.used)
-            .map(|c| (c.model.clone(), c.provider.clone(), c.effort.clone()))
-            .unwrap_or_default();
+        let usual = self.usual.get(&remote::machine(&cwd));
+        let usual = usual.cloned().unwrap_or_default();
         let mut twin = 0;
         while (self.convs.iter()).any(|c| c.blank() && c.cwd == cwd && c.twin == twin) {
             twin += 1;
@@ -2742,9 +2739,10 @@ impl Gray {
         self.convs.push(Conv {
             key,
             cwd,
-            model,
-            provider,
-            effort,
+            model: text_of(&usual, "model"),
+            provider: text_of(&usual, "provider_id"),
+            effort: text_of(&usual, "effort"),
+            fast: usual["fast"] == true,
             twin,
             isolate,
             fresh: true,
@@ -2916,10 +2914,13 @@ impl Gray {
                 }
                 let first = std::mem::take(&mut conv.loading);
                 let mut unconfigured = None;
+                let mut usual = None;
+                let machine = remote::machine(&conv.cwd);
                 let reached = answer.is_ok();
                 match answer {
                     Ok((hello, answers)) => {
                         conv.greet(&hello);
+                        usual = Some(hello.clone());
                         let here = !remote::far(&conv.cwd);
                         unconfigured = hello["unconfigured"].as_bool().filter(|_| here);
                         if first || std::mem::take(&mut conv.misread) {
@@ -2933,6 +2934,7 @@ impl Gray {
                                 conv.model = model.to_string();
                                 conv.provider = text_of(&answers[0], "provider_id");
                                 conv.effort = text_of(&answers[0], "effort");
+                                conv.fast = answers[0]["fast"] == true;
                             }
                             match answers[0]["items"].as_array() {
                                 Some(items) => {
@@ -2978,6 +2980,9 @@ impl Gray {
                 }
                 if let Some(value) = unconfigured {
                     this.unconfigured = value;
+                }
+                if let Some(hello) = usual {
+                    this.usual.insert(machine, hello);
                 }
                 this.sync(cx);
                 if reached && side == Some(this.at) && this.machines.unlisted.is_some() {
@@ -3833,6 +3838,10 @@ impl Gray {
                         let status = &row["status"];
                         conv.greet(status);
                         conv.ask_jobs();
+                        if conv.blank() {
+                            let machine = remote::machine(&conv.cwd);
+                            self.usual.insert(machine, status.clone());
+                        }
                     }
                     Some("jobs") => self.take_jobs(key, &row, cx),
                     _ => {}

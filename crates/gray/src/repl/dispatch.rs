@@ -1225,23 +1225,20 @@ async fn handle_effort(
     let effort = level;
     config.thinking_effort = Some(effort.clone());
     if std::env::var_os("GRAY_THINKING_EFFORT").is_none() {
-        let saved = crate::setup::saved_config_path()
-            .map_err(|e| format!("{e:#}"))
-            .and_then(|path| {
-                let _lock =
-                    crate::setup::lock_saved_config_at(&path).map_err(|e| format!("{e:#}"))?;
-                let mut saved = crate::setup::load_saved_config_at(&path);
-                saved.remember_effort(
-                    &crate::setup::effort_memory_key(
-                        &config.provider_id,
-                        &config.base_url,
-                        config.model.as_deref().unwrap_or_default(),
-                    ),
-                    &effort,
-                );
-                saved.thinking_effort = Some(effort.clone());
-                crate::setup::save_saved_config_at(&path, &saved).map_err(|e| format!("{e:#}"))
-            });
+        let saved = super::handlers::default_choice_path().map_or(Ok(()), |path| {
+            let _lock = crate::setup::lock_saved_config_at(&path).map_err(|e| format!("{e:#}"))?;
+            let mut saved = crate::setup::load_saved_config_at(&path);
+            saved.remember_effort(
+                &crate::setup::effort_memory_key(
+                    &config.provider_id,
+                    &config.base_url,
+                    config.model.as_deref().unwrap_or_default(),
+                ),
+                &effort,
+            );
+            saved.thinking_effort = Some(effort.clone());
+            crate::setup::save_saved_config_at(&path, &saved).map_err(|e| format!("{e:#}"))
+        });
         if let Err(e) = saved {
             say_err(tui, &format!("effort not saved: {e}"));
         }

@@ -271,6 +271,10 @@ pub fn select_cli_provider(
         .or_else(|| rail.iter().find(|p| p.item.id.to_lowercase() == want_l))
         .or_else(|| rail.iter().find(|p| p.item.name.to_lowercase() == want_l))
         .or_else(|| {
+            rail.iter()
+                .find(|p| p.installed.is_none() && p.item.base_url == want)
+        })
+        .or_else(|| {
             (want_l == crate::providers::registry::LEGACY_CHATGPT_PROVIDER)
                 .then(|| {
                     rail.iter().find(|p| {

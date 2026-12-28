@@ -548,6 +548,9 @@ pub(crate) async fn history(
         if let Some(effort) = chosen.or(effort) {
             payload["effort"] = json!(effort);
         }
+        if let Some(fast) = frozen["fast"].as_bool() {
+            payload["fast"] = json!(fast);
+        }
     }
     emit_result(id, true, payload);
     Ok(())
@@ -586,6 +589,15 @@ pub(crate) async fn resume(
     } else {
         None
     };
+    let before = config.clone();
+    if let (Some(sid), Some(root)) = (expected.as_deref(), default_root())
+        && let Err(e) = crate::repl::session::adopt_choice(config, &root, sid)
+    {
+        emit_say(
+            "warn",
+            &format!("This chat's own model is not available, so it uses your default: {e}"),
+        );
+    }
     *lock(&CURRENT_REQ) = Some(id.clone());
     let r = crate::repl::dispatch::dispatch_command(
         crate::repl::ReplCommand::Resume(crate::repl::ResumeArgs {
@@ -615,6 +627,11 @@ pub(crate) async fn resume(
                 .as_deref()
                 .map(|e| sess.sid().as_deref() == Some(e))
                 .unwrap_or_else(|| sess.state.is_some());
+            if !ok {
+                *config = before;
+                crate::setup::set_active_model_provider(config);
+                crate::config::export_provider_env(config);
+            }
             emit_result(
                 id,
                 ok,

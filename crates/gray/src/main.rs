@@ -216,6 +216,7 @@ async fn run() -> anyhow::Result<()> {
     };
 
     let borrows = gray::config::borrows(&cli);
+    let model_given = borrows || cli.model.is_some() || std::env::var_os("GRAY_MODEL").is_some();
     let mut config = Config::resolve(&cli)?;
     if let Some(provider) = cli.provider.as_deref()
         && let Err(e) = gray::setup::select_cli_provider(
@@ -272,6 +273,7 @@ async fn run() -> anyhow::Result<()> {
             &mut config,
             resume_last,
             session_arg,
+            model_given,
         ))
         .await;
         exit_after_print(result);

@@ -289,6 +289,14 @@ pub(crate) fn set_session(id: &str) {
     *lock(&CURRENT_SESSION) = Some(id.to_string());
 }
 
+pub(crate) fn chat_has_begun() -> bool {
+    ACTIVE.load(Ordering::Relaxed)
+        && lock(&CURRENT_SESSION)
+            .as_deref()
+            .zip(default_root())
+            .is_some_and(|(sid, root)| root.join(format!("{sid}.jsonl")).exists())
+}
+
 fn sync_session(sess: &Session) {
     *lock(&CURRENT_SESSION) = sess.sid();
 }
@@ -814,6 +822,7 @@ pub async fn run_stdio_mode(
     config: &mut Config,
     resume_last: bool,
     session_id: Option<&str>,
+    model_given: bool,
 ) -> anyhow::Result<()> {
     ACTIVE.store(true, Ordering::Relaxed);
     let _ = crossterm::terminal::disable_raw_mode();
@@ -905,6 +914,14 @@ pub async fn run_stdio_mode(
     }
     if let Some((sid, meta, entries, store)) = loaded {
         let open_guard = Some(store.acquire_open(&sid).await?);
+        if !model_given
+            && let Err(e) = repl::session::adopt_choice(config, store.root_dir(), sid.as_str())
+        {
+            emit_say(
+                "warn",
+                &format!("This chat's own model is not available, so it uses your default: {e}"),
+            );
+        }
         if config.model.is_none() && !meta.model.is_empty() {
             config.model = Some(meta.model.clone());
         }

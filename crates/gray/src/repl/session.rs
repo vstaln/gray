@@ -4,10 +4,6 @@ static EXIT_SESSION: StdMutex<Option<String>> = StdMutex::new(None);
 
 static RESUME_TRAILER: StdMutex<Option<String>> = StdMutex::new(None);
 
-static ACTIVE_EFFORT: StdMutex<Option<String>> = StdMutex::new(None);
-
-static ACTIVE_PROVIDER: StdMutex<String> = StdMutex::new(String::new());
-
 pub(crate) fn wire_prefix_fingerprint(agent: &mut gray_core::Agent, state: &super::SessionState) {
     let path = state
         .store
@@ -62,40 +58,96 @@ pub(crate) fn trim_if_cold(agent: &mut gray_core::Agent, state: &super::SessionS
     }
 }
 
-pub(crate) fn freeze_system_prompt(agent: &mut gray_core::Agent, state: &super::SessionState) {
-    let path = state
-        .store
-        .root_dir()
-        .join(format!("{}.system.json", state.session_id.as_str()));
-    let model = agent.provider_handle().model_id().to_string();
-    let fresh = agent.system_prompt().to_string();
-    let effort = serde_json::json!(
-        ACTIVE_EFFORT
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-    );
-    let provider = ACTIVE_PROVIDER
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone();
-    let saved = std::fs::read_to_string(&path)
+fn choice_path(root: &Path, sid: &str) -> std::path::PathBuf {
+    root.join(format!("{sid}.system.json"))
+}
+
+fn read_choice(path: &Path) -> serde_json::Value {
+    std::fs::read_to_string(path)
         .ok()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-        .filter(|saved| saved["model"].as_str() == Some(model.as_str()))
-        .unwrap_or_default();
-    let frozen = saved["system"].as_str().map(str::to_string);
-    if frozen.is_none() || saved["effort"] != effort || saved["provider_id"] != provider.as_str() {
-        let system = frozen.as_deref().unwrap_or(&fresh);
-        let saved = serde_json::json!({
-            "model": model,
-            "provider_id": provider,
-            "effort": effort,
-            "system": system,
-        });
-        if let Err(e) = std::fs::write(&path, saved.to_string()) {
-            log::warn!(target: "gray_repl", "could not save the session system prompt: {e}");
-        }
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn write_choice(path: &Path, choice: &serde_json::Value) {
+    if let Err(e) = std::fs::write(path, choice.to_string()) {
+        log::warn!(target: "gray_repl", "could not save the model of this chat: {e}");
+    }
+}
+
+fn choice_of(agent: &gray_core::Agent, config: &Config) -> serde_json::Value {
+    serde_json::json!({
+        "model": agent.provider_handle().model_id(),
+        "provider_id": config.provider_id,
+        "base_url": config.base_url,
+        "effort": config.thinking_effort,
+        "fast": config.fast_mode,
+    })
+}
+
+pub(crate) fn remember_choice(agent: &gray_core::Agent, config: &Config, sid: &str) {
+    let Some(root) = default_root() else { return };
+    if !root.join(format!("{sid}.jsonl")).exists() {
+        return;
+    }
+    let path = choice_path(&root, sid);
+    let saved = read_choice(&path);
+    let mut choice = choice_of(agent, config);
+    if saved["model"] == choice["model"] && saved["system"].is_string() {
+        choice["system"] = saved["system"].clone();
+    }
+    if saved != choice {
+        write_choice(&path, &choice);
+    }
+}
+
+pub(crate) fn adopt_choice(config: &mut Config, root: &Path, sid: &str) -> Result<(), String> {
+    let saved = read_choice(&choice_path(root, sid));
+    let word = |key: &str| saved[key].as_str().filter(|word| !word.is_empty());
+    let Some(model) = word("model") else {
+        return Ok(());
+    };
+    let Some(provider) = word("provider_id").or_else(|| word("base_url")) else {
+        return Ok(());
+    };
+    let serving = match config.uses_plugin_credentials() {
+        true => config.provider_id == provider,
+        false => config.base_url == provider,
+    };
+    let mut picked = config.clone();
+    if !serving {
+        crate::setup::select_cli_provider(&mut picked, provider, Some(model), false)
+            .map_err(|e| format!("{e:#}"))?;
+    }
+    super::handlers::apply_model_selection_at(
+        &mut picked,
+        model,
+        word("effort"),
+        saved["fast"].as_bool(),
+        None,
+    )?;
+    *config = picked;
+    crate::setup::set_active_model_provider(config);
+    crate::config::export_provider_env(config);
+    Ok(())
+}
+
+pub(crate) fn freeze_system_prompt(
+    agent: &mut gray_core::Agent,
+    state: &super::SessionState,
+    config: &Config,
+) {
+    let path = choice_path(state.store.root_dir(), state.session_id.as_str());
+    let fresh = agent.system_prompt().to_string();
+    let mut choice = choice_of(agent, config);
+    let saved = read_choice(&path);
+    let frozen = saved["system"]
+        .as_str()
+        .filter(|_| saved["model"] == choice["model"])
+        .map(str::to_string);
+    choice["system"] = serde_json::json!(frozen.as_deref().unwrap_or(&fresh));
+    if saved != choice {
+        write_choice(&path, &choice);
     }
     let Some(frozen) = frozen else {
         return;
@@ -567,8 +619,6 @@ pub(crate) async fn ensure_session_state(
         crate::stdio::set_session(sid);
     }
     remember_exit_session(session_state.as_ref().map(|s| s.session_id.as_str()));
-    *ACTIVE_EFFORT.lock().unwrap_or_else(|e| e.into_inner()) = config.thinking_effort.clone();
-    *ACTIVE_PROVIDER.lock().unwrap_or_else(|e| e.into_inner()) = config.provider_id.clone();
 }
 
 #[derive(Debug, Default)]

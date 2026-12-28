@@ -461,13 +461,20 @@ pub(crate) async fn switch_agent_model(
 ) {
     let Some(old) = agent.take() else {
         reload_agent(agent, config, cwd, session_id, tui).await;
+        if let (Some(agent), Some(sid)) = (agent.as_ref(), session_id) {
+            super::session::remember_choice(agent, config, sid);
+        }
         return;
     };
     let started = std::time::Instant::now();
     match crate::build_model_agent(config, cwd, session_id).await {
         Ok(fresh) => {
             let messages = old.messages().to_vec();
-            *agent = Some(fresh.with_tool_surface_of(old).with_messages(messages));
+            let fresh = fresh.with_tool_surface_of(old).with_messages(messages);
+            if let Some(sid) = session_id {
+                super::session::remember_choice(&fresh, config, sid);
+            }
+            *agent = Some(fresh);
             log::debug!(target: "gray_timing", "switch_agent_model elapsed_ms={}", started.elapsed().as_millis());
         }
         Err(e) => {
@@ -482,13 +489,20 @@ pub(crate) struct ModelApply {
     pub(crate) clamped: Option<(String, String)>,
 }
 
+pub(crate) fn default_choice_path() -> Option<std::path::PathBuf> {
+    match crate::stdio::chat_has_begun() {
+        true => None,
+        false => crate::setup::saved_config_path().ok(),
+    }
+}
+
 pub(crate) fn apply_model_selection(
     config: &mut Config,
     raw: &str,
     effort: Option<&str>,
     fast: Option<bool>,
 ) -> Result<ModelApply, String> {
-    let path = crate::setup::saved_config_path().ok();
+    let path = default_choice_path();
     apply_model_selection_at(config, raw, effort, fast, path.as_deref())
 }
 
