@@ -415,7 +415,9 @@ impl Tool {
                 None if self.title() == "Run" => {
                     let script = self.subject();
                     let line = script.lines().find(|l| l.contains("<<")).unwrap_or("");
-                    let to = line.split_once('>').map(|(_, to)| to.trim_start_matches('>'));
+                    let to = line
+                        .split_once('>')
+                        .map(|(_, to)| to.trim_start_matches('>'));
                     let to = to.and_then(|to| to.split_whitespace().next()).map(base);
                     to.unwrap_or("a command".into())
                 }
@@ -1351,7 +1353,7 @@ pub fn is_resume(text: &str) -> bool {
     text == RESET || text.starts_with(RESUMED) || text.starts_with(SWITCHED)
 }
 
-fn woken(label: &str) -> Option<String> {
+pub fn woken(label: &str) -> Option<String> {
     let label = label.trim();
     let slug = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_';
     match label {

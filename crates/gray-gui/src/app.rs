@@ -518,6 +518,7 @@ pub struct Choice {
 }
 
 pub struct Picker {
+    pub retry_turn: Option<(usize, u64)>,
     pub kind: Kinds,
     pub slash_cmd: Option<String>,
     all: Vec<Choice>,
@@ -3047,6 +3048,7 @@ impl Gray {
             && self.has_slash_args(&cmd, &arg)
         {
             self.picker = Some(Picker {
+                retry_turn: None,
                 kind: Kinds::Slash,
                 slash_cmd: Some(cmd.clone()),
                 all: self.slash_choices(Some(&cmd)),
@@ -3566,11 +3568,29 @@ impl Gray {
                             self.after_turn(key, true, window, cx);
                         }
                     }
-                    Some("set_model") => {
+                    Some("set_model" | "retry-model") => {
+                        let retry = (ok && asked == Some("retry-model") && !conv.running)
+                            .then(|| conv.turns.last().filter(|turn| turn.broke()))
+                            .flatten()
+                            .and_then(|turn| {
+                                turn.items
+                                    .iter()
+                                    .position(|i| matches!(i.kind, Kind::User { .. }))
+                            })
+                            .map(|i| (conv.turns.len() - 1, i));
                         conv.post("status", json!({"type": "status"}));
                         if ok {
                             conv.trouble = None;
                             self.unconfigured = false;
+                        }
+                        if let (Some(side), Some(at)) = (side, retry)
+                            && side == self.at
+                            && self.undo.is_none()
+                        {
+                            self.undo_to(side, at, window, cx);
+                            if let Some(undo) = &mut self.undo {
+                                undo.retry = true;
+                            }
                         }
                     }
                     Some("history") if ok && !conv.running => {
@@ -3844,6 +3864,7 @@ impl Gray {
                 _ => self.choices(kind, cx),
             };
             self.picker = Some(Picker {
+                retry_turn: None,
                 kind,
                 slash_cmd,
                 all,
@@ -4863,6 +4884,7 @@ impl Gray {
             }
             let at = self.efforts().iter().position(|e| *e == self.conv().effort);
             self.picker = Some(Picker {
+                retry_turn: None,
                 kind,
                 slash_cmd: None,
                 all: Vec::new(),
@@ -4887,6 +4909,7 @@ impl Gray {
         }
         let all = self.choices(kind, cx);
         self.picker = Some(Picker {
+            retry_turn: None,
             kind,
             slash_cmd: None,
             shown: Vec::new(),
@@ -4949,6 +4972,7 @@ impl Gray {
             return self.stop_subagents(runs, cx);
         }
         let mut split = self.split.take();
+        let retry_turn = self.picker.as_ref().and_then(|p| p.retry_turn);
         let picked = self.picker.as_ref().map(|p| p.kind);
         if let Some(picker) = self.picker.take() {
             if picker.kind == Kinds::Slash {
@@ -5254,7 +5278,21 @@ impl Gray {
                 self.recent.truncate(6);
                 self.save_window(cx);
                 let row = json!({"type": "set_model", "provider": provider, "model": model});
-                self.send(key, "set_model", row, window, cx);
+                let retry = retry_turn.is_some_and(|(target, started)| {
+                    target == key
+                        && self
+                            .conv()
+                            .turns
+                            .last()
+                            .is_some_and(|t| t.started == started && t.broke())
+                });
+                self.send(
+                    key,
+                    if retry { "retry-model" } else { "set_model" },
+                    row,
+                    window,
+                    cx,
+                );
             }
             Act::Effort(effort) => {
                 let row = json!({"type": "set_model", "effort": effort});
@@ -7183,6 +7221,28 @@ impl Conv {
             }
         }
         crate::limits::go_on(self.session.as_deref(), &mut self.turns, &mut turn);
+        if let Some(prev) = self.turns.last() {
+            let same = match (&prev.items[..], &turn.items[..]) {
+                (
+                    [
+                        Item {
+                            kind: Kind::Notice { text: a, .. },
+                            ..
+                        },
+                    ],
+                    [
+                        Item {
+                            kind: Kind::Notice { text: b, .. },
+                            ..
+                        },
+                    ],
+                ) => a == b && model::is_resume(a),
+                _ => false,
+            };
+            if same {
+                self.turns.pop();
+            }
+        }
         self.turns.push(turn);
     }
 
@@ -7195,6 +7255,11 @@ impl Conv {
         cx: &mut Context<Gray>,
     ) {
         let text = slash::readable(&text);
+        let text = if level == Level::Info {
+            model::woken(&text).unwrap_or(text)
+        } else {
+            text
+        };
         if text.trim().is_empty() {
             self.spoke = true;
             return;
@@ -7233,6 +7298,14 @@ impl Conv {
         }
         if level == Level::Info
             && crate::limits::took_over(self.session.as_deref(), &mut self.turns, &text)
+        {
+            return;
+        }
+        if level == Level::Info
+            && model::is_resume(&text)
+            && self.turns.last().and_then(|t| t.items.last()).is_some_and(
+                |i| matches!(&i.kind, Kind::Notice { text: prev, .. } if prev == &text),
+            )
         {
             return;
         }

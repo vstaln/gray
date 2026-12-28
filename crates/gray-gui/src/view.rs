@@ -1880,10 +1880,7 @@ impl Gray {
         let conv = self.conv_at(side);
         let step = |row: Row| match row {
             Row::Item(t, i) => conv.turns[t].items.get(i).is_some_and(|i| {
-                !matches!(
-                    i.kind,
-                    Kind::User { .. } | Kind::Text(_) | Kind::Notice { .. } | Kind::Card(_)
-                )
+                matches!(i.kind, Kind::Thinking(_) | Kind::Tool(_) | Kind::Report(_))
             }),
             Row::Group(..) => true,
             _ => false,
@@ -1910,7 +1907,8 @@ impl Gray {
             _ if step(row) && matches!(previous, Some(Row::Head(_))) => 6.,
             _ => 16.,
         };
-        let grouped = step(row)
+        let grouped = !matches!(row, Row::Group(..))
+            && step(row)
             && rows[..=ix]
                 .iter()
                 .rev()
@@ -2566,6 +2564,22 @@ impl Gray {
                                 })),
                         )
                 })
+            })
+            .when(again && turn.broke(), |s| {
+                let target = (conv.key, turn.started);
+                s.child(
+                    Button::new(("retry-model", t))
+                        .ghost()
+                        .xsmall()
+                        .label("Retry with another model")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.at = side;
+                            this.act(Act::Pick(Kinds::Models), window, cx);
+                            if let Some(picker) = &mut this.picker {
+                                picker.retry_turn = Some(target);
+                            }
+                        })),
+                )
             })
             .when(again, |s| {
                 s.child(

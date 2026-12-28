@@ -1226,7 +1226,35 @@ pub async fn run_repl_mode(
                             && crate::cache::cache_ttl() > EXPIRY_LEAD * 2 =>
                     {
                         expiry_compact_tried = true;
-                        if let Some(keep) = crate::compact::expiry_keep_for(agent) {
+                        let action = crate::compact::expiry_action();
+                        let big_enough = agent.estimate_tokens()
+                            >= crate::compact::effective_compact_ceiling(config) / 2;
+                        if action == crate::compact::ExpiryAction::Handoff && big_enough {
+                            let before = crate::stdio::compacting(agent.messages());
+                            let sid = session_state.as_ref().map(|s| s.session_id.as_str());
+                            if crate::compact::compact_to_handoff(agent, sid).is_some() {
+                                crate::stdio::compacted(before, agent.messages(), "expiry");
+                                session::persist_compaction_tail(
+                                    agent,
+                                    config,
+                                    &mut session_state,
+                                    &cwd,
+                                    tui.as_ref().map(|(s, _)| s),
+                                )
+                                .await;
+                                if let Some((shared, _)) = tui.as_ref() {
+                                    let mut t = shared.lock().expect("tui lock");
+                                    t.push_action(
+                                        "Continued from a short note",
+                                        Some("(cache expired while idle)"),
+                                    );
+                                    t.ensure_gap();
+                                }
+                            }
+                        } else if action == crate::compact::ExpiryAction::Compact
+                            && big_enough
+                            && let Some(keep) = crate::compact::expiry_keep_for(agent)
+                        {
                             let before = crate::stdio::compacting(agent.messages());
                             let compaction_id =
                                 format!("expiry-{}", uuid::Uuid::new_v4().as_simple());
@@ -1288,13 +1316,6 @@ pub async fn run_repl_mode(
                                         tui.as_ref().map(|(s, _)| s),
                                     )
                                     .await;
-                                    if let Some(mut t) =
-                                        tui.as_ref().and_then(|(s, _)| s.lock().ok())
-                                    {
-                                        t.rearm_cache();
-                                    }
-                                    expiry_compact_tried = false;
-                                    expiry_compact_attempts = 0;
                                 }
                                 Some(Ok(None)) => {}
                                 Some(Err(e)) => {

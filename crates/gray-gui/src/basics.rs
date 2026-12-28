@@ -139,12 +139,16 @@ impl Gray {
         };
         let engine = rows(&ENGINE);
         let after = self.prefs.notify_after();
-        let waits = [("Any time", 0), ("Over 1 minute", 60), ("Over 5 minutes", 300)]
-            .map(|(name, secs)| {
-                let act = Act::Set(vec!["notify_after"], Some(json!(secs)));
-                (name.to_string(), secs == after, act)
-            })
-            .to_vec();
+        let waits = [
+            ("Any time", 0),
+            ("Over 1 minute", 60),
+            ("Over 5 minutes", 300),
+        ]
+        .map(|(name, secs)| {
+            let act = Act::Set(vec!["notify_after"], Some(json!(secs)));
+            (name.to_string(), secs == after, act)
+        })
+        .to_vec();
         let told = self.prefs.notify() || self.prefs.flag(&["sound"], false);
         let editors = editor::installed();
         let version = concat!("Version ", env!("CARGO_PKG_VERSION"));
@@ -204,7 +208,11 @@ impl Gray {
                 "Open links in",
                 self.options(
                     vec!["links"],
-                    if self.prefs.links_here() { "gray" } else { "browser" },
+                    if self.prefs.links_here() {
+                        "gray"
+                    } else {
+                        "browser"
+                    },
                     &[("Gray", "gray"), ("Your browser", "browser")],
                     ink,
                     cx,

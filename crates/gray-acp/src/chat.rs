@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 
 pub const TOOL_PREFIX: &str = "mcp__gray__";
 const MAX_TRANSCRIPT_CHARS: usize = 400_000;
+pub const MAX_PROMPT_BYTES: usize = 160_000;
 
 pub struct PreparedTurn {
     pub system: String,
@@ -347,6 +348,147 @@ pub(crate) fn append_prompt_item(prompt: &mut Vec<Value>, item: &Value, images: 
     }
 }
 
+fn block_text(block: &Value) -> Option<&str> {
+    (block.get("type").and_then(Value::as_str) == Some("text"))
+        .then(|| block.get("text").and_then(Value::as_str))
+        .flatten()
+}
+
+fn is_real_user_block(text: &str) -> bool {
+    let Some(body) = text.strip_prefix("User: ") else {
+        return false;
+    };
+    let head = body.trim_start();
+    !head.is_empty()
+        && !head.starts_with("[Context update]")
+        && !head.starts_with("<kit>")
+        && !head.starts_with("[Background task notification]")
+}
+
+fn compact_text_block(block: &mut Value, max_body: usize) -> usize {
+    let Some(text) = block_text(block) else {
+        return 0;
+    };
+    if text.len() <= max_body + 96 {
+        return 0;
+    }
+    let before = text.len();
+    let keep = text.floor_char_boundary(max_body.min(before));
+    let omitted = before.saturating_sub(keep);
+    let shortened = format!(
+        "{}\n[\u{2026} {omitted} bytes omitted to fit prompt limit]",
+        &text[..keep]
+    );
+    let after = shortened.len();
+    if after >= before {
+        return 0;
+    }
+    *block = json!({"type": "text", "text": shortened});
+    before - after
+}
+
+pub fn trim_prompt_blocks(blocks: &mut Vec<Value>, keep_prefix: usize, max_bytes: usize) {
+    let text_len = |b: &Value| block_text(b).map_or(0, str::len);
+    let mut total: usize = blocks.iter().map(text_len).sum();
+    if total <= max_bytes {
+        return;
+    }
+    let keep_prefix = keep_prefix.min(blocks.len());
+
+    let tool_result_indices: Vec<usize> = (keep_prefix..blocks.len())
+        .filter(|&i| block_text(&blocks[i]).is_some_and(|t| t.starts_with("Tool result for ")))
+        .collect();
+    let spare_tail = tool_result_indices.len().saturating_sub(2);
+    for &idx in &tool_result_indices[..spare_tail] {
+        if total <= max_bytes {
+            return;
+        }
+        total -= compact_text_block(&mut blocks[idx], 320);
+    }
+    if total <= max_bytes {
+        return;
+    }
+
+    for block in blocks.iter_mut().skip(keep_prefix) {
+        if total <= max_bytes {
+            return;
+        }
+        if block_text(block).is_some_and(|t| t.starts_with("Assistant called tool ")) {
+            total -= compact_text_block(block, 320);
+        }
+    }
+    for &idx in &tool_result_indices[spare_tail..] {
+        if total <= max_bytes {
+            return;
+        }
+        total -= compact_text_block(&mut blocks[idx], 8_000);
+    }
+    if total <= max_bytes {
+        return;
+    }
+
+    let mut pinned: Vec<usize> = Vec::new();
+    let first_user = (keep_prefix..blocks.len())
+        .find(|&i| block_text(&blocks[i]).is_some_and(is_real_user_block));
+    let last_user = (keep_prefix..blocks.len())
+        .rev()
+        .find(|&i| block_text(&blocks[i]).is_some_and(is_real_user_block));
+    if let Some(i) = first_user {
+        pinned.push(i);
+    }
+    if let Some(i) = last_user
+        && !pinned.contains(&i)
+    {
+        pinned.push(i);
+    }
+
+    let mut out = blocks[..keep_prefix].to_vec();
+    let mut pinned_set = Vec::new();
+    for idx in pinned {
+        let mut blk = blocks[idx].clone();
+        compact_text_block(&mut blk, 8_000);
+        out.push(blk);
+        pinned_set.push(idx);
+    }
+    let marker = "[earlier history omitted to fit prompt limit]";
+    let prefix_bytes: usize = out.iter().map(text_len).sum();
+    let available = max_bytes.saturating_sub(prefix_bytes + marker.len());
+    let mut kept_rev: Vec<Value> = Vec::new();
+    let mut used = 0usize;
+    let mut saw_text = false;
+    for (offset, block) in blocks[keep_prefix..].iter().enumerate().rev() {
+        let idx = keep_prefix + offset;
+        if pinned_set.contains(&idx) {
+            continue;
+        }
+        let len = text_len(block);
+        if len == 0 {
+            kept_rev.push(block.clone());
+            continue;
+        }
+        if used + len <= available {
+            used += len;
+            saw_text = true;
+            kept_rev.push(block.clone());
+        } else if !saw_text {
+            let room = available.saturating_sub(used);
+            if room > 0
+                && let Some(text) = block_text(block)
+            {
+                let start = text.ceil_char_boundary(text.len().saturating_sub(room));
+                kept_rev.push(json!({"type": "text", "text": &text[start..]}));
+            }
+            break;
+        } else {
+            break;
+        }
+    }
+    out.push(json!({"type": "text", "text": marker}));
+    kept_rev.reverse();
+    out.extend(kept_rev);
+    *blocks = out;
+}
+
 #[derive(Default)]
 pub struct TurnResult {
     pub items: Vec<OutItem>,
@@ -622,4 +764,54 @@ pub fn now_secs() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod trim_tests {
+    use super::*;
+
+    #[test]
+    fn shrinks_old_tool_results_before_dropping_user_prompt() {
+        let big = "x".repeat(4_000);
+        let mut blocks = vec![
+            json!({"type": "text", "text": "User: please fix the release blockers and compare with t3code"}),
+            json!({"type": "text", "text": format!("Tool result for call_1: {big}")}),
+            json!({"type": "text", "text": format!("Tool result for call_2: {big}")}),
+            json!({"type": "text", "text": format!("Tool result for call_3: {big}")}),
+            json!({"type": "text", "text": "Tool result for call_4: recent ok"}),
+        ];
+        trim_prompt_blocks(&mut blocks, 0, 5_000);
+        let joined: String = blocks
+            .iter()
+            .filter_map(|b| b.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(joined.contains("please fix the release blockers and compare with t3code"));
+        assert!(joined.contains("recent ok"));
+        assert!(joined.len() <= 5_100, "trimmed size={}", joined.len());
+    }
+
+    #[test]
+    fn pins_user_prompt_even_under_extreme_history_eviction() {
+        let mut blocks = vec![json!({"type": "text", "text": "User: original task request"})];
+        for i in 0..40 {
+            blocks.push(
+                json!({"type": "text", "text": format!("Assistant: step {i} {}", "a".repeat(300))}),
+            );
+        }
+        blocks.push(json!({"type": "text", "text": "User: latest follow-up request"}));
+        blocks.push(json!({"type": "text", "text": format!("Tool result for call_last: {}", "z".repeat(1_000))}));
+        trim_prompt_blocks(&mut blocks, 0, 3_000);
+        let texts: Vec<&str> = blocks
+            .iter()
+            .filter_map(|b| b.get("text").and_then(Value::as_str))
+            .collect();
+        assert!(texts.iter().any(|t| t.contains("original task request")));
+        assert!(texts.iter().any(|t| t.contains("latest follow-up request")));
+        assert!(
+            texts
+                .iter()
+                .any(|t| t.contains("[earlier history omitted to fit prompt limit]"))
+        );
+    }
 }

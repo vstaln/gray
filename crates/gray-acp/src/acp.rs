@@ -92,7 +92,8 @@ impl AcpClient {
                             continue;
                         }
                         if std::env::var("GRAY_ACP_SUB_DEBUG").is_ok() {
-                            eprintln!("[acp<-] {}", &trimmed[..trimmed.len().min(300)]);
+                            let end = trimmed.floor_char_boundary(trimmed.len().min(300));
+                            eprintln!("[acp<-] {}", &trimmed[..end]);
                         }
                         let v: Value = match serde_json::from_str(trimmed) {
                             Ok(v) => v,

@@ -509,6 +509,8 @@ fn drive_inner(
             prompt_blocks.push(json!({"type": "text", "text": "Continue."}));
         }
         if !prompt_blocks.is_empty() {
+            let keep_prefix = usize::from(fresh && !session.system_in_meta);
+            chat::trim_prompt_blocks(&mut prompt_blocks, keep_prefix, chat::MAX_PROMPT_BYTES);
             session.prompt_seq += 1;
             session.prompt_calls = 1;
             session.last_context_used = None;

@@ -332,14 +332,13 @@ impl Gray {
                                 },
                             )))
                             .when_some(provider.switch, |s, (from, to)| {
-                                s.child(
-                                    button("account", format!("Use {to}").into())
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.at = side;
-                                            let what = this.picking(&from, &to);
-                                            this.act(Act::Account(what), window, cx)
-                                        })),
-                                )
+                                s.child(button("account", format!("Use {to}").into()).on_click(
+                                    cx.listener(move |this, _, window, cx| {
+                                        this.at = side;
+                                        let what = this.picking(&from, &to);
+                                        this.act(Act::Account(what), window, cx)
+                                    }),
+                                ))
                             })
                             .child(button("limits", "See limits".into()).on_click(cx.listener(
                                 move |this, _, _, cx| {

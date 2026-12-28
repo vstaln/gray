@@ -643,13 +643,18 @@ async fn idle_tick(
 }
 
 async fn compact_before_expiry(sess: &mut Session, config: &Config, cwd: &std::path::Path) {
+    let action = crate::compact::expiry_action();
+    if action == crate::compact::ExpiryAction::Off {
+        return;
+    }
     let Some((sent, sent_in, sent_to)) = lock(&LAST_SENT).clone() else {
         return;
     };
     let warmed = lock(&WARMED)
         .as_ref()
         .and_then(|cell| *lock(cell))
-        .and_then(|at| SystemTime::now().checked_sub(at.elapsed()));
+        .and_then(|at| SystemTime::now().checked_sub(at.elapsed()))
+        .filter(|_| crate::cache::cache_ttl() >= crate::cache::USUAL_LIFE);
     let fresh = [*lock(&CACHED_AT), warmed]
         .into_iter()
         .flatten()
@@ -664,33 +669,54 @@ async fn compact_before_expiry(sess: &mut Session, config: &Config, cwd: &std::p
     let Some(agent) = sess.agent.as_mut() else {
         return;
     };
-    if (sent_in, Some(sent_to)) != (sid, config.model.clone())
+    if (sent_in, Some(sent_to)) != (sid.clone(), config.model.clone())
         || agent.estimate_tokens() < crate::compact::effective_compact_ceiling(config) / 2
     {
         return;
     }
-    let Some(keep) = crate::compact::expiry_keep_for(agent) else {
-        return;
-    };
-    let before = compacting(agent.messages());
-    match crate::compact::compact_with_keep(agent, None, keep).await {
-        Ok(Some(_)) => {
-            compacted(before, agent.messages(), "expiry");
-            repl::session::persist_compaction_tail(agent, config, &mut sess.state, cwd, None).await;
+    match action {
+        crate::compact::ExpiryAction::Off => (),
+        crate::compact::ExpiryAction::Handoff => {
+            let before = compacting(agent.messages());
+            if crate::compact::compact_to_handoff(agent, sid.as_deref()).is_some() {
+                compacted(before, agent.messages(), "expiry");
+                repl::session::persist_compaction_tail(agent, config, &mut sess.state, cwd, None)
+                    .await;
+            } else {
+                end_compaction();
+            }
         }
-        Ok(None) => {
-            end_compaction();
-            emit_say("info", "nothing to compact before the cache expires");
-        }
-        Err(e) => {
-            end_compaction();
-            emit_say(
-                "warn",
-                &format!(
-                    "compaction before cache expiry failed: {}",
-                    repl::format::short_core_error(&e)
-                ),
-            );
+        crate::compact::ExpiryAction::Compact => {
+            let Some(keep) = crate::compact::expiry_keep_for(agent) else {
+                return;
+            };
+            let before = compacting(agent.messages());
+            match crate::compact::compact_with_keep(agent, None, keep).await {
+                Ok(Some(_)) => {
+                    compacted(before, agent.messages(), "expiry");
+                    repl::session::persist_compaction_tail(
+                        agent,
+                        config,
+                        &mut sess.state,
+                        cwd,
+                        None,
+                    )
+                    .await;
+                }
+                Ok(None) => {
+                    end_compaction();
+                }
+                Err(e) => {
+                    end_compaction();
+                    emit_say(
+                        "warn",
+                        &format!(
+                            "compaction before cache expiry failed: {}",
+                            repl::format::short_core_error(&e)
+                        ),
+                    );
+                }
+            }
         }
     }
 }

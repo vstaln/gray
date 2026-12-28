@@ -32,6 +32,7 @@ impl Touched {
 }
 
 pub struct Undo {
+    pub retry: bool,
     pub key: usize,
     text: String,
     attached: Vec<PathBuf>,
@@ -135,6 +136,7 @@ impl Gray {
             *at > (t, i) && other.trim() == text.trim() && files.len() == attached.len()
         };
         let undo = Undo {
+            retry: false,
             key,
             text: text.to_string(),
             attached: attached.to_vec(),
@@ -207,14 +209,23 @@ impl Gray {
             })
             .nth(undo.later);
         let Some((at, (text, _))) = found else {
-            self.undo = None;
+            let undo = self.undo.take().expect("undo checked above");
+            if undo.retry
+                && let Some(conv) = self.by_key(key)
+                && !conv.running
+            {
+                let prompt = Prompt::new(undo.text, undo.attached);
+                conv.turns.pop();
+                return self.ask_model(key, prompt, window, cx);
+            }
             complain("This message is no longer in the chat.".into(), window, cx);
             return self.sync(cx);
         };
         let later = asked[at + 1..].iter();
         let skip = later.filter(|(t, _)| t.trim() == text.trim()).count();
         undo.sent = (text.clone(), skip);
-        self.rewind(None, window, cx);
+        let files = undo.retry.then(Vec::new);
+        self.rewind(files, window, cx);
     }
 
     fn rewind(&mut self, files: Option<Vec<String>>, window: &mut Window, cx: &mut Context<Self>) {
@@ -275,6 +286,13 @@ impl Gray {
             return self.sync(cx);
         }
         let prompt = Prompt::new(undo.text, undo.attached);
+        if undo.retry
+            && let Some(conv) = self.by_key(key)
+            && !conv.running
+        {
+            conv.turns.pop();
+            return self.ask_model(key, prompt, window, cx);
+        }
         self.put_back(key, vec![prompt], window, cx);
         self.reread_after_undo(key);
         self.refresh_changes(cx);
