@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
@@ -14,8 +15,9 @@ use crate::float::{Panel, Showing};
 use crate::icons::GIcon;
 use crate::lens;
 use crate::live::{self, FeedItem, FeedKind};
+use crate::model::Tool;
 use crate::subagents::{self, Subagent};
-use crate::theme::{ink, px};
+use crate::theme::{Ink, ink, px};
 use crate::view;
 
 pub struct Inspector {
@@ -26,6 +28,7 @@ pub struct Inspector {
     pub input: Entity<InputState>,
     pub sending: bool,
     folder: PathBuf,
+    open: HashSet<String>,
     _sub: Subscription,
 }
 
@@ -59,6 +62,7 @@ impl Gray {
             input,
             sending: false,
             folder: PathBuf::new(),
+            open: HashSet::new(),
             _sub: sub,
         });
         self.surface(Showing::Subagent, cx);
@@ -311,18 +315,12 @@ impl Gray {
                             .text_color(ink.text)
                             .child(item.text.clone())
                             .into_any_element(),
-                        FeedKind::Tool => h_flex()
-                            .gap(px(6.))
-                            .text_size(ink.size(12.))
-                            .text_color(ink.mute)
-                            .child(
-                                Icon::new(GIcon::SquareTerminal)
-                                    .size(px(12.))
-                                    .flex_none()
-                                    .text_color(ink.mute),
-                            )
-                            .child(div().flex_1().min_w_0().truncate().child(item.text.clone()))
-                            .into_any_element(),
+                        FeedKind::Tool => match &item.tool {
+                            Some(tool) => {
+                                inspected(idx, tool, insp.open.contains(&tool.id), &ink, cx)
+                            }
+                            None => return div().into_any_element(),
+                        },
                         FeedKind::Thinking => div()
                             .text_size(ink.size(12.))
                             .text_color(ink.mute)
@@ -411,4 +409,82 @@ impl Gray {
                 .into_any_element(),
         })
     }
+}
+
+fn inspected(idx: usize, tool: &Tool, open: bool, ink: &Ink, cx: &mut Context<Gray>) -> AnyElement {
+    let id = tool.id.clone();
+    let mono = |s: Div| s.font_family(ink.mono.clone()).text_size(ink.size(11.5));
+    let rows = tool.lines(0).into_iter().map(|(verb, title, about)| {
+        let glyph = match verb {
+            Some(_) => view::line_glyph(verb, &title, &about, ink),
+            None => Icon::new(view::tool_icon(tool))
+                .size(px(14.))
+                .into_any_element(),
+        };
+        h_flex()
+            .min_w_0()
+            .gap(px(7.))
+            .child(div().size(px(14.)).flex_none().child(glyph))
+            .child(div().flex_none().text_color(ink.text).child(title))
+            .child(mono(div().flex_1().min_w_0().truncate()).child(about))
+    });
+    let head = v_flex()
+        .id(("insp-step", idx))
+        .min_w_0()
+        .gap(px(4.))
+        .cursor_pointer()
+        .hover(|s| s.text_color(ink.text))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            if let Some(insp) = this.inspector.as_mut() {
+                if !insp.open.remove(&id) {
+                    insp.open.insert(id.clone());
+                }
+                cx.notify();
+            }
+        }))
+        .children(rows)
+        .children(tool.fault().map(|fault| view::faulted(fault, ink)));
+    let seen = if open { Vec::new() } else { tool.glimpse() };
+    let subject = tool.subject();
+    let detail = open.then(|| {
+        let (asked, said) = (view::opening(&subject), view::ending(tool.said()));
+        let language = if tool.shell() { "bash" } else { "" };
+        let part = || div().min_w_0().px(px(10.)).py(px(7.));
+        v_flex()
+            .min_w_0()
+            .rounded(ink.round)
+            .border(ink.edge)
+            .border_color(ink.line)
+            .bg(ink.code)
+            .text_color(ink.text)
+            .when(!asked.is_empty(), |s| {
+                s.child(part().child(view::verbatim(("insp-asked", idx), language, asked, cx)))
+            })
+            .when(!said.is_empty(), |s| {
+                s.child(
+                    part()
+                        .border_t_1()
+                        .border_color(ink.line)
+                        .child(view::verbatim(
+                            ("insp-said", idx),
+                            tool.language(),
+                            said,
+                            cx,
+                        )),
+                )
+            })
+    });
+    v_flex()
+        .flex_none()
+        .min_w_0()
+        .gap(px(4.))
+        .text_size(ink.size(12.5))
+        .text_color(ink.mute)
+        .child(head)
+        .when(!seen.is_empty(), |s| {
+            let seen = seen.into_iter().map(|line| div().truncate().child(line));
+            s.child(mono(v_flex().min_w_0().pl(px(21.))).children(seen))
+        })
+        .children(detail)
+        .into_any_element()
 }

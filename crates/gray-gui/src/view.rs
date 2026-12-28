@@ -475,7 +475,7 @@ fn rows_of(line: &str) -> usize {
     line.chars().count().div_ceil(ROW_CHARS).max(1)
 }
 
-fn opening(text: &str) -> &str {
+pub(crate) fn opening(text: &str) -> &str {
     let (mut end, mut left) = (0, INPUT_ROWS);
     for line in text.split_inclusive('\n') {
         let rows = rows_of(line.trim_end());
@@ -492,7 +492,7 @@ fn opening(text: &str) -> &str {
     &text[..end]
 }
 
-fn ending(text: &str) -> &str {
+pub(crate) fn ending(text: &str) -> &str {
     let (mut start, mut left) = (text.len(), OUTPUT_ROWS);
     for line in text.split_inclusive('\n').rev() {
         let rows = rows_of(line.trim_end());
@@ -519,7 +519,7 @@ pub fn first_line(text: &str) -> String {
         .collect()
 }
 
-fn faulted(said: String, ink: &Ink) -> Div {
+pub(crate) fn faulted(said: String, ink: &Ink) -> Div {
     div().flex_none().text_color(ink.del).child(said)
 }
 
@@ -611,7 +611,7 @@ fn tool_brand(tool: &Tool) -> Option<&'static str> {
         .find_map(|rest| brands::connected(rest.split_whitespace().next()?))
 }
 
-fn line_glyph(verb: Option<Verb>, title: &str, about: &str, ink: &Ink) -> AnyElement {
+pub(crate) fn line_glyph(verb: Option<Verb>, title: &str, about: &str, ink: &Ink) -> AnyElement {
     let plain = |icon: GIcon| Icon::new(icon).size(px(14.)).into_any_element();
     let Some(verb) = verb else {
         return plain(GIcon::Plug);
@@ -653,7 +653,7 @@ fn line_glyph(verb: Option<Verb>, title: &str, about: &str, ink: &Ink) -> AnyEle
     })
 }
 
-fn tool_icon(tool: &Tool) -> GIcon {
+pub(crate) fn tool_icon(tool: &Tool) -> GIcon {
     if let Some(verb) = tool.verb() {
         return verb_icon(verb);
     }

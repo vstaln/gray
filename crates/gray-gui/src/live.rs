@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 
+use crate::model::Tool;
 use crate::prefs::gray_home;
 
 const TAIL: u64 = 256 * 1024;
@@ -297,10 +298,21 @@ pub enum FeedKind {
     Reply,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+impl FeedItem {
+    fn said(kind: FeedKind, text: String) -> Self {
+        Self {
+            kind,
+            text,
+            tool: None,
+            images: Vec::new(),
+        }
+    }
+}
+
 pub struct FeedItem {
     pub kind: FeedKind,
     pub text: String,
+    pub tool: Option<Tool>,
     pub images: Vec<PathBuf>,
 }
 
@@ -422,7 +434,8 @@ pub fn preview(id: &str) -> Preview {
 pub fn feed(id: &str, max_items: usize) -> Vec<FeedItem> {
     let text = tail(&sessions().join(format!("{id}.jsonl"))).unwrap_or_default();
     let media = sessions().join(format!("{id}.media"));
-    let mut items = Vec::new();
+    let mut items: Vec<FeedItem> = Vec::new();
+    let mut viewed = None;
     for line in text.lines() {
         let Ok(entry) = serde_json::from_str::<Value>(line) else {
             continue;
@@ -436,25 +449,35 @@ pub fn feed(id: &str, max_items: usize) -> Vec<FeedItem> {
         match role {
             "user" => {
                 for part in parts.into_iter().flatten() {
+                    if part["type"] == "tool_result" {
+                        viewed = items.iter().rposition(|item| {
+                            let tool = item.tool.as_ref();
+                            tool.is_some_and(|tool| part["id"] == tool.id.as_str())
+                        });
+                        if let Some(tool) = viewed.and_then(|at| items[at].tool.as_mut()) {
+                            let said = part["content"].as_str().unwrap_or_default().trim();
+                            let said = said.strip_prefix("<untrusted-output>").unwrap_or(said);
+                            let said = said.strip_suffix("</untrusted-output>").unwrap_or(said);
+                            tool.output = said.trim_matches('\n').to_string();
+                            tool.failed = part["is_error"] == true;
+                            tool.done = true;
+                        }
+                    }
                     if part["type"] == "image"
                         && let Some(name) =
                             part["data"].as_str().and_then(|d| d.strip_prefix("file:"))
                         && name.bytes().all(|b| b.is_ascii_hexdigit())
-                        && let Some(last) = items.last_mut()
+                        && let Some(at) = viewed.or(items.len().checked_sub(1))
                     {
-                        let last: &mut FeedItem = last;
-                        last.images.push(media.join(name));
+                        items[at].images.push(media.join(name));
                     }
                     if part["type"] == "text"
                         && let Some(t) = part["text"].as_str()
                         && !t.trim().is_empty()
                         && !is_system_text(t)
                     {
-                        items.push(FeedItem {
-                            kind: FeedKind::User,
-                            text: clipped(t, 280),
-                            images: Vec::new(),
-                        });
+                        viewed = None;
+                        items.push(FeedItem::said(FeedKind::User, clipped(t, 280)));
                     }
                 }
             }
@@ -463,9 +486,8 @@ pub fn feed(id: &str, max_items: usize) -> Vec<FeedItem> {
                     match part["type"].as_str() {
                         Some("tool_use") => {
                             items.push(FeedItem {
-                                kind: FeedKind::Tool,
-                                text: describe_tool(part),
-                                images: Vec::new(),
+                                tool: Some(Tool::read(part)),
+                                ..FeedItem::said(FeedKind::Tool, String::new())
                             });
                         }
                         Some("text") => {
@@ -478,22 +500,14 @@ pub fn feed(id: &str, max_items: usize) -> Vec<FeedItem> {
                                 } else {
                                     t.trim().to_string()
                                 };
-                                items.push(FeedItem {
-                                    kind: FeedKind::Reply,
-                                    text: body,
-                                    images: Vec::new(),
-                                });
+                                items.push(FeedItem::said(FeedKind::Reply, body));
                             }
                         }
                         Some("thinking") => {
                             if let Some(t) = part["text"].as_str()
                                 && !t.trim().is_empty()
                             {
-                                items.push(FeedItem {
-                                    kind: FeedKind::Thinking,
-                                    text: clipped(t, 120),
-                                    images: Vec::new(),
-                                });
+                                items.push(FeedItem::said(FeedKind::Thinking, clipped(t, 120)));
                             }
                         }
                         _ => {}
