@@ -394,6 +394,7 @@ impl<'a, 'b, 'syn> MarkdownParser<'a, 'b, 'syn> {
                             &lang,
                             &text,
                             self.buffers.code_before,
+                            &mut self.buffers.open_block,
                         ),
                         None => None,
                     };
@@ -480,9 +481,13 @@ impl<'a, 'b, 'syn> MarkdownParser<'a, 'b, 'syn> {
                 } else if let Some(ref mut state) = self.table_state {
                     state.push_text(&html);
                     self.push_highlight(Some(self.ms.text), &range);
-                } else if let Some(highlighted) =
-                    syntax_highlight_raw(self.syntect, "html", &html, CodeBefore::default())
-                {
+                } else if let Some(highlighted) = syntax_highlight_raw(
+                    self.syntect,
+                    "html",
+                    &html,
+                    CodeBefore::default(),
+                    &mut self.buffers.open_block,
+                ) {
                     self.buffers.replaces.push(Replace {
                         highlighted,
                         range: range.clone(),
@@ -501,9 +506,13 @@ impl<'a, 'b, 'syn> MarkdownParser<'a, 'b, 'syn> {
                     let outer_text = &self.text[range.clone()];
                     if let Some(r) = find_substring(outer_text, &math, true, false) {
                         let inner_range = (range.start + r.start)..(range.start + r.end);
-                        if let Some(highlighted) =
-                            syntax_highlight_raw(self.syntect, "tex", &math, CodeBefore::default())
-                        {
+                        if let Some(highlighted) = syntax_highlight_raw(
+                            self.syntect,
+                            "tex",
+                            &math,
+                            CodeBefore::default(),
+                            &mut self.buffers.open_block,
+                        ) {
                             self.buffers.replaces.push(Replace {
                                 highlighted,
                                 range: inner_range,

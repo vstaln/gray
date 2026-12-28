@@ -1,7 +1,6 @@
 use std::ops::Range;
 
 use crate::buffers::CodeBefore;
-use crate::syntax::open_block;
 use crate::{
     HyperlinkTarget, MarkdownBuffers, MarkdownRenderOutput, MarkdownStyle, Syntect,
     render_markdown_ratatui_with_link_id,
@@ -32,7 +31,7 @@ struct OpenCode {
 
     next_link_id: u32,
 
-    highlighter: Option<u64>,
+    syntect: Option<u64>,
 }
 
 pub struct StreamingMarkdownRenderer {
@@ -94,7 +93,7 @@ impl StreamingMarkdownRenderer {
         self.source.push_str(chunk);
         match self.open_code.take() {
             Some(open)
-                if open.highlighter == open_block(syntect)
+                if open.syntect == syntect.map(Syntect::id)
                     && self.is_open(&open.fence, open.done.bytes) =>
             {
                 self.rerender_open(open, syntect)
@@ -133,13 +132,14 @@ impl StreamingMarkdownRenderer {
             done: CodeBefore::default(),
             output_lines: 0,
             next_link_id: self.frozen.next_link_id,
-            highlighter: None,
+            syntect: syntect.map(Syntect::id),
         };
         let probe = format!("{line}x");
+        let block = self.buffers.open_block.take();
         open.fence_lines = self.render_code(&probe, 0, syntect).lines.len() - 1;
-        let block = self.source[open.fence.start..].to_string();
-        let drawn = self.render_code(&block, 0, syntect).lines.len();
-        open.highlighter = open_block(syntect);
+        self.buffers.open_block = block;
+        let text = self.source[open.fence.start..].to_string();
+        let drawn = self.render_code(&text, 0, syntect).lines.len();
         open.output_lines = self.output.lines.len().checked_sub(drawn)? + open.fence_lines;
         open.next_link_id = self.next_id_at(&open);
         self.settle(&mut open);
