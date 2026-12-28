@@ -55,6 +55,42 @@ fn door(dir: &Path) -> PathBuf {
     dir.join("socket")
 }
 
+fn environment_id(dir: &Path) -> String {
+    let path = dir.join("environment_id");
+    if let Ok(existing) = std::fs::read_to_string(&path) {
+        let trimmed = existing.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    let fresh = uuid::Uuid::new_v4().to_string();
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    match opts.open(&path) {
+        Ok(mut file) => {
+            let _ = std::io::Write::write_all(
+                &mut file,
+                format!(
+                    "{fresh}
+"
+                )
+                .as_bytes(),
+            );
+            fresh
+        }
+        Err(_) => std::fs::read_to_string(&path)
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(fresh),
+    }
+}
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -67,6 +103,7 @@ fn idle() -> Duration {
 }
 
 pub(super) struct Hub {
+    env_id: String,
     boot: String,
     program: PathBuf,
     chats: Mutex<Vec<Arc<Chat>>>,
@@ -155,6 +192,7 @@ async fn serve() -> anyhow::Result<()> {
         .with_context(|| format!("cannot listen on {}", door.display()))?;
     std::fs::set_permissions(&door, std::fs::Permissions::from_mode(0o600))?;
     let hub = Arc::new(Hub {
+        env_id: environment_id(&dir),
         boot: uuid::Uuid::new_v4().to_string(),
         program: std::env::current_exe()?,
         chats: Mutex::default(),
@@ -219,6 +257,7 @@ async fn answer(hub: &Arc<Hub>, stream: UnixStream) -> anyhow::Result<bool> {
         "type": "serve",
         "serve": SPEAKS,
         "version": env!("CARGO_PKG_VERSION"),
+        "env_id": hub.env_id,
         "boot": hub.boot,
         "home": gray_core::paths::user_home(),
     });

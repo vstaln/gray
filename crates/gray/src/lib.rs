@@ -845,6 +845,18 @@ pub enum SpillCmd {
         lines: usize,
     },
 
+    #[command(about = "Show a 1-based line range from a spill")]
+    Slice {
+        #[arg(value_name = "HANDLE", help = "Spill handle, e.g. spill:abc123")]
+        handle: String,
+
+        #[arg(value_name = "START", help = "1-based starting line number")]
+        start: usize,
+
+        #[arg(long, short = 'n', default_value_t = 80, help = "Number of lines")]
+        lines: usize,
+    },
+
     #[command(about = "Search inside a spill")]
     Grep {
         #[arg(value_name = "HANDLE", help = "Spill handle, e.g. spill:abc123")]

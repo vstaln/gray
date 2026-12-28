@@ -193,12 +193,145 @@ fn handoff_note(messages: &[Message], session_id: Option<&str>) -> Option<String
             false,
         ));
     }
+    let spills = collect_recent_spills(messages);
+    if !spills.is_empty() {
+        out.push_str("\n\nSpilled outputs still on disk (inspect with `gray spill head|tail|slice|grep <handle>`):\n");
+        out.push_str(&quote_block(&spills.join("\n"), false, false));
+    }
     if let Some(id) = session_id.filter(|s| !s.is_empty()) {
+        let subagents = collect_session_subagents(id);
+        if !subagents.is_empty() {
+            out.push_str("\n\nActive or recent subagents for this chat (inspect with `kit subagent_check` / `kit subagent_message`):\n");
+            out.push_str(&quote_block(&subagents.join("\n"), false, false));
+        }
         out.push_str(&format!(
             "\n\nEarlier turns: `kit recall --session {id} --limit 10`."
         ));
     }
     Some(out)
+}
+
+fn extract_spill_handles(text: &str) -> Vec<String> {
+    let mut handles = Vec::new();
+    let marker = "gray spill head ";
+    let mut rest = text;
+    while let Some(pos) = rest.find(marker) {
+        let after = &rest[pos + marker.len()..];
+        let cand: String = after.chars().take(gray_core::spill::HANDLE_LEN).collect();
+        if cand.len() == gray_core::spill::HANDLE_LEN
+            && cand
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            && !handles.contains(&cand)
+        {
+            handles.push(cand);
+        }
+        rest = after;
+    }
+    handles
+}
+
+fn collect_recent_spills(messages: &[gray_core::Message]) -> Vec<String> {
+    let mut tool_desc: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    for m in messages {
+        if m.role != gray_core::message::Role::Assistant {
+            continue;
+        }
+        for block in &m.content {
+            if let gray_core::message::ContentBlock::ToolUse { id, name, args, .. } = block {
+                let detail = args["command"]
+                    .as_str()
+                    .or_else(|| args["path"].as_str())
+                    .or_else(|| args["query"].as_str())
+                    .map(|s| {
+                        let first = s.lines().next().unwrap_or("").trim();
+                        let (short, cut) = trim_chars(first, 60, false);
+                        if cut { format!("{short}…") } else { short }
+                    });
+                let label = match detail {
+                    Some(d) if !d.is_empty() => format!("{name}: {d}"),
+                    _ => name.clone(),
+                };
+                tool_desc.insert(id.clone(), label);
+            }
+        }
+    }
+    let mut seen = Vec::new();
+    let mut rows = Vec::new();
+    for m in messages.iter().rev() {
+        for block in &m.content {
+            if let gray_core::message::ContentBlock::ToolResult { id, content, .. } = block {
+                for handle in extract_spill_handles(content) {
+                    if seen.contains(&handle) || gray_core::spill::path(&handle).is_err() {
+                        continue;
+                    }
+                    seen.push(handle.clone());
+                    let label = tool_desc
+                        .get(id)
+                        .map(|s| format!(" ({s})"))
+                        .unwrap_or_default();
+                    rows.push(format!("- {handle}{label}"));
+                    if rows.len() >= 6 {
+                        rows.reverse();
+                        return rows;
+                    }
+                }
+            }
+        }
+    }
+    rows.reverse();
+    rows
+}
+
+fn collect_session_subagents(session_id: &str) -> Vec<String> {
+    let Some(dir) = gray_core::paths::gray_home().map(|h| h.join("subagents").join("runs")) else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut live: Vec<(std::time::SystemTime, String)> = Vec::new();
+    let mut recent: Vec<(std::time::SystemTime, String)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(raw) = std::fs::read(&path) else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_slice::<serde_json::Value>(&raw) else {
+            continue;
+        };
+        if v["session_id"].as_str() != Some(session_id) {
+            continue;
+        }
+        let name = v["name"].as_str().unwrap_or("");
+        let status = v["status"].as_str().unwrap_or("unknown");
+        if name.is_empty() {
+            continue;
+        }
+        let model = v["model"]
+            .as_str()
+            .filter(|m| !m.is_empty())
+            .map(|m| format!(", {m}"))
+            .unwrap_or_default();
+        let row = format!("- {name} [{status}{model}]");
+        let mtime = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+        if matches!(status, "running" | "waiting" | "queued" | "stopping") {
+            live.push((mtime, row));
+        } else {
+            recent.push((mtime, row));
+        }
+    }
+    live.sort_by_key(|(t, _)| *t);
+    recent.sort_by_key(|(t, _)| std::cmp::Reverse(*t));
+    recent.truncate(4);
+    recent.reverse();
+    live.into_iter().chain(recent).map(|(_, row)| row).collect()
 }
 
 pub fn compact_to_handoff(agent: &mut Agent, session_id: Option<&str>) -> Option<String> {

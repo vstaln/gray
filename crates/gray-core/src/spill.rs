@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 
 pub const HANDLE_LEN: usize = 16;
 
-pub const MAX_ENTRIES: usize = 256;
+pub const MAX_ENTRIES: usize = 1024;
 
 #[derive(Debug)]
 pub enum SpillError {
@@ -44,7 +44,7 @@ pub fn footer(handle: &str, raw_bytes: usize, raw_lines: usize) -> String {
     format!(
         "\n[spilled {raw_lines} lines / {} B — this is a preview. \
          Read it back with: gray spill head {handle} · gray spill tail {handle} · \
-         gray spill grep {handle} <pattern> (-n CONTEXT)]",
+         gray spill slice {handle} <line> · gray spill grep {handle} <pattern> (-n CONTEXT)]",
         fmt_bytes(raw_bytes)
     )
 }

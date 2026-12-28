@@ -442,6 +442,7 @@ pub fn ask(machine: &str, asked: &Value) -> Result<Value, Problem> {
         if let Some(answer) = line.ask(asked) {
             break answer;
         }
+        let env_id = line.greeting["env_id"].take();
         let boot = line.greeting["boot"].take();
         line = loop {
             if left == 0 {
@@ -449,6 +450,17 @@ pub fn ask(machine: &str, asked: &Value) -> Result<Value, Problem> {
             }
             left -= 1;
             match Line::open(machine) {
+                Ok(new)
+                    if !env_id.is_null()
+                        && !new.greeting["env_id"].is_null()
+                        && new.greeting["env_id"] != env_id =>
+                {
+                    return Err(Problem {
+                        text: format!("The computer at {machine} changed identity."),
+                        lasting: true,
+                        cure: None,
+                    });
+                }
                 Ok(new) if once && new.greeting["boot"] != boot => return Err(lost()),
                 Ok(new) => break new,
                 Err(problem) if !once => return Err(problem),

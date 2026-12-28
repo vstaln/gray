@@ -4,17 +4,19 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 
 use gray_core::message::{ContentBlock, Message, Role};
+use serde::{Deserialize, Serialize};
 
 const MAX_UNTRACKED_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_SAVED_TURNS: usize = 64;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Repo {
     work: PathBuf,
     git_dir: PathBuf,
     scope: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Turn {
     session: Option<String>,
     at: usize,
@@ -45,7 +47,109 @@ struct Meta {
 
 static METAS: Mutex<BTreeMap<PathBuf, Meta>> = Mutex::new(BTreeMap::new());
 static TURNS: Mutex<Vec<Turn>> = Mutex::new(Vec::new());
+static LOADED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 static UNDONE: Mutex<Vec<Undone>> = Mutex::new(Vec::new());
+
+fn safe_session_key(session: &str) -> Option<&str> {
+    (!session.is_empty()
+        && session.len() <= 128
+        && session
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+    .then_some(session)
+}
+
+fn turns_file(session: &str) -> Option<PathBuf> {
+    let key = safe_session_key(session)?;
+    Some(
+        gray_core::paths::gray_home()?
+            .join("snapshot")
+            .join("sessions")
+            .join(format!("{key}.json")),
+    )
+}
+
+fn anchor_refs(turn: &Turn) {
+    let Some(sid) = turn.session.as_deref().and_then(safe_session_key) else {
+        return;
+    };
+    for (suffix, tree) in [("start", &turn.start), ("end", &turn.end)] {
+        let mut cmd = git(&turn.repo);
+        cmd.args([
+            "update-ref",
+            &format!("refs/gray/turns/{sid}/{}-{suffix}", turn.at),
+            tree,
+        ]);
+        let _ = run(cmd);
+    }
+}
+
+fn ensure_loaded(session: Option<&str>) {
+    let Some(sid) = session.and_then(safe_session_key) else {
+        return;
+    };
+    {
+        let mut loaded = LOADED.lock().expect("undo lock");
+        if !loaded.insert(sid.to_string()) {
+            return;
+        }
+    }
+    let Some(path) = turns_file(sid) else {
+        return;
+    };
+    let Ok(raw) = std::fs::read(&path) else {
+        return;
+    };
+    let Ok(saved) = serde_json::from_slice::<Vec<Turn>>(&raw) else {
+        return;
+    };
+    let mut all = TURNS.lock().expect("undo lock");
+    for turn in saved {
+        if turn.repo.git_dir.join("HEAD").is_file()
+            && !all
+                .iter()
+                .any(|existing| existing.session == turn.session && existing.at == turn.at)
+        {
+            all.push(turn);
+        }
+    }
+}
+
+fn persist_session(session: Option<&str>) {
+    let Some(sid) = session.and_then(safe_session_key) else {
+        return;
+    };
+    let Some(path) = turns_file(sid) else {
+        return;
+    };
+    let mut mine: Vec<Turn> = TURNS
+        .lock()
+        .expect("undo lock")
+        .iter()
+        .filter(|t| t.session.as_deref() == Some(sid))
+        .cloned()
+        .collect();
+    if mine.len() > MAX_SAVED_TURNS {
+        mine.drain(..mine.len() - MAX_SAVED_TURNS);
+    }
+    if mine.is_empty() {
+        let _ = std::fs::remove_file(&path);
+        return;
+    }
+    let Some(parent) = path.parent() else {
+        return;
+    };
+    if std::fs::create_dir_all(parent).is_err() {
+        return;
+    }
+    let Ok(bytes) = serde_json::to_vec(&mine) else {
+        return;
+    };
+    let tmp = path.with_extension(format!("json.tmp.{}", std::process::id()));
+    if std::fs::write(&tmp, &bytes).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
 
 pub(crate) fn is_prompt(message: &Message) -> bool {
     message.role == Role::User
@@ -338,15 +442,24 @@ pub(crate) async fn finish(
                 })
                 .map(|file| file.display().to_string())
                 .collect();
-            TURNS.lock().expect("undo lock").push(Turn {
-                session,
+            let turn = Turn {
+                session: session.clone(),
                 at,
                 prompt,
                 repo: start.repo,
                 start: start.tree,
                 end,
                 files,
-            });
+            };
+            let to_anchor = turn.clone();
+            let _ = tokio::task::spawn_blocking(move || anchor_refs(&to_anchor)).await;
+            ensure_loaded(session.as_deref());
+            {
+                let mut all = TURNS.lock().expect("undo lock");
+                all.retain(|t| !(t.session == turn.session && t.at == turn.at));
+                all.push(turn);
+            }
+            persist_session(session.as_deref());
             return shown;
         }
         Ok(Err(e)) => log::warn!("snapshot capture failed: {e}"),
@@ -381,6 +494,7 @@ pub(crate) async fn touched(
     cut: usize,
     messages: &[Message],
 ) -> anyhow::Result<Vec<Touched>> {
+    ensure_loaded(session);
     let turns: Vec<Turn> = TURNS
         .lock()
         .expect("undo lock")
@@ -420,6 +534,7 @@ pub(crate) async fn undo(
     only: Option<&[String]>,
     draft: &str,
 ) -> Undo {
+    ensure_loaded(session);
     let turns: Vec<Turn> = {
         let mut all = TURNS.lock().expect("undo lock");
         let (mine, rest): (Vec<Turn>, Vec<Turn>) =
@@ -427,6 +542,7 @@ pub(crate) async fn undo(
         *all = rest;
         mine.into_iter().filter(|t| matches(t, messages)).collect()
     };
+    persist_session(session);
     let prompt = messages[cut].text_content();
     let replace = {
         let undone = UNDONE.lock().expect("undo lock");
@@ -531,6 +647,7 @@ pub(crate) async fn redo(session: Option<&str>, len: usize) -> Option<Redo> {
         }
     }
     TURNS.lock().expect("undo lock").extend(undone.turns);
+    persist_session(session);
     Some(Redo {
         dropped: undone.dropped,
         prompt: undone.prompt,
