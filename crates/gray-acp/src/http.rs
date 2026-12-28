@@ -6,6 +6,8 @@ const MAX_HEAD: usize = 1 << 20;
 pub(crate) struct Request {
     pub line: String,
     pub authorization: String,
+    pub session: Option<String>,
+    pub isolated: bool,
     pub declared_len: usize,
     pub body: Vec<u8>,
 }
@@ -28,12 +30,18 @@ pub(crate) fn read_request(s: &mut TcpStream, max_body: usize) -> Option<Request
     let mut lines = head.lines();
     let line = lines.next().unwrap_or_default().to_string();
     let mut authorization = String::new();
+    let mut session = None;
+    let mut isolated = false;
     let mut declared_len = 0;
     for (name, value) in lines.filter_map(|line| line.split_once(':')) {
         if name.eq_ignore_ascii_case("content-length") {
             declared_len = value.trim().parse().unwrap_or(0);
         } else if name.eq_ignore_ascii_case("authorization") {
             authorization = value.trim().to_string();
+        } else if name.eq_ignore_ascii_case("session-id") {
+            session = Some(value.trim().to_string()).filter(|id| !id.is_empty());
+        } else if name.eq_ignore_ascii_case("x-gray-isolated") {
+            isolated = value.trim() == "1";
         }
     }
     while body.len() < declared_len.min(max_body) {
@@ -46,6 +54,8 @@ pub(crate) fn read_request(s: &mut TcpStream, max_body: usize) -> Option<Request
     Some(Request {
         line,
         authorization,
+        session,
+        isolated,
         declared_len,
         body,
     })
@@ -56,6 +66,8 @@ pub(crate) fn write_json(s: &mut TcpStream, code: u16, body: &[u8]) {
         200 => "OK",
         202 => "Accepted",
         400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
         413 => "Payload Too Large",
