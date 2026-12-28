@@ -61,6 +61,7 @@ mod parcel;
 mod paste;
 mod path;
 mod pictures;
+mod places;
 mod plugins;
 mod pr;
 mod prefs;

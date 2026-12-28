@@ -349,6 +349,7 @@ pub enum Kinds {
     Efforts,
     Folders,
     Machines,
+    Runs,
     Password,
     Roam,
     Connect,
@@ -447,6 +448,7 @@ pub enum Act {
     Isolate,
     Browse,
     Machine(String),
+    RunOn(String),
     Place(Option<String>),
     Roam(String, String),
     Mend(String, Cure),
@@ -884,9 +886,9 @@ impl Gray {
         let launched = std::env::current_dir()
             .ok()
             .filter(|d| *d != home() && d.parent().is_some());
-        let cwd = folder
-            .filter(|f| f.is_dir())
-            .or(launched)
+        let given = folder.filter(|f| f.is_dir()).or(launched);
+        let told = given.is_some();
+        let cwd = given
             .or_else(|| saved["folder"].as_str().map(PathBuf::from))
             .filter(|f| f.is_dir() || remote::far(f))
             .unwrap_or_else(home);
@@ -1228,6 +1230,7 @@ impl Gray {
             });
         }
         this.apart = true;
+        let cwd = if told { cwd } else { this.new_folder(cwd) };
         this.show_new(0, cwd, window, cx);
         this.reload(window, cx);
         if this.prefs.home() == "last" {
@@ -1235,6 +1238,9 @@ impl Gray {
         }
         this.refresh_sessions(cx);
         this.load_catalog(cx);
+        if !told {
+            this.find_folder(window, cx);
+        }
         this.watch_widget(cx);
         this.watch_pages(window, cx);
         this.watch_sessions(cx);
@@ -2690,6 +2696,7 @@ impl Gray {
         let (model, provider, effort) = self
             .convs
             .iter()
+            .filter(|c| remote::machine(&c.cwd) == remote::machine(&cwd))
             .max_by_key(|c| c.used)
             .map(|c| (c.model.clone(), c.provider.clone(), c.effort.clone()))
             .unwrap_or_default();
@@ -4416,6 +4423,7 @@ impl Gray {
             },
             Kinds::Subagents => self.subagent_choices(),
             Kinds::Machines => self.machine_choices(),
+            Kinds::Runs => self.runs_choices(),
             Kinds::Roam => self.roam_choices(),
             Kinds::Password => Vec::new(),
             Kinds::Connect => self.join_choices(),
@@ -5091,6 +5099,7 @@ impl Gray {
                 Kinds::Move => "Move this chat to",
                 Kinds::Branches => "Branch",
                 Kinds::Machines => "user@host",
+                Kinds::Runs => "Runs on",
                 Kinds::Roam => "Folder on the machine",
                 Kinds::Password => "Password",
                 Kinds::TextFonts | Kinds::CodeFonts => "Font",
@@ -5311,7 +5320,9 @@ impl Gray {
             Act::New => {
                 self.apart = true;
                 let cwd = reading_dir(&worktree::project_of(&self.conv_at(0).cwd));
+                let cwd = self.new_folder(cwd);
                 self.show_new(0, cwd, window, cx);
+                self.find_folder(window, cx);
             }
             Act::Open(id) => {
                 self.trail.truncate(self.place + 1);
@@ -5384,6 +5395,7 @@ impl Gray {
                 .detach();
             }
             Act::Folder(cwd) => {
+                self.moved_to(&cwd);
                 if !self.conv().blank() {
                     self.open_blank(self.at, cwd, window, cx);
                     return self.sync(cx);
@@ -5393,6 +5405,12 @@ impl Gray {
                 let old = conv.slot();
                 conv.release();
                 conv.session = None;
+                if remote::machine(&conv.cwd) != remote::machine(&cwd) {
+                    conv.model.clear();
+                    conv.provider.clear();
+                    conv.effort.clear();
+                    conv.account = Value::Null;
+                }
                 conv.cwd = cwd;
                 conv.trouble = None;
                 self.redraft(old, String::new(), cx);
@@ -5409,6 +5427,7 @@ impl Gray {
             Act::AddFolder(folder) => self.set_folder(folder, true, window, cx),
             Act::DropFolder(folder) => self.set_folder(folder, false, window, cx),
             Act::Machine(name) => return self.roam(name, String::new(), window, cx),
+            Act::RunOn(place) => return self.run_on(place, window, cx),
             Act::Roam(name, path) => return self.roam(name, path, window, cx),
             Act::Mend(name, cure) => return self.mend(name, cure, window, cx),
             Act::Connect(id) => return self.connect(id, window, cx),
@@ -7198,6 +7217,10 @@ impl Conv {
 
     pub fn blank(&self) -> bool {
         self.fresh && !self.emptied && self.turns.is_empty()
+    }
+
+    pub fn greeted(&self) -> bool {
+        self.reading == 0
     }
 
     pub fn rested(&self) -> bool {

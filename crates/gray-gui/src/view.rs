@@ -3473,6 +3473,9 @@ impl Gray {
         for (i, choice) in picker.shown.iter().enumerate().take(end).skip(start) {
             let act = choice.act.clone();
             let state = match &choice.act {
+                Act::RunOn(place) if picker.kind == Kinds::Runs && self.runs_here(place) => {
+                    Some(Icon::new(GIcon::Check).size(px(14.)).into_any_element())
+                }
                 Act::Beside(id) | Act::Below(id) | Act::Open(id) => self.state(id, &ink),
                 _ => None,
             };
@@ -4205,7 +4208,10 @@ impl Gray {
                             },
                         )
                         .when(
-                            sub.is_none() && conv.model.is_empty() && self.has_offers(),
+                            sub.is_none()
+                                && conv.model.is_empty()
+                                && conv.greeted()
+                                && self.has_offers(),
                             |s| {
                                 s.child(
                                     Button::new(("model", side))
@@ -4591,9 +4597,11 @@ impl Gray {
             .max_w(px(self.prefs.width().1))
             .gap(ink.gap(6.))
             .when_some(conv.trouble.clone(), |s, trouble| {
-                s.child(line(ink.del, trouble))
+                s.child(line(ink.del, trouble).children(self.way_back(side, cx)))
             })
-            .when_some(conv.away.clone(), |s, away| s.child(line(ink.warn, away)));
+            .when_some(conv.away.clone(), |s, away| {
+                s.child(line(ink.warn, away).children(self.way_back(side, cx)))
+            });
         let mut under = false;
         let order = self.prefs.order("around", &AROUND);
         let mut shared: Vec<_> = order
@@ -4932,6 +4940,7 @@ impl Gray {
             .relative()
             .pb(px(8.))
             .gap(px(4.))
+            .children(self.runs_on(side, &ink, cx))
             .child(crate::editor::menu(
                 h_flex()
                     .id("folder")
@@ -4943,7 +4952,7 @@ impl Gray {
                     .cursor_pointer()
                     .hover(|s| s.bg(ink.hover))
                     .child(Icon::new(GIcon::Folder).size(px(15.)))
-                    .child(folder_name(&conv.cwd))
+                    .child(self.folder_label(&conv.cwd))
                     .child(Icon::new(GIcon::ChevronDown).size(px(12.)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.at = side;
