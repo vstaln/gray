@@ -61,7 +61,7 @@ fn account(provider: &str, row: &Value, serving: bool, usage: Option<&Value>) ->
     let label = text(&row["label"])?;
     let (mut windows, mut checked) = cached(provider, label, serving);
     let mut plan = None;
-    let mut error = text(&row["last_error"]).map(str::to_string);
+    let mut failed = None;
     if let Some(found) = usage {
         let card = &found["usage"];
         plan = text(&card["plan"]).map(str::to_string);
@@ -72,8 +72,15 @@ fn account(provider: &str, row: &Value, serving: bool, usage: Option<&Value>) ->
                 .and_then(iso_epoch)
                 .or_else(|| Some(usage_cache::now()));
         }
-        error = text(&found["error"]).map(str::to_string).or(error);
+        failed = text(&found["error"]);
     }
+    let cooling = row["cooling"] == true;
+    let partly_cooling = row["cooldowns"].as_object().is_some_and(|c| !c.is_empty());
+    let spent = windows
+        .iter()
+        .any(|w| w["used_percent"].as_f64().is_some_and(|used| used >= 90.));
+    let known = !cooling && partly_cooling && spent;
+    let error = failed.or_else(|| text(&row["last_error"]).filter(|_| !known));
     let now = usage_cache::now();
     let until = row["cooldown_until"]
         .as_i64()
@@ -87,8 +94,8 @@ fn account(provider: &str, row: &Value, serving: bool, usage: Option<&Value>) ->
         "plan": plan,
         "serving": serving,
         "pinned": row["pinned"] == true,
-        "cooling": row["cooling"] == true,
-        "partly_cooling": row["cooldowns"].as_object().is_some_and(|c| !c.is_empty()),
+        "cooling": cooling,
+        "partly_cooling": partly_cooling,
         "cooling_until": until,
         "signed_out": row["health"]["state"] == "signed_out",
         "error": error,
