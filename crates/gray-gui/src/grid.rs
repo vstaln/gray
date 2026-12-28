@@ -254,6 +254,9 @@ impl Gray {
         cx: &mut Context<Self>,
     ) {
         self.carrying = false;
+        if carried.key.is_some_and(|k| self.leaf_of(k).is_some()) {
+            return;
+        }
         self.settings = None;
         self.home = false;
         let id = carried.session.clone();
@@ -271,7 +274,8 @@ impl Gray {
                 self.at = from;
             }
             (Some(from), Some(way)) if !self.grid.many() => {
-                let next = self.tabs.iter().rev().find(|k| Some(**k) != key).copied();
+                let chat = |k: &usize| Some(*k) != key && self.known(*k).is_some();
+                let next = self.tabs.iter().rev().copied().find(chat);
                 let cwd = self.conv_at(from).cwd.clone();
                 if let Some(free) = self.widen(from, way.back(), window, cx) {
                     match next {

@@ -41,6 +41,7 @@ mod icons;
 mod inspector;
 mod intro;
 mod jobs;
+mod leaves;
 mod lens;
 mod limits;
 mod link;

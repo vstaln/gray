@@ -17,6 +17,7 @@ use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconNamed, Sizable, h_
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::leaves::SEARCH;
 use crate::remote;
 use crate::snooze;
 use crate::theme::{px, scale};
@@ -889,6 +890,7 @@ impl Gray {
                         "main" => on && !self.home && self.main_at(0),
                         "new" => on && !self.home && self.conv_at(0).blank() && !self.main_at(0),
                         "plugins" => self.settings == Some(app::Tab::Plugins),
+                        "search" => self.searching(),
                         _ => false,
                     };
                     self.nav(view.title.into(), view.icon, on, view.open(), cx)
@@ -1602,7 +1604,7 @@ impl Gray {
                     "search-top",
                     GIcon::Search,
                     "Search",
-                    Act::Pick(Kinds::Everything),
+                    Act::Page(SEARCH.into()),
                     cx,
                 ))
                 .child(self.icon_button(
@@ -1644,23 +1646,30 @@ impl Gray {
             .min_w_0()
             .h_full()
             .overflow_x_scroll()
+            .track_scroll(&self.tab_scroll)
             .bg(blank);
         let ring = cx.theme().ring;
-        for key in &self.tabs {
-            let key = *key;
-            let Some(conv) = self.convs.iter().find(|c| c.key == key) else {
-                continue;
-            };
-            let active = front && self.talks[0].key == key;
-            if self.home && conv.blank() {
-                continue;
-            }
+        let ahead = self.front();
+        for key in self.tabs_shown() {
+            let conv = self.known(key);
+            let active = ahead == key;
             let rest = if active { ink.page } else { ink.side };
             let over = if active { ink.page } else { ink.hover };
-            let mark = conv.session.as_ref().and_then(|id| self.mark(id, &ink));
-            let asks = conv.ask.is_some();
-            let title = self.title_of(conv);
-            let room = title.chars().count() as f32 * 8.5 + if mark.is_some() { 64. } else { 48. };
+            let session_id = conv.and_then(|c| c.session.clone());
+            let mark = session_id.as_ref().and_then(|id| self.mark(id, &ink));
+            let asks = conv.is_some_and(|c| c.ask.is_some());
+            let page = self.leaf_of(key).and_then(|l| l.shown());
+            let (title, icon) = match (conv, page) {
+                (Some(conv), _) => (self.title_of(conv), None),
+                (None, Some((title, icon))) => (title, Some(icon)),
+                (None, None) => continue,
+            };
+            let room = title.chars().count() as f32 * 8.5
+                + if mark.is_some() || icon.is_some() {
+                    64.
+                } else {
+                    48.
+                };
             let held = format!("tab-{key}");
             let tab = h_flex()
                 .id(("tab", key))
@@ -1696,6 +1705,7 @@ impl Gray {
                 .on_drop(cx.listener(move |this, carried: &Carried, window, cx| {
                     this.slot_tab(carried, key, window, cx)
                 }))
+                .children(icon.map(|icon| Icon::new(icon).flex_none().size(px(14.))))
                 .child(faded(title.clone().into_any_element(), rest, over, "tab"))
                 .when(self.menu.as_ref() != Some(&held), |s| {
                     s.tooltip(whole(match asks {
@@ -1749,7 +1759,6 @@ impl Gray {
                     }),
                 );
             let me = cx.weak_entity();
-            let session_id = conv.session.clone();
             let has_others = self.tabs.len() > 1;
             let has_closed = !self.closed.is_empty();
             tabs = tabs.child(tab.context_menu(move |menu, _, _| {
@@ -1766,21 +1775,6 @@ impl Gray {
                 }
                 menu
             }));
-        }
-        if let Some(open) = self.settings {
-            let name = match open {
-                app::Tab::Plugins => "Plugins",
-                _ => "Settings",
-            };
-            tabs = tabs.child(
-                h_flex()
-                    .h_full()
-                    .flex_none()
-                    .px(px(14.))
-                    .bg(ink.page)
-                    .text_color(ink.text)
-                    .child(name),
-            );
         }
         let seat = if over_art {
             ink.page.opacity(0.6)
@@ -1804,7 +1798,7 @@ impl Gray {
                     "search-top",
                     GIcon::Search,
                     "Search",
-                    Act::Pick(Kinds::Everything),
+                    Act::Page(SEARCH.into()),
                     cx,
                 )))
             })
@@ -3367,7 +3361,7 @@ impl Gray {
             .into_any_element()
     }
 
-    fn choices_list(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub fn choices_list(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ink = ink(cx);
         let picker = self.picker.as_ref()?;
         let split = picker.kind == Kinds::Split;
@@ -3411,7 +3405,7 @@ impl Gray {
                     .into_any_element(),
             );
         }
-        let filled = split || models || Self::place_kind(picker.kind);
+        let filled = split || models || Self::place_kind(picker.kind) || self.search_inside();
         let mut body = v_flex()
             .id("choices")
             .when(!filled, |s| s.max_h(px((self.tall * 0.55).max(240.))))
@@ -3600,7 +3594,7 @@ impl Gray {
         )
     }
 
-    fn search_row(&self, kind: Kinds, ink: &Ink, cx: &mut Context<Self>) -> Div {
+    pub fn search_row(&self, kind: Kinds, ink: &Ink, cx: &mut Context<Self>) -> Div {
         let input = Input::new(&self.search)
             .appearance(false)
             .text_size(ink.size(14.));
@@ -5351,7 +5345,7 @@ impl Gray {
     fn overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ink = ink(cx);
         let picker = self.picker.as_ref()?;
-        if picker.kind.inline() || picker.kind == Kinds::Split {
+        if picker.kind.inline() || picker.kind == Kinds::Split || self.search_inside() {
             return None;
         }
         if picker.kind == Kinds::Themes {
@@ -5587,6 +5581,7 @@ impl Render for Gray {
         }
         self.settle_theme(window, cx);
         self.keep_departing(window);
+        self.settle_tabs(window, cx);
         let bare = self.uncovered();
         let page = self.home && self.settings.is_none() && self.pages.open.is_some();
         let art = (bare || !page && self.prefs.art_in_chats())

@@ -4,6 +4,7 @@
 
 ### Added
 - **A desktop app for Linux, macOS and Windows.** Chats with tabs and split panes, subagents, goals, routines, a Changes pane for staging and committing, and chats that work in their own Git worktree. The macOS app is not signed by Apple; the README says how to open it.
+- **Open as many tabs as you like in the desktop app.** Opening a chat no longer replaces the one you were reading. Settings, Plugins, Search and pages such as Routines are tabs too: they stay open when you go elsewhere and come back after a restart. Ctrl+K still opens the quick search.
 - **A small window in the corner of the desktop app** shows a subagent at work, pictures or a background job. Drag or flick it and it settles in the nearest corner. "Keep in a corner" is on enlarged pictures, on picture files and on each background job.
 - **Videos, music, PDFs and 3D models open inside the desktop app.** Click one in a reply and it plays in the browser pane, `.glb` and `.vrm` models included. This needs Chrome, Chromium, Edge or Brave; without one, they open in their own app as before. HTML files have "Open as a page" in the right-click menu, and a picture in the side pane zooms with the scroll wheel or a click, moves when dragged, and has an Enlarge button.
 - **The first message of a chat eases in** in the desktop app. It rises from the message box while the logo un-draws and the wallpaper dims. Turn off Motion to skip it.

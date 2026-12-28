@@ -1,5 +1,6 @@
-use crate::app::{Act, Kinds, Tab};
+use crate::app::{Act, Tab};
 use crate::icons::GIcon;
+use crate::leaves::SEARCH;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Place {
@@ -65,7 +66,7 @@ impl View {
             "inbox" => Act::Home,
             "main" => Act::Main,
             "new" => Act::New,
-            "search" => Act::Pick(Kinds::Everything),
+            "search" => Act::Page(SEARCH.into()),
             "plugins" => Act::Tab(Tab::Plugins),
             id => Act::Pane(id),
         }

@@ -31,6 +31,7 @@ use crate::git;
 use crate::grid::{Grid, SLOTS, Way};
 use crate::icons::{self, GIcon};
 use crate::jobs::Jobs;
+use crate::leaves::Leaf;
 use crate::live::{self, Sight};
 use crate::machines::{self, Machines};
 use crate::model::{self, Fold, Item, Kind, Level, Row, Shrunk, Turn, clock, day, text_of};
@@ -309,7 +310,7 @@ pub struct Conv {
     jumping: bool,
     fresh: bool,
     emptied: bool,
-    twin: bool,
+    twin: usize,
     pub loading: bool,
     pub model: String,
     pub provider: String,
@@ -582,7 +583,13 @@ pub struct Gray {
     keys: usize,
     pub sessions: Vec<Session>,
     pub tabs: Vec<usize>,
+    pub leaves: Vec<(usize, Leaf)>,
+    pub settled: Tab,
+    pub sought: String,
+    pub fronted: usize,
+    pub tab_scroll: ScrollHandle,
     pub apart: bool,
+    swap: bool,
     pub main: Option<String>,
     making: Option<usize>,
     pub archived: BTreeSet<String>,
@@ -1070,7 +1077,13 @@ impl Gray {
             keys: 0,
             sessions: Vec::new(),
             tabs: Vec::new(),
+            leaves: Vec::new(),
+            settled: Tab::General,
+            sought: String::new(),
+            fronted: 0,
+            tab_scroll: ScrollHandle::new(),
             apart: false,
+            swap: false,
             main: main_chat(),
             making: None,
             archived: strings(&saved["archived"]).into_iter().collect(),
@@ -1194,7 +1207,13 @@ impl Gray {
             watch: Default::default(),
             _subs: subs,
         };
-        for tab in saved["tabs"].as_array().into_iter().flatten().take(20) {
+        for tab in saved["tabs"].as_array().into_iter().flatten() {
+            if let Some(leaf) = tab["page"].as_str().and_then(Leaf::named) {
+                this.keys += 1;
+                this.tabs.push(this.keys);
+                this.leaves.push((this.keys, leaf));
+                continue;
+            }
             let (Some(id), Some(cwd)) = (tab["session"].as_str(), tab["folder"].as_str()) else {
                 continue;
             };
@@ -1290,6 +1309,7 @@ impl Gray {
                         this.keep_accounts(cx);
                     }
                     if let Some(Some(id)) = this.resume.take_if(|_| !this.listing) {
+                        this.swap = true;
                         this.act(Act::Open(id), window, cx);
                     }
                 });
@@ -1317,6 +1337,11 @@ impl Gray {
         let key = self.talks[self.at].key;
         let at = self.convs.iter().position(|c| c.key == key).unwrap_or(0);
         &mut self.convs[at]
+    }
+
+    pub fn new_key(&mut self) -> usize {
+        self.keys += 1;
+        self.keys
     }
 
     pub fn known(&self, key: usize) -> Option<&Conv> {
@@ -1541,8 +1566,13 @@ impl Gray {
         let tabs: Vec<Value> = self
             .tabs
             .iter()
-            .filter_map(|key| self.known(*key))
-            .filter_map(|c| Some(json!({"session": c.session.as_ref()?, "folder": c.cwd})))
+            .filter_map(|key| {
+                if let Some(leaf) = self.leaf_of(*key) {
+                    return Some(json!({"page": leaf.name()?}));
+                }
+                let c = self.known(*key)?;
+                Some(json!({"session": c.session.as_ref()?, "folder": c.cwd}))
+            })
             .collect();
         let row = json!({
             "sidebar": self.sidebar,
@@ -1982,6 +2012,9 @@ impl Gray {
         if self.settings.is_some() {
             return self.settings_focus.focus(window, cx);
         }
+        if self.search_inside() {
+            return self.search.update(cx, |s, cx| s.focus(window, cx));
+        }
         let key = if self.home && !self.boxed {
             self.inbox().waiting.first().copied()
         } else {
@@ -2030,19 +2063,21 @@ impl Gray {
             "close" if self.grid.many() && !self.home && self.settings.is_none() => {
                 Act::Leave(self.at)
             }
-            "close" => Act::CloseTab(self.talks[0].key),
+            "close" => Act::CloseTab(self.front()),
             "next-tab" | "previous-tab" => {
-                let count = self.tabs.len();
-                let Some(at) = self.tabs.iter().position(|k| *k == self.talks[0].key) else {
+                let tabs = self.tabs_shown();
+                let front = self.front();
+                let Some(at) = tabs.iter().position(|k| *k == front) else {
                     return;
                 };
-                let by = if id == "next-tab" { 1 } else { count - 1 };
-                Act::Show(self.tabs[(at + by) % count])
+                let by = if id == "next-tab" { 1 } else { tabs.len() - 1 };
+                Act::Show(tabs[(at + by) % tabs.len()])
             }
             _ if id.starts_with("tab-") => {
                 let at = id[4..].parse::<usize>().unwrap_or(1) - 1;
-                let last = self.tabs.len().saturating_sub(1);
-                let Some(key) = self.tabs.get(if at == 8 { last } else { at }) else {
+                let tabs = self.tabs_shown();
+                let last = tabs.len().saturating_sub(1);
+                let Some(key) = tabs.get(if at == 8 { last } else { at }) else {
                     return;
                 };
                 Act::Show(*key)
@@ -2570,10 +2605,23 @@ impl Gray {
         self.leave(side);
         let before = std::mem::replace(&mut self.talks[side].key, key);
         let apart = std::mem::take(&mut self.apart);
-        if side == 0 && !self.tabs.contains(&key) {
-            match self.tabs.iter().position(|k| *k == before) {
-                Some(at) if !apart => self.tabs[at] = key,
-                _ => self.tabs.push(key),
+        let swap = std::mem::take(&mut self.swap);
+        if side == 0 {
+            let spare = self.known(before).is_some_and(|c| {
+                c.blank()
+                    && c.bare()
+                    && c.drawer.is_none()
+                    && self.making != Some(c.key)
+                    && self.draft(&c.slot()).is_empty()
+            });
+            let at = self.tabs.iter().position(|k| *k == before && before != key);
+            match (self.tabs.contains(&key), at) {
+                (false, Some(at)) if !apart && (spare || swap) => self.tabs[at] = key,
+                (false, _) => self.tabs.push(key),
+                (true, Some(at)) if swap && spare => {
+                    self.tabs.remove(at);
+                }
+                _ => {}
             }
         }
         if side == 0 {
@@ -2581,21 +2629,6 @@ impl Gray {
                 self.vacate(stray);
             }
             self.at = 0;
-        }
-        if side == 0 {
-            let idle: Vec<usize> = self
-                .convs
-                .iter()
-                .filter(|c| {
-                    c.blank()
-                        && c.key != key
-                        && c.bare()
-                        && c.drawer.is_none()
-                        && self.draft(&c.slot()).is_empty()
-                })
-                .map(|c| c.key)
-                .collect();
-            self.tabs.retain(|k| !idle.contains(k));
         }
         let conv = self.conv_mut();
         conv.used = used;
@@ -2657,7 +2690,10 @@ impl Gray {
             .max_by_key(|c| c.used)
             .map(|c| (c.model.clone(), c.provider.clone(), c.effort.clone()))
             .unwrap_or_default();
-        let twin = self.convs.iter().any(|c| c.blank() && c.cwd == cwd);
+        let mut twin = 0;
+        while (self.convs.iter()).any(|c| c.blank() && c.cwd == cwd && c.twin == twin) {
+            twin += 1;
+        }
         let isolate = self.prefs.flag(&["isolate"], false) && worktree::of(&cwd).is_none();
         self.convs.push(Conv {
             key,
@@ -4069,7 +4105,7 @@ impl Gray {
         }
     }
 
-    fn filter(&mut self, cx: &mut Context<Self>) {
+    pub fn filter(&mut self, cx: &mut Context<Self>) {
         let query = match self.picker.as_ref().map(|p| p.kind) {
             Some(Kinds::Slash) => {
                 let composer = self.talks[self.at].composer.read(cx);
@@ -4627,7 +4663,7 @@ impl Gray {
                     shown.then(|| choice(icon, title, "", Act::Run(id)))
                 };
                 let others = (self.tabs.len() > 1).then(|| {
-                    let act = Act::CloseOtherTabs(self.talks[0].key);
+                    let act = Act::CloseOtherTabs(self.front());
                     choice(GIcon::Close, "Close other tabs", "", act)
                 });
                 let open = self.settings.is_none() && (!self.home || self.boxed);
@@ -4892,6 +4928,8 @@ impl Gray {
             cx.notify();
         } else if self.review.open() && self.picker.is_none() {
             self.close_note(window, cx);
+        } else if self.search_inside() {
+            self.shut(window, cx);
         } else if let Some(picker) = self.picker.take() {
             if picker.kind.inline() {
                 let composer = self.talks[self.at].composer.read(cx);
@@ -5122,7 +5160,11 @@ impl Gray {
                     }
                     None => self.show(0, key, window, cx),
                 },
-                None => {}
+                None => {
+                    if let Some(leaf) = self.leaf_of(key).cloned() {
+                        return self.show_leaf(leaf, window, cx);
+                    }
+                }
             },
             Act::Pane(id) => {
                 let mut open = !self.home && self.settings.is_none() && self.pane == Some(id);
@@ -5265,8 +5307,8 @@ impl Gray {
             }
             Act::New => {
                 self.apart = true;
-                let cwd = self.conv_at(0).cwd.clone();
-                self.open_blank(0, cwd, window, cx);
+                let cwd = reading_dir(&worktree::project_of(&self.conv_at(0).cwd));
+                self.show_new(0, cwd, window, cx);
             }
             Act::Open(id) => {
                 self.trail.truncate(self.place + 1);
@@ -5431,7 +5473,16 @@ impl Gray {
                 let Some(at) = self.tabs.iter().position(|k| *k == key) else {
                     return;
                 };
+                let front = self.front();
                 self.tabs.remove(at);
+                let near = self.tabs.get(at).or(self.tabs.last()).copied();
+                if let Some(leaf) = self.leaf_of(key).cloned() {
+                    self.drop_leaf(&leaf);
+                    if let Some(near) = near.filter(|_| front == key) {
+                        self.act(Act::Show(near), window, cx);
+                    }
+                    return self.save_window(cx);
+                }
                 let session = self.by_key(key).and_then(|conv| {
                     conv.drawer = None;
                     conv.session.clone()
@@ -5443,7 +5494,9 @@ impl Gray {
                 if self.talks[0].key == key && self.grid.many() {
                     self.close_side(0, window, cx);
                 } else if self.talks[0].key == key {
-                    let next = self.tabs.get(at).or(self.tabs.last()).copied();
+                    let (left, right) = self.tabs.split_at(at);
+                    let next = (right.iter().chain(left.iter().rev()).copied())
+                        .find(|k| self.known(*k).is_some());
                     self.at = 0;
                     match next {
                         Some(next) => self.act(Act::Show(next), window, cx),
@@ -5453,6 +5506,10 @@ impl Gray {
                             self.show_new(0, cwd, window, cx);
                         }
                     }
+                }
+                let then = if front == key { near } else { Some(front) };
+                if let Some(then) = then.filter(|k| self.leaf_of(*k).is_some()) {
+                    self.act(Act::Show(then), window, cx);
                 }
                 self.save_window(cx);
             }
@@ -5472,7 +5529,8 @@ impl Gray {
                     }
                 }
                 self.tabs.retain(|k| *k == keep);
-                if self.talks[0].key != keep {
+                self.leaves.retain(|l| l.0 == keep);
+                if self.front() != keep {
                     if let Some(side) = self.side_of(keep) {
                         self.close_side(side, window, cx);
                     }
@@ -5558,16 +5616,13 @@ impl Gray {
                 self.save_window(cx);
             }
             Act::Settings => {
-                self.settings = match self.settings {
-                    None | Some(Tab::Plugins) => Some(Tab::General),
-                    Some(_) => None,
+                let act = match self.settings {
+                    None | Some(Tab::Plugins) => Act::Tab(self.settled),
+                    Some(_) => Act::Shut,
                 };
-                self.refocus(window, cx);
+                return self.act(act, window, cx);
             }
-            Act::Shut => {
-                self.settings = None;
-                self.refocus(window, cx);
-            }
+            Act::Shut => return self.shut(window, cx),
             Act::Plugin(name) => {
                 let plugin = self.plugins.iter().find(|p| p.name == name);
                 let title = plugin.map_or(name.clone(), |p| p.title.clone());
@@ -6801,6 +6856,7 @@ impl Gray {
             None => 0,
         };
         if let Some(id) = usize::try_from(next).ok().and_then(|i| order.get(i)) {
+            self.swap = true;
             self.act(Act::Open(id.clone()), window, cx);
             let row = |s: &Side| matches!(s, Side::Session(i) if self.sessions[*i].id == *id);
             if let Some(ix) = self.side.iter().position(row) {
@@ -7066,6 +7122,11 @@ impl Gray {
             "find": self.find.as_ref().map(Find::state),
             "wall": self.wall_state(cx),
             "settings": self.settings.map(|t| format!("{t:?}")),
+            "front": self.tabs_shown().iter().position(|k| *k == self.front()),
+            "tabs": self.tabs_shown().iter().filter_map(|k| match self.leaf_of(*k) {
+                Some(leaf) => leaf.shown().map(|l| l.0),
+                None => self.known(*k).map(|c| self.title_of(c)),
+            }).collect::<Vec<_>>(),
             "prefs": self.prefs.own,
             "cataloguing": self.cataloguing,
             "accounts": self.accounts_state(),
@@ -7135,7 +7196,10 @@ impl Conv {
         match &self.session {
             Some(id) if !self.blank() => id.clone(),
             _ => {
-                let twin = if self.twin { "2" } else { "" };
+                let twin = match self.twin {
+                    0 => String::new(),
+                    n => (n + 1).to_string(),
+                };
                 format!("new{twin}:{}", self.cwd.display())
             }
         }

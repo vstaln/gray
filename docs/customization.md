@@ -512,7 +512,7 @@ In a `pack.json`, a picture has a `url` to download it from, or a `file` that li
 
 ## Tabs
 
-Ctrl+N opens a tab, Ctrl+W closes one, and Ctrl+Tab and Ctrl+Shift+Tab move between them. The shortcuts are named `new`, `close`, `next-tab` and `previous-tab`. A chat keeps running after its tab is closed.
+Ctrl+N opens a tab, Ctrl+W closes one, and Ctrl+Tab and Ctrl+Shift+Tab move between them. Every chat you open gets its own tab, and so do Settings, Plugins, Activity, Search and the pages plugins add. They stay until you close them, and all but Activity and empty chats come back after a restart. The shortcuts are named `new`, `close`, `next-tab` and `previous-tab`. A chat keeps running after its tab is closed.
 
 
 `"style": "plain"` turns off the picture and the dither together without forgetting which ones you had chosen. `"style": "gray"` brings them back.

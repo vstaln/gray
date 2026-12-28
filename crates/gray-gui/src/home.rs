@@ -117,6 +117,9 @@ impl Gray {
     }
 
     pub fn home_view(&mut self, hidden: bool, room: f32, cx: &mut Context<Self>) -> AnyElement {
+        if self.searching() {
+            return self.search_view(hidden, cx);
+        }
         if let Some(id) = self.pages.open.clone() {
             return self.page_view(&id, hidden, cx);
         }

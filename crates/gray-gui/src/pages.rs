@@ -680,6 +680,9 @@ impl Gray {
         self.boxed = false;
         self.settings = None;
         self.home_focus.focus(window, cx);
+        if self.searching() {
+            self.reopen_search(window, cx);
+        }
         cx.notify();
     }
 
