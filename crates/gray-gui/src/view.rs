@@ -3442,7 +3442,13 @@ impl Gray {
         if picker.shown.is_empty() {
             let said = match picker.kind {
                 kind if kind.inline() => return None,
-                Kinds::Models if self.cataloguing => "Loading models…".to_string(),
+                Kinds::Models if self.machines.unlisted.is_some() => {
+                    self.machines.unlisted.clone().unwrap_or_default()
+                }
+                Kinds::Models if self.cataloguing => match &self.machines.catalog_of {
+                    Some(machine) => format!("Loading models from {machine}…"),
+                    None => "Loading models…".to_string(),
+                },
                 Kinds::Branches if !self.branches_loaded() => "Loading branches…".into(),
                 Kinds::Models if self.search.read(cx).value().trim().is_empty() => NO_MODEL.into(),
                 Kinds::Accounts if self.accounts.loading => "Loading accounts…".into(),

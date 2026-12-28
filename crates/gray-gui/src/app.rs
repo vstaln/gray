@@ -2509,7 +2509,9 @@ impl Gray {
     }
 
     pub fn sync(&mut self, cx: &mut Context<Self>) {
-        self.swap_catalog(cx);
+        if self.swap_catalog() {
+            self.load_catalog(cx);
+        }
         let steps = self.prefs.steps();
         for side in 0..self.talks.len() {
             let rows = match self.known(self.talks[side].key) {
@@ -2914,6 +2916,7 @@ impl Gray {
                 }
                 let first = std::mem::take(&mut conv.loading);
                 let mut unconfigured = None;
+                let reached = answer.is_ok();
                 match answer {
                     Ok((hello, answers)) => {
                         conv.greet(&hello);
@@ -2977,6 +2980,9 @@ impl Gray {
                     this.unconfigured = value;
                 }
                 this.sync(cx);
+                if reached && side == Some(this.at) && this.machines.unlisted.is_some() {
+                    this.load_catalog(cx);
+                }
                 if let Some(side) = side.filter(|_| first) {
                     this.arrive(side, cx);
                 }
@@ -3074,6 +3080,8 @@ impl Gray {
     }
 
     pub fn load_catalog(&mut self, cx: &mut Context<Self>) {
+        self.swap_catalog();
+        self.machines.unlisted = None;
         let machine = self.machines.catalog_of.clone();
         let dir = reading_dir(&self.conv().cwd);
         self.cataloguing = true;
@@ -3098,6 +3106,7 @@ impl Gray {
                 if this.machines.catalog_of != machine {
                     return;
                 }
+                this.machines.unlisted = models.as_ref().err().cloned();
                 if let Ok((_, mut answers)) = models {
                     if answers.len() > 1
                         && answers[0]["ok"] == true
@@ -3106,7 +3115,11 @@ impl Gray {
                         this.signing = None;
                         this.wanted_lane = answers[0]["provider"].as_str().map(str::to_string);
                     }
-                    if let Some(answer) = answers.last_mut() {
+                    if let Some(answer) = answers.last_mut()
+                        && answer["ok"] != true
+                    {
+                        this.machines.unlisted = Some(plainly(text_of(answer, "error")));
+                    } else if let Some(answer) = answers.last_mut() {
                         this.catalog = answer["catalog"].take();
                         if machine.is_none() {
                             this.machines.own = this.catalog.clone();
@@ -5072,6 +5085,7 @@ impl Gray {
             self.settings = None;
         }
         self.drawer = false;
+        self.near = false;
         if matches!(kind, Kinds::Efforts | Kinds::Models) {
             self.settings = None;
             self.home = self.home && self.boxed;
@@ -5098,7 +5112,6 @@ impl Gray {
         if kind == Kinds::Everything {
             self.load_older(cx);
         }
-        self.near = false;
         if kind == Kinds::Folders && self.picker.is_none() {
             self.settle_place();
         }
@@ -7363,9 +7376,12 @@ impl Conv {
             self.greet(hello);
         }
         self.ready = true;
-        let machine = remote::split(&self.cwd).map(|(m, _)| m).unwrap_or_default();
-        self.trouble = (hello["unconfigured"] == true).then(|| {
-            format!("No model is connected on {machine}. Open the model menu to connect one.")
+        let machine = remote::split(&self.cwd).map(|(m, _)| m);
+        self.trouble = (hello["unconfigured"] == true).then(|| match machine {
+            Some(machine) => {
+                format!("No model is connected on {machine}. Open the model menu to connect one.")
+            }
+            None => NO_MODEL.into(),
         });
         for (kind, row) in std::mem::take(&mut self.outbox) {
             self.post(kind, row);

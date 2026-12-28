@@ -75,6 +75,7 @@ pub struct Machines {
     pub places: Places,
     pub catalog_of: Option<String>,
     pub own: Value,
+    pub unlisted: Option<String>,
     catalogs: HashMap<Option<String>, Catalog>,
     place: Option<String>,
     at: String,
@@ -170,6 +171,9 @@ impl Machines {
     pub fn trouble(&self, kind: Kinds) -> Option<String> {
         if kind == Kinds::Runs {
             return self.places.trouble.clone();
+        }
+        if kind == Kinds::Models {
+            return self.unlisted.clone();
         }
         if kind == Kinds::Folders {
             return self.list.get(&self.at)?.trouble.clone();
@@ -753,15 +757,16 @@ impl Gray {
         self.sessions.sort_by_key(|s| std::cmp::Reverse(s.at));
     }
 
-    pub fn swap_catalog(&mut self, cx: &mut Context<Self>) {
+    pub fn swap_catalog(&mut self) -> bool {
         let machine = remote::split(&self.conv().cwd).map(|(m, _)| m);
         if machine == self.machines.catalog_of {
-            return;
+            return false;
         }
         let old = std::mem::replace(&mut self.machines.catalog_of, machine.clone());
+        self.machines.unlisted = None;
         let now = self.machines.catalogs.remove(&machine);
-        let fresh = now.is_none();
         let (catalog, commands, command_args) = now.unwrap_or_default();
+        let fresh = !catalog.is_object();
         let before = (
             std::mem::replace(&mut self.catalog, catalog),
             std::mem::replace(&mut self.commands, commands),
@@ -769,9 +774,7 @@ impl Gray {
         );
         self.names.take();
         self.machines.catalogs.insert(old, before);
-        if fresh {
-            self.load_catalog(cx);
-        }
+        fresh
     }
 
     pub fn join_chat(&self, key: usize, cx: &mut Context<Self>) {

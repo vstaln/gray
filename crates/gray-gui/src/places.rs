@@ -306,9 +306,11 @@ impl Gray {
             String::new(),
             cx,
         ));
-        if start {
-            row = row.child(go("run-start", format!("Start {place}"), place, cx));
-        }
+        let (id, said) = match start {
+            true => ("run-start", format!("Start {place}")),
+            false => ("run-again", "Try again".into()),
+        };
+        row = row.child(go(id, said, place, cx));
         Some(row)
     }
 
