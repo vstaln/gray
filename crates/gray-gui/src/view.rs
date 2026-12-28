@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use gpui_kit::base::{TextViewMotion, TextViewStyle};
+use gpui_kit::base::{SelectableText, TextViewMotion, TextViewStyle};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::diff::{Diff, DiffChangeIndicator};
 use gpui_kit::component::input::{Input, MoveDown, MoveLeft, MoveRight, MoveUp, Textarea};
@@ -2196,20 +2196,27 @@ impl Gray {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn asked(
         &self,
+        side: usize,
+        id: SharedString,
         text: &str,
         shown: Option<Div>,
         tools: Option<Div>,
         lit: Vec<(Range<usize>, HighlightStyle)>,
         ink: &Ink,
+        cx: &mut Context<Self>,
     ) -> Div {
-        let words = StyledText::new(text.to_string()).with_highlights(lit);
+        let words = SelectableText::new(id.clone(), text.to_string())
+            .highlights(lit)
+            .selection_color(cx.theme().selection);
         let headline = self.prefs.headline();
         let body = match headline {
             true => headlined(text, words, ink),
             false => bubble(words, ink),
         };
+        let body = crate::quote::selectable(body.id(id), side, cx);
         v_flex()
             .group("asked")
             .w_full()
@@ -2661,7 +2668,7 @@ impl Gray {
                 let lit = self.find_lit(side, (t, i), text, ink);
                 let shown = (!files.is_empty())
                     .then(|| self.sent(format!("sent-{side}-{t}-{i}"), files, ink, cx));
-                self.asked(text, shown, Some(tools), lit, ink)
+                self.asked(side, id("asked"), text, shown, Some(tools), lit, ink, cx)
                     .into_any_element()
             }
             Kind::Text(text) => div()
@@ -2980,9 +2987,11 @@ impl Gray {
                             .child(Icon::new(GIcon::Refresh).size(px(13.))),
                     )
                     .child(
-                        div()
-                            .min_w_0()
-                            .child(StyledText::new(text.clone()).with_highlights(lit)),
+                        div().min_w_0().child(
+                            SelectableText::new(id("notice"), text.clone())
+                                .highlights(lit)
+                                .selection_color(cx.theme().selection),
+                        ),
                     )
                     .into_any_element()
             }
@@ -2999,7 +3008,11 @@ impl Gray {
                 } else {
                     let lit = self.find_lit(side, (t, i), text, ink);
                     div()
-                        .child(StyledText::new(text.clone()).with_highlights(lit))
+                        .child(
+                            SelectableText::new(id("notice"), text.clone())
+                                .highlights(lit)
+                                .selection_color(cx.theme().selection),
+                        )
                         .into_any_element()
                 })
                 .into_any_element(),
@@ -5628,7 +5641,7 @@ fn printed(text: &str, ink: &Ink) -> Div {
         )
 }
 
-fn headlined(text: &str, words: StyledText, ink: &Ink) -> Div {
+fn headlined(text: &str, words: SelectableText, ink: &Ink) -> Div {
     let short = text.chars().count() <= 200 && text.lines().count() <= 3;
     div()
         .flex_1()
@@ -5639,7 +5652,7 @@ fn headlined(text: &str, words: StyledText, ink: &Ink) -> Div {
         .child(words)
 }
 
-fn bubble(words: StyledText, ink: &Ink) -> Div {
+fn bubble(words: SelectableText, ink: &Ink) -> Div {
     div()
         .min_w_0()
         .max_w(relative(0.75))

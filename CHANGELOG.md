@@ -106,6 +106,7 @@
 - **The voice waveform is mirrored and has twice the detail.** It fades at both ends and glows brighter the louder you speak. With text already in the input box, it gets its own row below the text instead of being squeezed against the edge.
 
 ### Fixed
+- **You can select text in your own messages** in the desktop app, and in error and warning notices, by dragging or double-clicking as in replies. A selection can run from your message into the reply, and a right-click offers Copy and Add to message.
 - **The limit card names the provider that hit the limit** and gives its reset time to the second. Before, switching models afterwards could rename it.
 - **The desktop app can ask you for a secret.** An agent that needs an API key now gets a box you type it into, with a choice to save it or keep it for this session. Before, the question had no box or was refused.
 - **Hiding secrets no longer breaks ordinary code.** Only the value is replaced, so quotes, commas and brackets around it stay, and code such as `token: String` or `config.api_key` is left alone.
