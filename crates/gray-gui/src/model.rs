@@ -142,6 +142,12 @@ pub struct Turn {
     pub changed: Option<usize>,
     pub edited: Edited,
     pub compacting: bool,
+    pub limited: Option<Hit>,
+}
+
+pub struct Hit {
+    pub provider: String,
+    pub back: u64,
 }
 
 #[derive(Default)]

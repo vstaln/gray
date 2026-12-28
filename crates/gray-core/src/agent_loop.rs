@@ -167,13 +167,26 @@ fn reset_hint_from_text(msg: &str) -> Option<std::time::Duration> {
     let Some(rest) = lower.split_once("resets in ~").map(|(_, rest)| rest) else {
         return reset_clock_wait(&lower);
     };
-    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-    let n: u64 = rest.get(..digits)?.parse().ok()?;
-    Some(match rest.as_bytes().get(digits) {
-        Some(b'h') => std::time::Duration::from_secs(n * 3600),
-        Some(b's') => std::time::Duration::from_secs(n),
-        _ => std::time::Duration::from_secs(n * 60),
-    })
+    let mut rest = rest;
+    let mut total = None;
+    loop {
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        let Ok(n) = rest[..digits].parse::<u64>() else {
+            break;
+        };
+        rest = &rest[digits..];
+        let each = match rest.as_bytes().first() {
+            Some(b'd') => 86400,
+            Some(b'h') => 3600,
+            Some(b's') => 1,
+            _ => 60,
+        };
+        total = Some(total.unwrap_or(0) + n * each);
+        rest = rest
+            .trim_start_matches(|c: char| c.is_ascii_alphabetic())
+            .trim_start();
+    }
+    total.map(std::time::Duration::from_secs)
 }
 
 const QUOTA_CLOCK_FALLBACK: std::time::Duration = std::time::Duration::from_secs(30 * 60);

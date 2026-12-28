@@ -319,6 +319,14 @@ pub(crate) fn error_detail_text(e: &CoreError) -> Option<String> {
     }
 }
 
+fn reset_span(secs: u64) -> String {
+    if secs < 3600 {
+        return format!("{}m {:02}s", secs / 60, secs % 60);
+    }
+    let mins = secs.div_ceil(60);
+    format!("{}h {:02}m", mins / 60, mins % 60)
+}
+
 pub fn format_core_error(e: &CoreError, base_url: &str) -> String {
     let class = e.class();
     let Some(short) = error_detail_text(e) else {
@@ -393,8 +401,8 @@ pub fn format_core_error(e: &CoreError, base_url: &str) -> String {
         CoreError::Quota {
             resets_in: Some(d), ..
         } => format!(
-            "✗ Usage limit reached, resets in ~{}m",
-            d.as_secs().div_ceil(60).max(1)
+            "✗ Usage limit reached, resets in ~{}",
+            reset_span(d.as_secs())
         ),
         CoreError::Quota { .. } => format!("✗ Usage limit reached: {short}"),
         CoreError::RateLimited(_) => {

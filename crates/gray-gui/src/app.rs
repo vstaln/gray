@@ -7564,6 +7564,7 @@ impl Conv {
             }
             _ => turn.push(Kind::Notice { level, text }),
         }
+        crate::limits::note(&mut self.turns, &self.provider);
         crate::limits::remember(self.session.as_deref(), &self.turns);
     }
 }

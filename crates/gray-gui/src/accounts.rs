@@ -209,9 +209,9 @@ fn waits(account: &Value) -> bool {
 }
 
 impl Gray {
-    pub fn limited(&self, side: usize, back: u64) -> Limited {
-        let id = self.conv_at(side).provider.as_str();
-        let Some(provider) = self.metering(side) else {
+    pub fn limited(&self, side: usize, id: &str, back: u64) -> Limited {
+        let same = self.conv_at(side).provider == id;
+        let Some(provider) = self.metering(side).filter(|_| same) else {
             let known = self.providers().find(|p| p["id"] == id);
             return Limited {
                 name: known.map(named).filter(|n| !n.is_empty()),

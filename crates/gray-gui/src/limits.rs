@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::accounts;
 use crate::app::{Act, Gray, Kinds};
 use crate::dither::{self, Moves, Paint};
-use crate::model::{self, Kind, Level, SWITCHED, Turn};
+use crate::model::{self, Hit, Kind, Level, SWITCHED, Turn};
 use crate::theme::{Ink, px};
 
 const HIT: [&str; 2] = [
@@ -161,6 +161,20 @@ fn said(turn: &Turn) -> Option<&String> {
     })
 }
 
+pub fn note(turns: &mut [Turn], provider: &str) {
+    if let Some(turn) = turns.last_mut()
+        && let Some(limit) = turn.items.last().and_then(|i| match &i.kind {
+            Kind::Notice { text, .. } => parse(text),
+            _ => None,
+        })
+    {
+        turn.limited = Some(Hit {
+            provider: provider.to_string(),
+            back: model::now() / 1000 + limit.secs,
+        });
+    }
+}
+
 pub fn remember(session: Option<&str>, turns: &[Turn]) {
     let Some((path, mut saved)) = session.and_then(kept) else {
         return;
@@ -172,7 +186,12 @@ pub fn remember(session: Option<&str>, turns: &[Turn]) {
         .duration
         .unwrap_or_else(|| model::now().saturating_sub(turn.started));
     saved.retain(|row| row["at"] != turn.started);
-    saved.push(json!({"at": turn.started, "duration": duration, "text": text}));
+    let mut row = json!({"at": turn.started, "duration": duration, "text": text});
+    if let Some(hit) = &turn.limited {
+        row["provider"] = json!(hit.provider);
+        row["back"] = json!(hit.back);
+    }
+    saved.push(row);
     write(path, &saved);
 }
 
@@ -208,6 +227,10 @@ pub fn restore(session: Option<&str>, turns: &mut [Turn]) {
             }
         } else if let Some(turn) = near.filter(|t| said(t).is_none()) {
             turn.duration = turn.duration.or_else(|| row["duration"].as_u64());
+            turn.limited = row["back"].as_u64().map(|back| Hit {
+                provider: model::text_of(&row, "provider"),
+                back,
+            });
             turn.push(Kind::Notice {
                 level: Level::Error,
                 text: text.to_string(),
@@ -241,8 +264,11 @@ impl Gray {
             true => model::now().saturating_sub(turn.started),
             false => 0,
         });
-        let back = (turn.started + lasted) / 1000 + limit.secs;
-        let provider = self.limited(side, back);
+        let (id, back) = match &turn.limited {
+            Some(hit) => (hit.provider.as_str(), hit.back),
+            None => ("", (turn.started + lasted) / 1000 + limit.secs),
+        };
+        let provider = self.limited(side, id, back);
         let title = match &provider.name {
             Some(name) => format!("{name} limit reached"),
             None => "Usage limit reached".into(),
