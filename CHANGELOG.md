@@ -151,6 +151,7 @@
 - **Programs that drive Gray over stdio get one final result for every request,** including commands and empty prompts sent during a turn.
 - **Stdio clients are told when a compaction ends without a summary,** with a `compact_skipped` row, instead of waiting for ever.
 - **`gray update` no longer says "updated" when the installer could not be downloaded.** It reports the error instead.
+- **Compacting on a Codex plan no longer re-reads the whole chat without the cache.** Codex caches one thread at a time, so the summary is now asked for on the chat's own thread, between steps, instead of beside it.
 - **A cache miss after compaction is labeled as one.** It used to say the history was rewritten.
 
 ### Removed

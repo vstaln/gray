@@ -43,6 +43,9 @@ pub struct ProviderRequestPolicyDecl {
 
     #[serde(default, skip_serializing_if = "gray_core::is_false")]
     pub warm_replay: bool,
+
+    #[serde(default, skip_serializing_if = "gray_core::is_false")]
+    pub single_thread_cache: bool,
     #[serde(default)]
     pub store: bool,
     #[serde(default)]
@@ -65,6 +68,7 @@ impl Default for ProviderRequestPolicyDecl {
         Self {
             prompt_cache_key: true,
             warm_replay: false,
+            single_thread_cache: false,
             store: false,
             include_reasoning_encrypted: false,
             previous_response_id: false,

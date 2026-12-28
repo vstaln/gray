@@ -341,6 +341,9 @@ async fn build_agent_inner(
         .as_ref()
         .is_some_and(|p| p.installed().provider.transport.request.warm_replay);
 
+    let single_thread_cache = dynamic
+        .as_ref()
+        .is_some_and(|p| p.installed().provider.transport.request.single_thread_cache);
     let cache_ttl_secs = dynamic
         .as_ref()
         .and_then(|p| p.installed().provider.transport.request.cache_ttl_secs)
@@ -442,7 +445,7 @@ async fn build_agent_inner(
     agent.set_prefix_rewrite_ok(!config.uses_plugin_credentials() || plugin_warm_replay);
 
     agent.set_kit(!config.bare);
-    agent.set_background_compaction(config.background_compaction);
+    agent.set_background_compaction(config.background_compaction && !single_thread_cache);
 
     Ok(agent
         .with_tool_timeout(crate::shell_drain::SHELL_TOOL_TIMEOUT)
