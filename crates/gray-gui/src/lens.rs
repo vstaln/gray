@@ -500,13 +500,21 @@ impl Gray {
         ink: &Ink,
         cx: &mut Context<Self>,
     ) -> Div {
+        let alone = pictures.len() == 1;
         let mut out = h_flex().flex_wrap().items_start().gap(px(8.));
         for (n, Picture { path, size }) in pictures.iter().enumerate() {
             let fit = (wide / size.0).min(tall / size.1).min(1.);
+            let (across, down, how) = match alone {
+                true => (size.0 * fit, size.1 * fit, ObjectFit::Contain),
+                false => (tall, tall, ObjectFit::Cover),
+            };
             let all = pictures.clone();
             out = out.child(
                 div()
                     .id(SharedString::from(format!("{name}-{n}")))
+                    .flex_none()
+                    .overflow_hidden()
+                    .rounded(ink.round)
                     .cursor_pointer()
                     .hover(|s| s.opacity(0.85))
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -514,9 +522,10 @@ impl Gray {
                     }))
                     .child(
                         img(path.clone())
-                            .w(px(size.0 * fit))
-                            .h(px(size.1 * fit))
-                            .object_fit(ObjectFit::Contain)
+                            .w(px(across))
+                            .h(px(down))
+                            .when(!alone, |s| s.aspect_square())
+                            .object_fit(how)
                             .rounded(ink.round),
                     ),
             );
