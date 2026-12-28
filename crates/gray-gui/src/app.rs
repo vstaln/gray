@@ -6624,7 +6624,16 @@ impl Gray {
             return;
         };
         let typed = ask.reply.read(cx).value().trim().to_string();
-        let mut labels: Vec<String> = match label {
+        let options = ask.question()["options"].as_array();
+        let fills = ask.open() && options.is_some_and(|o| !o.is_empty());
+        if fills && typed.is_empty() {
+            let reply = ask.reply.clone();
+            return reply.update(cx, |r, cx| r.focus(window, cx));
+        }
+        let first = options
+            .and_then(|o| o.get(ask.cursor))
+            .map(|o| text_of(o, "label"));
+        let mut labels: Vec<String> = match label.or(first.filter(|_| fills)) {
             Some(label) => vec![label],
             None => std::mem::take(&mut ask.picked).into_iter().collect(),
         };
@@ -7167,7 +7176,7 @@ impl Ask {
     pub fn open(&self) -> bool {
         self.question()["options"]
             .as_array()
-            .is_none_or(|o| o.is_empty())
+            .is_none_or(|o| o.iter().all(|o| o["freeform"] == true))
     }
 
     fn preselect(&mut self) {

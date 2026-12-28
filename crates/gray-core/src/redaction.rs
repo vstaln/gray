@@ -52,6 +52,33 @@ const CREDENTIAL_VALUE_MIN_LEN: usize = 16;
 
 const TOKEN_OPENERS: &[u8] = b"([\"'<`*";
 const TOKEN_CLOSERS: &[u8] = b",.;:)]\"'>!?`*";
+const QUOTES: &[u8] = b"\"'`";
+const VALUE_OPENERS: &[u8] = b"([{<\"'`\\";
+const VALUE_CLOSERS: &[u8] = b".,;)]}>\"'`\\";
+
+const TYPE_NAMES: &[&str] = &[
+    "String",
+    "str",
+    "string",
+    "bool",
+    "boolean",
+    "number",
+    "bytes",
+    "Option",
+    "Optional",
+    "Vec",
+    "Cow",
+    "Box",
+    "Arc",
+    "Result",
+    "SecretString",
+    "SecretStr",
+];
+
+const CODE_ROOTS: &[&str] = &[
+    "self", "this", "config", "cfg", "env", "process", "os", "args", "opts", "options", "settings",
+    "params", "req", "request",
+];
 const PATH_OPENERS: &[u8] = b"([{\"'<`";
 const PATH_CLOSERS: &[u8] = b",;:.)]}\"'>`!?";
 
@@ -183,8 +210,8 @@ fn redact_impl(input: &str, paths: bool) -> Redaction {
             } else if arm == CredentialArm::Certain
                 || (arm.is_armed() && looks_like_credential_value(token))
             {
-                kinds.insert(REDACTION_SECRET);
-                TokenOutcome::replace(REDACTED)
+                let next = || next_token(input, end);
+                hide_value("", token, true, next, &mut kinds, paths)
             } else {
                 redact_token(token, || next_token(input, end), &mut kinds, paths)
             };
@@ -261,7 +288,7 @@ fn redact_token<'a>(
         let Some((name, value)) = token.split_once(separator) else {
             continue;
         };
-        if names_a_secret(name) {
+        if names_a_secret(last_word(name)) {
             if is_placeholder(name, value) {
                 return TokenOutcome::keep();
             }
@@ -282,11 +309,11 @@ fn redact_token<'a>(
                     TokenOutcome::keep()
                 };
             }
-            if not_a_secret_value(value) {
+            if not_a_secret_value(value) || refers_to_code(value) {
                 return TokenOutcome::keep();
             }
-            kinds.insert(REDACTION_SECRET);
-            return TokenOutcome::replace(format!("{name}{separator}{REDACTED}"));
+            let head = &token[..token.len() - value.len()];
+            return hide_value(head, value, false, next, kinds, paths);
         }
 
         if paths && let Some(kind) = classify_path(value) {
@@ -302,13 +329,13 @@ fn redact_token<'a>(
         return TokenOutcome::keep_and_arm(CredentialArm::IfShaped);
     }
 
-    let value = token.split_once(['=', ':']).map(|(_, value)| value);
-    if has_secret_prefix(unwrap_token(token))
-        || value.is_some_and(|value| has_secret_prefix(unwrap_token(value)))
-        || looks_like_aws_access_key(token)
-    {
-        kinds.insert(REDACTION_SECRET);
-        return TokenOutcome::replace(REDACTED);
+    let after = token.find(['=', ':']).map_or(token, |at| &token[at + 1..]);
+    if has_secret_prefix(unwrap_token(after)) {
+        let head = &token[..token.len() - after.len()];
+        return hide_value(head, after, true, next, kinds, paths);
+    }
+    if has_secret_prefix(unwrap_token(token)) || looks_like_aws_access_key(token) {
+        return hide_value("", token, true, next, kinds, paths);
     }
 
     if paths && let Some(kind) = classify_path(token) {
@@ -317,6 +344,115 @@ fn redact_token<'a>(
     }
 
     TokenOutcome::keep()
+}
+
+fn last_word(name: &str) -> &str {
+    let name = name.trim_end_matches(['"', '\'', '`', '\\', ')', ']', '*']);
+    let part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-');
+    &name[name.trim_end_matches(part).len()..]
+}
+
+fn value_span(value: &str, opaque: bool) -> Option<(usize, usize)> {
+    let bytes = value.as_bytes();
+    let from = bytes.iter().position(|b| !VALUE_OPENERS.contains(b))?;
+    let slashes = |at: usize| {
+        let before = bytes[..at].iter().rev();
+        before.take_while(|b| **b == b'\\').count()
+    };
+    let opener = bytes[..from].iter().rposition(|b| QUOTES.contains(b));
+    let closing = match opener {
+        Some(at) => {
+            let depth = slashes(at);
+            (from..bytes.len()).find(|&i| {
+                let escapes = slashes(i);
+                bytes[i] == bytes[at]
+                    && if depth == 0 {
+                        escapes % 2 == 0
+                    } else {
+                        escapes <= depth
+                    }
+            })
+        }
+        None if opaque => (from..bytes.len()).find(|&i| QUOTES.contains(&bytes[i])),
+        None => None,
+    };
+    let to = match closing {
+        Some(at) => at - slashes(at),
+        None if opener.is_some() => bytes.len(),
+        None => {
+            let last = bytes.iter().rposition(|b| !VALUE_CLOSERS.contains(b));
+            last.map_or(from, |at| at + 1)
+        }
+    };
+    let held = value.get(from..to)?;
+    held.contains(char::is_alphanumeric).then_some((from, to))
+}
+
+fn hide_value<'a>(
+    head: &str,
+    value: &str,
+    opaque: bool,
+    next: impl Fn() -> Option<&'a str>,
+    kinds: &mut BTreeSet<&'static str>,
+    paths: bool,
+) -> TokenOutcome {
+    let bare = value.trim_start_matches(['"', '\'', '`', '\\']);
+    if names_a_variable(bare) || (opaque && (bare.starts_with(['<', '{']) || is_prose(value))) {
+        return TokenOutcome::keep();
+    }
+    let Some((from, to)) = value_span(value, opaque) else {
+        return TokenOutcome::keep();
+    };
+    kinds.insert(REDACTION_SECRET);
+    let rest = &value[to..];
+    let after = match rest.contains(['=', ':']) {
+        true => redact_token(rest, &next as &dyn Fn() -> Option<&'a str>, kinds, paths),
+        false => TokenOutcome::keep(),
+    };
+    let tail = after.text.as_deref().unwrap_or(rest);
+    TokenOutcome {
+        text: Some(format!("{head}{}{REDACTED}{tail}", &value[..from]).into()),
+        arm: after.arm,
+    }
+}
+
+fn names_a_variable(value: &str) -> bool {
+    value.strip_prefix('$').is_some_and(|rest| {
+        let name = rest
+            .split(['"', '\'', '`', '\\', ',', ';', ')', '}'])
+            .next();
+        rest.starts_with(['{', '('])
+            || name.is_some_and(|n| {
+                !n.is_empty()
+                    && n.bytes()
+                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+            })
+    })
+}
+
+fn is_prose(value: &str) -> bool {
+    matches!(
+        unwrap_token(value).to_ascii_lowercase().as_str(),
+        "token" | "tokens" | "auth" | "authentication" | "scheme" | "header" | "headers"
+    )
+}
+
+fn refers_to_code(value: &str) -> bool {
+    let value = value.trim_start_matches(['&', '*']);
+    if !value.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
+        return false;
+    }
+    let ends = |c: char| !(c.is_ascii_alphanumeric() || c == '_');
+    let first = value.split(ends).next().unwrap_or_default();
+    if TYPE_NAMES.contains(&first) {
+        return true;
+    }
+    let linked = value.contains("::") || value[first.len()..].starts_with(['.', '(', '[']);
+    linked
+        && !value.contains(|c: char| c.is_ascii_digit())
+        && (value.contains("::")
+            || CODE_ROOTS.contains(&first)
+            || value.split(ends).any(names_a_secret))
 }
 
 fn not_a_secret_value(value: &str) -> bool {
@@ -335,7 +471,12 @@ fn not_a_secret_value(value: &str) -> bool {
 }
 
 fn is_placeholder(name: &str, value: &str) -> bool {
-    let name = name.trim_start_matches(['(', '[', '"', '\'', '`']);
+    let word = last_word(name);
+    let before = &name[..name.len() - word.len()];
+    let name = match before.ends_with("{{") {
+        true => &name[before.len() - 2..],
+        false => &name[before.len() - usize::from(before.ends_with('<'))..],
+    };
     let close = if name.starts_with("{{") {
         "}}"
     } else if name.starts_with('<') {
@@ -603,7 +744,7 @@ mod tests {
                 "\"token\": abcdef0123456789xyz\nabc",
                 "\"token\": <redacted>\nabc",
             ),
-            ("use (sk-abc123def456ghi789).", "use <redacted>"),
+            ("use (sk-abc123def456ghi789).", "use (<redacted>)."),
             ("api_key=none", "api_key=none"),
             ("see /home/me/notes.md", "see <path>"),
         ] {
