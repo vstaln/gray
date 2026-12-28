@@ -3884,8 +3884,6 @@ impl Gray {
                     solid: !self.prefs.dithered(),
                 },
                 thumb: ink.text,
-                floor: ink.pick,
-                rounded: ink.round,
                 moves,
             },
         );

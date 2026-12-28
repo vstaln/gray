@@ -272,8 +272,6 @@ pub struct Dial {
     pub at: Option<f32>,
     pub paint: Paint,
     pub thumb: Hsla,
-    pub floor: Hsla,
-    pub rounded: Pixels,
     pub moves: bool,
 }
 
@@ -291,15 +289,6 @@ pub fn dial(id: impl Into<ElementId>, dial: Dial) -> impl IntoElement + Styled {
             let wide = f32::from(bounds.size.width);
             let high = f32::from(bounds.size.height);
             let top = ((pose.shown - 0.9) / 0.1).clamp(0., 1.);
-            if top > 0. {
-                let glow = dial.paint.ends.1;
-                let ring =
-                    BoxShadow::new(px(0.), px(0.), glow.opacity(0.55 * top)).spread_radius(px(1.));
-                let halo =
-                    BoxShadow::new(px(0.), px(0.), glow.opacity(0.34 * top)).blur_radius(px(18.));
-                window.paint_drop_shadows(bounds, Corners::all(dial.rounded), &[halo, ring]);
-                window.paint_quad(fill(bounds, dial.floor).corner_radii(dial.rounded));
-            }
             fill_gauge(bounds, pose, top, dial.paint, window);
             if dial.at.is_some() {
                 let left = pose.shown * (wide - THUMB);
