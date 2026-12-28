@@ -206,6 +206,7 @@ pub struct MarkdownBuffers {
 
     pub(crate) last_fence: Option<usize>,
     pub(crate) code_before: CodeBefore,
+    pub(crate) open_block: Option<crate::syntax::OpenBlock>,
 }
 
 impl MarkdownBuffers {
@@ -221,6 +222,7 @@ impl MarkdownBuffers {
             active_highlights: Vec::new(),
             last_fence: None,
             code_before: CodeBefore::default(),
+            open_block: None,
         }
     }
 
