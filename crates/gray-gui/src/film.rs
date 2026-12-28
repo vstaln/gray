@@ -1,6 +1,6 @@
 use std::io::{Cursor, Read};
 use std::path::Path;
-use std::process::{Child, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdout, Stdio};
 
 use image::{DynamicImage, ImageFormat, RgbaImage};
 
@@ -46,7 +46,7 @@ fn run(path: &Path, before: &[&str], after: &[&str]) -> Option<Child> {
     let mut from = std::ffi::OsString::from("file:");
     from.push(path);
     PLAYERS.iter().find_map(|player| {
-        Command::new(player)
+        crate::command(player)
             .args([
                 "-nostdin",
                 "-v",
@@ -96,8 +96,9 @@ impl Film {
         let across = (screen.0 as f32 / grow).round().clamp(1., w);
         let down = (screen.1 as f32 / grow).round().clamp(1., h);
         let (left, top) = ((w - across) * at.0, (h - down) * at.1);
-        let less = (LARGEST / across.max(down)).min(1.);
-        let [wide, high] = [across, down].map(|v| ((v * less) as u32).max(1));
+        let less = grow.min(LARGEST / across.max(down)).min(1.);
+        let [wide, high] = [(across, screen.0), (down, screen.1)]
+            .map(|(v, most)| ((v * less).round() as u32).clamp(1, most));
         let shape = format!(
             "fps={fps},crop={across}:{down}:{left}:{top}:exact=1,\
              scale={wide}:{high}:flags=fast_bilinear:threads=1"

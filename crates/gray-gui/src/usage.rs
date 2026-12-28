@@ -1,7 +1,8 @@
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::popover::Popover;
+use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Disableable, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -53,7 +54,10 @@ pub fn tokens(count: f64) -> String {
     match count {
         c if c < 1000. => format!("{c:.0}"),
         c if c < 999_950. => short(c / 1000., "k"),
-        c => short(c / 1_000_000., "M"),
+        c if c < 999_950_000. => short(c / 1_000_000., "M"),
+        c if c < 999_950_000_000. => short(c / 1e9, "B"),
+        c if c < 999_950_000_000_000. => short(c / 1e12, "T"),
+        c => short(c / 1e15, "Q"),
     }
 }
 
@@ -79,33 +83,31 @@ fn ring(fraction: f32, track: Hsla, fill: Hsla) -> Div {
             move |bounds, _, window, _| {
                 let cx = f32::from(bounds.origin.x) + f32::from(bounds.size.width) * 0.5;
                 let cy = f32::from(bounds.origin.y) + f32::from(bounds.size.height) * 0.5;
-                let outer = f32::from(bounds.size.width).min(f32::from(bounds.size.height)) * 0.46;
-                let inner = outer * 0.66;
-                let steps = 28usize;
+                let outer = f32::from(bounds.size.width).min(f32::from(bounds.size.height)) * 0.5;
+                let inner = outer * 0.68;
+                let corner = |side: usize| {
+                    let turn = std::f32::consts::FRAC_PI_3 * side as f32;
+                    (turn.sin(), -turn.cos())
+                };
                 let draw_arc = |window: &mut Window, end: f32, color: Hsla| {
-                    let segs = ((steps as f32) * end).ceil().max(1.) as usize;
-                    let start_a = -std::f32::consts::FRAC_PI_2;
-                    let total_a = std::f32::consts::TAU * end;
-                    for i in 0..segs {
-                        let a0 = start_a + total_a * (i as f32 / segs as f32);
-                        let a1 = start_a + total_a * ((i + 1) as f32 / segs as f32);
+                    for side in 0..6 {
+                        let part = (end * 6. - side as f32).min(1.);
+                        if part <= 0. {
+                            break;
+                        }
+                        let (from, to) = (corner(side), corner(side + 1));
+                        let to = (
+                            from.0 + (to.0 - from.0) * part,
+                            from.1 + (to.1 - from.1) * part,
+                        );
+                        let at = |(x, y): (f32, f32), far: f32| {
+                            point(gpui_kit::px(cx + x * far), gpui_kit::px(cy + y * far))
+                        };
                         let pts = [
-                            point(
-                                gpui_kit::px(cx + a0.cos() * outer),
-                                gpui_kit::px(cy + a0.sin() * outer),
-                            ),
-                            point(
-                                gpui_kit::px(cx + a1.cos() * outer),
-                                gpui_kit::px(cy + a1.sin() * outer),
-                            ),
-                            point(
-                                gpui_kit::px(cx + a1.cos() * inner),
-                                gpui_kit::px(cy + a1.sin() * inner),
-                            ),
-                            point(
-                                gpui_kit::px(cx + a0.cos() * inner),
-                                gpui_kit::px(cy + a0.sin() * inner),
-                            ),
+                            at(from, outer),
+                            at(to, outer),
+                            at(to, inner),
+                            at(from, inner),
                         ];
                         let mut path = PathBuilder::fill();
                         path.add_polygon(&pts, true);
@@ -323,12 +325,18 @@ fn most(model: &str) -> Option<u64> {
     found.next().copied().filter(|size| *size > 0)
 }
 
-fn sizes(steps: &[u64], below: u64, now: Option<u64>) -> Vec<u64> {
-    let mut sizes: Vec<u64> = steps.iter().copied().filter(|n| *n < below).collect();
-    sizes.drain(..sizes.len().saturating_sub(4));
-    sizes.extend(now.filter(|n| !sizes.contains(n)));
-    sizes.sort_unstable();
-    sizes
+fn stops(low: u64, full: u64, now: Option<u64>) -> Vec<Option<u64>> {
+    let step = if full > 400_000 { 50_000 } else { 10_000 };
+    let mut stops: Vec<u64> = (low..full).step_by(step).collect();
+    stops.extend(now.filter(|n| !stops.contains(n)));
+    stops.sort_unstable();
+    stops.into_iter().map(Some).chain([None]).collect()
+}
+
+struct Dial {
+    state: Entity<SliderState>,
+    at: usize,
+    _heard: Subscription,
 }
 
 fn figures(rows: &[String], ink: &Ink) -> Div {
@@ -446,8 +454,8 @@ impl Gray {
                 }
                 cx.notify();
             }))
-            .content(move |_, _, cx| match me.upgrade() {
-                Some(gray) => gray.update(cx, |gray, cx| gray.context_card(side, cx)),
+            .content(move |_, window, cx| match me.upgrade() {
+                Some(gray) => gray.update(cx, |gray, cx| gray.context_card(side, window, cx)),
                 None => div().into_any_element(),
             });
         Some(
@@ -465,7 +473,97 @@ impl Gray {
         )
     }
 
-    fn context_card(&self, side: usize, cx: &mut Context<Self>) -> AnyElement {
+    #[allow(clippy::too_many_arguments)]
+    fn budget_dial(
+        &self,
+        key: &'static str,
+        usual: String,
+        stops: Vec<Option<u64>>,
+        now: Option<u64>,
+        ink: &Ink,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let last = stops.len() - 1;
+        let at = stops.iter().position(|n| *n == now).unwrap_or(last);
+        let name = |n: Option<u64>| n.map_or(usual.clone(), |n| tokens(n as f64));
+        let label = |said: String| {
+            div()
+                .w(px(112.))
+                .text_right()
+                .text_color(ink.mute)
+                .child(said)
+        };
+        if last == 0 {
+            return label(name(None)).into_any_element();
+        }
+        let id = SharedString::from(format!("{key}{stops:?}"));
+        let kept = window.use_keyed_state(id.clone(), cx, |_, _| None::<Dial>);
+        if kept.read(cx).is_none() {
+            let state = cx.new(|_| {
+                let fresh = SliderState::new().max(last as f32);
+                fresh.default_value(at as f32)
+            });
+            let stops = stops.clone();
+            let heard = cx.subscribe_in(&state, window, move |this, state, event, window, cx| {
+                let SliderEvent::Release(value) = event else {
+                    return;
+                };
+                let to = (value.end().round() as usize).min(last);
+                state.update(cx, |s, cx| s.set_value(to as f32, window, cx));
+                this.budget(key, stops[to], window, cx);
+            });
+            let dial = Dial {
+                state,
+                at,
+                _heard: heard,
+            };
+            kept.update(cx, |kept, _| *kept = Some(dial));
+        }
+        let state = kept.update(cx, |kept, cx| {
+            let dial = kept.as_mut()?;
+            if std::mem::replace(&mut dial.at, at) != at {
+                dial.state
+                    .update(cx, |s, cx| s.set_value(at as f32, window, cx));
+            }
+            Some(dial.state.clone())
+        });
+        let Some(state) = state else {
+            return label(name(now)).into_any_element();
+        };
+        let shown = (state.read(cx).value().end().round() as usize).min(last);
+        let ring = cx.theme().ring;
+        let said = name(stops[shown]);
+        h_flex()
+            .id(id)
+            .tab_index(0)
+            .border_1()
+            .border_color(transparent_black())
+            .focus_visible(|s| s.border_color(ring))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                let to = match event.keystroke.key.as_str() {
+                    "left" | "down" => at.saturating_sub(1),
+                    "right" | "up" => (at + 1).min(last),
+                    "home" => 0,
+                    "end" => last,
+                    _ => return,
+                };
+                cx.stop_propagation();
+                if to != at {
+                    this.budget(key, stops[to], window, cx);
+                }
+            }))
+            .child(
+                div()
+                    .w(px(200.))
+                    .px(px(8.))
+                    .child(Slider::new(&state).bg(ink.text).text_color(ink.text)),
+            )
+            .child(label(said))
+            .into_any_element()
+    }
+
+    fn context_card(&self, side: usize, shown: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let ink = ink(cx);
         let conv = self.conv_at(side);
         let idle = !conv.running && conv.compacting.is_none() && !conv.turns.is_empty();
@@ -496,35 +594,20 @@ impl Gray {
             let window = window.filter(|w| most.is_none_or(|most| *w < most));
             let full = window.or(most).unwrap_or(conv.usage.window as u64);
             let at = basics::saved(COMPACT_AT).as_ref().and_then(size);
-            let choices = |key, usual: String, now: Option<u64>, sizes: Vec<u64>| {
-                let mut all = vec![(usual, now.is_none(), Act::Budget(key, None))];
-                all.extend(sizes.into_iter().map(|n| {
-                    let act = Act::Budget(key, Some(n));
-                    (tokens(n as f64), now == Some(n), act)
-                }));
-                all
-            };
-            let steps = [50_000, 100_000, 150_000, 200_000, 400_000, 600_000];
-            let ats = choices(COMPACT_AT, "Auto".into(), at, sizes(&steps, full, at));
+            let limit = most.unwrap_or(256_000);
             let usual = match most {
                 Some(most) => format!("Maximum, {}", tokens(most as f64)),
                 None => "Maximum".into(),
             };
-            let steps = [100_000, 200_000, 400_000];
-            let limit = most.unwrap_or(256_000);
-            let mut windows = choices(WINDOW, usual, window, sizes(&steps, limit, window));
-            windows.rotate_left(1);
+            let windows = stops(50_000, limit, window);
+            let size = self.budget_dial(WINDOW, usual, windows, window, &ink, shown, cx);
+            let compact_at = at.map(|at| {
+                let ats = stops(50_000, full, Some(at));
+                self.budget_dial(COMPACT_AT, "Auto".into(), ats, Some(at), &ink, shown, cx)
+            });
             body = body
-                .child(row(
-                    "Compact at",
-                    self.segments(COMPACT_AT.into(), ats, &ink, cx),
-                    &ink,
-                ))
-                .child(row(
-                    "Context size",
-                    self.segments(WINDOW.into(), windows, &ink, cx),
-                    &ink,
-                ))
+                .child(row("Context size", size, &ink))
+                .children(compact_at.map(|dial| row("Compact at", dial, &ink)))
                 .when_some(conv.late, |s, late| {
                     s.child(
                         div()
@@ -557,7 +640,7 @@ impl Gray {
             let parts = [
                 ("Subscription use", "shown"),
                 ("Account name", "account"),
-                ("Reset time", "resets"),
+                ("Time until reset", "resets"),
             ];
             let kept = if on("shown") { parts.len() } else { 1 };
             body = body.children(parts[..kept].iter().map(|(name, key)| {

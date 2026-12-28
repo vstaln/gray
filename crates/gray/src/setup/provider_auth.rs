@@ -286,7 +286,7 @@ pub(crate) fn save_provider(config: &Config, saved: &mut SavedConfig) {
                     == config.base_url
         }
     };
-    if saved.provider_id == config.provider_id && same {
+    if saved.provider_id == config.provider_id && same || crate::config::is_borrowed(config) {
         return;
     }
     saved.base_url = Some(config.base_url.clone());

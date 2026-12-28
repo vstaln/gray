@@ -54,7 +54,7 @@ pub fn project_rules_label(cwd: &Path) -> Option<String> {
 }
 
 fn rules_block(path: &Path) -> Option<String> {
-    let body = std::fs::read_to_string(path).ok()?;
+    let body = gray_core::paths::read_text(path).ok()?;
     let mut body = strip_rationale_comments(body.trim());
     if body.trim().is_empty() {
         return None;

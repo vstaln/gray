@@ -52,6 +52,7 @@ turn, `{"steered": true}` if the running turn consumed them, or
 | `status` | — | session/model/context/usage snapshot, `turn_in_flight`, `queued_inputs`, `cache_ttl_ms`, `cache_left_ms`, `statuses` |
 | `list_sessions` | `all?`, `limit?` | saved sessions for this cwd, newest first |
 | `history` | `session?` | a saved session as ordered `items` (`user`, `thinking`, `text`, `tool`, `relay`, `report`, `notice`, `compacted`, `turn_end` with `interrupted` when the turn was stopped), compacted turns included, with your `context_window?`, `cache_ttl_ms` and `cache_left_ms`; reads the file without opening the session |
+| `relocate` | `session`, `cwd` | makes `cwd` the folder a saved session belongs to; close the session first, then reopen it there |
 | `resume` | `session`, `last?`, `all?` | `/resume` through the real handler |
 | `rewind` | `text`, `skip?`, `files?`, `ask?` | `/undo` back to a chosen message, dropping it and everything after it; see Rewind |
 | `jobs` | — | running background jobs and what plugins are watching, also during a turn: `jobs` = `[{id, command, elapsed_ms, stopping, log?, output, title?, status?}]`, where a watch has a `title` and the key of the `statuses` entry that counts it, `command` is the shell line without setup steps and `output` is the end of the log |
@@ -76,7 +77,7 @@ Turn-local events carry `turn_id` + `req`; ambient ones carry `req: null`.
 | `text` | `delta` |
 | `thinking` | `delta` |
 | `tool_start` | `id`, `name` |
-| `tool_progress` | `id`, `name`, `args_so_far` |
+| `tool_progress` | `id`, `name`, `args_so_far` (~4K; not repeated once it is cut) |
 | `tool_call` | `id`, `name`, `args` |
 | `tool_output` | `id`, `lines` (the last few lines a running command printed, secrets redacted; each row replaces the one before) |
 | `tool_result` | `id`, `name`, `args`, `output`, `exit?`, `is_error`, `images` (output ~8K, secrets redacted; `images` = paths of the pictures the tool returned) |
@@ -100,7 +101,9 @@ Turn-local events carry `turn_id` + `req`; ambient ones carry `req: null`.
 ## Concurrency
 
 One turn at a time per process, like the REPL. `interrupt`, `approve` and
-`steer` are answered immediately even mid-turn. `prompt`/`command`/`steer`
+`steer` are answered immediately even mid-turn. A `command` for a turn-local
+`/btw` runs alongside the turn. Its asynchronous answer is an ambient `say`
+with `kind: "btw"` and no `turn_id`. Other `prompt`/`command`/`steer` requests
 sent mid-turn are queued: the running turn may consume them as a steer,
 leftovers run in order after it, and the deferred `turn_start` carries their
 original `req`. Background work (jobs, cron, mailbox) emits `say` and may run

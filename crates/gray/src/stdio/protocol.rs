@@ -14,6 +14,7 @@ pub(crate) enum Request {
     Status,
     ListSessions,
     History,
+    Relocate,
     Resume,
     Rewind,
     Jobs,
@@ -29,7 +30,7 @@ pub(crate) enum Request {
 }
 
 impl Request {
-    const ALL: [Request; 26] = [
+    const ALL: [Request; 27] = [
         Request::Prompt,
         Request::Command,
         Request::Steer,
@@ -44,6 +45,7 @@ impl Request {
         Request::Status,
         Request::ListSessions,
         Request::History,
+        Request::Relocate,
         Request::Resume,
         Request::Rewind,
         Request::Jobs,
@@ -129,6 +131,11 @@ impl Request {
                 "`session?`",
                 "a saved session as ordered `items` (`user`, `thinking`, `text`, `tool`, `relay`, `report`, `notice`, `compacted`, `turn_end` with `interrupted` when the turn was stopped), compacted turns included, with your `context_window?`, `cache_ttl_ms` and `cache_left_ms`; reads the file without opening the session",
             ),
+            Request::Relocate => (
+                "relocate",
+                "`session`, `cwd`",
+                "makes `cwd` the folder a saved session belongs to; close the session first, then reopen it there",
+            ),
             Request::Resume => (
                 "resume",
                 "`session`, `last?`, `all?`",
@@ -177,7 +184,7 @@ impl Request {
             Request::Spend => (
                 "spend",
                 "—",
-                "what every saved chat used, also during a turn: `rows` = `[{day, model, provider, provider_name, plan, account, helper, turns, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, cost_usd}]`, one for each combination on each local day. `cost_usd` is an estimate at today's API prices, null when no price is known; `plan` is true where a subscription served the turns, so nothing was charged for them, and null where the chat did not record its provider. Reads saved chats for about 1.5 s at a time, newest first: ask again while `left`, the chats still to read, is above 0",
+                "what every saved chat used, counted request by request, so a turn that was cut off counts too, also during a turn: `rows` = `[{day, model, provider, provider_name, plan, account, helper, turns, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, cost_usd}]`, one for each combination on each local day. `cost_usd` is an estimate at today's API prices, null when no price is known; `plan` is true where a subscription served the turns, so nothing was charged for them, and null where the chat did not record its provider. Reads saved chats for about 1.5 s at a time, newest first: ask again while `left`, the chats still to read, is above 0",
             ),
             Request::Returned => (
                 "returned",
@@ -268,7 +275,10 @@ impl Event {
             Event::Text => ("text", "`delta`"),
             Event::Thinking => ("thinking", "`delta`"),
             Event::ToolStart => ("tool_start", "`id`, `name`"),
-            Event::ToolProgress => ("tool_progress", "`id`, `name`, `args_so_far`"),
+            Event::ToolProgress => (
+                "tool_progress",
+                "`id`, `name`, `args_so_far` (~4K; not repeated once it is cut)",
+            ),
             Event::ToolCall => ("tool_call", "`id`, `name`, `args`"),
             Event::ToolOutput => (
                 "tool_output",
@@ -390,7 +400,9 @@ const TAIL: &str = r#"
 ## Concurrency
 
 One turn at a time per process, like the REPL. `interrupt`, `approve` and
-`steer` are answered immediately even mid-turn. `prompt`/`command`/`steer`
+`steer` are answered immediately even mid-turn. A `command` for a turn-local
+`/btw` runs alongside the turn. Its asynchronous answer is an ambient `say`
+with `kind: "btw"` and no `turn_id`. Other `prompt`/`command`/`steer` requests
 sent mid-turn are queued: the running turn may consume them as a steer,
 leftovers run in order after it, and the deferred `turn_start` carries their
 original `req`. Background work (jobs, cron, mailbox) emits `say` and may run

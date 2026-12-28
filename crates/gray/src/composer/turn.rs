@@ -243,22 +243,29 @@ impl Tui {
         snap
     }
 
+    pub(super) fn settle_resize(&mut self) -> bool {
+        let Some((cols, deadline)) = self.pending_resize else {
+            return false;
+        };
+        if Instant::now() < deadline {
+            return false;
+        }
+        self.pending_resize = None;
+        let (live_cols, _) = crossterm::terminal::size().unwrap_or((cols, self.last_height));
+        self.reflow_on_resize(live_cols);
+        true
+    }
+
     pub fn tick_status(&mut self) {
         if self.modal_open {
             return;
         }
 
-        if let Some((cols, deadline)) = self.pending_resize {
-            if Instant::now() >= deadline {
-                self.pending_resize = None;
-                let (live_cols, live_rows) =
-                    crossterm::terminal::size().unwrap_or((cols, self.last_height));
-                if live_cols != self.last_width || live_rows != self.last_height {
-                    self.reflow_on_resize(live_cols);
-                    return;
-                }
-            }
-        } else if let Ok((cols, rows)) = crossterm::terminal::size()
+        if self.settle_resize() {
+            return;
+        }
+        if self.pending_resize.is_none()
+            && let Ok((cols, rows)) = crossterm::terminal::size()
             && (cols != self.last_width || rows != self.last_height)
         {
             self.pending_resize = Some((cols, Instant::now() + Duration::from_millis(75)));

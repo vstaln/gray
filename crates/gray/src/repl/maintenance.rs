@@ -80,21 +80,109 @@ pub(crate) async fn handle_update(tui: &TuiOpt, arg: Option<String>) {
     }
 }
 
+const HANDOFF_ENV: &str = "GRAY_RESTART_HANDOFF";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct DraftHandoff {
+    text: String,
+    cursor: usize,
+    #[serde(default)]
+    attachments: Vec<std::path::PathBuf>,
+    #[serde(default)]
+    pending_pastes: Vec<(String, String)>,
+}
+
+fn write_handoff(tui: &TuiOpt) -> Option<std::path::PathBuf> {
+    let (shared, _) = tui.as_ref()?;
+    let handoff = {
+        let guard = shared.lock().ok()?;
+        let text = guard.textarea.text().to_string();
+        let cursor = guard.textarea.cursor();
+        let attachments = guard.attachments.clone();
+        let pending_pastes = guard.pending_pastes.clone();
+        if text.is_empty() && attachments.is_empty() && pending_pastes.is_empty() {
+            return None;
+        }
+        DraftHandoff {
+            text,
+            cursor,
+            attachments,
+            pending_pastes,
+        }
+    };
+    let path = std::env::temp_dir().join(format!(
+        "gray-handoff-{}-{}.json",
+        std::process::id(),
+        uuid::Uuid::new_v4().as_simple()
+    ));
+    let bytes = serde_json::to_vec(&handoff).ok()?;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    use std::io::Write as _;
+    let mut file = opts.open(&path).ok()?;
+    file.write_all(&bytes).ok()?;
+    Some(path)
+}
+
+pub(crate) fn restore_handoff(tui: &mut crate::composer::Tui) {
+    let Some(path) = std::env::var_os(HANDOFF_ENV) else {
+        return;
+    };
+    unsafe { std::env::remove_var(HANDOFF_ENV) };
+    let path = std::path::PathBuf::from(path);
+    let data = std::fs::read(&path).ok();
+    let _ = std::fs::remove_file(&path);
+    let Some(handoff) = data.and_then(|b| serde_json::from_slice::<DraftHandoff>(&b).ok()) else {
+        return;
+    };
+    if !handoff.text.is_empty() {
+        tui.textarea.set_text(&handoff.text);
+        tui.textarea
+            .set_cursor(handoff.cursor.min(handoff.text.len()));
+    }
+    if !handoff.attachments.is_empty() {
+        tui.attachments = handoff.attachments;
+    }
+    if !handoff.pending_pastes.is_empty() {
+        tui.pending_pastes = handoff.pending_pastes;
+    }
+}
+
 pub(crate) async fn handle_restart(tui: &TuiOpt) {
     restart_with(tui, true, None).await;
 }
 
+pub(crate) async fn auto_handoff(tui: &TuiOpt, resume: bool) {
+    restart_inner(tui, resume, None, true).await;
+}
+
 pub(crate) async fn restart_with(tui: &TuiOpt, resume: bool, cwd: Option<&std::path::Path>) {
+    restart_inner(tui, resume, cwd, false).await;
+}
+
+async fn restart_inner(tui: &TuiOpt, resume: bool, cwd: Option<&std::path::Path>, quiet: bool) {
     let shared = tui.as_ref().map(|(s, _)| s);
 
-    match restart_gateway().await {
-        GatewayRestart::Restarted(line) => super::say(shared, &line),
-        GatewayRestart::NotRunning => {
-            super::say(shared, "gateway is not running — nothing to restart there")
-        }
-        GatewayRestart::Skipped => super::say(shared, "gateway: skipped (scratch GRAY_HOME)"),
-        GatewayRestart::Failed(e) => {
-            super::say_err(shared, &format!("gateway restart failed: {e}"))
+    if cwd.is_none() {
+        match restart_gateway().await {
+            GatewayRestart::Restarted(line) if !quiet => super::say(shared, &line),
+            GatewayRestart::Restarted(_) => {}
+            GatewayRestart::NotRunning if !quiet => {
+                super::say(shared, "gateway is not running — nothing to restart there")
+            }
+            GatewayRestart::NotRunning => {}
+            GatewayRestart::Skipped if !quiet => {
+                super::say(shared, "gateway: skipped (scratch GRAY_HOME)")
+            }
+            GatewayRestart::Skipped => {}
+            GatewayRestart::Failed(e) if !quiet => {
+                super::say_err(shared, &format!("gateway restart failed: {e}"))
+            }
+            GatewayRestart::Failed(e) => {
+                log::warn!("auto-handoff gateway restart failed: {e}");
+            }
         }
     }
 
@@ -118,16 +206,32 @@ pub(crate) async fn restart_with(tui: &TuiOpt, resume: bool, cwd: Option<&std::p
     };
     let resumed = args.first().map(|a| a == "resume").unwrap_or(false);
 
+    if resume
+        && let Some(cwd) = cwd
+        && let Some(id) = crate::host::live_session()
+        && let Some(root) = crate::session_store::default_root()
+    {
+        let store = crate::session_store::JsonlSessionStore::new(root);
+        let id = crate::session_store::SessionId::new(id);
+        if let Err(e) = store.relocate(&id, cwd).await {
+            return super::say_err(shared, &format!("could not move this chat: {e}"));
+        }
+    }
+
+    let handoff = write_handoff(tui);
+
     let _ = crossterm::terminal::disable_raw_mode();
     super::restore_viewport(shared);
-    let line = if resumed {
-        "\r\nrestarting Gray (new build, same conversation)…\r\n"
-    } else {
-        "\r\nrestarting Gray (new build)…\r\n"
-    };
-    print!("{line}");
-    use std::io::Write as _;
-    let _ = std::io::stdout().flush();
+    if !quiet {
+        let line = match (cwd, resumed) {
+            (Some(cwd), _) => format!("\r\nmoving to {}…\r\n", cwd.display()),
+            (None, true) => "\r\nrestarting Gray (new build, same conversation)…\r\n".into(),
+            (None, false) => "\r\nrestarting Gray (new build)…\r\n".into(),
+        };
+        print!("{line}");
+        use std::io::Write as _;
+        let _ = std::io::stdout().flush();
+    }
 
     #[cfg(unix)]
     let spawned: std::io::Result<()> = {
@@ -136,6 +240,9 @@ pub(crate) async fn restart_with(tui: &TuiOpt, resume: bool, cwd: Option<&std::p
         if let Some(cwd) = cwd {
             cmd.current_dir(cwd).env("PWD", cwd);
         }
+        if let Some(ref path) = handoff {
+            cmd.env(HANDOFF_ENV, path);
+        }
         Err(cmd.args(&args).exec())
     };
     #[cfg(not(unix))]
@@ -143,6 +250,9 @@ pub(crate) async fn restart_with(tui: &TuiOpt, resume: bool, cwd: Option<&std::p
         let mut cmd = std::process::Command::new(&exe);
         if let Some(cwd) = cwd {
             cmd.current_dir(cwd);
+        }
+        if let Some(ref path) = handoff {
+            cmd.env(HANDOFF_ENV, path);
         }
         cmd.args(&args).env(
             crate::session_store::RESTART_PARENT_ENV,
@@ -158,6 +268,9 @@ pub(crate) async fn restart_with(tui: &TuiOpt, resume: bool, cwd: Option<&std::p
         }
     };
     if let Err(e) = spawned {
+        if let Some(path) = handoff {
+            let _ = std::fs::remove_file(path);
+        }
         let _ = crossterm::terminal::enable_raw_mode();
         super::say(
             shared,
@@ -183,7 +296,7 @@ fn scratch_gray_home() -> bool {
     else {
         return false;
     };
-    let default = std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".gray"));
+    let default = gray_core::paths::user_home().map(|h| h.join(".gray"));
     default.as_deref() != Some(std::path::Path::new(&set))
 }
 

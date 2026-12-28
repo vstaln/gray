@@ -34,7 +34,6 @@ serde_json = "1"
 async-channel = "2"
 base64 = "0.22"
 chrono = "0.4"
-env_logger = "0.11"
 portable-pty = "0.9"
 alacritty_terminal = { version = "0.25", default-features = false }
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
@@ -52,3 +51,8 @@ mermaid-rs-renderer = { version = "=0.3.1", default-features = false }
 [patch.crates-io]
 gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
 gpui-base = { path = "vendor/gpui-base" }
+
+[profile.quick]
+inherits = "release"
+codegen-units = 256
+incremental = true

@@ -508,6 +508,35 @@ impl JsonlSessionStore {
         Ok(dropped)
     }
 
+    pub async fn relocate(&self, id: &SessionId, cwd: &Path) -> Result<()> {
+        use std::io::Write;
+
+        let path = self.session_path(id)?;
+        let _lock_file = self.lock_session_file(id).await?;
+        let mut tails = self.lock.lock().await;
+        let content = match std::fs::read(&path) {
+            Ok(content) => content,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(SessionError::NotFound(id.clone()));
+            }
+            Err(e) => return Err(e.into()),
+        };
+        let end = content.iter().position(|b| *b == b'\n');
+        let (first, rest) = content.split_at(end.map_or(content.len(), |end| end + 1));
+        let mut header: Header = serde_json::from_slice(first)?;
+        header.cwd = cwd.to_path_buf();
+        let mut replacement = tempfile::NamedTempFile::new_in(&self.root_dir)?;
+        replacement.write_all(&json_line(&header)?)?;
+        replacement.write_all(rest)?;
+        replacement.as_file().sync_all()?;
+        replacement
+            .persist(&path)
+            .map_err(|e| SessionError::Io(e.error))?;
+        tails.remove(id.as_str());
+        self.remember(id, &header.cwd).await;
+        Ok(())
+    }
+
     pub(super) async fn read_session_text(
         path: &Path,
     ) -> Result<Option<(String, Option<Vec<u8>>)>> {

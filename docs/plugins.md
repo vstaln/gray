@@ -289,7 +289,8 @@ page is open and every minute otherwise, and draws the JSON it prints:
 ```
 
 An action runs `argv`, starts a new chat with `draft` typed in, or opens the chat
-named by `session`. `confirm` asks for a second click and `primary` makes the
+named by `session`. `"terminal": "gray gateway slack setup"` opens the app's
+terminal and runs that line, for setup that asks questions. `confirm` asks for a second click and `primary` makes the
 button stand out. `badge` is the number beside the sidebar row. When it rises
 while the app is in the background, `notice` is sent as a notification. `seen`
 runs when the page is opened. Every call must finish within 20 seconds.
@@ -303,6 +304,11 @@ Plugins page, and gets no sidebar row. It only runs while that is open. On any
 page, `"fold": true` on a section with a `title` starts
 it closed, and an action with `"edit": "current text"` opens a text box and adds
 what was typed to the end of `argv`. The box stays open if the command fails.
+With `"open": true` as well, on a page or a section, it is a one-line field that
+is always there, such as a search. Enter runs it, and its clear button runs it
+with an empty string. An older app shows a button that opens the box, so also
+send an action that ends in that empty string. The field replaces it. The
+buttons of a section with a `title` are drawn beside the title.
 
 `"chat": ["page", "chat"]` runs with `GRAY_SESSION_ID` set for each open chat and
 can answer `{"version": 1, "strip": {"icon": "check", "title": "Goal", "count":

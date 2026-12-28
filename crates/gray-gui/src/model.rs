@@ -142,6 +142,12 @@ pub struct Turn {
     pub changed: Option<usize>,
     pub edited: Edited,
     pub compacting: bool,
+    pub limited: Option<Hit>,
+}
+
+pub struct Hit {
+    pub provider: String,
+    pub back: u64,
 }
 
 #[derive(Default)]
@@ -262,7 +268,7 @@ impl Tool {
         if name.is_empty() {
             return "Tool".into();
         }
-        capital(&name.replace(['_', '-'], " "))
+        crate::shell::title(name)
     }
 
     fn stopped(&self) -> bool {
@@ -313,6 +319,12 @@ impl Tool {
             _ => return None,
         };
         Some(vec![(verb, vec![what])])
+    }
+
+    pub fn files(&self) -> Vec<String> {
+        let deeds = self.deeds.iter().flatten();
+        let kept = deeds.filter(|(verb, _)| matches!(verb, Verb::Edit | Verb::Write | Verb::View));
+        kept.flat_map(|(_, what)| what.iter().cloned()).collect()
     }
 
     pub fn verb(&self) -> Option<Verb> {
@@ -406,7 +418,15 @@ impl Tool {
                 .find_map(|key| self.args[*key].as_str());
             let what = match path {
                 Some(path) => base(path),
-                None if self.title() == "Run" => "a command".into(),
+                None if self.title() == "Run" => {
+                    let script = self.subject();
+                    let line = script.lines().find(|l| l.contains("<<")).unwrap_or("");
+                    let to = line
+                        .split_once('>')
+                        .map(|(_, to)| to.trim_start_matches('>'));
+                    let to = to.and_then(|to| to.split_whitespace().next()).map(base);
+                    to.unwrap_or("a command".into())
+                }
                 None => self.title(),
             };
             return ("Writing".into(), what);
@@ -461,6 +481,8 @@ pub fn base(path: &str) -> String {
     path.rsplit('/').next().unwrap_or(path).to_string()
 }
 
+const ANSWERS: [&str; 3] = ["no match", "files differ", "false"];
+
 fn exit_of(v: &Value) -> Option<String> {
     let label = match v {
         Value::String(s) if s.starts_with("exit ") => s.clone(),
@@ -468,7 +490,8 @@ fn exit_of(v: &Value) -> Option<String> {
         Value::Number(n) => format!("exit {n}"),
         _ => return None,
     };
-    (label != "exit 0").then_some(label)
+    let answer = ANSWERS.iter().any(|a| label == format!("exit 1 ({a})"));
+    (label != "exit 0" && !answer).then_some(label)
 }
 
 const DRAFT: usize = 8;
@@ -795,7 +818,15 @@ impl Turn {
         })
     }
 
+    fn drop_drafts(&mut self) {
+        self.items
+            .retain(|item| !matches!(&item.kind, Kind::Tool(tool) if tool.draft && !tool.done));
+    }
+
     pub fn finish(&mut self, ok: bool, interrupted: bool, duration: Option<u64>) {
+        if !interrupted {
+            self.drop_drafts();
+        }
         self.running = false;
         self.interrupted = interrupted;
         self.failed = !ok && !interrupted;
@@ -926,6 +957,20 @@ impl Turn {
             && self.items[self.work_end()..]
                 .iter()
                 .any(|i| matches!(&i.kind, Kind::Text(text) if !text.trim().is_empty()))
+    }
+
+    pub fn prompt(&self) -> Option<String> {
+        self.items.iter().find_map(|item| match &item.kind {
+            Kind::User { text, files } => {
+                let line = crate::view::first_line(text);
+                Some(match files.len() {
+                    1 if line.is_empty() => "1 file".into(),
+                    n if line.is_empty() && n > 0 => format!("{n} files"),
+                    _ => line,
+                })
+            }
+            _ => None,
+        })
     }
 
     pub fn only_thought(&self) -> bool {
@@ -1314,7 +1359,7 @@ pub fn is_resume(text: &str) -> bool {
     text == RESET || text.starts_with(RESUMED) || text.starts_with(SWITCHED)
 }
 
-fn woken(label: &str) -> Option<String> {
+pub fn woken(label: &str) -> Option<String> {
     let label = label.trim();
     let slug = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_';
     match label {

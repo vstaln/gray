@@ -19,6 +19,15 @@ pub fn run_cli(cmd: &SpillCmd) -> Result<()> {
             let start = text.lines().count().saturating_sub(*lines);
             slice(handle, &text, start, *lines)
         }
+        SpillCmd::Slice {
+            handle,
+            start,
+            lines,
+        } => {
+            let text = spill::read(handle)?;
+            let zero = start.saturating_sub(1);
+            slice(handle, &text, zero, *lines)
+        }
         SpillCmd::Grep {
             handle,
             pattern,

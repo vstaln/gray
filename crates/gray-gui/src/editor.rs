@@ -15,15 +15,101 @@ const IN_TERMINAL: [&str; 10] = [
 const KNOWN: [&str; 7] = [
     "zed", "zeditor", "cursor", "code", "codium", "windsurf", "subl",
 ];
-const PLAIN: [&str; 3] = ["gnome-text-editor", "kate", "gedit"];
+const PLAIN: [&str; 4] = ["gnome-text-editor", "kate", "gedit", "notepad"];
+
+const TITLES: [(&str, &str); 11] = [
+    ("zed", "Zed"),
+    ("zeditor", "Zed"),
+    ("cursor", "Cursor"),
+    ("code", "VS Code"),
+    ("codium", "VSCodium"),
+    ("windsurf", "Windsurf"),
+    ("subl", "Sublime Text"),
+    ("gnome-text-editor", "Text Editor"),
+    ("kate", "Kate"),
+    ("gedit", "gedit"),
+    ("notepad", "Notepad"),
+];
+
+pub fn installed() -> Vec<(&'static str, &'static str)> {
+    let mut out = vec![("Automatic", "auto")];
+    for (program, title) in TITLES {
+        if found(program) && !out.iter().any(|(t, _)| *t == title) {
+            out.push((title, program));
+        }
+    }
+    out
+}
+
+fn chosen(program: &str, target: &Path) -> bool {
+    let listed = TITLES.iter().any(|(p, _)| *p == program);
+    let opens = !target.is_dir() || KNOWN.contains(&program);
+    listed && opens && found(program) && start(program, &[], target)
+}
+
+fn resolve(program: &str) -> Option<PathBuf> {
+    let direct = Path::new(program);
+    if direct.is_file() {
+        return Some(direct.to_path_buf());
+    }
+    #[cfg(windows)]
+    let exts: Vec<String> = env::var("PATHEXT")
+        .ok()
+        .map(|v| {
+            v.split(';')
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_ascii_lowercase())
+                .collect()
+        })
+        .filter(|v: &Vec<String>| !v.is_empty())
+        .unwrap_or_else(|| {
+            [".exe", ".cmd", ".bat", ".com"]
+                .into_iter()
+                .map(String::from)
+                .collect()
+        });
+    #[cfg(windows)]
+    if direct.components().count() > 1 {
+        return exts
+            .iter()
+            .map(|ext| PathBuf::from(format!("{program}{ext}")))
+            .find(|p| p.is_file());
+    }
+    let dirs = env::var_os("PATH").unwrap_or_default();
+    for dir in env::split_paths(&dirs) {
+        let candidate = dir.join(program);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+        #[cfg(windows)]
+        if let Some(found) = exts
+            .iter()
+            .map(|ext| dir.join(format!("{program}{ext}")))
+            .find(|p| p.is_file())
+        {
+            return Some(found);
+        }
+    }
+    None
+}
 
 fn found(program: &str) -> bool {
-    let dirs = env::var_os("PATH").unwrap_or_default();
-    Path::new(program).is_file() || env::split_paths(&dirs).any(|d| d.join(program).is_file())
+    resolve(program).is_some()
 }
 
 fn start(program: &str, args: &[&str], target: &Path) -> bool {
-    let child = Command::new(program)
+    let resolved = resolve(program);
+    let mut cmd = Command::new(resolved.as_deref().unwrap_or_else(|| Path::new(program)));
+    #[cfg(windows)]
+    if resolved
+        .as_deref()
+        .and_then(|p| p.extension())
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
+    {
+        std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
+    }
+    let child = cmd
         .args(args)
         .arg(target)
         .stdin(Stdio::null())
@@ -44,8 +130,11 @@ fn asked(target: &Path) -> bool {
         let Some(program) = words.next() else {
             return false;
         };
-        let short = Path::new(program).file_name().and_then(|n| n.to_str());
-        if short.is_none_or(|n| IN_TERMINAL.contains(&n)) || !found(program) {
+        let short = Path::new(program)
+            .file_stem()
+            .and_then(|n| n.to_str())
+            .map(str::to_ascii_lowercase);
+        if short.as_deref().is_none_or(|n| IN_TERMINAL.contains(&n)) || !found(program) {
             return false;
         }
         let args: Vec<&str> = words.filter(|w| !["-w", "--wait"].contains(w)).collect();
@@ -69,6 +158,9 @@ fn entry_of(id: &str) -> Option<PathBuf> {
 }
 
 fn preferred(target: &Path) -> bool {
+    if cfg!(target_os = "windows") {
+        return false;
+    }
     if cfg!(target_os = "macos") {
         return !target.is_dir() && start("open", &["-t"], target);
     }
@@ -137,8 +229,9 @@ impl Gray {
         if !path.exists() {
             return complain(format!("{} no longer exists.", path.display()), window, cx);
         }
-        if !(asked(path) || preferred(path) || known(path)) {
-            if !cfg!(target_os = "macos") && !found("xdg-open") {
+        let wanted = chosen(self.prefs.editor(), path);
+        if !(wanted || asked(path) || preferred(path) || known(path)) {
+            if !cfg!(any(target_os = "macos", target_os = "windows")) && !found("xdg-open") {
                 return complain("No app was found to open this.".into(), window, cx);
             }
             cx.open_with_system(path);

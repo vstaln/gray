@@ -576,15 +576,19 @@ impl Studio {
             return self.fail("Paste a theme or choose a file first.".into(), cx);
         }
         if !text.contains('{') {
-            let home = std::env::var("HOME").unwrap_or_default();
+            let home = crate::user_home();
             let paths = text
                 .lines()
                 .map(str::trim)
                 .filter(|l| !l.is_empty())
-                .map(|l| match l.strip_prefix("~/") {
-                    Some(rest) => PathBuf::from(&home).join(rest),
-                    None => PathBuf::from(l),
-                })
+                .map(
+                    |l| match l.strip_prefix("~/").or_else(|| l.strip_prefix("~\\")) {
+                        Some(rest) => home
+                            .as_deref()
+                            .map_or_else(|| PathBuf::from(rest), |h| h.join(rest)),
+                        None => PathBuf::from(l),
+                    },
+                )
                 .collect();
             return self.read(paths, window, cx);
         }
@@ -1314,7 +1318,7 @@ impl Gray {
         let base = skin.own.then(|| recipe::load(&skin.id).ok()).flatten();
         let mut recipe = skin.recipe.clone();
         recipe.wallpaper = self.worn_wallpaper(skin);
-        let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from);
+        let home = crate::app::home();
         let picked = cx.prompt_for_new_path(&home, Some(&format!("{}.json", slug(&skin.name))));
         cx.spawn_in(window, async move |this, cx| {
             let picked = picked.await;

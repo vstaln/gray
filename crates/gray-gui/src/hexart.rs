@@ -4,6 +4,7 @@ mod plate;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Cursor;
+use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -49,7 +50,7 @@ struct Shelf {
     want: Option<Want>,
     shown: Option<Shown>,
     work: Option<Task<()>>,
-    seen: Option<async_channel::Sender<()>>,
+    seen: Weak<async_channel::Sender<()>>,
 }
 
 #[derive(Default)]
@@ -108,14 +109,16 @@ fn paint(
         high: high as u32,
         exact,
     };
-    ask(slot, &want, window, cx);
+    let seen = ask(slot, &want, window, cx);
     let playing = !exact && ink(cx).moves && window.is_window_active();
     let shelves = cx.global::<Shelves>();
-    let shelf = shelves.0.get(&slot);
-    if let Some(seen) = shelf.and_then(|s| s.seen.as_ref()).filter(|_| playing) {
+    if playing {
         let _ = seen.try_send(());
     }
-    let own = shelf.and_then(|shelf| shelf.shown.as_ref());
+    window.with_global_id(("hexart", slot).into(), |id, window| {
+        window.with_element_state(id, |_: Option<Rc<_>>, _| ((), seen))
+    });
+    let own = shelves.0.get(&slot).and_then(|shelf| shelf.shown.as_ref());
     let Some(shown) = own.or_else(|| {
         let mut shown = shelves.0.values().filter_map(|shelf| shelf.shown.as_ref());
         shown.find(|shown| shown.want.source == want.source)
@@ -141,48 +144,59 @@ fn paint(
     let _ = window.paint_image(area, whole, Corners::default(), image, 0, false);
 }
 
-fn ask(slot: usize, want: &Want, window: &mut Window, cx: &mut App) {
+fn ask(
+    slot: usize,
+    want: &Want,
+    window: &mut Window,
+    cx: &mut App,
+) -> Rc<async_channel::Sender<()>> {
     let shelf = cx.default_global::<Shelves>().0.entry(slot).or_default();
-    if shelf.want.as_ref() == Some(want) {
-        return;
+    if let Some(seen) = shelf.seen.upgrade()
+        && shelf.want.as_ref() == Some(want)
+    {
+        return seen;
     }
+    let (seen, sight) = async_channel::bounded(1);
+    let seen = Rc::new(seen);
     shelf.want = Some(want.clone());
     shelf.work = None;
-    shelf.seen = None;
+    shelf.seen = Rc::downgrade(&seen);
+    let film = want.film().filter(|_| !want.exact);
     let had = shelf.shown.as_ref().map(|shown| &shown.want);
-    if had == Some(want) {
-        return;
+    let ready = had == Some(want);
+    if ready && film.is_none() {
+        return seen;
     }
     let resized = had.is_some_and(|had| had.source == want.source);
     let want = want.clone();
-    let (seen, sight) = async_channel::bounded(1);
-    let film = want.film().filter(|_| !want.exact);
     let (screen, view) = ((want.wide, want.high), window.current_view());
     let work = window.spawn(cx, async move |cx| {
-        if resized {
-            cx.background_executor().timer(SETTLE).await;
-        }
-        let asked = want.clone();
-        let drawn = cx.background_spawn(async move { draw(&asked) }).await;
-        let _ = cx.update(|window, cx| {
-            let shelf = cx.default_global::<Shelves>().0.entry(slot).or_default();
-            let new = drawn.map(|(frame, light)| Shown {
-                want,
-                image: Arc::new(RenderImage::new(vec![frame])),
-                light,
-            });
-            if let Some(old) = std::mem::replace(&mut shelf.shown, new) {
-                cx.drop_image(old.image, Some(window));
+        if !ready {
+            if resized {
+                cx.background_executor().timer(SETTLE).await;
             }
-            window.refresh();
-        });
+            let asked = want.clone();
+            let drawn = cx.background_spawn(async move { draw(&asked) }).await;
+            let _ = cx.update(|window, cx| {
+                let shelf = cx.default_global::<Shelves>().0.entry(slot).or_default();
+                let new = drawn.map(|(frame, light)| Shown {
+                    want,
+                    image: Arc::new(RenderImage::new(vec![frame])),
+                    light,
+                });
+                if let Some(old) = std::mem::replace(&mut shelf.shown, new) {
+                    cx.drop_image(old.image, Some(window));
+                }
+                window.refresh();
+            });
+        }
         if let Some((from, at)) = film {
             play(slot, from, at, screen, view, sight, cx).await;
         }
     });
     let shelf = cx.default_global::<Shelves>().0.entry(slot).or_default();
     shelf.work = Some(work);
-    shelf.seen = Some(seen);
+    seen
 }
 
 impl Want {

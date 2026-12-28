@@ -196,8 +196,12 @@ pub(crate) fn detect_file_paths_with_offset(
                 }
 
                 let path = if let Some(stripped) = matched.strip_prefix("~/") {
-                    if let Ok(home) = std::env::var("HOME") {
-                        format!("{}/{}", home.trim_end_matches('/'), stripped)
+                    if let Some(home) = std::env::var("HOME")
+                        .ok()
+                        .filter(|h| !h.is_empty())
+                        .or_else(|| std::env::home_dir().map(|h| h.to_string_lossy().into_owned()))
+                    {
+                        format!("{}/{}", home.trim_end_matches(['/', '\\']), stripped)
                     } else {
                         matched.to_string()
                     }

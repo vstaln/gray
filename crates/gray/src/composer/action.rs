@@ -58,7 +58,7 @@ pub(crate) fn load(home: &Path) -> Vec<String> {
         *g = Some((home.to_path_buf(), keymap_mtime(home)));
     }
     let overrides: serde_json::Map<String, serde_json::Value> =
-        std::fs::read_to_string(crate::keymap::path_in(home))
+        gray_core::paths::read_text(&crate::keymap::path_in(home))
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or_default();

@@ -49,6 +49,7 @@ impl Link {
             session: session.map(str::to_string),
             client: remote::token(),
             chat: None,
+            env_id: None,
             boot: None,
             after: None,
         };
@@ -100,7 +101,7 @@ impl Drop for Link {
 
 fn stop(process: u32) {
     let _ = match cfg!(windows) {
-        true => Command::new("taskkill")
+        true => crate::command("taskkill")
             .args(["/F", "/PID", &process.to_string()])
             .spawn(),
         false => Command::new("kill").arg(process.to_string()).spawn(),
@@ -117,6 +118,7 @@ struct Keeper {
     session: Option<String>,
     client: String,
     chat: Option<String>,
+    env_id: Option<String>,
     boot: Option<String>,
     after: Option<u64>,
 }
@@ -169,6 +171,16 @@ impl Keeper {
     }
 
     fn follow(&mut self, line: &Line, failures: &mut usize) -> Option<String> {
+        let env_id = line.greeting["env_id"].as_str().map(str::to_string);
+        if self.env_id.is_some() && env_id.is_some() && self.env_id != env_id {
+            return Some(format!(
+                "The computer at {} changed identity, so this chat stopped there.",
+                self.machine
+            ));
+        }
+        if self.env_id.is_none() {
+            self.env_id = env_id;
+        }
         let boot = line.greeting["boot"].as_str().map(str::to_string);
         if self.boot.is_some() && self.boot != boot {
             return Some(format!(

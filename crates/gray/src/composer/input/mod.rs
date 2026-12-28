@@ -558,16 +558,8 @@ pub(crate) fn read_line(
                 needs_draw = true;
                 continue;
             }
-            if let Some((cols, deadline)) = tui.pending_resize
-                && std::time::Instant::now() >= deadline
-            {
-                tui.pending_resize = None;
-                let (live_cols, live_rows) =
-                    crossterm::terminal::size().unwrap_or((cols, tui.last_height));
-                if live_cols != tui.last_width || live_rows != tui.last_height {
-                    tui.reflow_on_resize(live_cols);
-                    needs_draw = false;
-                }
+            if tui.settle_resize() {
+                needs_draw = false;
             }
 
             if needs_draw {
@@ -637,6 +629,7 @@ pub(crate) fn read_line(
             _ => false,
         } {
             crate::presence::activity();
+            crate::host::note_user_input();
         }
         tui.home_reveal = None;
         if tui.intro_started.is_some() {

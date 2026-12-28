@@ -16,6 +16,7 @@ use crate::icons::GIcon;
 use crate::mend;
 use crate::model::{self, Kind, text_of};
 use crate::parcel::Parcels;
+use crate::places::{HERE, Places};
 use crate::prefs;
 use crate::remote::{self, Cure};
 use crate::settings::{row, section};
@@ -28,8 +29,8 @@ const RESTED: usize = 6;
 const ADD: &str = "+";
 
 #[derive(Default)]
-struct Machine {
-    sessions: Vec<Value>,
+pub struct Machine {
+    pub sessions: Vec<Value>,
     working: HashMap<String, bool>,
     trouble: Option<String>,
     asking: bool,
@@ -39,12 +40,26 @@ struct Machine {
     skip: usize,
 }
 
-struct Roam {
-    machine: String,
-    path: String,
-    folders: Option<Result<Vec<String>, String>>,
-    doing: Option<String>,
-    cures: Vec<Cure>,
+pub struct Roam {
+    pub machine: String,
+    pub path: String,
+    pub folders: Option<Result<Vec<String>, String>>,
+    pub doing: Option<String>,
+    pub cures: Vec<Cure>,
+    pub settles: Option<String>,
+}
+
+impl Roam {
+    pub fn to(machine: String, path: String) -> Self {
+        Self {
+            machine,
+            path,
+            folders: None,
+            doing: None,
+            cures: Vec::new(),
+            settles: None,
+        }
+    }
 }
 
 type Catalog = (
@@ -55,9 +70,11 @@ type Catalog = (
 
 #[derive(Default)]
 pub struct Machines {
-    list: BTreeMap<String, Machine>,
-    roam: Option<Roam>,
+    pub list: BTreeMap<String, Machine>,
+    pub roam: Option<Roam>,
+    pub places: Places,
     pub catalog_of: Option<String>,
+    pub own: Value,
     catalogs: HashMap<Option<String>, Catalog>,
     place: Option<String>,
     at: String,
@@ -82,6 +99,7 @@ impl Machines {
         let place = saved.remove("place");
         let place = place.and_then(|p| Some(p.as_str()?.to_string()));
         Self {
+            places: Places::load(&saved.remove("runs_on").unwrap_or_default()),
             place: place.filter(|p| p.is_empty() || list.contains_key(p)),
             list: list
                 .into_iter()
@@ -92,7 +110,7 @@ impl Machines {
         }
     }
 
-    fn save(&self) {
+    pub fn save(&self) {
         let list = self.list.iter();
         let list: Map<String, Value> = list
             .map(|(name, m)| (name.clone(), json!(m.sessions)))
@@ -100,6 +118,7 @@ impl Machines {
         let mut saved = Map::new();
         saved.insert("machines".into(), list.into());
         saved.insert("place".into(), json!(self.place));
+        saved.insert("runs_on".into(), self.places.saved());
         let _ = prefs::write_object(&file(), &saved);
     }
 
@@ -149,10 +168,14 @@ impl Machines {
     }
 
     pub fn trouble(&self, kind: Kinds) -> Option<String> {
+        if kind == Kinds::Runs {
+            return self.places.trouble.clone();
+        }
         if kind == Kinds::Folders {
             return self.list.get(&self.at)?.trouble.clone();
         }
-        let roam = self.roam.as_ref().filter(|r| !r.cures.is_empty())?;
+        let offers = |r: &&Roam| !r.cures.is_empty() || r.settles.is_some();
+        let roam = self.roam.as_ref().filter(offers)?;
         let shown = roam.folders.as_ref().filter(|_| kind == Kinds::Roam)?;
         shown.as_ref().err().cloned()
     }
@@ -173,7 +196,7 @@ fn title(session: &Value) -> String {
         .unwrap_or_else(|| "Untitled".into())
 }
 
-fn choice(icon: GIcon, title: String, detail: String, act: Act) -> Choice {
+pub fn choice(icon: GIcon, title: String, detail: String, act: Act) -> Choice {
     Choice {
         icon,
         title,
@@ -306,7 +329,7 @@ impl Gray {
             entry(name, name, GIcon::SquareTerminal, state)
         });
         let machines: Vec<_> = machines.collect();
-        let here = entry("", "This machine", GIcon::SquareTerminal, None);
+        let here = entry("", HERE, GIcon::SquareTerminal, None);
         let add = entry(ADD, "Add a machine", GIcon::Plus, None);
         lanes_column(ink).child(here).children(machines).child(add)
     }
@@ -317,7 +340,7 @@ impl Gray {
         let me = cx.weak_entity();
         let title = match place.as_deref() {
             None => "All chats".to_string(),
-            Some("") => "This machine".to_string(),
+            Some("") => HERE.to_string(),
             Some(name) => name.to_string(),
         };
         let icon = Icon::new(GIcon::ChevronDown);
@@ -344,7 +367,7 @@ impl Gray {
                 };
                 let mut menu = menu
                     .item(show("All chats", None))
-                    .item(show("This machine", Some(String::new())));
+                    .item(show(HERE, Some(String::new())));
                 for name in &names {
                     menu = menu.item(show(name, Some(name.clone())));
                 }
@@ -390,10 +413,23 @@ impl Gray {
                     Cure::Share => (GIcon::Check, format!("Copy my API keys to {name}")),
                     Cure::Skip => (GIcon::Folder, "Continue without them".into()),
                 };
+                let detail = match cure {
+                    Cure::Password | Cure::SignIn(_) => "Adds this computer's SSH key to it",
+                    _ => "",
+                };
                 let act = Act::Mend(name.clone(), cure.clone());
-                choice(icon, title, String::new(), act)
+                choice(icon, title, detail.into(), act)
             };
-            return roam.cures.iter().map(offer).collect();
+            let mut out: Vec<Choice> = roam.cures.iter().map(offer).collect();
+            if roam.settles.is_some() && roam.folders.is_some() {
+                out.push(choice(
+                    GIcon::SquareTerminal,
+                    HERE.into(),
+                    String::new(),
+                    Act::RunOn(String::new()),
+                ));
+            }
+            return out;
         };
         let here = remote::join(&roam.machine, &roam.path);
         let go = |path: &Path| Act::Roam(roam.machine.clone(), path.display().to_string());
@@ -481,15 +517,9 @@ impl Gray {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.machines.roam = Some(Roam {
-            machine: machine.clone(),
-            path: path.clone(),
-            folders: None,
-            doing: None,
-            cures: Vec::new(),
-        });
+        self.machines.roam = Some(Roam::to(machine.clone(), path.clone()));
         self.open_picker(Kinds::Roam, window, cx);
-        self.reach(machine, path, cx);
+        self.reach(machine, path, window, cx);
     }
 
     pub fn mend(
@@ -502,21 +532,23 @@ impl Gray {
         if cure == Cure::Password {
             return self.open_picker(Kinds::Password, window, cx);
         }
+        let before = self.machines.roam.take();
+        let (settles, path) = before
+            .and_then(|r| Some((r.settles?, r.path)))
+            .map_or_else(Default::default, |(place, path)| (Some(place), path));
         self.machines.roam = Some(Roam {
-            machine: machine.clone(),
-            path: String::new(),
-            folders: None,
             doing: Some(mend::doing(&machine, &cure)),
-            cures: Vec::new(),
+            settles,
+            ..Roam::to(machine.clone(), path.clone())
         });
         self.open_picker(Kinds::Roam, window, cx);
         let (name, wanted) = (machine.clone(), cure.clone());
         let task = cx
             .background_executor()
             .spawn(async move { mend::mend(&name, &wanted) });
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let said = task.await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 let Some(roam) = this.machines.roam.as_mut().filter(|r| r.machine == machine)
                 else {
                     return;
@@ -524,7 +556,7 @@ impl Gray {
                 let (text, cures) = match said {
                     Ok(None) => {
                         roam.doing = None;
-                        return this.reach(machine, String::new(), cx);
+                        return this.reach(machine, path, window, cx);
                     }
                     Ok(Some(next)) => (next.text, next.cures),
                     Err(text) => {
@@ -546,15 +578,22 @@ impl Gray {
         .detach();
     }
 
-    fn reach(&mut self, machine: String, path: String, cx: &mut Context<Self>) {
+    pub fn reach(
+        &mut self,
+        machine: String,
+        path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let asked = json!({"op": "folders", "path": path});
         let name = machine.clone();
         let task = cx
             .background_executor()
             .spawn(async move { remote::ask(&name, &asked) });
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let said = task.await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
+                let settles = this.settling().map(str::to_string);
                 let new = said.is_ok() && !this.machines.list.contains_key(&machine);
                 if new {
                     this.machines
@@ -568,6 +607,11 @@ impl Gray {
                     return;
                 };
                 match said {
+                    Ok(said) if settles.is_some() => {
+                        let folder = remote::join(&machine, &text_of(&said, "path"));
+                        let place = settles.unwrap_or_default();
+                        return this.settle_in(&place, folder, window, cx);
+                    }
                     Ok(said) => {
                         let names = said["folders"].as_array().into_iter().flatten();
                         let names = names.filter_map(|n| Some(n.as_str()?.to_string()));
@@ -589,6 +633,7 @@ impl Gray {
     pub fn forget_machine(&mut self, machine: &str, cx: &mut Context<Self>) {
         self.machines.list.remove(machine);
         self.machines.place.take_if(|p| p == machine);
+        self.machines.places.forget(machine);
         self.machines.save();
         let name = machine.to_string();
         cx.background_executor()
@@ -605,6 +650,7 @@ impl Gray {
         cx.spawn(async move |this, cx| {
             loop {
                 let there = this.update(cx, |this, cx| {
+                    this.machines.places.read();
                     let names: Vec<String> = this
                         .machines
                         .list
@@ -721,6 +767,7 @@ impl Gray {
             std::mem::replace(&mut self.commands, commands),
             std::mem::replace(&mut self.command_args, command_args),
         );
+        self.names.take();
         self.machines.catalogs.insert(old, before);
         if fresh {
             self.load_catalog(cx);
@@ -941,7 +988,7 @@ impl Gray {
         v_flex()
             .child(section("Other machines", ink))
             .children(rows)
-            .child(h_flex().py(ink.gap(8.)).child(add))
+            .child(h_flex().py(ink.gap(8.)).ml(px(-8.)).child(add))
     }
 }
 

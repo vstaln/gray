@@ -39,6 +39,7 @@ pub struct TermEdge;
 
 pub enum Said {
     Ended,
+    Exited(bool),
     Quote(String),
 }
 
@@ -115,6 +116,7 @@ pub struct Terminal {
     dragging: bool,
     rest: f32,
     first: Option<String>,
+    run: Option<Vec<String>>,
     _heard: Option<Task<()>>,
 }
 
@@ -169,8 +171,32 @@ impl Terminal {
             dragging: false,
             rest: 0.,
             first: None,
+            run: None,
             _heard: None,
         }
+    }
+
+    pub fn running(cwd: PathBuf, run: Vec<String>, cx: &mut Context<Self>) -> Result<Self, String> {
+        let mut made = Self::new(cwd, cx);
+        made.size = Size {
+            columns: 1000,
+            lines: 40,
+        };
+        if remote::shell(&made.cwd).is_some() {
+            let words = run.iter().map(|w| remote::quote(w)).collect::<Vec<_>>();
+            made.first = Some(format!("exec {}\r", words.join(" ")));
+        } else {
+            made.run = Some(run);
+        }
+        made.start(cx).map_err(|e| e.to_string())?;
+        Ok(made)
+    }
+
+    pub fn text(&self) -> String {
+        let term = self.term.lock();
+        let start = Spot::new(term.topmost_line(), Column(0));
+        let end = Spot::new(term.bottommost_line(), term.last_column());
+        term.bounds_to_string(start, end)
     }
 
     fn start(&mut self, cx: &mut Context<Self>) -> Result<(), Box<dyn std::error::Error>> {
@@ -183,7 +209,14 @@ impl Terminal {
                 ssh
             }
             None => {
-                let mut shell = CommandBuilder::new_default_prog();
+                let mut shell = match self.run.as_deref() {
+                    Some([program, args @ ..]) => {
+                        let mut run = CommandBuilder::new(program);
+                        run.args(args);
+                        run
+                    }
+                    _ => CommandBuilder::new_default_prog(),
+                };
                 shell.cwd(&self.cwd);
                 shell
             }
@@ -230,7 +263,20 @@ impl Terminal {
                 let _ = wake.try_send(());
             }
         });
-        std::thread::spawn(move || child.wait());
+        let (gone, exit) = async_channel::bounded(1);
+        std::thread::spawn(move || {
+            let well = child.wait().is_ok_and(|status| status.success());
+            let _ = gone.try_send(well);
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(well) = exit.recv().await {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(150))
+                    .await;
+                let _ = this.update(cx, |_, cx| cx.emit(Said::Exited(well)));
+            }
+        })
+        .detach();
         self._heard = Some(cx.spawn(async move |this, cx| {
             while woken.recv().await.is_ok() {
                 if this.update(cx, |_, cx| cx.notify()).is_err() {
@@ -839,7 +885,7 @@ impl Render for Terminal {
                     div()
                         .absolute()
                         .top(px(8.))
-                        .right(px(12.))
+                        .right(px(48.))
                         .rounded(ink.round)
                         .bg(ink.frame)
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -942,7 +988,7 @@ impl Gray {
                         }
                     }
                     Said::Quote(text) if shown => this.quote(text, window, cx),
-                    Said::Quote(_) => {}
+                    Said::Quote(_) | Said::Exited(_) => {}
                 }
                 cx.notify();
             });
@@ -976,6 +1022,7 @@ impl Gray {
     pub fn terminal_of(&self, conv: &Conv, cx: &mut Context<Self>) -> Option<Div> {
         let ink = ink(cx);
         let drawer = conv.drawer.as_ref().filter(|d| d.open)?;
+        let key = conv.key;
         Some(
             div()
                 .relative()
@@ -986,6 +1033,23 @@ impl Gray {
                 .border_color(ink.line)
                 .bg(ink.page)
                 .child(drawer.terminal.clone())
+                .child(
+                    div().absolute().top(px(8.)).right(px(12.)).child(
+                        Button::new("terminal-close")
+                            .ghost()
+                            .size(px(28.))
+                            .p_0()
+                            .child(Icon::new(GIcon::Close).size(px(17.)))
+                            .tooltip("Close terminal")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if let Some(conv) = this.by_key(key) {
+                                    conv.drawer = None;
+                                }
+                                this.refocus(window, cx);
+                                cx.notify();
+                            })),
+                    ),
+                )
                 .child(
                     div()
                         .id("terminal-edge")

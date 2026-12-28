@@ -1,6 +1,6 @@
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -15,7 +15,8 @@ use serde_json::{Value, json};
 use crate::b64;
 use crate::cdp::{Cdp, CdpMsg};
 use crate::icons::GIcon;
-use crate::prefs::{read_object, write_object};
+use crate::prefs::{Prefs, read_object, write_object};
+use crate::stage;
 use crate::theme::{ink, px};
 
 const MISSING: &str = "Install Chrome, Chromium, Edge or Brave, then reopen this panel";
@@ -34,6 +35,7 @@ const DESCRIBE: &str = r#"function() {
     }
     return { selector: parts.join(' > '), text: String(text) };
 }"#;
+const HUSH: &str = "document.querySelectorAll('video, audio').forEach(m => m.pause())";
 const SELECTED: &str = r#"(() => {
     let doc = document, el = doc.activeElement;
     while (el && el.contentDocument) { doc = el.contentDocument; el = doc.activeElement; }
@@ -63,6 +65,7 @@ pub struct Browser {
     state: State,
     pub focus: FocusHandle,
     address: Entity<InputState>,
+    pub toggle: Option<String>,
     child: Kept,
     lock: Option<File>,
     folder: PathBuf,
@@ -235,9 +238,10 @@ fn launch(binary: &Path, scale: f32, kept: &Kept) -> Result<Opened, String> {
     let extra = std::env::var("GRAY_GUI_BROWSER_ARGS").unwrap_or_default();
     let mut profile = std::ffi::OsString::from("--user-data-dir=");
     profile.push(&dir);
-    let child = Command::new(binary)
+    let child = crate::command(binary)
         .args([
             "--headless=new",
+            "--enable-gpu",
             "--remote-debugging-address=127.0.0.1",
             "--remote-debugging-port=0",
             "--no-first-run",
@@ -247,6 +251,7 @@ fn launch(binary: &Path, scale: f32, kept: &Kept) -> Result<Opened, String> {
         ])
         .arg(format!("--force-device-scale-factor={scale}"))
         .arg(profile)
+        .args(cfg!(target_os = "linux").then_some("--disable-accelerated-video-decode"))
         .args(extra.split_whitespace())
         .arg("about:blank")
         .stdin(Stdio::null())
@@ -363,7 +368,12 @@ fn address(typed: &str) -> Result<String, &'static str> {
         return Ok(text.into());
     }
     let search = || {
-        let mut url = String::from("https://duckduckgo.com/?q=");
+        let engine = Prefs::load().map_or("duckduckgo", |prefs| prefs.search());
+        let mut url = String::from(match engine {
+            "google" => "https://www.google.com/search?q=",
+            "bing" => "https://www.bing.com/search?q=",
+            _ => "https://duckduckgo.com/?q=",
+        });
         for byte in text.bytes() {
             match byte {
                 b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
@@ -444,6 +454,7 @@ impl Browser {
             state: State::Missing,
             focus: cx.focus_handle(),
             address,
+            toggle: None,
             child: Kept::default(),
             lock: None,
             folder: PathBuf::new(),
@@ -597,6 +608,10 @@ impl Browser {
         cx.notify();
     }
 
+    fn blank(&self) -> bool {
+        matches!(self.url.as_str(), "" | "about:blank")
+    }
+
     fn cdp(&self) -> Option<&Cdp> {
         match &self.state {
             State::Running(cdp) => Some(cdp),
@@ -625,9 +640,16 @@ impl Browser {
         if matches!(self.state, State::Missing) {
             self.start(window, cx);
         }
-        if self.url.is_empty() && self.wanted.is_none() {
+        if self.blank() && self.wanted.is_none() && self.going.is_none() {
             self.address.update(cx, |field, cx| field.focus(window, cx));
         }
+    }
+
+    pub fn visit(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.address.focus_handle(cx).is_focused(window) {
+            self.focus.focus(window, cx);
+        }
+        self.navigate(url, cx);
     }
 
     pub fn navigate(&mut self, url: String, cx: &mut Context<Self>) {
@@ -641,7 +663,12 @@ impl Browser {
     }
 
     fn typed(&mut self, typed: &str, window: &mut Window, cx: &mut Context<Self>) {
-        match address(typed) {
+        let same = stage::label(&self.url).is_some_and(|label| label == typed.trim());
+        let wanted = match same {
+            true => Ok(self.url.clone()),
+            false => address(typed),
+        };
+        match wanted {
             Ok(url) => {
                 self.focus.focus(window, cx);
                 self.navigate(url, cx);
@@ -655,10 +682,9 @@ impl Browser {
 
     fn name_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let url = match self.going.as_deref().unwrap_or(&self.url) {
-            "about:blank" => "",
-            url => url,
-        }
-        .to_string();
+            "about:blank" => String::new(),
+            url => stage::label(url).unwrap_or_else(|| url.to_string()),
+        };
         self.address
             .update(cx, |field, cx| field.set_value(url, window, cx));
     }
@@ -670,7 +696,12 @@ impl Browser {
         self.shown = shown;
         match shown {
             true => self.view = (0, 0),
-            false => self.send("Page.stopScreencast", json!({})),
+            false => {
+                if self.url.starts_with("file:") {
+                    self.send("Runtime.evaluate", json!({"expression": HUSH}));
+                }
+                self.send("Page.stopScreencast", json!({}))
+            }
         }
     }
 
@@ -709,6 +740,10 @@ impl Browser {
                 this.forward = entry(at + 1)["id"].as_i64();
                 let url = entry(at)["url"].as_str().unwrap_or_default();
                 if url != this.url {
+                    if this.blank() {
+                        this.stale.extend(this.frame.take().map(|f| f.0));
+                        this.view = (0, 0);
+                    }
                     this.url = url.into();
                     this.keep();
                     if !this.address.focus_handle(cx).is_focused(window) {
@@ -722,7 +757,8 @@ impl Browser {
     }
 
     fn keep(&self) {
-        if self.url == "about:blank" || self.folder.as_os_str().is_empty() {
+        let file = self.url.starts_with("file:");
+        if file || self.blank() || self.folder.as_os_str().is_empty() {
             return;
         }
         let path = remembered();
@@ -1130,7 +1166,7 @@ impl Browser {
 
     pub fn bar(&mut self, cx: &mut Context<Self>) -> Div {
         let ink = ink(cx);
-        let running = self.cdp().is_some();
+        let running = self.cdp().is_some() && !self.blank();
         let button = |id: &'static str, icon: GIcon, about: &'static str| {
             Button::new(id)
                 .ghost()
@@ -1206,12 +1242,39 @@ impl Browser {
             )
     }
 
+    fn empty(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let ink = ink(cx);
+        let said = match self.going.is_some() {
+            true => "Opening the page…",
+            false => "Type an address above, or click a localhost link in a chat.",
+        };
+        let toggle = self.toggle.as_ref().filter(|_| self.going.is_none());
+        v_flex()
+            .id("browser-empty")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .items_center()
+            .justify_center()
+            .gap(px(8.))
+            .px(px(24.))
+            .text_center()
+            .text_color(ink.mute)
+            .child(Icon::new(GIcon::Globe).size(px(22.)))
+            .child(said)
+            .children(toggle.map(|keys| format!("{keys} shows or hides this pane.")))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.address.update(cx, |field, cx| field.focus(window, cx));
+            }))
+    }
+
     fn page(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let (sized, drawn) = (cx.entity(), cx.entity());
         let mut page = div()
             .id("browser-page")
             .key_context("Browser")
             .track_focus(&self.focus)
+            .relative()
             .size_full()
             .overflow_hidden()
             .on_key_down(cx.listener(Self::key))
@@ -1249,7 +1312,8 @@ impl Browser {
                 move |area, (), window, cx| {
                     let (frame, stale, pressed) = drawn.update(cx, |this, _| {
                         let stale = std::mem::take(&mut this.stale);
-                        (this.frame.clone(), stale, this.pressed)
+                        let frame = this.frame.clone().filter(|_| !this.blank());
+                        (frame, stale, this.pressed)
                     });
                     for old in stale {
                         let _ = window.drop_image(old);
@@ -1313,7 +1377,10 @@ impl Render for Browser {
                         .on_click(cx.listener(|this, _, window, cx| this.start(window, cx))),
                 )
                 .into_any_element(),
-            State::Running(_) => self.page(cx).into_any_element(),
+            State::Running(_) => self
+                .page(cx)
+                .when(self.blank(), |s| s.child(self.empty(cx)))
+                .into_any_element(),
         };
         let dialog = self.dialog.as_ref().map(|dialog| {
             div()

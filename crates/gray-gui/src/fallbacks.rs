@@ -104,7 +104,7 @@ impl Gray {
                 let Act::Model(provider, model) = choice.act else {
                     return None;
                 };
-                if listed(&provider, &model) {
+                if listed(&provider, &model) || self.lent().any(|p| p["id"] == provider.as_str()) {
                     return None;
                 }
                 choice.act = Act::Fallback(Fallback::Add(provider, model));

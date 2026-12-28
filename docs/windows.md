@@ -75,7 +75,7 @@ To update, close every Gray session and run the installer again.
 - To paste images with Ctrl+V in Windows Terminal, unbind Ctrl+V from
   `Terminal.PasteFromClipboard` in its settings so the key reaches Gray.
 - Credential/transcript ACL hardening, full native plugin/file/clipboard coverage,
-  interactive TUI validation, and clean-machine runtime dependencies remain open.
+  and clean-machine runtime dependencies remain open.
 
 Uninstall: close Gray, remove the installation folder, and remove only that
 folder's user PATH entry. Keep `.gray` unless you intentionally want to delete

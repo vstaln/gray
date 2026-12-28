@@ -190,7 +190,6 @@ fn mark(at: f32, color: Hsla) -> Canvas<()> {
             };
 
             let half = pens.band * 0.5;
-            let mut tips = Vec::new();
 
             for s in &pens.strokes {
                 let frac = if complete {
@@ -206,12 +205,6 @@ fn mark(at: f32, color: Hsla) -> Canvas<()> {
                     continue;
                 }
                 let path = drawn(&s.path, frac);
-                if !complete
-                    && frac < 1.0
-                    && let Some(&tip) = path.last()
-                {
-                    tips.push(tip);
-                }
                 for w in path.windows(2) {
                     let (ax, ay) = (w[0][0], w[0][1]);
                     let (dx, dy) = (w[1][0] - ax, w[1][1] - ay);
@@ -240,19 +233,6 @@ fn mark(at: f32, color: Hsla) -> Canvas<()> {
                         window,
                     );
                 }
-            }
-
-            for tip in tips {
-                paint_poly(
-                    disc(tip, half * 1.45),
-                    &pens.hull,
-                    origin,
-                    x0,
-                    y0,
-                    scale,
-                    color,
-                    window,
-                );
             }
         },
     )
@@ -287,6 +267,17 @@ pub fn loading_mark(width: f32, color: Hsla) -> AnyElement {
             Animation::new(Duration::from_millis(SETTLE_END_MS as u64)),
             move |s, at| s.child(mark(at, color)),
         )
+        .into_any_element()
+}
+
+pub fn leaving_mark(width: f32, color: Hsla, gone: f32) -> AnyElement {
+    let at = (DRAW_END_MS - (DRAW_END_MS - DRAW_START_MS) * gone) / SETTLE_END_MS;
+    let fade = 1.0 - ((gone - 0.5) / 0.5).clamp(0.0, 1.0);
+    div()
+        .w(px(width))
+        .h(px(width * (139.0 / 160.0)))
+        .opacity(fade)
+        .child(mark(at, color))
         .into_any_element()
 }
 

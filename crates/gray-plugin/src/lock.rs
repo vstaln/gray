@@ -158,7 +158,7 @@ impl LockFile {
         let mut tombstones = BTreeMap::new();
         let mut errors = Vec::new();
         for (name, value) in raw.plugins {
-            match serde_path_to_error::deserialize::<_, LockEntry>(value.clone()) {
+            match serde_json::from_value::<LockEntry>(value.clone()) {
                 Ok(entry) if entry.removed => {
                     tombstones.insert(name, entry);
                 }

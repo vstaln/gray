@@ -448,6 +448,26 @@ pub(crate) async fn list_sessions(v: &Value, id: &Value) -> anyhow::Result<()> {
     Ok(())
 }
 
+pub(crate) async fn relocate(v: &Value, id: &Value) {
+    let dir = std::path::Path::new(v["cwd"].as_str().unwrap_or_default());
+    let session = v["session"].as_str().unwrap_or_default();
+    if session.is_empty() || !dir.is_absolute() || !dir.is_dir() {
+        let error = "relocate needs session and an existing absolute cwd";
+        return emit_result(id, false, json!({"error": error}));
+    }
+    let Some(root) = default_root() else {
+        return emit_result(id, false, json!({"error": "session store unavailable"}));
+    };
+    let store = JsonlSessionStore::new(root);
+    match store
+        .relocate(&crate::session_store::SessionId::new(session), dir)
+        .await
+    {
+        Ok(()) => emit_result(id, true, json!({"session": session, "cwd": dir})),
+        Err(e) => emit_result(id, false, json!({"error": e.to_string()})),
+    }
+}
+
 pub(crate) async fn history(
     sess: &Session,
     config: &Config,
@@ -475,7 +495,10 @@ pub(crate) async fn history(
     };
     let current = kept("model");
     let chosen = kept("effort").filter(|_| current.is_some());
-    let served = kept("provider_id").filter(|_| current.is_some());
+    let served = frozen["provider_id"]
+        .as_str()
+        .filter(|_| current.is_some())
+        .map(str::to_string);
     let (first, entries) = JsonlSessionStore::new(root.clone())
         .read_transcript_with_model(&sid)
         .await?;

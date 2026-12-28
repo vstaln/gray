@@ -38,12 +38,28 @@ pub(super) fn apply_openrouter(list: OpenRouter) -> usize {
         let rate = match (price("prompt"), price("completion")) {
             (Some(input), Some(output)) if input > 0.0 || output > 0.0 => {
                 let (read, write) = (price("input_cache_read"), price("input_cache_write"));
+                let tiers = m.pricing["overrides"].as_array().into_iter().flatten();
+                let tiers = tiers
+                    .filter_map(|tier| {
+                        let price = |k: &str| num(tier.get(k));
+                        Some(RateTier {
+                            above: tier["min_prompt_tokens"].as_u64()? as usize,
+                            input: price("prompt")?,
+                            output: price("completion")?,
+                            cache_read: price("input_cache_read"),
+                            cache_write: price("input_cache_write"),
+                            cache_write_hour: price("input_cache_write_1h"),
+                        })
+                    })
+                    .collect();
                 Some(ModelRate {
                     input,
                     output,
                     cache_read: read.unwrap_or(0.0),
                     cache_write: write.unwrap_or(0.0),
+                    cache_write_hour: price("input_cache_write_1h"),
                     has_cache_prices: read.is_some() || write.is_some(),
+                    tiers,
                 })
             }
             _ => None,

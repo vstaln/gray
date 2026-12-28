@@ -18,11 +18,11 @@ pub(crate) struct TurnLocalCommands {
     pub hooks: Vec<std::sync::Arc<dyn gray_core::agent::PluginHooks>>,
 }
 
-fn plugin_turn_local_args(
+pub(crate) fn plugin_turn_local_args(
     text: &str,
     hooks: &[std::sync::Arc<dyn gray_core::agent::PluginHooks>],
-) -> Option<Vec<String>> {
-    let (name, args, _raw) = super::split_plugin_command(text)?;
+) -> Option<(String, Vec<String>, String)> {
+    let (name, args, raw) = super::split_plugin_command(text)?;
     let cmd = hooks
         .iter()
         .flat_map(|h| h.commands())
@@ -31,7 +31,7 @@ fn plugin_turn_local_args(
     cmd.turn_local_verbs
         .iter()
         .any(|v| v == "*" || v == verb)
-        .then_some(args)
+        .then_some((name, args, raw))
 }
 
 pub(crate) fn is_turn_local_command(
@@ -286,6 +286,12 @@ pub(crate) fn spawn_key_watcher_with_typing(
             if crate::ask::is_ask_live() {
                 std::thread::sleep(std::time::Duration::from_millis(20));
                 continue;
+            }
+            if crate::host::wake_requested()
+                && let Some(shared) = watcher_tui.as_ref()
+                && let Some(answer) = crate::host::take_side_answer()
+            {
+                super::say_block(Some(shared), answer);
             }
             if !paste_burst.has_pending() {
                 match poll(std::time::Duration::from_millis(50)) {

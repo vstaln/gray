@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::accounts;
 use crate::app::{Act, Gray, Kinds};
 use crate::dither::{self, Moves, Paint};
-use crate::model::{self, Kind, Level, SWITCHED, Turn};
+use crate::model::{self, Hit, Kind, Level, SWITCHED, Turn};
 use crate::theme::{Ink, px};
 
 const HIT: [&str; 2] = [
@@ -161,6 +161,20 @@ fn said(turn: &Turn) -> Option<&String> {
     })
 }
 
+pub fn note(turns: &mut [Turn], provider: &str) {
+    if let Some(turn) = turns.last_mut()
+        && let Some(limit) = turn.items.last().and_then(|i| match &i.kind {
+            Kind::Notice { text, .. } => parse(text),
+            _ => None,
+        })
+    {
+        turn.limited = Some(Hit {
+            provider: provider.to_string(),
+            back: model::now() / 1000 + limit.secs,
+        });
+    }
+}
+
 pub fn remember(session: Option<&str>, turns: &[Turn]) {
     let Some((path, mut saved)) = session.and_then(kept) else {
         return;
@@ -172,7 +186,12 @@ pub fn remember(session: Option<&str>, turns: &[Turn]) {
         .duration
         .unwrap_or_else(|| model::now().saturating_sub(turn.started));
     saved.retain(|row| row["at"] != turn.started);
-    saved.push(json!({"at": turn.started, "duration": duration, "text": text}));
+    let mut row = json!({"at": turn.started, "duration": duration, "text": text});
+    if let Some(hit) = &turn.limited {
+        row["provider"] = json!(hit.provider);
+        row["back"] = json!(hit.back);
+    }
+    saved.push(row);
     write(path, &saved);
 }
 
@@ -208,6 +227,10 @@ pub fn restore(session: Option<&str>, turns: &mut [Turn]) {
             }
         } else if let Some(turn) = near.filter(|t| said(t).is_none()) {
             turn.duration = turn.duration.or_else(|| row["duration"].as_u64());
+            turn.limited = row["back"].as_u64().map(|back| Hit {
+                provider: model::text_of(&row, "provider"),
+                back,
+            });
             turn.push(Kind::Notice {
                 level: Level::Error,
                 text: text.to_string(),
@@ -220,8 +243,8 @@ fn clock(at: u64) -> Option<String> {
     let at = chrono::DateTime::from_timestamp(at as i64, 0)?.with_timezone(&chrono::Local);
     let far = at.signed_duration_since(chrono::Local::now()).num_hours() >= 24;
     let shown = match far {
-        true => at.format("on %b %-d at %-I:%M %p"),
-        false => at.format("at %-I:%M %p"),
+        true => at.format("on %b %-d at %H:%M"),
+        false => at.format("at %H:%M"),
     };
     Some(shown.to_string())
 }
@@ -241,8 +264,11 @@ impl Gray {
             true => model::now().saturating_sub(turn.started),
             false => 0,
         });
-        let back = (turn.started + lasted) / 1000 + limit.secs;
-        let provider = self.limited(side, back);
+        let (id, back) = match &turn.limited {
+            Some(hit) => (hit.provider.as_str(), hit.back),
+            None => ("", (turn.started + lasted) / 1000 + limit.secs),
+        };
+        let provider = self.limited(side, id, back);
         let title = match &provider.name {
             Some(name) => format!("{name} limit reached"),
             None => "Usage limit reached".into(),
@@ -263,7 +289,7 @@ impl Gray {
         let remains = back.saturating_sub(model::now() / 1000) as f32;
         let waited = 1. - remains / limit.secs.max(1) as f32;
         let id = |what: &str| SharedString::from(format!("limit-{what}-{side}-{t}-{i}"));
-        let button = |what: &str, label: &'static str| {
+        let button = |what: &str, label: SharedString| {
             Button::new(id(what))
                 .ghost()
                 .small()
@@ -325,24 +351,22 @@ impl Gray {
                             .flex_wrap()
                             .mx(px(-8.))
                             .gap(px(4.))
-                            .child(button("model", "Change model").on_click(cx.listener(
+                            .child(button("model", "Change model".into()).on_click(cx.listener(
                                 move |this, _, window, cx| {
                                     this.at = side;
                                     this.act(Act::Pick(Kinds::Models), window, cx)
                                 },
                             )))
                             .when_some(provider.switch, |s, (from, to)| {
-                                s.child(
-                                    button("account", "Switch account")
-                                        .tooltip(format!("Use {to}"))
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.at = side;
-                                            let what = this.picking(&from, &to);
-                                            this.act(Act::Account(what), window, cx)
-                                        })),
-                                )
+                                s.child(button("account", format!("Use {to}").into()).on_click(
+                                    cx.listener(move |this, _, window, cx| {
+                                        this.at = side;
+                                        let what = this.picking(&from, &to);
+                                        this.act(Act::Account(what), window, cx)
+                                    }),
+                                ))
                             })
-                            .child(button("limits", "See limits").on_click(cx.listener(
+                            .child(button("limits", "See limits".into()).on_click(cx.listener(
                                 move |this, _, _, cx| {
                                     this.show_limits(side, cx);
                                     cx.notify();

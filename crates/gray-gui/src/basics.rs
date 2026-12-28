@@ -6,9 +6,10 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable, Sizable, v_flex};
 use gpui_kit::*;
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use crate::app::{Act, Gray};
+use crate::app::{Act, Gray, Tab};
+use crate::editor;
 use crate::prefs::{gray_home, read_object, write_object};
 use crate::settings::{row, section};
 use crate::theme::Ink;
@@ -23,18 +24,23 @@ const fn basic(key: &'static str, title: &'static str, usual: bool) -> Basic {
     Basic { key, title, usual }
 }
 
-const ENGINE: [Basic; 4] = [
+const ENGINE: [Basic; 5] = [
     basic(
         "commit_attribution",
         "Add a Co-Authored-By line to commits",
         false,
     ),
-    basic("auto_update", "Auto-update after a restart", true),
     basic(
-        "background_compaction",
-        "Background compaction after a restart",
+        "auto_update",
+        "Update Gray automatically (restart to apply)",
         true,
     ),
+    basic(
+        "background_compaction",
+        "Compact long chats in the background (restart to apply)",
+        true,
+    ),
+    basic("cache_warming", "Keep the cache warm in idle chats", true),
     basic("intro", "Play the intro", true),
 ];
 
@@ -113,6 +119,10 @@ impl Gray {
             }
         };
         let update = self.update_button(cx).ghost();
+        let update = match self.busy.contains("update") {
+            true => update,
+            false => update.label("Check for updates"),
+        };
         let rows = |all: &'static [Basic]| -> Vec<Div> {
             all.iter()
                 .map(|c| {
@@ -128,10 +138,31 @@ impl Gray {
                 .collect()
         };
         let engine = rows(&ENGINE);
+        let after = self.prefs.notify_after();
+        let waits = [
+            ("Any time", 0),
+            ("Over 1 minute", 60),
+            ("Over 5 minutes", 300),
+        ]
+        .map(|(name, secs)| {
+            let act = Act::Set(vec!["notify_after"], Some(json!(secs)));
+            (name.to_string(), secs == after, act)
+        })
+        .to_vec();
+        let told = self.prefs.notify() || self.prefs.flag(&["sound"], false);
+        let editors = editor::installed();
         let version = concat!("Version ", env!("CARGO_PKG_VERSION"));
+        let plugins = Button::new("open-plugins")
+            .ghost()
+            .small()
+            .label("Open")
+            .on_click(
+                cx.listener(|this, _, window, cx| this.act(Act::Tab(Tab::Plugins), window, cx)),
+            );
         v_flex()
             .child(section("Gray", ink))
             .child(row(version, update, ink))
+            .child(row("Plugins", plugins, ink))
             .children(engine)
             .child(section("While you work", ink))
             .child(row(
@@ -145,6 +176,60 @@ impl Gray {
                     "Play a sound for replies and questions",
                     vec!["sound"],
                     self.prefs.flag(&["sound"], false),
+                    cx,
+                ),
+                ink,
+            ))
+            .children(told.then(|| {
+                row(
+                    "Alert me after replies that take",
+                    self.segments("notify_after".into(), waits, ink, cx),
+                    ink,
+                )
+            }))
+            .child(row(
+                "Start new chats in a worktree",
+                self.switch(
+                    "Start new chats in a worktree",
+                    vec!["isolate"],
+                    self.prefs.flag(&["isolate"], false),
+                    cx,
+                ),
+                ink,
+            ))
+            .children((editors.len() > 1).then(|| {
+                row(
+                    "Open files in",
+                    self.options(vec!["editor"], self.prefs.editor(), &editors, ink, cx),
+                    ink,
+                )
+            }))
+            .child(row(
+                "Open links in",
+                self.options(
+                    vec!["links"],
+                    if self.prefs.links_here() {
+                        "gray"
+                    } else {
+                        "browser"
+                    },
+                    &[("Gray", "gray"), ("Your browser", "browser")],
+                    ink,
+                    cx,
+                ),
+                ink,
+            ))
+            .child(row(
+                "Search the web with",
+                self.options(
+                    vec!["search"],
+                    self.prefs.search(),
+                    &[
+                        ("DuckDuckGo", "duckduckgo"),
+                        ("Google", "google"),
+                        ("Bing", "bing"),
+                    ],
+                    ink,
                     cx,
                 ),
                 ink,

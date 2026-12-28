@@ -523,7 +523,8 @@ pub fn load_theme_in(dir: &Path, name: &str) -> Result<(UiTheme, Vec<String>), S
         return Err(format!("`{name}` is not a valid theme name"));
     }
     let path = dir.join(format!("{name}.json"));
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let text =
+        gray_core::paths::read_text(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     parse_theme(&text).map_err(|e| format!("{}: {e}", path.display()))
 }
 

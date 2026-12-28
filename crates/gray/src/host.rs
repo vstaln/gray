@@ -276,6 +276,17 @@ pub(crate) fn queue_say(text: String) {
     ));
 }
 
+pub(crate) fn take_side_answer() -> Option<SayBlock> {
+    let mut q = SAY_QUEUE.lock().ok()?;
+    let pos = q
+        .iter()
+        .position(|e| matches!(e, SayEntry::Card(t, _) if t == "btw"))?;
+    let SayEntry::Card(title, text) = q.remove(pos) else {
+        return None;
+    };
+    Some(SayBlock::Card(title, text))
+}
+
 pub(crate) fn drop_card(title: &str) {
     if let Ok(mut q) = SAY_QUEUE.lock() {
         q.retain(|e| !matches!(e, SayEntry::Card(t, _) if t == title));
@@ -283,11 +294,23 @@ pub(crate) fn drop_card(title: &str) {
 }
 
 pub(crate) fn queue_card(title: String, text: String) {
+    if title == "btw" && crate::stdio::is_active() {
+        crate::stdio::emit(
+            crate::stdio::protocol::Event::Say,
+            serde_json::json!({
+                "kind": "btw", "level": "info", "req": null, "turn_id": null,
+                "text": crate::stdio::events::strip_ansi(&text),
+            }),
+        );
+        return;
+    }
     if title == "Recap" && !crate::presence::recap_fresh() {
         return;
     }
     if let Ok(mut q) = SAY_QUEUE.lock() {
-        q.retain(|e| !matches!(e, SayEntry::Card(t, _) if *t == title));
+        if title != "btw" {
+            q.retain(|e| !matches!(e, SayEntry::Card(t, _) if *t == title));
+        }
         push_say(&mut q, SayEntry::Card(title, text));
     }
     request_wake();
@@ -374,6 +397,46 @@ pub(crate) struct Restart {
 }
 
 static RESTART: Mutex<Option<Restart>> = Mutex::new(None);
+static AUTO_RESTART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static LAST_USER_INPUT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static FOLDER_PINNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn request_auto_restart() {
+    AUTO_RESTART.store(true, std::sync::atomic::Ordering::Release);
+    request_wake();
+}
+
+pub(crate) fn auto_restart_requested() -> bool {
+    AUTO_RESTART.load(std::sync::atomic::Ordering::Acquire)
+}
+
+pub(crate) fn clear_auto_restart() {
+    AUTO_RESTART.store(false, std::sync::atomic::Ordering::Release);
+}
+
+pub(crate) fn note_user_input() {
+    let ms = crate::turn_caps::process_start()
+        .elapsed()
+        .as_millis()
+        .min(u64::MAX as u128) as u64;
+    LAST_USER_INPUT_MS.store(ms.max(1), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn idle_input_ms() -> u64 {
+    let last = LAST_USER_INPUT_MS.load(std::sync::atomic::Ordering::Relaxed);
+    if last == 0 {
+        return u64::MAX;
+    }
+    let now = crate::turn_caps::process_start()
+        .elapsed()
+        .as_millis()
+        .min(u64::MAX as u128) as u64;
+    now.saturating_sub(last)
+}
+
+pub(crate) fn pin_folder() {
+    FOLDER_PINNED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
 
 pub(crate) fn set_repl_active(on: bool) {
     REPL_ACTIVE.store(on, std::sync::atomic::Ordering::Relaxed);
@@ -394,6 +457,9 @@ fn request_restart(params: &serde_json::Value) -> serde_json::Value {
         .unwrap_or(true);
     let cwd = match str_param(params, "cwd") {
         "" => None,
+        _ if FOLDER_PINNED.load(std::sync::atomic::Ordering::Relaxed) => {
+            return serde_json::json!({"error": "host/restart: this session cannot change folder"});
+        }
         dir => {
             let dir = std::path::PathBuf::from(dir);
             if !dir.is_absolute() || !dir.is_dir() {

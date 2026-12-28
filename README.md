@@ -21,7 +21,7 @@ gray
 irm https://gray.alignment.id/install.ps1 | iex
 ```
 
-For an offline install, keep `dist/install.ps1` and the zip together and run `.\dist\install.ps1 -ArchivePath .\gray-stable-x86_64-windows.zip -Sha256 <digest>`. Beta and WSL installs are covered in the [Windows guide](docs/windows.md).
+For an offline install, keep `dist/install.ps1`, `dist/install-native.ps1` and the zip together and run `.\dist\install.ps1 -ArchivePath .\gray-stable-x86_64-windows.zip -Sha256 <digest>`. Beta and WSL installs are covered in the [Windows guide](docs/windows.md).
 
 To build from source, run `cargo build --release -p gray` in this repo.
 
@@ -34,6 +34,8 @@ gray-desktop/install.sh
 ```
 
 `gray update` keeps it current, and `~/.local/lib/gray-gui/install.sh --remove` takes it off.
+
+**Desktop app, Windows 10/11 x64.** Download the [Windows desktop zip](https://gray.alignment.id/dl/gray-gui-stable-x86_64-windows.zip) and extract it. In PowerShell, open the extracted folder and run `.\install.ps1`. This installs both the app and the CLI for your user. Open Gray from the Start menu. Git for Windows supplies the shell.
 
 **Desktop app, macOS** (11 or newer). Download [the Apple silicon zip](https://gray.alignment.id/dl/gray-gui-stable-aarch64-darwin.zip) or [the Intel zip](https://gray.alignment.id/dl/gray-gui-stable-x86_64-darwin.zip), unzip it and move `Gray.app` to Applications. The app is not signed or notarized by Apple, so macOS blocks it the first time. Try to open it, then choose Open Anyway under System Settings > Privacy & Security, or run `xattr -dr com.apple.quarantine /Applications/Gray.app`. `gray update` does not update it; download the new zip instead. If a link is missing, that release has no macOS app.
 

@@ -301,6 +301,7 @@ pub enum FeedKind {
 pub struct FeedItem {
     pub kind: FeedKind,
     pub text: String,
+    pub images: Vec<PathBuf>,
 }
 
 pub fn stamp(id: &str) -> Option<Stamp> {
@@ -420,6 +421,7 @@ pub fn preview(id: &str) -> Preview {
 
 pub fn feed(id: &str, max_items: usize) -> Vec<FeedItem> {
     let text = tail(&sessions().join(format!("{id}.jsonl"))).unwrap_or_default();
+    let media = sessions().join(format!("{id}.media"));
     let mut items = Vec::new();
     for line in text.lines() {
         let Ok(entry) = serde_json::from_str::<Value>(line) else {
@@ -434,6 +436,15 @@ pub fn feed(id: &str, max_items: usize) -> Vec<FeedItem> {
         match role {
             "user" => {
                 for part in parts.into_iter().flatten() {
+                    if part["type"] == "image"
+                        && let Some(name) =
+                            part["data"].as_str().and_then(|d| d.strip_prefix("file:"))
+                        && name.bytes().all(|b| b.is_ascii_hexdigit())
+                        && let Some(last) = items.last_mut()
+                    {
+                        let last: &mut FeedItem = last;
+                        last.images.push(media.join(name));
+                    }
                     if part["type"] == "text"
                         && let Some(t) = part["text"].as_str()
                         && !t.trim().is_empty()
@@ -442,6 +453,7 @@ pub fn feed(id: &str, max_items: usize) -> Vec<FeedItem> {
                         items.push(FeedItem {
                             kind: FeedKind::User,
                             text: clipped(t, 280),
+                            images: Vec::new(),
                         });
                     }
                 }
@@ -453,6 +465,7 @@ pub fn feed(id: &str, max_items: usize) -> Vec<FeedItem> {
                             items.push(FeedItem {
                                 kind: FeedKind::Tool,
                                 text: describe_tool(part),
+                                images: Vec::new(),
                             });
                         }
                         Some("text") => {
@@ -468,6 +481,7 @@ pub fn feed(id: &str, max_items: usize) -> Vec<FeedItem> {
                                 items.push(FeedItem {
                                     kind: FeedKind::Reply,
                                     text: body,
+                                    images: Vec::new(),
                                 });
                             }
                         }
@@ -478,6 +492,7 @@ pub fn feed(id: &str, max_items: usize) -> Vec<FeedItem> {
                                 items.push(FeedItem {
                                     kind: FeedKind::Thinking,
                                     text: clipped(t, 120),
+                                    images: Vec::new(),
                                 });
                             }
                         }

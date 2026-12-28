@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use chrono::{Datelike, Duration, Local, NaiveDate};
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -14,7 +14,9 @@ use crate::brands;
 use crate::charts;
 use crate::dither::{self, Moves, Paint};
 use crate::engine::query;
+use crate::icons::GIcon;
 use crate::model::text_of;
+use crate::names;
 use crate::remote;
 use crate::settings::{nothing, section};
 use crate::theme::{Ink, px};
@@ -64,6 +66,7 @@ pub struct Spend {
     left: u64,
     read: bool,
     loading: bool,
+    all: bool,
     trouble: Option<String>,
     bar: Option<usize>,
     day: Option<NaiveDate>,
@@ -537,7 +540,7 @@ impl Gray {
             (share(sum.cached as f64, sum.input as f64), "from cache"),
             (tokens(sum.output as f64), "tokens written"),
             (grouped(sum.turns), "turns"),
-            (share(sum.helpers, sum.cost), "of cost by helpers"),
+            (share(sum.helpers, sum.cost), "of cost by subagents"),
         ];
         let shown = figures.len() - usize::from(sum.unpriced());
         h_flex()
@@ -564,16 +567,27 @@ impl Gray {
 
     fn shares(&self, rows: &[&Used], ink: &Ink, cx: &mut Context<Self>) -> Div {
         let by = self.prefs.word(&["spend", "by"], &["model", "account"]);
-        let mut sums: HashMap<String, (Sum, &Used)> = HashMap::new();
+        let mut sums: HashMap<String, (String, (Sum, &Used))> = HashMap::new();
         for row in rows {
-            let name = match by {
-                "account" => self.who(row),
-                _ => self.model_called(&row.model, &row.provider),
+            let (key, name) = match by {
+                "account" => (self.who(row), self.who(row)),
+                _ => {
+                    let name = self.model_called(&row.model, &row.provider);
+                    let name = name.strip_suffix(" 1M").map_or(name.clone(), String::from);
+                    let name = match name.is_empty() {
+                        true => "Unknown model".into(),
+                        false => name,
+                    };
+                    (names::same_model(&name), name)
+                }
             };
-            let entry = sums.entry(name).or_insert_with(|| (Sum::default(), row));
-            entry.0.add(&row.sum);
+            let entry = sums
+                .entry(key)
+                .or_insert_with(|| (name.clone(), (Sum::default(), row)));
+            entry.0 = name.min(std::mem::take(&mut entry.0));
+            entry.1.0.add(&row.sum);
         }
-        let mut list: Vec<(String, (Sum, &Used))> = sums.into_iter().collect();
+        let mut list: Vec<(String, (Sum, &Used))> = sums.into_values().collect();
         list.sort_by(|(a, (x, _)), (b, (y, _))| {
             let by_cost = y.cost.total_cmp(&x.cost);
             by_cost.then(y.tokens.cmp(&x.tokens)).then(a.cmp(b))
@@ -585,10 +599,12 @@ impl Gray {
         };
         let most = list.first().map_or(1., |(_, (s, _))| size(s).max(0.01));
         let rest = list.len().saturating_sub(LISTED);
+        let all = self.spend.all;
+        let listed = if all { list.len() } else { LISTED };
         let mut paint = self.strokes(ink, cx);
         paint.ends.1 = paint.ends.0;
         let lines =
-            list.into_iter().take(LISTED).map(|(name, (sum, row))| {
+            list.into_iter().take(listed).map(|(name, (sum, row))| {
                 let brand = match by {
                     "account" => brands::provider(&row.provider, &row.provider_name),
                     _ => brands::model(&row.model, &name, &row.provider),
@@ -638,11 +654,31 @@ impl Gray {
             .children(lines)
             .when(rest > 0, |s| {
                 s.child(
-                    div()
-                        .pt(ink.gap(6.))
-                        .text_size(ink.size(13.))
-                        .text_color(ink.mute)
-                        .child(format!("and {} smaller", grouped(rest as u64))),
+                    h_flex().pt(ink.gap(6.)).child(
+                        h_flex()
+                            .id("spend-all")
+                            .h(ink.row(28.))
+                            .gap(px(6.))
+                            .cursor_pointer()
+                            .text_size(ink.size(13.))
+                            .text_color(ink.mute)
+                            .hover(|s| s.text_color(ink.text))
+                            .child(match all {
+                                true => "Show fewer".into(),
+                                false => format!("Show {rest} more"),
+                            })
+                            .child(
+                                Icon::new(match all {
+                                    true => GIcon::ChevronUp,
+                                    false => GIcon::ChevronDown,
+                                })
+                                .size(px(13.)),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.spend.all = !this.spend.all;
+                                cx.notify();
+                            })),
+                    ),
                 )
             })
     }
@@ -705,6 +741,10 @@ impl Gray {
                     .child(div().text_color(ink.text).child(said))
                     .child(what)
             }
+            None if now == best && now > 1 => h_flex().child(format!(
+                "{} in a row, your longest run yet",
+                many(now, "day")
+            )),
             None => h_flex()
                 .justify_between()
                 .child(format!("{} in a row now", many(now, "day")))
@@ -725,6 +765,7 @@ impl Gray {
                 div()
                     .id("spend-days")
                     .relative()
+                    .mt(px(4.))
                     .w_full()
                     .child(chart)
                     .on_mouse_move(cx.listener(move |this, moved: &MouseMoveEvent, _, cx| {

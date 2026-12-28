@@ -487,7 +487,7 @@ pub fn path_in(gray_home: &Path) -> PathBuf {
 
 pub fn load_in(gray_home: &Path) -> Keymap {
     let path = path_in(gray_home);
-    match std::fs::read_to_string(&path) {
+    match gray_core::paths::read_text(&path) {
         Ok(body) => {
             let mut km = Keymap::from_json(&body);
             km.source = Some(path);

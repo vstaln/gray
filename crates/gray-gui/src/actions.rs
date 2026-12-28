@@ -1,6 +1,6 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
@@ -193,7 +193,7 @@ impl Gray {
             return;
         };
         let quiet = !action.place.is_empty();
-        let mut command = Command::new(&action.argv[0]);
+        let mut command = crate::command(&action.argv[0]);
         if let Some(session) = self.conv_at(side).session.as_ref().filter(|_| quiet) {
             command.env("GRAY_SESSION_ID", session);
         }

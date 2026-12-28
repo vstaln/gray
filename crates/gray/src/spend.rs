@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -17,6 +17,7 @@ const HEAD: usize = 256;
 const EFFORTS: [&str; 7] = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 
 static ACCOUNT: Mutex<Option<String>> = Mutex::new(None);
+static SERVING: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
 pub(crate) fn served_by(account: Option<String>) {
     *ACCOUNT.lock().unwrap_or_else(|e| e.into_inner()) = account;
@@ -42,7 +43,7 @@ impl Tokens {
         }
     }
 
-    fn cost(&self, model: &str) -> Option<f64> {
+    fn cost(&self, model: &str, life: Duration, one_request: bool) -> Option<f64> {
         let usage = Usage {
             input_tokens: self.input as usize,
             output_tokens: self.output as usize,
@@ -55,7 +56,8 @@ impl Tokens {
         if model.ends_with(":free") {
             return Some(0.);
         }
-        names(model).find_map(|name| crate::setup::turn_cost(&usage, &name))
+        names(model)
+            .find_map(|name| crate::setup::context::request_cost(&usage, &name, life, one_request))
     }
 }
 
@@ -68,6 +70,8 @@ fn names(model: &str) -> impl Iterator<Item = String> {
     {
         out.push(base.to_string());
     }
+    let family = plain.strip_prefix("claude-").unwrap_or(plain);
+    out.push(format!("claude-{family}-latest"));
     let dashed: Vec<String> = out.iter().map(|name| name.replace('.', "-")).collect();
     out.extend(dashed);
     out.into_iter()
@@ -85,6 +89,8 @@ struct Turn {
     account: Option<String>,
     #[serde(default, skip_serializing_if = "gray_core::is_false")]
     helper: bool,
+    #[serde(default, skip_serializing_if = "gray_core::is_false")]
+    request: bool,
     #[serde(flatten)]
     tokens: Tokens,
 }
@@ -94,9 +100,36 @@ fn ledger() -> Option<PathBuf> {
 }
 
 pub(crate) fn record(session: &str, provider: &str, model: &str, usage: Option<Usage>) {
-    let Some(usage) = usage.filter(Usage::any) else {
-        return;
+    if let Some(usage) = usage.filter(Usage::any) {
+        note(session, provider, model, &usage, false);
+    }
+}
+
+pub(crate) fn follow(model: &str, provider: &str) {
+    let mut serving = SERVING.lock().unwrap_or_else(|e| e.into_inner());
+    serving.retain(|(known, _)| known != model);
+    serving.push((model.to_string(), provider.to_string()));
+    gray_core::event::set_request_sink(requested);
+}
+
+fn requested(usage: &Usage, model: &str, session: Option<&str>) {
+    let provider = {
+        let serving = SERVING.lock().unwrap_or_else(|e| e.into_inner());
+        let same = serving.iter().find(|(known, _)| known == model);
+        same.or(serving.last())
+            .map(|(_, provider)| provider.clone())
     };
+    let own = std::env::var("GRAY_SESSION_ID").unwrap_or_default();
+    note(
+        session.unwrap_or(&own),
+        &provider.unwrap_or_default(),
+        model,
+        usage,
+        true,
+    );
+}
+
+fn note(session: &str, provider: &str, model: &str, usage: &Usage, request: bool) {
     let turn = Turn {
         at: gray_core::time::now_millis(),
         session: session.to_string(),
@@ -108,7 +141,8 @@ pub(crate) fn record(session: &str, provider: &str, model: &str, usage: Option<U
             .clone()
             .filter(|_| provider.contains(':')),
         helper: crate::session_store::session_origin_from_env().is_some(),
-        tokens: Tokens::of(&usage),
+        request,
+        tokens: Tokens::of(usage),
     };
     let saved = || -> Option<()> {
         let mut line = serde_json::to_vec(&turn).ok()?;
@@ -296,14 +330,30 @@ fn day(at: u64) -> Option<String> {
     Some(here.format("%Y-%m-%d").to_string())
 }
 
-fn add_up(cache: Cache, noted: Vec<Turn>) -> BTreeMap<Kind, Sum> {
+fn add_up(
+    cache: Cache,
+    noted: Vec<Turn>,
+    lives: &HashMap<String, Duration>,
+) -> BTreeMap<Kind, Sum> {
+    let (mut requests, noted): (Vec<Turn>, Vec<Turn>) = noted.into_iter().partition(|t| t.request);
+    requests.sort_by_key(|t| t.at);
+    let mut asked: HashMap<String, BTreeSet<u64>> = HashMap::new();
+    for turn in &requests {
+        let at = asked.entry(turn.session.clone()).or_default();
+        at.insert(turn.at);
+    }
     let mut left: HashMap<(String, Tokens), usize> = HashMap::new();
+    let mut ends: HashMap<String, BTreeSet<u64>> = HashMap::new();
     for turn in &noted {
         *left.entry((turn.session.clone(), turn.tokens)).or_default() += 1;
+        ends.entry(turn.session.clone())
+            .or_default()
+            .insert(turn.at);
     }
     let mut had = HashSet::new();
-    let mut turns = noted;
+    let mut old: Vec<Turn> = Vec::new();
     for (session, chat) in cache.chats {
+        let mut last = None;
         for (at, input, read, write, output) in chat.turns {
             let tokens = Tokens {
                 input,
@@ -311,29 +361,54 @@ fn add_up(cache: Cache, noted: Vec<Turn>) -> BTreeMap<Kind, Sum> {
                 write,
                 output,
             };
-            if let Some(n) = left.get_mut(&(session.clone(), tokens)).filter(|n| **n > 0) {
+            let again = last.replace(tokens) == Some(tokens);
+            let same = left.get_mut(&(session.clone(), tokens)).filter(|n| **n > 0);
+            if let Some(n) = same {
                 *n -= 1;
+                had.insert((at, tokens));
                 continue;
             }
-            if had.insert((at, tokens)) {
-                turns.push(Turn {
-                    at,
-                    session: session.clone(),
-                    model: chat.model.clone(),
-                    provider: chat.provider.clone(),
-                    account: chat.account.clone(),
-                    helper: chat.helper,
-                    tokens,
-                });
+            if again {
+                continue;
             }
+            ends.entry(session.clone()).or_default().insert(at);
+            old.push(Turn {
+                at,
+                session: session.clone(),
+                model: chat.model.clone(),
+                provider: chat.provider.clone(),
+                account: chat.account.clone(),
+                helper: chat.helper,
+                request: false,
+                tokens,
+            });
         }
     }
+    let covered = |turn: &Turn| {
+        let Some(asked) = asked.get(&turn.session) else {
+            return false;
+        };
+        let before = ends[&turn.session].range(..turn.at).next_back();
+        let from = before.map_or(0, |at| at + 1);
+        asked.range(from..=turn.at).next().is_some()
+    };
+    had.extend(old.iter().filter(|t| covered(t)).map(|t| (t.at, t.tokens)));
+    let mut turns: Vec<Turn> = noted.into_iter().filter(|t| !covered(t)).collect();
+    turns.extend(old.into_iter().filter(|t| had.insert((t.at, t.tokens))));
+    turns.extend(requests);
+    let mut begun = HashSet::new();
     let mut sums: BTreeMap<Kind, Sum> = BTreeMap::new();
     for turn in turns {
         let Some(day) = day(turn.at) else {
             continue;
         };
-        let cost = turn.tokens.cost(&turn.model);
+        let life = lives.get(&turn.provider).copied().unwrap_or_default();
+        let cost = turn.tokens.cost(&turn.model, life, turn.request);
+        let counts = !turn.request || {
+            let ends = ends.get(&turn.session);
+            let end = ends.and_then(|ends| ends.range(turn.at..).next().copied());
+            begun.insert((turn.session.clone(), end))
+        };
         let kind = Kind {
             day,
             model: turn.model,
@@ -342,7 +417,7 @@ fn add_up(cache: Cache, noted: Vec<Turn>) -> BTreeMap<Kind, Sum> {
             helper: turn.helper,
         };
         let sum = sums.entry(kind).or_default();
-        sum.turns += 1;
+        sum.turns += u64::from(counts);
         sum.tokens.input += turn.tokens.input;
         sum.tokens.read += turn.tokens.read;
         sum.tokens.write += turn.tokens.write;
@@ -369,8 +444,17 @@ fn plan(provider: &str, known: Option<bool>) -> Option<bool> {
     }
 }
 
-fn plans(home: &Path) -> HashMap<String, (String, bool)> {
-    let registry = ProviderRegistry::load_cached(home);
+fn lives(registry: &ProviderRegistry) -> HashMap<String, Duration> {
+    let installed = registry.installed().into_iter();
+    installed
+        .filter_map(|installed| {
+            let secs = installed.provider.transport.request.cache_ttl_secs?;
+            Some((installed.provider_id(), Duration::from_secs(secs)))
+        })
+        .collect()
+}
+
+fn plans(registry: &ProviderRegistry) -> HashMap<String, (String, bool)> {
     let mut out = HashMap::new();
     for installed in registry.installed() {
         let paid = subscribed(&installed.provider.id)
@@ -389,8 +473,9 @@ pub(crate) async fn read() -> Result<Value, String> {
     crate::setup::fetch_openrouter_catalog().await;
     tokio::task::spawn_blocking(move || {
         let (cache, left) = catch_up(&home);
-        let plans = plans(&home);
-        let rows: Vec<Value> = add_up(cache, noted())
+        let registry = ProviderRegistry::load_cached(&home);
+        let plans = plans(&registry);
+        let rows: Vec<Value> = add_up(cache, noted(), &lives(&registry))
             .into_iter()
             .map(|(kind, sum)| {
                 let known = plans.get(&kind.provider);

@@ -35,6 +35,10 @@ const TABS: [(&str, Tab); 6] = [
 const TILES: usize = 4;
 
 pub fn row(title: impl Into<SharedString>, control: impl IntoElement, ink: &Ink) -> Div {
+    headed(div().child(title.into()), control, ink)
+}
+
+pub fn headed(title: Div, control: impl IntoElement, ink: &Ink) -> Div {
     h_flex()
         .min_h(ink.row(44.))
         .py(ink.gap(4.))
@@ -43,7 +47,7 @@ pub fn row(title: impl Into<SharedString>, control: impl IntoElement, ink: &Ink)
         .gap_y(ink.gap(6.))
         .border_b(ink.edge)
         .border_color(ink.line)
-        .child(div().flex_1().min_w(px(96.)).child(title.into()))
+        .child(title.flex_1().min_w(px(96.)))
         .child(div().max_w_full().child(control))
 }
 
@@ -245,7 +249,7 @@ impl Gray {
         let edge = if on { ink.text } else { hex(skin.shade.line) };
         v_flex()
             .id(SharedString::from(format!("theme-{}", skin.id)))
-            .w(px(161.))
+            .min_w_0()
             .gap(px(6.))
             .cursor_pointer()
             .tab_index(0)
@@ -276,7 +280,11 @@ impl Gray {
             })
             .collect();
         let chosen = self.skin(dark).map(|s| s.id.clone());
-        let mut tiles = h_flex().flex_wrap().items_start().gap(px(12.)).py(px(16.));
+        let mut tiles = div()
+            .grid()
+            .grid_cols(TILES as u16)
+            .gap(px(12.))
+            .py(px(16.));
         let all: Vec<&Skin> = self.skins.iter().filter(|s| s.dark == dark).collect();
         let mut few: Vec<&Skin> = all.iter().copied().take(TILES).collect();
         if let Some(own) = all.iter().find(|s| Some(&s.id) == chosen.as_ref())
@@ -584,12 +592,12 @@ impl Gray {
                 ink,
             ))
             .child(row(
-                "Side pane",
+                "Side pane position",
                 self.options(vec!["pane", "side"], pane, &sides, ink, cx),
                 ink,
             ))
             .child(row(
-                "Sidebar side",
+                "Sidebar position",
                 self.options(vec!["sidebar", "side"], side, &sides, ink, cx),
                 ink,
             ))
@@ -604,7 +612,7 @@ impl Gray {
                 ink,
             ))
             .child(row(
-                "Your messages",
+                "Your message style",
                 self.options(
                     vec!["question"],
                     asked,
@@ -685,9 +693,9 @@ impl Gray {
                 ink,
             ))
             .child(row(
-                "Cache misses",
+                "Say when the cache was missed",
                 self.switch(
-                    "Cache misses",
+                    "Say when the cache was missed",
                     vec!["show", "cache_misses"],
                     self.prefs.shows("cache_misses"),
                     cx,
@@ -779,7 +787,7 @@ impl Gray {
     fn entries(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
         let items = self.prefs.items();
         let store = |items: Vec<String>| Act::Set(vec!["sidebar", "items"], Some(json!(items)));
-        let mut out = v_flex().pt(ink.gap(8.));
+        let mut out = v_flex();
         for (i, item) in items.iter().enumerate() {
             let page = pages::find(item).map(|p| p.title);
             let title = match (&page, views::find(item, Place::Sidebar)) {
@@ -1388,16 +1396,7 @@ impl Gray {
             .map(|(name, t)| (name.to_string(), t == tab, Act::Tab(t)))
             .collect();
         let body = match tab {
-            Tab::General => {
-                let open =
-                    Button::new("open-plugins")
-                        .small()
-                        .label("Open")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.act(Act::Tab(Tab::Plugins), window, cx)
-                        }));
-                self.basics(&ink, cx).child(row("Plugins", open, &ink))
-            }
+            Tab::General => self.basics(&ink, cx),
             Tab::Layout => self.layout(&ink, cx),
             Tab::Appearance => self.appearance(&ink, cx),
             Tab::Shortcuts => self.shortcuts(&ink, cx),

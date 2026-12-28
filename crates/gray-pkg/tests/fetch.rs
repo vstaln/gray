@@ -2,7 +2,6 @@
 
 use std::sync::Mutex;
 
-use axum::{Router, routing::get};
 use sha2::{Digest, Sha256};
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
@@ -26,17 +25,30 @@ fn tmp_is_empty(home: &tempfile::TempDir) -> bool {
 }
 
 async fn spawn_bytes(body: Vec<u8>) -> String {
-    let router = Router::new().route(
-        "/x.tar.gz",
-        get(move || {
-            let body = body.clone();
-            async move { body }
-        }),
-    );
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
-        axum::serve(listener, router).await.unwrap();
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let mut buf = vec![0u8; 4096];
+        let mut seen = 0usize;
+        loop {
+            match sock.read(&mut buf[seen..]).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    seen += n;
+                    if buf[..seen].windows(4).any(|w| w == b"\r\n\r\n") || seen == buf.len() {
+                        break;
+                    }
+                }
+            }
+        }
+        let head = format!(
+            "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+            body.len()
+        );
+        let _ = sock.write_all(head.as_bytes()).await;
+        let _ = sock.write_all(&body).await;
     });
     format!("http://127.0.0.1:{port}/x.tar.gz")
 }
@@ -165,7 +177,7 @@ fn dotdot_entry_rejected() {
     std::fs::write(&archive, evil_tar_gz("../evil")).unwrap();
     let dest = dir.path().join("out");
     std::fs::create_dir(&dest).unwrap();
-    assert!(gray_pkg::fetch::unpack_tar_gz(&archive, &dest).is_err());
+    assert!(gray_pkg::fetch::unpack_tar_gz_stripped(&archive, &dest, false).is_err());
     assert!(!dir.path().join("evil").exists());
 }
 

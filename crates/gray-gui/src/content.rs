@@ -1,6 +1,6 @@
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -47,7 +47,7 @@ fn find(cwd: &Path, query: &str, running: &Mutex<Running>) -> Vec<Hit> {
     if crate::remote::far(cwd) {
         return found;
     }
-    let mut grep = Command::new("git");
+    let mut grep = crate::command("git");
     grep.arg("-C").arg(cwd).arg("grep");
     match git::top(cwd) {
         Some(_) => grep.arg("--untracked"),

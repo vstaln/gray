@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use gray_core::credential::{CredentialEnvelope, CredentialMaterial};
-use reqwest::header::HeaderName;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -44,6 +43,9 @@ pub struct ProviderRequestPolicyDecl {
 
     #[serde(default, skip_serializing_if = "gray_core::is_false")]
     pub warm_replay: bool,
+
+    #[serde(default, skip_serializing_if = "gray_core::is_false")]
+    pub single_thread_cache: bool,
     #[serde(default)]
     pub store: bool,
     #[serde(default)]
@@ -66,6 +68,7 @@ impl Default for ProviderRequestPolicyDecl {
         Self {
             prompt_cache_key: true,
             warm_replay: false,
+            single_thread_cache: false,
             store: false,
             include_reasoning_encrypted: false,
             previous_response_id: false,
@@ -234,6 +237,8 @@ pub struct ProviderChatRequest {
     pub model: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell: Option<gray_core::kit_bridge::SessionShell>,
 }
 
 impl fmt::Debug for ProviderChatRequest {
@@ -476,9 +481,15 @@ impl ProviderTransportDecl {
         }
         let mut names = BTreeMap::new();
         for header in &self.headers {
-            let name = HeaderName::from_bytes(header.name.as_bytes())
-                .map_err(|_| ProviderValidationError::new("invalid provider header name"))?;
-            let lower = name.as_str().to_ascii_lowercase();
+            if !header
+                .name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+                || header.name.is_empty()
+            {
+                return Err(ProviderValidationError::new("invalid provider header name"));
+            }
+            let lower = header.name.to_ascii_lowercase();
             if matches!(
                 lower.as_str(),
                 "host"

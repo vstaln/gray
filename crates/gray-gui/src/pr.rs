@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -81,7 +81,7 @@ enum Job {
 }
 
 fn run(program: &str, dir: &Path, args: &[&str]) -> std::io::Result<std::process::Output> {
-    Command::new(program)
+    crate::command(program)
         .args(args)
         .current_dir(dir)
         .env("GH_PROMPT_DISABLED", "1")

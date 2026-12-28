@@ -1126,14 +1126,16 @@ impl Agent {
     }
 
     pub(crate) fn ensure_kit_bridge(&mut self) {
-        if !self.toolbox
-            || (self.kit_bridge.is_none() && crate::kit::hidden(&self.tools).next().is_none())
-        {
+        let hides_tools = self.toolbox && crate::kit::hidden(&self.tools).next().is_some();
+        let guards_tools = self.hooks.iter().any(|h| h.claims("tool/before"));
+        if self.kit_bridge.is_none() && !hides_tools && !guards_tools {
+            crate::kit_bridge::set_session_shell(Default::default());
             return;
         }
         if let Some(ref bridge) = self.kit_bridge {
             bridge.sync_tools(&self.tools);
             bridge.sync_hooks(&self.hooks);
+            bridge.publish_shell();
             return;
         }
         match crate::kit_bridge::KitBridge::start(
@@ -1399,7 +1401,7 @@ impl Agent {
                 &mut self.messages,
                 thinking.to_string(),
                 text.to_string(),
-                &None,
+                &[],
                 self.provider.model_id(),
             );
         }
@@ -1439,13 +1441,19 @@ pub(crate) async fn complete_isolated_detached(
         cache_off: !shared_cache,
     };
     scope_isolated_stream(iso, async {
-        drain_reply_text(provider.stream(req), session_id.as_deref()).await
+        drain_reply_text(
+            provider.stream(req),
+            provider.model_id(),
+            session_id.as_deref(),
+        )
+        .await
     })
     .await
 }
 
 async fn drain_reply_text(
     mut stream: ProviderStream,
+    model: &str,
     session: Option<&str>,
 ) -> Result<(String, Usage), CoreError> {
     let mut result = String::new();
@@ -1462,7 +1470,7 @@ async fn drain_reply_text(
                     "compaction"
                 };
                 spent = usage.unwrap_or_default();
-                spent.log_request(kind, session);
+                spent.log_request(kind, model, session);
                 break;
             }
             _ => {}
@@ -1471,23 +1479,24 @@ async fn drain_reply_text(
     Ok((result, spent))
 }
 
-pub(crate) fn thinking_block(
+pub(crate) fn thinking_blocks(
     text: String,
-    pending_reasoning: &Option<(String, String)>,
+    reasoning: &[(String, String)],
     model: &str,
-) -> ContentBlock {
-    let (item_id, encrypted_content, model) = match pending_reasoning {
-        Some((i, e)) if !model.is_empty() => {
-            (Some(i.clone()), Some(e.clone()), Some(model.to_string()))
-        }
-        _ => (None, None, None),
-    };
-    ContentBlock::Thinking {
-        text,
-        encrypted_content,
-        item_id,
-        model,
+) -> Vec<ContentBlock> {
+    if reasoning.is_empty() || model.is_empty() {
+        return Vec::from_iter((!text.is_empty()).then(|| ContentBlock::thinking(text)));
     }
+    let mut text = Some(text);
+    reasoning
+        .iter()
+        .map(|(id, encrypted)| ContentBlock::Thinking {
+            text: text.take().unwrap_or_default(),
+            encrypted_content: Some(encrypted.clone()),
+            item_id: Some(id.clone()),
+            model: Some(model.to_string()),
+        })
+        .collect()
 }
 
 fn current_turn_start(messages: &[Message]) -> usize {
@@ -1506,13 +1515,10 @@ pub(crate) fn salvage_partial_text(
     messages: &mut Vec<Message>,
     thinking: String,
     text: String,
-    pending_reasoning: &Option<(String, String)>,
+    pending_reasoning: &[(String, String)],
     model: &str,
 ) {
-    let mut content = Vec::new();
-    if !thinking.is_empty() || pending_reasoning.is_some() {
-        content.push(thinking_block(thinking, pending_reasoning, model));
-    }
+    let mut content = thinking_blocks(thinking, pending_reasoning, model);
     content.push(ContentBlock::Text { text });
     messages.push(Message {
         role: Role::Assistant,

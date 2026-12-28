@@ -97,6 +97,32 @@ pub fn hung(path: &Path) -> Option<&'static Picture> {
     all.find(|p| p.path() == path)
 }
 
+fn turn() -> PathBuf {
+    crate::data_dir().join("wallpaper-turned")
+}
+
+pub fn turned() {
+    if let Err(e) = std::fs::write(turn(), "") {
+        eprintln!("wallpapers: {e}");
+    }
+}
+
+pub fn due(every: Duration) -> bool {
+    let at = std::fs::metadata(turn()).and_then(|m| m.modified());
+    at.map_or(true, |at| at.elapsed().is_ok_and(|passed| passed >= every))
+}
+
+pub fn here() -> Vec<PathBuf> {
+    let packed = COLLECTIONS.iter().flat_map(|c| &c.pictures);
+    let kept = std::fs::read_dir(shelf()).into_iter().flatten().flatten();
+    let mut all: Vec<PathBuf> = packed.map(Picture::path).collect();
+    all.extend(kept.map(|e| e.path()));
+    all.retain(|p| p.is_file());
+    all.sort();
+    all.dedup();
+    all
+}
+
 pub struct ShowAll;
 
 impl Global for ShowAll {}

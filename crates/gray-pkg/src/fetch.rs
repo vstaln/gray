@@ -154,10 +154,6 @@ fn confined(dest: &Path, rel: &Path) -> bool {
     dest.join(rel).starts_with(dest)
 }
 
-pub fn unpack_tar_gz(archive: &Path, dest: &Path) -> anyhow::Result<()> {
-    unpack_tar_gz_stripped(archive, dest, false)
-}
-
 pub fn unpack_tar_gz_stripped(archive: &Path, dest: &Path, strip_top: bool) -> anyhow::Result<()> {
     use std::io::Read as _;
     const MAX_OUT: u64 = 256 * 1024 * 1024;

@@ -1,6 +1,6 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -31,9 +31,21 @@ pub struct Running {
 
 impl Running {
     pub fn kill(&self) {
-        let _ = Command::new("kill")
-            .args(["-KILL", "--", &format!("-{}", self.pid)])
-            .status();
+        #[cfg(windows)]
+        {
+            let _ = crate::command("taskkill")
+                .args(["/F", "/T", "/PID", &self.pid.to_string()])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = std::process::Command::new("kill")
+                .args(["-KILL", "--", &format!("-{}", self.pid)])
+                .status();
+        }
     }
 }
 
@@ -50,9 +62,19 @@ fn command_for(prefs: &Prefs, project: &Path) -> Option<String> {
 
 fn start(root: &Path, command: &str) -> std::io::Result<Job> {
     let (mut heard, into) = std::io::pipe()?;
-    let mut shell = Command::new("sh");
+    #[cfg(windows)]
+    let mut shell = {
+        let mut cmd = crate::command(std::env::var_os("COMSPEC").unwrap_or_else(|| "cmd".into()));
+        cmd.args(["/C", command]);
+        cmd
+    };
+    #[cfg(not(windows))]
+    let mut shell = {
+        let mut cmd = std::process::Command::new("sh");
+        cmd.args(["-c", command]);
+        cmd
+    };
     shell
-        .args(["-c", command])
         .current_dir(root)
         .stdin(Stdio::null())
         .stdout(into.try_clone()?)

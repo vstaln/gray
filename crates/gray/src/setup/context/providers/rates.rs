@@ -5,8 +5,47 @@ pub struct ModelRate {
     pub cache_read: f64,
     pub cache_write: f64,
 
+    pub cache_write_hour: Option<f64>,
+
     pub has_cache_prices: bool,
+
+    pub tiers: Vec<RateTier>,
 }
+
+#[derive(Debug, Clone)]
+pub struct RateTier {
+    pub above: usize,
+    pub input: f64,
+    pub output: f64,
+    pub cache_read: Option<f64>,
+    pub cache_write: Option<f64>,
+    pub cache_write_hour: Option<f64>,
+}
+
+impl ModelRate {
+    fn kept_for(mut self, life: std::time::Duration) -> Self {
+        if life >= LONG_CACHE
+            && let Some(hour) = self.cache_write_hour
+        {
+            self.cache_write = hour;
+        }
+        self
+    }
+
+    fn at_prompt(mut self, tokens: usize) -> Self {
+        let tiers = self.tiers.iter().filter(|tier| tokens >= tier.above);
+        if let Some(tier) = tiers.max_by_key(|tier| tier.above).cloned() {
+            self.input = tier.input;
+            self.output = tier.output;
+            self.cache_read = tier.cache_read.unwrap_or(self.cache_read);
+            self.cache_write = tier.cache_write.unwrap_or(self.cache_write);
+            self.cache_write_hour = tier.cache_write_hour.or(self.cache_write_hour);
+        }
+        self
+    }
+}
+
+const LONG_CACHE: std::time::Duration = std::time::Duration::from_secs(3600);
 
 pub(super) static MODEL_RATES: std::sync::OnceLock<
     std::sync::RwLock<std::collections::HashMap<String, ModelRate>>,
@@ -26,6 +65,10 @@ pub(super) fn cache_model_rate_if_absent(model_id: &str, rate: ModelRate) {
 }
 
 pub fn get_model_rate(model_id: &str) -> Option<ModelRate> {
+    listed_rate(model_id).map(|rate| rate.kept_for(crate::cache::cache_ttl()))
+}
+
+fn listed_rate(model_id: &str) -> Option<ModelRate> {
     if let Ok(g) = model_rates_cell().read() {
         if let Some(r) = g.get(model_id).cloned() {
             return Some(r);
@@ -44,7 +87,23 @@ pub fn get_model_rate(model_id: &str) -> Option<ModelRate> {
 }
 
 pub fn turn_cost(usage: &gray_core::event::Usage, model: &str) -> Option<f64> {
-    let r = get_model_rate(model)?;
+    Some(cost_at(usage, &get_model_rate(model)?))
+}
+
+pub(crate) fn request_cost(
+    usage: &gray_core::event::Usage,
+    model: &str,
+    life: std::time::Duration,
+    one_request: bool,
+) -> Option<f64> {
+    let mut rate = listed_rate(model)?;
+    if one_request {
+        rate = rate.at_prompt(usage.input_tokens);
+    }
+    Some(cost_at(usage, &rate.kept_for(life)))
+}
+
+fn cost_at(usage: &gray_core::event::Usage, r: &ModelRate) -> f64 {
     let (input, output, cache_read, cache_write, has_cache) = (
         r.input,
         r.output,
@@ -63,7 +122,7 @@ pub fn turn_cost(usage: &gray_core::event::Usage, model: &str) -> Option<f64> {
     } else {
         (fresh + read + write) * input
     };
-    Some(input_cost + usage.output_tokens as f64 * output)
+    input_cost + usage.output_tokens as f64 * output
 }
 
 pub fn uncached_cost(usage: &gray_core::event::Usage, model: &str) -> Option<f64> {

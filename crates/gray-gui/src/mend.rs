@@ -64,7 +64,7 @@ fn script(machine: &str, text: &str) -> Result<Output, String> {
 }
 
 fn greet(machine: &str, checking: &str) -> Option<String> {
-    let out = Command::new("ssh")
+    let out = crate::command("ssh")
         .args(["-v", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"])
         .args(["-o", "ControlMaster=no", "-o", "ControlPath=none"])
         .args(["-o", &format!("StrictHostKeyChecking={checking}")])
@@ -97,7 +97,7 @@ fn trust(machine: &str, print: &str) -> Result<(), String> {
 fn public_key() -> Result<String, String> {
     let dir = crate::app::home().join(".ssh");
     let open = |path: &Path| {
-        let out = Command::new("ssh-keygen")
+        let out = crate::command("ssh-keygen")
             .args(["-y", "-P", "", "-f"])
             .arg(path)
             .stdin(Stdio::null())
@@ -110,7 +110,7 @@ fn public_key() -> Result<String, String> {
     if let Some(key) = names.iter().find_map(|name| open(&dir.join(name))) {
         return Ok(key);
     }
-    let held = Command::new("ssh-add").arg("-L").output();
+    let held = crate::command("ssh-add").arg("-L").output();
     if let Some(key) = held.ok().filter(|o| o.status.success()).and_then(|o| {
         Some(
             String::from_utf8(o.stdout)
@@ -133,7 +133,7 @@ fn public_key() -> Result<String, String> {
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
     let _ = folder.create(&dir);
-    let _ = Command::new("ssh-keygen")
+    let _ = crate::command("ssh-keygen")
         .args(["-q", "-t", "ed25519", "-N", "", "-f"])
         .arg(&fresh)
         .stdin(Stdio::null())
@@ -146,7 +146,7 @@ fn sign_in(machine: &str, password: &str) -> Result<(), String> {
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let add = "umask 077; mkdir -p ~/.ssh && IFS= read -r key && f=~/.ssh/authorized_keys && \
         { grep -qxF \"$key\" \"$f\" 2>/dev/null || printf '\\n%s\\n' \"$key\" >> \"$f\"; }";
-    let mut command = Command::new("ssh");
+    let mut command = crate::command("ssh");
     command.arg("-T");
     for option in [
         "BatchMode=no",
@@ -217,14 +217,7 @@ fn install(machine: &str) -> Result<Option<Next>, String> {
 }
 
 fn engine() -> Option<PathBuf> {
-    let name = PathBuf::from(crate::engine::binary());
-    if name.components().count() > 1 {
-        return Some(name).filter(|p| p.is_file());
-    }
-    let places = std::env::var_os("PATH")?;
-    std::env::split_paths(&places)
-        .map(|dir| dir.join(&name))
-        .find(|p| p.is_file())
+    crate::update::find_binary(&crate::engine::binary())
 }
 
 fn fitting(there: &str) -> Option<PathBuf> {
@@ -235,6 +228,9 @@ fn fitting(there: &str) -> Option<PathBuf> {
     let carried = engine.parent()?.join("machines").join(carried);
     if carried.is_file() {
         return Some(carried);
+    }
+    if cfg!(windows) {
+        return None;
     }
     let here = Command::new("uname").arg("-sm").output().ok()?;
     let same = String::from_utf8_lossy(&here.stdout).trim() == there;
@@ -253,7 +249,7 @@ fn send(machine: &str) -> Result<bool, String> {
         \"$to.new\" serve --help </dev/null >/dev/null 2>&1 && mv -f \"$to.new\" \"$to\" || \
         {{ rm -f \"$to.new\"; exit 1; }}"
     );
-    let mut command = Command::new("ssh");
+    let mut command = crate::command("ssh");
     command
         .args(["-C", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"])
         .args(["-o", "ControlMaster=no", "-o", "ControlPath=none"])
@@ -262,7 +258,25 @@ fn send(machine: &str) -> Result<bool, String> {
     Ok(run(command, &program)?.status.success())
 }
 
-fn nearby(text: &str) -> bool {
+pub fn add_plugin(machine: &str, name: &str) -> Result<(), String> {
+    let name = crate::remote::quote(name);
+    let out = script(
+        machine,
+        &format!("gray plugin install {name} </dev/null >&2\n"),
+    )?;
+    match out.status.success() {
+        true => Ok(()),
+        false => Err(last(&out)),
+    }
+}
+
+pub fn saved_key(id: &str) -> Option<String> {
+    let text = std::fs::read_to_string(prefs::gray_home().join("auth.json")).ok()?;
+    let saved: Value = serde_json::from_str(&text).ok()?;
+    saved[id].as_str().map(str::to_string)
+}
+
+pub fn nearby(text: &str) -> bool {
     ["127.0.0.1", "localhost", "[::1]"]
         .iter()
         .any(|own| text.contains(own))

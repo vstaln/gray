@@ -322,6 +322,39 @@ fn emit_result(id: &Value, ok: bool, extra: Value) {
     emit(Event::Result, row);
 }
 
+async fn run_btw(text: String, id: Value) {
+    let Some((_, _, hooks)) = crate::host::background_source() else {
+        emit_result(
+            &id,
+            false,
+            json!({"error": "The session is still starting. Try /btw again in a moment."}),
+        );
+        return;
+    };
+    let Some((name, argv, raw)) = repl::key_watcher::plugin_turn_local_args(&text, &hooks) else {
+        emit_result(
+            &id,
+            false,
+            json!({"error": "/btw is not available during this turn."}),
+        );
+        return;
+    };
+    match repl::run_plugin_command(&hooks, &name, argv, Some(raw)).await {
+        Some(gray_core::agent::CommandOutcome::Say(text)) => {
+            emit(
+                Event::Say,
+                json!({"req": id, "turn_id": null, "level": "info", "text": events::strip_ansi(&text)}),
+            );
+        }
+        None => {}
+        Some(_) => {
+            emit_result(&id, false, json!({"error": "Unexpected /btw response."}));
+            return;
+        }
+    }
+    emit_result(&id, true, json!({}));
+}
+
 fn route_incoming(tx: &tokio::sync::mpsc::UnboundedSender<Value>, v: Value) {
     let ty = v
         .get("type")
@@ -371,6 +404,10 @@ fn route_incoming(tx: &tokio::sync::mpsc::UnboundedSender<Value>, v: Value) {
             } else {
                 command_line(&v)
             };
+            if req == Request::Command && text.split_whitespace().next() == Some("/btw") {
+                tokio::spawn(run_btw(text, id));
+                return;
+            }
             let images = if req == Request::Prompt {
                 parse_attachments(&v)
             } else {
@@ -557,6 +594,13 @@ async fn drain_pending(
     Ok(())
 }
 
+fn awaits_jobs(sess: &Session, cwd: &std::path::Path) -> bool {
+    let ctx = repl::jobs::session_ctx(cwd, sess.sid().as_deref());
+    sess.agent
+        .as_ref()
+        .is_some_and(|agent| agent.executor_handle().has_pending_background(&ctx))
+}
+
 async fn idle_tick(
     sess: &mut Session,
     config: &mut Config,
@@ -643,13 +687,18 @@ async fn idle_tick(
 }
 
 async fn compact_before_expiry(sess: &mut Session, config: &Config, cwd: &std::path::Path) {
+    let action = crate::compact::expiry_action();
+    if action == crate::compact::ExpiryAction::Off {
+        return;
+    }
     let Some((sent, sent_in, sent_to)) = lock(&LAST_SENT).clone() else {
         return;
     };
     let warmed = lock(&WARMED)
         .as_ref()
         .and_then(|cell| *lock(cell))
-        .and_then(|at| SystemTime::now().checked_sub(at.elapsed()));
+        .and_then(|at| SystemTime::now().checked_sub(at.elapsed()))
+        .filter(|_| crate::cache::cache_ttl() >= crate::cache::USUAL_LIFE);
     let fresh = [*lock(&CACHED_AT), warmed]
         .into_iter()
         .flatten()
@@ -664,33 +713,54 @@ async fn compact_before_expiry(sess: &mut Session, config: &Config, cwd: &std::p
     let Some(agent) = sess.agent.as_mut() else {
         return;
     };
-    if (sent_in, Some(sent_to)) != (sid, config.model.clone())
+    if (sent_in, Some(sent_to)) != (sid.clone(), config.model.clone())
         || agent.estimate_tokens() < crate::compact::effective_compact_ceiling(config) / 2
     {
         return;
     }
-    let Some(keep) = crate::compact::expiry_keep_for(agent) else {
-        return;
-    };
-    let before = compacting(agent.messages());
-    match crate::compact::compact_with_keep(agent, None, keep).await {
-        Ok(Some(_)) => {
-            compacted(before, agent.messages(), "expiry");
-            repl::session::persist_compaction_tail(agent, config, &mut sess.state, cwd, None).await;
+    match action {
+        crate::compact::ExpiryAction::Off => (),
+        crate::compact::ExpiryAction::Handoff => {
+            let before = compacting(agent.messages());
+            if crate::compact::compact_to_handoff(agent, sid.as_deref()).is_some() {
+                compacted(before, agent.messages(), "expiry");
+                repl::session::persist_compaction_tail(agent, config, &mut sess.state, cwd, None)
+                    .await;
+            } else {
+                end_compaction();
+            }
         }
-        Ok(None) => {
-            end_compaction();
-            emit_say("info", "nothing to compact before the cache expires");
-        }
-        Err(e) => {
-            end_compaction();
-            emit_say(
-                "warn",
-                &format!(
-                    "compaction before cache expiry failed: {}",
-                    repl::format::short_core_error(&e)
-                ),
-            );
+        crate::compact::ExpiryAction::Compact => {
+            let Some(keep) = crate::compact::expiry_keep_for(agent) else {
+                return;
+            };
+            let before = compacting(agent.messages());
+            match crate::compact::compact_with_keep(agent, None, keep).await {
+                Ok(Some(_)) => {
+                    compacted(before, agent.messages(), "expiry");
+                    repl::session::persist_compaction_tail(
+                        agent,
+                        config,
+                        &mut sess.state,
+                        cwd,
+                        None,
+                    )
+                    .await;
+                }
+                Ok(None) => {
+                    end_compaction();
+                }
+                Err(e) => {
+                    end_compaction();
+                    emit_say(
+                        "warn",
+                        &format!(
+                            "compaction before cache expiry failed: {}",
+                            repl::format::short_core_error(&e)
+                        ),
+                    );
+                }
+            }
         }
     }
 }
@@ -764,6 +834,7 @@ pub async fn run_stdio_mode(
         let _ = crate::plugin_status::ensure_boot(Some(crate::host::default_handler(cwd.clone())));
     }
     crate::host::set_repl_active(true);
+    crate::host::pin_folder();
 
     let mut sess = Session::new(config.model.is_none(), config.reasoning_hidden());
     let tui: repl::TuiOpt = None;
@@ -901,6 +972,7 @@ pub async fn run_stdio_mode(
                 ),
             }
         }
+        crate::ask::close();
     });
     drop(tx);
 
@@ -916,6 +988,9 @@ pub async fn run_stdio_mode(
             break;
         }
         match tokio::time::timeout(Duration::from_millis(500), rx.recv()).await {
+            Ok(None) if awaits_jobs(&sess, &cwd) => {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
             Ok(None) => break,
             Err(_) => {
                 compact_before_expiry(&mut sess, config, &cwd).await;
@@ -994,6 +1069,10 @@ pub async fn run_stdio_mode(
                     }
                     Some(Request::ListSessions) => requests::list_sessions(&v, &id).await,
                     Some(Request::History) => requests::history(&sess, config, &v, &id).await,
+                    Some(Request::Relocate) => {
+                        requests::relocate(&v, &id).await;
+                        Ok(())
+                    }
                     Some(Request::Resume) => {
                         requests::resume(&mut sess, config, &cwd, &tui, &v, &id).await;
                         Ok(())

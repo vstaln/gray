@@ -22,21 +22,20 @@ pub fn detect_color_level() -> ColorLevel {
             return ColorLevel::None;
         }
 
-        let level = match supports_color::on(supports_color::Stream::Stdout) {
-            None if !std::io::IsTerminal::is_terminal(&std::io::stdout()) => {
-                return ColorLevel::None;
-            }
-            None => ColorLevel::TrueColor,
-            Some(level) => {
-                if level.has_16m {
-                    ColorLevel::TrueColor
-                } else if level.has_256 {
-                    ColorLevel::Ansi256
-                } else if level.has_basic {
-                    ColorLevel::Basic
-                } else {
-                    ColorLevel::None
-                }
+        if !std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+            return ColorLevel::None;
+        }
+        let level = {
+            let colorterm = std::env::var("COLORTERM").unwrap_or_default();
+            let term = std::env::var("TERM").unwrap_or_default();
+            if term == "dumb" {
+                ColorLevel::None
+            } else if colorterm.contains("truecolor") || colorterm.contains("24bit") {
+                ColorLevel::TrueColor
+            } else if term.contains("256color") || term.contains("direct") {
+                ColorLevel::Ansi256
+            } else {
+                ColorLevel::Basic
             }
         };
 

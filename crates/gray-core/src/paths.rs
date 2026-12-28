@@ -16,7 +16,12 @@ pub fn tilde(path: &std::path::Path, home: &std::path::Path) -> Option<String> {
     Some(if rest.as_os_str().is_empty() {
         "~".to_string()
     } else {
-        format!("~/{}", rest.display())
+        let rest = rest.display().to_string();
+        if cfg!(windows) {
+            format!("~/{}", rest.replace('\\', "/"))
+        } else {
+            format!("~/{rest}")
+        }
     })
 }
 
@@ -108,4 +113,46 @@ fn media_extension(media_type: &str) -> &'static str {
         "video/quicktime" => "mov",
         _ => "bin",
     }
+}
+
+pub fn read_text(path: &std::path::Path) -> std::io::Result<String> {
+    let bytes = std::fs::read(path)?;
+    let wide = |unit: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = bytes[2..].as_chunks().0.iter().map(|c| unit(*c)).collect();
+        String::from_utf16(&units).map_err(std::io::Error::other)
+    };
+    match bytes.as_slice() {
+        [0xff, 0xfe, ..] => wide(u16::from_le_bytes),
+        [0xfe, 0xff, ..] => wide(u16::from_be_bytes),
+        [0xef, 0xbb, 0xbf, rest @ ..] => {
+            String::from_utf8(rest.to_vec()).map_err(std::io::Error::other)
+        }
+        _ => String::from_utf8(bytes)
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "not UTF-8 text")),
+    }
+}
+
+pub fn expand_shell_path(raw: &str) -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        if raw == "/tmp" || raw.starts_with("/tmp/") {
+            return Some(std::env::temp_dir().join(raw[4..].trim_start_matches('/')));
+        }
+        if let [b'/', drive, b'/', ..] = raw.as_bytes()
+            && drive.is_ascii_alphabetic()
+        {
+            return Some(PathBuf::from(format!("{}:{}", *drive as char, &raw[2..])));
+        }
+    }
+    expand_tilde(raw)
+}
+
+pub fn gray_exe() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let live = exe
+        .to_str()
+        .and_then(|s| s.strip_suffix(" (deleted)"))
+        .map(PathBuf::from)
+        .filter(|p| p.is_file());
+    Some(live.unwrap_or(exe))
 }

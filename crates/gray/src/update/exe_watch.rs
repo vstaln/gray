@@ -1,12 +1,15 @@
 use std::path::PathBuf;
 use std::time::SystemTime;
 
+pub(crate) type DiskId = (u64, u64, Option<SystemTime>, u64);
+
 #[derive(Debug, Clone)]
 pub(crate) struct ExeWatch {
     path: PathBuf,
     dev: u64,
     ino: u64,
     mtime: Option<SystemTime>,
+    len: u64,
 }
 
 #[cfg(unix)]
@@ -43,13 +46,14 @@ impl ExeWatch {
             dev,
             ino,
             mtime: m.modified().ok(),
+            len: m.len(),
         })
     }
 
-    pub(crate) fn disk_id(&self) -> Option<(u64, u64, Option<SystemTime>)> {
+    pub(crate) fn disk_id(&self) -> Option<DiskId> {
         let m = std::fs::metadata(&self.path).ok()?;
         let (dev, ino) = dev_ino(&m);
-        Some((dev, ino, m.modified().ok()))
+        Some((dev, ino, m.modified().ok(), m.len()))
     }
 
     pub(crate) fn replaced(&self) -> bool {
@@ -63,7 +67,10 @@ impl ExeWatch {
             Err(_) => true,
             Ok(m) => {
                 let (dev, ino) = dev_ino(&m);
-                dev != self.dev || ino != self.ino || m.modified().ok() != self.mtime
+                dev != self.dev
+                    || ino != self.ino
+                    || m.modified().ok() != self.mtime
+                    || m.len() != self.len
             }
         }
     }

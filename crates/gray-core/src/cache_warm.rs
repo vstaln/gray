@@ -181,11 +181,12 @@ pub(crate) async fn keep_warm(
                     usage: Some(usage), ..
                 }) => {
                     log::info!(target: "gray_agent", "cache warm: refreshed {} prompt tokens ({} cached, idle={idle})", usage.input_tokens, usage.cached_tokens.max(usage.cache_read_input_tokens));
+                    usage.log_request("warm", provider.model_id(), None);
                     if let Ok(mut total) = spent.lock() {
                         total.accumulate(&usage);
                     }
                     let cached = usage.cached_tokens.max(usage.cache_read_input_tokens);
-                    if cache_reported
+                    if (cache_reported || usage.reports_cache())
                         && (cached == 0
                             || (usage.input_tokens >= MIN_WARM_TOKENS
                                 && cached * 2 < usage.input_tokens))

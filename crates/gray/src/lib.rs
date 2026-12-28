@@ -104,7 +104,7 @@ pub fn sys_prompt_path() -> anyhow::Result<PathBuf> {
 }
 
 pub fn load_or_create_system_prompt_at(path: &Path) -> anyhow::Result<String> {
-    if let Ok(file) = std::fs::read_to_string(path) {
+    if let Ok(file) = gray_core::paths::read_text(path) {
         if let Some(body) = managed_body(&file) {
             if body != DEFAULT_SYS_PROMPT
                 && std::fs::write(path, stamped_system_prompt(DEFAULT_SYS_PROMPT)).is_ok()
@@ -341,11 +341,15 @@ async fn build_agent_inner(
         .as_ref()
         .is_some_and(|p| p.installed().provider.transport.request.warm_replay);
 
+    let single_thread_cache = dynamic
+        .as_ref()
+        .is_some_and(|p| p.installed().provider.transport.request.single_thread_cache);
     let cache_ttl_secs = dynamic
         .as_ref()
         .and_then(|p| p.installed().provider.transport.request.cache_ttl_secs)
         .unwrap_or_else(|| crate::cache::default_ttl(&wire_model).as_secs());
     crate::cache::set_cache_ttl(std::time::Duration::from_secs(cache_ttl_secs));
+    crate::spend::follow(&wire_model, &config.provider_id);
     let saved = crate::setup::catalog::saved_config_path()
         .ok()
         .map(|p| crate::setup::catalog::load_saved_config_at(&p))
@@ -442,7 +446,7 @@ async fn build_agent_inner(
     agent.set_prefix_rewrite_ok(!config.uses_plugin_credentials() || plugin_warm_replay);
 
     agent.set_kit(!config.bare);
-    agent.set_background_compaction(config.background_compaction);
+    agent.set_background_compaction(config.background_compaction && !single_thread_cache);
 
     Ok(agent
         .with_tool_timeout(crate::shell_drain::SHELL_TOOL_TIMEOUT)
@@ -842,6 +846,18 @@ pub enum SpillCmd {
         handle: String,
 
         #[arg(long, short = 'n', default_value_t = 50, help = "Number of lines")]
+        lines: usize,
+    },
+
+    #[command(about = "Show a 1-based line range from a spill")]
+    Slice {
+        #[arg(value_name = "HANDLE", help = "Spill handle, e.g. spill:abc123")]
+        handle: String,
+
+        #[arg(value_name = "START", help = "1-based starting line number")]
+        start: usize,
+
+        #[arg(long, short = 'n', default_value_t = 80, help = "Number of lines")]
         lines: usize,
     },
 

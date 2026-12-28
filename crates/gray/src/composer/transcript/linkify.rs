@@ -402,7 +402,7 @@ impl PathProbe {
         let bare = LINE_SUFFIX.replace(token, "");
         let cwd = &mut self.cwd;
         let found = [token, bare.as_ref()].into_iter().find_map(|t| {
-            let path = match gray_core::paths::expand_tilde(t) {
+            let path = match gray_core::paths::expand_shell_path(t) {
                 Some(path) => path,
                 None => cwd
                     .get_or_insert_with(|| std::env::current_dir().ok())

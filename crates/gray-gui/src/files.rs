@@ -1,10 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffLineRange, DiffSide, DiffState};
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
@@ -14,10 +15,12 @@ use crate::theme::{px, scale};
 use serde_json::json;
 
 use crate::app::{Act, Gray, folder_name, home, reading_dir};
+use crate::flash;
 use crate::icons::GIcon;
 use crate::prefs::gray_home;
 use crate::remote;
 use crate::theme::ink;
+use crate::view::choice;
 
 const LIMIT: u64 = 2_000_000;
 const PICTURES: [&str; 7] = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp"];
@@ -36,7 +39,7 @@ pub enum Shown {
 }
 
 fn ignored(dir: &Path, names: &[String]) -> HashSet<String> {
-    let child = Command::new("git")
+    let child = crate::command("git")
         .arg("-C")
         .arg(dir)
         .args(["check-ignore", "-z", "--stdin"])
@@ -267,6 +270,10 @@ impl Gray {
         let text = match read {
             Ok(text) => text,
             Err(shown) => {
+                match shown {
+                    Shown::Picture => self.put_up(&path, cx),
+                    _ => self.easel = None,
+                }
                 self.viewed = Some((path, shown));
                 return;
             }
@@ -407,6 +414,8 @@ impl Gray {
                                 true => Some(GIcon::ChevronRight),
                                 false => None,
                             };
+                            let (me, path) = (cx.weak_entity(), node.path.clone());
+                            let (folder, far) = (node.folder, remote::far(&node.path));
                             div().w_full().px(px(8.)).child(
                                 h_flex()
                                     .id(("node", i))
@@ -426,7 +435,28 @@ impl Gray {
                                             Icon::new(m).size(px(12.)).text_color(ink.mute)
                                         }),
                                     ))
-                                    .child(div().min_w_0().truncate().child(node.name.clone())),
+                                    .child(div().min_w_0().truncate().child(node.name.clone()))
+                                    .context_menu(move |menu, _, _| {
+                                        let text = path.display().to_string();
+                                        let menu = menu
+                                            .when(!folder, |m| {
+                                                let add = Act::Add(path.clone());
+                                                m.item(choice(&me, "Add to message", add))
+                                            })
+                                            .when(!far, |m| {
+                                                let edit = Act::Edit(path.clone());
+                                                let show = Act::Reveal(path.clone());
+                                                let name = match folder {
+                                                    true => "Open folder",
+                                                    false => "Open in its app",
+                                                };
+                                                m.item(choice(&me, "Open in editor", edit))
+                                                    .item(choice(&me, name, show))
+                                            });
+                                        menu.item(PopupMenuItem::new("Copy path").on_click(
+                                            move |_, _, cx| flash::copy(text.clone(), cx),
+                                        ))
+                                    }),
                             )
                         })
                         .collect()

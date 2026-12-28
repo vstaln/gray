@@ -134,6 +134,7 @@ async fn alone(cwd: PathBuf, id: String, job: Errand) -> Result<Done, String> {
             EngineMsg::Link(_) => {}
         }
         if aside.left == 0 {
+            engine.end();
             return aside.outcome(&id);
         }
     }

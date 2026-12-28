@@ -1,4 +1,5 @@
 #![recursion_limit = "256"]
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod accounts;
 mod actions;
@@ -18,6 +19,7 @@ mod chime;
 mod command_ui;
 mod connect;
 mod content;
+mod depart;
 mod dither;
 mod edited;
 mod editor;
@@ -28,6 +30,7 @@ mod files;
 mod film;
 mod find;
 mod flash;
+mod float;
 mod follow;
 mod gallery;
 mod git;
@@ -38,6 +41,7 @@ mod icons;
 mod inspector;
 mod intro;
 mod jobs;
+mod leaves;
 mod lens;
 mod limits;
 mod link;
@@ -49,12 +53,15 @@ mod mend;
 mod mermaid;
 mod model;
 mod named;
+mod names;
 mod openvsx;
 mod pages;
 mod palette;
 mod parcel;
 mod paste;
+mod path;
 mod pictures;
+mod places;
 mod plugins;
 mod pr;
 mod prefs;
@@ -67,9 +74,11 @@ mod ripple;
 mod settings;
 mod setup;
 mod shell;
+mod signin;
 mod slash;
 mod snooze;
 mod spend;
+mod stage;
 mod stash;
 mod studio;
 mod subagents;
@@ -83,17 +92,32 @@ mod views;
 mod vscode;
 mod wall;
 mod wallpaper;
+mod watch;
 mod worktree;
 
 use gpui_kit::*;
 use std::path::PathBuf;
 
+pub fn user_home() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+        .or_else(std::env::home_dir)
+}
+
+pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut cmd = std::process::Command::new(program);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
+    cmd
+}
+
 pub fn data_dir() -> PathBuf {
     std::env::var_os("GRAY_GUI_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            std::env::var_os("HOME")
-                .map(PathBuf::from)
+            user_home()
                 .unwrap_or_else(|| PathBuf::from("."))
                 .join(".gray")
                 .join("gui")
@@ -112,7 +136,6 @@ fn main() {
         println!("{password}");
         return;
     }
-    env_logger::init();
     let program = program();
     match std::env::args().nth(1).as_deref() {
         Some("--version" | "-V") => {
@@ -129,6 +152,7 @@ fn main() {
         }
         _ => {}
     }
+    path::widen();
     let folder = std::env::args()
         .nth(1)
         .map(PathBuf::from)

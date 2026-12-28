@@ -133,14 +133,6 @@ pub fn get_opt_u64(args: &Value, key: &str) -> Result<Option<u64>, ToolOutput> {
     }
 }
 
-pub fn get_opt_bool(args: &Value, key: &str) -> Result<Option<bool>, ToolOutput> {
-    match args.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Bool(b)) => Ok(Some(*b)),
-        Some(_) => Err(fail(format!("invalid argument '{key}': expected boolean"))),
-    }
-}
-
 pub fn resolve_path(cwd: &std::path::Path, p: &str) -> std::path::PathBuf {
     let path = std::path::Path::new(p);
     if path.is_absolute() {

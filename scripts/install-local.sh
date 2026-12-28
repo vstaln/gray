@@ -10,6 +10,7 @@ mkdir -p "$bin" "$state"
 usage() {
     echo "usage: install-local.sh [REF] | --watch BRANCH | --build DIR [gray|gray-gui]" >&2
     echo "--build puts this checkout, uncommitted files included, in DIR and installs nothing" >&2
+    echo "--build uses the quick profile: fast to rebuild, not for release or benchmarks" >&2
     echo "GRAY_BUILD_HOST=HOST builds there over ssh instead of here" >&2
     exit 2
 }
@@ -46,20 +47,21 @@ build() {
         export PATH=\$HOME/.cargo/bin:\$HOME/zigvenv/bin:\$PATH
         cd $src
         git checkout -q -f --detach $1
+        git update-ref refs/heads/built $1
         git update-ref -d refs/builds/$1
         export CARGO_TARGET_DIR=$src/target
         mkdir -p out
         rm -f out/*
         if [ '$3' != gray-gui ]; then
-            nice -n 19 cargo zigbuild --release --locked --target x86_64-unknown-linux-musl -p gray >&2
-            ln target/x86_64-unknown-linux-musl/release/gray out/
+            nice -n 19 cargo zigbuild --profile $4 --locked --target x86_64-unknown-linux-musl -p gray >&2
+            ln target/x86_64-unknown-linux-musl/$4/gray out/
         fi
         if [ '$3' != gray ]; then
             cd crates/gray-gui
-            RUSTFLAGS='-L /usr/lib' nice -n 19 cargo zigbuild --release --locked --target x86_64-unknown-linux-gnu.2.39 >&2
-            ln $src/target/x86_64-unknown-linux-gnu/release/gray-gui $src/out/
+            RUSTFLAGS='-L /usr/lib' nice -n 19 cargo zigbuild --profile $4 --locked --target x86_64-unknown-linux-gnu.2.39 >&2
+            ln $src/target/x86_64-unknown-linux-gnu/$4/gray-gui $src/out/
         fi
-        tar -C $src/out -cf - ." > "$2/build.tar" || { rm -f "$2/build.tar"; return 1; }
+        tar -C $src/out -I 'zstd -T0 -12' -cf - ." > "$2/build.tar" || { rm -f "$2/build.tar"; return 1; }
     tar -C "$2" -xf "$2/build.tar" && rm "$2/build.tar"
 }
 
@@ -77,7 +79,7 @@ install_ref() {
     sha=$(git --git-dir="$repo" rev-parse --verify "$1^{commit}") || return 1
     new=$state/new
     mkdir -p "$new"
-    build "$sha" "$new" "" || return 1
+    build "$sha" "$new" "" release || return 1
 
     lib=$HOME/.local/lib/gray-gui
     mkdir -p "$lib"
@@ -95,7 +97,7 @@ install_ref() {
     fi
     place "$state" "$bin/gray"
     place "$state" "$lib/gray-gui"
-    rm -f "$lib/gray"
+    ln -sfn "$bin/gray" "$lib/gray"
     printf '#!/bin/sh\nGRAY_GUI_GRAY_BIN="${GRAY_GUI_GRAY_BIN:-$HOME/.local/bin/gray}" exec "$HOME/.local/lib/gray-gui/gray-gui" "$@"\n' > "$bin/gray-gui.new"
     chmod 755 "$bin/gray-gui.new"
     mv -f "$bin/gray-gui.new" "$bin/gray-gui"
@@ -135,7 +137,7 @@ case ${1:-HEAD} in
         case ${3:-} in '' | gray | gray-gui) ;; *) usage ;; esac
         mkdir -p "$2"
         sha=$(snapshot)
-        build "$sha" "$2" "${3:-}"
+        build "$sha" "$2" "${3:-}" quick
         ;;
     -*) usage ;;
     *) ref=$(git rev-parse --verify "${1:-HEAD}^{commit}"); install_ref "$ref" ;;

@@ -295,7 +295,7 @@ impl Jobs {
             .map(|(id, j)| {
                 format!(
                     "background job {id} still going \u{b7} log {} \u{b7} stop: `{}`",
-                    j.log.display(),
+                    crate::shell::view::shell_path(&j.log),
                     j.stop
                 )
             })

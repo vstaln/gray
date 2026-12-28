@@ -36,7 +36,7 @@ pub fn binary() -> String {
 }
 
 fn command(cwd: &Path, args: &[&str]) -> Command {
-    let mut cmd = Command::new(binary());
+    let mut cmd = crate::command(binary());
     cmd.arg("--stdio")
         .args(args)
         .current_dir(cwd)
@@ -191,10 +191,8 @@ impl Engine {
             link.hurry();
         }
     }
-}
 
-impl Drop for Engine {
-    fn drop(&mut self) {
+    pub fn end(mut self) {
         if self.link.is_some() {
             return;
         }

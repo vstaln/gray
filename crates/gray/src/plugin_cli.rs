@@ -133,6 +133,59 @@ pub fn part_count(home: &Path, bundle: &str) -> Option<(usize, usize)> {
     Some((on, parts.len()))
 }
 
+fn jaro_winkler(a: &str, b: &str) -> f64 {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let (la, lb) = (a.len(), b.len());
+    if la == 0 || lb == 0 {
+        return 0.0;
+    }
+    if a == b {
+        return 1.0;
+    }
+    let window = (la.max(lb) / 2).saturating_sub(1);
+    let mut am = vec![false; la];
+    let mut bm = vec![false; lb];
+    let mut matches = 0usize;
+    for i in 0..la {
+        let lo = i.saturating_sub(window);
+        let hi = (i + window + 1).min(lb);
+        for j in lo..hi {
+            if !bm[j] && a[i] == b[j] {
+                am[i] = true;
+                bm[j] = true;
+                matches += 1;
+                break;
+            }
+        }
+    }
+    if matches == 0 {
+        return 0.0;
+    }
+    let mut t = 0usize;
+    let mut k = 0usize;
+    for i in 0..la {
+        if am[i] {
+            while !bm[k] {
+                k += 1;
+            }
+            if a[i] != b[k] {
+                t += 1;
+            }
+            k += 1;
+        }
+    }
+    let m = matches as f64;
+    let jaro = (m / la as f64 + m / lb as f64 + (m - t as f64 / 2.0) / m) / 3.0;
+    let prefix = a
+        .iter()
+        .zip(b.iter())
+        .take(4)
+        .take_while(|(x, y)| x == y)
+        .count();
+    jaro + prefix as f64 * 0.1 * (1.0 - jaro)
+}
+
 fn unknown_part(bundle: &str, part: &str, parts: &[PartInfo]) -> anyhow::Error {
     if parts.is_empty() {
         return anyhow::anyhow!(
@@ -142,7 +195,7 @@ fn unknown_part(bundle: &str, part: &str, parts: &[PartInfo]) -> anyhow::Error {
     let names: Vec<&str> = parts.iter().map(|p| p.name.as_str()).collect();
     let mut scored: Vec<(String, f64)> = names
         .iter()
-        .map(|n| (n.to_string(), strsim::jaro_winkler(part, n)))
+        .map(|n| (n.to_string(), jaro_winkler(part, n)))
         .filter(|(n, score)| *score >= 0.85 && n != part)
         .collect();
     scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
@@ -1487,7 +1540,7 @@ fn command_suggestion(home: &Path, lock: &LockFile, typed: &str) -> Option<Strin
     let mut scored: Vec<(String, f64)> = names
         .into_iter()
         .map(|n| {
-            let s = strsim::jaro_winkler(typed, &n);
+            let s = jaro_winkler(typed, &n);
             (n, s)
         })
         .filter(|(n, s)| *s >= 0.87 && n != typed)
@@ -1512,7 +1565,7 @@ fn not_installed_message(home: &Path, name: &str) -> String {
     }
     let mut scored: Vec<(String, f64)> = names
         .iter()
-        .map(|n| (n.clone(), strsim::jaro_winkler(name, n)))
+        .map(|n| (n.clone(), jaro_winkler(name, n)))
         .filter(|(n, s)| *s >= 0.87 && n != name)
         .collect();
     scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));

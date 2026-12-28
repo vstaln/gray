@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -9,7 +10,9 @@ use gpui_kit::*;
 
 use crate::app::{Act, Gray};
 use crate::brands;
+use crate::float::{Panel, Showing};
 use crate::icons::GIcon;
+use crate::lens;
 use crate::live::{self, FeedItem, FeedKind};
 use crate::subagents::{self, Subagent};
 use crate::theme::{ink, px};
@@ -22,6 +25,7 @@ pub struct Inspector {
     pub stamp: Option<(u64, Option<SystemTime>)>,
     pub input: Entity<InputState>,
     pub sending: bool,
+    folder: PathBuf,
     _sub: Subscription,
 }
 
@@ -31,8 +35,10 @@ impl Gray {
             return;
         };
         if self.inspector.as_ref().is_some_and(|i| i.run == found.run) {
-            self.inspector = None;
-            cx.notify();
+            match self.in_front(Showing::Subagent) {
+                true => self.close_float(Showing::Subagent, cx),
+                false => self.surface(Showing::Subagent, cx),
+            }
             return;
         }
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Message subagent…"));
@@ -52,8 +58,10 @@ impl Gray {
             stamp: None,
             input,
             sending: false,
+            folder: PathBuf::new(),
             _sub: sub,
         });
+        self.surface(Showing::Subagent, cx);
         self.refresh_inspector(cx);
         let run_id = found.run;
         cx.spawn(async move |this, cx| {
@@ -102,16 +110,17 @@ impl Gray {
                 return None;
             }
             let items = live::feed(&session, 24);
-            Some((stamp, items))
+            Some((stamp, items, live::folder(&session).unwrap_or_default()))
         });
         cx.spawn(async move |this, cx| {
-            let Some((stamp, items)) = task.await else {
+            let Some((stamp, items, folder)) = task.await else {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
                 if let Some(insp) = this.inspector.as_mut().filter(|i| i.run == run) {
                     insp.stamp = stamp;
                     insp.items = items;
+                    insp.folder = folder;
                     cx.notify();
                 }
             });
@@ -171,7 +180,7 @@ impl Gray {
         cx.notify();
     }
 
-    pub fn inspector_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub fn inspector_panel(&self, cx: &mut Context<Self>) -> Option<Panel> {
         let insp = self.inspector.as_ref()?;
         let sub: Option<&Subagent> = self.subagents.iter().find(|s| s.run == insp.run);
         let ink = ink(cx);
@@ -191,13 +200,10 @@ impl Gray {
         let run_open = insp.run.clone();
         let run_stop = insp.run.clone();
 
-        let header = h_flex()
-            .flex_none()
-            .h(ink.row(38.))
-            .px(px(12.))
+        let title = h_flex()
+            .flex_1()
+            .min_w_0()
             .gap(px(8.))
-            .border_b(ink.edge)
-            .border_color(ink.line)
             .child(match running {
                 true => view::spinner(ink.mute).into_any_element(),
                 false => Icon::new(sub.map_or(GIcon::Bot, |s| s.icon()))
@@ -228,7 +234,10 @@ impl Gray {
                             })
                             .when(!time.is_empty(), |s| s.child(div().flex_none().child(time))),
                     ),
-            )
+            );
+        let tools = h_flex()
+            .flex_none()
+            .gap(px(8.))
             .when(running && managed, |s| {
                 s.child(
                     Button::new("insp-stop")
@@ -249,19 +258,8 @@ impl Gray {
                     .child(Icon::new(GIcon::Columns).size(px(13.)).text_color(ink.mute))
                     .tooltip("Open in split view")
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.inspector = None;
+                        this.close_float(Showing::Subagent, cx);
                         this.act(Act::Subagent(run_open.clone()), window, cx);
-                    })),
-            )
-            .child(
-                Button::new("insp-close")
-                    .ghost()
-                    .xsmall()
-                    .child(Icon::new(GIcon::Close).size(px(13.)).text_color(ink.mute))
-                    .tooltip("Close")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.inspector = None;
-                        cx.notify();
                     })),
             );
 
@@ -287,38 +285,55 @@ impl Gray {
             insp.items
                 .iter()
                 .enumerate()
-                .map(|(idx, item)| match item.kind {
-                    FeedKind::User => div()
-                        .px(px(10.))
-                        .py(px(6.))
-                        .rounded(ink.round)
-                        .bg(ink.pick)
-                        .text_size(ink.size(12.5))
-                        .text_color(ink.text)
-                        .child(item.text.clone())
-                        .into_any_element(),
-                    FeedKind::Tool => h_flex()
+                .map(|(idx, item)| {
+                    let row = match item.kind {
+                        FeedKind::User => div()
+                            .px(px(10.))
+                            .py(px(6.))
+                            .rounded(ink.round)
+                            .bg(ink.pick)
+                            .text_size(ink.size(12.5))
+                            .text_color(ink.text)
+                            .child(item.text.clone())
+                            .into_any_element(),
+                        FeedKind::Tool => h_flex()
+                            .gap(px(6.))
+                            .text_size(ink.size(12.))
+                            .text_color(ink.mute)
+                            .child(
+                                Icon::new(GIcon::SquareTerminal)
+                                    .size(px(12.))
+                                    .flex_none()
+                                    .text_color(ink.mute),
+                            )
+                            .child(div().flex_1().min_w_0().truncate().child(item.text.clone()))
+                            .into_any_element(),
+                        FeedKind::Thinking => div()
+                            .text_size(ink.size(12.))
+                            .text_color(ink.mute)
+                            .italic()
+                            .child(item.text.clone())
+                            .into_any_element(),
+                        FeedKind::Reply => div()
+                            .text_size(ink.size(13.))
+                            .child(view::reply(("insp-md", idx), &item.text, &insp.folder, cx))
+                            .into_any_element(),
+                    };
+                    if item.images.is_empty() {
+                        return row;
+                    }
+                    let room = match item.images.len() {
+                        1 => (380., 240.),
+                        _ => (190., 140.),
+                    };
+                    let shown = lens::sized(&item.images);
+                    let shown = self.thumbnails(format!("insp-{idx}"), shown, room, &ink, cx);
+                    v_flex()
+                        .flex_none()
                         .gap(px(6.))
-                        .text_size(ink.size(12.))
-                        .text_color(ink.mute)
-                        .child(
-                            Icon::new(GIcon::SquareTerminal)
-                                .size(px(12.))
-                                .flex_none()
-                                .text_color(ink.mute),
-                        )
-                        .child(div().flex_1().min_w_0().truncate().child(item.text.clone()))
-                        .into_any_element(),
-                    FeedKind::Thinking => div()
-                        .text_size(ink.size(12.))
-                        .text_color(ink.mute)
-                        .italic()
-                        .child(item.text.clone())
-                        .into_any_element(),
-                    FeedKind::Reply => div()
-                        .text_size(ink.size(13.))
-                        .child(view::markdown(("insp-md", idx), &item.text, cx))
-                        .into_any_element(),
+                        .child(row)
+                        .child(shown.pl(px(18.)))
+                        .into_any_element()
                 })
                 .collect()
         };
@@ -370,26 +385,15 @@ impl Gray {
                 )
         });
 
-        Some(
-            v_flex()
-                .id("subagent-inspector")
-                .absolute()
-                .right(px(20.))
-                .bottom(px(92.))
-                .w(px(440.))
-                .h(px(380.))
-                .max_w(relative(0.9))
-                .max_h(relative(0.75))
-                .occlude()
-                .rounded(ink.round)
-                .border(ink.edge)
-                .border_color(ink.line)
-                .bg(ink.frame)
-                .shadow_lg()
-                .child(header)
+        Some(Panel {
+            title: title.into_any_element(),
+            tools: tools.into_any_element(),
+            body: v_flex()
+                .flex_1()
+                .min_h_0()
                 .child(body)
                 .children(footer)
                 .into_any_element(),
-        )
+        })
     }
 }

@@ -512,7 +512,7 @@ fn plugin_help_entries(hooks: &[Arc<dyn PluginHooks>]) -> Vec<(String, String)> 
         .collect()
 }
 
-async fn run_plugin_command(
+pub(crate) async fn run_plugin_command(
     hooks: &[Arc<dyn PluginHooks>],
     name: &str,
     argv: Vec<String>,
@@ -889,6 +889,7 @@ pub async fn run_repl_mode(
             }
             log::debug!(target: "gray_timing", "repl history_replay elapsed_ms={} entries={}", replay_started.elapsed().as_millis(), n_entries);
         }
+        maintenance::restore_handoff(&mut t);
         let shared = std::sync::Arc::new(std::sync::Mutex::new(t));
         crate::host::register_tui(&shared);
 
@@ -900,11 +901,14 @@ pub async fn run_repl_mode(
         let stop = std::sync::Arc::new(AtomicBool::new(false));
         let ticker_stop = stop.clone();
         let ticker_tui = shared.clone();
+        let ticker_bare = config.bare;
         tokio::spawn(async move {
             let mut last_status = std::time::Instant::now();
             let exe_watch = crate::update::exe_watch::ExeWatch::capture();
             let mut last_exe_check = std::time::Instant::now();
-            let mut exe_notified = None;
+            let mut exe_seen = None;
+            let mut exe_armed = None;
+            let auto_swap = !ticker_bare && std::env::var_os("GRAY_NO_AUTO_RESTART").is_none();
             loop {
                 if ticker_stop.load(AtomicOrdering::Relaxed) {
                     break;
@@ -922,19 +926,28 @@ pub async fn run_repl_mode(
                         last_status = std::time::Instant::now();
                         t.tick_status();
                     }
-                    if last_exe_check.elapsed() >= std::time::Duration::from_secs(30) {
+                    if last_exe_check.elapsed() >= std::time::Duration::from_secs(5) {
                         last_exe_check = std::time::Instant::now();
                         if let Some(w) = exe_watch.as_ref()
                             && w.replaced()
-                            && exe_notified != w.disk_id()
                         {
-                            exe_notified = w.disk_id();
-                            let notice = "Gray was updated — /restart to load it".to_string();
-                            if t.is_home() {
-                                t.set_home_update(Some(notice));
+                            let id = w.disk_id();
+                            if id.is_some() && exe_seen == id && exe_armed != id {
+                                exe_armed = id;
+                                if auto_swap {
+                                    crate::host::request_auto_restart();
+                                } else {
+                                    let notice =
+                                        "Gray was updated — /restart to load it".to_string();
+                                    if t.is_home() {
+                                        t.set_home_update(Some(notice));
+                                    } else {
+                                        t.push_dim(notice);
+                                        t.ensure_gap();
+                                    }
+                                }
                             } else {
-                                t.push_dim(notice);
-                                t.ensure_gap();
+                                exe_seen = id;
                             }
                         }
                     }
@@ -1074,6 +1087,43 @@ pub async fn run_repl_mode(
 
         if let Some(restart) = crate::host::take_restart_request() {
             maintenance::restart_with(&tui, restart.resume, restart.cwd.as_deref()).await;
+        }
+
+        if interactive
+            && !config.bare
+            && pending_command.is_none()
+            && crate::host::auto_restart_requested()
+        {
+            let sid = session_state.as_ref().map(|s| s.session_id.as_str());
+            let bg_busy = agent.as_ref().is_some_and(|a| {
+                !a.executor_handle()
+                    .background_jobs(&jobs::session_ctx(&cwd, sid))
+                    .is_empty()
+            });
+            let ui_busy = tui.as_ref().is_some_and(|(s, _)| {
+                s.lock().is_ok_and(|t| {
+                    t.action_running()
+                        || t.is_task_running
+                        || t.modal_open
+                        || t.ask_modal.is_some()
+                        || t.search.is_some()
+                        || !t.matches.is_empty()
+                        || !t.queued_inputs.is_empty()
+                        || !t.queued_sends.is_empty()
+                })
+            });
+            if !bg_busy && !ui_busy && crate::host::idle_input_ms() >= 1500 {
+                crate::host::clear_auto_restart();
+                crate::host::set_live_session(sid);
+                maintenance::auto_handoff(&tui, sid.is_some()).await;
+            } else {
+                tokio::spawn(async {
+                    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                    if crate::host::auto_restart_requested() {
+                        crate::host::request_wake();
+                    }
+                });
+            }
         }
 
         if interactive && pending_command.is_none() {
@@ -1226,7 +1276,35 @@ pub async fn run_repl_mode(
                             && crate::cache::cache_ttl() > EXPIRY_LEAD * 2 =>
                     {
                         expiry_compact_tried = true;
-                        if let Some(keep) = crate::compact::expiry_keep_for(agent) {
+                        let action = crate::compact::expiry_action();
+                        let big_enough = agent.estimate_tokens()
+                            >= crate::compact::effective_compact_ceiling(config) / 2;
+                        if action == crate::compact::ExpiryAction::Handoff && big_enough {
+                            let before = crate::stdio::compacting(agent.messages());
+                            let sid = session_state.as_ref().map(|s| s.session_id.as_str());
+                            if crate::compact::compact_to_handoff(agent, sid).is_some() {
+                                crate::stdio::compacted(before, agent.messages(), "expiry");
+                                session::persist_compaction_tail(
+                                    agent,
+                                    config,
+                                    &mut session_state,
+                                    &cwd,
+                                    tui.as_ref().map(|(s, _)| s),
+                                )
+                                .await;
+                                if let Some((shared, _)) = tui.as_ref() {
+                                    let mut t = shared.lock().expect("tui lock");
+                                    t.push_action(
+                                        "Continued from a short note",
+                                        Some("(cache expired while idle)"),
+                                    );
+                                    t.ensure_gap();
+                                }
+                            }
+                        } else if action == crate::compact::ExpiryAction::Compact
+                            && big_enough
+                            && let Some(keep) = crate::compact::expiry_keep_for(agent)
+                        {
                             let before = crate::stdio::compacting(agent.messages());
                             let compaction_id =
                                 format!("expiry-{}", uuid::Uuid::new_v4().as_simple());
@@ -1288,13 +1366,6 @@ pub async fn run_repl_mode(
                                         tui.as_ref().map(|(s, _)| s),
                                     )
                                     .await;
-                                    if let Some(mut t) =
-                                        tui.as_ref().and_then(|(s, _)| s.lock().ok())
-                                    {
-                                        t.rearm_cache();
-                                    }
-                                    expiry_compact_tried = false;
-                                    expiry_compact_attempts = 0;
                                 }
                                 Some(Ok(None)) => {}
                                 Some(Err(e)) => {

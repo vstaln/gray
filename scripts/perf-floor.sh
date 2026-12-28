@@ -9,6 +9,66 @@ mode="${1:-check}"
 binary="target/release/gray"
 [ -x "$binary" ] || binary=""
 
+if [ "$mode" = "soak" ]; then
+  if [ -z "$binary" ] && [ -x "$HOME/.local/bin/gray" ]; then
+    binary="$HOME/.local/bin/gray"
+  fi
+  [ -n "$binary" ] || { echo "soak requires a release gray binary"; exit 2; }
+  python3 - "$binary" <<'PY'
+import json, os, resource, subprocess, sys, tempfile, time
+
+binary = sys.argv[1]
+turns = int(os.environ.get("GRAY_SOAK_TURNS", "200"))
+with tempfile.TemporaryDirectory(prefix="gray-soak-") as home:
+    sessions = os.path.join(home, "sessions")
+    os.makedirs(sessions, exist_ok=True)
+    sid = "soak-session"
+    path = os.path.join(sessions, f"{sid}.jsonl")
+    now = int(time.time() * 1000)
+    with open(path, "w") as f:
+        f.write(json.dumps({"version": 1, "id": sid, "timestamp": now, "cwd": home, "model": "soak"}) + "\n")
+        state = [0, None]
+        body = "line " + ("x" * 120) + "\n"
+        big_out = body * 40
+        def emit(ts, msg):
+            eid, parent = state
+            f.write(json.dumps({"entry_id": eid, "parent_id": parent, "timestamp": ts, "message": msg}) + "\n")
+            state[0], state[1] = eid + 1, eid
+        for i in range(turns):
+            emit(now + i * 10, {"role": "user", "content": [{"type": "text", "text": f"turn {i}: inspect output"}]})
+            emit(now + i * 10 + 1, {"role": "assistant", "content": [
+                {"type": "tool_use", "id": f"call_{i}", "name": "bash", "args": {"command": f"echo {i}"}},
+            ]})
+            emit(now + i * 10 + 2, {"role": "user", "content": [
+                {"type": "tool_result", "id": f"call_{i}", "content": big_out, "is_error": False},
+            ]})
+            emit(now + i * 10 + 3, {"role": "assistant", "content": [{"type": "text", "text": f"done {i}"}]})
+    env = dict(os.environ, GRAY_HOME=home)
+    t0 = time.monotonic()
+    p = subprocess.Popen(
+        [binary, "--stdio", "--bare", "--resume", sid],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, cwd=home, env=env,
+    )
+    hello = json.loads(p.stdout.readline())
+    t_hello = (time.monotonic() - t0) * 1000
+    assert hello.get("type") == "hello", hello
+    t1 = time.monotonic()
+    p.stdin.write(json.dumps({"id": "1", "type": "history"}) + "\n")
+    p.stdin.flush()
+    hist_line = p.stdout.readline()
+    t_hist = (time.monotonic() - t1) * 1000
+    hist = json.loads(hist_line)
+    p.stdin.close()
+    p.wait(timeout=10)
+    rss_kb = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+    items = len(hist.get("items", []))
+    wire_kb = len(hist_line.encode()) / 1024.0
+    print(f"soak ({turns} turns): hello={t_hello:.1f}ms history={t_hist:.1f}ms items={items} wire={wire_kb:.1f}KiB child_max_rss={rss_kb/1024:.1f}MiB")
+PY
+  exit 0
+fi
+
 metric() { printf '%s' "$2"; }
 
 unique_crates() {

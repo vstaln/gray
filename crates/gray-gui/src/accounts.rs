@@ -1,8 +1,11 @@
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Disableable, Icon, Sizable, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme, Disableable, Icon, Sizable, WindowExt as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -10,14 +13,15 @@ use std::time::{Duration, Instant};
 
 use crate::app::{Act, Choice, Conv, Gray, Kinds, Tab, plainly, reading_dir};
 use crate::brands;
+use crate::connect::OFFERS;
 use crate::dither::{self, Moves, Paint};
 use crate::engine::query;
 use crate::icons::GIcon;
 use crate::model::text_of;
 use crate::remote;
-use crate::settings::{nothing, row, section};
+use crate::settings::{headed, nothing, row, section};
 use crate::theme::{Ink, ink, px};
-use crate::view::spinner;
+use crate::view::{choice, spinner};
 
 const OUTDATED: &str = "Update Gray to manage accounts here.";
 const STALE: Duration = Duration::from_secs(600);
@@ -52,13 +56,34 @@ pub enum Account {
     Remove(String, String),
     Stay,
     Add(String),
+    Provider,
     Hide(String),
     Reveal,
     Emails(bool),
     Again(String, String),
 }
 
-fn rows(value: &Value) -> impl Iterator<Item = &Value> {
+fn account_name(typed: &str, taken: &[String]) -> Result<String, String> {
+    let name = typed.split_whitespace().collect::<Vec<_>>().join("-");
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
+    if name.is_empty() {
+        return Err("Type a name for this account.".into());
+    }
+    if name.len() > 40
+        || !name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        || !name.chars().all(plain)
+    {
+        return Err(
+            "Use up to 40 letters, numbers, - or _, starting with a letter or number.".into(),
+        );
+    }
+    if name == "default" || taken.iter().any(|t| t.eq_ignore_ascii_case(&name)) {
+        return Err(format!("There is already an account called {name}."));
+    }
+    Ok(name)
+}
+
+pub fn rows(value: &Value) -> impl Iterator<Item = &Value> {
     value.as_array().into_iter().flatten()
 }
 
@@ -164,6 +189,14 @@ fn chosen<'a>(account: &'a Value, limit: Option<&str>) -> Option<&'a Value> {
         .or_else(|| tightest(account))
 }
 
+const PARTS: [(&str, &str); 5] = [
+    ("bar", "Usage bar"),
+    ("amount", "Percentage"),
+    ("account", "Account name"),
+    ("limit", "Limit name"),
+    ("resets", "Time until reset"),
+];
+
 #[derive(Default)]
 pub struct Limited {
     pub name: Option<String>,
@@ -176,9 +209,9 @@ fn waits(account: &Value) -> bool {
 }
 
 impl Gray {
-    pub fn limited(&self, side: usize, back: u64) -> Limited {
-        let id = self.conv_at(side).provider.as_str();
-        let Some(provider) = self.metering(side) else {
+    pub fn limited(&self, side: usize, id: &str, back: u64) -> Limited {
+        let same = self.conv_at(side).provider == id;
+        let Some(provider) = self.metering(side).filter(|_| same) else {
             let known = self.providers().find(|p| p["id"] == id);
             return Limited {
                 name: known.map(named).filter(|n| !n.is_empty()),
@@ -229,11 +262,9 @@ impl Gray {
             unlit: ink.mute.opacity(0.22),
             solid: !self.prefs.dithered(),
         };
-        let moves = match (ink.moves, wide) {
-            (false, _) => Moves::Never,
-            (true, Some(_)) => Moves::Follow,
-            (true, None) if self.accounts.loading => Moves::Drift,
-            (true, None) => Moves::Grow,
+        let moves = match ink.moves {
+            true => Moves::Follow,
+            false => Moves::Never,
         };
         div()
             .relative()
@@ -330,9 +361,11 @@ impl Gray {
         if show("limit") {
             said.push(text_of(window, "label"));
         }
-        said.push(format!("{share:.0}% {word}"));
+        if show("amount") {
+            said.push(format!("{share:.0}% {word}"));
+        }
         said.extend(until(&window["resets_at"]).filter(|_| show("resets")));
-        Some(said.join(", "))
+        (!said.is_empty()).then(|| said.join(", "))
     }
 
     pub fn limits_chip(&self, side: usize, on: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -344,9 +377,6 @@ impl Gray {
         let account = active(provider, self.conv_at(side))?;
         let id = text_of(provider, "id");
         let window = chosen(account, self.prefs.limit(&id))?;
-        if left(window) >= 20. && self.limits != Some(side) {
-            return None;
-        }
         let (share, word) = self.count(window);
         let name = named(provider);
         let brand = brands::provider(&id, &name);
@@ -363,6 +393,8 @@ impl Gray {
             about.push_str(&format!(", resets in {resets}"));
         }
         let me = cx.weak_entity();
+        let asked = me.clone();
+        let shown = PARTS.map(|(key, name)| (key, name, show(key)));
         let chip = Button::new(("limits", side))
             .ghost()
             .small()
@@ -382,24 +414,42 @@ impl Gray {
                     .children(self.limit_said(side)),
             );
         Some(
-            Popover::new(("limits-detail", side))
-                .anchor(Anchor::BottomRight)
-                .rounded(on.round)
-                .trigger(chip)
-                .open(self.limits == Some(side))
-                .on_open_change(cx.listener(move |this, open: &bool, window, cx| {
-                    match open {
-                        true => this.show_limits(side, cx),
-                        false => {
-                            this.limits = None;
-                            this.refocus(window, cx);
-                        }
-                    }
-                    cx.notify();
-                }))
-                .content(move |_, _, cx| match me.upgrade() {
-                    Some(gray) => gray.update(cx, |gray, cx| gray.limits_panel(side, cx)),
-                    None => div().into_any_element(),
+            div()
+                .id(("limits-shown", side))
+                .child(
+                    Popover::new(("limits-detail", side))
+                        .anchor(Anchor::BottomRight)
+                        .rounded(on.round)
+                        .trigger(chip)
+                        .open(self.limits == Some(side))
+                        .on_open_change(cx.listener(move |this, open: &bool, window, cx| {
+                            match open {
+                                true => this.show_limits(side, cx),
+                                false => {
+                                    this.limits = None;
+                                    this.refocus(window, cx);
+                                }
+                            }
+                            cx.notify();
+                        }))
+                        .content(move |_, _, cx| match me.upgrade() {
+                            Some(gray) => gray.update(cx, |gray, cx| gray.limits_panel(side, cx)),
+                            None => div().into_any_element(),
+                        }),
+                )
+                .context_menu(move |menu, _, _| {
+                    shown
+                        .iter()
+                        .fold(menu, |menu, (key, name, on)| {
+                            let act = Act::Set(vec!["usage", key], Some(json!(!on)));
+                            menu.item(choice(&asked, *name, act).checked(*on))
+                        })
+                        .separator()
+                        .item(choice(
+                            &asked,
+                            "Hide",
+                            Act::Set(vec!["usage", "shown"], Some(json!(false))),
+                        ))
                 })
                 .into_any_element(),
         )
@@ -408,8 +458,13 @@ impl Gray {
     pub fn usage_options(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
         let flag = |key: &'static str| self.prefs.flag(&["usage", key], true);
         let mut out = v_flex().child(row(
-            "Show usage",
-            self.switch("Show usage", vec!["usage", "shown"], flag("shown"), cx),
+            "Subscription use",
+            self.switch(
+                "Subscription use",
+                vec!["usage", "shown"],
+                flag("shown"),
+                cx,
+            ),
             ink,
         ));
         for provider in &self.accounts.list {
@@ -441,9 +496,17 @@ impl Gray {
             false => "used",
         };
         let counts = [("Left", "left"), ("Used", "used")];
-        out.child(row(
+        let out = out.child(row(
             "Show usage as",
             self.options(vec!["usage", "count"], count, &counts, ink, cx),
+            ink,
+        ));
+        if !flag("shown") {
+            return out;
+        }
+        out.child(row(
+            "Percentage",
+            self.switch("Percentage", vec!["usage", "amount"], flag("amount"), cx),
             ink,
         ))
         .child(row(
@@ -490,11 +553,14 @@ impl Gray {
         &self,
         side: usize,
         provider: &Value,
+        mine: bool,
         ink: &Ink,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let id = text_of(provider, "id");
         let name = named(provider);
+        let place = format!("limits/{id}");
+        let open = mine || self.pages.unfolded.contains(&place);
         let mut accounts: Vec<&Value> = rows(&provider["accounts"]).collect();
         let conv = self.conv_at(side);
         let now = text_of(active(provider, conv)?, "label");
@@ -529,26 +595,62 @@ impl Gray {
         let auto = provider["pinned"] != true;
         let from = id.clone();
         let serving = now.clone();
+        let tight = active(provider, conv).and_then(tightest).map(|window| {
+            let (share, word) = self.count(window);
+            let color = match left(window) <= 10. {
+                true => ink.warn,
+                false => ink.mute,
+            };
+            (
+                format!("{}, {share:.0}% {word}", text_of(window, "label")),
+                color,
+            )
+        });
+        let ring = cx.theme().ring;
+        let title = h_flex()
+            .id(SharedString::from(place.clone()))
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .gap(px(8.))
+            .child(brands::logo(brands::provider(&id, &name), 15., ink))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(name),
+            )
+            .when(!mine, |s| {
+                s.child(Self::fold(open))
+                    .border_1()
+                    .border_color(transparent_black())
+                    .focus_visible(|s| s.border_color(ring))
+                    .tab_index(0)
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| this.page_fold(place.clone(), cx)))
+            })
+            .when(!open, |s| {
+                s.child(div().flex_1()).children(tight.map(|(said, color)| {
+                    div()
+                        .flex_none()
+                        .text_size(ink.size(13.))
+                        .text_color(color)
+                        .child(said)
+                }))
+            });
         let mut out = v_flex().child(
             h_flex()
                 .h(ink.row(30.))
                 .gap(px(8.))
-                .child(brands::logo(brands::provider(&id, &name), 15., ink))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(name),
-                )
+                .child(title)
                 .when(self.accounts.changing.as_ref() == Some(&id), |s| {
                     s.child(spinner(ink.mute))
                 })
-                .when(owned, |s| {
+                .when(owned && open, |s| {
                     s.child(press("Use default", Account::Chat(id.clone(), None), cx).ghost())
                 })
-                .when(many && !per_chat, |s| {
+                .when(many && !per_chat && open, |s| {
                     s.child(
                         div()
                             .text_size(ink.size(13.))
@@ -570,27 +672,19 @@ impl Gray {
                             })),
                     )
                 })
-                .when(provider["add"] == true, |s| {
+                .when(provider["add"] == true && open, |s| {
                     s.child(press("Add", Account::Add(id.clone()), cx).ghost())
                 }),
         );
-        for account in accounts {
+        for account in accounts.into_iter().filter(|_| open) {
             let label = text_of(account, "label");
             let gone = account["signed_out"] == true;
-            let used = label == now;
-            let state = standing(account, used, ink).or_else(|| {
-                let window = tightest(account)?;
-                let (share, word) = self.count(window);
-                let color = if left(window) <= 10. {
-                    ink.warn
-                } else {
-                    ink.mute
-                };
-                Some((
-                    format!("{}, {share:.0}% {word}", text_of(window, "label")),
-                    color,
-                ))
-            });
+            let state = standing(account, mine && label == now, ink)
+                .or_else(|| (label == now).then(|| ("Default".into(), ink.mute)));
+            let (name, pick) = match mine || !per_chat {
+                true => ("Use", self.picking(&id, &label)),
+                false => ("Make default", Account::Use(id.clone(), label.clone())),
+            };
             let head = h_flex()
                 .min_h(ink.row(30.))
                 .gap(px(8.))
@@ -620,10 +714,10 @@ impl Gray {
                 })
                 .when(
                     !gone && label != now && (per_chat || account["pinned"] != true),
-                    |s| s.child(press("Use", self.picking(&id, &label), cx)),
+                    |s| s.child(press(name, pick, cx)),
                 );
             let of = format!("limits-{side}-{}", key(provider, account));
-            let windows = rows(&account["windows"]).filter(|_| used);
+            let windows = rows(&account["windows"]);
             out = out
                 .child(head)
                 .children(windows.map(|w| self.meter(&of, w, ink, cx)));
@@ -634,11 +728,12 @@ impl Gray {
     fn limits_panel(&self, side: usize, cx: &mut Context<Self>) -> AnyElement {
         let ink = ink(cx);
         let own = self.metering(side).map(|p| text_of(p, "id"));
-        let list = self.accounts.list.iter();
-        let list = list.filter(|p| own.as_ref().is_none_or(|own| text_of(p, "id") == *own));
-        let mut body = v_flex().gap(ink.gap(18.));
+        let mut list: Vec<&Value> = self.accounts.list.iter().collect();
+        list.sort_by_key(|p| own.as_deref() != p["id"].as_str());
+        let mut body = v_flex().gap(ink.gap(8.));
         for provider in list {
-            body = body.children(self.limits_group(side, provider, &ink, cx));
+            let mine = own.as_deref() == provider["id"].as_str();
+            body = body.children(self.limits_group(side, provider, mine, &ink, cx));
         }
         v_flex()
             .w(px(540.))
@@ -656,9 +751,6 @@ impl Gray {
                     .gap(px(8.))
                     .text_size(ink.size(13.))
                     .text_color(ink.mute)
-                    .when(self.accounts.loading, |s| {
-                        s.child(spinner(ink.mute)).child("Checking")
-                    })
                     .children(self.accounts.trouble.clone())
                     .child(div().flex_1())
                     .child(
@@ -776,14 +868,14 @@ impl Gray {
                 let act = Act::Set(vec!["accounts", "emails"], Some(json!(on)));
                 return self.act(act, window, cx);
             }
-            Account::Add(id) => {
-                let line = format!("gray {id} account add ");
-                return self.type_in_terminal(line, window, cx);
+            Account::Add(id) => return self.ask_account(id, window, cx),
+            Account::Provider => {
+                self.picker = None;
+                self.open_picker(Kinds::Models, window, cx);
+                return self.show_lane(OFFERS.into(), window, cx);
             }
             Account::Again(id, label) => {
-                let label = remote::quote(&label);
-                let line = format!("gray {id} account login {label}\r");
-                return self.type_in_terminal(line, window, cx);
+                return self.sign_in_account(id, label, "login", window, cx);
             }
             Account::Chat(id, label) => {
                 let row = json!({"type": "chat_account", "provider": id, "account": label});
@@ -828,6 +920,68 @@ impl Gray {
         })
         .detach();
         cx.notify();
+    }
+
+    fn sign_in_account(
+        &mut self,
+        id: String,
+        label: String,
+        verb: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let provider = self.accounts.list.iter().find(|p| p["id"] == id.as_str());
+        let name = provider.map_or_else(|| id.clone(), named);
+        let run = vec![
+            "gray".into(),
+            id.clone(),
+            "account".into(),
+            verb.into(),
+            label.clone(),
+        ];
+        self.start_sign_in(name, run, Some((id, label)), window, cx);
+    }
+
+    fn ask_account(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let provider = self.accounts.list.iter().find(|p| p["id"] == id.as_str());
+        let Some(provider) = provider else { return };
+        let title = format!("Add a {} account", named(provider));
+        let taken: Vec<String> = rows(&provider["accounts"])
+            .map(|a| text_of(a, "label"))
+            .collect();
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("work"));
+        let me = cx.weak_entity();
+        let field = input.clone();
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let (me, id, field) = (me.clone(), id.clone(), field.clone());
+            let taken = taken.clone();
+            alert
+                .confirm()
+                .title(title.clone())
+                .description("Give it a name so you can tell your accounts apart.")
+                .child(Input::new(&field))
+                .ok_text("Sign in")
+                .on_ok(move |_, window, cx| {
+                    let typed = field.read(cx).value().to_string();
+                    let label = match account_name(&typed, &taken) {
+                        Ok(label) => label,
+                        Err(why) => {
+                            crate::app::complain(why, window, cx);
+                            return false;
+                        }
+                    };
+                    let (me, id) = (me.clone(), id.clone());
+                    window.defer(cx, move |window, cx| {
+                        let _ = me.update(cx, |this, cx| {
+                            this.sign_in_account(id, label, "add", window, cx)
+                        });
+                    });
+                    true
+                })
+        });
+        window.defer(cx, move |window, cx| {
+            input.update(cx, |input, cx| input.focus(window, cx));
+        });
     }
 
     fn serving(&self, id: &str) -> Option<String> {
@@ -944,7 +1098,6 @@ impl Gray {
         let pinned = provider["pinned"] == true;
         let order = text_of(provider, "strategy");
         let ahead = rows(&provider["strategies"]).any(|s| s == "auto");
-        let addable = provider["add"] == true;
         let emails = self.prefs.emails();
         let mut hideable = vec![(named(provider), id.clone())];
         let shown: Vec<&Value> = rows(&provider["accounts"])
@@ -988,10 +1141,6 @@ impl Gray {
                             .item(by("Use in order", "fill_first"))
                             .item(by("Use least used first", "least_used"))
                     });
-                let menu = menu.when(addable, |menu| {
-                    menu.separator()
-                        .item(item("Add account".into(), Account::Add(id.clone())))
-                });
                 let menu = hideable.iter().fold(menu.separator(), |menu, (name, key)| {
                     menu.item(item(
                         format!("Hide {name}").into(),
@@ -1172,6 +1321,20 @@ impl Gray {
         for account in shown {
             out = out.child(self.account_row(provider, account, ink, cx));
         }
+        if all > 0 && provider["add"] == true {
+            let add = Account::Add(id.clone());
+            out = out.child(
+                h_flex().pt(ink.gap(8.)).child(
+                    Button::new(SharedString::from(format!("accounts-more-{id}")))
+                        .small()
+                        .icon(GIcon::Plus)
+                        .label("Add account")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.act(Act::Account(add.clone()), window, cx)
+                        })),
+                ),
+            );
+        }
         (Some(out), hidden)
     }
 
@@ -1243,7 +1406,11 @@ impl Gray {
                                 this.act(act.clone(), window, cx)
                             }))
                     });
-                row(name.clone(), h_flex().children(leave), ink)
+                let title = h_flex()
+                    .gap(px(10.))
+                    .child(brands::logo(brands::provider(&id, &name), 18., ink))
+                    .child(name);
+                headed(title, h_flex().children(leave), ink)
             })
             .collect();
         (!rows.is_empty()).then(|| v_flex().child(section("API keys", ink)).children(rows))
@@ -1257,6 +1424,18 @@ impl Gray {
             out = out.children(group);
             hidden += more;
         }
+        out = out.when(!self.accounts.list.is_empty(), |s| {
+            s.child(
+                h_flex().pt(ink.gap(28.)).child(
+                    Button::new("accounts-provider")
+                        .icon(GIcon::Plus)
+                        .label("Connect another provider")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.act(Act::Account(Account::Provider), window, cx)
+                        })),
+                ),
+            )
+        });
         out = out
             .children(self.reveal(hidden, ink, cx))
             .children(self.api_keys(ink, cx));

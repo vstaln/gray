@@ -143,15 +143,14 @@ pub fn set_demux() {
 }
 
 pub fn deliver_json_answer(ask_id: u64, line: &str) -> bool {
-    let excerpt = crate::repl::format::truncate_chars(line.trim(), 120);
     let svc = SERVICE.lock().expect("ask service").clone();
     let Some(svc) = svc else {
-        log::warn!("ask answer dropped: no ask service (ask_id {ask_id}): {excerpt}");
+        log::warn!("ask answer dropped: no ask service (ask_id {ask_id})");
         return false;
     };
     let mut pending = svc.pending.lock().expect("ask pending");
     let Some(p) = pending.get(&ask_id) else {
-        log::warn!("ask answer dropped: unknown or closed ask_id {ask_id}: {excerpt}");
+        log::warn!("ask answer dropped: unknown or closed ask_id {ask_id}");
         return false;
     };
     match parse_json_answer(line, ask_id, &p.questions) {
@@ -159,7 +158,7 @@ pub fn deliver_json_answer(ask_id: u64, line: &str) -> bool {
             .remove(&ask_id)
             .is_some_and(|p| p.tx.send(answers).is_ok()),
         None => {
-            log::warn!("ask answer dropped: unparsable line for ask_id {ask_id}: {excerpt}");
+            log::warn!("ask answer dropped: unparsable line for ask_id {ask_id}");
             false
         }
     }
@@ -185,6 +184,13 @@ pub(crate) fn drop_pending() {
     }
 }
 
+static CLOSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn close() {
+    CLOSED.store(true, std::sync::atomic::Ordering::SeqCst);
+    drop_pending();
+}
+
 pub fn shutdown() {
     let mut guard = SERVICE.lock().expect("ask service");
     if let Some(svc) = guard.take() {
@@ -208,7 +214,14 @@ pub async fn handle_ask(params: serde_json::Value) -> serde_json::Value {
     if questions.is_empty() {
         return serde_json::json!({ "answers": {} });
     }
-    if questions.iter().any(|q| q.masked) && !matches!(svc.driver, AskDriver::Tui(_)) {
+    let hides_typing = match &svc.driver {
+        AskDriver::Tui(_) => true,
+        AskDriver::Json { demux, .. } => {
+            crate::stdio::is_active() && demux.load(std::sync::atomic::Ordering::Relaxed)
+        }
+        AskDriver::Stdin => false,
+    };
+    if questions.iter().any(|q| q.masked) && !hides_typing {
         return serde_json::json!({"error": "no interactive prompt available"});
     }
     if !blocking {
@@ -232,6 +245,9 @@ pub async fn handle_ask(params: serde_json::Value) -> serde_json::Value {
         .lock()
         .expect("ask pending")
         .insert(id, PendingAsk { questions, tx });
+    if CLOSED.load(std::sync::atomic::Ordering::SeqCst) {
+        drop_pending();
+    }
 
     let drive_svc = svc.clone();
     let drive = tokio::spawn(async move {
@@ -340,11 +356,18 @@ fn parse_json_answer(line: &str, id: u64, questions: &[AskQuestion]) -> Option<V
         questions
             .iter()
             .filter_map(|q| {
+                let fills = q.masked || q.options.iter().any(|o| o.freeform);
                 let picked: Vec<String> = map
                     .get(&q.id)?
                     .as_array()?
                     .iter()
-                    .filter_map(|a| a.as_str().map(str::to_string))
+                    .filter_map(|a| a.as_str())
+                    .map(|a| match q.options.iter().any(|o| o.label == a) {
+                        false if fills && !a.starts_with("user_note: ") => {
+                            format!("user_note: {a}")
+                        }
+                        _ => a.to_string(),
+                    })
                     .collect();
                 Some(AskAnswer {
                     id: q.id.clone(),

@@ -125,20 +125,26 @@ alone.
 | `warn_cold` | warn before sending a large chat again at full price | `true` |
 | `keep_awake` | keep the computer from sleeping while a reply runs on it, and for a minute after; the screen may still turn off; not available on Windows | `true` |
 | `notify` | a desktop notification when a turn finishes, fails or asks while the window is not focused | `true` |
+| `notify_after` | how many seconds a reply must take before you are told it finished; failures and questions always tell you | `0` |
+| `isolate` | start new chats in a Git project in their own worktree | `false` |
+| `editor` | the program files and folders open in, such as `zed`, `cursor` or `code`; `auto` uses `$VISUAL`, `$EDITOR` or the computer's default | `auto` |
+| `links` | where a web link in a reply opens: `gray` (the browser pane) or `browser` (your own) | `gray` |
+| `search` | where words typed in the browser pane's address bar are searched: `duckduckgo`, `google` or `bing` | `duckduckgo` |
 | `usage.shown` | show how much of your subscription is left: in the context card, and in the message box when under 20% is left | `true` |
 | `usage.limits` | which limit to show, by provider, e.g. `{"claude": "five_hour"}`; the lowest one otherwise | `{}` |
 | `usage.count` | `left` or `used` | `left` |
 | `usage.account`, `usage.limit`, `usage.bar` | show the account's name (when there are several), the limit's name and the bar | `true` |
 | `usage.resets` | show the time until that limit resets | `false` |
 | `sidebar.side` | `left`, `right` | `left` |
-| `sidebar.items` | ordered list of `main` (one chat that always stays the same), `inbox`, `new`, `search`, `projects`, `plugins` or any slash command; what is left out is hidden | `main`, `new`, `search`, `plugins` |
+| `sidebar.items` | ordered list of `main` (one chat that always stays the same), `inbox`, `new`, `search`, `projects`, `plugins` or any slash command; what is left out is hidden | `main`, `inbox`, `new`, `search`, `plugins`, then every plugin page |
+| `sidebar.known` | plugin pages Gray has already offered in a changed sidebar; a page missing here is added to `sidebar.items` once | kept by Gray |
 | `sidebar.group` | `date`, `project`, `none` | `date` |
 | `sidebar.icons` | icons beside the sidebar items | `true` |
 | `sidebar.files` | show the files of the open folder below the sessions | `false` |
 | `pane.side` | `right`, `left` | `right` |
 | `accounts.hidden` | what Settings > Accounts and the limits panel leave out: a provider (`claude`) or one account (`claude/work`); hidden accounts keep working | none |
 | `accounts.emails` | show account emails in Settings > Accounts | `true` |
-| `motion` | hexagons that move, words that fade in and the theme change that spreads; off also when the computer asks for less motion | `true` |
+| `motion` | hexagons that move, words that fade in, the empty chat that gives way to the first message and the theme change that spreads; off also when the computer asks for less motion | `true` |
 | `spend.range` | days shown in Settings > Spend: `"7"`, `"30"`, `"90"` or `"all"` | `"30"` |
 | `spend.by` | what Settings > Spend adds up by: `"model"` or `"account"` | `"model"` |
 
@@ -157,12 +163,13 @@ each one.
 | `attach` | the paperclip in the message box; dropping and pasting files still works |
 | `model`, `effort` | the model and effort buttons in the message box; Ctrl+K still changes both |
 | `plugin_buttons` | buttons that plugins add to the message box |
-| `worktree` | the name of the worktree a chat works in, above the message box |
+| `worktree` | the name of the worktree a chat works in, on the line under the message box |
 | `context` | how full the chat is; point at it for the cache, the cost and the subscription |
 | `status` | the line under the message box |
-| `subagents`, `jobs` | the counts of subagents and background jobs above the message box |
+| `subagents`, `jobs` | the counts of working subagents and background jobs on the line under the message box |
 | `logo` | the Gray logo in an empty chat |
 | `folder` | the folder and branch buttons in an empty chat |
+| `prompt_bar` | the line above a chat with the message you are reading the reply to, and buttons for the previous and next one |
 | `new_tab`, `split`, `zen` | the buttons at the end of the tabs |
 | `changed_lines` | the count of added and removed lines beside the tabs |
 | `bookmark` | the star under a reply |
@@ -174,7 +181,8 @@ each one.
 
 `order.message_box` lists the row at the bottom of the message box from left to
 right, and `order.around` lists the message box and the lines around it from top
-to bottom. `worktree`, `subagents` and `jobs` share one line, in the order given.
+to bottom. `worktree`, `subagents` and `jobs` share the status line, in the order
+given, wherever `status` is placed.
 Settings > Layout moves them with arrows. These are the usual orders:
 
 ```json
@@ -194,7 +202,7 @@ a part, use `show`.
 What plugins add has its own lists: `order.sidebar`, `order.welcome`,
 `order.reply`, `order.message` and `order.command` hold ids like
 `plugin.voice.dictate`. `order.pane` holds those together with the tabs
-`changes`, `file`, `browser`, `jobs` and `widget`. `"show": {"plugin.voice.dictate": false}`
+`changes`, `live`, `file`, `browser`, `jobs` and `widget`. `"show": {"plugin.voice.dictate": false}`
 hides one.
 
 ### Colors
@@ -318,7 +326,7 @@ name. Only its shape is used; the color comes from the theme. A broken file
 falls back to the built-in icon. Names: `arrow-down`, `arrow-up`, `bot`,
 `chart`, `check`, `chevron-down`, `chevron-left`, `chevron-right`, `circle-x`,
 `clip`, `clock`, `close`, `columns`, `compose`, `copy`, `effort`, `external-link`,
-`file`, `file-text`, `folder`, `folder-open`, `inbox`, `panel-left`, `pin`,
+`file`, `file-text`, `folder`, `folder-open`, `gateway`, `inbox`, `panel-left`, `pin`,
 `plug`, `plus`, `search`, `settings`, `square`, `square-terminal`, `theme`,
 `undo`, `working`.
 
@@ -344,9 +352,6 @@ the steps of the last turn. Ctrl+Shift+O shows every step in the chat, or folds
 them all if any are open.
 A plugin's message box action is `plugin.<plugin>.<id>` and starts out on the
 key it has in the terminal. The plugin supplies its button's name and icon.
-
-An older `open_steps: true` still works and means `open` for both `thinking` and
-`tools`. The next change made in Settings writes it in the new form.
 
 ### Find in a chat
 
@@ -421,7 +426,7 @@ left out.
 
 Hover a session in the sidebar to pin it to the top. The edges of the sidebar
 and the pane can be dragged, and their widths are remembered. The pane holds
-the changes, a file or the plugin widget. In a window narrower than 1100 px it
+the changes, what Gray is writing or running, a file, web pages or the plugin widget. In a window narrower than 1100 px it
 covers the conversation.
 
 Up to eight chats can be open at once. Drag a tab or a session onto any edge of
@@ -440,8 +445,23 @@ draws above the composer, as it does in the terminal, or in the pane.
 
 ### Chats on another machine
 
-Choose the folder button, then Add a machine. Pick a host from `~/.ssh/config`
-or type `user@host`, then choose a folder. The machine needs gray and a
+Once a host is in `~/.ssh/config` or a machine is added, an empty chat shows a
+Runs on button beside the folder. It lists this computer, your machines and Add
+a machine, and moves the chat to the last folder used there. Your choice is kept
+for new chats in the desktop app only. Opening a folder also counts as choosing
+the computer it is on. A chat that has started never moves. If the machine
+cannot be reached, the chat says so and offers This computer; it never switches
+by itself.
+
+The list also shows the places in `~/.gray/places.json`, which
+`gray subagents places` manages. Until you choose, new chats use the default set
+there; the app never changes it. `gray subagents places default NAME` sets it for
+subagents. A place with an `up` command is started only when you choose it, and
+the list says when it is on and may be costing money. New chats use the model set
+on the machine, not the one on this computer.
+
+To add a machine, pick a host from `~/.ssh/config` or type `user@host`, then
+choose a folder. The machine needs gray and a
 connected model, and `ssh <host>` must already work without asking for a
 password or about an unknown host key. Gray never answers those for you.
 
@@ -499,13 +519,15 @@ Settings > Appearance shows them all. Choose a picture there, or drop one on the
 
 A video or an animated GIF plays in a loop, without sound. This needs `ffmpeg`. It stops while the window is in the background and when Motion is off. `art_fps` is how many frames a second are drawn, from 1 to 60; the default is 15, and fewer use less power.
 
+`art_every` changes the picture by itself: `never`, `15 minutes`, `hour` or `day`. It picks at random from the wallpapers already on this computer, and nothing is downloaded. A video changes to another video and a still picture to another still one.
+
 In a `pack.json`, a picture has a `url` to download it from, or a `file` that lies beside the `pack.json`.
 
 `art_in_chats` keeps the same picture behind an open chat: `dimmed` or `off`.
 
 ## Tabs
 
-Ctrl+N opens a tab, Ctrl+W closes one, and Ctrl+Tab and Ctrl+Shift+Tab move between them. The shortcuts are named `new`, `close`, `next-tab` and `previous-tab`. A chat keeps running after its tab is closed.
+Ctrl+N opens a tab, Ctrl+W closes one, and Ctrl+Tab and Ctrl+Shift+Tab move between them. Every chat you open gets its own tab, and so do Settings, Plugins, Activity, Search and the pages plugins add. They stay until you close them, and all but Activity and empty chats come back after a restart. The shortcuts are named `new`, `close`, `next-tab` and `previous-tab`. A chat keeps running after its tab is closed.
 
 
 `"style": "plain"` turns off the picture and the dither together without forgetting which ones you had chosen. `"style": "gray"` brings them back.

@@ -1,0 +1,2 @@
+*.py linguist-detectable=false
+crates/gray-gui/vendor/** linguist-vendored

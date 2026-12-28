@@ -41,7 +41,8 @@ impl Gray {
             Some(id) => Button::new("done")
                 .ghost()
                 .small()
-                .label("Done")
+                .child(Icon::new(GIcon::Check).size(px(15.)).text_color(ink.mute))
+                .tooltip("Done")
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     this.unread.remove(&id);
@@ -116,6 +117,9 @@ impl Gray {
     }
 
     pub fn home_view(&mut self, hidden: bool, room: f32, cx: &mut Context<Self>) -> AnyElement {
+        if self.searching() {
+            return self.search_view(hidden, cx);
+        }
         if let Some(id) = self.pages.open.clone() {
             return self.page_view(&id, hidden, cx);
         }

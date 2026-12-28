@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconNamed, Sizable, h_flex, v_flex};
@@ -82,6 +82,12 @@ struct Edit {
     _typed: Subscription,
 }
 
+struct Field {
+    input: Entity<InputState>,
+    was: String,
+    _typed: Subscription,
+}
+
 #[derive(Default)]
 pub struct Pages {
     pub open: Option<String>,
@@ -96,7 +102,9 @@ pub struct Pages {
     edit: Option<Edit>,
     typed: BTreeMap<(String, Vec<String>), String>,
     pub unfolded: BTreeSet<String>,
+    fields: BTreeMap<(String, Vec<String>), Field>,
     sub: Option<Page>,
+    trail: Vec<Page>,
     strips: BTreeMap<(String, String), Value>,
     stale: BTreeSet<(String, String)>,
     pending: Option<(String, String)>,
@@ -384,10 +392,14 @@ impl Gray {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let id = id.split('#').next().unwrap_or_default().to_string();
         let whole = |p: &Page| p.id == id && matches!(p.place, "" | "settings");
         let Some(page) = every().into_iter().find(whole) else {
             return;
         };
+        let mut trail = std::mem::take(&mut self.pages.trail);
+        let from = self.pages.sub.take();
+        trail.extend(from.filter(|p| p.id.split('#').next() == Some(id.as_str())));
         self.show_page(id.clone(), window, cx);
         let sub = Page {
             id: format!("{id}#{}", argv.join(" ")),
@@ -397,8 +409,23 @@ impl Gray {
             chat: Vec::new(),
             ..page
         };
+        if let Some(at) = trail.iter().position(|p| p.id == sub.id) {
+            trail.truncate(at);
+        }
+        self.pages.trail = trail;
         self.pages.asked.remove(&sub.id);
         self.pages.sub = Some(sub);
+    }
+
+    fn page_back(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let mut trail = std::mem::take(&mut self.pages.trail);
+        let to = trail.pop();
+        self.show_page(id, window, cx);
+        if let Some(page) = &to {
+            self.pages.asked.remove(&page.id);
+        }
+        self.pages.trail = trail;
+        self.pages.sub = to;
     }
 
     pub fn open_goal(
@@ -646,12 +673,16 @@ impl Gray {
         self.pages.sure = None;
         self.set_aside(cx);
         self.pages.sub = None;
+        self.pages.trail.clear();
         self.pages.want = None;
         self.pages.open = Some(id);
         self.home = true;
         self.boxed = false;
         self.settings = None;
         self.home_focus.focus(window, cx);
+        if self.searching() {
+            self.reopen_search(window, cx);
+        }
         cx.notify();
     }
 
@@ -793,6 +824,9 @@ impl Gray {
             self.pages.touch_all();
         }
         let id = page.id.clone();
+        if let Ok(said) = &said {
+            self.seed_fields(&id, said, window, cx);
+        }
         self.pages.said.insert(page.id, said);
         if self.pages.open.as_ref() == Some(&id) {
             self.seek_goal(&id, window, cx);
@@ -903,6 +937,129 @@ impl Gray {
             _typed,
         });
         cx.notify();
+    }
+
+    fn seed_fields(
+        &mut self,
+        page: &str,
+        said: &Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let sections = said["sections"].as_array().into_iter().flatten();
+        let lists = sections.map(|s| &s["actions"]).chain([&said["actions"]]);
+        let mut gone: BTreeSet<_> = self.pages.fields.keys().cloned().collect();
+        gone.retain(|(of, _)| of == page);
+        for action in lists.filter_map(Value::as_array).flatten() {
+            let Some(text) = action["edit"].as_str().filter(|_| action["open"] == true) else {
+                continue;
+            };
+            let key = (page.to_string(), actions::texts(&action["argv"]));
+            gone.remove(&key);
+            if let Some(field) = self.pages.fields.get_mut(&key) {
+                let was = std::mem::replace(&mut field.was, text.into());
+                if was != text && field.input.read(cx).value() == was {
+                    field.input.update(cx, |input, cx| {
+                        input.set_value(text.to_string(), window, cx)
+                    });
+                }
+                continue;
+            }
+            let hint = action["hint"].as_str().unwrap_or_default().to_string();
+            let input = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(hint)
+                    .default_value(text.to_string())
+            });
+            let of = key.clone();
+            let _typed = cx.subscribe_in(
+                &input,
+                window,
+                move |this, _, ev: &InputEvent, window, cx| match ev {
+                    InputEvent::PressEnter { .. } => this.send_field(&of, window, cx),
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
+                },
+            );
+            let was = text.to_string();
+            self.pages.fields.insert(key, Field { input, was, _typed });
+        }
+        self.pages.fields.retain(|key, _| !gone.contains(key));
+    }
+
+    fn send_field(
+        &mut self,
+        key: &(String, Vec<String>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(field) = self.pages.fields.get(key) else {
+            return;
+        };
+        let text = field.input.read(cx).value().trim().to_string();
+        if text.is_empty() && field.was.is_empty() {
+            return;
+        }
+        let (page, mut argv) = key.clone();
+        argv.push(text);
+        self.page_do(page, argv, true, window, cx);
+    }
+
+    fn page_fields(
+        &self,
+        page: &str,
+        actions: &Value,
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> Vec<Div> {
+        let mut out = Vec::new();
+        for action in actions.as_array().into_iter().flatten() {
+            let key = (page.to_string(), actions::texts(&action["argv"]));
+            let Some(field) = self.pages.fields.get(&key) else {
+                continue;
+            };
+            let label = action["label"].as_str().unwrap_or_default().to_string();
+            let icon = action["icon"].as_str().and_then(GIcon::named);
+            let typed = !field.input.read(cx).value().is_empty();
+            let input = field.input.clone();
+            let id = SharedString::from(format!("{page}-{}-clear", key.1.join(" ")));
+            out.push(
+                h_flex()
+                    .h(ink.row(40.))
+                    .pl(px(12.))
+                    .pr(px(6.))
+                    .rounded(ink.round)
+                    .bg(ink.frame)
+                    .children(icon.map(|i| Icon::new(i).size(px(16.)).text_color(ink.mute)))
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(&field.input)
+                                .appearance(false)
+                                .text_size(ink.size(14.))
+                                .aria_label(label),
+                        ),
+                    )
+                    .when(typed, |s| {
+                        s.child(
+                            Button::new(id)
+                                .ghost()
+                                .size(px(28.))
+                                .p_0()
+                                .child(Icon::new(GIcon::Close).size(px(14.)).text_color(ink.mute))
+                                .tooltip("Clear")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    input.update(cx, |input, cx| {
+                                        input.set_value("", window, cx);
+                                        input.focus(window, cx);
+                                    });
+                                    this.send_field(&key, window, cx);
+                                    cx.notify();
+                                })),
+                        )
+                    }),
+            );
+        }
+        out
     }
 
     fn set_aside(&mut self, cx: &App) {
@@ -1043,6 +1200,16 @@ impl Gray {
         let label = action["label"].as_str()?;
         let argv = actions::texts(&action["argv"]);
         let key = argv.join(" ");
+        let field = |argv: &[String]| {
+            let key = (page.to_string(), argv.to_vec());
+            self.pages.fields.contains_key(&key)
+        };
+        let clears = argv
+            .split_last()
+            .is_some_and(|(l, a)| l.is_empty() && field(a));
+        if clears || action["open"] == true && field(&argv) {
+            return None;
+        }
         let asks = action["confirm"].as_str();
         let asking = asks.filter(|_| self.pages.sure.as_ref() == Some(&key));
         let hint = action["hint"].as_str().unwrap_or_default().to_string();
@@ -1053,6 +1220,11 @@ impl Gray {
             Act::PageEdit(page.into(), argv, text.into(), hint)
         } else if let (Some(chat), Some(line)) = (run["chat"].as_str(), run["line"].as_str()) {
             Act::PageRun(chat.into(), line.into())
+        } else if let Some(line) = action["terminal"].as_str() {
+            if line.contains(char::is_control) {
+                return None;
+            }
+            Act::PageTerminal(line.into())
         } else if let Some(folder) = action["folder"].as_str() {
             Act::Folder(folder.into())
         } else if let Some(pick) = action["pick"].as_str() {
@@ -1093,6 +1265,30 @@ impl Gray {
         })
     }
 
+    fn page_buttons(
+        &self,
+        page: &str,
+        at: &str,
+        actions: &Value,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let mut out = h_flex().flex_wrap().gap(px(2.));
+        let mut ends = None;
+        for action in actions.as_array()? {
+            let Some(button) = self.page_button(page, at, action, cx) else {
+                continue;
+            };
+            let ghost = action["primary"] != true;
+            ends = Some((ends.map_or(ghost, |(first, _)| first), ghost));
+            out = out.child(button);
+        }
+        let (first, last) = ends?;
+        Some(
+            out.when(first, |s| s.ml(px(-8.)))
+                .when(last, |s| s.mr(px(-8.))),
+        )
+    }
+
     fn page_row(
         &self,
         page: &str,
@@ -1131,6 +1327,7 @@ impl Gray {
             div()
                 .relative()
                 .flex_none()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(tick)
                 .when(!checked, |s| s.child(empty))
         });
@@ -1163,14 +1360,14 @@ impl Gray {
         } else {
             detail
         };
-        let mut controls = h_flex().flex_none().gap(px(2.));
-        for action in said["actions"].as_array().into_iter().flatten() {
-            controls = controls.children(self.page_button(page, &at, action, cx));
-        }
+        let mut controls = h_flex()
+            .flex_none()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .children(self.page_buttons(page, &at, &said["actions"], cx));
         if let Some(on) = said["on"].as_bool() {
             let act = Act::PageDo(page.into(), actions::texts(&said["toggle"]), true);
             controls = controls.child(
-                div().pl(px(8.)).child(
+                div().pl(px(16.)).child(
                     Switch::new(SharedString::from(format!("{at}-on")))
                         .checked(on)
                         .accessibility_label(title.clone())
@@ -1180,30 +1377,34 @@ impl Gray {
                 ),
             );
         }
+        let more = editor.is_some() || !body.is_empty();
         v_flex()
-            .py(ink.gap(12.))
-            .gap(ink.gap(8.))
             .border_b(ink.edge)
             .border_color(ink.line)
             .child(
                 h_flex()
+                    .id(SharedString::from(format!("{at}-head")))
+                    .mx(px(-8.))
+                    .px(px(7.))
+                    .py(ink.gap(11.))
+                    .border_1()
+                    .border_color(transparent_black())
+                    .rounded(ink.round)
                     .gap(px(16.))
                     .items_center()
+                    .when_some(opens, |s, act| {
+                        s.tab_index(0)
+                            .cursor_pointer()
+                            .hover(|s| s.bg(ink.hover))
+                            .focus_visible(|s| s.border_color(ring))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.act(act.clone(), window, cx)
+                            }))
+                    })
                     .children(tick)
                     .children(tile)
                     .child(
                         v_flex()
-                            .id(SharedString::from(format!("{at}-head")))
-                            .when_some(opens, |s, act| {
-                                s.border_1()
-                                    .border_color(transparent_black())
-                                    .tab_index(0)
-                                    .cursor_pointer()
-                                    .focus_visible(|s| s.border_color(ring))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.act(act.clone(), window, cx)
-                                    }))
-                            })
                             .flex_1()
                             .min_w_0()
                             .gap(px(2.))
@@ -1227,17 +1428,24 @@ impl Gray {
                     )
                     .when(editor.is_none(), |s| s.child(controls)),
             )
-            .children(editor)
-            .when(!body.is_empty(), |s| {
+            .when(more, |s| {
                 s.child(
-                    div()
-                        .text_size(ink.size(14.))
-                        .line_height(ink.size(22.))
-                        .child(markdown(
-                            SharedString::from(format!("{at}-text")),
-                            &body,
-                            cx,
-                        )),
+                    v_flex()
+                        .pb(ink.gap(12.))
+                        .gap(ink.gap(8.))
+                        .children(editor)
+                        .when(!body.is_empty(), |s| {
+                            s.child(
+                                div()
+                                    .text_size(ink.size(14.))
+                                    .line_height(ink.size(22.))
+                                    .child(markdown(
+                                        SharedString::from(format!("{at}-text")),
+                                        &body,
+                                        cx,
+                                    )),
+                            )
+                        }),
                 )
             })
     }
@@ -1258,6 +1466,12 @@ impl Gray {
             let place = format!("{id}-{name}");
             let folds = section["fold"] == true && !title.is_empty();
             let open = !folds || self.pages.unfolded.contains(&place);
+            let editor = self.page_editor(id, &place, &section["actions"], ink, cx);
+            let fields = self.page_fields(id, &section["actions"], ink, cx);
+            let mut buttons = match editor {
+                Some(_) => None,
+                None => self.page_buttons(id, &place, &section["actions"], cx),
+            };
             if folds {
                 let (chevron, ring) = (
                     if open {
@@ -1272,11 +1486,15 @@ impl Gray {
                     h_flex()
                         .id(SharedString::from(format!("fold-{place}")))
                         .min_h(ink.row(44.))
+                        .mx(px(-8.))
+                        .px(px(7.))
                         .gap(px(8.))
                         .border_1()
                         .border_color(transparent_black())
+                        .rounded(ink.round)
                         .tab_index(0)
                         .cursor_pointer()
+                        .hover(|s| s.bg(ink.hover))
                         .focus_visible(|s| s.border_color(ring))
                         .child(div().min_w_0().truncate().child(title))
                         .child(
@@ -1292,17 +1510,28 @@ impl Gray {
                 );
             } else if !title.is_empty() {
                 out = out.child(
-                    div()
+                    h_flex()
                         .pt(ink.gap(32.))
                         .pb(ink.gap(4.))
-                        .text_size(ink.size(13.))
-                        .text_color(ink.mute)
-                        .child(title),
+                        .gap(px(16.))
+                        .child(
+                            h_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .min_h_6()
+                                .text_size(ink.size(13.))
+                                .text_color(ink.mute)
+                                .child(title),
+                        )
+                        .children(buttons.take()),
                 );
+            } else if s > 0 {
+                out = out.child(div().h(ink.gap(16.)));
             }
             if !open {
                 continue;
             }
+            out = out.children(fields);
             if let Some(empty) = empty.filter(|_| rows.is_empty()) {
                 out = out.child(
                     div()
@@ -1324,22 +1553,12 @@ impl Gray {
                         )),
                 );
             }
+            out = out.children(editor.map(|editor| editor.py(ink.gap(10.))));
             for (r, row) in rows.iter().enumerate() {
                 let at = row["id"].as_str().map_or(r.to_string(), String::from);
                 out = out.child(self.page_row(id, format!("{place}-{at}"), row, ink, cx));
             }
-            if adds {
-                match self.page_editor(id, &place, &section["actions"], ink, cx) {
-                    Some(editor) => out = out.child(editor.py(ink.gap(10.))),
-                    None => {
-                        let mut row = h_flex().pt(ink.gap(6.)).ml(px(-8.)).gap(px(2.));
-                        for action in section["actions"].as_array().into_iter().flatten() {
-                            row = row.children(self.page_button(id, &place, action, cx));
-                        }
-                        out = out.child(row);
-                    }
-                }
-            }
+            out = out.children(buttons.map(|b| b.pt(ink.gap(8.))));
         }
         out
     }
@@ -1351,18 +1570,13 @@ impl Gray {
             Some(Err(e)) => return self.page_failed(page, e, ink, cx),
             Some(Ok(said)) => said,
         };
-        let mut out = v_flex().child(self.page_sections(id, said, ink, cx));
+        let out = v_flex()
+            .children(self.page_fields(id, &said["actions"], ink, cx))
+            .child(self.page_sections(id, said, ink, cx));
         match self.page_editor(id, "page", &said["actions"], ink, cx) {
-            Some(editor) => out = out.child(editor.py(ink.gap(10.))),
-            None => {
-                let mut row = h_flex().ml(px(-8.)).gap(px(2.));
-                for action in said["actions"].as_array().into_iter().flatten() {
-                    row = row.children(self.page_button(id, "page", action, cx));
-                }
-                out = out.child(row);
-            }
+            Some(editor) => out.child(editor.py(ink.gap(10.))),
+            None => out.children(self.page_buttons(id, "page", &said["actions"], cx)),
         }
-        out
     }
 
     fn page_quiet(&self, page: &Page, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {
@@ -1424,6 +1638,10 @@ impl Gray {
             }));
         }
         out
+    }
+
+    pub fn has_welcome_page(&self, side: usize) -> bool {
+        !self.parts_at("welcome", side).is_empty()
     }
 
     pub fn page_welcome(&self, side: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1498,7 +1716,7 @@ impl Gray {
             .sub
             .clone()
             .filter(|s| s.id.split('#').next() == Some(id));
-        let back = sub.as_ref().map(|_| Act::Page(id.to_string()));
+        let back = sub.as_ref().map(|_| id.to_string());
         let page = sub.or_else(|| find(id));
         let id = page.as_ref().map_or(id, |p| p.id.as_str()).to_string();
         let id = id.as_str();
@@ -1509,16 +1727,20 @@ impl Gray {
             .and_then(|s| s["title"].as_str())
             .or_else(|| page.as_ref().map(|p| p.title.as_str()))
             .unwrap_or("This page is gone");
-        if let Some(act) = back {
+        if let Some(root) = back {
+            let from = self.pages.trail.last();
+            let from = from.and_then(|p| self.pages.said.get(&p.id)?.as_ref().ok());
+            let from = from.and_then(|s| s["title"].as_str());
+            let from = from.or_else(|| page.as_ref().map(|p| p.title.as_str()));
             column = column.child(
-                h_flex().ml(px(-8.)).child(
+                h_flex().ml(px(-8.)).pb(ink.gap(6.)).child(
                     Button::new("page-back")
                         .small()
                         .ghost()
                         .icon(GIcon::ChevronLeft)
-                        .label(page.as_ref().map_or_else(String::new, |p| p.title.clone()))
+                        .label(from.unwrap_or_default().to_string())
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.act(act.clone(), window, cx)
+                            this.page_back(root.clone(), window, cx)
                         })),
                 ),
             );
@@ -1531,12 +1753,8 @@ impl Gray {
                 .font_weight(FontWeight::MEDIUM)
                 .child(title.to_string()),
         );
-        for action in known
-            .and_then(|s| s["actions"].as_array())
-            .into_iter()
-            .flatten()
-        {
-            head = head.children(self.page_button(id, "page", action, cx));
+        if let Some(said) = known {
+            head = head.children(self.page_buttons(id, "page", &said["actions"], cx));
         }
         column = column.child(head);
         let quiet = |text: String, color| {
@@ -1565,9 +1783,18 @@ impl Gray {
                 column = column.children(
                     meter(format!("{id}-meter"), &said["meter"]).map(|m| m.pt(ink.gap(8.))),
                 );
+                let first = &said["sections"][0];
+                let lead = match (first["title"].as_str(), first["fold"] == true) {
+                    (None | Some(""), _) => 24.,
+                    (_, true) => 16.,
+                    _ => 0.,
+                };
+                let editor = self.page_editor(id, "page", &said["actions"], &ink, cx);
+                let fields = self.page_fields(id, &said["actions"], &ink, cx);
                 column = column
-                    .children(self.page_editor(id, "page", &said["actions"], &ink, cx))
-                    .child(self.page_sections(id, said, &ink, cx));
+                    .children(editor.map(|e| e.pt(ink.gap(16.))))
+                    .children(fields.into_iter().map(|f| f.mt(ink.gap(24.))))
+                    .child(self.page_sections(id, said, &ink, cx).pt(ink.gap(lead)));
             }
         }
         v_flex()

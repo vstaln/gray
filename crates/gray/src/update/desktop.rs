@@ -1,17 +1,10 @@
-#[cfg(unix)]
 use std::path::PathBuf;
 
-#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) enum Desktop {
     Absent,
     Current,
     Unpublished,
     Updated,
-}
-
-#[cfg(not(unix))]
-pub(crate) async fn follow() -> anyhow::Result<Desktop> {
-    Ok(Desktop::Absent)
 }
 
 #[cfg(unix)]
@@ -21,7 +14,24 @@ fn installed() -> Option<PathBuf> {
     app.is_file().then_some(app)
 }
 
-#[cfg(unix)]
+#[cfg(windows)]
+fn installed() -> Option<PathBuf> {
+    let beside = std::env::current_exe()
+        .ok()
+        .map(|exe| exe.with_file_name("gray-gui.exe"))
+        .filter(|p| p.is_file());
+    if beside.is_some() {
+        return beside;
+    }
+    let app = super::installer_dest()?.join("gray-gui.exe");
+    app.is_file().then_some(app)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn installed() -> Option<PathBuf> {
+    None
+}
+
 async fn fetch(name: &str) -> anyhow::Result<Vec<u8>> {
     let url = format!("{}/{name}", super::base_url());
     Ok(reqwest::get(&url)
@@ -32,10 +42,8 @@ async fn fetch(name: &str) -> anyhow::Result<Vec<u8>> {
         .to_vec())
 }
 
-#[cfg(unix)]
 pub(crate) async fn follow() -> anyhow::Result<Desktop> {
     use anyhow::Context as _;
-    use std::os::unix::fs::PermissionsExt as _;
 
     let Some(app) = installed() else {
         return Ok(Desktop::Absent);
@@ -48,14 +56,18 @@ pub(crate) async fn follow() -> anyhow::Result<Desktop> {
     if !super::update_available(channel, &latest, &version, &release) {
         return Ok(Desktop::Current);
     }
-    let system = match std::env::consts::OS {
-        "macos" => "darwin",
-        other => other,
+    let name = if cfg!(windows) {
+        format!("gray-gui-{channel}-{}-windows.zip", std::env::consts::ARCH)
+    } else {
+        let system = match std::env::consts::OS {
+            "macos" => "darwin",
+            other => other,
+        };
+        format!(
+            "gray-gui-{channel}-{}-{system}.tar.gz",
+            std::env::consts::ARCH
+        )
     };
-    let name = format!(
-        "gray-gui-{channel}-{}-{system}.tar.gz",
-        std::env::consts::ARCH
-    );
     let sums = String::from_utf8(fetch(&format!("SHA256SUMS-{channel}")).await?)?;
     if !sums.contains(&name) {
         return Ok(Desktop::Unpublished);
@@ -71,27 +83,50 @@ pub(crate) async fn follow() -> anyhow::Result<Desktop> {
     let stage = tempfile::tempdir_in(dir)?;
     let packed = stage.path().join(&name);
     std::fs::write(&packed, &archive)?;
+    let member = format!("gray-gui{}", std::env::consts::EXE_SUFFIX);
+    let extract_flag = if cfg!(windows) { "-xf" } else { "-xzf" };
     super::run_step(
         std::process::Command::new("tar")
-            .arg("-xzf")
+            .arg(extract_flag)
             .arg(&packed)
             .arg("-C")
             .arg(stage.path())
-            .arg("gray-gui"),
+            .arg(&member),
         true,
         "archive extraction",
     )?;
-    let fresh = stage.path().join("gray-gui");
+    let fresh = stage.path().join(&member);
     anyhow::ensure!(
         std::fs::symlink_metadata(&fresh)?.is_file(),
-        "the archive has no gray-gui program"
+        "the archive has no {member} program"
     );
-    std::fs::set_permissions(&fresh, std::fs::Permissions::from_mode(0o755))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&fresh, std::fs::Permissions::from_mode(0o755))?;
+    }
     anyhow::ensure!(
         super::binary_version(&fresh).is_some(),
         "the downloaded app does not start"
     );
-    std::fs::rename(&fresh, &app)?;
+    #[cfg(windows)]
+    {
+        let staged = dir.join(".gray-gui-new.exe");
+        std::fs::copy(&fresh, &staged)?;
+        let old = dir.join("gray-gui.exe.old");
+        let _ = std::fs::remove_file(&old);
+        std::fs::rename(&app, &old)?;
+        if let Err(e) = std::fs::rename(&staged, &app) {
+            let _ = std::fs::rename(&old, &app);
+            let _ = std::fs::remove_file(&staged);
+            return Err(e.into());
+        }
+        let _ = std::fs::remove_file(&old);
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::rename(&fresh, &app)?;
+    }
     std::fs::write(&mark, &latest)?;
     Ok(Desktop::Updated)
 }

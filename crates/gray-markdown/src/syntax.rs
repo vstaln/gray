@@ -1,6 +1,7 @@
 use std::io::Cursor;
 use std::path::Path;
 
+use crate::buffers::CodeBefore;
 use syntect::{
     easy::HighlightLines,
     highlighting::{Theme as SyntectTheme, ThemeSet},
@@ -30,6 +31,10 @@ fn next_id() -> u64 {
 }
 
 impl Syntect {
+    pub(crate) fn id(&self) -> u64 {
+        self.id
+    }
+
     pub fn new(theme_bytes: &[u8]) -> Self {
         let mut cursor = Cursor::new(theme_bytes);
         let theme =
@@ -272,14 +277,17 @@ pub(crate) fn syntax_highlight_raw(
     syntect: Option<&Syntect>,
     fence_info: &str,
     text: &str,
+    before: CodeBefore,
+    open: &mut Option<OpenBlock>,
 ) -> Option<Vec<Vec<(syntect::highlighting::Style, String)>>> {
     use syntect::util::LinesWithEndings;
 
     let syn = syntect?;
     let key = syn.id;
-    let cached = OPEN_BLOCK
-        .with(|c| c.borrow_mut().take())
-        .filter(|b| b.syntect == key && b.fence == fence_info && text.starts_with(&b.done));
+    let cached = open.take().filter(|b| {
+        let done = b.done.get(before.bytes..);
+        b.syntect == key && b.fence == fence_info && done.is_some_and(|d| text.starts_with(d))
+    });
     let (mut hl, mut lines, mut done) = match cached {
         Some(b) => (
             HighlightLines::from_state(&syn.theme, b.highlight, b.parse),
@@ -299,7 +307,7 @@ pub(crate) fn syntax_highlight_raw(
                 .collect::<Vec<_>>()
         })
     };
-    let rest = &text[done.len()..];
+    let rest = &text[done.len().saturating_sub(before.bytes)..];
     let mut partial = None;
     for line in LinesWithEndings::from(rest) {
         if line.ends_with('\n') {
@@ -310,25 +318,25 @@ pub(crate) fn syntax_highlight_raw(
         }
     }
     let (hs, ps) = hl.state();
-    let mut out = lines.clone();
+    let mut out = lines[before.lines.min(lines.len())..].to_vec();
     if let Some(line) = partial {
         let mut tail = HighlightLines::from_state(&syn.theme, hs.clone(), ps.clone());
         out.push(highlight(&mut tail, line)?);
     }
-    OPEN_BLOCK.with(|c| {
-        *c.borrow_mut() = Some(OpenBlock {
-            syntect: key,
-            fence: fence_info.to_string(),
-            done,
-            lines,
-            highlight: hs,
-            parse: ps,
-        })
+    *open = Some(OpenBlock {
+        syntect: key,
+        fence: fence_info.to_string(),
+        done,
+        lines,
+        highlight: hs,
+        parse: ps,
     });
     Some(out)
 }
 
-struct OpenBlock {
+/// The code block highlighted last. A renderer keeps it between chunks, so the
+/// lines already colored are not colored again.
+pub(crate) struct OpenBlock {
     syntect: u64,
     fence: String,
     done: String,
@@ -337,6 +345,25 @@ struct OpenBlock {
     parse: syntect::parsing::ParseState,
 }
 
-thread_local! {
-    static OPEN_BLOCK: std::cell::RefCell<Option<OpenBlock>> = const { std::cell::RefCell::new(None) };
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_comment_after_a_name_ends_in_every_script_language() {
+        for fence in ["js", "ts", "tsx", "html", "vue", "svelte", "qml"] {
+            let code = "<script>\nhandler /* one\n two */\n  .run();\nlet a /* b */ = 1;\n";
+            assert!(
+                syntax_highlight_raw(
+                    Some(get_syntect()),
+                    fence,
+                    code,
+                    CodeBefore::default(),
+                    &mut None
+                )
+                .is_some(),
+                "{fence}"
+            );
+        }
+    }
 }

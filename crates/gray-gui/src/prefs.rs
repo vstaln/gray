@@ -3,7 +3,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::{Keystroke, SharedString};
@@ -55,7 +55,7 @@ const fn command(
 
 pub const DENSITIES: [(&str, f32); 3] = [("Compact", 0.75), ("Normal", 1.), ("Roomy", 1.3)];
 
-pub const COMMANDS: [Command; 50] = [
+pub const COMMANDS: [Command; 52] = [
     command("main", "Open General chat", "", GIcon::Message),
     command("inbox", "Open Activity", "secondary-i", GIcon::Inbox),
     command("search", "Search", "secondary-k", GIcon::Search),
@@ -79,6 +79,7 @@ pub const COMMANDS: [Command; 50] = [
     ),
     command("theme", "Change theme", "", GIcon::Theme),
     command("changes", "Toggle changes", "secondary-d", GIcon::Columns),
+    command("live", "Toggle live work", "", GIcon::Eye),
     command(
         "browser",
         "Toggle browser",
@@ -120,6 +121,7 @@ pub const COMMANDS: [Command; 50] = [
     command("copy-chat", "Copy chat", "", GIcon::Copy),
     command("export-chat", "Export chat", "", GIcon::FileText),
     command("fork-chat", "Fork chat", "", GIcon::Branch),
+    command("move-chat", "Move chat to a folder", "", GIcon::Folder),
     command("jobs", "Background jobs", "", GIcon::Working),
     command(
         "background",
@@ -129,8 +131,8 @@ pub const COMMANDS: [Command; 50] = [
     ),
     command("accounts", "Switch account", "", GIcon::Account),
     command("spend", "Open Spend", "", GIcon::Chart),
-    command("usage", "Context used", "", GIcon::Chart),
-    command("limits", "Subscription usage", "", GIcon::Clock),
+    command("usage", "Context use", "", GIcon::Chart),
+    command("limits", "Subscription use", "", GIcon::Clock),
     command("stop", "Stop", "secondary-.", GIcon::Square),
     command(
         "reopen",
@@ -154,7 +156,7 @@ pub fn group(id: &str) -> usize {
     match id {
         "main" | "inbox" | "search" | "new" | "close" | "reopen" | "next-tab" | "previous-tab"
         | "next" | "previous" | "find" | "history" | "undo" | "copy-chat" | "export-chat"
-        | "fork-chat" | "steps" | "fold-steps" => 0,
+        | "fork-chat" | "move-chat" | "steps" | "fold-steps" => 0,
         "folder" | "model" | "effort" | "accounts" | "stash" | "stashed" | "stop" | "jobs"
         | "background" | "subagents" => 1,
         id if COMMANDS.iter().any(|c| c.id == id) => 2,
@@ -172,8 +174,8 @@ pub struct Shortcut {
 pub fn gray_home() -> PathBuf {
     std::env::var_os("GRAY_HOME").map_or_else(
         || {
-            std::env::var_os("HOME")
-                .map_or_else(|| PathBuf::from("."), PathBuf::from)
+            crate::user_home()
+                .unwrap_or_else(|| PathBuf::from("."))
                 .join(".gray")
         },
         PathBuf::from,
@@ -258,9 +260,10 @@ pub const KINDS: [(&str, &str, u8); 5] = [
     ("Other tools", "other_tools", model::OTHERS),
 ];
 
-pub const PIECES: [(&str, &str); 7] = [
+pub const PIECES: [(&str, &str); 8] = [
     ("Logo in empty chats", "logo"),
     ("Folder and branch", "folder"),
+    ("Your messages at the top of a chat", "prompt_bar"),
     ("Bookmark button", "bookmark"),
     ("New chat button", "new_tab"),
     ("Changed lines beside the tabs", "changed_lines"),
@@ -316,8 +319,9 @@ pub const AROUND: [Part; 6] = [
     part("status", "Status line"),
 ];
 
-pub const PANE: [Part; 5] = [
+pub const PANE: [Part; 6] = [
     fixed("changes", "Changes"),
+    fixed("live", "Live"),
     fixed("file", "File"),
     fixed("browser", "Browser"),
     fixed("jobs", "Jobs"),
@@ -355,6 +359,7 @@ fn defaults() -> Map<String, Value> {
             "status": true,
             "logo": true,
             "folder": true,
+            "prompt_bar": true,
             "bookmark": false,
             "new_tab": true,
             "changed_lines": true,
@@ -364,6 +369,11 @@ fn defaults() -> Map<String, Value> {
         "zoom": 100,
         "notify": true,
         "sound": false,
+        "notify_after": 0,
+        "isolate": false,
+        "editor": "auto",
+        "search": "duckduckgo",
+        "links": "gray",
         "warn_cold": true,
         "keep_awake": true,
         "loading_logo": true,
@@ -376,6 +386,7 @@ fn defaults() -> Map<String, Value> {
         "motion": true,
         "art": THEMED,
         "art_in_chats": "dimmed",
+        "art_every": "never",
         "style": "gray",
         "lines": false,
         "pane": {"side": "right"},
@@ -387,8 +398,9 @@ fn defaults() -> Map<String, Value> {
             "shown": true,
             "count": "left",
             "bar": true,
-            "limit": true,
-            "account": true,
+            "limit": false,
+            "account": false,
+            "amount": false,
             "resets": false,
             "limits": {},
         },
@@ -469,8 +481,7 @@ pub struct Prefs {
 
 impl Prefs {
     pub fn load() -> Result<Self, String> {
-        let mut own = read_object(&path())?;
-        modernise(&mut own);
+        let own = read_object(&path())?;
         let mut problem = None;
         let mut base = Map::new();
         if let Some(name) = own.get("look").and_then(Value::as_str) {
@@ -479,10 +490,7 @@ impl Prefs {
                 _ => Err(format!("There is no look called {name}.")),
             };
             match found {
-                Ok(look) => {
-                    base = look;
-                    modernise(&mut base);
-                }
+                Ok(look) => base = look,
                 Err(e) => problem = Some(e),
             }
         }
@@ -633,6 +641,17 @@ impl Prefs {
         Some(out)
     }
 
+    pub fn art_every(&self) -> (&'static str, Option<Duration>) {
+        let said = self.word(&["art_every"], &["never", "15 minutes", "hour", "day"]);
+        let minutes = match said {
+            "15 minutes" => Some(15),
+            "hour" => Some(60),
+            "day" => Some(24 * 60),
+            _ => None,
+        };
+        (said, minutes.map(|m| Duration::from_secs(m * 60)))
+    }
+
     pub fn art_fps(&self) -> f32 {
         let said = self.at(&["art_fps"]).as_f64().unwrap_or(15.);
         (said as f32).clamp(1., 60.)
@@ -666,7 +685,7 @@ impl Prefs {
 
     pub fn items(&self) -> Vec<String> {
         let listed = self.at(&["sidebar", "items"]).as_array();
-        let usual = ["main", "new", "search", "plugins"].map(|id| json!(id));
+        let usual = ["main", "inbox", "new", "search", "plugins"].map(|id| json!(id));
         let mut out: Vec<String> = Vec::new();
         for item in listed.map_or(&usual[..], Vec::as_slice) {
             let Some(item) = item.as_str().map(str::trim) else {
@@ -683,6 +702,53 @@ impl Prefs {
             out.extend(pages::all().into_iter().map(|p| p.id));
         }
         out
+    }
+
+    pub fn notify_after(&self) -> u64 {
+        self.at(&["notify_after"]).as_u64().unwrap_or_default()
+    }
+
+    pub fn search(&self) -> &'static str {
+        self.word(&["search"], &["duckduckgo", "google", "bing"])
+    }
+
+    pub fn editor(&self) -> &str {
+        self.at(&["editor"]).as_str().unwrap_or("auto")
+    }
+
+    pub fn meet_pages(&mut self) -> Result<(), String> {
+        let ids = |key: &str| -> Option<Vec<String>> {
+            Some(crate::actions::texts(&json!(
+                self.at(&["sidebar", key]).as_array()?
+            )))
+        };
+        let Some(mut items) = ids("items") else {
+            return Ok(());
+        };
+        let known = ids("known");
+        let mut met = known.clone().unwrap_or_default();
+        for page in pages::all() {
+            if met.contains(&page.id) {
+                continue;
+            }
+            if known.is_some() && !items.contains(&page.id) {
+                items.push(page.id.clone());
+            }
+            met.push(page.id);
+        }
+        if known.as_ref() == Some(&met) {
+            return Ok(());
+        }
+        let mut saved = Self::load()?;
+        saved.put(&["sidebar", "items"], Some(json!(items)));
+        saved.put(&["sidebar", "known"], Some(json!(met)));
+        write_object(&path(), &saved.own)?;
+        *self = saved;
+        Ok(())
+    }
+
+    pub fn links_here(&self) -> bool {
+        self.word(&["links"], &["gray", "browser"]) == "gray"
     }
 
     pub fn order(&self, area: &str, parts: &[Part]) -> Vec<String> {
@@ -875,16 +941,6 @@ pub fn colors_key(dark: bool) -> &'static str {
     if dark { "dark_colors" } else { "light_colors" }
 }
 
-fn modernise(map: &mut Map<String, Value>) {
-    let Some(open) = map.remove("open_steps").and_then(|v| v.as_bool()) else {
-        return;
-    };
-    for key in ["thinking", "tools"] {
-        map.entry(key)
-            .or_insert_with(|| json!(if open { "open" } else { "folded" }));
-    }
-}
-
 fn put(map: &mut Map<String, Value>, at: &[&str], value: Option<Value>) {
     match at {
         [] => {}
@@ -936,7 +992,7 @@ pub fn stamps() -> Vec<(PathBuf, Option<SystemTime>)> {
 
 pub fn command_stamps() -> Vec<(PathBuf, Option<SystemTime>)> {
     let dir = gray_home().join("plugins");
-    let mut files = vec![dir.join("lock.json")];
+    let mut files = vec![dir.join("lock.json"), gray_home().join("mcp.json")];
     for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
         let path = entry.path();
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");

@@ -1,14 +1,30 @@
 # Changelog
 
-## [Unreleased]
-
-## [0.3.0] - 2026-12-25
+## [0.3.0] - Unreleased
 
 ### Added
-- **A desktop app for Linux and macOS.** Chats with tabs and split panes, subagents, goals, routines, a Changes pane for staging and committing, and chats that work in their own Git worktree. The macOS app is not signed by Apple; the README says how to open it.
+- **A desktop app for Linux, macOS and Windows.** Chats with tabs and split panes, subagents, goals, routines, a Changes pane for staging and committing, and chats that work in their own Git worktree. The macOS app is not signed by Apple; the README says how to open it.
+- **Open as many tabs as you like in the desktop app.** Opening a chat no longer replaces the one you were reading. Settings, Plugins, Search and pages such as Routines are tabs too: they stay open when you go elsewhere and come back after a restart. Ctrl+K still opens the quick search.
+- **A small window in the corner of the desktop app** shows a subagent at work, pictures or a background job. Drag or flick it and it settles in the nearest corner. "Keep in a corner" is on enlarged pictures, on picture files and on each background job.
+- **Videos, music, PDFs and 3D models open inside the desktop app.** Click one in a reply and it plays in the browser pane, `.glb` and `.vrm` models included. This needs Chrome, Chromium, Edge or Brave; without one, they open in their own app as before. HTML files have "Open as a page" in the right-click menu, and a picture in the side pane zooms with the scroll wheel or a click, moves when dragged, and has an Enlarge button.
+- **The first message of a chat eases in** in the desktop app. It rises from the message box while the logo un-draws and the wallpaper dims. Turn off Motion to skip it.
+- **Subscription plugins can let the vendor's own agent run the turn.** Its steps show up in Gray as they happen, `tool/before` hooks and narrowed grants apply to its tools, and `kit` works in its shell. `--max-cost-usd` and `--max-requests` count each of its steps. The Claude and Antigravity plugins use this and need this version of Gray.
+- **Chats on another machine offer the same providers as this computer** in the desktop app. Pick a model that is not set up there and Gray installs its plugin and connects it, or asks for the key, which you can copy from this computer. Subscription logins are never copied.
+- **Closing the desktop app no longer stops background jobs.** A chat that waits for one stays running, picks up the result and carries on. Open the app again to follow it. A job that never ends, such as a dev server, keeps running until you stop it.
+- **Plugin pages can open the terminal** with a `terminal` action, for setup that asks questions.
+- **More settings in the desktop app:** the editor files open in, how long a reply must take before you are notified, new chats that start in a worktree, and keeping the cache warm in idle chats.
+- **Gray picks up updates when idle.** An updated desktop app restarts once work finishes. If only the CLI changes, the app replaces its worker without closing the window. The terminal keeps your unsent draft across the restart.
+- **Ask a side question with `/btw` while Gray works.** With the essentials plugin enabled, the answer appears separately and stays out of the main conversation.
+- **The wallpaper can switch to another one** every 15 minutes, hour or day in the desktop app. Settings > Appearance has the choice.
+- **Right-click a file or link in a reply** in the desktop app to open it, open its folder, add it to your message or copy its path or address.
 - **Steps in the desktop app fold into one line that says what was done**, like `2 thoughts, 5 commands, 3 files read`. It opens in place, and a finished reply shows the same counts as icons; point at them for the full sentence. Tools are folded by default, and Settings can list them instead.
-- **Files named in a reply are links in the desktop app.** A name in code quotes that exists in the chat's folder or in Downloads gets its icon. Code, text and pictures open in the side pane, at the line if one was given, and videos, music and documents open in their own app.
+- **Files named in a reply are links in the desktop app,** in plain text and in code quotes. A name is looked for in the chat's folder, in every folder the same reply mentions and in Downloads. Code, text and pictures open in the side pane, at the line if one was given, and Office documents open in their own app.
 - **The desktop app shows which files a reply changed** and can undo them after asking.
+- **Watch Gray write and run things in the side pane** of the desktop app. The Live tab follows the file or script while it is being written, then its output. Each step has a button that opens the file it changed, its page or its script there.
+- **Web links in replies open in the side pane** of the desktop app when Chrome, Chromium, Edge or Brave is installed. Settings can send them to your own browser instead.
+- **Choose what the desktop app's browser pane searches with:** DuckDuckGo, Google or Bing.
+- **Context size is a slider** in the desktop app. Click the context meter to set how much a chat holds before it is compacted.
+- **Go through your messages in a chat** in the desktop app. The line above it names the message you are reading the reply to, with buttons for the previous and next one.
 - **Snooze a chat in the desktop app** until later today, tomorrow or next week.
 - **Set a half-written message aside with Ctrl+S** and bring it back later, even after a restart.
 - **Open a project or file in your editor,** and add selected command output to your message.
@@ -33,7 +49,7 @@
 - **A project can have a setup command for new worktrees,** such as `pnpm install`. Set it from a chat's right-click menu or the palette under "Worktree setup command…". The desktop app runs it before the first message is sent, and Skip stops waiting for it.
 - **Mermaid diagrams in replies are drawn in the desktop app,** in the colours of the theme. Choose Source under a diagram to read and copy its text.
 - **The desktop app says what a monitor is watching.** A count of background jobs sits above the message box. Click it for each description, running time and output, and a Stop button.
-- **See what your chats would cost in the desktop app.** Settings > Spend, or `/spend`, adds up tokens and an estimate at API prices by day, model and account, for 7, 30 or 90 days or all of it. It says how much of that a subscription covered, and shows a year of use. Which account paid is only known for turns from this version on.
+- **See what your chats would cost in the desktop app.** Settings > Spend, or `/spend`, adds up tokens and an estimate at API prices by day, model and account, for 7, 30 or 90 days or all of it. It says how much of that a subscription covered, and shows a year of use. Every request is counted as it finishes, for every model, so a reply that was stopped or a subagent that was killed still shows up, and each request is priced with its own long-prompt and one-hour cache rates. Which account paid is only known for turns from this version on.
 - **The hexagons in the desktop app move.** Gauges fill in when they appear and drift while they load, the effort dial drifts faster the higher it is set, and the Effort and Model menus rise into place. Turn it off with "Motion" in Settings > Appearance. It also stops when the computer asks for less motion.
 - **New words fade in as a reply is written,** and light passes over the line that says what the model is doing.
 - **Changing the theme spreads across the window in hexagons** from where you clicked.
@@ -53,18 +69,15 @@
 - **Plugins have their own page in the desktop app.** Open a plugin to sign in, switch accounts, see what is left of your usage and change its settings. A plugin made of several parts has a switch for each.
 - **A reply in the terminal ends with the files it changed,** and `/undo` puts them back.
 - **Links in replies have an icon.** Known sites such as GitHub show their logo, other sites a globe, and links to files the same icon as file names.
+- **The desktop app shows what is left of your subscription** as a logo and a bar beside the message box. Right-click it to add the amount, account, limit or reset time.
 
 ### Changed
-- **The desktop app does about half the drawing work while a chat is busy.**
-- **Gray does less work while it waits.** Open dialogs and the terminal redraw only when something changed, and the desktop app no longer reads files or runs Git while it draws the Changes pane.
+- **Gray does less work while it waits.** Open dialogs and the terminal redraw only when something changed.
 - **Each turn starts and ends with less disk and Git work.** A turn that runs no tool no longer records an undo point, so `/undo` cannot take back edits you made by hand during it.
 - **`gray -c` and `gray sessions list` skip chats of other folders sooner.** With 10,900 saved chats the list took 39 ms instead of 124 ms.
 - **Claude, Gemini, DeepSeek and GLM models on Neon's AI Gateway answer about a second sooner** in a new chat, because Gray no longer tries the wrong address first.
 - **A shared ChatGPT plan that has reached its limit stops at once.** Gray used to retry for about a minute.
-- **Commands that sign in to a provider open Settings > Accounts in the desktop app.** They used to send you to the terminal.
 - **`/copy` works without a clipboard tool.** It copies through the terminal, also inside tmux.
-- **The line above a finished reply in the desktop app is shorter.** Icons with counts replace the long sentence, which shows when you point at them. The cache miss note is quieter and rounds the cost to cents.
-- **The usage limit card in the desktop app matches the rest of Gray.** It is a flat panel with a hexagon gauge that fills until the limit resets.
 - **Failed commands are reported to the model as errors.** A non-zero exit, a kill or a timeout used to be marked as a successful call, with only the text saying otherwise. A search that finds nothing, a `diff` that finds a difference and a `test` that is false are answers and stay successful, also inside a pipe. The chat shows them as before.
 - **Wrong arguments to `bash` say what is accepted.** `timeout: 0` used to become one second, and unknown arguments were dropped without a word.
 - **A long line without a line break is no longer labelled "no output".**
@@ -74,14 +87,14 @@
 - **Less waiting around each request.** Gray no longer waits for the disk or a slow plugin before it sends a message, and it reuses its connection to the model between steps. After a power cut, the last moments of a chat can be missing.
 - **A `bash` timeout given in milliseconds is read as milliseconds.** `120000` used to become an hour. The result says how it was read.
 - **Subagents stopped by a usage limit continue as soon as any account is free,** instead of checking every 15 minutes.
-- **Subagents in the desktop app show their model's logo,** in the list and in the side panel.
 - **`/continue` stays in the same chat.** Earlier messages remain on screen, but only a short note is sent to the model from then on. In a blank chat it reopens the chat it continues. Needs the matching essentials plugin.
 - **Running commands are easier to read.** A script is titled by the command it runs instead of the file it writes first, and a command that only writes a file reads `Wrote notes.md`. Live output sits behind a thin line in a lighter gray, and long times read `18m 40s` instead of `1120.8s`. The speed is hidden while a command runs, because the model is not writing then.
+- **A subagent's report sits in its own box in the desktop app,** in slightly smaller, grayer text, so it no longer looks like Gray's own reply. Click its header to fold it.
 - **Long chat lists and large chats open much faster.** Saved chat summaries are kept between runs instead of being read again from every file, and runs started by subagents are skipped after their first line.
 - **Ctrl+B moves running commands to the background.** The turn carries on at once, and you hear when the command ends. `/jobs` now shows the command itself, opens its live output with enter and stops it with `u`.
 - **`gray --bare` stops a command after 300 seconds unless it asks for longer.** There was no limit before, so one stuck command could hang a whole run.
 - **Shortened output keeps more of the beginning.** One third now comes from the start and two thirds from the end, instead of one tenth and nine tenths, so first errors stay visible.
-- **Images are saved as files next to the session, not as text inside it.** Each picture, video or audio clip goes into `~/.gray/sessions/<id>.media/` once, and the log points at it. Logs with images inside still open, and pruning a session deletes its media. Versions up to 0.2.63 cannot show images from logs written by this version.
+- **Images are saved as files next to the session, not as text inside it.** Each picture, video or audio clip goes into `~/.gray/sessions/<id>.media/` once, and the log points at it. Logs with images inside still open, and pruning a session deletes its media. Versions up to 0.2.62 cannot show images from logs written by this version.
 - **`gray sessions list` stops reading once it has enough sessions.** It used to read every saved session before applying `--limit`. It now also leaves out sessions started by subagents, `-p` runs and other tools, as the resume picker does.
 - **`gray --bare` says `bare` on the home screen,** where the plugin count normally is.
 - **One-shot runs start faster.** Plugins that must be running at launch start together instead of one after another, and gray reads only the price fields it uses from the model catalog. Time before the first request went from about 285 ms to 236 ms with plugins, and from 82 ms to 47 ms with `--bare`.
@@ -93,18 +106,24 @@
 - **The voice waveform is mirrored and has twice the detail.** It fades at both ends and glows brighter the louder you speak. With text already in the input box, it gets its own row below the text instead of being squeezed against the edge.
 
 ### Fixed
+- **The limit card names the provider that hit the limit** and gives its reset time to the second. Before, switching models afterwards could rename it.
+- **The desktop app can ask you for a secret.** An agent that needs an API key now gets a box you type it into, with a choice to save it or keep it for this session. Before, the question had no box or was refused.
+- **Hiding secrets no longer breaks ordinary code.** Only the value is replaced, so quotes, commas and brackets around it stay, and code such as `token: String` or `config.api_key` is left alone.
+- **Resizing the terminal no longer leaves duplicate progress lines** when the window quickly returns to its original size.
+- **Long shell commands work on Windows.** Commands over about 32 KB failed to start, and some shorter ones arrived cut off. They now reach Git Bash whole.
+- **`--stdio` exits on Windows when its input closes.** With plugins loaded it used to hang.
+- **Adding an account has a button.** Each provider in Settings > Accounts ends with Add account, which asks for a name and starts the sign-in. It was hidden in a menu and left a half-typed command in the terminal. Connect another provider opens the list of ones you haven't connected.
+- Signing in to an account happens in a window in the app, which opens the page in your browser, takes a code if there is one and says when the account is connected. The terminal panel has a close button.
+- **`/cd` moves the chat itself.** In the app it opens a folder picker, or takes a path, and the chat carries on in the new folder. It no longer asks you to quit Gray and paste a command.
+- **Chats on an API key no longer show a subscription's limits.** A reopened or followed chat could show Devin's usage when Devin offered a model with the same name.
+- **Settings saved by PowerShell or Notepad load.** Both can add an invisible marker to the start of a file or save it as UTF-16, and Gray ignored such `config.json`, theme, keybinding and `AGENTS.md` files.
+- **Images open from Git Bash paths on Windows.** `/c/...` and `/tmp/...` now work, as well as `C:\...`.
+- **Subagents start on Windows when Gray is not on `PATH`.** Plugins are now told which Gray started them.
+- **Background job notices on Windows can be used as written.** The stop command and log path now work inside Git Bash.
+- **Two messages in one Gemini reply no longer run together.** Providers that come from a plugin now get a blank line between them, as the built-in ones do.
 - **`/redo` works right after you resume a chat.** It used to say there was nothing to redo until you had sent a message.
-- **Typing no longer answers a question that appears in the desktop app.** The next space could press the first option, even Allow on a permission request. What you were typing stays in the message box.
-- **A picture that cannot be found says so** in the desktop app instead of leaving a gap.
-- **You can type your own answer on a question card** in the desktop app.
-- **Pictures on your computer show in replies** in the desktop app. They used to leave an empty gap.
-- **Changing the model of a reopened chat before sending keeps the conversation** in the desktop app. The model used to start with none of it.
-- **Retry warns before sending a large chat that is no longer cached** in the desktop app, as a new message does.
-- **A failed reply offers Retry** in the desktop app, and a reached limit offers Change model.
-- **Diffs in the desktop app use your code text size.** They were drawn smaller than other code.
 - **Commands that leave a program running no longer hold up the reply for 30 seconds.**
 - **A message sent with no model connected goes back to the message box,** and Stop returns queued messages in the order you sent them.
-- **Find goes to the right message in very long chats** in the desktop app.
 - **Very long provider errors show what the provider said** instead of only the status code.
 - **`/plugin install` refuses plugins from unverified addresses.**
 - **Parallel Bash commands no longer race to set the next working directory.** A single command still remembers `cd`. In `--bare`, every command starts in the original directory.
@@ -140,6 +159,7 @@
 - **Programs that drive Gray over stdio get one final result for every request,** including commands and empty prompts sent during a turn.
 - **Stdio clients are told when a compaction ends without a summary,** with a `compact_skipped` row, instead of waiting for ever.
 - **`gray update` no longer says "updated" when the installer could not be downloaded.** It reports the error instead.
+- **Compacting on a Codex plan no longer re-reads the whole chat without the cache.** Codex caches one thread at a time, so the summary is now asked for on the chat's own thread, between steps, instead of beside it.
 - **A cache miss after compaction is labeled as one.** It used to say the history was rewritten.
 
 ### Removed

@@ -26,7 +26,7 @@ pub struct RelayIntent {
 
 pub type Intents = Arc<Mutex<HashMap<String, RelayIntent>>>;
 
-fn client_gone(s: &std::net::TcpStream) -> bool {
+pub(crate) fn client_gone(s: &std::net::TcpStream) -> bool {
     if s.set_nonblocking(true).is_err() {
         return false;
     }

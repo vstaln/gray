@@ -215,6 +215,7 @@ async fn run() -> anyhow::Result<()> {
         None
     };
 
+    let borrows = gray::config::borrows(&cli);
     let mut config = Config::resolve(&cli)?;
     if let Some(provider) = cli.provider.as_deref()
         && let Err(e) = gray::setup::select_cli_provider(
@@ -226,6 +227,9 @@ async fn run() -> anyhow::Result<()> {
     {
         eprintln!("error: {e:#}");
         std::process::exit(1);
+    }
+    if borrows {
+        gray::config::borrow_connection(&config);
     }
     if let Some(mode) = cli.dump_models {
         match serde_json::to_string_pretty(&gray::setup::dump_model_catalog_json(&config, mode)) {
@@ -264,12 +268,13 @@ async fn run() -> anyhow::Result<()> {
             .as_ref()
             .and_then(|r| r.as_deref())
             .or(cli.session.as_deref());
-        return Box::pin(gray::stdio::run_stdio_mode(
+        let result = Box::pin(gray::stdio::run_stdio_mode(
             &mut config,
             resume_last,
             session_arg,
         ))
         .await;
+        exit_after_print(result);
     }
 
     if let Some(cmd) = cli.command {

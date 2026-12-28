@@ -161,6 +161,10 @@ fn env_opted_out() -> bool {
         || std::env::var("GRAY_AUTO_UPDATE").as_deref() == Ok("0")
 }
 
+pub(crate) fn enabled() -> bool {
+    !env_opted_out() && crate::setup::auto_update_enabled()
+}
+
 pub(crate) async fn maybe_run(bare: bool) -> Option<Outcome> {
     let stamp = due_stamp(bare)?;
     let _lock = crate::update::try_acquire_update_lock()?;
@@ -206,10 +210,10 @@ pub(crate) async fn maybe_run(bare: bool) -> Option<Outcome> {
 }
 
 fn due_stamp(bare: bool) -> Option<PathBuf> {
-    if bare || env_opted_out() || cfg!(debug_assertions) || env!("CARGO_PKG_VERSION") == "0.0.0" {
+    if bare || cfg!(debug_assertions) || env!("CARGO_PKG_VERSION") == "0.0.0" {
         return None;
     }
-    if !crate::setup::auto_update_enabled() {
+    if !enabled() {
         return None;
     }
     let stamp = stamp_path()?;

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::hash::{BuildHasher, DefaultHasher, Hash, Hasher, RandomState};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -16,8 +16,10 @@ use crate::model::text_of;
 
 pub const NOT_YET: &str = "This does not work yet for chats on another machine.";
 const SPEAKS: u64 = 1;
+pub static OFF: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 const GREETING: Duration = Duration::from_secs(20);
 const ANSWER: Duration = Duration::from_secs(90);
+#[cfg(unix)]
 const LONGEST_SOCKET: usize = 104;
 const SPARE: usize = 3;
 const TRIES: usize = 4;
@@ -36,6 +38,10 @@ pub fn split(path: &Path) -> Option<(String, PathBuf)> {
     let text = text.trim_start_matches('/');
     let (machine, rest) = text.split_once('/').unwrap_or((text, ""));
     proper(machine).then(|| (machine.to_string(), PathBuf::from(format!("/{rest}"))))
+}
+
+pub fn machine(path: &Path) -> Option<String> {
+    split(path).map(|(machine, _)| machine)
 }
 
 pub fn far(path: &Path) -> bool {
@@ -135,7 +141,7 @@ fn place() -> Option<String> {
 }
 
 pub fn ssh(machine: &str) -> Command {
-    let mut ssh = Command::new("ssh");
+    let mut ssh = crate::command("ssh");
     ssh.arg("-T");
     for option in [
         "BatchMode=yes",
@@ -157,7 +163,7 @@ pub fn ssh(machine: &str) -> Command {
 
 pub fn hang_up(machine: &str) {
     let Some(path) = sharing() else { return };
-    let _ = Command::new("ssh")
+    let _ = crate::command("ssh")
         .args(["-o", &path, "-O", "exit", "--", machine])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -260,6 +266,9 @@ impl Line {
         };
         if !proper(machine) {
             return Err(failed(format!("{machine} is not a machine name.")));
+        }
+        if lock(&OFF).contains(machine) {
+            return Err(failed(format!("{machine} is not running.")));
         }
         let mut child = ssh(machine)
             .arg(attach())
@@ -442,6 +451,7 @@ pub fn ask(machine: &str, asked: &Value) -> Result<Value, Problem> {
         if let Some(answer) = line.ask(asked) {
             break answer;
         }
+        let env_id = line.greeting["env_id"].take();
         let boot = line.greeting["boot"].take();
         line = loop {
             if left == 0 {
@@ -449,6 +459,17 @@ pub fn ask(machine: &str, asked: &Value) -> Result<Value, Problem> {
             }
             left -= 1;
             match Line::open(machine) {
+                Ok(new)
+                    if !env_id.is_null()
+                        && !new.greeting["env_id"].is_null()
+                        && new.greeting["env_id"] != env_id =>
+                {
+                    return Err(Problem {
+                        text: format!("The computer at {machine} changed identity."),
+                        lasting: true,
+                        cure: None,
+                    });
+                }
                 Ok(new) if once && new.greeting["boot"] != boot => return Err(lost()),
                 Ok(new) => break new,
                 Err(problem) if !once => return Err(problem),
