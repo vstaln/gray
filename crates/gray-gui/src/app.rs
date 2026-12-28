@@ -28,7 +28,7 @@ use crate::find::Find;
 use crate::flash;
 use crate::follow::{self, Relay};
 use crate::git;
-use crate::grid::{Grid, SLOTS, Way};
+use crate::grid::{Grid, Parked, SLOTS, Way};
 use crate::icons::{self, GIcon};
 use crate::jobs::Jobs;
 use crate::leaves::Leaf;
@@ -573,6 +573,8 @@ pub struct Gray {
     pub pointed: Option<(usize, usize)>,
     pub talks: [Talk; SLOTS],
     pub grid: Grid,
+    pub parked: Vec<Parked>,
+    pub staying: bool,
     pub split: Option<(usize, Way)>,
     pub at: usize,
     pub home: bool,
@@ -592,7 +594,7 @@ pub struct Gray {
     pub fronted: usize,
     pub tab_scroll: ScrollHandle,
     pub apart: bool,
-    swap: bool,
+    pub swap: bool,
     pub main: Option<String>,
     making: Option<usize>,
     pub archived: BTreeSet<String>,
@@ -1064,6 +1066,8 @@ impl Gray {
             convs: Vec::new(),
             talks,
             grid: Grid::of(0),
+            parked: Vec::new(),
+            staying: false,
             split: None,
             pointed: None,
             at: 0,
@@ -2637,7 +2641,22 @@ impl Gray {
         .detach();
     }
 
+    pub fn spare(&self, key: usize) -> bool {
+        self.known(key).is_some_and(|c| {
+            c.blank()
+                && c.bare()
+                && c.drawer.is_none()
+                && self.making != Some(c.key)
+                && self.draft(&c.slot()).is_empty()
+        })
+    }
+
     pub fn show(&mut self, side: usize, key: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let staying = std::mem::take(&mut self.staying);
+        if side == 0 && !staying && self.regroup(key, window, cx) {
+            return;
+        }
+        self.unpark(key);
         self.keys += 1;
         let used = self.keys;
         self.at = side;
@@ -2652,13 +2671,7 @@ impl Gray {
         let apart = std::mem::take(&mut self.apart);
         let swap = std::mem::take(&mut self.swap);
         if side == 0 {
-            let spare = self.known(before).is_some_and(|c| {
-                c.blank()
-                    && c.bare()
-                    && c.drawer.is_none()
-                    && self.making != Some(c.key)
-                    && self.draft(&c.slot()).is_empty()
-            });
+            let spare = self.spare(before);
             let at = self.tabs.iter().position(|k| *k == before && before != key);
             match (self.tabs.contains(&key), at) {
                 (false, Some(at)) if !apart && (spare || swap) => self.tabs[at] = key,
@@ -2682,8 +2695,10 @@ impl Gray {
         let shown = self.talks.each_ref().map(|t| t.key);
         let drafts = &self.drafts;
         let tabs = &self.tabs;
+        let parked = &self.parked;
         self.convs.retain(|c| {
             shown.contains(&c.key)
+                || parked.iter().any(|p| p.holds(c.key))
                 || tabs.contains(&c.key)
                 || c.engine.is_some()
                 || !c.bare()
@@ -5574,6 +5589,7 @@ impl Gray {
                 };
                 let front = self.front();
                 self.tabs.remove(at);
+                self.unpark(key);
                 let near = self.tabs.get(at).or(self.tabs.last()).copied();
                 if let Some(leaf) = self.leaf_of(key).cloned() {
                     self.drop_leaf(&leaf);
@@ -5590,8 +5606,11 @@ impl Gray {
                     self.closed.retain(|c| *c != id);
                     self.closed.push(id);
                 }
-                if self.talks[0].key == key && self.grid.many() {
-                    self.close_side(0, window, cx);
+                if let Some(side) = self.side_of(key).filter(|_| self.grid.many()) {
+                    self.close_side(side, window, cx);
+                    if front == key {
+                        return self.save_window(cx);
+                    }
                 } else if self.talks[0].key == key {
                     let (left, right) = self.tabs.split_at(at);
                     let next = (right.iter().chain(left.iter().rev()).copied())
@@ -5628,8 +5647,9 @@ impl Gray {
                     }
                 }
                 self.tabs.retain(|k| *k == keep);
+                self.parked.clear();
                 self.leaves.retain(|l| l.0 == keep);
-                if self.front() != keep {
+                if self.front() != keep || self.talks[0].key != keep {
                     if let Some(side) = self.side_of(keep) {
                         self.close_side(side, window, cx);
                     }

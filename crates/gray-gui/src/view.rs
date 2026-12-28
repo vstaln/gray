@@ -1692,7 +1692,12 @@ impl Gray {
         for key in self.tabs_shown() {
             let conv = self.known(key);
             let active = ahead == key;
-            let rest = if active { ink.page } else { ink.side };
+            let shown = self.leaf().is_none() && self.side_of(key).is_some();
+            let rest = match (active, shown) {
+                (true, _) => ink.page,
+                (false, true) => ink.hover,
+                _ => ink.side,
+            };
             let over = if active { ink.page } else { ink.hover };
             let session_id = conv.and_then(|c| c.session.clone());
             let mark = session_id.as_ref().and_then(|id| self.mark(id, &ink));

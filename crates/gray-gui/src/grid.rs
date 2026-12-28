@@ -50,6 +50,35 @@ pub struct Grid {
 }
 
 #[derive(Clone)]
+pub struct Parked {
+    grid: Grid,
+    keys: [usize; SLOTS],
+}
+
+impl Parked {
+    pub fn holds(&self, key: usize) -> bool {
+        self.grid.slots().any(|slot| self.keys[slot] == key)
+    }
+
+    fn drop(&mut self, key: usize, tabs: &[usize]) {
+        let Some(mut slot) = self.grid.slots().find(|s| self.keys[*s] == key) else {
+            return;
+        };
+        if slot == 0 {
+            let heir = |s: &usize| *s != 0 && tabs.contains(&self.keys[*s]);
+            let Some(heir) = self.grid.slots().find(heir) else {
+                self.grid = Grid::of(0);
+                return;
+            };
+            self.grid.swap(0, heir);
+            self.keys.swap(0, heir);
+            slot = heir;
+        }
+        self.grid.remove(slot);
+    }
+}
+
+#[derive(Clone)]
 struct Edge {
     lane: Option<usize>,
     at: usize,
@@ -220,6 +249,68 @@ impl Gray {
         }
     }
 
+    pub fn unpark(&mut self, key: usize) {
+        for parked in &mut self.parked {
+            parked.drop(key, &self.tabs);
+        }
+        self.parked.retain(|p| p.grid.many());
+    }
+
+    pub fn regroup(&mut self, key: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let before = self.talks[0].key;
+        if before == key {
+            return false;
+        }
+        let gone = |k: &usize| self.known(*k).is_none();
+        let lost: Vec<usize> = self.parked.iter().flat_map(|p| p.keys).collect();
+        for key in lost.into_iter().filter(gone).collect::<Vec<_>>() {
+            self.unpark(key);
+        }
+        let found = self.parked.iter().find(|p| p.holds(key)).cloned();
+        let spare = self.spare(before);
+        let replaced = !self.apart && (spare || self.swap) && !self.tabs.contains(&key);
+        if found.is_none() && replaced {
+            return false;
+        }
+        if self.grid.many() {
+            let mut left = Parked {
+                grid: self.grid.clone(),
+                keys: self.talks.each_ref().map(|t| t.key),
+            };
+            if spare {
+                left.drop(before, &self.tabs);
+            }
+            for slot in self.grid.slots().filter(|s| *s != 0).collect::<Vec<_>>() {
+                self.vacate(slot);
+            }
+            if left.grid.many() {
+                self.parked.push(left);
+            }
+        }
+        let Some(Parked { grid, keys }) = found else {
+            return false;
+        };
+        let rest: Vec<usize> = grid.slots().filter(|s| *s != 0).collect();
+        for slot in &rest {
+            self.talks[*slot].key = keys[*slot];
+            self.talks[*slot].rows.clear();
+        }
+        self.staying = true;
+        self.show(0, keys[0], window, cx);
+        self.grid = grid;
+        for slot in &rest {
+            self.show(*slot, keys[*slot], window, cx);
+        }
+        for slot in rest.into_iter().chain([0]).filter(|s| keys[*s] != key) {
+            self.reread(keys[slot], cx);
+        }
+        self.at = self.side_of(key).unwrap_or(0);
+        self.painted = (0., 0., false);
+        self.refocus(window, cx);
+        self.sync(cx);
+        true
+    }
+
     pub fn close_side(&mut self, slot: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(heir) = self.grid.slots().find(|s| *s != slot) else {
             return;
@@ -234,6 +325,7 @@ impl Gray {
         self.grid.swap(0, heir);
         self.vacate(heir);
         self.apart = true;
+        self.staying = true;
         self.show(0, key, window, cx);
     }
 
@@ -292,12 +384,14 @@ impl Gray {
                     None => Some(slot),
                 };
                 if let Some(into) = into {
+                    self.staying = into == 0;
                     match (key, id) {
                         (Some(key), _) => self.put(into, key, window, cx),
                         (None, Some(id)) if into == 0 => self.act(Act::Open(id), window, cx),
                         (None, Some(id)) => self.show_session(into, &id, window, cx),
                         (None, None) => {}
                     }
+                    self.staying = false;
                     if self.talks[into].key == 0 {
                         self.vacate(into);
                     }
