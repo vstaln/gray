@@ -258,7 +258,25 @@ fn send(machine: &str) -> Result<bool, String> {
     Ok(run(command, &program)?.status.success())
 }
 
-fn nearby(text: &str) -> bool {
+pub fn add_plugin(machine: &str, name: &str) -> Result<(), String> {
+    let name = crate::remote::quote(name);
+    let out = script(
+        machine,
+        &format!("gray plugin install {name} </dev/null >&2\n"),
+    )?;
+    match out.status.success() {
+        true => Ok(()),
+        false => Err(last(&out)),
+    }
+}
+
+pub fn saved_key(id: &str) -> Option<String> {
+    let text = std::fs::read_to_string(prefs::gray_home().join("auth.json")).ok()?;
+    let saved: Value = serde_json::from_str(&text).ok()?;
+    saved[id].as_str().map(str::to_string)
+}
+
+pub fn nearby(text: &str) -> bool {
     ["127.0.0.1", "localhost", "[::1]"]
         .iter()
         .any(|own| text.contains(own))

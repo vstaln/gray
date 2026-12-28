@@ -83,7 +83,7 @@ fn account_name(typed: &str, taken: &[String]) -> Result<String, String> {
     Ok(name)
 }
 
-fn rows(value: &Value) -> impl Iterator<Item = &Value> {
+pub fn rows(value: &Value) -> impl Iterator<Item = &Value> {
     value.as_array().into_iter().flatten()
 }
 

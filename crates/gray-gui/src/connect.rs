@@ -1,10 +1,14 @@
+use std::path::Path;
+
 use gpui_kit::*;
 use serde_json::{Value, json};
 
+use crate::accounts::rows;
 use crate::app::{Act, Choice, Gray, Kinds, plainly, reading_dir};
 use crate::engine::query;
 use crate::icons::GIcon;
 use crate::model::text_of;
+use crate::{mend, remote};
 
 pub const OFFERS: &str = "offers";
 
@@ -20,9 +24,65 @@ pub struct Joining {
     name: String,
     link: Option<String>,
     base: Option<String>,
+    model: Option<String>,
     ask: Ask,
     doing: bool,
     wrong: Option<String>,
+}
+
+fn kin(id: &str) -> &str {
+    match id.split_once(':') {
+        Some((plugin, provider)) if plugin != "custom" => provider,
+        _ => id,
+    }
+}
+
+fn listed(catalog: &Value, id: &str) -> Option<String> {
+    ["providers", "offers"]
+        .iter()
+        .filter_map(|part| catalog[part].as_array())
+        .flatten()
+        .map(|p| text_of(p, "id"))
+        .find(|there| kin(there) == kin(id))
+}
+
+fn set_up(
+    dir: &Path,
+    id: &str,
+    known: Option<String>,
+    mut row: Value,
+    lists: bool,
+) -> Result<Value, String> {
+    let mut there = known;
+    if there.is_none()
+        && kin(id) != id
+        && let Some((machine, _)) = remote::split(dir)
+        && let Some((plugin, _)) = id.split_once(':')
+    {
+        mend::add_plugin(&machine, plugin)?;
+        let (_, answers) = query(dir, &[json!({"type": "list_models"})])?;
+        there = answers.first().and_then(|a| listed(&a["catalog"], id));
+    }
+    let there = there.unwrap_or_else(|| id.to_string());
+    if !row["provider"].is_null() {
+        row["provider"] = json!(there);
+    }
+    let mut asks = vec![row];
+    if lists {
+        asks.push(json!({"type": "list_models"}));
+    }
+    let (_, mut answers) = query(dir, &asks)?;
+    if answers.is_empty() {
+        return Err("Gray gave no answer".into());
+    }
+    let mut said = answers.remove(0);
+    if let Some(list) = answers.first_mut() {
+        said["catalog"] = list["catalog"].take();
+    }
+    if said["provider"].is_null() {
+        said["provider"] = json!(there);
+    }
+    Ok(said)
 }
 
 fn choice(icon: GIcon, title: String, act: Act) -> Choice {
@@ -39,6 +99,81 @@ impl Gray {
     pub fn offers(&self) -> impl Iterator<Item = &Value> {
         let offers = self.catalog["offers"].as_array().into_iter().flatten();
         offers.filter(|o| !self.providers().any(|p| p["id"] == o["id"]))
+    }
+
+    pub fn lent(&self) -> impl Iterator<Item = &Value> {
+        let own = self.machines.own["providers"].as_array();
+        let away = self.machines.catalog_of.is_some() && self.catalog.is_object();
+        own.filter(|_| away).into_iter().flatten().filter(|p| {
+            let id = text_of(p, "id");
+            let full = |p: &Value| p["models"].as_array().is_some_and(|m| !m.is_empty());
+            p["connected"] == true
+                && full(p)
+                && !mend::nearby(&id)
+                && !self
+                    .providers()
+                    .any(|q| full(q) && kin(&text_of(q, "id")) == kin(&id))
+        })
+    }
+
+    pub fn load_own(&mut self, cx: &mut Context<Self>) {
+        let task = cx
+            .background_executor()
+            .spawn(async { query(&crate::app::home(), &[json!({"type": "list_models"})]) });
+        cx.spawn(async move |this, cx| {
+            let said = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Ok((_, mut answers)) = said
+                    && let Some(answer) = answers.last_mut()
+                {
+                    this.machines.own = answer["catalog"].take();
+                }
+                this.refresh_open_picker(cx);
+                this.snapshot(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn bring_model(
+        &mut self,
+        id: String,
+        model: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(p) = self.lent().find(|p| p["id"] == id.as_str()).cloned() else {
+            return;
+        };
+        let address = text_of(&p, "sublabel");
+        let address = address.trim_matches(['(', ')']).to_string();
+        let ask = match p["kind"] == "key" {
+            true => Ask::Key,
+            false => Ask::Nothing,
+        };
+        self.joining = Some(Joining {
+            name: text_of(&p, "name"),
+            link: None,
+            base: id.starts_with("custom:").then_some(address),
+            id,
+            model: Some(model),
+            ask,
+            doing: false,
+            wrong: None,
+        });
+        self.picker = None;
+        self.open_picker(Kinds::Connect, window, cx);
+        if ask == Ask::Nothing {
+            self.join(String::new(), window, cx);
+        }
+    }
+
+    pub fn copy_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let key = self.joining.as_ref().and_then(|j| mend::saved_key(&j.id));
+        if let Some(key) = key {
+            self.join(key, window, cx);
+        }
     }
 
     pub fn removable(&self, id: &str) -> bool {
@@ -90,6 +225,7 @@ impl Gray {
             },
             link: offer["key_url"].as_str().map(str::to_string),
             base: None,
+            model: None,
             id,
             ask,
             doing: false,
@@ -108,9 +244,17 @@ impl Gray {
         };
         match j.ask {
             Ask::Key => {
+                let copy = (j.model.is_some() && mend::saved_key(&j.id).is_some()).then(|| {
+                    choice(
+                        GIcon::Plus,
+                        "Copy the key from this computer".into(),
+                        Act::CopyKey,
+                    )
+                });
                 let link = j.link.clone();
                 link.map(|url| choice(GIcon::ExternalLink, "Get a key".into(), Act::Link(url)))
                     .into_iter()
+                    .chain(copy)
                     .collect()
             }
             Ask::Nothing if j.wrong.is_some() => {
@@ -138,6 +282,10 @@ impl Gray {
         let j = self.joining.as_ref()?;
         match (&j.wrong, j.doing, j.ask) {
             (Some(wrong), ..) => Some(wrong.clone()),
+            (_, true, _) if j.model.is_some() => {
+                let machine = self.machines.catalog_of.as_deref().unwrap_or_default();
+                Some(format!("Setting up {} on {machine}", j.name))
+            }
             (_, true, Ask::Nothing) => Some(format!(
                 "Connecting to {}. Approve it in your browser if it asks.",
                 j.name
@@ -181,20 +329,24 @@ impl Gray {
                 row["provider"] = json!(j.id);
                 row["key"] = json!(typed);
             }
-            (Ask::Nothing, _) => row["provider"] = json!(j.id),
+            (Ask::Nothing, Some(base)) => row["base_url"] = json!(base),
+            (Ask::Nothing, None) => row["provider"] = json!(j.id),
         }
         j.doing = true;
         j.wrong = None;
+        let lists = j.model.is_some();
         let id = j.id.clone();
         if let Some(picker) = &mut self.picker {
             picker.shown.clear();
         }
         let dir = reading_dir(&self.conv().cwd);
+        let known = listed(&self.catalog, &id);
+        let wanted = id.clone();
         let task = cx
             .background_executor()
-            .spawn(async move { query(&dir, &[row]) });
+            .spawn(async move { set_up(&dir, &wanted, known, row, lists) });
         cx.spawn_in(window, async move |this, cx| {
-            let said = task.await.map(|(_, mut answers)| answers.remove(0));
+            let said = task.await;
             let _ = this.update_in(cx, |this, window, cx| this.joined(id, said, window, cx));
         })
         .detach();
@@ -220,7 +372,7 @@ impl Gray {
             return self.load_catalog(cx);
         };
         j.doing = false;
-        let row = match said {
+        let mut row = match said {
             Ok(row) if row["ok"] == true => row,
             Ok(row) => {
                 j.wrong = Some(plainly(text_of(&row, "error")));
@@ -234,9 +386,8 @@ impl Gray {
         if let Some(run) = row["run"].as_array() {
             let run = run.iter().filter_map(Value::as_str).map(str::to_string);
             let run = run.collect::<Vec<_>>();
-            let offer = self.offers().find(|o| o["id"] == id.as_str());
-            let name = offer.map_or_else(|| id.clone(), |o| text_of(o, "name"));
-            self.signing = Some(id);
+            let name = j.name.clone();
+            self.signing = Some(text_of(&row, "provider"));
             self.joining = None;
             self.picker = None;
             return self.start_sign_in(name, run, None, window, cx);
@@ -248,8 +399,25 @@ impl Gray {
             }
             return self.ask_join(window, cx);
         }
+        let model = j.model.take();
         self.joining = None;
-        self.wanted_lane = Some(text_of(&row, "provider"));
+        let there = text_of(&row, "provider");
+        if let Some(model) = model
+            && row["catalog"].is_object()
+        {
+            self.catalog = row["catalog"].take();
+            self.names.take();
+            let has = |p: &Value| rows(&p["models"]).any(|m| m["id"] == model.as_str());
+            if self
+                .providers()
+                .any(|p| p["id"] == there.as_str() && has(p))
+            {
+                self.picker = None;
+                self.load_catalog(cx);
+                return self.act(Act::Model(there, model), window, cx);
+            }
+        }
+        self.wanted_lane = Some(there);
         self.catalog = Value::Null;
         self.names.take();
         self.picker = None;

@@ -455,6 +455,7 @@ pub enum Act {
     Model(String, String),
     Connect(String),
     Join(String),
+    CopyKey,
     Disconnect(String),
     Link(String),
     Effort(String),
@@ -3047,6 +3048,9 @@ impl Gray {
         let machine = self.machines.catalog_of.clone();
         let dir = reading_dir(&self.conv().cwd);
         self.cataloguing = true;
+        if machine.is_some() && self.machines.own.is_null() {
+            self.load_own(cx);
+        }
         let signing = self.signing.clone();
         let place = dir.clone();
         let commands = cx
@@ -3075,6 +3079,9 @@ impl Gray {
                     }
                     if let Some(answer) = answers.last_mut() {
                         this.catalog = answer["catalog"].take();
+                        if machine.is_none() {
+                            this.machines.own = this.catalog.clone();
+                        }
                         this.names.take();
                     }
                     if let Some(lane) = this.wanted_lane.take()
@@ -3158,7 +3165,7 @@ impl Gray {
         self.command_args = arg_map;
     }
 
-    fn refresh_open_picker(&mut self, cx: &mut Context<Self>) {
+    pub fn refresh_open_picker(&mut self, cx: &mut Context<Self>) {
         if let Some((kind, slash_cmd)) = self.picker.as_ref().map(|p| (p.kind, p.slash_cmd.clone()))
         {
             let all = match kind {
@@ -4501,6 +4508,7 @@ impl Gray {
                 let model = self.conv().model.as_str();
                 let from = self.origin(self.conv());
                 self.providers()
+                    .chain(self.lent())
                     .flat_map(|p| {
                         let provider = text_of(p, "id");
                         let name = lane_name(p);
@@ -4744,6 +4752,7 @@ impl Gray {
         let recent = recent.then(|| (RECENT.to_string(), "Recent".to_string()));
         let named = self
             .providers()
+            .chain(self.lent())
             .filter(|p| p["models"].as_array().is_some_and(|m| !m.is_empty()))
             .map(|p| (text_of(p, "id"), lane_name(p)));
         let offers = self.has_offers();
@@ -4754,6 +4763,7 @@ impl Gray {
     fn recents(&self) -> Vec<(String, String)> {
         let offered = |(provider, id): &&(String, String)| {
             self.providers()
+                .chain(self.lent())
                 .filter(|p| p["id"] == provider.as_str())
                 .flat_map(|p| p["models"].as_array().into_iter().flatten())
                 .any(|m| m["id"] == id.as_str())
@@ -5434,12 +5444,16 @@ impl Gray {
             Act::Mend(name, cure) => return self.mend(name, cure, window, cx),
             Act::Connect(id) => return self.connect(id, window, cx),
             Act::Join(typed) => return self.join(typed, window, cx),
+            Act::CopyKey => return self.copy_key(window, cx),
             Act::Disconnect(id) => return self.disconnect(id, window, cx),
             Act::Link(url) => cx.open_url(&url),
             Act::Attach => self.browse(false, window, cx),
             Act::Model(..) if self.refuse(key, "Change the model", window, cx) => {}
             Act::Effort(_) if self.refuse(key, "Change the effort", window, cx) => {}
             Act::Fast(_) if self.refuse(key, "Change the speed", window, cx) => {}
+            Act::Model(provider, model) if self.lent().any(|p| p["id"] == provider.as_str()) => {
+                return self.bring_model(provider, model, window, cx);
+            }
             Act::Model(provider, model) => {
                 let conv = self.conv();
                 let old = (conv.provider.clone(), conv.model.clone());

@@ -74,6 +74,7 @@ pub struct Machines {
     pub roam: Option<Roam>,
     pub places: Places,
     pub catalog_of: Option<String>,
+    pub own: Value,
     catalogs: HashMap<Option<String>, Catalog>,
     place: Option<String>,
     at: String,
