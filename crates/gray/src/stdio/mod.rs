@@ -594,6 +594,13 @@ async fn drain_pending(
     Ok(())
 }
 
+fn awaits_jobs(sess: &Session, cwd: &std::path::Path) -> bool {
+    let ctx = repl::jobs::session_ctx(cwd, sess.sid().as_deref());
+    sess.agent
+        .as_ref()
+        .is_some_and(|agent| agent.executor_handle().has_pending_background(&ctx))
+}
+
 async fn idle_tick(
     sess: &mut Session,
     config: &mut Config,
@@ -981,6 +988,9 @@ pub async fn run_stdio_mode(
             break;
         }
         match tokio::time::timeout(Duration::from_millis(500), rx.recv()).await {
+            Ok(None) if awaits_jobs(&sess, &cwd) => {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
             Ok(None) => break,
             Err(_) => {
                 compact_before_expiry(&mut sess, config, &cwd).await;

@@ -191,10 +191,8 @@ impl Engine {
             link.hurry();
         }
     }
-}
 
-impl Drop for Engine {
-    fn drop(&mut self) {
+    pub fn end(mut self) {
         if self.link.is_some() {
             return;
         }

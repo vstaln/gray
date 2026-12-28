@@ -7255,7 +7255,9 @@ impl Conv {
     }
 
     pub fn release(&mut self) {
-        self.engine = None;
+        if let Some(engine) = self.engine.take() {
+            engine.end();
+        }
         self.halting = false;
         self.stale = false;
         self.late = None;
