@@ -241,10 +241,25 @@ impl Gray {
             .when(running && managed, |s| {
                 s.child(
                     Button::new("insp-stop")
-                        .ghost()
-                        .xsmall()
-                        .icon(Icon::new(GIcon::Square).size(px(12.)).text_color(ink.del))
-                        .label(if stopping { "Stopping" } else { "Stop" })
+                        .flex_none()
+                        .size(px(28.))
+                        .p_0()
+                        .border_0()
+                        .rounded(ink.round)
+                        .child(
+                            div()
+                                .size(px(28.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(ink.round)
+                                .bg(ink.del)
+                                .when(stopping, |s| s.opacity(0.4))
+                                .when(!stopping, |s| s.hover(|s| s.bg(ink.del.opacity(0.85))))
+                                .child(Icon::new(GIcon::Square).size(px(20.)).text_color(ink.page)),
+                        )
+                        .tooltip(if stopping { "Stopping" } else { "Stop" })
+                        .accessibility_label(if stopping { "Stopping" } else { "Stop" })
                         .disabled(stopping)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.stop_subagents(vec![run_stop.clone()], cx);
