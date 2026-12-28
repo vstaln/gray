@@ -5,8 +5,7 @@ pub(crate) use providers::{
     fetch_plugin_provider_models, load_provider_model_list, ollama_last_seen, ollama_running,
     plugin_catalog_rows, probe_custom_endpoint_detached, probe_local_endpoints,
     provider_model_list_in, provider_model_lists, request_cost, save_provider_model_rows,
-    set_active_model,
-    warm_plugin_model_context, warm_rates_from_disk_cache,
+    set_active_model, warm_plugin_model_context, warm_rates_from_disk_cache,
 };
 pub use providers::{
     KeyCheck, ModelMeta, ModelRate, ProviderMeta, cache_model_context,
