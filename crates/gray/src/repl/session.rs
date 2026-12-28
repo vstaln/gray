@@ -746,7 +746,11 @@ pub(crate) fn dispatch_agent_event(
                     display.label(name),
                     display.preview(name),
                 );
-                let preview = args_so_far.split_whitespace().collect::<Vec<_>>().join(" ");
+                let preview = args_so_far
+                    .split_whitespace()
+                    .take(60)
+                    .collect::<Vec<_>>()
+                    .join(" ");
                 let preview = crate::repl::format::truncate_chars(&preview, 60);
 
                 t.atomic(|t| {
