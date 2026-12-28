@@ -96,8 +96,9 @@ impl Film {
         let across = (screen.0 as f32 / grow).round().clamp(1., w);
         let down = (screen.1 as f32 / grow).round().clamp(1., h);
         let (left, top) = ((w - across) * at.0, (h - down) * at.1);
-        let less = (LARGEST / across.max(down)).min(1.);
-        let [wide, high] = [across, down].map(|v| ((v * less) as u32).max(1));
+        let less = grow.min(LARGEST / across.max(down)).min(1.);
+        let [wide, high] = [(across, screen.0), (down, screen.1)]
+            .map(|(v, most)| ((v * less).round() as u32).clamp(1, most));
         let shape = format!(
             "fps={fps},crop={across}:{down}:{left}:{top}:exact=1,\
              scale={wide}:{high}:flags=fast_bilinear:threads=1"
