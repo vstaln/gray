@@ -97,7 +97,7 @@ pub struct ToolOutput {
     pub elapsed_ms: Option<u64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AttachedImage {
     pub media_type: String,
     pub data: String,

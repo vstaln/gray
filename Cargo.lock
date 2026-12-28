@@ -774,6 +774,7 @@ dependencies = [
 name = "gray-acp"
 version = "0.3.0"
 dependencies = [
+ "base64",
  "libc",
  "serde",
  "serde_json",

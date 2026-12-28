@@ -7,6 +7,7 @@ license.workspace = true
 description = "ACP agent bridge for gray provider plugins: ACP stdio client, admission relay, MCP tool park and Responses fold"
 
 [dependencies]
+base64.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true

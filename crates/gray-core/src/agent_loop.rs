@@ -1143,6 +1143,7 @@ impl Agent {
                             args,
                             output,
                             is_error,
+                            images,
                             usage,
                         }) => {
                             provider_ran_tools = true;
@@ -1156,6 +1157,7 @@ impl Agent {
                             emit!(AgentEvent::tool_call_end(id.clone(), args.clone()));
                             let output = ToolOutput {
                                 is_error,
+                                images,
                                 ..ToolOutput::ok(output)
                             };
                             self.notify_post_tool(&name, &output).await;

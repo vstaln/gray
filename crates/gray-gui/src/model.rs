@@ -239,7 +239,7 @@ pub fn text_of(v: &Value, key: &str) -> String {
 const CANCELLED: &str = "cancelled by user";
 
 impl Tool {
-    fn read(v: &Value) -> Self {
+    pub fn read(v: &Value) -> Self {
         let mut tool = Self {
             id: text_of(v, "id"),
             name: text_of(v, "name"),
@@ -397,7 +397,7 @@ impl Tool {
         let lines = self
             .said()
             .lines()
-            .filter(|l| l.contains(char::is_alphanumeric));
+            .filter(|l| l.contains(char::is_alphanumeric) && l.trim() != "[image]");
         lines
             .take(GLIMPSE)
             .map(|l| l.replace('\t', "    ").chars().take(200).collect())

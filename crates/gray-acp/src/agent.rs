@@ -1,11 +1,14 @@
 use std::collections::HashSet;
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use serde_json::{Value, json};
 
 use crate::http::{read_request, write_json};
@@ -17,6 +20,7 @@ const PEER_POLL: Duration = Duration::from_millis(100);
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(3);
 const MAX_BODY: usize = 256 << 20;
 const MAX_OUTPUT: usize = 60_000;
+const MAX_IMAGE: u64 = 3_750_000;
 
 static STOPPING: AtomicBool = AtomicBool::new(false);
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
@@ -74,6 +78,7 @@ pub struct Turn {
     cancel: Arc<AtomicBool>,
     started_tools: HashSet<String>,
     usage: Option<StepUsage>,
+    images: Vec<Value>,
     produced: bool,
 }
 
@@ -134,6 +139,12 @@ impl Turn {
     pub fn tool_ran(&mut self, id: &str, name: &str, args: &Value, output: &str, is_error: bool) {
         self.started_tools.remove(id);
         let usage = self.usage.take().map(|usage| usage.wire());
+        let images = std::mem::take(&mut self.images);
+        let shown = match args["path"].as_str() {
+            Some(path) if output.is_empty() && !images.is_empty() => format!("Shown: {path}"),
+            _ => String::new(),
+        };
+        let output = if shown.is_empty() { output } else { &shown };
         self.emit(json!({
             "type": "gray.tool_run",
             "call_id": id,
@@ -141,8 +152,29 @@ impl Turn {
             "arguments": args,
             "output": clip(output, MAX_OUTPUT),
             "is_error": is_error,
+            "images": images,
             "usage": usage,
         }));
+    }
+
+    pub fn tool_image(&mut self, media_type: &str, data: &str) {
+        self.images
+            .push(json!({"media_type": media_type, "data": data}));
+    }
+
+    pub fn tool_image_file(&mut self, path: &Path) {
+        let kind = path.extension().and_then(|kind| kind.to_str());
+        let media_type = match kind.map(str::to_ascii_lowercase).as_deref() {
+            Some("png") => "image/png",
+            Some("jpg" | "jpeg") => "image/jpeg",
+            Some("gif") => "image/gif",
+            Some("webp") => "image/webp",
+            _ => return,
+        };
+        let fits = std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= MAX_IMAGE);
+        if let Some(bytes) = fits.then(|| std::fs::read(path).ok()).flatten() {
+            self.tool_image(media_type, &BASE64.encode(bytes));
+        }
     }
 
     pub fn step_usage(&mut self, usage: StepUsage) {
@@ -227,6 +259,7 @@ fn serve_one(mut stream: TcpStream, bearer: &str, run: &RunTurn) -> bool {
         cancel: cancel.clone(),
         started_tools: HashSet::new(),
         usage: None,
+        images: Vec::new(),
         produced: false,
     };
     let run = run.clone();

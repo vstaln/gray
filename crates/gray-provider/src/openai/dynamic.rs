@@ -335,6 +335,7 @@ pub(super) fn process_dynamic_event(
                     args: value["arguments"].clone(),
                     output: text("output"),
                     is_error: value["is_error"].as_bool().unwrap_or(false),
+                    images: serde_json::from_value(value["images"].clone()).unwrap_or_default(),
                     usage: serde_json::from_value::<OpenAiUsageChunk>(value["usage"].clone())
                         .ok()
                         .map(|usage| map_usage(&usage)),
