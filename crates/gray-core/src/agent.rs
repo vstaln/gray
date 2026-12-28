@@ -1439,13 +1439,19 @@ pub(crate) async fn complete_isolated_detached(
         cache_off: !shared_cache,
     };
     scope_isolated_stream(iso, async {
-        drain_reply_text(provider.stream(req), session_id.as_deref()).await
+        drain_reply_text(
+            provider.stream(req),
+            provider.model_id(),
+            session_id.as_deref(),
+        )
+        .await
     })
     .await
 }
 
 async fn drain_reply_text(
     mut stream: ProviderStream,
+    model: &str,
     session: Option<&str>,
 ) -> Result<(String, Usage), CoreError> {
     let mut result = String::new();
@@ -1462,7 +1468,7 @@ async fn drain_reply_text(
                     "compaction"
                 };
                 spent = usage.unwrap_or_default();
-                spent.log_request(kind, session);
+                spent.log_request(kind, model, session);
                 break;
             }
             _ => {}

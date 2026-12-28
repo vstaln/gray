@@ -16,6 +16,7 @@ use crate::dither::{self, Moves, Paint};
 use crate::engine::query;
 use crate::icons::GIcon;
 use crate::model::text_of;
+use crate::names;
 use crate::remote;
 use crate::settings::{nothing, section};
 use crate::theme::{Ink, px};
@@ -566,19 +567,27 @@ impl Gray {
 
     fn shares(&self, rows: &[&Used], ink: &Ink, cx: &mut Context<Self>) -> Div {
         let by = self.prefs.word(&["spend", "by"], &["model", "account"]);
-        let mut sums: HashMap<String, (Sum, &Used)> = HashMap::new();
+        let mut sums: HashMap<String, (String, (Sum, &Used))> = HashMap::new();
         for row in rows {
-            let name = match by {
-                "account" => self.who(row),
+            let (key, name) = match by {
+                "account" => (self.who(row), self.who(row)),
                 _ => {
                     let name = self.model_called(&row.model, &row.provider);
-                    name.strip_suffix(" 1M").map_or(name.clone(), String::from)
+                    let name = name.strip_suffix(" 1M").map_or(name.clone(), String::from);
+                    let name = match name.is_empty() {
+                        true => "Unknown model".into(),
+                        false => name,
+                    };
+                    (names::same_model(&name), name)
                 }
             };
-            let entry = sums.entry(name).or_insert_with(|| (Sum::default(), row));
-            entry.0.add(&row.sum);
+            let entry = sums
+                .entry(key)
+                .or_insert_with(|| (name.clone(), (Sum::default(), row)));
+            entry.0 = name.min(std::mem::take(&mut entry.0));
+            entry.1.0.add(&row.sum);
         }
-        let mut list: Vec<(String, (Sum, &Used))> = sums.into_iter().collect();
+        let mut list: Vec<(String, (Sum, &Used))> = sums.into_values().collect();
         list.sort_by(|(a, (x, _)), (b, (y, _))| {
             let by_cost = y.cost.total_cmp(&x.cost);
             by_cost.then(y.tokens.cmp(&x.tokens)).then(a.cmp(b))

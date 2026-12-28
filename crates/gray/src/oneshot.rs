@@ -20,13 +20,19 @@ pub(crate) async fn complete(
 }
 
 async fn drain_text(provider: Arc<dyn Provider>, req: ChatRequest) -> Result<String, String> {
+    let model = provider.model_id().to_string();
     let mut stream = provider.stream(req);
     let drain = async {
         let mut text = String::new();
         while let Some(event) = stream.next().await {
             match event {
                 Ok(StreamEvent::TextDelta { delta }) => text.push_str(&delta),
-                Ok(StreamEvent::MessageComplete { .. }) => break,
+                Ok(StreamEvent::MessageComplete { usage, .. }) => {
+                    if let Some(usage) = usage {
+                        usage.log_request("oneshot", &model, None);
+                    }
+                    break;
+                }
                 Ok(_) => {}
                 Err(e) => return Err(e.to_string()),
             }

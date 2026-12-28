@@ -48,6 +48,14 @@ fn spoken(id: &str) -> String {
     out
 }
 
+pub fn same_model(id: &str) -> String {
+    let id = plain(id);
+    let bare = EFFORTS
+        .iter()
+        .find_map(|e| id.strip_suffix(e)?.strip_suffix('-'));
+    bare.map_or(id.clone(), String::from)
+}
+
 pub fn called(id: &str, known: &[&Value]) -> String {
     let of = |m: &Value| plain(m["id"].as_str().unwrap_or_default());
     let want = plain(id);

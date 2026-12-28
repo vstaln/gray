@@ -349,6 +349,7 @@ async fn build_agent_inner(
         .and_then(|p| p.installed().provider.transport.request.cache_ttl_secs)
         .unwrap_or_else(|| crate::cache::default_ttl(&wire_model).as_secs());
     crate::cache::set_cache_ttl(std::time::Duration::from_secs(cache_ttl_secs));
+    crate::spend::follow(&wire_model, &config.provider_id);
     let saved = crate::setup::catalog::saved_config_path()
         .ok()
         .map(|p| crate::setup::catalog::load_saved_config_at(&p))

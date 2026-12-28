@@ -181,6 +181,7 @@ pub(crate) async fn keep_warm(
                     usage: Some(usage), ..
                 }) => {
                     log::info!(target: "gray_agent", "cache warm: refreshed {} prompt tokens ({} cached, idle={idle})", usage.input_tokens, usage.cached_tokens.max(usage.cache_read_input_tokens));
+                    usage.log_request("warm", provider.model_id(), None);
                     if let Ok(mut total) = spent.lock() {
                         total.accumulate(&usage);
                     }

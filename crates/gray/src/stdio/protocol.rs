@@ -184,7 +184,7 @@ impl Request {
             Request::Spend => (
                 "spend",
                 "—",
-                "what every saved chat used, also during a turn: `rows` = `[{day, model, provider, provider_name, plan, account, helper, turns, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, cost_usd}]`, one for each combination on each local day. `cost_usd` is an estimate at today's API prices, null when no price is known; `plan` is true where a subscription served the turns, so nothing was charged for them, and null where the chat did not record its provider. Reads saved chats for about 1.5 s at a time, newest first: ask again while `left`, the chats still to read, is above 0",
+                "what every saved chat used, counted request by request, so a turn that was cut off counts too, also during a turn: `rows` = `[{day, model, provider, provider_name, plan, account, helper, turns, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, cost_usd}]`, one for each combination on each local day. `cost_usd` is an estimate at today's API prices, null when no price is known; `plan` is true where a subscription served the turns, so nothing was charged for them, and null where the chat did not record its provider. Reads saved chats for about 1.5 s at a time, newest first: ask again while `left`, the chats still to read, is above 0",
             ),
             Request::Returned => (
                 "returned",

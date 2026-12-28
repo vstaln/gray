@@ -676,10 +676,16 @@ impl Agent {
         self.run_inner(ctx, Some(on_event)).await
     }
 
-    fn bill_tool_usage(billed: &mut Usage, name: &str, output: &ToolOutput, session: Option<&str>) {
+    fn bill_tool_usage(
+        billed: &mut Usage,
+        name: &str,
+        output: &ToolOutput,
+        model: &str,
+        session: Option<&str>,
+    ) {
         if let Some(u) = output.usage.as_deref().filter(|u| u.any()) {
             billed.accumulate(u);
-            u.log_request(&format!("tool:{name}"), session);
+            u.log_request(&format!("tool:{name}"), model, session);
         }
     }
 
@@ -1367,7 +1373,7 @@ impl Agent {
             }
             if !usage.is_context_only() {
                 billed.accumulate(&usage);
-                usage.log_request("turn", self.session_id.as_deref());
+                usage.log_request("turn", self.provider.model_id(), self.session_id.as_deref());
             }
 
             {
@@ -1734,6 +1740,7 @@ impl Agent {
                                     &mut billed,
                                     name,
                                     &output,
+                                    self.provider.model_id(),
                                     ctx.session_id.as_deref(),
                                 );
                                 self.notify_post_tool(name, &output).await;
@@ -1828,7 +1835,7 @@ impl Agent {
                             Err(_) => ToolOutput::error("cancelled by user"),
                         };
                         let report = self.apply_tool_after(name, &report).await;
-                        Self::bill_tool_usage(&mut billed, name, &report, ctx.session_id.as_deref());
+                        Self::bill_tool_usage(&mut billed, name, &report, self.provider.model_id(), ctx.session_id.as_deref());
                         self.notify_post_tool(name, &report).await;
                         emit!(AgentEvent::tool_output(id.clone(), &report));
                         self.messages.push(Message {
@@ -1848,7 +1855,13 @@ impl Agent {
                     }
                 };
                 let output = self.apply_tool_after(name, &output).await;
-                Self::bill_tool_usage(&mut billed, name, &output, ctx.session_id.as_deref());
+                Self::bill_tool_usage(
+                    &mut billed,
+                    name,
+                    &output,
+                    self.provider.model_id(),
+                    ctx.session_id.as_deref(),
+                );
                 self.notify_post_tool(name, &output).await;
 
                 emit!(AgentEvent::tool_output(id.clone(), &output));

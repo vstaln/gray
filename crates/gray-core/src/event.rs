@@ -30,6 +30,14 @@ pub struct Usage {
     pub total_tokens: usize,
 }
 
+pub type RequestSink = fn(&Usage, &str, Option<&str>);
+
+static REQUEST_SINK: std::sync::OnceLock<RequestSink> = std::sync::OnceLock::new();
+
+pub fn set_request_sink(sink: RequestSink) {
+    let _ = REQUEST_SINK.set(sink);
+}
+
 impl Usage {
     pub fn new(input_tokens: usize, output_tokens: usize) -> Self {
         Self {
@@ -74,13 +82,20 @@ impl Usage {
                 }
     }
 
-    pub fn log_request(&self, kind: &str, session: Option<&str>) {
+    pub fn log_request(&self, kind: &str, model: &str, session: Option<&str>) {
         let mut u = *self;
         u.normalize();
+        let session = session.filter(|s| !s.is_empty());
+        if let Some(sink) = REQUEST_SINK.get()
+            && u.any()
+            && !u.is_context_only()
+        {
+            sink(&u, model, session);
+        }
         log::info!(
             target: "gray_agent",
-            "request usage: kind={kind} session={} in={} cache_read={} cache_write={} out={} reasoning={} cache_reported={}",
-            session.filter(|s| !s.is_empty()).unwrap_or("-"),
+            "request usage: kind={kind} model={model} session={} in={} cache_read={} cache_write={} out={} reasoning={} cache_reported={}",
+            session.unwrap_or("-"),
             u.input_tokens,
             u.cache_read_input_tokens,
             u.cache_write_input_tokens,
