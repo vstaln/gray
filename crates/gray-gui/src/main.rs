@@ -119,7 +119,6 @@ fn main() {
         println!("{password}");
         return;
     }
-    env_logger::init();
     let program = program();
     match std::env::args().nth(1).as_deref() {
         Some("--version" | "-V") => {

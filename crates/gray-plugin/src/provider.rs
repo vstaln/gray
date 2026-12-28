@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use gray_core::credential::{CredentialEnvelope, CredentialMaterial};
-use reqwest::header::HeaderName;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -476,9 +475,15 @@ impl ProviderTransportDecl {
         }
         let mut names = BTreeMap::new();
         for header in &self.headers {
-            let name = HeaderName::from_bytes(header.name.as_bytes())
-                .map_err(|_| ProviderValidationError::new("invalid provider header name"))?;
-            let lower = name.as_str().to_ascii_lowercase();
+            if !header
+                .name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+                || header.name.is_empty()
+            {
+                return Err(ProviderValidationError::new("invalid provider header name"));
+            }
+            let lower = header.name.to_ascii_lowercase();
             if matches!(
                 lower.as_str(),
                 "host"

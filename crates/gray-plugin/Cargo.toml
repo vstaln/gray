@@ -11,8 +11,6 @@ async-trait.workspace = true
 futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-serde_path_to_error.workspace = true
-reqwest.workspace = true
 url.workspace = true
 gray-core = { workspace = true }
 gray-tools = { workspace = true }
