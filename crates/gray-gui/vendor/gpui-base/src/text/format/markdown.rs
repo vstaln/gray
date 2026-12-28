@@ -864,6 +864,10 @@ fn parse_paragraph(
         Node::Image(raw) => {
             paragraph.push_image(ImageNode {
                 url: raw.url.clone().into(),
+                link: Some(LinkMark {
+                    url: format!("picture:{}", raw.url).into(),
+                    ..Default::default()
+                }),
                 title: raw.title.clone().map(|t| t.into()),
                 alt: Some(raw.alt.clone().into()),
                 span: raw.position.as_ref().map(|position| Span {

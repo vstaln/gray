@@ -2050,6 +2050,9 @@ impl Gray {
                 _ => self.act(Act::File(path), window, cx),
             };
         }
+        if let Some(path) = id.strip_prefix("enlarge:") {
+            return self.act(Act::Enlarge(path.into()), window, cx);
+        }
         if let Some(url) = id.strip_prefix("visit:") {
             let outside = !self.prefs.links_here() && !browser::local(url);
             if outside || self.browser.is_none() && browser::find().is_none() {

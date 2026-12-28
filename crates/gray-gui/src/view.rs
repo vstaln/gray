@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -65,14 +66,20 @@ fn follow_link(
     window: &mut Window,
     cx: &mut App,
 ) {
+    let picture = url.strip_prefix("picture:").map(SharedString::from);
+    let url = picture.as_ref().unwrap_or(url);
     let file = named::link(url, base);
     if event.is_right_click() {
         return named::ask(file.as_ref().unwrap_or(url), window, cx);
     }
+    let web = url.starts_with("https://") || url.starts_with("http://");
+    if picture.is_some() && !web {
+        let large = format!("enlarge:{}", local(url, base).display());
+        return window.dispatch_action(Box::new(app::Run(large.into())), cx);
+    }
     if let Some(order) = file {
         return window.dispatch_action(Box::new(app::Run(order)), cx);
     }
-    let web = url.starts_with("https://") || url.starts_with("http://");
     match web || browser::local(url) {
         true => window.dispatch_action(Box::new(app::Run(format!("visit:{url}").into())), cx),
         false => cx.open_url(url),
@@ -83,6 +90,10 @@ fn located(url: &str, base: &Path) -> ImageSource {
     if url.starts_with("http://") || url.starts_with("https://") {
         return SharedUri::from(url.to_string()).into();
     }
+    local(url, base).into()
+}
+
+fn local(url: &str, base: &Path) -> PathBuf {
     let plain = url.strip_prefix("file://").unwrap_or(url);
     let mut bytes = Vec::with_capacity(plain.len());
     let mut rest = plain.as_bytes();
@@ -100,7 +111,7 @@ fn located(url: &str, base: &Path) -> ImageSource {
             }
         }
     }
-    base.join(String::from_utf8_lossy(&bytes).as_ref()).into()
+    base.join(String::from_utf8_lossy(&bytes).as_ref())
 }
 
 pub fn markdown(id: impl Into<ElementId>, text: &str, cx: &App) -> Div {
@@ -178,7 +189,11 @@ fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, cwd: Option<&Path>, 
     let text_size = ink.size(14.);
     let (mute, small) = (ink.mute, ink.size(12.));
     let id = id.into();
-    let maths = math::marked(text);
+    let spaced = match drawn {
+        true => apart(text),
+        false => text.into(),
+    };
+    let maths = math::marked(&spaced);
     let text = match drawn {
         true => named::marked(&maths, &base),
         false => maths.as_ref().into(),
@@ -339,6 +354,38 @@ fn measured_table(text: &str, size: Pixels, cx: &App) -> Option<Pixels> {
 
 const PIECE: usize = 3500;
 
+fn fenced<'a>(fence: Option<&'a str>, bare: &'a str) -> Option<&'a str> {
+    let mark = ['`', '~'].into_iter().find_map(|c| {
+        let run = bare.len() - bare.trim_start_matches(c).len();
+        (run >= 3).then(|| &bare[..run])
+    });
+    match (fence, mark) {
+        (None, mark) => mark,
+        (Some(open), Some(mark)) if mark.starts_with(open) && mark == bare => None,
+        (open, _) => open,
+    }
+}
+
+fn apart(text: &str) -> Cow<'_, str> {
+    if !text.contains("![") {
+        return text.into();
+    }
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut fence: Option<&str> = None;
+    let (mut blank, mut pictured) = (true, false);
+    for line in text.split_inclusive('\n') {
+        let bare = line.trim();
+        let picture = fence.is_none() && bare.starts_with("![") && bare.ends_with(')');
+        if !blank && !bare.is_empty() && (picture || pictured) {
+            out.push('\n');
+        }
+        out.push_str(line);
+        fence = fenced(fence, bare);
+        (blank, pictured) = (bare.is_empty(), picture);
+    }
+    out.into()
+}
+
 fn pieces(text: &str, markdown: bool) -> Vec<&str> {
     let (mut out, mut start, mut safe, mut at) = (vec![], 0, 0, 0);
     let mut fence: Option<&str> = None;
@@ -350,15 +397,7 @@ fn pieces(text: &str, markdown: bool) -> Vec<&str> {
         let bare = line.trim();
         at += line.len();
         if markdown {
-            let mark = ['`', '~'].into_iter().find_map(|c| {
-                let run = bare.len() - bare.trim_start_matches(c).len();
-                (run >= 3).then(|| &bare[..run])
-            });
-            fence = match (fence, mark) {
-                (None, mark) => mark,
-                (Some(open), Some(mark)) if mark.starts_with(open) && mark == bare => None,
-                (open, _) => open,
-            };
+            fence = fenced(fence, bare);
         }
         if !markdown || fence.is_none() && bare.is_empty() {
             safe = at;
