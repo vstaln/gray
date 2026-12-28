@@ -654,6 +654,35 @@ pub fn deeds(command: &str) -> Option<Deeds> {
     (!out.is_empty()).then_some(out)
 }
 
+pub struct Code {
+    pub verb: Verb,
+    pub name: String,
+    pub language: &'static str,
+    pub text: String,
+}
+
+pub fn code(command: &str) -> Option<Code> {
+    let parts = parts(command)?;
+    let mut typed = parts.into_iter().rev().filter(|p| !p.body.is_empty());
+    typed.find_map(|part| {
+        let (verb, what) = deed(&part)?;
+        let runs = |name: &str| part.words.iter().any(|w| base(w) == name);
+        let language = match verb {
+            Verb::Write => language(&what[0]),
+            Verb::Edit if runs("python") || runs("python3") => "python",
+            Verb::Edit if runs("node") || runs("bun") => "javascript",
+            Verb::Edit => "",
+            _ => return None,
+        };
+        Some(Code {
+            verb,
+            name: listed(&what),
+            language,
+            text: part.body,
+        })
+    })
+}
+
 pub fn without_kit(command: &str) -> String {
     let mut out = String::with_capacity(command.len());
     let (mut quote, mut starts, mut escaped, mut skip) = (None, true, false, 0);

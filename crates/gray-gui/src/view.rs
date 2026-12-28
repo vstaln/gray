@@ -5390,6 +5390,31 @@ impl Gray {
             .size_full()
             .child(
                 self.topbar(Some(title), hidden, cx)
+                    .when(id == "live", |s| {
+                        s.child(
+                            h_flex()
+                                .id("pane-follow")
+                                .flex_none()
+                                .gap(px(6.))
+                                .mr(px(4.))
+                                .text_size(ink.size(12.))
+                                .text_color(ink.mute)
+                                .child("Auto-open")
+                                .child(
+                                    self.switch(
+                                        "Show code here as it is written",
+                                        vec!["pane", "follow"],
+                                        self.prefs.follows(),
+                                        cx,
+                                    )
+                                    .small(),
+                                )
+                                .tooltip(|window, cx| {
+                                    let said = "Open this pane when Gray writes code";
+                                    Tooltip::new(said).build(window, cx)
+                                }),
+                        )
+                    })
                     .when(is_md_file, |s| {
                         let source = self.markdown_source;
                         s.child(

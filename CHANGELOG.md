@@ -21,6 +21,7 @@
 - **Files named in a reply are links in the desktop app,** in plain text and in code quotes. A name is looked for in the chat's folder, in every folder the same reply mentions and in Downloads. Code, text and pictures open in the side pane, at the line if one was given, and Office documents open in their own app.
 - **The desktop app shows which files a reply changed** and can undo them after asking.
 - **Watch Gray write and run things in the side pane** of the desktop app. The Live tab follows the file or script while it is being written, then its output. Each step has a button that opens the file it changed, its page or its script there.
+- **The side pane opens by itself when Gray writes code** in the desktop app and shows only the code, as it is typed. Close it and it stays closed until your next message. Turn it off with the switch at the top of the pane or in Settings.
 - **Web links in replies open in the side pane** of the desktop app when Chrome, Chromium, Edge or Brave is installed. Settings can send them to your own browser instead.
 - **Choose what the desktop app's browser pane searches with:** DuckDuckGo, Google or Bing.
 - **Context size is a slider** in the desktop app. Click the context meter to set how much a chat holds before it is compacted.

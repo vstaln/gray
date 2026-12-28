@@ -693,6 +693,16 @@ impl Gray {
                 ink,
             ))
             .child(row(
+                "Show code in the side pane as it is written",
+                self.switch(
+                    "Show code in the side pane as it is written",
+                    vec!["pane", "follow"],
+                    self.prefs.follows(),
+                    cx,
+                ),
+                ink,
+            ))
+            .child(row(
                 "Say when the cache was missed",
                 self.switch(
                     "Say when the cache was missed",

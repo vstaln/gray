@@ -142,6 +142,10 @@ impl Grid {
         self.lanes.iter().flat_map(|l| &l.cells).map(|c| c.slot)
     }
 
+    pub fn across(&self) -> usize {
+        self.lanes.len()
+    }
+
     pub fn many(&self) -> bool {
         self.slots().nth(1).is_some()
     }

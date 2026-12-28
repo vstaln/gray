@@ -100,7 +100,7 @@ alone.
     "group": "project",
     "icons": true
   },
-  "pane": { "side": "right" },
+  "pane": { "side": "right", "follow": true },
   "order": { "message_box": ["model", "effort", "attach"] },
   "keys": { "new": "ctrl-shift-n", "/compact": "ctrl-shift-k", "quit": null }
 }
@@ -121,6 +121,7 @@ alone.
 | `order.message_box`, `order.around` | the order of the parts in the message box and of the lines around it, see [Order of the parts](#order-of-the-parts) | |
 | `style` | `gray` for the dithered art, or `plain` | `gray` |
 | `zoom` | size of the whole window in percent | `100` |
+| `pane.follow` | open the side pane by itself when Gray writes code, and follow it as it is written | `true` |
 | `loading_logo` | draw the Gray logo while a chat loads, or a small spinner when off | `true` |
 | `warn_cold` | warn before sending a large chat again at full price | `true` |
 | `keep_awake` | keep the computer from sleeping while a reply runs on it, and for a minute after; the screen may still turn off; not available on Windows | `true` |

@@ -5,13 +5,13 @@ use gpui_kit::component::{Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use crate::app::{Act, Gray, home};
+use crate::app::{Act, Conv, Gray, TIGHT, home};
 use crate::browser;
 use crate::icons::GIcon;
 use crate::model::{Kind, Tool, base};
 use crate::remote;
-use crate::shell::{self, Verb};
-use crate::theme::{Ink, px};
+use crate::shell::{self, Code, Verb};
+use crate::theme::{Ink, px, scale};
 use crate::view;
 
 const WRITTEN: [&str; 5] = ["content", "new_string", "new_str", "patch", "command"];
@@ -19,11 +19,58 @@ const LONGEST: u64 = 2_000_000;
 const TELLING: usize = 12;
 const RECENT: usize = 400;
 const EARLIER: usize = 20;
+const LEAST: f32 = 380.;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum Follow {
+    #[default]
+    Idle,
+    Shown,
+    Shut,
+}
 
 #[derive(Default)]
 pub struct Watch {
+    code: Option<usize>,
     step: Option<(usize, String)>,
     scroll: ScrollHandle,
+}
+
+impl Conv {
+    pub fn began_code(&mut self) -> bool {
+        let writing = self.follow == Follow::Idle && {
+            let turn = self.turns.last();
+            turn.is_some_and(|turn| turn.busy().any(|tool| tool.code().is_some()))
+        };
+        if writing {
+            self.follow = Follow::Shown;
+        }
+        writing
+    }
+}
+
+fn steps(conv: &Conv) -> impl Iterator<Item = &Tool> {
+    let items = conv.turns.iter().rev().flat_map(|t| t.items.iter().rev());
+    items.filter_map(|item| match &item.kind {
+        Kind::Tool(tool) => Some(tool),
+        _ => None,
+    })
+}
+
+fn headed(busy: bool, said: String, what: String, ink: &Ink) -> Div {
+    h_flex()
+        .gap(px(8.))
+        .text_size(ink.size(13.))
+        .when(busy, |s| s.child(view::spinner(ink.mute)))
+        .child(div().flex_none().child(said))
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .truncate()
+                .text_color(ink.mute)
+                .child(what),
+        )
 }
 
 fn words(script: &str) -> Vec<&str> {
@@ -136,12 +183,49 @@ impl Gray {
             return Some((*key, tool));
         }
         let conv = self.conv();
-        let items = conv.turns.iter().rev().flat_map(|t| t.items.iter().rev());
-        let tools = items.filter_map(|item| match &item.kind {
-            Kind::Tool(tool) => Some(tool),
-            _ => None,
-        });
-        tools.into_iter().next().map(|tool| (conv.key, tool))
+        steps(conv).next().map(|tool| (conv.key, tool))
+    }
+
+    fn written_now(&self) -> Option<(usize, &Tool, Code)> {
+        let conv = self.known(self.watch.code?)?;
+        steps(conv).find_map(|tool| Some((conv.key, tool, tool.code()?)))
+    }
+
+    pub fn settle_code(&mut self, key: usize, window: &Window) {
+        let shown = |this: &Self, key: usize| {
+            this.side_of(key).is_some()
+                && this.known(key).is_some_and(|c| c.follow == Follow::Shown)
+        };
+        let ours = self.pane == Some("live") && self.watch.code.is_some();
+        if ours && self.watch.code.is_some_and(|key| shown(self, key)) {
+            return;
+        }
+        if ours {
+            self.pane = None;
+            self.watch.code = None;
+        }
+        let full = f32::from(window.viewport_size().width) / scale();
+        let side = if self.sidebar { self.sidebar_width } else { 0. };
+        let room = full - side - self.pane_width;
+        let fits = full >= TIGHT && room >= LEAST * self.grid.across() as f32;
+        if self.pane.is_none() && self.prefs.follows() && fits && shown(self, key) {
+            self.pane = Some("live");
+            self.watch = Watch {
+                code: Some(key),
+                ..Watch::default()
+            };
+        }
+    }
+
+    pub fn unfollow(&mut self, shut: bool) {
+        self.watch.code = None;
+        if !shut {
+            return;
+        }
+        let keys: Vec<usize> = self.grid.slots().map(|slot| self.talks[slot].key).collect();
+        for conv in self.convs.iter_mut().filter(|c| keys.contains(&c.key)) {
+            conv.follow = Follow::Shut;
+        }
     }
 
     pub fn watch(
@@ -152,7 +236,7 @@ impl Gray {
     ) {
         self.watch = Watch {
             step,
-            scroll: ScrollHandle::new(),
+            ..Watch::default()
         };
         if self.pane != Some("live") || self.home || self.settings.is_some() {
             self.act(Act::Pane("live"), window, cx);
@@ -194,6 +278,18 @@ impl Gray {
     }
 
     pub fn live_title(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        if self.watch.code.is_some() {
+            let Some((_, tool, code)) = self.written_now() else {
+                return div();
+            };
+            let ended = tool.done || tool.shell() && !tool.draft;
+            let said = match ended {
+                false => code.verb.now(),
+                true if tool.fault().is_some() => code.verb.plain(),
+                true => code.verb.past(),
+            };
+            return headed(!ended, said.into(), code.name, ink);
+        }
         let Some((_, tool)) = self.watched() else {
             return div();
         };
@@ -201,34 +297,27 @@ impl Gray {
             Some((_, said, what)) if !tool.draft => (said, what),
             _ => tool.doing(),
         };
-        h_flex()
-            .gap(px(8.))
-            .text_size(ink.size(13.))
-            .when(!tool.done, |s| s.child(view::spinner(ink.mute)))
-            .child(div().flex_none().child(said))
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .truncate()
-                    .text_color(ink.mute)
-                    .child(what),
+        headed(!tool.done, said, what, ink).when(self.watch.step.is_some(), |s| {
+            s.child(
+                Button::new("live-latest")
+                    .ghost()
+                    .xsmall()
+                    .flex_none()
+                    .label("Latest")
+                    .tooltip("Follow what Gray is doing now")
+                    .on_click(cx.listener(|this, _, window, cx| this.watch(None, window, cx))),
             )
-            .when(self.watch.step.is_some(), |s| {
-                s.child(
-                    Button::new("live-latest")
-                        .ghost()
-                        .xsmall()
-                        .flex_none()
-                        .label("Latest")
-                        .tooltip("Follow what Gray is doing now")
-                        .on_click(cx.listener(|this, _, window, cx| this.watch(None, window, cx))),
-                )
-            })
+        })
     }
 
     pub fn live_pane(&self, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
-        let Some((key, tool)) = self.watched() else {
+        let code = self.written_now();
+        let found = match &code {
+            Some((key, tool, _)) => Some((*key, *tool)),
+            None => self.watched(),
+        };
+        let code = code.map(|(_, _, code)| code);
+        let Some((key, tool)) = found else {
             return div()
                 .flex_1()
                 .flex()
@@ -242,18 +331,23 @@ impl Gray {
         if !tool.done && scroll.offset().y <= -scroll.max_offset().y + px(24.) {
             scroll.scroll_to_bottom();
         }
-        let text = written(tool);
+        let text = match &code {
+            Some(code) => code.text.clone(),
+            None => written(tool),
+        };
         let files = if tool.draft {
             Vec::new()
         } else {
             self.touched(key, tool)
         };
         let language = match files.first() {
+            _ if code.is_some() => code.as_ref().map_or("", |c| c.language),
             _ if tool.shell() => "bash",
             Some(path) => shell::language(&base(&path.to_string_lossy())),
             None => "",
         };
         let output = match (tool.done, tool.draft) {
+            _ if code.is_some() => String::new(),
             (true, _) => tool.said().to_string(),
             (_, true) => String::new(),
             _ => tool.tail.join("\n"),

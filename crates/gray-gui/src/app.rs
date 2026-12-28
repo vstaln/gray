@@ -59,6 +59,7 @@ use crate::update;
 use crate::usage::Usage;
 use crate::view::Carried;
 use crate::views::{self, Place};
+use crate::watch::Follow;
 use crate::worktree;
 
 actions!(gray, [Dismiss, Complete]);
@@ -338,6 +339,7 @@ pub struct Conv {
     pub creating: bool,
     pub setup: Option<setup::Running>,
     pub bookmarks: BTreeSet<u64>,
+    pub follow: Follow,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -2731,6 +2733,7 @@ impl Gray {
         }
         window.set_window_title(&self.title_of(self.conv_at(0)));
         self.refresh_changes(cx);
+        self.settle_code(self.conv().key, window);
         self.save_window(cx);
         self.sync(cx);
     }
@@ -3477,6 +3480,7 @@ impl Gray {
             return;
         };
         let mut relist = false;
+        let mut writes = false;
         if let Some(id) = id
             && conv.session.as_deref() != Some(id)
         {
@@ -3545,10 +3549,12 @@ impl Gray {
             "tool_start" | "tool_call" => {
                 conv.turn().tool(&row);
                 conv.time_command();
+                writes = conv.began_code();
             }
             "tool_progress" => {
                 conv.turn().drafting(&row);
                 conv.time_command();
+                writes = conv.began_code();
             }
             "tool_output" => conv.turn().printed(&row),
             "tool_result" => {
@@ -3867,6 +3873,9 @@ impl Gray {
                 }
             }
             _ => {}
+        }
+        if writes {
+            self.settle_code(key, window);
         }
         if relist {
             self.refresh_sessions(cx);
@@ -5272,6 +5281,7 @@ impl Gray {
                 self.home = false;
                 self.settings = None;
                 self.pane = (!open).then_some(id);
+                self.unfollow(open);
                 self.review.pr.stale = true;
                 self.refresh_changes(cx);
                 self.refocus(window, cx);
@@ -5347,6 +5357,7 @@ impl Gray {
             }
             Act::Unpane => {
                 self.pane = None;
+                self.unfollow(true);
                 self.refocus(window, cx);
             }
             Act::Beside(_) | Act::Below(_) | Act::BesideNew => {
@@ -6309,6 +6320,9 @@ impl Gray {
         conv.turns.push(turn);
         conv.running = true;
         conv.worked = true;
+        if conv.follow == Follow::Shut {
+            conv.follow = Follow::Idle;
+        }
         self.mark_changes(key, cx);
         self.send(key, "prompt", row, window, cx);
     }

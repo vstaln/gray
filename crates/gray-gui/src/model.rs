@@ -321,6 +321,33 @@ impl Tool {
         Some(vec![(verb, vec![what])])
     }
 
+    pub fn code(&self) -> Option<shell::Code> {
+        if self.shell() {
+            return shell::code(&self.subject());
+        }
+        let deeds = self.done_by()?;
+        let (verb, what) = deeds.into_iter().next()?;
+        if !matches!(verb, Verb::Edit | Verb::Write) {
+            return None;
+        }
+        let written = |args: &Value| {
+            let mut keys = ["content", "new_string", "new_str", "patch"].iter();
+            keys.find_map(|key| args[*key].as_str().map(str::to_string))
+        };
+        let text = written(&self.args).or_else(|| {
+            let edits = self.args["edits"].as_array()?;
+            let all: Vec<String> = edits.iter().filter_map(written).collect();
+            Some(all.join("\n\n"))
+        });
+        let name = what.concat();
+        Some(shell::Code {
+            verb,
+            language: shell::language(&name),
+            name,
+            text: text.filter(|text| !text.trim().is_empty())?,
+        })
+    }
+
     pub fn files(&self) -> Vec<String> {
         let deeds = self.deeds.iter().flatten();
         let kept = deeds.filter(|(verb, _)| matches!(verb, Verb::Edit | Verb::Write | Verb::View));

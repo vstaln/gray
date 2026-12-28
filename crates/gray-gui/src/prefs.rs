@@ -389,7 +389,7 @@ fn defaults() -> Map<String, Value> {
         "art_every": "never",
         "style": "gray",
         "lines": false,
-        "pane": {"side": "right"},
+        "pane": {"side": "right", "follow": true},
         "order": {
             "message_box": MESSAGE_BOX.map(|p| p.id),
             "around": AROUND.map(|p| p.id),
@@ -600,6 +600,10 @@ impl Prefs {
 
     pub fn sidebar_left(&self) -> bool {
         self.word(&["sidebar", "side"], &["left", "right"]) == "left"
+    }
+
+    pub fn follows(&self) -> bool {
+        self.flag(&["pane", "follow"], true)
     }
 
     pub fn pane_right(&self) -> bool {
