@@ -340,3 +340,19 @@ struct OpenBlock {
 thread_local! {
     static OPEN_BLOCK: std::cell::RefCell<Option<OpenBlock>> = const { std::cell::RefCell::new(None) };
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_comment_after_a_name_ends_in_every_script_language() {
+        for fence in ["js", "ts", "tsx", "html", "vue", "svelte", "qml"] {
+            let code = "<script>\nhandler /* one\n two */\n  .run();\nlet a /* b */ = 1;\n";
+            assert!(
+                syntax_highlight_raw(Some(get_syntect()), fence, code).is_some(),
+                "{fence}"
+            );
+        }
+    }
+}

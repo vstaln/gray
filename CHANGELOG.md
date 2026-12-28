@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- **JavaScript with a comment after a name no longer freezes gray.** Code like `handler /* old */` in a reply, a file or an edit made the terminal hang at full processor use until it was killed. Vue, Svelte, HTML and QML could do the same.
+
 ## [0.3.0] - 2026-12-25
 
 ### Added
