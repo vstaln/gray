@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use futures::stream::{self, BoxStream, StreamExt};
@@ -40,6 +41,7 @@ pub struct AnthropicProvider {
     temperature: Option<f32>,
     top_p: Option<f32>,
     credential_source: Option<Arc<dyn CredentialSource>>,
+    drop_stale_thinking: Arc<AtomicBool>,
 }
 
 impl std::fmt::Debug for AnthropicProvider {
@@ -78,6 +80,7 @@ impl AnthropicProvider {
             temperature: None,
             top_p: None,
             credential_source: None,
+            drop_stale_thinking: Arc::default(),
         })
     }
 
@@ -643,7 +646,11 @@ struct State {
     source: Option<Arc<dyn CredentialSource>>,
     lease: CredentialLease,
     tried: Vec<String>,
+    drop_stale_thinking: Arc<AtomicBool>,
 }
+
+const THINKING_BETA: &str = "thinking-binding-controls-2026-08-01";
+const STALE_THINKING: &str = "bound to a different conversation";
 
 const IMAGE_REFUSED: &str = "(image omitted: the provider refused it)";
 
@@ -675,18 +682,22 @@ async fn connect(
     api_key: &str,
     body: &Value,
     pooled: bool,
+    drop_stale_thinking: &AtomicBool,
 ) -> Result<Sse, ProviderError> {
     let mut body = body.clone();
     let mut attempt = 1;
     loop {
-        let sent = http
+        let mut request = http
             .post(url.clone())
             .header("x-api-key", api_key)
             .header("anthropic-version", API_VERSION)
-            .header("content-type", "application/json")
-            .json(&body)
-            .send()
-            .await;
+            .header("content-type", "application/json");
+        let dropping = drop_stale_thinking.load(Ordering::Relaxed) && body["thinking"].is_object();
+        if dropping {
+            body["thinking"]["block_binding"] = json!({"prefix_mismatch_behavior": "drop_block"});
+            request = request.header("anthropic-beta", THINKING_BETA);
+        }
+        let sent = request.json(&body).send().await;
         let (err, retry_after) = match sent {
             Ok(resp) if resp.status().is_success() => {
                 return Ok(crate::openai::response_events(resp));
@@ -718,6 +729,11 @@ async fn connect(
                 None,
             ),
         };
+        if !dropping && body["thinking"].is_object() && err.to_string().contains(STALE_THINKING) {
+            log::warn!(target: "gray_provider", "anthropic history changed under saved thinking; dropping the stale blocks: {err}");
+            drop_stale_thinking.store(true, Ordering::Relaxed);
+            continue;
+        }
         if matches!(err.class(), ProviderError::BadRequest(_)) && strip_anthropic_images(&mut body)
         {
             log::warn!(target: "gray_provider", "anthropic retrying without images after refusal: {err}");
@@ -765,7 +781,16 @@ async fn step(mut st: State) -> Option<(Result<StreamEvent, ProviderError>, Stat
         }
         let Some(sse) = st.sse.as_mut() else {
             let pooled = st.source.is_some();
-            match connect(&st.http, &st.url, &st.api_key, &st.body, pooled).await {
+            match connect(
+                &st.http,
+                &st.url,
+                &st.api_key,
+                &st.body,
+                pooled,
+                &st.drop_stale_thinking,
+            )
+            .await
+            {
                 Ok(sse) => st.sse = Some(sse),
                 Err(e) => match rotate_key(&mut st, &e).await {
                     Some(next) => st.api_key = next,
@@ -828,6 +853,7 @@ impl Provider for AnthropicProvider {
         let source = self.credential_source.clone();
         let fixed_key = self.api_key.clone();
         let http = self.http.clone();
+        let drop_stale_thinking = self.drop_stale_thinking.clone();
         let started = stream::once(async move {
             let (api_key, lease) = match &source {
                 Some(source) => {
@@ -864,6 +890,7 @@ impl Provider for AnthropicProvider {
                 source,
                 lease,
                 tried: Vec::new(),
+                drop_stale_thinking,
             })
         });
         started

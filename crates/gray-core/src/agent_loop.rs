@@ -2,7 +2,7 @@ use futures::StreamExt as _;
 
 use crate::agent::{
     Agent, InputSubmit, LateContext, ProviderError, ToolBefore, ToolContext, ToolOutput,
-    salvage_partial_text, thinking_block,
+    salvage_partial_text, thinking_blocks,
 };
 use crate::agent_compact::{needs_pre_turn_compact, needs_soft_elide};
 use crate::agent_tools::{PendingToolCall, answer_pending_tools};
@@ -1015,7 +1015,7 @@ impl Agent {
             let mut text_parts: Vec<String> = Vec::new();
             let mut thinking_text = String::new();
 
-            let mut pending_reasoning: Option<(String, String)> = None;
+            let mut pending_reasoning: Vec<(String, String)> = Vec::new();
             let mut pending: Vec<PendingToolCall> = Vec::new();
             let mut drafts: std::collections::HashMap<String, AgentEvent> = Default::default();
             let mut last_progress_index = None;
@@ -1102,7 +1102,7 @@ impl Agent {
                             item_id,
                             encrypted_content,
                         }) => {
-                            pending_reasoning = Some((item_id, encrypted_content));
+                            pending_reasoning.push((item_id, encrypted_content));
                         }
                         Ok(StreamEvent::ToolCallDraft {
                             id,
@@ -1399,17 +1399,12 @@ impl Agent {
                 emit!(AgentEvent::StepUsage { usage: total_usage });
             }
 
-            let mut content: Vec<ContentBlock> = Vec::new();
-            let thinking = std::mem::take(&mut thinking_text);
-            let had_thinking = !thinking.is_empty() || pending_reasoning.is_some();
-
-            if had_thinking {
-                content.push(thinking_block(
-                    thinking,
-                    &pending_reasoning,
-                    self.provider.model_id(),
-                ));
-            }
+            let mut content = thinking_blocks(
+                std::mem::take(&mut thinking_text),
+                &pending_reasoning,
+                self.provider.model_id(),
+            );
+            let had_thinking = !content.is_empty();
             let text = text_parts.concat();
             let text_is_empty = text.is_empty();
             if !text.is_empty() {

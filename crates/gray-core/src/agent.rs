@@ -1399,7 +1399,7 @@ impl Agent {
                 &mut self.messages,
                 thinking.to_string(),
                 text.to_string(),
-                &None,
+                &[],
                 self.provider.model_id(),
             );
         }
@@ -1477,23 +1477,24 @@ async fn drain_reply_text(
     Ok((result, spent))
 }
 
-pub(crate) fn thinking_block(
+pub(crate) fn thinking_blocks(
     text: String,
-    pending_reasoning: &Option<(String, String)>,
+    reasoning: &[(String, String)],
     model: &str,
-) -> ContentBlock {
-    let (item_id, encrypted_content, model) = match pending_reasoning {
-        Some((i, e)) if !model.is_empty() => {
-            (Some(i.clone()), Some(e.clone()), Some(model.to_string()))
-        }
-        _ => (None, None, None),
-    };
-    ContentBlock::Thinking {
-        text,
-        encrypted_content,
-        item_id,
-        model,
+) -> Vec<ContentBlock> {
+    if reasoning.is_empty() || model.is_empty() {
+        return Vec::from_iter((!text.is_empty()).then(|| ContentBlock::thinking(text)));
     }
+    let mut text = Some(text);
+    reasoning
+        .iter()
+        .map(|(id, encrypted)| ContentBlock::Thinking {
+            text: text.take().unwrap_or_default(),
+            encrypted_content: Some(encrypted.clone()),
+            item_id: Some(id.clone()),
+            model: Some(model.to_string()),
+        })
+        .collect()
 }
 
 fn current_turn_start(messages: &[Message]) -> usize {
@@ -1512,13 +1513,10 @@ pub(crate) fn salvage_partial_text(
     messages: &mut Vec<Message>,
     thinking: String,
     text: String,
-    pending_reasoning: &Option<(String, String)>,
+    pending_reasoning: &[(String, String)],
     model: &str,
 ) {
-    let mut content = Vec::new();
-    if !thinking.is_empty() || pending_reasoning.is_some() {
-        content.push(thinking_block(thinking, pending_reasoning, model));
-    }
+    let mut content = thinking_blocks(thinking, pending_reasoning, model);
     content.push(ContentBlock::Text { text });
     messages.push(Message {
         role: Role::Assistant,
