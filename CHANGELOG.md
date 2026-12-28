@@ -1,15 +1,16 @@
 # Changelog
 
-## [0.3.0] - 2026-12-27
+## [0.3.0] - Unreleased
 
 ### Added
-- **A desktop app for Linux and macOS.** Chats with tabs and split panes, subagents, goals, routines, a Changes pane for staging and committing, and chats that work in their own Git worktree. The macOS app is not signed by Apple; the README says how to open it.
+- **A desktop app for Linux, macOS and Windows.** Chats with tabs and split panes, subagents, goals, routines, a Changes pane for staging and committing, and chats that work in their own Git worktree. The macOS app is not signed by Apple; the README says how to open it.
 - **A small window in the corner of the desktop app** shows a subagent at work, pictures or a background job. Drag or flick it and it settles in the nearest corner. "Keep in a corner" is on enlarged pictures, on picture files and on each background job.
 - **Videos, music, PDFs and 3D models open inside the desktop app.** Click one in a reply and it plays in the browser pane, `.glb` and `.vrm` models included. This needs Chrome, Chromium, Edge or Brave; without one, they open in their own app as before. HTML files have "Open as a page" in the right-click menu, and a picture in the side pane zooms with the scroll wheel or a click, moves when dragged, and has an Enlarge button.
 - **The first message of a chat eases in** in the desktop app. It rises from the message box while the logo un-draws and the wallpaper dims. Turn off Motion to skip it.
 - **Plugin pages can open the terminal** with a `terminal` action, for setup that asks questions.
 - **More settings in the desktop app:** the editor files open in, how long a reply must take before you are notified, new chats that start in a worktree, and keeping the cache warm in idle chats.
-- **The desktop app offers to restart when a new build is installed** while it is open.
+- **Gray picks up updates when idle.** An updated desktop app restarts once work finishes. If only the CLI changes, the app replaces its worker without closing the window. The terminal keeps your unsent draft across the restart.
+- **Ask a side question with `/btw` while Gray works.** With the essentials plugin enabled, the answer appears separately and stays out of the main conversation.
 - **The wallpaper can switch to another one** every 15 minutes, hour or day in the desktop app. Settings > Appearance has the choice.
 - **Right-click a file or link in a reply** in the desktop app to open it, open its folder, add it to your message or copy its path or address.
 - **Steps in the desktop app fold into one line that says what was done**, like `2 thoughts, 5 commands, 3 files read`. It opens in place, and a finished reply shows the same counts as icons; point at them for the full sentence. Tools are folded by default, and Settings can list them instead.
@@ -100,6 +101,7 @@
 - **The voice waveform is mirrored and has twice the detail.** It fades at both ends and glows brighter the louder you speak. With text already in the input box, it gets its own row below the text instead of being squeezed against the edge.
 
 ### Fixed
+- **Resizing the terminal no longer leaves duplicate progress lines** when the window quickly returns to its original size.
 - **Long shell commands work on Windows.** Commands over about 32 KB failed to start, and some shorter ones arrived cut off. They now reach Git Bash whole.
 - **`--stdio` exits on Windows when its input closes.** With plugins loaded it used to hang.
 - **Adding an account has a button.** Each provider in Settings > Accounts ends with Add account, which asks for a name and starts the sign-in. It was hidden in a menu and left a half-typed command in the terminal. Connect another provider opens the list of ones you haven't connected.
