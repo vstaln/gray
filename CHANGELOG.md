@@ -106,6 +106,7 @@
 - **The voice waveform is mirrored and has twice the detail.** It fades at both ends and glows brighter the louder you speak. With text already in the input box, it gets its own row below the text instead of being squeezed against the edge.
 
 ### Fixed
+- **The limit card names the provider that hit the limit** and gives its reset time to the second. Before, switching models afterwards could rename it.
 - **The desktop app can ask you for a secret.** An agent that needs an API key now gets a box you type it into, with a choice to save it or keep it for this session. Before, the question had no box or was refused.
 - **Hiding secrets no longer breaks ordinary code.** Only the value is replaced, so quotes, commas and brackets around it stay, and code such as `token: String` or `config.api_key` is left alone.
 - **Resizing the terminal no longer leaves duplicate progress lines** when the window quickly returns to its original size.
