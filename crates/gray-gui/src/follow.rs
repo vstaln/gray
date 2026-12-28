@@ -141,7 +141,7 @@ impl Gray {
             && held
         {
             let said = match self.known(key).and_then(|c| self.subagent(c)) {
-                Some(_) => "This is a subagent. You can only message or stop it.".into(),
+                Some(_) => "This is a subagent, so that does not work here.".into(),
                 None => format!("This chat is open in {}. {instead} there.", live::place(id)),
             };
             window.push_notification(Notification::new().message(said), cx);

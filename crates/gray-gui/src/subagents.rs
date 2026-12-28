@@ -39,6 +39,7 @@ pub struct Subagent {
     pub(crate) time: String,
     pub(crate) model: String,
     pub(crate) task: String,
+    uses: Option<[String; 3]>,
 }
 
 impl Subagent {
@@ -58,6 +59,31 @@ impl Subagent {
             time: stats.split(" · ").next().unwrap_or_default().to_string(),
             model: stats.split(" · ").skip(1).collect::<Vec<_>>().join(" "),
             task: text_of(entry, "task"),
+            uses: entry["provider"]
+                .is_string()
+                .then(|| ["provider", "model", "effort"].map(|key| text_of(entry, key))),
+        }
+    }
+
+    pub fn tunable(&self) -> bool {
+        self.managed && self.machine.is_none() && self.uses.is_some()
+    }
+
+    pub fn dress(&self, conv: &mut Conv) {
+        let Some([provider, model, effort]) = self.uses.as_ref().filter(|_| self.tunable()) else {
+            return;
+        };
+        if !model.is_empty() {
+            conv.model.clone_from(model);
+        }
+        if !provider.is_empty() {
+            conv.provider = match provider.contains(':') && !provider.starts_with("custom:") {
+                true => format!("plugin:{}", provider.trim_start_matches("plugin:")),
+                false => provider.clone(),
+            };
+        }
+        if !effort.is_empty() {
+            conv.effort.clone_from(effort);
         }
     }
 
@@ -244,6 +270,12 @@ impl Gray {
         if found != self.subagents {
             self.stopping
                 .retain(|run, _| found.iter().any(|s| s.running && s.run == *run));
+            for sub in found.iter().filter(|s| !self.subagents.contains(s)) {
+                let mut convs = self.convs.iter_mut();
+                if let Some(conv) = convs.find(|c| c.session.as_deref() == Some(&*sub.session)) {
+                    sub.dress(conv);
+                }
+            }
             self.subagents = found;
             self.refill(Kinds::Subagents, cx);
             self.sync(cx);
@@ -527,6 +559,66 @@ impl Gray {
                     this.ask_subagents(machine, cx);
                 }
                 this.sync(cx);
+            });
+        })
+        .detach();
+        true
+    }
+
+    pub fn tune(
+        &mut self,
+        key: usize,
+        model: Option<(&str, &str)>,
+        effort: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(conv) = self.known(key) else {
+            return false;
+        };
+        let Some(sub) = self.subagent(conv).filter(|s| s.tunable()).cloned() else {
+            return false;
+        };
+        let cwd = place(&conv.cwd);
+        let before = [&conv.provider, &conv.model, &conv.effort].map(String::clone);
+        if let Some(conv) = self.by_key(key) {
+            if let Some((provider, model)) = model {
+                conv.provider = provider.into();
+                conv.model = model.into();
+            }
+            if let Some(effort) = effort {
+                conv.effort = effort.into();
+            }
+        }
+        cx.notify();
+        let model = model.map(|(provider, model)| {
+            let provider = provider.strip_prefix("plugin:").unwrap_or(provider);
+            format!("{provider}/{model}")
+        });
+        let effort = effort.map(str::to_string);
+        let task = cx.background_executor().spawn(async move {
+            let mut words = vec!["set", &*sub.run];
+            for (flag, value) in [("--model", &model), ("--effort", &effort)] {
+                words.extend(value.iter().flat_map(|value| [flag, value]));
+            }
+            plugins::ask(PLUGIN, &cwd, Some(&sub.owner), &words)?;
+            Ok::<_, String>(entries())
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let done = task.await;
+            let _ = this.update_in(cx, |this, window, cx| match done {
+                Ok(Some(mut found)) => {
+                    let far = this.subagents.iter().filter(|s| s.machine.is_some());
+                    found.extend(far.cloned());
+                    this.know_subagents(found, cx);
+                }
+                Ok(None) => {}
+                Err(why) => {
+                    if let Some(conv) = this.by_key(key) {
+                        [conv.provider, conv.model, conv.effort] = before;
+                    }
+                    window.push_notification(Notification::new().message(why), cx);
+                }
             });
         })
         .detach();

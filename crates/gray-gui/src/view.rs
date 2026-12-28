@@ -4222,6 +4222,7 @@ impl Gray {
                     ),
             );
         }
+        let tuned = sub.is_none_or(|sub| sub.tunable());
         let order = self.prefs.order("message_box", &MESSAGE_BOX);
         let mut bar = h_flex().overflow_hidden().p(px(8.)).gap(px(4.));
         for id in &order {
@@ -4240,7 +4241,7 @@ impl Gray {
                         .relative()
                         .min_w_0()
                         .when(
-                            sub.is_none() && !conv.model.is_empty() && self.prefs.shows("model"),
+                            tuned && !conv.model.is_empty() && self.prefs.shows("model"),
                             |s| {
                                 let name = self.model_name(conv);
                                 let brand = brands::serving(&conv.model, &name, &conv.provider);
@@ -4274,7 +4275,7 @@ impl Gray {
                         )
                         .children(self.model_menu(side, &ink, cx)),
                 ),
-                "effort" if shown && sub.is_none() && self.tunes(conv) => bar.child(
+                "effort" if shown && tuned && self.tunes(conv) => bar.child(
                     div()
                         .relative()
                         .min_w_0()

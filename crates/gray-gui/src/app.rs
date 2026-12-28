@@ -2904,6 +2904,7 @@ impl Gray {
             let _ = this.update(cx, |this, cx| {
                 let side = this.side_of(key);
                 let working = session.as_ref().and_then(|id| this.open_elsewhere(id));
+                let sub = this.known(key).and_then(|c| this.subagent(c)).cloned();
                 let Some(conv) = this.by_key(key).filter(|c| c.reading == reading) else {
                     return;
                 };
@@ -2935,6 +2936,9 @@ impl Gray {
                                 conv.provider = text_of(&answers[0], "provider_id");
                                 conv.effort = text_of(&answers[0], "effort");
                                 conv.fast = answers[0]["fast"] == true;
+                            }
+                            if let Some(sub) = &sub {
+                                sub.dress(conv);
                             }
                             match answers[0]["items"].as_array() {
                                 Some(items) => {
@@ -4877,7 +4881,7 @@ impl Gray {
     }
 
     pub fn has_fast(&self, conv: &Conv) -> bool {
-        self.known_model(conv).is_some_and(|m| m["fast"] == true)
+        self.subagent(conv).is_none() && self.known_model(conv).is_some_and(|m| m["fast"] == true)
     }
 
     pub fn tunes(&self, conv: &Conv) -> bool {
@@ -5077,7 +5081,10 @@ impl Gray {
         if let Some(effort) = self.efforts().get(at)
             && *effort != self.conv().effort
         {
-            if self.refuse(self.conv().key, "Change the effort", window, cx) {
+            let (key, effort) = (self.conv().key, effort.clone());
+            if self.tune(key, None, Some(&effort), window, cx)
+                || self.refuse(key, "Change the effort", window, cx)
+            {
                 return;
             }
             let row = json!({"type": "set_model", "effort": effort});
@@ -5499,6 +5506,9 @@ impl Gray {
             Act::Disconnect(id) => return self.disconnect(id, window, cx),
             Act::Link(url) => cx.open_url(&url),
             Act::Attach => self.browse(false, window, cx),
+            Act::Model(ref provider, ref model)
+                if self.tune(key, Some((provider, model)), None, window, cx) => {}
+            Act::Effort(ref effort) if self.tune(key, None, Some(effort), window, cx) => {}
             Act::Model(..) if self.refuse(key, "Change the model", window, cx) => {}
             Act::Effort(_) if self.refuse(key, "Change the effort", window, cx) => {}
             Act::Fast(_) if self.refuse(key, "Change the speed", window, cx) => {}
