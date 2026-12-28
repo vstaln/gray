@@ -13,6 +13,24 @@ const MAX_CARRIED_ATTACHMENTS: usize = 8;
 
 static BRIDGE_SEQ: AtomicU64 = AtomicU64::new(0);
 
+static SESSION_SHELL: RwLock<Option<SessionShell>> = RwLock::new(None);
+
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SessionShell {
+    pub vars: Vec<(String, String)>,
+    pub path: Vec<PathBuf>,
+}
+
+pub fn session_shell() -> Option<SessionShell> {
+    SESSION_SHELL.read().ok()?.clone()
+}
+
+pub(crate) fn set_session_shell(shell: SessionShell) {
+    if let Ok(mut current) = SESSION_SHELL.write() {
+        *current = Some(shell);
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct BridgeState {
     pub(crate) tools: Arc<RwLock<Vec<ToolDef>>>,
@@ -28,10 +46,14 @@ pub(crate) struct KitBridge {
     pub(crate) state: BridgeState,
     dir: PathBuf,
     task: tokio::task::JoinHandle<()>,
+    shell: SessionShell,
 }
 
 impl Drop for KitBridge {
     fn drop(&mut self) {
+        if let Ok(mut current) = SESSION_SHELL.write() {
+            current.take_if(|shell| *shell == self.shell);
+        }
         self.task.abort();
         let _ = std::fs::remove_dir_all(&self.dir);
     }
@@ -135,9 +157,23 @@ impl KitBridge {
         if let Some(tok) = token {
             vars.push(("GRAY_KIT_TOKEN".to_string(), tok));
         }
-        executor.inject_shell_env(vars, vec![bin_dir]);
+        let shell = SessionShell {
+            vars,
+            path: vec![bin_dir],
+        };
+        executor.inject_shell_env(shell.vars.clone(), shell.path.clone());
+        set_session_shell(shell.clone());
 
-        Ok(Self { state, dir, task })
+        Ok(Self {
+            state,
+            dir,
+            task,
+            shell,
+        })
+    }
+
+    pub(crate) fn publish_shell(&self) {
+        set_session_shell(self.shell.clone());
     }
 
     pub(crate) fn sync_tools(&self, tools: &[ToolDef]) {
@@ -166,6 +202,11 @@ impl KitBridge {
 }
 
 impl BridgeState {
+    fn active(&self) -> Option<(ToolContext, u64)> {
+        let ctx = self.ctx.lock().ok()?.clone()?;
+        Some((ctx, self.turn.load(Ordering::SeqCst)))
+    }
+
     fn take_carried(&self) -> ToolOutput {
         let mut carried = self.carried.lock().unwrap_or_else(|e| e.into_inner());
         std::mem::replace(&mut *carried, ToolOutput::ok(""))
@@ -218,6 +259,29 @@ fn unresolved_reply(tools: &[ToolDef], argv: &[String]) -> Value {
         Ok(text) => json!({"ok": true, "text": text}),
         Err(error) => json!({"ok": false, "error": error}),
     }
+}
+
+async fn guard(
+    hooks: &[Arc<dyn PluginHooks>],
+    ctx: &ToolContext,
+    name: &str,
+    mut args: Value,
+) -> Result<Value, String> {
+    for hook in hooks {
+        match hook.tool_before(name, &args).await {
+            ToolBefore::Allow => {}
+            ToolBefore::Modify(rewritten) => args = rewritten,
+            ToolBefore::Deny(reason) => return Err(reason),
+            ToolBefore::Cancel(reason) => {
+                ctx.cancel.cancel();
+                return Err(reason);
+            }
+        }
+    }
+    for hook in hooks {
+        hook.pre_tool(name, &args).await;
+    }
+    Ok(args)
 }
 
 async fn dispatch(req: Value, state: &BridgeState) -> Value {
@@ -300,32 +364,17 @@ async fn dispatch(req: Value, state: &BridgeState) -> Value {
             if name == "bash" || kit::is_kit_name(&name) {
                 return json!({"ok": false, "error": format!("kit: cannot recurse into '{name}'")});
             }
-            let active = state.ctx.lock().ok().and_then(|guard| {
-                let ctx = guard.clone()?;
-                Some((ctx, state.turn.load(Ordering::SeqCst)))
-            });
-            let Some((ctx, turn)) = active else {
+            let Some((ctx, turn)) = state.active() else {
                 return json!({"ok": false, "error": "kit: no active session turn"});
             };
 
             let hooks = state.hooks.read().map(|g| g.clone()).unwrap_or_default();
-            let mut effective_args = args;
-            for hook in &hooks {
-                match hook.tool_before(&name, &effective_args).await {
-                    ToolBefore::Allow => {}
-                    ToolBefore::Modify(rewritten) => effective_args = rewritten,
-                    ToolBefore::Deny(reason) => {
-                        return json!({"ok": false, "is_error": true, "content": reason});
-                    }
-                    ToolBefore::Cancel(reason) => {
-                        ctx.cancel.cancel();
-                        return json!({"ok": false, "is_error": true, "content": reason});
-                    }
+            let effective_args = match guard(&hooks, &ctx, &name, args).await {
+                Ok(args) => args,
+                Err(reason) => {
+                    return json!({"ok": false, "is_error": true, "content": reason});
                 }
-            }
-            for hook in &hooks {
-                hook.pre_tool(&name, &effective_args).await;
-            }
+            };
 
             let out = state
                 .executor
@@ -342,6 +391,18 @@ async fn dispatch(req: Value, state: &BridgeState) -> Value {
             });
             state.carry(out, turn);
             reply
+        }
+        "check" => {
+            let name = req.get("target").and_then(Value::as_str).unwrap_or("");
+            let args = req.get("args").cloned().unwrap_or_default();
+            let Some((ctx, _)) = state.active() else {
+                return json!({"ok": false, "error": "kit: no active session turn"});
+            };
+            let hooks = state.hooks.read().map(|g| g.clone()).unwrap_or_default();
+            match guard(&hooks, &ctx, name, args).await {
+                Ok(args) => json!({"ok": true, "args": args}),
+                Err(reason) => json!({"ok": false, "error": reason}),
+            }
         }
         other => json!({"ok": false, "error": format!("kit: unknown action '{other}'")}),
     }

@@ -237,6 +237,8 @@ pub struct ProviderChatRequest {
     pub model: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell: Option<gray_core::kit_bridge::SessionShell>,
 }
 
 impl fmt::Debug for ProviderChatRequest {

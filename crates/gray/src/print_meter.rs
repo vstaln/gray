@@ -120,6 +120,39 @@ impl Meter {
         self.state.lock().unwrap().clone()
     }
 
+    fn spent(&self, state: &Snapshot) -> Option<String> {
+        if let Some(max) = self.max_wall_secs
+            && crate::turn_caps::process_start().elapsed().as_secs() >= max
+        {
+            return Some(format!(
+                "max wall time {max}s reached — stopping (raise with --max-wall-secs SECS)"
+            ));
+        }
+        if let Some(limit) = self.limit
+            && state.requests >= limit
+        {
+            return Some(format!(
+                "max requests {limit} reached — stopping (raise with --max-requests N)"
+            ));
+        }
+        if let Some(cap) = self.budget
+            && state.cost_micros.unwrap_or(u64::MAX) >= cap
+        {
+            return Some(format!(
+                "max spend ${:.2} reached — stopping (raise with --max-cost-usd USD)",
+                cap as f64 / 1_000_000.0
+            ));
+        }
+        None
+    }
+
+    fn count(&self, state: &mut Snapshot, usage: &Usage) {
+        state.usage.accumulate(usage);
+        if let Some(cost) = self.pricing.cost_micros(usage) {
+            state.cost_micros = Some(state.cost_micros.unwrap_or(0).saturating_add(cost));
+        }
+    }
+
     pub fn wrap(&self, inner: Box<dyn Provider>) -> Box<dyn Provider> {
         let initial = inner.telemetry();
         if let Ok(mut state) = self.state.lock() {
@@ -153,24 +186,10 @@ impl Provider for Metered {
     fn stream(&self, request: ChatRequest) -> ProviderStream {
         let mut state = self.meter.state.lock().unwrap();
         state.provider = Some(self.inner.telemetry());
-        if let Some(max) = self.meter.max_wall_secs
-            && crate::turn_caps::process_start().elapsed().as_secs() >= max
-        {
-            return futures::stream::once(async move {
-                Err(ProviderError::BudgetExhausted(format!(
-                    "max wall time {max}s reached — stopping (raise with --max-wall-secs SECS)"
-                )))
-            })
-            .boxed();
-        }
-        if let Some(limit) = self.meter.limit
-            && state.requests >= limit
-        {
-            return futures::stream::once(async move {
-                Err(ProviderError::BudgetExhausted(format!(
-                    "max requests {limit} reached — stopping (raise with --max-requests N)"
-                )))
-            })
+        if let Some(reason) = self.meter.spent(&state) {
+            return futures::stream::once(
+                async move { Err(ProviderError::BudgetExhausted(reason)) },
+            )
             .boxed();
         }
         if self.meter.budget.is_some() && !state.usage_complete {
@@ -182,17 +201,6 @@ impl Provider for Metered {
             })
             .boxed();
         }
-        if let Some(cap) = self.meter.budget
-            && state.cost_micros.unwrap_or(u64::MAX) >= cap
-        {
-            return futures::stream::once(async move {
-                Err(ProviderError::BudgetExhausted(format!(
-                    "max spend ${:.2} reached — stopping (raise with --max-cost-usd USD)",
-                    cap as f64 / 1_000_000.0
-                )))
-            })
-            .boxed();
-        }
         let previous_complete = state.usage_complete;
         state.requests += 1;
         state.usage_complete = false;
@@ -201,7 +209,8 @@ impl Provider for Metered {
         let inner = self.inner.clone();
         self.inner
             .stream(request)
-            .map(move |event| {
+            .flat_map(move |event| {
+                let mut stop = None;
                 if let Ok(StreamEvent::MessageComplete {
                     usage: Some(usage), ..
                 }) = &event
@@ -209,19 +218,28 @@ impl Provider for Metered {
                     let mut norm = *usage;
                     norm.normalize();
                     let mut state = meter.state.lock().unwrap();
-                    state.usage.accumulate(&norm);
+                    meter.count(&mut state, &norm);
                     state.usage_complete =
                         previous_complete && (norm.input_tokens > 0 || norm.output_tokens > 0);
-                    if let Some(cost) = meter.pricing.cost_micros(&norm) {
-                        state.cost_micros =
-                            Some(state.cost_micros.unwrap_or(0).saturating_add(cost));
-                    }
                     state.provider = Some(inner.telemetry());
+                } else if let Ok(StreamEvent::ToolRan {
+                    usage: Some(usage), ..
+                }) = &event
+                {
+                    let mut norm = *usage;
+                    norm.normalize();
+                    let mut state = meter.state.lock().unwrap();
+                    meter.count(&mut state, &norm);
+                    stop = meter.spent(&state);
+                    if stop.is_none() {
+                        state.requests += 1;
+                    }
                 } else if matches!(&event, Ok(StreamEvent::MessageComplete { .. }) | Err(_)) {
                     let mut state = meter.state.lock().unwrap();
                     state.provider = Some(inner.telemetry());
                 }
-                event
+                let stop = stop.map(|reason| Err(ProviderError::BudgetExhausted(reason)));
+                futures::stream::iter(std::iter::once(event).chain(stop))
             })
             .boxed()
     }

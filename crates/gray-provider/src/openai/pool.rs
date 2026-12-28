@@ -55,6 +55,7 @@ fn carries_output(event: &StreamEvent) -> bool {
         StreamEvent::TextDelta { .. }
             | StreamEvent::ThinkingDelta { .. }
             | StreamEvent::ToolCallDelta { .. }
+            | StreamEvent::ToolRan { .. }
             | StreamEvent::MessageComplete { .. }
     )
 }

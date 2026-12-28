@@ -1126,14 +1126,16 @@ impl Agent {
     }
 
     pub(crate) fn ensure_kit_bridge(&mut self) {
-        if !self.toolbox
-            || (self.kit_bridge.is_none() && crate::kit::hidden(&self.tools).next().is_none())
-        {
+        let hides_tools = self.toolbox && crate::kit::hidden(&self.tools).next().is_some();
+        let guards_tools = self.hooks.iter().any(|h| h.claims("tool/before"));
+        if self.kit_bridge.is_none() && !hides_tools && !guards_tools {
+            crate::kit_bridge::set_session_shell(Default::default());
             return;
         }
         if let Some(ref bridge) = self.kit_bridge {
             bridge.sync_tools(&self.tools);
             bridge.sync_hooks(&self.hooks);
+            bridge.publish_shell();
             return;
         }
         match crate::kit_bridge::KitBridge::start(

@@ -432,6 +432,17 @@ pub enum StreamEvent {
         arguments_delta: String,
     },
 
+    ToolRan {
+        id: String,
+        name: String,
+        args: serde_json::Value,
+        output: String,
+        #[serde(default)]
+        is_error: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        usage: Option<Usage>,
+    },
+
     MessageComplete {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stop_reason: Option<StopReason>,

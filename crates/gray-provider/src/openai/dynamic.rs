@@ -326,6 +326,21 @@ pub(super) fn process_dynamic_event(
                 });
             }
         }
+        "gray.tool_run" => {
+            let text = |key: &str| value[key].as_str().unwrap_or("").to_string();
+            if !text("call_id").is_empty() && !text("name").is_empty() {
+                pending.push_back(StreamEvent::ToolRan {
+                    id: text("call_id"),
+                    name: text("name"),
+                    args: value["arguments"].clone(),
+                    output: text("output"),
+                    is_error: value["is_error"].as_bool().unwrap_or(false),
+                    usage: serde_json::from_value::<OpenAiUsageChunk>(value["usage"].clone())
+                        .ok()
+                        .map(|usage| map_usage(&usage)),
+                });
+            }
+        }
         "response.function_call_arguments.delta" => {
             let id = value
                 .get("item_id")

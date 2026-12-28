@@ -1019,6 +1019,7 @@ impl Agent {
             let mut pending: Vec<PendingToolCall> = Vec::new();
             let mut drafts: std::collections::HashMap<String, AgentEvent> = Default::default();
             let mut last_progress_index = None;
+            let mut provider_ran_tools = false;
             let (stop_reason, usage) = {
                 let mut stream = self.provider.stream(req);
                 loop {
@@ -1070,6 +1071,7 @@ impl Agent {
                             | StreamEvent::ThinkingDelta { .. }
                             | StreamEvent::ToolCallDelta { .. }
                             | StreamEvent::ToolCallDraft { .. }
+                            | StreamEvent::ToolRan { .. }
                             | StreamEvent::ReasoningItem { .. }
                             | StreamEvent::MessageComplete { .. }))
                     ) {
@@ -1120,6 +1122,84 @@ impl Agent {
                                     args_so_far.push_str(&arguments_delta);
                                 }
                                 cb(draft);
+                            }
+                        }
+                        Ok(StreamEvent::ToolRan {
+                            id,
+                            name,
+                            args,
+                            output,
+                            is_error,
+                            usage,
+                        }) => {
+                            provider_ran_tools = true;
+                            turn_retries = 0;
+                            last_retry_err = None;
+                            if drafts.remove(&id).is_some() {
+                                events.push(AgentEvent::tool_call_start(id.clone(), name.clone()));
+                            } else {
+                                emit!(AgentEvent::tool_call_start(id.clone(), name.clone()));
+                            }
+                            emit!(AgentEvent::tool_call_end(id.clone(), args.clone()));
+                            let output = ToolOutput {
+                                is_error,
+                                ..ToolOutput::ok(output)
+                            };
+                            self.notify_post_tool(&name, &output).await;
+                            emit!(AgentEvent::tool_output(id.clone(), &output));
+
+                            let mut content = thinking_blocks(
+                                std::mem::take(&mut thinking_text),
+                                &std::mem::take(&mut pending_reasoning),
+                                self.provider.model_id(),
+                            );
+                            let text = std::mem::take(&mut text_parts).concat();
+                            if !text.is_empty() {
+                                content.push(ContentBlock::Text { text });
+                            }
+                            content.push(ContentBlock::ToolUse {
+                                id: id.clone(),
+                                name,
+                                args,
+                                thought_signature: None,
+                            });
+                            self.messages.push(Message {
+                                role: Role::Assistant,
+                                injected: false,
+                                content,
+                            });
+                            self.messages.push(Message {
+                                role: Role::User,
+                                injected: false,
+                                content: output.message_blocks(&id),
+                            });
+                            if let Some(usage) = usage {
+                                total_usage = usage;
+                                total_usage.normalize();
+                                billed.accumulate(&usage);
+                                usage.log_request(
+                                    "turn",
+                                    self.provider.model_id(),
+                                    self.session_id.as_deref(),
+                                );
+                                self.record_context_usage(&usage);
+                                emit!(AgentEvent::StepUsage { usage: total_usage });
+                            }
+                            emit!(AgentEvent::MessageBoundary);
+                            self.steps_completed = self.steps_completed.saturating_add(1);
+                            if let Some(hook) = self.checkpoint.clone() {
+                                hook(&self.messages, self.history_revision()).await;
+                            }
+
+                            let steer = self.steer.as_ref().and_then(|steer| steer());
+                            let steered = steer.is_some();
+                            if let Some(text) = steer {
+                                emit!(AgentEvent::Steered { text: text.clone() });
+                                self.messages.push(Message::user(text));
+                            }
+                            if steered || self.max_steps.is_some_and(|m| self.steps_completed >= m)
+                            {
+                                continue 'turn;
                             }
                         }
                         Ok(StreamEvent::ToolCallDelta {
@@ -1547,7 +1627,7 @@ impl Agent {
 
             if text_is_empty && tool_uses.is_empty() && stop_reason != StopReason::MaxTokens {
                 self.messages.pop();
-                if stop_reason == StopReason::EndTurn && had_thinking {
+                if stop_reason == StopReason::EndTurn && (had_thinking || provider_ran_tools) {
                     if self.collect_background_notifications(&ctx) {
                         emit!(AgentEvent::MessageBoundary);
                         continue 'turn;
