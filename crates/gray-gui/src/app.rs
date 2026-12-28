@@ -7461,25 +7461,17 @@ impl Conv {
             }
         }
         crate::limits::go_on(self.session.as_deref(), &mut self.turns, &mut turn);
-        if let Some(prev) = self.turns.last() {
-            let same = match (&prev.items[..], &turn.items[..]) {
-                (
-                    [
-                        Item {
-                            kind: Kind::Notice { text: a, .. },
-                            ..
-                        },
-                    ],
-                    [
-                        Item {
-                            kind: Kind::Notice { text: b, .. },
-                            ..
-                        },
-                    ],
-                ) => a == b && model::is_resume(a),
-                _ => false,
-            };
-            if same {
+        if let [
+            Item {
+                kind: Kind::Notice { text: now, .. },
+                ..
+            },
+        ] = &turn.items[..]
+            && model::is_resume(now)
+            && let Some(prev) = self.turns.last_mut()
+        {
+            let again = |i: &mut Item| matches!(&i.kind, Kind::Notice { text, .. } if text == now);
+            if prev.items.pop_if(again).is_some() && prev.items.is_empty() {
                 self.turns.pop();
             }
         }
