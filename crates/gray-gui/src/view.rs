@@ -1960,7 +1960,11 @@ impl Gray {
             .flex()
             .justify_center()
             .px(px(20.))
-            .pt(ink.gap(if ix == 0 { 20. } else { gap }))
+            .pt(if ix == 0 {
+                self.first_gap(&ink)
+            } else {
+                ink.gap(gap)
+            })
             .when(ix + 1 == rows.len(), |s| {
                 let foot = match row {
                     Row::Foot(_) => px(0.),
@@ -4675,16 +4679,42 @@ impl Gray {
         cx.notify();
     }
 
-    fn prompt_bar(
+    fn first_gap(&self, ink: &Ink) -> Pixels {
+        let barred = self.prefs.shows("prompt_bar");
+        ink.gap(if barred { 10. } else { 20. })
+    }
+
+    fn prompt_row(
         &self,
         side: usize,
         below: bool,
         ink: &Ink,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if !self.prefs.shows("prompt_bar") {
-            return None;
-        }
+    ) -> Option<impl IntoElement + use<>> {
+        let this = cx.entity();
+        self.prefs.shows("prompt_bar").then(|| {
+            canvas(
+                move |area, window, cx| {
+                    let mut bar = this.update(cx, |this, cx| this.prompt_bar(side, below, cx))?;
+                    bar.prepaint_as_root(area.origin, area.size.into(), window, cx);
+                    Some(bar)
+                },
+                |_, bar, window, cx| {
+                    if let Some(mut bar) = bar {
+                        bar.paint(window, cx);
+                    }
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(ink.row(30.))
+        })
+    }
+
+    fn prompt_bar(&self, side: usize, below: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let ink = ink(cx);
         let talk = &self.talks[side];
         let top = talk.list.logical_scroll_top();
         let at = match *talk.rows.get(top.item_ix).or(talk.rows.last())? {
@@ -4695,7 +4725,11 @@ impl Gray {
         let mut asked = asked.filter_map(|(t, turn)| Some((t, turn.prompt()?)));
         let first = asked.next()?;
         let many = asked.next();
-        let past = top.item_ix > 0 || top.offset_in_item > px(0.);
+        let gone = match top.item_ix {
+            0 => (top.offset_in_item / self.first_gap(&ink)).min(1.),
+            _ => 1.,
+        };
+        let past = gone > 0.;
         if many.is_none() && !past {
             return None;
         }
@@ -4727,10 +4761,10 @@ impl Gray {
         };
         Some(
             h_flex()
-                .flex_none()
+                .size_full()
                 .justify_center()
-                .h(ink.row(30.))
                 .px(px(24.))
+                .when(many.is_none(), |s| s.opacity(gone))
                 .border_b(px(1.))
                 .border_color(ink.line)
                 .text_size(ink.size(12.5))
@@ -4833,7 +4867,10 @@ impl Gray {
                 let color = crate::intro::logo_color(&ink, cx);
                 div()
                     .absolute()
-                    .inset_0()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(self.float.blank.get().size.height)
                     .flex()
                     .items_center()
                     .justify_center()
@@ -4843,17 +4880,18 @@ impl Gray {
             Some(depart) => self.settling_dock(depart, side, cx),
             None => self.dock(side, cx),
         };
-        let prompts = self.prompt_bar(side, below && !following, &ink, cx);
+        let prompts = self.prompt_row(side, away, &ink, cx);
         v_flex()
+            .relative()
             .flex_1()
             .min_h_0()
-            .children(prompts)
+            .when(prompts.is_some(), |s| s.pt(ink.row(30.)))
+            .children(logo)
             .child(
                 div()
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .children(logo)
                     .child(
                         list(
                             list_state.clone(),
@@ -4927,6 +4965,7 @@ impl Gray {
                     .pb(px(2.))
                     .child(dock),
             )
+            .children(prompts)
             .into_any_element()
     }
 
