@@ -698,6 +698,9 @@ pub async fn startup_check() {
     write_last_check(now);
 
     warn_on_divergence();
+    if auto::enabled() {
+        return;
+    }
     let Ok(Ok(latest)) =
         tokio::time::timeout(std::time::Duration::from_millis(1500), latest_version()).await
     else {
