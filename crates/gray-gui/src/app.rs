@@ -721,6 +721,10 @@ pub struct Gray {
 
 pub const NO_MODEL: &str = "No model is connected. Open the model menu to connect one.";
 
+fn restarted() -> PathBuf {
+    crate::data_dir().join("restarted")
+}
+
 fn unsent() -> PathBuf {
     crate::data_dir().join("unsent.json")
 }
@@ -1236,7 +1240,8 @@ impl Gray {
         let cwd = if told { cwd } else { this.new_folder(cwd) };
         this.show_new(0, cwd, window, cx);
         this.reload(window, cx);
-        if this.prefs.home() == "last" {
+        let back = std::fs::remove_file(restarted()).is_ok();
+        if back || this.prefs.home() == "last" {
             this.resume = Some(saved["session"].as_str().map(String::from));
         }
         this.refresh_sessions(cx);
@@ -1771,7 +1776,7 @@ impl Gray {
         self.recycle_stale(window, cx);
     }
 
-    fn maybe_auto_restart(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn maybe_auto_restart(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !self.gui_update_pending
             || std::env::var_os("GRAY_GUI_NO_AUTO_RESTART").is_some()
             || std::env::var_os("GRAY_GUI_STATE").is_some()
@@ -1784,17 +1789,43 @@ impl Gray {
             || self.command_panel.is_some()
             || self.undo.is_some()
             || self.recall.is_some()
-            || self
-                .convs
-                .iter()
-                .any(|c| c.running || c.setup.is_some() || c.jobs.lists("running"))
+            || self.losable().is_some()
+            || (window.is_window_active() && self.convs.iter().any(|c| c.running))
         {
             return false;
         }
         self.gui_update_pending = false;
-        let _ = prefs::flush();
-        cx.restart();
+        self.restart(cx);
         true
+    }
+
+    fn losable(&self) -> Option<&'static str> {
+        let unsent = |p: &Prompt| match &p.relay {
+            Some(Relay::Waiting(_) | Relay::Sent(_)) => false,
+            Some(_) => true,
+            None => !p.sent,
+        };
+        if self.convs.iter().any(|c| c.ask.is_some()) {
+            return Some("A chat is waiting for your answer. Answer it, then restart.");
+        }
+        if self.convs.iter().any(|c| c.setup.is_some()) {
+            return Some("Gray is still being set up on another machine. Restart when it is done.");
+        }
+        if self.convs.iter().any(|c| c.queued.iter().any(unsent)) {
+            return Some(
+                "A queued message has not been sent yet. Send or remove it, then restart.",
+            );
+        }
+        None
+    }
+
+    fn restart(&self, cx: &mut Context<Self>) {
+        self.save_window(cx);
+        let _ = prefs::flush();
+        if self.conv_at(0).session.is_some() {
+            let _ = std::fs::write(restarted(), "");
+        }
+        cx.restart();
     }
 
     fn tell_rebuilt(
@@ -2217,12 +2248,10 @@ impl Gray {
             }
             "update" => return self.update_gray(window, cx),
             "restart" => {
-                if self.convs.iter().any(|c| c.running) {
-                    let said = "A chat is still working. Restart when it is done.";
+                if let Some(said) = self.losable() {
                     return window.push_notification(Notification::new().message(said), cx);
                 }
-                let _ = prefs::flush();
-                return cx.restart();
+                return self.restart(cx);
             }
             "quit" => return cx.quit(),
             _ if id.starts_with("plugin.") => return self.start_job(id, self.at, None, window, cx),

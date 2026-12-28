@@ -13,7 +13,7 @@
 - **Closing the desktop app no longer stops background jobs.** A chat that waits for one stays running, picks up the result and carries on. Open the app again to follow it. A job that never ends, such as a dev server, keeps running until you stop it.
 - **Plugin pages can open the terminal** with a `terminal` action, for setup that asks questions.
 - **More settings in the desktop app:** the editor files open in, how long a reply must take before you are notified, new chats that start in a worktree, and keeping the cache warm in idle chats.
-- **Gray picks up updates when idle.** An updated desktop app restarts once work finishes. If only the CLI changes, the app replaces its worker without closing the window. The terminal keeps your unsent draft across the restart.
+- **Gray picks up updates when idle.** An updated desktop app restarts when no chat is working or while you are in another window. Chats that are working carry on, and the chat you had open comes back. If only the CLI changes, the app replaces its worker without closing the window. The terminal keeps your unsent draft across the restart.
 - **Ask a side question with `/btw` while Gray works.** With the essentials plugin enabled, the answer appears separately and stays out of the main conversation.
 - **The wallpaper can switch to another one** every 15 minutes, hour or day in the desktop app. Settings > Appearance has the choice.
 - **Right-click a file or link in a reply** in the desktop app to open it, open its folder, add it to your message or copy its path or address.
