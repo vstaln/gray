@@ -734,12 +734,14 @@ pub fn plainly(error: String) -> String {
 }
 
 pub fn complain(message: String, window: &mut Window, cx: &mut App) {
-    window.push_notification(
-        Notification::new()
-            .message(message)
-            .with_type(NotificationType::Error),
-        cx,
-    );
+    window.defer(cx, |window, cx| {
+        window.push_notification(
+            Notification::new()
+                .message(message)
+                .with_type(NotificationType::Error),
+            cx,
+        );
+    });
 }
 
 pub fn home() -> PathBuf {
