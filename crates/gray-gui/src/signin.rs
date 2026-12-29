@@ -121,7 +121,10 @@ impl SignIn {
         };
         let Some((id, label)) = self.account.clone() else {
             window.close_dialog(cx);
-            return app.update(cx, |app, cx| app.open_picker(Kinds::Models, window, cx));
+            return app.update(cx, |app, cx| match app.starting {
+                true => app.load_catalog(cx),
+                false => app.open_picker(Kinds::Models, window, cx),
+            });
         };
         self.stage = Stage::Checking;
         cx.notify();

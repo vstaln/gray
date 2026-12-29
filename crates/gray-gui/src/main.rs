@@ -80,6 +80,7 @@ mod slash;
 mod snooze;
 mod spend;
 mod stage;
+mod start;
 mod stash;
 mod studio;
 mod subagents;

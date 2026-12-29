@@ -1670,7 +1670,7 @@ impl Gray {
             )
     }
 
-    fn uncovered(&self) -> bool {
+    pub fn uncovered(&self) -> bool {
         if self.home {
             return self.settings.is_none() && self.boxed;
         }
@@ -5280,6 +5280,9 @@ impl Gray {
         }
         let talk = &self.talks[side];
         if talk.rows.is_empty() {
+            if self.starting && side == 0 {
+                return self.start_page(side, cx);
+            }
             return self.welcome(side, cx).into_any_element();
         }
         let list_state = talk.list.clone();

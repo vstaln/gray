@@ -55,7 +55,7 @@ const fn command(
 
 pub const DENSITIES: [(&str, f32); 3] = [("Compact", 0.75), ("Normal", 1.), ("Roomy", 1.3)];
 
-pub const COMMANDS: [Command; 52] = [
+pub const COMMANDS: [Command; 53] = [
     command("main", "Open General chat", "", GIcon::Message),
     command("inbox", "Open Activity", "secondary-i", GIcon::Inbox),
     command("search", "Search", "secondary-k", GIcon::Search),
@@ -78,6 +78,7 @@ pub const COMMANDS: [Command; 52] = [
         GIcon::Effort,
     ),
     command("theme", "Change theme", "", GIcon::Theme),
+    command("start", "Set up Gray", "", GIcon::Plug),
     command("changes", "Toggle changes", "secondary-d", GIcon::Columns),
     command("live", "Toggle live work", "", GIcon::Eye),
     command(
@@ -359,11 +360,11 @@ fn defaults() -> Map<String, Value> {
             "status": true,
             "logo": true,
             "folder": true,
-            "prompt_bar": true,
+            "prompt_bar": false,
             "bookmark": false,
             "new_tab": true,
-            "changed_lines": true,
-            "split": true,
+            "changed_lines": false,
+            "split": false,
             "zen": false,
         },
         "zoom": 100,
@@ -377,6 +378,7 @@ fn defaults() -> Map<String, Value> {
         "warn_cold": true,
         "keep_awake": true,
         "loading_logo": true,
+        "started": false,
         "home": "new",
         "sidebar": {"side": "left", "group": "date", "icons": true, "files": false},
         "question": "bubble",
@@ -689,7 +691,7 @@ impl Prefs {
 
     pub fn items(&self) -> Vec<String> {
         let listed = self.at(&["sidebar", "items"]).as_array();
-        let usual = ["main", "inbox", "new", "search", "plugins"].map(|id| json!(id));
+        let usual = ["main", "new", "search"].map(|id| json!(id));
         let mut out: Vec<String> = Vec::new();
         for item in listed.map_or(&usual[..], Vec::as_slice) {
             let Some(item) = item.as_str().map(str::trim) else {

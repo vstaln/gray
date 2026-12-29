@@ -672,6 +672,7 @@ pub struct Gray {
     pub ripple: Option<Ripple>,
     pub spend: Spend,
     pub joining: Option<Joining>,
+    pub starting: bool,
     pub signing: Option<String>,
     pub wanted_lane: Option<String>,
     pub fallbacks: Fallbacks,
@@ -1257,6 +1258,7 @@ impl Gray {
             stamps: Vec::new(),
             titles: HashMap::new(),
             trying: None,
+            starting: false,
             torn: Vec::new(),
             told: Vec::new(),
             base_keys,
@@ -2210,6 +2212,7 @@ impl Gray {
             "accounts" => Act::Pick(Kinds::Accounts),
             "spend" => Act::Tab(Tab::Spend),
             "theme" => Act::Pick(Kinds::Themes),
+            "start" => return self.start(window, cx),
             "inbox" => Act::Home,
             "main" => Act::Main,
             "split" => Act::Split(Way::Right),
@@ -2569,7 +2572,7 @@ impl Gray {
         .detach();
     }
 
-    fn renew(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn renew(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for conv in &mut self.convs {
             if conv.engine.is_some() && !remote::far(&conv.cwd) {
                 conv.stale = true;
@@ -3208,7 +3211,7 @@ impl Gray {
                     return;
                 }
                 this.machines.unlisted = models.as_ref().err().cloned();
-                if let Ok((_, mut answers)) = models {
+                if let Ok((hello, mut answers)) = models {
                     if answers.len() > 1
                         && answers[0]["ok"] == true
                         && answers[0]["needs"].is_null()
@@ -3226,6 +3229,7 @@ impl Gray {
                             this.machines.own = this.catalog.clone();
                         }
                         this.names.take();
+                        this.meet(hello["unconfigured"] == true);
                     }
                     if let Some(lane) = this.wanted_lane.take()
                         && let Some(picker) = &mut this.picker

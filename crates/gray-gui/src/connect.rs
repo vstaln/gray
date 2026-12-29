@@ -417,6 +417,11 @@ impl Gray {
                 return self.act(Act::Model(there, model), window, cx);
             }
         }
+        if self.starting {
+            self.picker = None;
+            self.load_catalog(cx);
+            return self.sync(cx);
+        }
         self.wanted_lane = Some(there);
         self.catalog = Value::Null;
         self.names.take();
