@@ -146,6 +146,7 @@ pub struct Turn {
     pub compacting: bool,
     pub limited: Option<Hit>,
     pub moved: Option<Moved>,
+    text_sealed: bool,
 }
 
 pub struct Moved {
@@ -899,16 +900,28 @@ impl Turn {
         self.items.len() - self.items.iter().rev().take_while(waiting).count()
     }
 
+    pub fn seal_text(&mut self) {
+        self.text_sealed = true;
+    }
+
     pub fn say(&mut self, delta: &str) {
-        let at = self.before_calls();
-        match self.items[..at].last_mut().map(|i| &mut i.kind) {
-            Some(Kind::Text(text)) => text.push_str(delta),
-            _ if delta.trim().is_empty() => {}
-            _ => {
-                let said = Kind::Text(delta.trim_start().to_string());
-                self.items.insert(at, Item::new(said));
-            }
+        let at = if self.text_sealed {
+            self.items.len()
+        } else {
+            self.before_calls()
+        };
+        if !self.text_sealed
+            && let Some(Kind::Text(text)) = self.items[..at].last_mut().map(|i| &mut i.kind)
+        {
+            text.push_str(delta);
+            return;
         }
+        if delta.trim().is_empty() {
+            return;
+        }
+        self.text_sealed = false;
+        let said = Kind::Text(delta.trim_start().to_string());
+        self.items.insert(at, Item::new(said));
     }
 
     pub fn think(&mut self, delta: &str) {
@@ -917,6 +930,7 @@ impl Turn {
             Some(Kind::Thinking(text)) => text.push_str(delta),
             _ if delta.trim().is_empty() => {}
             _ => {
+                self.text_sealed = true;
                 let thought = Kind::Thinking(delta.trim_start().to_string());
                 self.items.insert(at, Item::new(thought));
             }
@@ -927,6 +941,12 @@ impl Turn {
         let incoming = Tool::read(row);
         let elapsed_ms = incoming.elapsed_ms;
         let done = row["type"] == "tool_result" || row["kind"] == "tool";
+        if done
+            || (matches!(row["type"].as_str(), Some("tool_start" | "tool_call"))
+                && matches!(self.items.last().map(|i| &i.kind), Some(Kind::Text(_))))
+        {
+            self.text_sealed = true;
+        }
         let known = self.items.iter_mut().rev().find_map(|i| match &mut i.kind {
             Kind::Tool(t) if t.id == incoming.id && !t.done => Some(t),
             _ => None,

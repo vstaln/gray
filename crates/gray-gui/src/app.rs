@@ -3679,6 +3679,7 @@ impl Gray {
                 }
             }
             "usage" => {
+                conv.turn().seal_text();
                 conv.usage.step(&row, &conv.provider, &conv.model);
                 let told = conv.turn().moved.as_ref().is_some_and(|m| m.cold > 0.);
                 if let Some(said) = row["cache_miss"]["notice"].as_str()
