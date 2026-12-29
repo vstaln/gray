@@ -148,7 +148,7 @@ pub(crate) use model_modal::{
     VARIANT_EFFORT_WORDS, canonical_model_rows, canonicalize_adopted_model, composite_label_for,
     composite_label_parts_for, decompose_model_variant, effort_chip, effort_owner, picker_scope,
     provider_models_for_config, row_levels, saved_models_for, selected_model_label,
-    selection_parts, validate_direct_model_id, wire_model_for,
+    selection_parts, validate_direct_model_id, variant_owner, wire_model_for,
 };
 pub(crate) use model_panes::{PanesOutcome, run_model_panes};
 pub(crate) use model_panes::{offers_fast, runs_fast};

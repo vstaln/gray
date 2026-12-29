@@ -76,13 +76,28 @@ fn write_choice(path: &Path, choice: &serde_json::Value) {
 }
 
 fn choice_of(agent: &gray_core::Agent, config: &Config) -> serde_json::Value {
-    serde_json::json!({
-        "model": agent.provider_handle().model_id(),
+    let provider = agent.provider_handle();
+    let wire = provider.model_id();
+    let model = config.model.as_deref().unwrap_or(wire);
+    let mut choice = serde_json::json!({
+        "model": model,
         "provider_id": config.provider_id,
         "base_url": config.base_url,
         "effort": config.thinking_effort,
         "fast": config.fast_mode,
-    })
+    });
+    if !config.model_parts.is_empty() {
+        choice["parts"] = serde_json::json!(config.model_parts);
+    }
+    if wire != model {
+        choice["wire_model"] = serde_json::json!(wire);
+    }
+    choice
+}
+
+fn same_choice_model(saved: &serde_json::Value, choice: &serde_json::Value) -> bool {
+    (saved["model"] == choice["model"] && saved["parts"] == choice["parts"])
+        || (choice["wire_model"].is_string() && saved["model"] == choice["wire_model"])
 }
 
 pub(crate) fn remember_choice(agent: &gray_core::Agent, config: &Config, sid: &str) {
@@ -93,7 +108,7 @@ pub(crate) fn remember_choice(agent: &gray_core::Agent, config: &Config, sid: &s
     let path = choice_path(&root, sid);
     let saved = read_choice(&path);
     let mut choice = choice_of(agent, config);
-    if saved["model"] == choice["model"] && saved["system"].is_string() {
+    if same_choice_model(&saved, &choice) && saved["system"].is_string() {
         choice["system"] = saved["system"].clone();
     }
     if saved != choice {
@@ -110,14 +125,23 @@ pub(crate) fn adopt_choice(config: &mut Config, root: &Path, sid: &str) -> Resul
     let Some(provider) = word("provider_id").or_else(|| word("base_url")) else {
         return Ok(());
     };
+    let parts: crate::setup::variants::Parts = saved
+        .get("parts")
+        .and_then(|value| serde_json::from_value(value.clone()).ok())
+        .unwrap_or_default();
     let serving = match config.uses_plugin_credentials() {
         true => config.provider_id == provider,
         false => config.base_url == provider,
     };
     let mut picked = config.clone();
     if !serving {
-        crate::setup::select_cli_provider(&mut picked, provider, Some(model), false)
+        crate::setup::select_cli_provider(&mut picked, provider, Some(model), !parts.is_empty())
             .map_err(|e| format!("{e:#}"))?;
+    }
+    if !parts.is_empty() {
+        picked.model_parts = parts;
+    } else if serving && picked.model.as_deref() != Some(model) {
+        picked.model_parts.clear();
     }
     super::handlers::apply_model_selection_at(
         &mut picked,
@@ -143,7 +167,7 @@ pub(crate) fn freeze_system_prompt(
     let saved = read_choice(&path);
     let frozen = saved["system"]
         .as_str()
-        .filter(|_| saved["model"] == choice["model"])
+        .filter(|_| same_choice_model(&saved, &choice))
         .map(str::to_string);
     choice["system"] = serde_json::json!(frozen.as_deref().unwrap_or(&fresh));
     if saved != choice {
@@ -413,11 +437,12 @@ pub(crate) async fn handle_resume(
             if !model.is_empty() {
                 let before_effort = build_config.thinking_effort.clone();
                 crate::setup::adopt_connection_effort(&mut build_config);
-                let clamped = super::clamp_thinking_to_model_name(&mut build_config, model);
+                let clamped = super::clamp_thinking_to_model(&mut build_config);
                 if build_config.thinking_effort != before_effort {
                     config.thinking_effort = build_config.thinking_effort.clone();
                     *hide_thinking = build_config.reasoning_hidden();
                 }
+                config.model_parts = build_config.model_parts.clone();
                 config.fast_mode = build_config.fast_mode;
                 config.context_window = build_config.context_window;
                 config.compact_at = build_config.compact_at;

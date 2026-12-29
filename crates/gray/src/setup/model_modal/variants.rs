@@ -162,7 +162,7 @@ pub(super) fn load_provider_names(config: &Config) -> Vec<(String, String)> {
     super::super::context::load_provider_model_list(&list_key)
 }
 
-pub(super) fn variant_owner(
+pub(crate) fn variant_owner(
     scope: &str,
     wire: &str,
     known: &[(String, String)],
@@ -188,10 +188,10 @@ pub(super) fn variant_owner(
     })
 }
 
-pub(super) struct ModelVariantRef {
-    pub(super) effort: Option<String>,
-    pub(super) fast: bool,
-    pub(super) parts: super::super::variants::Parts,
+pub(crate) struct ModelVariantRef {
+    pub(crate) effort: Option<String>,
+    pub(crate) fast: bool,
+    pub(crate) parts: super::super::variants::Parts,
 }
 
 pub(crate) fn effort_chip(eff: &str, config: &Config) -> String {
