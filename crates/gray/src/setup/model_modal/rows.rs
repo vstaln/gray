@@ -91,12 +91,16 @@ pub(crate) fn effort_owner(
     model: &str,
     parts: &super::super::variants::Parts,
 ) -> String {
-    let Some(shape) = super::super::variants::row_shape(scope, model)
-        .filter(|s| s.is_composite() && s.variants.iter().all(|v| v.effort.is_none()))
-    else {
+    let Some(shape) = super::super::variants::row_shape(scope, model).filter(|s| {
+        s.is_composite()
+            && (s.is_unconstrained() || s.variants.iter().all(|v| v.effort.is_none()))
+    }) else {
         return model.to_string();
     };
     let parts = selection_parts(&shape, parts);
+    if let Some(own) = shape.own_model(&parts) {
+        return own.to_string();
+    }
     super::super::variants::resolve_variant(&shape.variants, None, false, &parts)
         .map_or_else(|| model.to_string(), |v| v.id.clone())
 }
@@ -108,7 +112,7 @@ pub(crate) fn row_levels(
     parts: &super::super::variants::Parts,
 ) -> Vec<&'static str> {
     if let Some(shape) = super::super::variants::row_shape(scope, model)
-        && !shape.variants.is_empty()
+        && (shape.is_unconstrained() || !shape.variants.is_empty())
     {
         let owner = effort_owner(scope, model, parts);
         if owner != model {

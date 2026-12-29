@@ -14,7 +14,16 @@ use crate::shell::{self, Code, Verb};
 use crate::theme::{Ink, px, scale};
 use crate::view;
 
-const WRITTEN: [&str; 5] = ["content", "new_string", "new_str", "patch", "command"];
+const WRITTEN: [&str; 8] = [
+    "content",
+    "Content",
+    "new_string",
+    "new_str",
+    "Replacement",
+    "patch",
+    "command",
+    "CommandLine",
+];
 const LONGEST: u64 = 2_000_000;
 const TELLING: usize = 12;
 const RECENT: usize = 400;
@@ -92,7 +101,7 @@ fn entered(words: &[&str], dirs: &mut Vec<PathBuf>) {
 
 fn files_of(tool: &Tool, before: &[String], cwd: &Path) -> Vec<PathBuf> {
     if !tool.shell() {
-        let path = ["path", "file_path"]
+        let path = ["path", "Path", "file_path"]
             .iter()
             .find_map(|key| tool.args[*key].as_str());
         let path = path.filter(|p| !p.is_empty()).map(PathBuf::from);
@@ -134,8 +143,145 @@ fn written(tool: &Tool) -> String {
     let said = WRITTEN.iter().find_map(|key| tool.args[*key].as_str());
     match said {
         Some(said) if !tool.shell() => said.to_string(),
+        _ if !tool.shell() => {
+            if let Some(edits) = tool.args["edits"]
+                .as_array()
+                .or_else(|| tool.args["Edits"].as_array())
+            {
+                let joined: Vec<&str> = edits
+                    .iter()
+                    .filter_map(|e| {
+                        ["Replacement", "new_string", "new_str", "content", "Content"]
+                            .iter()
+                            .find_map(|k| e[*k].as_str())
+                    })
+                    .collect();
+                if !joined.is_empty() {
+                    return joined.join("\n\n");
+                }
+            }
+            shell::without_kit(&tool.subject())
+        }
         _ => shell::without_kit(&tool.subject()),
     }
+}
+
+fn edit_pairs(args: &serde_json::Value) -> Vec<(&str, &str)> {
+    let pair = |v: &serde_json::Value| -> Option<(&str, &str)> {
+        let old = ["Target", "old_string", "old_str"]
+            .iter()
+            .find_map(|k| v[*k].as_str());
+        let new = ["Replacement", "new_string", "new_str"]
+            .iter()
+            .find_map(|k| v[*k].as_str());
+        match (old, new) {
+            (Some(o), Some(n)) => Some((o, n)),
+            _ => None,
+        }
+    };
+    if let Some(edits) = args["edits"]
+        .as_array()
+        .or_else(|| args["Edits"].as_array())
+    {
+        let found: Vec<(&str, &str)> = edits.iter().filter_map(pair).collect();
+        if !found.is_empty() {
+            return found;
+        }
+    }
+    pair(args).into_iter().collect()
+}
+
+fn hunk_for(file_lines: Option<&[&str]>, old: &str, new: &str) -> String {
+    let old_lines: Vec<&str> = old.lines().collect();
+    let new_lines: Vec<&str> = new.lines().collect();
+    let loc = file_lines.and_then(|all| {
+        if new_lines.is_empty() {
+            return None;
+        }
+        all.windows(new_lines.len())
+            .position(|w| w == new_lines.as_slice())
+    });
+    match (file_lines, loc) {
+        (Some(all), Some(pos)) => {
+            let ctx_before = pos.saturating_sub(3);
+            let ctx_after = (pos + new_lines.len() + 3).min(all.len());
+            let before = &all[ctx_before..pos];
+            let after = &all[pos + new_lines.len()..ctx_after];
+            let start = ctx_before + 1;
+            let old_count = before.len() + old_lines.len() + after.len();
+            let new_count = before.len() + new_lines.len() + after.len();
+            let mut out = format!("@@ -{start},{old_count} +{start},{new_count} @@\n");
+            for l in before {
+                out.push(' ');
+                out.push_str(l);
+                out.push('\n');
+            }
+            for l in &old_lines {
+                out.push('-');
+                out.push_str(l);
+                out.push('\n');
+            }
+            for l in &new_lines {
+                out.push('+');
+                out.push_str(l);
+                out.push('\n');
+            }
+            for l in after {
+                out.push(' ');
+                out.push_str(l);
+                out.push('\n');
+            }
+            out
+        }
+        _ => {
+            let mut out = format!("@@ -1,{} +1,{} @@\n", old_lines.len(), new_lines.len());
+            for l in &old_lines {
+                out.push('-');
+                out.push_str(l);
+                out.push('\n');
+            }
+            for l in &new_lines {
+                out.push('+');
+                out.push_str(l);
+                out.push('\n');
+            }
+            out
+        }
+    }
+}
+
+pub fn edit_patch(path: &Path, tool: &Tool) -> Option<String> {
+    let name = base(&path.to_string_lossy());
+    let name = if name.is_empty() {
+        path.display().to_string()
+    } else {
+        name
+    };
+    if let Some(patch) = tool.args["patch"].as_str()
+        && patch.contains("@@ -")
+    {
+        if patch.contains("--- ") && patch.contains("+++ ") {
+            return Some(patch.to_string());
+        }
+        return Some(format!("--- a/{name}\n+++ b/{name}\n{patch}\n"));
+    }
+    let out = tool.output.trim();
+    if out.starts_with("@@ -") {
+        return Some(format!("--- a/{name}\n+++ b/{name}\n{out}\n"));
+    }
+    let pairs = edit_pairs(&tool.args);
+    if !pairs.is_empty() {
+        let content = (!remote::far(path) && path.metadata().ok().is_some_and(|m| m.len() <= LONGEST))
+            .then(|| std::fs::read_to_string(path).ok())
+            .flatten();
+        let file_lines: Option<Vec<&str>> = content.as_deref().map(|s| s.lines().collect());
+        let mut patch = format!("--- a/{name}\n+++ b/{name}\n");
+        for (old, new) in pairs {
+            patch.push_str(&hunk_for(file_lines.as_deref(), old, new));
+        }
+        return Some(patch);
+    }
+    None
 }
 
 fn landing(path: &Path, text: &str) -> Option<usize> {
@@ -244,6 +390,23 @@ impl Gray {
         cx.notify();
     }
 
+    fn streaming_now(&self) -> Option<(&'static str, &str)> {
+        if self.watch.step.is_some() {
+            return None;
+        }
+        let conv = self.conv();
+        let turn = conv.turns.last().filter(|t| t.running)?;
+        if turn.items.iter().any(|i| matches!(&i.kind, Kind::Tool(t) if !t.done)) {
+            return None;
+        }
+        turn.items.iter().rev().find_map(|item| match &item.kind {
+            Kind::Text(text) if !text.trim().is_empty() => Some(("Responding", text.as_str())),
+            Kind::Thinking(text) if !text.trim().is_empty() => Some(("Thinking", text.as_str())),
+            Kind::Tool(_) => None,
+            _ => None,
+        })
+    }
+
     pub fn open_step(
         &mut self,
         key: usize,
@@ -265,7 +428,14 @@ impl Gray {
             return self.act(Act::Visit(url), window, cx);
         }
         let files = self.touched(key, tool);
+        let edited = matches!(tool.verb(), Some(Verb::Edit | Verb::Write));
+        let created = tool.verb() == Some(Verb::Write);
         match files.as_slice() {
+            [path] if !tool.failed && edited => {
+                let patch = edit_patch(path, tool);
+                let line = landing(path, &written(tool));
+                self.open_edit_file(path.clone(), patch, line, created, window, cx)
+            }
             [path] if !tool.failed => {
                 let act = match landing(path, &written(tool)) {
                     Some(line) => Act::Line(path.clone(), line),
@@ -278,6 +448,9 @@ impl Gray {
     }
 
     pub fn live_title(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        if let Some((label, _)) = self.streaming_now() {
+            return headed(true, label.into(), String::new(), ink);
+        }
         if self.watch.code.is_some() {
             let Some((_, tool, code)) = self.written_now() else {
                 return div();
@@ -311,6 +484,27 @@ impl Gray {
     }
 
     pub fn live_pane(&self, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
+        if let Some((_, text)) = self.streaming_now() {
+            let scroll = &self.watch.scroll;
+            if scroll.offset().y <= -scroll.max_offset().y + px(24.) {
+                scroll.scroll_to_bottom();
+            }
+            return v_flex()
+                .id("live")
+                .track_scroll(scroll)
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .px(px(20.))
+                .pb(px(20.))
+                .child(div().flex_none().child(view::verbatim(
+                    ("live-stream", 0usize),
+                    "",
+                    text,
+                    cx,
+                )))
+                .into_any_element();
+        }
         let code = self.written_now();
         let found = match &code {
             Some((key, tool, _)) => Some((*key, *tool)),
@@ -331,16 +525,21 @@ impl Gray {
         if !tool.done && scroll.offset().y <= -scroll.max_offset().y + px(24.) {
             scroll.scroll_to_bottom();
         }
-        let text = match &code {
-            Some(code) => code.text.clone(),
-            None => written(tool),
-        };
         let files = if tool.draft {
             Vec::new()
         } else {
             self.touched(key, tool)
         };
+        let diff_patch = (tool.done && tool.verb() == Some(Verb::Edit))
+            .then(|| files.first().and_then(|p| edit_patch(p, tool)))
+            .flatten();
+        let text = match (&diff_patch, &code) {
+            (Some(patch), _) => patch.clone(),
+            (None, Some(code)) => code.text.clone(),
+            (None, None) => written(tool),
+        };
         let language = match files.first() {
+            _ if diff_patch.is_some() => "diff",
             _ if code.is_some() => code.as_ref().map_or("", |c| c.language),
             _ if tool.shell() => "bash",
             Some(path) => shell::language(&base(&path.to_string_lossy())),

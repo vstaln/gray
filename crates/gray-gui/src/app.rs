@@ -133,7 +133,11 @@ fn said(statuses: &Value) -> Vec<(String, String)> {
 
 fn lane_name(provider: &Value) -> String {
     let name = text_of(provider, "name");
-    name.strip_suffix(" subscription").unwrap_or(&name).into()
+    let name = name.strip_suffix(" subscription").unwrap_or(&name);
+    name.split_once(" (")
+        .map_or(name, |(head, _)| head)
+        .trim()
+        .into()
 }
 
 #[derive(Clone, PartialEq)]
@@ -495,7 +499,7 @@ pub enum Act {
     Link(String),
     Effort(String),
     Fast(bool),
-    Part(String, String),
+    Part(Option<String>, String, String),
     Pick(Kinds),
     Sidebar,
     Pin(String),
@@ -1065,7 +1069,7 @@ impl Gray {
                         let before = this.conv().queued.len();
                         this.submit(window, cx);
                         if *secondary && this.conv().queued.len() > before {
-                            this.send_now(side, before, cx);
+                            this.send_now(side, before, window, cx);
                         }
                     }
                     InputEvent::Change => {
@@ -3967,6 +3971,38 @@ impl Gray {
                             let machine = remote::machine(&conv.cwd);
                             self.usual.insert(machine, status.clone());
                         }
+                        let idle = !conv.running
+                            && status["turn_in_flight"] != true
+                            && status["queued_inputs"].as_u64() == Some(0)
+                            && !conv.pending.values().any(|k| *k == "unqueue");
+                        if idle && conv.queued.iter().any(|p| p.sent) {
+                            conv.halting = false;
+                            let mut edits = Vec::new();
+                            for mut prompt in std::mem::take(&mut conv.queued) {
+                                if !prompt.sent {
+                                    conv.queued.push(prompt);
+                                    continue;
+                                }
+                                match prompt.back.take() {
+                                    Some(Back::Edit) => edits.push(prompt),
+                                    Some(Back::Drop) => {}
+                                    Some(Back::Later) => {
+                                        prompt.sent = false;
+                                        prompt.later = true;
+                                        prompt.req = None;
+                                        conv.queued.push(prompt);
+                                    }
+                                    None => {
+                                        prompt.sent = false;
+                                        prompt.req = None;
+                                        conv.queued.push(prompt);
+                                    }
+                                }
+                            }
+                            if !edits.is_empty() {
+                                self.put_back(key, edits, window, cx);
+                            }
+                        }
                     }
                     Some("jobs") => self.take_jobs(key, &row, cx),
                     _ => {}
@@ -4334,13 +4370,37 @@ impl Gray {
         let recents = self.recents();
         let near = self.on_this_computer();
         let mixed = self.mixed();
+        let origin = self.origin(self.conv());
+        let part_lanes = match self.picker.as_ref().map(|p| p.kind) {
+            Some(Kinds::Part(at)) => self.part_lanes(at),
+            _ => Vec::new(),
+        };
+        let part_provider: Vec<(usize, String)> = match self.picker.as_ref() {
+            Some(picker) if matches!(picker.kind, Kinds::Part(_)) && part_lanes.len() > 1 => picker
+                .all
+                .iter()
+                .enumerate()
+                .map(|(i, c)| {
+                    let lane = match &c.act {
+                        Act::Part(Some(provider), _, _) => provider.clone(),
+                        Act::Part(None, _, id) => self
+                            .provider_for_part(id)
+                            .map(|p| text_of(p, "id"))
+                            .unwrap_or_else(|| origin.clone()),
+                        _ => String::new(),
+                    };
+                    (i, lane)
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
         if let Some(picker) = &mut self.picker {
             picker.at = 0;
             picker.scroll.set_offset(point(px(0.), px(0.)));
+            let blend = |provider: &String, id: &String| {
+                mixed.iter().any(|(p, m, _)| p == provider && m == id)
+            };
             if query.trim().is_empty() && picker.kind == Kinds::Models {
-                let blend = |provider: &String, id: &String| {
-                    mixed.iter().any(|(p, m, _)| p == provider && m == id)
-                };
                 let lane = |c: &Choice| match &c.act {
                     Act::Model(provider, id) if blend(provider, id) => {
                         format!("{MIXED}{}", c.title)
@@ -4357,7 +4417,17 @@ impl Gray {
                 picker.shown = if recent {
                     let named = |(provider, id): &(String, String)| {
                         let same = |c: &&Choice| matches!(&c.act, Act::Model(p, m) if p == provider && m == id);
-                        picker.all.iter().find(same).cloned()
+                        picker.all.iter().find(same).map(|c| {
+                            if blend(provider, id) {
+                                Choice {
+                                    title: format!("{} · Led by {}", c.title, c.detail),
+                                    detail: String::new(),
+                                    ..c.clone()
+                                }
+                            } else {
+                                c.clone()
+                            }
+                        })
                     };
                     recents.iter().filter_map(named).collect()
                 } else {
@@ -4377,6 +4447,37 @@ impl Gray {
                     };
                     mine.map(bare).collect()
                 };
+                let used = picker.shown.iter().position(|c| c.icon == GIcon::Check);
+                picker.at = used.unwrap_or_default();
+                picker.scroll.scroll_to_item(picker.row());
+            } else if query.trim().is_empty()
+                && matches!(picker.kind, Kinds::Part(_))
+                && part_lanes.len() > 1
+            {
+                let lane_of = |idx: usize| -> &str {
+                    part_provider
+                        .get(idx)
+                        .map(|(_, l)| l.as_str())
+                        .unwrap_or("")
+                };
+                if !part_lanes.iter().any(|(id, _)| id == &picker.lane) {
+                    let used = picker
+                        .all
+                        .iter()
+                        .enumerate()
+                        .find(|(_, c)| c.icon == GIcon::Check)
+                        .map(|(i, _)| lane_of(i).to_string());
+                    picker.lane = used
+                        .filter(|l| !l.is_empty())
+                        .unwrap_or_else(|| part_lanes[0].0.clone());
+                }
+                picker.shown = picker
+                    .all
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| lane_of(*i) == picker.lane)
+                    .map(|(_, c)| c.clone())
+                    .collect();
                 let used = picker.shown.iter().position(|c| c.icon == GIcon::Check);
                 picker.at = used.unwrap_or_default();
                 picker.scroll.scroll_to_item(picker.row());
@@ -4437,7 +4538,18 @@ impl Gray {
                 picker.shown = found
                     .into_iter()
                     .take(200)
-                    .map(|(_, c)| c.clone())
+                    .map(|(_, c)| match &c.act {
+                        Act::Model(provider, id)
+                            if picker.kind == Kinds::Models && blend(provider, id) =>
+                        {
+                            Choice {
+                                title: format!("{} · Led by {}", c.title, c.detail),
+                                detail: String::new(),
+                                ..c.clone()
+                            }
+                        }
+                        _ => c.clone(),
+                    })
                     .collect();
                 let kind = picker.kind;
                 if (matches!(kind, Kinds::Extra | Kinds::Move) || kind == Kinds::Folders && near)
@@ -4731,10 +4843,66 @@ impl Gray {
                     .collect()
             }
             Kinds::Part(at) => {
-                let Some(slot) = self.slots(self.conv()).get(at) else {
+                let conv = self.conv();
+                let Some(slot) = self.slots(conv).get(at) else {
                     return Vec::new();
                 };
                 let key = text_of(slot, "key");
+                if at == 0 && self.is_shared_composite(conv) {
+                    let origin = self.origin(conv);
+                    let model = conv.model.as_str();
+                    let cur = slot["value"].as_str().unwrap_or_default();
+                    let mut out = Vec::new();
+                    for p in self.providers() {
+                        let provider = text_of(p, "id");
+                        let models = p["models"].as_array();
+                        let offers = models.is_some_and(|ms| ms.iter().any(|m| m["id"] == model));
+                        if !offers {
+                            continue;
+                        }
+                        let name = lane_name(p);
+                        let tail = format!(" ({name})");
+                        if provider == origin {
+                            for option in slot["options"].as_array().into_iter().flatten() {
+                                let id = text_of(option, "id");
+                                let title = option["name"]
+                                    .as_str()
+                                    .filter(|n| !n.is_empty())
+                                    .unwrap_or(&id);
+                                let title = title.strip_suffix(&tail).unwrap_or(title);
+                                let icon = match cur == id.as_str() {
+                                    true => GIcon::Check,
+                                    false => GIcon::Bot,
+                                };
+                                out.push(choice(
+                                    icon,
+                                    title,
+                                    &name,
+                                    Act::Part(None, key.clone(), id),
+                                ));
+                            }
+                        } else {
+                            for m in models.into_iter().flatten() {
+                                if m["group"] == "composite" {
+                                    continue;
+                                }
+                                let id = text_of(m, "id");
+                                let title = m["name"]
+                                    .as_str()
+                                    .filter(|n| !n.is_empty())
+                                    .unwrap_or(&id);
+                                let title = title.strip_suffix(&tail).unwrap_or(title);
+                                out.push(choice(
+                                    GIcon::Bot,
+                                    title,
+                                    &name,
+                                    Act::Part(Some(provider.clone()), key.clone(), id),
+                                ));
+                            }
+                        }
+                    }
+                    return out;
+                }
                 let options = slot["options"].as_array().into_iter().flatten();
                 options
                     .map(|option| {
@@ -4745,7 +4913,7 @@ impl Gray {
                             false => GIcon::Bot,
                         };
                         let from = self.part_origin(&id);
-                        let act = Act::Part(key.clone(), id.clone());
+                        let act = Act::Part(None, key.clone(), id.clone());
                         choice(icon, title.unwrap_or(&id), &from, act)
                     })
                     .collect()
@@ -4997,14 +5165,61 @@ impl Gray {
     fn mixed(&self) -> Vec<(String, String, String)> {
         let of = |p: &Value| {
             let provider = text_of(p, "id");
-            let own = format!(" ({})", lane_name(p));
             let models = p["models"].as_array().into_iter().flatten();
             models
-                .filter(|m| m["group"] == "composite" && !text_of(m, "name").ends_with(&own))
+                .filter(|m| {
+                    m["group"] == "composite"
+                        && m["shared"]
+                            .as_bool()
+                            .unwrap_or_else(|| text_of(m, "id") == "gray-fusion")
+                })
                 .map(|m| (provider.clone(), text_of(m, "id"), text_of(m, "name")))
                 .collect::<Vec<_>>()
         };
         self.providers().chain(self.lent()).flat_map(of).collect()
+    }
+
+    pub fn is_shared_composite(&self, conv: &Conv) -> bool {
+        let origin = self.origin(conv);
+        self.mixed()
+            .iter()
+            .any(|(p, m, _)| p == &origin && m == &conv.model)
+    }
+
+    pub fn part_lanes(&self, at: usize) -> Vec<(String, String)> {
+        let conv = self.conv();
+        let Some(slot) = self.slots(conv).get(at) else {
+            return Vec::new();
+        };
+        if at == 0 && self.is_shared_composite(conv) {
+            let model = conv.model.as_str();
+            let lanes: Vec<(String, String)> = self
+                .providers()
+                .filter(|p| {
+                    p["models"].as_array().is_some_and(|ms| {
+                        ms.iter().any(|m| m["id"] == model)
+                            && ms.iter().any(|m| m["group"] != "composite")
+                    })
+                })
+                .map(|p| (text_of(p, "id"), lane_name(p)))
+                .collect();
+            return if lanes.len() > 1 { lanes } else { Vec::new() };
+        }
+        let mut seen = std::collections::HashSet::new();
+        for option in slot["options"].as_array().into_iter().flatten() {
+            let id = text_of(option, "id");
+            if let Some(p) = self.provider_for_part(&id) {
+                seen.insert(text_of(p, "id"));
+            }
+        }
+        if seen.len() <= 1 {
+            return Vec::new();
+        }
+        self.providers()
+            .chain(self.lent())
+            .filter(|p| seen.contains(&text_of(p, "id")))
+            .map(|p| (text_of(p, "id"), lane_name(p)))
+            .collect()
     }
 
     fn recents(&self) -> Vec<(String, String)> {
@@ -5045,9 +5260,13 @@ impl Gray {
             }
             return free;
         }
-        let lanes = self.lanes();
+        let lanes = match self.picker.as_ref().map(|p| p.kind) {
+            Some(Kinds::Models) => self.lanes(),
+            Some(Kinds::Part(at)) => self.part_lanes(at),
+            _ => Vec::new(),
+        };
         let lane = match &self.picker {
-            Some(p) if p.kind == Kinds::Models && !lanes.is_empty() => &p.lane,
+            Some(p) if !lanes.is_empty() => &p.lane,
             _ => return false,
         };
         if !self.search.read(cx).value().is_empty() {
@@ -5106,18 +5325,38 @@ impl Gray {
         }
     }
 
+    pub fn provider_for_part<'a>(&'a self, id: &str) -> Option<&'a Value> {
+        let (token, _) = id.split_once(':')?;
+        let plugin_id = token.replacen('/', ":", 1);
+        self.providers().chain(self.lent()).find(|p| {
+            let known = p["id"].as_str().unwrap_or_default();
+            let stripped = known.strip_prefix("plugin:").unwrap_or(known);
+            stripped == plugin_id
+                || stripped == token
+                || known.replace(|c: char| !(c.is_ascii_alphanumeric() || c == '-'), "-") == token
+        })
+    }
+
     fn part_origin(&self, id: &str) -> String {
-        let Some((token, _)) = id.split_once(':') else {
-            return String::new();
-        };
-        let token = token.replacen('/', ":", 1);
-        self.providers()
-            .find(|p| {
-                let known = p["id"].as_str().unwrap_or_default();
-                known.strip_prefix("plugin:").unwrap_or(known) == token
-            })
+        self.provider_for_part(id)
             .map(lane_name)
             .unwrap_or_default()
+    }
+
+    pub fn slot_provider(&self, conv: &Conv, at: usize, id: &str) -> String {
+        if let Some(p) = self.provider_for_part(id) {
+            return lane_name(p);
+        }
+        if at == 0 && self.is_shared_composite(conv) {
+            let origin = self.origin(conv);
+            return self
+                .providers()
+                .chain(self.lent())
+                .find(|p| p["id"] == origin.as_str())
+                .map(lane_name)
+                .unwrap_or_default();
+        }
+        String::new()
     }
 
     fn lane_called(&self, lane: &Lane) -> (String, String) {
@@ -5840,8 +6079,26 @@ impl Gray {
                 let row = json!({"type": "set_model", "effort": effort});
                 self.send(key, "set_model", row, window, cx);
             }
-            Act::Part(slot, option) => {
-                let row = json!({"type": "set_model", "parts": {slot: option}});
+            Act::Part(provider, slot, option) => {
+                let row = match provider {
+                    Some(provider) => {
+                        let mut parts = serde_json::Map::new();
+                        for s in self.slots(self.conv()) {
+                            let k = text_of(s, "key");
+                            if let Some(v) = s["value"].as_str() {
+                                parts.insert(k, json!(v));
+                            }
+                        }
+                        parts.insert(slot, json!(option));
+                        json!({
+                            "type": "set_model",
+                            "provider": provider,
+                            "model": self.conv().model,
+                            "parts": parts,
+                        })
+                    }
+                    None => json!({"type": "set_model", "parts": {slot: option}}),
+                };
                 self.send(key, "set_model", row, window, cx);
             }
             Act::Fast(on) => {
@@ -6649,10 +6906,33 @@ impl Gray {
         }
     }
 
-    pub fn send_now(&mut self, side: usize, q: usize, cx: &mut Context<Self>) {
+    pub fn send_now(
+        &mut self,
+        side: usize,
+        q: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.at = side;
+        let key = self.talks[side].key;
         let conv = self.conv_mut();
-        if !conv.running || !conv.ready {
+        if !conv.ready {
+            return;
+        }
+        if !conv.running {
+            let Some(prompt) = conv.queued.get(q) else {
+                return;
+            };
+            if prompt.relay.is_some() {
+                return;
+            }
+            let prompt = conv.queued.remove(q);
+            conv.halting = false;
+            match prompt.text.strip_prefix('/').filter(|_| prompt.command) {
+                Some(line) => self.order(key, line, window, cx),
+                None => self.ask_model(key, prompt, window, cx),
+            }
+            self.sync(cx);
             return;
         }
         let command = conv.queued.get(q).is_some_and(|p| p.command);
@@ -6687,23 +6967,23 @@ impl Gray {
     fn taken_back(&mut self, key: usize, row: &Value, window: &mut Window, cx: &mut Context<Self>) {
         let Some(conv) = self.by_key(key) else { return };
         let removed = row["removed"].as_array().cloned().unwrap_or_default();
+        let idle = !conv.running;
         let mut edits = Vec::new();
         for mut prompt in std::mem::take(&mut conv.queued) {
             let mine = prompt.req.is_some_and(|req| removed.contains(&json!(req)));
-            match prompt.back.filter(|_| mine) {
+            let back = prompt.back.take();
+            match back.filter(|_| mine || idle) {
                 Some(Back::Edit) => edits.push(prompt),
                 Some(Back::Drop) => {}
                 Some(Back::Later) => {
                     prompt.sent = false;
                     prompt.later = true;
                     prompt.req = None;
-                    prompt.back = None;
                     conv.queued.push(prompt);
                 }
                 None => conv.queued.push(prompt),
             }
         }
-        let idle = !conv.running;
         let edited = !edits.is_empty();
         self.put_back(key, edits, window, cx);
         if let Some(side) = self.side_of(key).filter(|_| edited) {
@@ -6818,9 +7098,10 @@ impl Gray {
     fn unsent(&mut self, q: usize) -> Option<Prompt> {
         let conv = self.conv_mut();
         let session = conv.session.clone().unwrap_or_default();
+        let idle = !conv.running;
         let queued = &mut conv.queued;
         let mine = match queued.get(q)? {
-            p if p.sent => false,
+            p if p.sent => p.req.is_none() && idle,
             Prompt { relay: None, .. } => true,
             Prompt {
                 relay: Some(Relay::Waiting(id)),
@@ -7854,7 +8135,10 @@ impl Conv {
             Some(items) if items.is_empty() => {
                 turn.woke(&text_of(row, "prompt"));
             }
-            Some(items) => items.iter().for_each(|i| turn.ask(i)),
+            Some(items) => {
+                self.unqueue(&text_of(row, "prompt"));
+                items.iter().for_each(|i| turn.ask(i));
+            }
             None => {
                 let text = text_of(row, "prompt");
                 let files = self.unqueue(&text);

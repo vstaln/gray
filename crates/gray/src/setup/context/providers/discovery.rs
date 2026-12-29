@@ -261,6 +261,8 @@ pub(crate) fn plugin_catalog_rows(
                 slots: m.slots.clone(),
                 declared: true,
                 price_cliff_tokens: m.price_cliff_tokens,
+                own_slot: None,
+                shared: false,
             })
         })
         .collect()

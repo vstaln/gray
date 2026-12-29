@@ -34,8 +34,75 @@ pub struct Node {
 
 pub enum Shown {
     Text(String, Entity<DiffState>),
+    Diff(Entity<DiffState>),
     Picture,
     Nothing(&'static str),
+}
+
+fn first_diff_line(patch: &str) -> Option<usize> {
+    let mut cur: Option<usize> = None;
+    for line in patch.lines() {
+        if let Some(rest) = line.strip_prefix("@@ ") {
+            let plus = rest.split('+').nth(1)?;
+            let num = plus.split([',', ' ']).next()?.parse::<usize>().ok()?;
+            cur = Some(num);
+            continue;
+        }
+        if let Some(n) = cur {
+            if line.starts_with('+') && !line.starts_with("+++") {
+                return Some(n);
+            }
+            if line.starts_with('-') && !line.starts_with("---") {
+                return Some(n.max(1));
+            }
+            if line.starts_with(' ') {
+                cur = Some(n + 1);
+            }
+        }
+    }
+    None
+}
+
+fn git_file_diff(path: &Path, created: bool) -> Option<String> {
+    if remote::far(path) {
+        return None;
+    }
+    let dir = path.parent().filter(|p| !p.as_os_str().is_empty())?;
+    let out = crate::command("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["diff", "-U5", "--"])
+        .arg(path)
+        .output()
+        .ok();
+    if let Some(out) = out
+        && out.status.success()
+    {
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        if !text.trim().is_empty() {
+            return Some(text);
+        }
+    }
+    if created
+        && let Ok(raw) = read(path)
+    {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+        let lines: Vec<&str> = raw.lines().collect();
+        let mut patch = format!(
+            "--- /dev/null\n+++ b/{name}\n@@ -0,0 +1,{} @@\n",
+            lines.len()
+        );
+        for line in lines {
+            patch.push('+');
+            patch.push_str(line);
+            patch.push('\n');
+        }
+        return Some(patch);
+    }
+    None
 }
 
 fn ignored(dir: &Path, names: &[String]) -> HashSet<String> {
@@ -228,7 +295,11 @@ impl Gray {
         }
         self.tree_of = cwd.clone();
         let open = self.unfolded.clone();
-        let viewed = self.viewed.as_ref().map(|(path, _)| path.clone());
+        let viewed = self
+            .viewed
+            .as_ref()
+            .filter(|(_, shown)| !matches!(shown, Shown::Diff(_)))
+            .map(|(path, _)| path.clone());
         let task = cx.background_executor().spawn(async move {
             let (out, shown) = match remote::far(&cwd) {
                 true => {
@@ -309,6 +380,84 @@ impl Gray {
         self.goto = None;
         self.viewed = Some((path, Shown::Nothing("")));
         self.load_tree(cx);
+    }
+
+    fn show_diff(
+        &mut self,
+        path: PathBuf,
+        patch: &str,
+        line: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Ok(files) = DiffFile::parse(patch) else {
+            return false;
+        };
+        let Some(first_file) = files.first() else {
+            return false;
+        };
+        let name = first_file.path().to_string();
+        let jump = first_diff_line(patch).or(line);
+        let state = cx.new(|cx| DiffState::new(files, cx));
+        if let Some(at) = jump {
+            state.update(cx, |state, cx| {
+                let above = at.saturating_sub(4).max(1);
+                state.scroll_to_line(
+                    DiffLinePosition::new(name.clone(), DiffSide::Modified, above),
+                    cx,
+                );
+            });
+        }
+        self.viewed = Some((path, Shown::Diff(state)));
+        self.goto = None;
+        true
+    }
+
+    pub fn open_edit_file(
+        &mut self,
+        path: PathBuf,
+        patch: Option<String>,
+        line: Option<usize>,
+        created: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.unfollow(false);
+        self.pane = Some("file");
+        self.home = false;
+        self.settings = None;
+        if let Some(patch) = patch
+            && self.show_diff(path.clone(), &patch, line, cx)
+        {
+            self.load_tree(cx);
+            cx.notify();
+            return;
+        }
+        let target = path.clone();
+        self.viewed = Some((path.clone(), Shown::Nothing("")));
+        self.goto = line;
+        let task = cx
+            .background_executor()
+            .spawn(async move { git_file_diff(&target, created) });
+        cx.spawn(async move |this, cx| {
+            let found = task.await;
+            let _ = this.update(cx, |this, cx| {
+                let still = this.viewed.as_ref().is_some_and(|(p, _)| *p == path);
+                if !still {
+                    return;
+                }
+                if let Some(diff) = found
+                    && this.show_diff(path.clone(), &diff, line, cx)
+                {
+                    cx.notify();
+                    return;
+                }
+                this.load_tree(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        let _ = window;
+        cx.notify();
     }
 
     pub fn open_rules(&mut self, window: &mut Window, cx: &mut Context<Self>) {

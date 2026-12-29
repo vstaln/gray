@@ -104,15 +104,24 @@ pub(crate) fn wire_model_for(config: &Config) -> Option<String> {
     let rows = canonical_model_rows(config);
     let scope = super::super::variants::models_scope(config);
     let fast = config.fast_mode == Some(true);
-    if let Some(shape) = super::super::variants::row_shape(&scope, model)
-        && !shape.variants.is_empty()
-    {
-        let parts = selection_parts(&shape, &config.model_parts);
-        let effort = config.thinking_effort.as_deref();
-        return Some(
-            super::super::variants::resolve_variant(&shape.variants, effort, fast, &parts)
-                .map_or_else(|| model.to_string(), |v| v.id.clone()),
-        );
+    if let Some(shape) = super::super::variants::row_shape(&scope, model) {
+        if shape.is_unconstrained() {
+            let parts = selection_parts(&shape, &config.model_parts);
+            if let Some(own) = shape.own_model(&parts) {
+                let mut inner = config.clone();
+                inner.model = Some(own.to_string());
+                inner.model_parts.clear();
+                return wire_model_for(&inner);
+            }
+        }
+        if !shape.variants.is_empty() {
+            let parts = selection_parts(&shape, &config.model_parts);
+            let effort = config.thinking_effort.as_deref();
+            return Some(
+                super::super::variants::resolve_variant(&shape.variants, effort, fast, &parts)
+                    .map_or_else(|| model.to_string(), |v| v.id.clone()),
+            );
+        }
     }
     if fast && let Some(id) = compose_fast_model(model, config.thinking_effort.as_deref(), &rows) {
         return Some(id);

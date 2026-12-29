@@ -366,21 +366,27 @@ pub(crate) fn composite(config: &Config) -> Value {
         .iter()
         .enumerate()
         .map(|(at, slot)| {
-            let served: std::collections::BTreeSet<&str> = shape
-                .variants
-                .iter()
-                .filter(|v| {
-                    let mut earlier = shape.slots[..at].iter();
-                    earlier.all(|s| v.parts.get(&s.key) == parts.get(&s.key))
-                })
-                .filter_map(|v| v.parts.get(&slot.key).map(String::as_str))
-                .collect();
-            let options: Vec<Value> = slot
-                .options
-                .iter()
-                .filter(|o| served.contains(o.id.as_str()))
-                .map(|o| json!({"id": o.id, "name": o.name}))
-                .collect();
+            let options: Vec<Value> = if shape.is_unconstrained() {
+                slot.options
+                    .iter()
+                    .map(|o| json!({"id": o.id, "name": o.name}))
+                    .collect()
+            } else {
+                let served: std::collections::BTreeSet<&str> = shape
+                    .variants
+                    .iter()
+                    .filter(|v| {
+                        let mut earlier = shape.slots[..at].iter();
+                        earlier.all(|s| v.parts.get(&s.key) == parts.get(&s.key))
+                    })
+                    .filter_map(|v| v.parts.get(&slot.key).map(String::as_str))
+                    .collect();
+                slot.options
+                    .iter()
+                    .filter(|o| served.contains(o.id.as_str()))
+                    .map(|o| json!({"id": o.id, "name": o.name}))
+                    .collect()
+            };
             json!({
                 "key": slot.key,
                 "label": slot.label,

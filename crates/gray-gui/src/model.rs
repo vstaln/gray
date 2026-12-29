@@ -331,7 +331,7 @@ impl Tool {
         let name = self.name.rsplit("__").next().unwrap_or(&self.name);
         let line = subject.lines().next().unwrap_or_default().trim();
         let (verb, what) = match name.to_lowercase().as_str() {
-            "edit" | "multiedit" | "multi_edit" | "str_replace" | "apply_patch" => {
+            "edit" | "edit_file" | "multiedit" | "multi_edit" | "str_replace" | "apply_patch" => {
                 (Verb::Edit, base(line))
             }
             "write" | "write_file" => (Verb::Write, base(line)),
@@ -356,11 +356,21 @@ impl Tool {
             return None;
         }
         let written = |args: &Value| {
-            let mut keys = ["content", "new_string", "new_str", "patch"].iter();
+            let mut keys = [
+                "content",
+                "Content",
+                "new_string",
+                "new_str",
+                "Replacement",
+                "patch",
+            ]
+            .iter();
             keys.find_map(|key| args[*key].as_str().map(str::to_string))
         };
         let text = written(&self.args).or_else(|| {
-            let edits = self.args["edits"].as_array()?;
+            let edits = self.args["edits"]
+                .as_array()
+                .or_else(|| self.args["Edits"].as_array())?;
             let all: Vec<String> = edits.iter().filter_map(written).collect();
             Some(all.join("\n\n"))
         });
@@ -522,9 +532,11 @@ impl Tool {
     }
 
     pub fn subject(&self) -> String {
-        const KEYS: [&str; 9] = [
+        const KEYS: [&str; 11] = [
             "command",
+            "CommandLine",
             "path",
+            "Path",
             "file_path",
             "query",
             "pattern",
@@ -961,11 +973,20 @@ impl Turn {
         });
         let Some(tool) = tool else { return };
         let so_far = text_of(row, "args_so_far");
-        let written = ["command", "content", "new_string", "new_str", "patch"]
-            .iter()
-            .find_map(|key| Some((*key, partial(&so_far, key)?)));
+        let written = [
+            "command",
+            "CommandLine",
+            "content",
+            "Content",
+            "new_string",
+            "new_str",
+            "Replacement",
+            "patch",
+        ]
+        .iter()
+        .find_map(|key| Some((*key, partial(&so_far, key)?)));
         let mut args = serde_json::Map::new();
-        for key in ["path", "file_path"] {
+        for key in ["path", "Path", "file_path"] {
             if let Some(path) = partial(&so_far, key) {
                 args.insert(key.into(), path.into());
             }
@@ -984,6 +1005,7 @@ impl Turn {
             args.insert(key.into(), text.into());
         }
         tool.args = args.into();
+        tool.deeds = tool.done_by();
     }
 
     pub fn printed(&mut self, row: &Value) {

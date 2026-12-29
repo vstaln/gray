@@ -757,6 +757,11 @@ pub(super) fn fast_wire(
     parts: &Parts,
 ) -> Option<String> {
     match super::variants::row_shape(scope, model) {
+        Some(shape) if shape.is_unconstrained() => {
+            let parts = selection_parts(&shape, parts);
+            let own = shape.own_model(&parts)?;
+            fast_wire(scope, own, effort, models, &Parts::new())
+        }
         Some(shape) if !shape.variants.is_empty() => {
             let parts = selection_parts(&shape, parts);
             super::variants::has_variant(&shape.variants, true, &parts)

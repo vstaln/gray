@@ -12,8 +12,8 @@ use super::protocol::Event;
 use super::{CURRENT_REQ, CURRENT_SESSION, LAST_USAGE, OUT, SEQ, current_turn_id, lock};
 
 const DETAIL_CAP: usize = 4_000;
-const DRAFT_CAP: usize = 32_000;
-const DRAFT_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
+const DRAFT_CAP: usize = 128_000;
+const DRAFT_EVERY: std::time::Duration = std::time::Duration::from_millis(50);
 const OUTPUT_CAP: usize = 8_000;
 const LINE_CAP: usize = 300;
 const OUTPUT_EVERY: std::time::Duration = std::time::Duration::from_millis(500);

@@ -108,12 +108,15 @@ fn ordered_rows(p: &PaneProvider, config: &Config, models: &[(String, String)]) 
                 "other"
             };
             let efforts = row_levels(&p.list_key, id, false, &Parts::new());
+            let shared =
+                super::variants::row_shape(&p.list_key, id).is_some_and(|s| s.shared);
             json!({
                 "id": id,
                 "name": name,
                 "fast": has_fast(&p.list_key, id, &efforts, models),
                 "efforts": efforts,
                 "group": group,
+                "shared": shared,
                 "current": Some(id.as_str()) == current_id.as_deref(),
             })
         })

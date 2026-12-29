@@ -2118,6 +2118,7 @@ impl Gray {
                 Some(Relay::Sending(_)) => "Sending",
                 Some(Relay::Sent(_)) => "Delivered",
                 Some(_) => "Queued",
+                None if !conv.running => "Queued",
                 None if prompt.sent => "Next step",
                 None => "After this turn",
             };
@@ -2129,12 +2130,17 @@ impl Gray {
                     .tooltip(tip)
             };
             let send_now = || {
+                let tip = if conv.running {
+                    "Send now, stopping the reply"
+                } else {
+                    "Send now"
+                };
                 Button::new(("now", q))
                     .ghost()
                     .small()
                     .icon(Icon::new(GIcon::ArrowUp).text_color(ink.text))
                     .accessibility_label("Send now")
-                    .tooltip("Send now, stopping the reply")
+                    .tooltip(tip)
             };
             h_flex()
                 .id(("queued", q))
@@ -2188,10 +2194,10 @@ impl Gray {
                                     },
                                 )))
                             })
-                            .when(ours && conv.running, |s| {
-                                s.child(send_now().on_click(
-                                    cx.listener(move |this, _, _, cx| this.send_now(side, q, cx)),
-                                ))
+                            .when(ours && (conv.running || conv.ready), |s| {
+                                s.child(send_now().on_click(cx.listener(
+                                    move |this, _, window, cx| this.send_now(side, q, window, cx),
+                                )))
                             }),
                     )
                 })
@@ -3635,8 +3641,12 @@ impl Gray {
         let agents = picker.kind == Kinds::Subagents;
         let fonts = matches!(picker.kind, Kinds::TextFonts | Kinds::CodeFonts);
         let models = matches!(picker.kind, Kinds::Models | Kinds::Part(_));
-        let laned =
-            models && picker.lane != RECENT && self.search.read(cx).value().trim().is_empty();
+        let empty = self.search.read(cx).value().trim().is_empty();
+        let laned = match picker.kind {
+            Kinds::Models => picker.lane != RECENT && empty,
+            Kinds::Part(at) => self.part_lanes(at).len() > 1 && empty,
+            _ => false,
+        };
         if picker.shown.is_empty() {
             let said = match picker.kind {
                 kind if kind.inline() => return None,
@@ -3720,8 +3730,9 @@ impl Gray {
                     };
                     Some(brands::logo(brand, 15., &ink))
                 }
-                Act::Part(_, id) => {
-                    let brand = brands::model(id, &choice.title, "");
+                Act::Part(provider, _, id) => {
+                    let raw = id.split_once(':').map_or(id.as_str(), |(_, m)| m);
+                    let brand = brands::model(raw, &choice.title, provider.as_deref().unwrap_or(""));
                     Some(brands::logo(brand, 15., &ink))
                 }
                 Act::Connect(id) if models => {
@@ -3999,20 +4010,24 @@ impl Gray {
     }
 
     fn slot_chips(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let slots = self.slots(self.conv_at(side));
+        let conv = self.conv_at(side);
+        let slots = self.slots(conv);
         if slots.is_empty() {
             return None;
         }
         let mut logos = h_flex().flex_none().gap(px(4.));
         let (mut short, mut told) = (Vec::new(), Vec::new());
-        for slot in slots {
+        for (i, slot) in slots.iter().enumerate() {
             let (id, name) = Self::slot_name(slot);
-            logos = logos.child(brands::logo(brands::model(&id, &name, ""), 14., ink));
+            let raw = id.split_once(':').map_or(id.as_str(), |(_, m)| m);
+            logos = logos.child(brands::logo(brands::model(raw, &name, ""), 14., ink));
             short.push(name.strip_prefix("Claude ").unwrap_or(&name).to_string());
-            told.push(format!(
-                "{}: {name}",
-                slot["label"].as_str().unwrap_or_default()
-            ));
+            let label = slot["label"].as_str().unwrap_or_default();
+            let from = self.slot_provider(conv, i, &id);
+            told.push(match from.is_empty() {
+                true => format!("{label}: {name}"),
+                false => format!("{label}: {name} ({from})"),
+            });
         }
         let open = match self.picker.as_ref().map(|p| p.kind) {
             Some(Kinds::Part(at)) => Kinds::Part(at),
@@ -4044,10 +4059,17 @@ impl Gray {
 
     fn slot_cards(&self, side: usize, on: usize, ink: &Ink, cx: &mut Context<Self>) -> Div {
         let ring = cx.theme().ring;
-        let slots = self.slots(self.conv_at(side)).iter().enumerate();
+        let conv = self.conv_at(side);
+        let slots = self.slots(conv).iter().enumerate();
         let cards = slots.map(|(i, slot)| {
             let (id, name) = Self::slot_name(slot);
-            let label = slot["label"].as_str().unwrap_or_default().to_string();
+            let raw = id.split_once(':').map_or(id.as_str(), |(_, m)| m);
+            let label = slot["label"].as_str().unwrap_or_default();
+            let from = self.slot_provider(conv, i, &id);
+            let heading = match from.is_empty() {
+                true => label.to_string(),
+                false => format!("{label} · {from}"),
+            };
             let short = name.strip_prefix("Claude ").unwrap_or(&name).to_string();
             v_flex()
                 .id(("part-card", i))
@@ -4065,15 +4087,16 @@ impl Gray {
                 .focus_visible(|s| s.border_color(ring))
                 .child(
                     div()
+                        .truncate()
                         .text_size(ink.size(12.))
                         .text_color(ink.mute)
-                        .child(label),
+                        .child(heading),
                 )
                 .child(
                     h_flex()
                         .min_w_0()
                         .gap(px(7.))
-                        .child(brands::logo(brands::model(&id, &name, ""), 15., ink))
+                        .child(brands::logo(brands::model(raw, &name, ""), 15., ink))
                         .child(
                             div()
                                 .min_w_0()
@@ -4110,6 +4133,7 @@ impl Gray {
         let laned = self.search.read(cx).value().trim().is_empty();
         let lanes = match kind {
             Kinds::Models => self.lanes(),
+            Kinds::Part(at) => self.part_lanes(at),
             _ => Vec::new(),
         };
         let many = lanes.len() > 1;
@@ -4130,7 +4154,8 @@ impl Gray {
                 _ if id.starts_with(MIXED) => brands::logo(brands::model("", &name, ""), 15., ink),
                 _ => brands::logo(brands::provider(&id, &name), 15., ink),
             };
-            let gone = self.removable(&id).then(|| (cx.weak_entity(), id.clone()));
+            let gone = (kind == Kinds::Models && self.removable(&id))
+                .then(|| (cx.weak_entity(), id.clone()));
             let row = lane_row(("lane", i), here, logo, name.clone(), ink)
                 .when(snug, |s| s.tooltip(whole(name)))
                 .on_click(
@@ -5736,6 +5761,15 @@ impl Gray {
                         Shown::Text(_, state) => Diff::new(state)
                             .header_visible(false)
                             .change_indicator(DiffChangeIndicator::None)
+                            .soft_wrap(true)
+                            .border_0()
+                            .bg(gpui_kit::transparent_black())
+                            .flex_1()
+                            .min_h_0()
+                            .into_any_element(),
+                        Shown::Diff(state) => Diff::new(state)
+                            .header_visible(false)
+                            .hunk_separator(gpui_kit::component::diff::DiffHunkSeparator::Simple)
                             .soft_wrap(true)
                             .border_0()
                             .bg(gpui_kit::transparent_black())

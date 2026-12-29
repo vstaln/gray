@@ -328,6 +328,14 @@ fn picked_parts(
         }
     }
 
+    if shape.is_unconstrained() {
+        let mut merged = baseline.clone();
+        for (k, v) in picks {
+            merged.insert(k.clone(), v.clone());
+        }
+        return Ok(shape.settle_parts(Some(&merged)));
+    }
+
     let satisfies =
         |v: &gray_plugin::ModelVariant| picks.iter().all(|(k, val)| v.parts.get(k) == Some(val));
     let drift = |v: &gray_plugin::ModelVariant| {
@@ -963,14 +971,18 @@ fn interact(
                 let shape = rec.shapes.get(&model).filter(|s| s.is_composite());
                 let parts = match shape {
                     Some(s) => {
-                        if crate::setup::variants::resolve_variant(
-                            &s.variants,
-                            rec.draft.effort.as_deref(),
-                            rec.draft.fast,
-                            &rec.draft.parts,
-                        )
-                        .is_none()
-                        {
+                        let valid = if s.is_unconstrained() {
+                            s.serves(&rec.draft.parts)
+                        } else {
+                            crate::setup::variants::resolve_variant(
+                                &s.variants,
+                                rec.draft.effort.as_deref(),
+                                rec.draft.fast,
+                                &rec.draft.parts,
+                            )
+                            .is_some()
+                        };
+                        if !valid {
                             let combo = rec
                                 .draft
                                 .parts

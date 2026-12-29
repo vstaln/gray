@@ -205,7 +205,7 @@ fn handoff_note(messages: &[Message], session_id: Option<&str>) -> Option<String
             out.push_str(&quote_block(&subagents.join("\n"), false, false));
         }
         out.push_str(&format!(
-            "\n\nEarlier turns: `kit recall --session {id} --limit 10`."
+            "\n\nEarlier turns: `kit recall --id {id} --around 5`."
         ));
     }
     Some(out)

@@ -12,11 +12,24 @@ pub(crate) struct RowShape {
     pub variants: Vec<ModelVariant>,
     #[serde(default)]
     pub slots: Vec<ModelSlot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_slot: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shared: bool,
 }
 
 impl RowShape {
     pub(crate) fn is_composite(&self) -> bool {
         !self.slots.is_empty()
+    }
+
+    pub(crate) fn is_unconstrained(&self) -> bool {
+        self.own_slot.is_some() && self.variants.is_empty()
+    }
+
+    pub(crate) fn own_model<'a>(&self, parts: &'a Parts) -> Option<&'a str> {
+        let key = self.own_slot.as_deref()?;
+        parts.get(key).map(String::as_str)
     }
 
     pub(crate) fn option_name(&self, key: &str, option: &str) -> Option<&str> {
@@ -30,10 +43,32 @@ impl RowShape {
     }
 
     pub(crate) fn serves(&self, parts: &Parts) -> bool {
+        if self.is_unconstrained() {
+            return !self.slots.is_empty()
+                && self.slots.iter().all(|s| {
+                    parts
+                        .get(&s.key)
+                        .is_some_and(|val| s.options.iter().any(|o| o.id == *val))
+                });
+        }
         self.variants.iter().any(|v| v.parts == *parts)
     }
 
     pub(crate) fn settle_parts(&self, want: Option<&Parts>) -> Parts {
+        if self.is_unconstrained() {
+            let mut out = Parts::new();
+            for s in &self.slots {
+                let picked = want
+                    .and_then(|p| p.get(&s.key))
+                    .filter(|val| s.options.iter().any(|o| o.id == **val))
+                    .cloned()
+                    .or_else(|| s.options.first().map(|o| o.id.clone()));
+                if let Some(val) = picked {
+                    out.insert(s.key.clone(), val);
+                }
+            }
+            return out;
+        }
         match want {
             Some(p) if self.serves(p) => p.clone(),
             _ => self
@@ -46,6 +81,14 @@ impl RowShape {
 
     pub(crate) fn option_parts(&self, cur: &Parts, key: &str, option: &str) -> Option<Parts> {
         let slot = self.slots.iter().position(|s| s.key == key)?;
+        if self.is_unconstrained() {
+            if !self.slots[slot].options.iter().any(|o| o.id == option) {
+                return None;
+            }
+            let mut want = self.settle_parts(Some(cur));
+            want.insert(key.to_string(), option.to_string());
+            return Some(want);
+        }
         let mut want = cur.clone();
         want.insert(key.to_string(), option.to_string());
         if self.serves(&want) {
@@ -291,6 +334,12 @@ pub(crate) struct CachedModel {
 
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub price_cliff_tokens: Option<u32>,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_slot: Option<String>,
+
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shared: bool,
 }
 
 impl CachedRow {
@@ -329,6 +378,8 @@ impl CachedRow {
                 Arc::new(RowShape {
                     variants: m.variants.clone(),
                     slots: m.slots.clone(),
+                    own_slot: m.own_slot.clone(),
+                    shared: m.shared,
                 })
             });
             facts.price_cliff = m.price_cliff_tokens;

@@ -391,19 +391,25 @@ impl Gray {
             return None;
         }
         let job = self.job.as_ref()?;
-        let count = job.levels.len() as f32;
+        let count = job.levels.len().max(1) as f32;
         let wave = job.levels.iter().enumerate().map(|(i, level)| {
-            let old = ((i as f32 + 0.5) / count * 2.).min(1.);
-            let new = ((count - i as f32) / 6.).min(1.);
+            let old = ((i as f32 + 0.5) / count * 2.4).min(1.);
+            let new = ((count - i as f32) / 5.).min(1.);
             let loud = (*level as f32 / 4.).min(1.);
+            let tall = if *level == 0 {
+                2.
+            } else {
+                3. + *level as f32 * 2.6
+            };
             div()
                 .flex_none()
                 .w(px(2.))
-                .h(px(2. + *level as f32 * 2.6))
-                .bg(ink.text.opacity(0.2 + 0.8 * loud * old * new))
+                .h(px(tall))
+                .rounded(px(1.))
+                .bg(ink.text.opacity((0.16 + 0.84 * loud) * old * new))
         });
         let mark = if job.dot && !job.ending {
-            div().size(px(8.)).bg(ink.text).into_any_element()
+            div().size(px(8.)).rounded(px(2.)).bg(ink.text).into_any_element()
         } else {
             spinner(ink.mute).into_any_element()
         };
@@ -417,7 +423,7 @@ impl Gray {
         };
         let mut bar = h_flex()
             .p(px(8.))
-            .gap(px(4.))
+            .gap(px(8.))
             .child(
                 h_flex()
                     .flex_none()
@@ -426,15 +432,8 @@ impl Gray {
                     .child(mark),
             )
             .child(
-                div()
-                    .flex_none()
-                    .min_w(px(40.))
-                    .text_color(ink.mute)
-                    .child(job.text.clone()),
-            )
-            .child(
                 h_flex()
-                    .w(px(64. * 4.))
+                    .flex_1()
                     .min_w_0()
                     .h(px(28.))
                     .gap(px(2.))
@@ -442,7 +441,22 @@ impl Gray {
                     .overflow_hidden()
                     .children(wave),
             )
-            .child(div().flex_1())
+            .child(
+                h_flex()
+                    .flex_none()
+                    .gap(px(6.))
+                    .when(job.dot && !job.ending, |s| {
+                        s.child(div().size(px(6.)).rounded_full().bg(ink.del))
+                    })
+                    .child(
+                        div()
+                            .min_w(px(36.))
+                            .text_right()
+                            .text_color(ink.mute)
+                            .child(job.text.clone()),
+                    ),
+            )
+            .child(div().flex_none().w(px(1.)).h(px(16.)).bg(ink.line))
             .child(
                 small("job-cancel", GIcon::Close, "Cancel (Esc)")
                     .on_click(cx.listener(|this, _, window, cx| this.dismiss(window, cx))),
@@ -456,7 +470,6 @@ impl Gray {
                         },
                     )),
                 )
-                .child(div().w(px(4.)))
                 .child(
                     Button::new("job-send")
                         .size(px(32.))

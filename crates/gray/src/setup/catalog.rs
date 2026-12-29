@@ -1138,6 +1138,7 @@ pub fn effort_memory_key(provider_id: &str, base_url: &str, model: &str) -> Stri
 }
 
 pub const GRAY_PORTAL_ID: &str = "gray-portal";
+pub const GRAY_PORTAL_BASE_URL: &str = "https://api-gray.alignment.id/api/portal/v1";
 
 pub(crate) fn load_registry_token() -> Option<String> {
     let path = gray_home().ok()?.join("registry-token.json");
@@ -1202,7 +1203,7 @@ pub fn build_connect_items(
         id: GRAY_PORTAL_ID.to_string(),
         name: "Gray".to_string(),
         sublabel: "(models hosted by Gray)".to_string(),
-        base_url: "https://api-gray.alignment.id/api/portal/v1".to_string(),
+        base_url: GRAY_PORTAL_BASE_URL.to_string(),
         no_auth: false,
         auth: ConnectAuth::ApiKey,
     });

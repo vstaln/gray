@@ -84,55 +84,61 @@ const LEADS: [&str; 17] = [
 ];
 const ENDS: [&str; 4] = ["done", "fi", "esac", ";;"];
 
-fn nested(chars: &mut Peekable<Chars>) -> Option<()> {
+fn nested(chars: &mut Peekable<Chars>, partial: bool) -> Option<()> {
     let mut deep = 0;
     loop {
-        match chars.next()? {
-            '(' => deep += 1,
-            ')' if deep == 1 => return Some(()),
-            ')' => deep -= 1,
-            '\\' => {
-                chars.next()?;
+        match chars.next() {
+            Some('(') => deep += 1,
+            Some(')') if deep == 1 => return Some(()),
+            Some(')') => deep -= 1,
+            Some('\\') => {
+                if chars.next().is_none() {
+                    return partial.then_some(());
+                }
             }
-            c @ ('\'' | '"') => {
-                quoted(chars, c)?;
+            Some(c @ ('\'' | '"')) => {
+                quoted(chars, c, partial)?;
             }
-            _ => {}
+            Some(_) => {}
+            None => return partial.then_some(()),
         }
     }
 }
 
-fn quoted(chars: &mut Peekable<Chars>, end: char) -> Option<String> {
+fn quoted(chars: &mut Peekable<Chars>, end: char, partial: bool) -> Option<String> {
     let mut out = String::new();
     loop {
-        match chars.next()? {
-            c if c == end => return Some(out),
-            '$' if end == '"' && chars.peek() == Some(&'(') => {
-                nested(chars)?;
+        match chars.next() {
+            Some(c) if c == end => return Some(out),
+            Some('$') if end == '"' && chars.peek() == Some(&'(') => {
+                nested(chars, partial)?;
                 out.push('…');
             }
-            '\\' if end == '"' => {
-                let next = chars.next()?;
-                if !matches!(next, '"' | '\\' | '$' | '`' | '\n') {
-                    out.push('\\');
+            Some('\\') if end == '"' => match chars.next() {
+                Some(next) => {
+                    if !matches!(next, '"' | '\\' | '$' | '`' | '\n') {
+                        out.push('\\');
+                    }
+                    out.push(next);
                 }
-                out.push(next);
-            }
-            c => out.push(c),
+                None => return partial.then_some(out),
+            },
+            Some(c) => out.push(c),
+            None => return partial.then_some(out),
         }
     }
 }
 
-fn target(chars: &mut Peekable<Chars>) -> Option<String> {
+fn target(chars: &mut Peekable<Chars>, partial: bool) -> Option<String> {
     while chars.next_if(|c| *c == ' ').is_some() {}
     let mut out = String::new();
     while let Some(&c) = chars.peek() {
         match c {
             '\'' | '"' => {
                 chars.next();
-                out.push_str(&quoted(chars, c)?);
+                out.push_str(&quoted(chars, c, partial)?);
             }
-            '(' => nested(chars)?,
+            '(' => nested(chars, partial)?,
             '`' | ')' | '<' | '>' => break,
             ' ' | '\t' | '\n' | ';' | '|' => break,
             '&' if !out.is_empty() => break,
@@ -169,6 +175,10 @@ fn body(chars: &mut Peekable<Chars>, end: &str) -> String {
 }
 
 fn parts(command: &str) -> Option<Vec<Part>> {
+    parts_with(command, false)
+}
+
+fn parts_with(command: &str, partial: bool) -> Option<Vec<Part>> {
     let mut out: Vec<Part> = Vec::new();
     let mut part = Part::default();
     let mut word: Option<String> = None;
@@ -177,30 +187,42 @@ fn parts(command: &str) -> Option<Vec<Part>> {
     while let Some(c) = chars.next() {
         match c {
             '\'' | '"' => {
-                let inner = quoted(&mut chars, c)?;
+                let inner = quoted(&mut chars, c, partial)?;
                 word.get_or_insert_default().push_str(&inner);
             }
-            '\\' => match chars.next()? {
-                '\n' => {}
-                next => word.get_or_insert_default().push(next),
+            '\\' => match chars.next() {
+                Some('\n') => {}
+                Some(next) => word.get_or_insert_default().push(next),
+                None if partial => break,
+                None => return None,
             },
             '#' if word.is_none() => while chars.next_if(|c| *c != '\n').is_some() {},
             '`' => {
-                while chars.next()? != '`' {}
+                while let Some(ch) = chars.next() {
+                    if ch == '`' {
+                        break;
+                    }
+                }
                 word.get_or_insert_default().push('…');
             }
             '$' if chars.peek() == Some(&'(') => {
-                nested(&mut chars)?;
+                nested(&mut chars, partial)?;
                 word.get_or_insert_default().push('…');
             }
-            '(' if word.as_ref().is_some_and(|w| w.ends_with('=')) => while chars.next()? != ')' {},
+            '(' if word.as_ref().is_some_and(|w| w.ends_with('=')) => {
+                while let Some(ch) = chars.next() {
+                    if ch == ')' {
+                        break;
+                    }
+                }
+            }
             '>' => {
                 let from = word.take();
                 let errors = from.as_deref() == Some("2");
                 part.words
                     .extend(from.filter(|w| !matches!(w.as_str(), "1" | "2")));
                 while chars.next_if(|c| matches!(c, '>' | '|')).is_some() {}
-                let to = target(&mut chars)?;
+                let to = target(&mut chars, partial)?;
                 if !errors && !to.is_empty() && !to.starts_with('&') && to != "/dev/null" {
                     part.writes = Some(to);
                 }
@@ -208,10 +230,10 @@ fn parts(command: &str) -> Option<Vec<Part>> {
             '<' => {
                 part.words.extend(word.take());
                 if chars.next_if_eq(&'<').is_none() || chars.next_if_eq(&'<').is_some() {
-                    target(&mut chars)?;
+                    target(&mut chars, partial)?;
                 } else {
                     chars.next_if_eq(&'-');
-                    bodies.push((out.len(), target(&mut chars)?));
+                    bodies.push((out.len(), target(&mut chars, partial)?));
                 }
             }
             ' ' | '\t' => part.words.extend(word.take()),
@@ -711,11 +733,20 @@ pub struct Code {
 }
 
 pub fn code(command: &str) -> Option<Code> {
-    let parts = parts(command)?;
-    let mut typed = parts.into_iter().rev().filter(|p| !p.body.is_empty());
-    typed.find_map(|part| {
-        let (verb, what) = deed(&part)?;
+    let parts = parts_with(command, true)?;
+    parts.into_iter().rev().find_map(|part| {
         let runs = |name: &str| part.words.iter().any(|w| base(w) == name);
+        let inline = if part.body.is_empty() {
+            flagged(&part.words, &["-c", "-e"]).filter(|s| !s.trim().is_empty())
+        } else {
+            None
+        };
+        let text = if !part.body.is_empty() {
+            part.body.clone()
+        } else {
+            inline?
+        };
+        let (verb, what) = deed(&part)?;
         let language = match verb {
             Verb::Write => language(&what[0]),
             Verb::Edit if runs("python") || runs("python3") => "python",
@@ -727,7 +758,7 @@ pub fn code(command: &str) -> Option<Code> {
             verb,
             name: listed(&what),
             language,
-            text: part.body,
+            text,
         })
     })
 }
