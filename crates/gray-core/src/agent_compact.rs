@@ -366,6 +366,7 @@ pub(crate) async fn run_compaction_summary(
         }))
         .await;
     }
+    let mut spent = Usage::default();
     if let Some(messages) = shared_messages {
         match complete_isolated_detached(
             provider.clone(),
@@ -377,11 +378,19 @@ pub(crate) async fn run_compaction_summary(
         )
         .await
         {
+            Ok((summary, usage)) if !summary.trim().is_empty() => return Ok((summary, usage)),
+            Ok((_, usage)) => {
+                spent.accumulate(&usage);
+                log::info!(
+                    target: "gray_agent",
+                    "compaction: shared-prefix summary was empty, retrying with clipped fallback"
+                );
+            }
             Err(error) if matches!(error.class(), CoreError::ContextOverflow(_)) => {}
-            result => return result,
+            Err(error) => return Err(error),
         }
     }
-    fallback_compaction_summary(
+    let (summary, fallback_spent) = fallback_compaction_summary(
         provider,
         session_id,
         system,
@@ -390,7 +399,9 @@ pub(crate) async fn run_compaction_summary(
         instructions,
         records_index,
     )
-    .await
+    .await?;
+    spent.accumulate(&fallback_spent);
+    Ok((summary, spent))
 }
 
 const CLIP_LEVELS: [usize; 3] = [4_000, 800, 200];
@@ -418,26 +429,39 @@ async fn fallback_compaction_summary(
             false,
         )
     };
-    let too_long = |result: &Result<(String, Usage), CoreError>| matches!(result, Err(error) if matches!(error.class(), CoreError::ContextOverflow(_)));
+    let needs_shorter = |result: &Result<(String, Usage), CoreError>| match result {
+        Err(error) => matches!(error.class(), CoreError::ContextOverflow(_)),
+        Ok((summary, _)) => summary.trim().is_empty(),
+    };
+    let mut spent = Usage::default();
     let mut result = ask(candidate.clone()).await;
-    if !too_long(&result) {
+    if !needs_shorter(&result) {
         return result;
+    }
+    if let Ok((_, ref usage)) = result {
+        spent.accumulate(usage);
     }
     let mut shorter = candidate;
     if crate::compact::stub_all_media(&mut shorter) > 0 {
         result = ask(shorter.clone()).await;
+        if let Ok((_, ref usage)) = result {
+            spent.accumulate(usage);
+        }
     }
     for most in CLIP_LEVELS {
-        if !too_long(&result) {
+        if !needs_shorter(&result) {
             break;
         }
         if crate::compact::clip_long_text(&mut shorter, most) == 0 {
             continue;
         }
-        log::info!(target: "gray_agent", "compaction: summary request too long, clipped to {most} characters per block");
+        log::info!(target: "gray_agent", "compaction: summary request too long or empty, clipped to {most} characters per block");
         result = ask(shorter.clone()).await;
+        if let Ok((_, ref usage)) = result {
+            spent.accumulate(usage);
+        }
     }
-    result
+    result.map(|(summary, _)| (summary, spent))
 }
 
 pub fn estimate_message_tokens(m: &Message) -> usize {
