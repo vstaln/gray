@@ -429,6 +429,34 @@ fn card(id: ElementId, text: &str, ink: &Ink, cx: &App) -> Div {
         .child(prose(id, &body.join("\n"), ink.mute, None, cx))
 }
 
+fn diff_view(text: &str, ink: &Ink) -> Div {
+    let rows = text.lines().map(|line| {
+        let (fg, bg) = if line.starts_with('+') && !line.starts_with("+++") {
+            (ink.add, Some(ink.add.opacity(0.10)))
+        } else if line.starts_with('-') && !line.starts_with("---") {
+            (ink.del, Some(ink.del.opacity(0.10)))
+        } else if line.starts_with("@@") {
+            (ink.mute, None)
+        } else {
+            (ink.text, None)
+        };
+        div()
+            .w_full()
+            .px(px(14.))
+            .font_family(ink.mono.clone())
+            .text_size(ink.mono_size)
+            .line_height(ink.mono_size * 1.55)
+            .text_color(fg)
+            .when_some(bg, |s, bg| s.bg(bg))
+            .child(if line.is_empty() {
+                " ".to_string()
+            } else {
+                line.to_string()
+            })
+    });
+    v_flex().w_full().py(px(6.)).children(rows)
+}
+
 pub(crate) fn verbatim(
     id: impl Into<ElementId>,
     language: &str,
@@ -3188,10 +3216,31 @@ impl Gray {
                 }
                 let subject = tool.subject();
                 let shell = tool.shell();
-                let input = tool.told();
-                let output = tool.said();
+                let inline_diff = (!tool.failed)
+                    .then(|| crate::watch::inline_patch(tool))
+                    .flatten();
+                let live_tail = (!tool.done && !tool.tail.is_empty()).then(|| tool.tail.join("\n"));
+                let input = if inline_diff.is_some() && !shell {
+                    String::new()
+                } else {
+                    tool.told()
+                };
+                let output = match (&inline_diff, &live_tail) {
+                    (Some(patch), _) => patch.as_str(),
+                    (None, Some(tail)) if tool.said().is_empty() => tail.as_str(),
+                    _ => tool.said(),
+                };
                 let whole = conv.turns[t].items[i].whole;
-                let (asked, said) = (opening(&input), shown(tool));
+                let (asked, said) = (
+                    opening(&input),
+                    if inline_diff.is_some() {
+                        starting(output, OUTPUT_ROWS)
+                    } else if live_tail.is_some() && tool.said().is_empty() {
+                        ending(output)
+                    } else {
+                        shown(tool)
+                    },
+                );
                 let clipped = asked.len() < input.len() || said.len() < output.len();
                 let (asked, said) = match whole {
                     true => (input.as_str(), output),
@@ -3232,10 +3281,16 @@ impl Gray {
                     .when(!said.is_empty(), |s| {
                         s.child(
                             div()
-                                .px(px(14.))
-                                .py(px(10.))
                                 .when(asks, |s| s.border_t_1().border_color(ink.line))
-                                .child(verbatim(id("output"), tool.language(), said, cx)),
+                                .child(if inline_diff.is_some() {
+                                    diff_view(said, ink).into_any_element()
+                                } else {
+                                    div()
+                                        .px(px(14.))
+                                        .py(px(10.))
+                                        .child(verbatim(id("output"), tool.language(), said, cx))
+                                        .into_any_element()
+                                }),
                         )
                     })
                     .when_some(tool.exit.clone(), |s, exit| {
@@ -3334,7 +3389,11 @@ impl Gray {
                 });
                 let mut under: Vec<AnyElement> = Vec::new();
                 if self.prefs.shows("previews") && !self.unfolded(side, t, i) {
-                    let seen = tool.glimpse();
+                    let seen: Vec<String> = if !tool.done && !tool.tail.is_empty() {
+                        tool.tail.iter().rev().take(3).rev().cloned().collect()
+                    } else {
+                        tool.glimpse()
+                    };
                     if !seen.is_empty() {
                         let seen = seen.into_iter().map(|line| div().truncate().child(line));
                         under.push(
@@ -3732,7 +3791,8 @@ impl Gray {
                 }
                 Act::Part(provider, _, id) => {
                     let raw = id.split_once(':').map_or(id.as_str(), |(_, m)| m);
-                    let brand = brands::model(raw, &choice.title, provider.as_deref().unwrap_or(""));
+                    let brand =
+                        brands::model(raw, &choice.title, provider.as_deref().unwrap_or(""));
                     Some(brands::logo(brand, 15., &ink))
                 }
                 Act::Connect(id) if models => {
@@ -5717,18 +5777,42 @@ impl Gray {
                 None => (titled("Plugin".into()), note("No plugin has a tab here")),
             },
             "live" => {
+                let follow_toggle = h_flex()
+                    .id("pane-follow")
+                    .flex_none()
+                    .gap(px(6.))
+                    .text_size(ink.size(12.))
+                    .text_color(ink.mute)
+                    .child("Auto-open")
+                    .child(
+                        self.switch(
+                            "Show code here as it is written",
+                            vec!["pane", "follow"],
+                            self.prefs.follows(),
+                            cx,
+                        )
+                        .small(),
+                    )
+                    .tooltip(|window, cx| {
+                        let said = "Open this pane when Gray writes code";
+                        Tooltip::new(said).build(window, cx)
+                    });
+                let live_head = h_flex()
+                    .flex_none()
+                    .min_w_0()
+                    .px(px(20.))
+                    .py(px(8.))
+                    .gap(px(12.))
+                    .border_b_1()
+                    .border_color(ink.line)
+                    .child(self.live_title(&ink, cx).flex_1().min_w_0())
+                    .child(follow_toggle);
+                let live_body = self.live_pane(&ink, cx);
                 let body = v_flex()
                     .flex_1()
                     .min_h_0()
-                    .child(
-                        h_flex()
-                            .flex_none()
-                            .min_w_0()
-                            .px(px(20.))
-                            .pb(px(8.))
-                            .child(self.live_title(&ink, cx).flex_1().min_w_0()),
-                    )
-                    .child(self.live_pane(&ink, cx));
+                    .child(live_head)
+                    .child(live_body);
                 (div(), body.into_any_element())
             }
             "jobs" => (div(), self.jobs_pane(&ink, cx)),
@@ -5854,31 +5938,6 @@ impl Gray {
             .size_full()
             .child(
                 self.topbar(Some(title), hidden, cx)
-                    .when(id == "live", |s| {
-                        s.child(
-                            h_flex()
-                                .id("pane-follow")
-                                .flex_none()
-                                .gap(px(6.))
-                                .mr(px(4.))
-                                .text_size(ink.size(12.))
-                                .text_color(ink.mute)
-                                .child("Auto-open")
-                                .child(
-                                    self.switch(
-                                        "Show code here as it is written",
-                                        vec!["pane", "follow"],
-                                        self.prefs.follows(),
-                                        cx,
-                                    )
-                                    .small(),
-                                )
-                                .tooltip(|window, cx| {
-                                    let said = "Open this pane when Gray writes code";
-                                    Tooltip::new(said).build(window, cx)
-                                }),
-                        )
-                    })
                     .when(is_md_file, |s| {
                         let source = self.markdown_source;
                         s.child(

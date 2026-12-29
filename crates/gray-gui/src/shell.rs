@@ -306,6 +306,24 @@ fn literal(text: &str) -> Option<&str> {
     (!found.is_empty() && !found.contains('\n')).then_some(found)
 }
 
+fn last_literal(text: &str) -> Option<&str> {
+    let mut rest = text;
+    let mut last = None;
+    while let Some(at) = rest.find(['\'', '"']) {
+        let quote = rest.as_bytes()[at] as char;
+        let after = &rest[at + 1..];
+        let Some(end) = after.find(quote) else {
+            break;
+        };
+        let found = &after[..end];
+        if !found.is_empty() && !found.contains('\n') {
+            last = Some(found);
+        }
+        rest = &after[end + 1..];
+    }
+    last
+}
+
 fn named<'a>(script: &'a str, what: &'a str) -> Option<&'a str> {
     let what = what.trim_start();
     if let Some(found) = literal(what) {
@@ -319,16 +337,32 @@ fn named<'a>(script: &'a str, what: &'a str) -> Option<&'a str> {
         let value = line.trim().strip_prefix(name)?.trim_start();
         let value = value.strip_prefix('=')?.trim_start();
         let value = value.strip_prefix("Path(").unwrap_or(value);
-        literal(value)
+        literal(value).or_else(|| last_literal(value))
     })
 }
 
 fn changes(script: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut add = |path: Option<&str>| {
-        let path = base(path.unwrap_or_default());
-        if !path.is_empty() && !path.contains(['{', '%']) && !out.contains(&path) {
-            out.push(path);
+    if script.contains("subprocess")
+        || script.contains("os.system")
+        || script.contains("child_process")
+    {
+        return Vec::new();
+    }
+    let mut real = Vec::new();
+    let mut scratch = Vec::new();
+    let mut add = |raw: Option<&str>| {
+        let raw = raw.unwrap_or_default();
+        let path = base(raw);
+        if path.is_empty() || path.contains(['{', '%']) {
+            return;
+        }
+        let target = if raw.starts_with("/tmp/") || raw.starts_with("/var/tmp/") {
+            &mut scratch
+        } else {
+            &mut real
+        };
+        if !target.contains(&path) {
+            target.push(path);
         }
     };
     for (at, _) in script.match_indices("open(") {
@@ -351,7 +385,7 @@ fn changes(script: &str) -> Vec<String> {
             add(named(script, who));
         }
     }
-    out
+    if !real.is_empty() { real } else { scratch }
 }
 
 fn range(script: &str) -> Option<String> {

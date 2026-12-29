@@ -586,7 +586,7 @@ fn laid(value: &Value) -> String {
 const AROUND: usize = 3;
 const COMPARED: usize = 4_000_000;
 
-fn compared<'a>(old: &[&'a str], new: &[&'a str], rows: &mut Vec<(char, &'a str)>) {
+pub(crate) fn compared<'a>(old: &[&'a str], new: &[&'a str], rows: &mut Vec<(char, &'a str)>) {
     let wide = new.len() + 1;
     if old.is_empty() || new.is_empty() || (old.len() + 1) * wide > COMPARED {
         rows.extend(old.iter().map(|l| ('-', *l)));
@@ -986,9 +986,16 @@ impl Turn {
         .iter()
         .find_map(|key| Some((*key, partial(&so_far, key)?)));
         let mut args = serde_json::Map::new();
-        for key in ["path", "Path", "file_path"] {
-            if let Some(path) = partial(&so_far, key) {
-                args.insert(key.into(), path.into());
+        for key in [
+            "path",
+            "Path",
+            "file_path",
+            "Target",
+            "old_string",
+            "old_str",
+        ] {
+            if let Some(val) = partial(&so_far, key) {
+                args.insert(key.into(), val.into());
             }
         }
         tool.draft = true;
