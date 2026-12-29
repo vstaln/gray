@@ -28,8 +28,8 @@ use serde_json::{Value, json};
 
 use crate::actions;
 use crate::app::{
-    self, Act, Conv, Gray, Kinds, NARROW, NO_MODEL, PANE, Prompt, RECENT, ROWS_SHOWN, Resend,
-    SIDEBAR, Side, TIGHT, effort_name, folder_name, home, sidebar_width,
+    self, Act, Conv, Gray, Kinds, MIXED, NARROW, NO_MODEL, PANE, Prompt, RECENT, ROWS_SHOWN,
+    Resend, SIDEBAR, Side, TIGHT, effort_name, folder_name, home, sidebar_width,
 };
 use crate::aside;
 use crate::brands;
@@ -3714,7 +3714,10 @@ impl Gray {
             };
             let logo = match &choice.act {
                 Act::Model(from, id) if models => {
-                    let brand = brands::model(id, &choice.title, from);
+                    let brand = match laned && picker.lane.starts_with(MIXED) {
+                        true => brands::provider(from, &choice.detail),
+                        false => brands::model(id, &choice.title, from),
+                    };
                     Some(brands::logo(brand, 15., &ink))
                 }
                 Act::Part(_, id) => {
@@ -4124,6 +4127,10 @@ impl Gray {
             let logo = match id.as_str() {
                 RECENT => brands::mark(GIcon::Clock.path(), 15., ink).into_any_element(),
                 OFFERS => brands::mark(GIcon::Plus.path(), 15., ink).into_any_element(),
+                _ if id.starts_with(MIXED) => {
+                    let id = id.trim_start_matches(MIXED);
+                    brands::logo(brands::model(id, &name, ""), 15., ink)
+                }
                 _ => brands::logo(brands::provider(&id, &name), 15., ink),
             };
             let gone = self.removable(&id).then(|| (cx.weak_entity(), id.clone()));

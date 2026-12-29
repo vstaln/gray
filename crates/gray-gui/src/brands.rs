@@ -38,6 +38,7 @@ drawings![
     "docker",
     "email",
     "figma",
+    "fusion",
     "gchat",
     "github",
     "gitlab",
@@ -103,6 +104,7 @@ drawings![
 ];
 
 const MAKERS: &[(&str, &[&str])] = &[
+    ("fusion", &["gray-fusion"]),
     ("claude", &["claude", "opus", "sonnet", "haiku", "fable"]),
     ("deepseek", &["deepseek"]),
     ("nvidia", &["nemotron", "nvidia"]),
@@ -221,7 +223,7 @@ pub fn model(id: &str, name: &str, from: &str) -> Option<&'static str> {
 
 pub fn serving(id: &str, name: &str, from: &str) -> Option<&'static str> {
     provider(from, name)
-        .filter(|p| *p == "antigravity")
+        .filter(|p| *p == "antigravity" && known(MAKERS, id) != Some("fusion"))
         .or_else(|| model(id, name, from))
 }
 

@@ -732,6 +732,11 @@ impl Item {
         matches!(&self.kind, Kind::Notice { text, .. } if is_resume(text))
     }
 
+    fn same_notice(&self, other: &Self) -> bool {
+        matches!((&self.kind, &other.kind),
+            (Kind::Notice { text: a, .. }, Kind::Notice { text: b, .. }) if a == b)
+    }
+
     fn report(&self) -> Option<&Report> {
         match &self.kind {
             Kind::Report(report) if !report.event => Some(report),
@@ -1368,7 +1373,10 @@ impl Turn {
                 Kind::Notice { level, .. } if *level != Level::Info => true,
                 _ => told || i >= end,
             };
-            if shown {
+            let again = item.resumed()
+                && matches!(out.last(), Some(Row::Item(of, at))
+                    if *of == t && self.items[*at].same_notice(item));
+            if shown && !again {
                 out.push(Row::Item(t, i));
             }
         }

@@ -122,6 +122,7 @@ fn bind_keys(base: &[KeyBinding], prefs: &Prefs, cx: &mut App) {
 }
 
 pub const RECENT: &str = "*recent";
+pub const MIXED: &str = "*mixed:";
 
 fn said(statuses: &Value) -> Vec<(String, String)> {
     let texts = statuses.as_object().into_iter().flatten();
@@ -4315,11 +4316,16 @@ impl Gray {
     pub fn narrow(&mut self, query: &str, cx: &mut Context<Self>) {
         let recents = self.recents();
         let near = self.on_this_computer();
+        let mixed = self.mixed();
         if let Some(picker) = &mut self.picker {
             picker.at = 0;
             picker.scroll.set_offset(point(px(0.), px(0.)));
             if query.trim().is_empty() && picker.kind == Kinds::Models {
+                let blend = |provider: &String, id: &String| {
+                    mixed.iter().any(|(p, m, _)| p == provider && m == id)
+                };
                 let lane = |c: &Choice| match &c.act {
+                    Act::Model(provider, id) if blend(provider, id) => format!("{MIXED}{id}"),
                     Act::Model(provider, _) => provider.clone(),
                     Act::Connect(_) => OFFERS.to_string(),
                     _ => String::new(),
@@ -4338,6 +4344,12 @@ impl Gray {
                 } else {
                     let mine = picker.all.iter().filter(|c| lane(c) == picker.lane);
                     let bare = |c: &Choice| Choice {
+                        title: match &c.act {
+                            Act::Model(provider, id) if blend(provider, id) => {
+                                format!("Led by {}", c.detail)
+                            }
+                            _ => c.title.clone(),
+                        },
                         detail: match c.act {
                             Act::Connect(_) => String::new(),
                             _ => c.detail.clone(),
@@ -4946,9 +4958,33 @@ impl Gray {
             .chain(self.lent())
             .filter(|p| p["models"].as_array().is_some_and(|m| !m.is_empty()))
             .map(|p| (text_of(p, "id"), lane_name(p)));
+        let mut mixed: Vec<(String, String)> = Vec::new();
+        for (_, id, name) in self.mixed() {
+            let lane = format!("{MIXED}{id}");
+            if !mixed.iter().any(|(known, _)| *known == lane) {
+                mixed.push((lane, name));
+            }
+        }
         let offers = self.has_offers();
         let offers = offers.then(|| (OFFERS.to_string(), "Not connected".to_string()));
-        recent.into_iter().chain(named).chain(offers).collect()
+        recent
+            .into_iter()
+            .chain(mixed)
+            .chain(named)
+            .chain(offers)
+            .collect()
+    }
+
+    fn mixed(&self) -> Vec<(String, String, String)> {
+        let of = |p: &Value| {
+            let provider = text_of(p, "id");
+            let models = p["models"].as_array().into_iter().flatten();
+            models
+                .filter(|m| m["group"] == "composite")
+                .map(|m| (provider.clone(), text_of(m, "id"), text_of(m, "name")))
+                .collect::<Vec<_>>()
+        };
+        self.providers().chain(self.lent()).flat_map(of).collect()
     }
 
     fn recents(&self) -> Vec<(String, String)> {
