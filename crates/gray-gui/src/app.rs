@@ -683,6 +683,7 @@ pub struct Gray {
     programs: update::Stamps,
     rebuilt: update::Stamps,
     gui_update_pending: bool,
+    update_checked: Instant,
     typed: Instant,
     pub unconfigured: bool,
     pub search: Entity<InputState>,
@@ -1193,6 +1194,7 @@ impl Gray {
             programs: update::programs(),
             rebuilt: update::Stamps::default(),
             gui_update_pending: false,
+            update_checked: Instant::now(),
             typed: Instant::now(),
             left: None,
             unconfigured: false,
@@ -1321,6 +1323,9 @@ impl Gray {
         this.watch_machines(cx);
         this.watch_shown(window, cx);
         this.watch_subagents(window, cx);
+        cx.background_executor()
+            .spawn(async { update::check_background() })
+            .detach();
         cx.spawn_in(window, async move |this, cx| {
             let mut wakes = live::Wakes::default();
             loop {
@@ -1356,6 +1361,14 @@ impl Gray {
                     this.tell_rebuilt(programs, window, cx);
                     this.recycle_stale(window, cx);
                     this.maybe_auto_restart(window, cx);
+                    if !this.busy.contains("update")
+                        && this.update_checked.elapsed() >= Duration::from_secs(3600)
+                    {
+                        this.update_checked = Instant::now();
+                        cx.background_executor()
+                            .spawn(async { update::check_background() })
+                            .detach();
+                    }
                     let minute = model::now() / 60_000;
                     let turned = std::mem::replace(&mut this.minute, minute) != minute;
                     if turned {

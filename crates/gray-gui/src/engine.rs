@@ -28,7 +28,7 @@ pub struct Engine {
 pub const LASTING: &str = "lasting_chats";
 
 pub fn lasting() -> bool {
-    cfg!(unix) && crate::basics::on(LASTING, false)
+    cfg!(unix) && crate::basics::on(LASTING, true)
 }
 
 pub fn binary() -> String {

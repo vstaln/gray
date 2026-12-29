@@ -46,7 +46,7 @@ const ENGINE: [Basic; if cfg!(unix) { 6 } else { 5 }] = [
     basic(
         crate::engine::LASTING,
         "Keep chats running while the window restarts (new chats only)",
-        false,
+        true,
     ),
 ];
 

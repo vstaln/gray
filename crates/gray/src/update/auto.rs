@@ -228,7 +228,7 @@ pub fn spawn_background(bare: bool) {
     if !due_in_background(bare) {
         return;
     }
-    let exe = match std::env::current_exe() {
+    let exe = match crate::update::exe_watch::on_disk_exe() {
         Ok(exe) => exe,
         Err(e) => {
             log::warn!("auto-update: could not locate executable for background update: {e}");

@@ -4,6 +4,10 @@ use std::time::SystemTime;
 
 use crate::engine;
 
+#[cfg(unix)]
+pub type Stamp = Option<(SystemTime, u64, u64)>;
+
+#[cfg(not(unix))]
 pub type Stamp = Option<(SystemTime, u64)>;
 
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -46,7 +50,37 @@ pub fn find_binary(name: &str) -> Option<PathBuf> {
 
 fn stamp(path: Option<PathBuf>) -> Stamp {
     let meta = path?.metadata().ok()?;
-    Some((meta.modified().ok()?, meta.len()))
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        Some((meta.modified().ok()?, meta.len(), meta.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        Some((meta.modified().ok()?, meta.len()))
+    }
+}
+
+pub fn check_background() {
+    if std::env::var_os("GRAY_GUI_STATE").is_some()
+        || std::env::var("GRAY_NO_UPDATE_CHECK").as_deref() == Ok("1")
+        || std::env::var("GRAY_AUTO_UPDATE").as_deref() == Ok("0")
+        || !crate::basics::on("auto_update", true)
+    {
+        return;
+    }
+    let mut command = crate::command(engine::binary());
+    command
+        .args(["update", "--auto", "run"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        command.process_group(0);
+    }
+    let _ = command.spawn();
 }
 
 pub fn programs() -> Stamps {

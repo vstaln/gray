@@ -264,6 +264,7 @@ async fn run() -> anyhow::Result<()> {
     gray::setup::set_user_keep_recent_tokens(config.context_keep);
 
     if cli.stdio {
+        gray::update::auto::spawn_background(config.bare);
         let resume_last = cli.continue_last || matches!(&cli.resume, Some(None));
         let session_arg = cli
             .resume
