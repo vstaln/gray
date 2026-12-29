@@ -1236,6 +1236,19 @@ async fn run_print_inner(
         anyhow::bail!("{cap}");
     }
     let mut agent = build_agent(config, &cwd, Some(session_id.as_str())).await?;
+    if !agent
+        .system_prompt()
+        .contains("No one will answer questions")
+    {
+        let mut prompt = agent.system_prompt().to_string();
+        if !prompt.is_empty() {
+            prompt.push_str("\n\n");
+        }
+        prompt.push_str(
+            "No one will answer questions: work until the task is fully done, verify, then reply.",
+        );
+        agent.set_system_prompt(prompt);
+    }
     agent.set_idle_cache_warm(false);
     log::debug!(target: "gray_timing", "spawn agent_built elapsed_ms={}", crate::turn_caps::process_start().elapsed().as_millis());
 

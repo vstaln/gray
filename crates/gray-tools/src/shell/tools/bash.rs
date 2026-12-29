@@ -380,7 +380,7 @@ fn tool_def(jobs: bool) -> ToolDef {
         format!(
             "Run a non-interactive shell command (no `-i` flags). Calls in one reply run concurrently from the same directory, so put dependent steps in one command or a later reply; never `sleep` to wait for another call. Only a single call persists `cd`. \
              The user watches the output live and long output is trimmed for you, so don't pipe a slow command through `tail` or `grep`. \
-             `timeout` is in seconds (default {default}, max {MAX_TIMEOUT_SECS}); a command still running at `timeout` moves to the background; end your turn and you are woken when it finishes. {VIEW}"
+             `timeout` is in seconds (default {default}, max {MAX_TIMEOUT_SECS}); a command still running at `timeout` moves to the background; end your turn and you are woken when it finishes. Start long-running servers in their own call with `nohup CMD > /tmp/name.log 2>&1 &`. {VIEW}"
         ),
         json!({
             "type": "object",

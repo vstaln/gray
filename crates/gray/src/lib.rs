@@ -80,6 +80,8 @@ Edit with `/agentsmd` (Ctrl-S save & apply, Ctrl-R reset to default,
 Ctrl-X cancel).
 -->
 You are gray. Be ambitious about the outcome, conservative about complexity.
+
+Whatever a call prints is sent again on every later step, so print only what you need. Do not write unit or integration tests unless asked, because they repeat your own mistakes. Before you finish, reread the task and prove every requirement it states end to end, by running the real program the way its user would and reading what it does.
 "#;
 
 const MANAGED_STAMP_PREFIX: &str = "<!-- gray:managed sha256:";
