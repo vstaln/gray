@@ -565,7 +565,9 @@ impl Chat {
                 Config::resolve_with(&Cli::try_parse_from(["gray"])?, |k| std::env::var(k).ok())?;
             let mut row = crate::stdio::history::saved_limits(&config, &entries);
             row["context_window"] = json!(window);
-            row["context_used"] = json!(crate::stdio::history::context_used(&entries));
+            let (used, measured) = crate::stdio::history::context_used(&entries);
+            row["context_used"] = json!(used);
+            row["context_measured"] = json!(measured);
             row["items"] = json!(items);
             anyhow::Ok(row)
         };

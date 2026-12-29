@@ -566,13 +566,21 @@ pub(crate) async fn persist_turn_messages(
             return;
         }
         let new_messages = &agent.messages()[initial_count..];
+        let context_tokens = agent.measured_context_tokens();
         for (i, msg) in new_messages.iter().enumerate() {
             let is_last = i == new_messages.len() - 1;
             let usage = if is_last { latest_usage } else { None };
             let duration = if is_last { duration_ms } else { None };
+            let ctx_tokens = if is_last { context_tokens } else { None };
             if let Err(e) = state
                 .store
-                .append_with_usage_and_duration(&state.session_id, msg, usage, duration)
+                .append_with_usage_duration_and_context(
+                    &state.session_id,
+                    msg,
+                    usage,
+                    duration,
+                    ctx_tokens,
+                )
                 .await
             {
                 use crate::session_store::SessionError;
@@ -580,8 +588,8 @@ pub(crate) async fn persist_turn_messages(
                     &e,
                     SessionError::Io(_) | SessionError::Corrupt { .. } | SessionError::NotFound(_)
                 );
-                let healed =
-                    retryable && repair_and_retry_append(state, msg, usage, duration).await;
+                let healed = retryable
+                    && repair_and_retry_append(state, msg, usage, duration, ctx_tokens).await;
                 if !healed {
                     state.full_save_pending = true;
                     let warning = save_failure_message("session save", &e);
@@ -1294,13 +1302,20 @@ async fn repair_and_retry_append(
     msg: &Message,
     usage: Option<gray_core::event::Usage>,
     duration_ms: Option<u64>,
+    context_tokens: Option<usize>,
 ) -> bool {
     if !remint_missing_session(state).await {
         return false;
     }
     state
         .store
-        .append_with_usage_and_duration(&state.session_id, msg, usage, duration_ms)
+        .append_with_usage_duration_and_context(
+            &state.session_id,
+            msg,
+            usage,
+            duration_ms,
+            context_tokens,
+        )
         .await
         .is_ok()
 }

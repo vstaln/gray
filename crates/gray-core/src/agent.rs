@@ -1296,6 +1296,20 @@ impl Agent {
         }
     }
 
+    pub fn measured_context_tokens(&self) -> Option<usize> {
+        self.context_usage
+            .filter(|&(_, covered)| covered <= self.messages.len())
+            .map(|(tokens, covered)| {
+                tokens + crate::agent_compact::est_tokens(&self.messages[covered..])
+            })
+    }
+
+    pub fn seed_context_usage(&mut self, tokens: usize, covered: usize) {
+        if tokens > 0 && covered <= self.messages.len() {
+            self.context_usage = Some((tokens, covered));
+        }
+    }
+
     pub(crate) fn record_context_usage(&mut self, usage: &crate::event::Usage) {
         let tokens = usage.total();
         if tokens == 0 {

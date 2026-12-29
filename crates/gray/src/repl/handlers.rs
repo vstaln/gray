@@ -469,8 +469,12 @@ pub(crate) async fn switch_agent_model(
     let started = std::time::Instant::now();
     match crate::build_model_agent(config, cwd, session_id).await {
         Ok(fresh) => {
+            let measured = old.measured_context_tokens();
             let messages = old.messages().to_vec();
-            let fresh = fresh.with_tool_surface_of(old).with_messages(messages);
+            let mut fresh = fresh.with_tool_surface_of(old).with_messages(messages);
+            if let Some(tokens) = measured {
+                fresh.seed_context_usage(tokens, fresh.messages().len());
+            }
             if let Some(sid) = session_id {
                 super::session::remember_choice(&fresh, config, sid);
             }

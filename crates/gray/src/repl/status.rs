@@ -475,8 +475,10 @@ pub(crate) fn apply_context_arg(config: &mut Config, val: &str) -> (String, bool
     match crate::setup::parse_context_window(val) {
         Some(n) if n > 0 => {
             let model = config.model.as_deref().unwrap_or("");
-            let max = crate::setup::model_max_context(model);
-            let (final_n, clamped) = if n > max { (max, true) } else { (n, false) };
+            let (final_n, clamped) = match crate::setup::context::known_model_context(model) {
+                Some(max) if n > max => (max, true),
+                _ => (n, false),
+            };
             config.context_window = Some(final_n);
             crate::setup::set_user_context_window(Some(final_n));
             let note = persist_note(config, 0);

@@ -39,9 +39,14 @@ fn push_interrupt(stop: &Interrupt, last: u64, out: &mut Vec<Value>) {
 }
 
 pub(crate) fn window_of(key: &str, model: &str) -> Option<usize> {
-    crate::setup::catalog::saved_config_locked()
-        .window_for(key)
-        .or_else(|| crate::setup::context::known_model_context(model))
+    if model.is_empty() {
+        return crate::setup::catalog::saved_config_locked().window_for(key);
+    }
+    Some(
+        crate::setup::catalog::saved_config_locked()
+            .window_for(key)
+            .unwrap_or_else(|| crate::setup::model_max_context(model)),
+    )
 }
 
 pub(crate) fn chosen_window(root: &std::path::Path, session: &str) -> Option<usize> {
@@ -79,12 +84,26 @@ pub(crate) fn saved_limits(config: &Config, entries: &[SessionEntry]) -> Value {
     })
 }
 
-pub(crate) fn context_used(entries: &[SessionEntry]) -> usize {
+pub(crate) fn context_used(entries: &[SessionEntry]) -> (usize, bool) {
     let start = entries.iter().rposition(|e| e.compaction_boundary);
-    entries[start.map_or(0, |at| at + 1)..]
+    let active = &entries[start.map_or(0, |at| at + 1)..];
+    if let Some((idx, tokens)) = active
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(i, e)| e.context_tokens.filter(|&t| t > 0).map(|t| (i, t)))
+    {
+        let tail: usize = active[idx + 1..]
+            .iter()
+            .map(|e| crate::compact::estimate_tokens(&e.message))
+            .sum();
+        return (tokens.saturating_add(tail), true);
+    }
+    let estimated = active
         .iter()
         .map(|e| crate::compact::estimate_tokens(&e.message))
-        .sum()
+        .sum();
+    (estimated, false)
 }
 
 pub(crate) fn items(entries: &[SessionEntry], interrupts: &[Interrupt]) -> Vec<Value> {

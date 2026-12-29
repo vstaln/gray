@@ -338,6 +338,7 @@ pub struct Conv {
     pub jobs: Jobs,
     pub stale: bool,
     pub late: Option<&'static str>,
+    pub pending_context: Option<String>,
     pub running: bool,
     pub worked: bool,
     halting: bool,
@@ -720,7 +721,7 @@ pub struct Gray {
     pub root_focus: FocusHandle,
     pub pinned: Vec<String>,
     recent: Vec<(String, String)>,
-    usual: HashMap<Option<String>, Value>,
+    pub(crate) usual: HashMap<Option<String>, Value>,
     pub prefs: Prefs,
     pub skins: Vec<Skin>,
     pub studio: Option<(Entity<Studio>, Subscription)>,
@@ -2840,6 +2841,8 @@ impl Gray {
             twin += 1;
         }
         let isolate = self.prefs.flag(&["isolate"], false) && worktree::of(&cwd).is_none();
+        let mut usage = Usage::default();
+        usage.read(&usual);
         self.convs.push(Conv {
             key,
             cwd,
@@ -2849,6 +2852,7 @@ impl Gray {
             effort: text_of(&usual, "effort"),
             fast: usual["fast"] == true,
             composite: usual["composite"].clone(),
+            usage,
             twin,
             isolate,
             fresh: true,
@@ -3919,6 +3923,11 @@ impl Gray {
                             .map(|i| (conv.turns.len() - 1, i));
                         conv.post("status", json!({"type": "status"}));
                         if ok {
+                            let limits_key = text_of(&row, "limits_key");
+                            if !limits_key.is_empty() {
+                                conv.limits = limits_key;
+                            }
+                            conv.usage.read(&row);
                             conv.trouble = None;
                             self.unconfigured = false;
                         }
@@ -4888,10 +4897,8 @@ impl Gray {
                                     continue;
                                 }
                                 let id = text_of(m, "id");
-                                let title = m["name"]
-                                    .as_str()
-                                    .filter(|n| !n.is_empty())
-                                    .unwrap_or(&id);
+                                let title =
+                                    m["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(&id);
                                 let title = title.strip_suffix(&tail).unwrap_or(title);
                                 out.push(choice(
                                     GIcon::Bot,
@@ -6895,6 +6902,11 @@ impl Gray {
             return;
         }
         conv.halting = false;
+        if let Some(size) = conv.pending_context.take() {
+            let row = json!({"type": "command", "line": format!("/context {size}")});
+            self.send(key, "context", row, window, cx);
+        }
+        let Some(conv) = self.by_key(key) else { return };
         if !conv.queued.is_empty() && conv.queued.iter().all(|p| !p.sent) {
             let next = conv.queued.remove(0);
             match next.text.strip_prefix('/').filter(|_| next.command) {
@@ -6907,13 +6919,7 @@ impl Gray {
         }
     }
 
-    pub fn send_now(
-        &mut self,
-        side: usize,
-        q: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn send_now(&mut self, side: usize, q: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.at = side;
         let key = self.talks[side].key;
         let conv = self.conv_mut();
@@ -7918,8 +7924,11 @@ impl Conv {
     }
 
     pub fn limits_key(&self) -> String {
+        if !self.limits.is_empty() {
+            return self.limits.clone();
+        }
         match self.provider.is_empty() {
-            true => self.limits.clone(),
+            true => String::new(),
             false => format!("plugin:{}|{}", self.provider, self.model),
         }
     }
@@ -7945,6 +7954,7 @@ impl Conv {
         self.halting = false;
         self.stale = false;
         self.late = None;
+        self.pending_context = None;
         self.ready = false;
         self.generation = 0;
         self.aside = None;

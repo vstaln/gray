@@ -315,7 +315,7 @@ pub(crate) fn on_agent_event(
                     "step": true,
                     "cache_miss": miss,
                     "usage": usage,
-                    "context_window": crate::setup::context::known_context_window(model),
+                    "context_window": crate::setup::resolve_model_context_length(model),
                     "cache_ttl_ms": crate::cache::cache_ttl().as_millis() as u64,
                 }),
             );

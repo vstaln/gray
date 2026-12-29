@@ -34,6 +34,7 @@ fn named(provider: &str, model: &str) -> u64 {
 pub struct Usage {
     warm_for: u64,
     lapsed: bool,
+    measured: bool,
     misses: usize,
     missed: f64,
     rebilled: f64,
@@ -164,7 +165,13 @@ impl Usage {
 
     pub fn fill(&mut self, row: &Value) {
         if let Some(used) = row["context_used"].as_f64() {
-            self.used = used;
+            let measured = row["context_measured"] == true;
+            if measured {
+                self.used = used;
+                self.measured = true;
+            } else if !self.measured || self.used <= 0. {
+                self.used = used;
+            }
         }
     }
 
@@ -191,6 +198,7 @@ impl Usage {
     pub fn compacted(&mut self, row: &Value) {
         if let Some(used) = row["tokens_after"].as_f64() {
             self.used = used;
+            self.measured = false;
         }
     }
 
@@ -220,6 +228,7 @@ impl Usage {
         };
         if used > 0. {
             self.used = used;
+            self.measured = true;
         }
         self.look(usage);
         if let Some(tokens) = row["cache_miss"]["tokens"].as_f64() {
@@ -234,7 +243,7 @@ impl Usage {
     }
 
     pub fn known(&self) -> bool {
-        self.used > 0. && self.window > 0.
+        self.window > 0.
     }
 
     pub fn full(&self) -> f64 {
@@ -326,12 +335,27 @@ fn most(model: &str) -> Option<u64> {
         *known = Some((written, serde_json::from_slice(&read).unwrap_or_default()));
     }
     let (_, sizes) = known.as_ref()?;
-    let names = [Some(model), model.rsplit_once('/').map(|(_, name)| name)];
-    let mut found = names
-        .into_iter()
-        .flatten()
-        .filter_map(|name| sizes.get(name).or_else(|| sizes.get(&name.to_lowercase())));
-    found.next().copied().filter(|size| *size > 0)
+    let lookup = |name: &str| {
+        sizes
+            .get(name)
+            .or_else(|| sizes.get(&name.to_lowercase()))
+            .copied()
+            .filter(|size| *size > 0)
+    };
+    let strip_variant = |name: &str| -> Option<&str> {
+        const SUFFIXES: &[&str] = &[
+            "-none", "-minimal", "-low", "-medium", "-high", "-xhigh", "-max", "-fast",
+        ];
+        SUFFIXES.iter().find_map(|s| name.strip_suffix(s))
+    };
+    let suffix = model.rsplit_once('/').map(|(_, name)| name);
+    let candidates = [
+        Some(model),
+        strip_variant(model),
+        suffix,
+        suffix.and_then(strip_variant),
+    ];
+    candidates.into_iter().flatten().find_map(lookup)
 }
 
 fn parse_budget(raw: &str, low: u64, full: u64) -> Option<Option<u64>> {
@@ -363,6 +387,8 @@ struct Dial {
     state: Entity<SliderState>,
     input: Entity<InputState>,
     value: u64,
+    synced: u64,
+    sliding: bool,
     editing: bool,
     scrub: Option<(f32, u64, bool)>,
     wheel_rem: f32,
@@ -431,7 +457,20 @@ impl Gray {
     }
 
     pub fn usage(&self, side: usize, on: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let usage = self.conv_at(side).usage;
+        let conv = self.conv_at(side);
+        let mut usage = conv.usage;
+        if usage.window <= 0. && !conv.model.is_empty() {
+            let fallback = if remote::far(&conv.cwd) {
+                most(&conv.model).unwrap_or(256_000)
+            } else {
+                let model = conv.limits_key();
+                let saved = (!model.is_empty())
+                    .then(|| size(basics::saved(WINDOW)?.get(&model)?))
+                    .flatten();
+                saved.or_else(|| most(&conv.model)).unwrap_or(256_000)
+            };
+            usage.window = fallback as f64;
+        }
         if !usage.known() {
             return None;
         }
@@ -459,24 +498,24 @@ impl Gray {
             .rounded(on.round)
             .text_size(on.size(12.))
             .text_color(on.mute)
-            .flex_shrink_1()
-            .min_w_0()
+            .flex_none()
             .px(px(1.))
             .child(
-                whole_only(on.row(24.)).justify_end().child(
-                    figure()
-                        .gap(px(6.))
-                        .text_color(color)
-                        .child(ring(full as f32, on.mute.opacity(0.35), fill_color))
-                        .child(context),
-                ),
+                figure()
+                    .h(on.row(24.))
+                    .gap(px(6.))
+                    .text_color(color)
+                    .child(ring(full as f32, on.mute.opacity(0.35), fill_color))
+                    .child(context),
             );
         let me = cx.weak_entity();
+        let mut trigger_style = StyleRefinement::default().flex();
+        trigger_style.flex_shrink = Some(0.);
         let detail = Popover::new(("usage-detail", side))
             .anchor(Anchor::BottomRight)
             .rounded(on.round)
             .trigger(trigger)
-            .trigger_style(StyleRefinement::default().flex().min_w_0())
+            .trigger_style(trigger_style)
             .open(self.detail == Some(side))
             .on_open_change(cx.listener(move |this, open: &bool, window, cx| {
                 this.detail = open.then_some(side);
@@ -492,7 +531,7 @@ impl Gray {
         Some(
             div()
                 .id(("usage-tip", side))
-                .min_w_0()
+                .flex_none()
                 .when(self.detail != Some(side), |s| {
                     s.tooltip(move |window, cx| {
                         let rows = rows.clone();
@@ -549,6 +588,7 @@ impl Gray {
                         let n = (v.end().round() as u64).clamp(low, full);
                         kept_s.update(cx, |d, _| {
                             if let Some(d) = d {
+                                d.sliding = true;
                                 d.value = n;
                             }
                         });
@@ -560,15 +600,19 @@ impl Gray {
                 state.update(cx, |s, cx| s.set_value(value as f32, window, cx));
                 kept_s.update(cx, |d, _| {
                     if let Some(d) = d {
+                        d.sliding = false;
                         d.value = value;
+                        d.synced = value;
                     }
                 });
                 this.budget(key, &model_s, (value < full).then_some(value), window, cx);
             });
             let model_i = model.clone();
             let kept_i = kept.clone();
-            let typed = cx.subscribe_in(&input, window, move |this, input, ev, window, cx| {
-                match ev {
+            let typed = cx.subscribe_in(
+                &input,
+                window,
+                move |this, input, ev, window, cx| match ev {
                     InputEvent::PressEnter { .. } | InputEvent::Blur => {
                         let editing = kept_i.read(cx).as_ref().is_some_and(|d| d.editing);
                         if !editing {
@@ -584,7 +628,9 @@ impl Gray {
                             let val = picked.unwrap_or(full);
                             kept_i.update(cx, |d, cx| {
                                 if let Some(d) = d {
+                                    d.sliding = false;
                                     d.value = val;
+                                    d.synced = val;
                                     d.state
                                         .update(cx, |s, cx| s.set_value(val as f32, window, cx));
                                 }
@@ -594,12 +640,14 @@ impl Gray {
                         cx.notify();
                     }
                     _ => {}
-                }
-            });
+                },
+            );
             let dial = Dial {
                 state,
                 input,
                 value: cur,
+                synced: cur,
+                sliding: false,
                 editing: false,
                 scrub: None,
                 wheel_rem: 0.,
@@ -610,7 +658,15 @@ impl Gray {
         }
         let info = kept.update(cx, |kept, cx| {
             let dial = kept.as_mut()?;
-            if dial.scrub.is_none() && !dial.editing && dial.value != cur {
+            if dial.synced != cur {
+                dial.synced = cur;
+                dial.sliding = false;
+                if dial.scrub.is_none() && !dial.editing && dial.value != cur {
+                    dial.value = cur;
+                    dial.state
+                        .update(cx, |s, cx| s.set_value(cur as f32, window, cx));
+                }
+            } else if !dial.sliding && dial.scrub.is_none() && !dial.editing && dial.value != cur {
                 dial.value = cur;
                 dial.state
                     .update(cx, |s, cx| s.set_value(cur as f32, window, cx));
@@ -694,6 +750,8 @@ impl Gray {
                             let d = d.as_mut()?;
                             let (_, _, moved) = d.scrub.take()?;
                             if moved {
+                                d.sliding = false;
+                                d.synced = d.value;
                                 return Some(Ok(d.value));
                             }
                             d.editing = true;
@@ -718,7 +776,13 @@ impl Gray {
                         let finish = kept_up_out.update(cx, |d, _| {
                             let d = d.as_mut()?;
                             let (_, _, moved) = d.scrub.take()?;
-                            moved.then_some(d.value)
+                            if moved {
+                                d.sliding = false;
+                                d.synced = d.value;
+                                Some(d.value)
+                            } else {
+                                None
+                            }
                         });
                         if let Some(val) = finish {
                             this.budget(
@@ -742,8 +806,8 @@ impl Gray {
             .border_1()
             .border_color(transparent_black())
             .focus_visible(|s| s.border_color(ring))
-            .on_drag_move(cx.listener(
-                move |_, drag: &DragMoveEvent<ScrubDrag>, window, cx| {
+            .on_drag_move(
+                cx.listener(move |_, drag: &DragMoveEvent<ScrubDrag>, window, cx| {
                     if drag.drag(cx).0 != drag_id_move {
                         return;
                     }
@@ -768,7 +832,8 @@ impl Gray {
                             return;
                         }
                         let delta = (dx / px_per_step).round() as i64 * step;
-                        let next = (*start_val as i64 + delta).clamp(low as i64, full as i64) as u64;
+                        let next =
+                            (*start_val as i64 + delta).clamp(low as i64, full as i64) as u64;
                         if next != d.value {
                             d.value = next;
                             d.state
@@ -776,48 +841,48 @@ impl Gray {
                         }
                     });
                     cx.notify();
-                },
-            ))
-            .on_scroll_wheel(cx.listener(
-                move |this, ev: &ScrollWheelEvent, window, cx| {
-                    let dy = f32::from(ev.delta.pixel_delta(gpui_kit::px(20.)).y);
-                    let dx = f32::from(ev.delta.pixel_delta(gpui_kit::px(20.)).x);
-                    let primary = if dy.abs() >= dx.abs() { dy } else { dx };
-                    if primary == 0. {
-                        return;
+                }),
+            )
+            .on_scroll_wheel(cx.listener(move |this, ev: &ScrollWheelEvent, window, cx| {
+                let dy = f32::from(ev.delta.pixel_delta(gpui_kit::px(20.)).y);
+                let dx = f32::from(ev.delta.pixel_delta(gpui_kit::px(20.)).x);
+                let primary = if dy.abs() >= dx.abs() { dy } else { dx };
+                if primary == 0. {
+                    return;
+                }
+                let step: i64 = if ev.modifiers.alt {
+                    100
+                } else if ev.modifiers.shift {
+                    10_000
+                } else {
+                    1_000
+                };
+                let next = kept_wheel.update(cx, |d, cx| {
+                    let d = d.as_mut()?;
+                    if d.editing {
+                        return None;
                     }
-                    let step: i64 = if ev.modifiers.alt {
-                        100
-                    } else if ev.modifiers.shift {
-                        10_000
-                    } else {
-                        1_000
-                    };
-                    let next = kept_wheel.update(cx, |d, cx| {
-                        let d = d.as_mut()?;
-                        if d.editing {
-                            return None;
-                        }
-                        d.wheel_rem += primary / 20.;
-                        let ticks = d.wheel_rem.trunc() as i64;
-                        if ticks == 0 {
-                            return None;
-                        }
-                        d.wheel_rem -= ticks as f32;
-                        let next =
-                            (d.value as i64 + ticks * step).clamp(low as i64, full as i64) as u64;
-                        d.value = next;
-                        d.state
-                            .update(cx, |s, cx| s.set_value(next as f32, window, cx));
-                        Some(next)
-                    });
-                    if let Some(val) = next {
-                        this.budget(key, &model_wheel, (val < full).then_some(val), window, cx);
-                        cx.stop_propagation();
-                        cx.notify();
+                    d.wheel_rem += primary / 20.;
+                    let ticks = d.wheel_rem.trunc() as i64;
+                    if ticks == 0 {
+                        return None;
                     }
-                },
-            ))
+                    d.wheel_rem -= ticks as f32;
+                    let next =
+                        (d.value as i64 + ticks * step).clamp(low as i64, full as i64) as u64;
+                    d.sliding = false;
+                    d.value = next;
+                    d.synced = next;
+                    d.state
+                        .update(cx, |s, cx| s.set_value(next as f32, window, cx));
+                    Some(next)
+                });
+                if let Some(val) = next {
+                    this.budget(key, &model_wheel, (val < full).then_some(val), window, cx);
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 if kept_key.read(cx).as_ref().is_some_and(|d| d.editing) {
                     return;
@@ -829,10 +894,7 @@ impl Gray {
                 } else {
                     1_000
                 };
-                let cur = kept_key
-                    .read(cx)
-                    .as_ref()
-                    .map_or(cur, |d| d.value);
+                let cur = kept_key.read(cx).as_ref().map_or(cur, |d| d.value);
                 let to = match event.keystroke.key.as_str() {
                     "left" | "down" => cur.saturating_sub(step).max(low),
                     "right" | "up" => cur.saturating_add(step).min(full),
@@ -844,7 +906,9 @@ impl Gray {
                 if to != cur {
                     kept_key.update(cx, |d, cx| {
                         if let Some(d) = d {
+                            d.sliding = false;
                             d.value = to;
+                            d.synced = to;
                             d.state
                                 .update(cx, |s, cx| s.set_value(to as f32, window, cx));
                         }
@@ -895,12 +959,14 @@ impl Gray {
             let window = window.filter(|w| most.is_none_or(|most| *w < most));
             let full = window.or(most).unwrap_or(conv.usage.window as u64);
             let at = kept(COMPACT_AT);
-            let limit = most.unwrap_or(256_000);
+            let limit = most.unwrap_or_else(|| window.unwrap_or(256_000).max(256_000));
             let usual = match most {
                 Some(most) => format!("Maximum, {}", tokens(most as f64)),
                 None => "Maximum".into(),
             };
-            let size = self.budget_dial(WINDOW, &model, usual, 10_000, limit, window, &ink, shown, cx);
+            let size = self.budget_dial(
+                WINDOW, &model, usual, 10_000, limit, window, &ink, shown, cx,
+            );
             let compact_at = at.map(|at| {
                 self.budget_dial(
                     COMPACT_AT,
@@ -974,32 +1040,50 @@ impl Gray {
         if let Err(e) = basics::put_in(key, model, size.map(|n| json!(n))) {
             return complain(e, window, cx);
         }
+        let size_arg = size.map_or("auto".into(), |n| n.to_string());
         let mut told = Vec::new();
         for conv in &mut self.convs {
             if remote::far(&conv.cwd) || conv.limits_key() != model {
                 continue;
             }
-            let used = conv.live() && conv.worked;
-            conv.stale |= conv.live();
-            if used && (key != WINDOW || conv.running) {
-                conv.late = Some(match key {
-                    WINDOW => "Context size",
-                    _ => "Compact at",
-                });
+            if key == WINDOW {
+                let full = size.or_else(|| most(&conv.model)).unwrap_or(256_000);
+                conv.usage.window = full as f64;
+                if conv.live() {
+                    if conv.running {
+                        conv.pending_context = Some(size_arg.clone());
+                        conv.late = None;
+                    } else {
+                        conv.pending_context = None;
+                        conv.late = None;
+                        told.push(conv.key);
+                    }
+                }
                 continue;
             }
-            if key == WINDOW {
-                if let Some(full) = size.or_else(|| most(&conv.model)) {
-                    conv.usage.window = full as f64;
-                }
-                if used {
-                    told.push(conv.key);
-                }
+            let used = conv.live() && conv.worked;
+            conv.stale |= conv.live();
+            if used {
+                conv.late = Some("Compact at");
             }
         }
-        let size = size.map_or("auto".into(), |n| n.to_string());
+        if key == WINDOW
+            && let Some(usual) = self.usual.get_mut(&None)
+        {
+            let usual_key = usual["limits_key"].as_str().unwrap_or_default();
+            let usual_model = usual["model"].as_str().unwrap_or_default();
+            let usual_provider = usual["provider_id"].as_str().unwrap_or_default();
+            let matches = usual_key == model
+                || (usual_key.is_empty()
+                    && !usual_provider.is_empty()
+                    && format!("plugin:{usual_provider}|{usual_model}") == model);
+            if matches {
+                let full = size.or_else(|| most(usual_model)).unwrap_or(256_000);
+                usual["context_window"] = json!(full);
+            }
+        }
         for chat in told {
-            let row = json!({"type": "command", "line": format!("/context {size}")});
+            let row = json!({"type": "command", "line": format!("/context {size_arg}")});
             self.send(chat, "context", row, window, cx);
         }
         cx.notify();

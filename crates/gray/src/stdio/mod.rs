@@ -254,6 +254,7 @@ pub(crate) struct Session {
     pub state: Option<SessionState>,
     pub totals: SessionTotals,
     pub pending_history: std::sync::Arc<Vec<Message>>,
+    pub pending_context_used: Option<usize>,
     pub pending_command: Option<repl::ReplCommand>,
     pub unconfigured: bool,
     pub hide_thinking: bool,
@@ -269,6 +270,7 @@ impl Session {
             state: None,
             totals: SessionTotals::default(),
             pending_history: std::sync::Arc::new(Vec::new()),
+            pending_context_used: None,
             pending_command: None,
             unconfigured,
             hide_thinking,
@@ -515,6 +517,9 @@ async fn run_turn(
         &mut sess.resumable,
     ))
     .await;
+    if sess.agent.is_some() {
+        sess.pending_context_used = None;
+    }
 
     end_compaction();
     let interrupted = end_turn_state();
@@ -925,6 +930,8 @@ pub async fn run_stdio_mode(
         }
         if config.model.is_none() && !meta.model.is_empty() {
             config.model = Some(meta.model.clone());
+            let saved = crate::setup::catalog::saved_config_locked();
+            crate::setup::context::apply_model_limits(config, &saved);
         }
         if let Some((old, new)) = repl::normalize_adopted_model(config) {
             emit_say(
@@ -945,6 +952,8 @@ pub async fn run_stdio_mode(
         });
         repl::session::export_session_env(sid.as_str());
         sess.totals = SessionTotals::from_entries(&entries, config.model.as_deref().unwrap_or(""));
+        let (used, measured) = history::context_used(&entries);
+        sess.pending_context_used = measured.then_some(used);
         sess.pending_history = std::sync::Arc::new(
             entries
                 .into_iter()
@@ -971,9 +980,10 @@ pub async fn run_stdio_mode(
             "base_url": config.base_url,
             "limits_key": crate::setup::context::limits_key(config),
             "unconfigured": sess.unconfigured,
-            "context_window": config.model.as_deref().and_then(|model| {
-                config.context_window.or_else(|| crate::setup::context::known_model_context(model))
-            }),
+            "context_window": config
+                .model
+                .as_deref()
+                .map(crate::setup::resolve_model_context_length),
         }),
     );
 

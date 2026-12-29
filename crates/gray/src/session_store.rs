@@ -63,7 +63,12 @@ impl std::fmt::Display for SessionId {
 
 pub type SessionEntryId = u64;
 
-type CarriedMeta = (u64, Option<gray_core::event::Usage>, Option<u64>);
+type CarriedMeta = (
+    u64,
+    Option<gray_core::event::Usage>,
+    Option<u64>,
+    Option<usize>,
+);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionMeta {
@@ -97,6 +102,9 @@ pub struct SessionEntry<M = Message> {
 
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u64>,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_tokens: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

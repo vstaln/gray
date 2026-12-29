@@ -179,14 +179,26 @@ pub(crate) fn chat_account(v: &Value, id: &Value) {
 
 pub(crate) fn status(sess: &mut Session, config: &Config, cwd: &std::path::Path, id: &Value) {
     let last = *lock(&LAST_USAGE);
-    let used = match &sess.agent {
-        Some(agent) => agent.estimate_tokens(),
-        None => crate::compact::estimate_context_tokens(&sess.pending_history, None),
+    let (used, measured) = match &sess.agent {
+        Some(agent) => match agent.measured_context_tokens() {
+            Some(tokens) => (tokens, true),
+            None => match sess.pending_context_used {
+                Some(tokens) => (tokens, true),
+                None => (agent.estimate_tokens(), false),
+            },
+        },
+        None => match sess.pending_context_used {
+            Some(tokens) => (tokens, true),
+            None => (
+                crate::compact::estimate_context_tokens(&sess.pending_history, None),
+                false,
+            ),
+        },
     };
     let window = config
         .model
         .as_deref()
-        .and_then(crate::setup::context::known_context_window);
+        .map(crate::setup::resolve_model_context_length);
     let t = &sess.totals;
     let cache_pct =
         (t.cache_input > 0).then_some(t.cache_read as f64 * 100.0 / t.cache_input as f64);
@@ -217,6 +229,7 @@ pub(crate) fn status(sess: &mut Session, config: &Config, cwd: &std::path::Path,
                 "limits_key": crate::setup::context::limits_key(config),
                 "compact_ceiling": crate::compact::effective_compact_ceiling(config),
                 "context_used": used,
+                "context_measured": measured,
                 "last_turn_usage": last,
                 "cache_ttl_ms": crate::cache::cache_ttl().as_millis() as u64,
                 "cache_left_ms": super::cache_left().map(|left| left.as_millis() as u64),
@@ -509,6 +522,11 @@ pub(crate) async fn set_model(
             "provider_id": config.provider_id,
             "base_url": config.base_url,
             "credential_source": config.credential_source,
+            "limits_key": crate::setup::context::limits_key(config),
+            "context_window": config
+                .model
+                .as_deref()
+                .map(crate::setup::resolve_model_context_length),
         }),
     );
 }
@@ -597,7 +615,9 @@ pub(crate) async fn history(
     let account = crate::auth::chat_account::saved(&root, &target);
     let items = super::history::items(&entries, &interrupts);
     let mut payload = super::history::saved_limits(config, &entries);
-    payload["context_used"] = json!(super::history::context_used(&entries));
+    let (used, measured) = super::history::context_used(&entries);
+    payload["context_used"] = json!(used);
+    payload["context_measured"] = json!(measured);
     payload["session"] = json!(target);
     payload["account"] = account;
     payload["items"] = json!(items);
