@@ -104,7 +104,6 @@ drawings![
 ];
 
 const MAKERS: &[(&str, &[&str])] = &[
-    ("fusion", &["gray-fusion"]),
     ("claude", &["claude", "opus", "sonnet", "haiku", "fable"]),
     ("deepseek", &["deepseek"]),
     ("nvidia", &["nemotron", "nvidia"]),
@@ -213,7 +212,14 @@ pub fn provider(id: &str, name: &str) -> Option<&'static str> {
     known(PROVIDERS, name).or_else(|| known(PROVIDERS, id))
 }
 
+fn fused(id: &str, name: &str) -> bool {
+    id == "gray-fusion" || name == "Fusion"
+}
+
 pub fn model(id: &str, name: &str, from: &str) -> Option<&'static str> {
+    if fused(id, name) {
+        return Some("fusion");
+    }
     let short = id.rsplit('/').next().unwrap_or(id);
     known(MAKERS, short)
         .or_else(|| known(MAKERS, name))
@@ -223,7 +229,7 @@ pub fn model(id: &str, name: &str, from: &str) -> Option<&'static str> {
 
 pub fn serving(id: &str, name: &str, from: &str) -> Option<&'static str> {
     provider(from, name)
-        .filter(|p| *p == "antigravity" && known(MAKERS, id) != Some("fusion"))
+        .filter(|p| *p == "antigravity" && !fused(id, name))
         .or_else(|| model(id, name, from))
 }
 

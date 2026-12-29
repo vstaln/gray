@@ -4325,7 +4325,9 @@ impl Gray {
                     mixed.iter().any(|(p, m, _)| p == provider && m == id)
                 };
                 let lane = |c: &Choice| match &c.act {
-                    Act::Model(provider, id) if blend(provider, id) => format!("{MIXED}{id}"),
+                    Act::Model(provider, id) if blend(provider, id) => {
+                        format!("{MIXED}{}", c.title)
+                    }
                     Act::Model(provider, _) => provider.clone(),
                     Act::Connect(_) => OFFERS.to_string(),
                     _ => String::new(),
@@ -4959,8 +4961,8 @@ impl Gray {
             .filter(|p| p["models"].as_array().is_some_and(|m| !m.is_empty()))
             .map(|p| (text_of(p, "id"), lane_name(p)));
         let mut mixed: Vec<(String, String)> = Vec::new();
-        for (_, id, name) in self.mixed() {
-            let lane = format!("{MIXED}{id}");
+        for (_, _, name) in self.mixed() {
+            let lane = format!("{MIXED}{name}");
             if !mixed.iter().any(|(known, _)| *known == lane) {
                 mixed.push((lane, name));
             }
@@ -4978,9 +4980,10 @@ impl Gray {
     fn mixed(&self) -> Vec<(String, String, String)> {
         let of = |p: &Value| {
             let provider = text_of(p, "id");
+            let own = format!(" ({})", lane_name(p));
             let models = p["models"].as_array().into_iter().flatten();
             models
-                .filter(|m| m["group"] == "composite")
+                .filter(|m| m["group"] == "composite" && !text_of(m, "name").ends_with(&own))
                 .map(|m| (provider.clone(), text_of(m, "id"), text_of(m, "name")))
                 .collect::<Vec<_>>()
         };

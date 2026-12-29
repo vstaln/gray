@@ -4127,10 +4127,7 @@ impl Gray {
             let logo = match id.as_str() {
                 RECENT => brands::mark(GIcon::Clock.path(), 15., ink).into_any_element(),
                 OFFERS => brands::mark(GIcon::Plus.path(), 15., ink).into_any_element(),
-                _ if id.starts_with(MIXED) => {
-                    let id = id.trim_start_matches(MIXED);
-                    brands::logo(brands::model(id, &name, ""), 15., ink)
-                }
+                _ if id.starts_with(MIXED) => brands::logo(brands::model("", &name, ""), 15., ink),
                 _ => brands::logo(brands::provider(&id, &name), 15., ink),
             };
             let gone = self.removable(&id).then(|| (cx.weak_entity(), id.clone()));
