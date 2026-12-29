@@ -251,8 +251,17 @@ pub fn spawn_background(bare: bool) {
         use std::os::windows::process::CommandExt as _;
         command.creation_flags(0x8 | 0x200 | 0x0800_0000);
     }
-    if let Err(e) = command.spawn() {
-        log::warn!("auto-update: failed to spawn background update: {e}");
+    match command.spawn() {
+        Ok(mut child) => {
+            let _ = std::thread::Builder::new()
+                .name("auto-update-reap".into())
+                .spawn(move || {
+                    let _ = child.wait();
+                });
+        }
+        Err(e) => {
+            log::warn!("auto-update: failed to spawn background update: {e}");
+        }
     }
 }
 

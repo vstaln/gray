@@ -69,7 +69,7 @@ fn set_up(
     }
     let mut asks = vec![row];
     if lists {
-        asks.push(json!({"type": "list_models"}));
+        asks.push(json!({"type": "list_models", "live": true}));
     }
     let (_, mut answers) = query(dir, &asks)?;
     if answers.is_empty() {

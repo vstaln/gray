@@ -13,6 +13,7 @@ pub const REDACTED: &str = "<redacted>";
 
 const SECRET_NAME_MARKERS: &[&str] = &[
     "api_key",
+    "api-key",
     "apikey",
     "secret",
     "token",
@@ -24,6 +25,7 @@ const SECRET_NAME_MARKERS: &[&str] = &[
     "access_key",
     "private_key",
     "session_key",
+    "cookie",
 ];
 
 const SECRET_VALUE_PREFIXES: &[&str] = &[

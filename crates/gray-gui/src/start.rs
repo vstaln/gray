@@ -100,7 +100,7 @@ impl Gray {
             if !there {
                 plugins::change("install", name)?;
             }
-            let (_, mut answers) = query(&home(), &[json!({"type": "list_models"})])?;
+            let (_, mut answers) = query(&home(), &[json!({"type": "list_models", "live": true})])?;
             let catalog = answers.last_mut().map(|a| a["catalog"].take());
             Ok::<Value, String>(catalog.unwrap_or_default())
         });

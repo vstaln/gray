@@ -263,6 +263,18 @@ impl Engine {
     }
 }
 
+impl Drop for Engine {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = thread::Builder::new()
+                .name("engine-reap".into())
+                .spawn(move || {
+                    let _ = child.wait();
+                });
+        }
+    }
+}
+
 fn pump(stdout: impl Read, tx: Sender<EngineMsg>, tail: Arc<Mutex<String>>) {
     for line in BufReader::new(stdout).lines().map_while(Result::ok) {
         let sent = match parse(&line) {

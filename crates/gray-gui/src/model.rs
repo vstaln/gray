@@ -588,13 +588,22 @@ const AROUND: usize = 3;
 const COMPARED: usize = 4_000_000;
 
 pub(crate) fn compared<'a>(old: &[&'a str], new: &[&'a str], rows: &mut Vec<(char, &'a str)>) {
-    let wide = new.len() + 1;
-    if old.is_empty() || new.is_empty() || (old.len() + 1) * wide > COMPARED {
+    let Some(wide) = new.len().checked_add(1) else {
+        rows.extend(old.iter().map(|l| ('-', *l)));
+        rows.extend(new.iter().map(|l| ('+', *l)));
+        return;
+    };
+    let Some(cells) = old.len().checked_add(1).and_then(|h| h.checked_mul(wide)) else {
+        rows.extend(old.iter().map(|l| ('-', *l)));
+        rows.extend(new.iter().map(|l| ('+', *l)));
+        return;
+    };
+    if old.is_empty() || new.is_empty() || cells > COMPARED {
         rows.extend(old.iter().map(|l| ('-', *l)));
         rows.extend(new.iter().map(|l| ('+', *l)));
         return;
     }
-    let mut same = vec![0u32; (old.len() + 1) * wide];
+    let mut same = vec![0u32; cells];
     for a in (0..old.len()).rev() {
         for b in (0..new.len()).rev() {
             same[a * wide + b] = match old[a] == new[b] {

@@ -153,27 +153,29 @@ fn build_model_catalog(config: &Config, mode: DumpModels) -> Value {
         })
         .collect();
 
-    let fetching: Vec<&&PaneProvider> = usable
-        .iter()
-        .filter(|p| {
-            mode == DumpModels::Live
-                || (models_of[&p.item.id].is_empty() && (p.connected || p.detected))
-        })
-        .collect();
-    if !fetching.is_empty() {
+    if mode == DumpModels::Live && !usable.is_empty() {
         let (tx, rx) = mpsc::channel();
-        let mut pending = 0usize;
-        for p in fetching {
-            pending += 1;
-            let id = p.item.id.clone();
-            let list_key = p.list_key.clone();
-            let installed = p.installed.clone();
-            let base = p.item.base_url.clone();
+        let mut groups: HashMap<_, (_, Vec<String>)> = HashMap::new();
+        for p in &usable {
             let api_key = env_key(p, &keys, config, &detected);
+            let key = (
+                p.list_key.clone(),
+                p.installed.as_ref().map(|i| i.name.clone()),
+                p.item.base_url.clone(),
+                api_key,
+            );
+            groups
+                .entry(key)
+                .or_insert_with(|| (p.installed.clone(), Vec::new()))
+                .1
+                .push(p.item.id.clone());
+        }
+        let pending = groups.len();
+        for ((list_key, _, base, api_key), (installed, ids)) in groups {
             let tx = tx.clone();
             std::thread::spawn(move || {
                 let live = fetch_models_live(&list_key, installed, &base, api_key.as_deref());
-                let _ = tx.send((id, live));
+                let _ = tx.send((ids, live));
             });
         }
         drop(tx);
@@ -193,12 +195,15 @@ fn build_model_catalog(config: &Config, mode: DumpModels) -> Value {
                 break;
             }
             match rx.recv_timeout(left) {
-                Ok((id, mut merged)) => {
+                Ok((ids, merged)) => {
                     if !merged.is_empty() {
-                        if let Some((scope, base)) = sort_base.get(&id) {
-                            saved.sort_models(scope, base, &mut merged);
+                        for id in ids {
+                            let mut rows = merged.clone();
+                            if let Some((scope, base)) = sort_base.get(&id) {
+                                saved.sort_models(scope, base, &mut rows);
+                            }
+                            models_of.insert(id, rows);
                         }
-                        models_of.insert(id, merged);
                     }
                 }
                 Err(_) => break,

@@ -41,7 +41,7 @@ fn beat(window: &mut Window, cx: &mut App) {
     let still = cx.reduce_motion();
     STILL.store(still, Ordering::Relaxed);
     let view = window.current_view();
-    if still || !cx.default_global::<Beats>().0.insert(view) {
+    if still || !window.is_window_active() || !cx.default_global::<Beats>().0.insert(view) {
         return;
     }
     cx.spawn(async move |cx| {

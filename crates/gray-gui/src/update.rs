@@ -80,7 +80,13 @@ pub fn check_background() {
         use std::os::unix::process::CommandExt as _;
         command.process_group(0);
     }
-    let _ = command.spawn();
+    if let Ok(mut child) = command.spawn() {
+        let _ = std::thread::Builder::new()
+            .name("auto-update-reap".into())
+            .spawn(move || {
+                let _ = child.wait();
+            });
+    }
 }
 
 pub fn programs() -> Stamps {
