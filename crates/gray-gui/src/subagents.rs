@@ -210,31 +210,9 @@ fn entries(running: bool) -> Option<Vec<Subagent>> {
     Some(entries.iter().map(Subagent::read).collect())
 }
 
-fn refreshed(known: Vec<Subagent>) -> Option<Vec<Subagent>> {
-    let near = |s: &&Subagent| s.machine.is_none() && s.running;
-    if known.iter().any(|s| near(&s))
-        && let Some(live) = entries(true)
-    {
-        let mut live: HashMap<_, _> = live.into_iter().map(|s| (s.run.clone(), s)).collect();
-        let mut found = Vec::with_capacity(known.len());
-        let mut ended = false;
-        for old in known {
-            if old.machine.is_some() {
-                continue;
-            }
-            match live.remove(&old.run) {
-                Some(new) => found.push(new),
-                None => {
-                    ended |= old.running || old.status == "queued";
-                    found.push(old);
-                }
-            }
-        }
-        if !ended && live.is_empty() {
-            return Some(found);
-        }
-    }
-    entries(false)
+enum Refresh {
+    Live(Vec<Subagent>),
+    Full(Vec<Subagent>),
 }
 
 impl Gray {
@@ -279,20 +257,55 @@ impl Gray {
                 let stamp = cx.background_executor().spawn(async { changed() }).await;
                 if stamp.is_some() && Instant::now() >= next && (busy || stamp != seen) {
                     let began = Instant::now();
-                    let Ok(known) = this.update(cx, |this, _| this.subagents.clone()) else {
-                        break;
+                    let found = if busy {
+                        match cx
+                            .background_executor()
+                            .spawn(async { entries(true) })
+                            .await
+                        {
+                            Some(live) => Some(Refresh::Live(live)),
+                            None => cx
+                                .background_executor()
+                                .spawn(async { entries(false) })
+                                .await
+                                .map(Refresh::Full),
+                        }
+                    } else {
+                        cx.background_executor()
+                            .spawn(async { entries(false) })
+                            .await
+                            .map(Refresh::Full)
                     };
-                    let read = cx.background_executor().spawn(async { refreshed(known) });
-                    let found = read.await;
-                    next = Instant::now() + (began.elapsed() * TIMES).max(ACTIVE);
-                    seen = stamp;
-                    let _ = this.update(cx, |this, cx| {
-                        if let Some(mut found) = found {
+                    let mut need_full = false;
+                    let updated = this.update(cx, |this, cx| match found {
+                        Some(Refresh::Live(live)) => {
+                            need_full = !this.merge_live_subagents(live, cx);
+                        }
+                        Some(Refresh::Full(mut found)) => {
                             let far = this.subagents.iter().filter(|s| s.machine.is_some());
                             found.extend(far.cloned());
                             this.know_subagents(found, cx);
                         }
+                        None => {}
                     });
+                    if updated.is_err() {
+                        break;
+                    }
+                    if need_full {
+                        let full = cx
+                            .background_executor()
+                            .spawn(async { entries(false) })
+                            .await;
+                        let _ = this.update(cx, |this, cx| {
+                            if let Some(mut found) = full {
+                                let far = this.subagents.iter().filter(|s| s.machine.is_some());
+                                found.extend(far.cloned());
+                                this.know_subagents(found, cx);
+                            }
+                        });
+                    }
+                    next = Instant::now() + (began.elapsed() * TIMES).max(ACTIVE);
+                    seen = stamp;
                 }
                 let pace = if stirring { TICK } else { QUIET };
                 cx.background_executor().timer(pace).await;
@@ -301,14 +314,58 @@ impl Gray {
         .detach();
     }
 
+    fn merge_live_subagents(&mut self, live: Vec<Subagent>, cx: &mut Context<Self>) -> bool {
+        let mut by_run: HashMap<String, Subagent> =
+            live.into_iter().map(|s| (s.run.clone(), s)).collect();
+        let mut updates: Vec<(usize, Subagent)> = Vec::new();
+        for (ix, old) in self.subagents.iter().enumerate() {
+            if old.machine.is_some() {
+                continue;
+            }
+            match by_run.remove(&old.run) {
+                Some(new) => {
+                    if *old != new {
+                        updates.push((ix, new));
+                    }
+                }
+                None if old.running || old.status == "queued" => return false,
+                None => {}
+            }
+        }
+        if !by_run.is_empty() {
+            return false;
+        }
+        if updates.is_empty() {
+            return true;
+        }
+        for (ix, new) in updates {
+            if let Some(conv) = self
+                .convs
+                .iter_mut()
+                .find(|c| c.session.as_deref() == Some(&*new.session))
+            {
+                new.dress(conv);
+            }
+            self.subagents[ix] = new;
+        }
+        self.stopping
+            .retain(|run, _| self.subagents.iter().any(|s| s.running && s.run == *run));
+        self.refill(Kinds::Subagents, cx);
+        self.sync(cx);
+        true
+    }
+
     fn know_subagents(&mut self, found: Vec<Subagent>, cx: &mut Context<Self>) {
         if found != self.subagents {
             self.stopping
                 .retain(|run, _| found.iter().any(|s| s.running && s.run == *run));
-            let old: HashMap<_, _> = self.subagents.iter().map(|s| (&*s.run, s)).collect();
-            for sub in found.iter().filter(|s| old.get(&*s.run) != Some(s)) {
-                let mut convs = self.convs.iter_mut();
-                if let Some(conv) = convs.find(|c| c.session.as_deref() == Some(&*sub.session)) {
+            for conv in &mut self.convs {
+                let Some(id) = conv.session.as_deref().filter(|id| !id.is_empty()) else {
+                    continue;
+                };
+                if let Some(sub) = found.iter().find(|s| s.session == id)
+                    && self.subagents.iter().find(|s| s.run == sub.run) != Some(sub)
+                {
                     sub.dress(conv);
                 }
             }
