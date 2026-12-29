@@ -95,28 +95,41 @@ fn locked(path: &Path) -> bool {
         .is_ok_and(|file| matches!(file.try_lock(), Err(TryLockError::WouldBlock)))
 }
 
+fn safe_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+fn session_file(id: &str, ext: &str) -> Option<PathBuf> {
+    safe_id(id).then(|| sessions().join(format!("{id}.{ext}")))
+}
+
 fn holder(id: &str) -> Value {
-    std::fs::read(sessions().join(format!("{id}.open")))
+    let Some(path) = session_file(id, "open") else {
+        return Value::Null;
+    };
+    std::fs::read(path)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default()
 }
 
 pub fn title(id: &str) -> Option<String> {
-    let title = std::fs::read_to_string(sessions().join(format!("{id}.title"))).ok()?;
+    let title = std::fs::read_to_string(session_file(id, "title")?).ok()?;
     Some(title.trim().to_string()).filter(|t| !t.is_empty())
 }
 
 pub fn name(id: &str) -> Option<String> {
-    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-';
-    if !id.chars().all(plain) || !sessions().join(format!("{id}.jsonl")).exists() {
+    if !session_file(id, "jsonl")?.exists() {
         return None;
     }
     title(id).or_else(|| Some("Another chat".into()))
 }
 
 fn header(id: &str) -> Option<Value> {
-    let file = std::fs::File::open(sessions().join(format!("{id}.jsonl"))).ok()?;
+    let file = std::fs::File::open(session_file(id, "jsonl")?).ok()?;
     let mut line = String::new();
     std::io::BufRead::read_line(&mut std::io::BufReader::new(file), &mut line).ok()?;
     serde_json::from_str(&line).ok()
@@ -127,7 +140,7 @@ pub fn folder(id: &str) -> Option<PathBuf> {
 }
 
 pub fn held(id: &str) -> bool {
-    locked(&sessions().join(format!("{id}.open")))
+    session_file(id, "open").is_some_and(|path| locked(&path))
 }
 
 pub fn place(id: &str) -> &'static str {
@@ -150,11 +163,13 @@ fn tail(path: &Path) -> Option<String> {
 
 fn working(id: &str) -> bool {
     static KNOWN: Mutex<BTreeMap<String, (Stamp, u64, bool)>> = Mutex::new(BTreeMap::new());
-    if sessions().join(format!("{id}.ended")).exists() {
+    if session_file(id, "ended").is_none_or(|p| p.exists()) {
         return false;
     }
     let since = holder(id)["started_ms"].as_u64().unwrap_or_default();
-    let path = sessions().join(format!("{id}.jsonl"));
+    let Some(path) = session_file(id, "jsonl") else {
+        return false;
+    };
     let Some(now) = stamp(id) else {
         return false;
     };
@@ -235,6 +250,9 @@ pub fn helper(id: &str) -> bool {
 }
 
 fn pending(session: &str, send: &str) -> Option<PathBuf> {
+    if !safe_id(session) || !safe_id(send) {
+        return None;
+    }
     let inbox = gray_home().join("cron").join("inbox").join(session);
     std::fs::read_dir(inbox)
         .ok()?
@@ -249,6 +267,9 @@ fn pending(session: &str, send: &str) -> Option<PathBuf> {
 }
 
 pub fn fate(session: &str, send: &str) -> Fate {
+    if !safe_id(session) || !safe_id(send) {
+        return Fate::Gone;
+    }
     let receipt = gray_home()
         .join("cron")
         .join("send-receipts")
@@ -262,13 +283,21 @@ pub fn fate(session: &str, send: &str) -> Fate {
     }
 }
 
-fn stop_file(session: &str) -> PathBuf {
+fn stop_file(session: &str) -> Option<PathBuf> {
+    if !safe_id(session) {
+        return None;
+    }
     let inbox = gray_home().join("cron").join("inbox");
-    inbox.join(session).join(".stop")
+    Some(inbox.join(session).join(".stop"))
 }
 
 pub fn ask_stop(session: &str) -> std::io::Result<()> {
-    let file = stop_file(session);
+    let Some(file) = stop_file(session) else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "invalid session id",
+        ));
+    };
     if let Some(inbox) = file.parent() {
         std::fs::create_dir_all(inbox)?;
     }
@@ -276,7 +305,7 @@ pub fn ask_stop(session: &str) -> std::io::Result<()> {
 }
 
 pub fn unheard(session: &str) -> bool {
-    std::fs::remove_file(stop_file(session)).is_ok()
+    stop_file(session).is_some_and(|file| std::fs::remove_file(file).is_ok())
 }
 
 pub fn withdraw(session: &str, send: &str) -> bool {
@@ -317,7 +346,7 @@ pub struct FeedItem {
 }
 
 pub fn stamp(id: &str) -> Option<Stamp> {
-    let about = std::fs::metadata(sessions().join(format!("{id}.jsonl"))).ok()?;
+    let about = std::fs::metadata(session_file(id, "jsonl")?).ok()?;
     Some((about.len(), about.modified().ok()))
 }
 
@@ -372,7 +401,10 @@ fn describe_tool(part: &Value) -> String {
 }
 
 pub fn preview(id: &str) -> Preview {
-    let text = tail(&sessions().join(format!("{id}.jsonl"))).unwrap_or_default();
+    let Some(path) = session_file(id, "jsonl") else {
+        return Preview::default();
+    };
+    let text = tail(&path).unwrap_or_default();
     let mut out = Preview::default();
     for line in text.lines().rev() {
         if out.activity.is_some() && out.asked.is_some() && out.replied.is_some() {
@@ -432,8 +464,13 @@ pub fn preview(id: &str) -> Preview {
 }
 
 pub fn feed(id: &str, max_items: usize) -> Vec<FeedItem> {
-    let text = tail(&sessions().join(format!("{id}.jsonl"))).unwrap_or_default();
-    let media = sessions().join(format!("{id}.media"));
+    let Some(path) = session_file(id, "jsonl") else {
+        return Vec::new();
+    };
+    let Some(media) = session_file(id, "media") else {
+        return Vec::new();
+    };
+    let text = tail(&path).unwrap_or_default();
     let mut items: Vec<FeedItem> = Vec::new();
     let mut viewed = None;
     for line in text.lines() {
