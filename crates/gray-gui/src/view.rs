@@ -688,47 +688,31 @@ pub(crate) fn tool_icon(tool: &Tool) -> GIcon {
     }
 }
 
-fn looped(ms: u64, easing: impl Fn(f32) -> f32 + 'static) -> Animation {
-    Animation::new(Duration::from_millis(ms))
-        .repeat_synced()
-        .with_max_fps(30.)
-        .with_easing(easing)
-}
-
 pub fn spinner(color: Hsla) -> impl IntoElement {
-    div().child(
+    let at = ease_in_out(motion::phase(Duration::from_millis(800)));
+    div().child(motion::beating()).child(
         Icon::new(GIcon::Working)
             .with_size(px(14.))
             .text_color(color)
-            .with_animation("circle", looped(800, ease_in_out), |icon, at| {
-                icon.transform(Transformation::rotate(percentage(at)))
-            }),
+            .transform(Transformation::rotate(percentage(at))),
     )
 }
 
-fn swept(id: impl Into<ElementId>, said: String, ink: &Ink) -> AnyElement {
-    let (dim, bright) = (ink.mute, ink.text);
+fn swept(said: String, ink: &Ink) -> AnyElement {
     let long = said.chars().count().max(1) as f32;
+    let light = (motion::phase(Duration::from_millis(2400)) / 0.7).min(1.) * 1.6 - 0.3;
+    let runs = said.char_indices().enumerate().map(|(i, (from, letter))| {
+        let away = ((i as f32 + 0.5) / long - light).abs();
+        let lit = (1. - away / 0.28).max(0.);
+        let style = HighlightStyle {
+            color: Some(between(ink.mute, ink.text, lit)),
+            ..Default::default()
+        };
+        (from..from + letter.len_utf8(), style)
+    });
     div()
-        .with_animation(
-            id,
-            Animation::new(Duration::from_millis(2400))
-                .repeat_synced()
-                .with_max_fps(30.),
-            move |s, at| {
-                let light = (at / 0.7).min(1.) * 1.6 - 0.3;
-                let runs = said.char_indices().enumerate().map(|(i, (from, letter))| {
-                    let away = ((i as f32 + 0.5) / long - light).abs();
-                    let lit = (1. - away / 0.28).max(0.);
-                    let style = HighlightStyle {
-                        color: Some(between(dim, bright, lit)),
-                        ..Default::default()
-                    };
-                    (from..from + letter.len_utf8(), style)
-                });
-                s.child(StyledText::new(said.clone()).with_highlights(runs))
-            },
-        )
+        .child(motion::beating())
+        .child(StyledText::new(said.clone()).with_highlights(runs))
         .into_any_element()
 }
 
@@ -1375,8 +1359,7 @@ impl Gray {
             .flatten();
         let live = busy.is_some() || live_act.is_some();
         let shining = |said: String| {
-            let key = SharedString::from(format!("doing-{id}"));
-            let line = div().min_w_0().truncate().child(swept(key, said, &ink));
+            let line = div().min_w_0().truncate().child(swept(said, &ink));
             line.into_any_element()
         };
         let when = match (busy, live_act.clone()) {
@@ -2419,7 +2402,7 @@ impl Gray {
                 div()
                     .flex_none()
                     .child(match turn.running && !waiting && ink.moves {
-                        true => swept(("live", t), said, ink),
+                        true => swept(said, ink),
                         false => said.into_any_element(),
                     }),
             )
@@ -3489,10 +3472,7 @@ impl Gray {
                                     }
                                 })
                                 .child(match active_step && !waiting && lit.is_empty() {
-                                    true => {
-                                        let key = format!("sweep-{side}-{t}-{i}");
-                                        swept(SharedString::from(key), summary.to_string(), ink)
-                                    }
+                                    true => swept(summary.to_string(), ink),
                                     false => StyledText::new(summary)
                                         .with_highlights(lit)
                                         .into_any_element(),

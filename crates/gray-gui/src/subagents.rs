@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -200,11 +201,40 @@ fn changed() -> Option<SystemTime> {
         .ok()
 }
 
-fn entries() -> Option<Vec<Subagent>> {
-    let said = plugins::ask(PLUGIN, &gray_home(), None, &["entries", "--all"]).ok()?;
+fn entries(running: bool) -> Option<Vec<Subagent>> {
+    let mut args = vec!["entries", "--all"];
+    args.extend(running.then_some("--running"));
+    let said = plugins::ask(PLUGIN, &gray_home(), None, &args).ok()?;
     let answer: Value = serde_json::from_str(&said).ok()?;
     let entries = answer["entries"].as_array()?;
     Some(entries.iter().map(Subagent::read).collect())
+}
+
+fn refreshed(known: Vec<Subagent>) -> Option<Vec<Subagent>> {
+    let near = |s: &&Subagent| s.machine.is_none() && s.running;
+    if known.iter().any(|s| near(&s))
+        && let Some(live) = entries(true)
+    {
+        let mut live: HashMap<_, _> = live.into_iter().map(|s| (s.run.clone(), s)).collect();
+        let mut found = Vec::with_capacity(known.len());
+        let mut ended = false;
+        for old in known {
+            if old.machine.is_some() {
+                continue;
+            }
+            match live.remove(&old.run) {
+                Some(new) => found.push(new),
+                None => {
+                    ended |= old.running || old.status == "queued";
+                    found.push(old);
+                }
+            }
+        }
+        if !ended && live.is_empty() {
+            return Some(found);
+        }
+    }
+    entries(false)
 }
 
 impl Gray {
@@ -249,7 +279,11 @@ impl Gray {
                 let stamp = cx.background_executor().spawn(async { changed() }).await;
                 if stamp.is_some() && Instant::now() >= next && (busy || stamp != seen) {
                     let began = Instant::now();
-                    let found = cx.background_executor().spawn(async { entries() }).await;
+                    let Ok(known) = this.update(cx, |this, _| this.subagents.clone()) else {
+                        break;
+                    };
+                    let read = cx.background_executor().spawn(async { refreshed(known) });
+                    let found = read.await;
                     next = Instant::now() + (began.elapsed() * TIMES).max(ACTIVE);
                     seen = stamp;
                     let _ = this.update(cx, |this, cx| {
@@ -271,7 +305,8 @@ impl Gray {
         if found != self.subagents {
             self.stopping
                 .retain(|run, _| found.iter().any(|s| s.running && s.run == *run));
-            for sub in found.iter().filter(|s| !self.subagents.contains(s)) {
+            let old: HashMap<_, _> = self.subagents.iter().map(|s| (&*s.run, s)).collect();
+            for sub in found.iter().filter(|s| old.get(&*s.run) != Some(s)) {
                 let mut convs = self.convs.iter_mut();
                 if let Some(conv) = convs.find(|c| c.session.as_deref() == Some(&*sub.session)) {
                     sub.dress(conv);

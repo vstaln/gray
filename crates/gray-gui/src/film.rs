@@ -1,6 +1,8 @@
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{Cursor, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Stdio};
+use std::time::{Duration, Instant};
 
 use image::{DynamicImage, ImageFormat, RgbaImage};
 
@@ -10,6 +12,9 @@ const PLAYERS: [&str; 3] = [
     "/usr/local/bin/ffmpeg",
 ];
 const LARGEST: f32 = 1920.;
+const KEPT: usize = 6;
+const SETTLED: u32 = 300;
+const PATIENCE: Duration = Duration::from_secs(120);
 pub const MISSING: &str = "Moving wallpapers are played by ffmpeg, which could not open this one. Install it and try again.";
 
 pub struct Film {
@@ -17,6 +22,14 @@ pub struct Film {
     out: ChildStdout,
     wide: u32,
     high: u32,
+    shown: u32,
+    fitted: Option<Fitted>,
+}
+
+struct Fitted {
+    from: PathBuf,
+    shape: String,
+    to: PathBuf,
 }
 
 impl Drop for Film {
@@ -83,6 +96,93 @@ pub fn still(path: &Path) -> Option<DynamicImage> {
     image::load(Cursor::new(out.stdout), ImageFormat::Png).ok()
 }
 
+fn cut(wide: u32, high: u32) -> String {
+    format!("crop={wide}:{high}:0:0:exact=1")
+}
+
+fn play(path: &Path, shape: &str) -> Option<(Child, ChildStdout)> {
+    let after = ["-vf", shape, "-pix_fmt", "bgra", "-f", "rawvideo", "pipe:1"];
+    let mut child = run(path, &["-stream_loop", "-1"], &after)?;
+    let out = child.stdout.take()?;
+    Some((child, out))
+}
+
+fn ready(clip: &Path) -> bool {
+    clip.metadata().is_ok_and(|m| m.len() > 0)
+}
+
+fn fitted(path: &Path, shape: &str) -> PathBuf {
+    let mut hasher = DefaultHasher::new();
+    let meta = path.metadata().ok();
+    let made = meta.as_ref().and_then(|m| m.modified().ok());
+    (path, made, meta.map(|m| m.len()), shape).hash(&mut hasher);
+    crate::prefs::gray_home()
+        .join("cache/wallpaper")
+        .join(format!("{:016x}.mp4", hasher.finish()))
+}
+
+fn fit(from: &Path, shape: &str, to: &Path) {
+    let Some(dir) = to.parent() else { return };
+    let part = to.with_extension("part");
+    let Some(name) = part.to_str() else { return };
+    if std::fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let even = format!("{shape},pad=ceil(iw/2)*2:ceil(ih/2)*2");
+    let after = [
+        "-vf",
+        &even,
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-tune",
+        "fastdecode",
+        "-crf",
+        "18",
+        "-pix_fmt",
+        "yuv420p",
+        "-threads",
+        "1",
+        "-f",
+        "mp4",
+        "-y",
+        name,
+    ];
+    let done = run(from, &[], &after).is_some_and(|mut child| {
+        let began = Instant::now();
+        loop {
+            match child.try_wait() {
+                Ok(Some(end)) => return end.success(),
+                Ok(None) if began.elapsed() < PATIENCE => {
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return false;
+                }
+            }
+        }
+    });
+    if done {
+        let _ = std::fs::rename(&part, to);
+    } else {
+        let _ = std::fs::remove_file(&part);
+        let _ = std::fs::write(to, []);
+    }
+    let mut clips: Vec<_> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    clips.sort();
+    for (_, old) in clips.iter().rev().skip(KEPT) {
+        let _ = std::fs::remove_file(old);
+    }
+}
+
 impl Film {
     pub fn open(
         path: &Path,
@@ -103,20 +203,55 @@ impl Film {
             "fps={fps},crop={across}:{down}:{left}:{top}:exact=1,\
              scale={wide}:{high}:flags=fast_bilinear:threads=1"
         );
-        let after = [
-            "-vf", &shape, "-pix_fmt", "bgra", "-f", "rawvideo", "pipe:1",
-        ];
-        let mut child = run(path, &["-stream_loop", "-1"], &after)?;
-        let out = child.stdout.take()?;
+        let to = fitted(path, &shape);
+        if ready(&to) {
+            let (child, out) = play(&to, &cut(wide, high))?;
+            return Some(Self {
+                child,
+                out,
+                wide,
+                high,
+                shown: 0,
+                fitted: None,
+            });
+        }
+        let (child, out) = play(path, &shape)?;
+        let fitted = (!to.exists()).then(|| Fitted {
+            from: path.to_path_buf(),
+            shape,
+            to,
+        });
         Some(Self {
             child,
             out,
             wide,
             high,
+            shown: 0,
+            fitted,
         })
     }
 
+    fn settle(&mut self) {
+        self.shown = self.shown.saturating_add(1);
+        let Some(fitted) = &self.fitted else { return };
+        if self.shown == SETTLED {
+            let (from, shape, to) = (fitted.from.clone(), fitted.shape.clone(), fitted.to.clone());
+            std::thread::spawn(move || fit(&from, &shape, &to));
+        } else if self.shown > SETTLED && self.shown.is_multiple_of(15) && fitted.to.exists() {
+            if ready(&fitted.to)
+                && let Some((child, out)) = play(&fitted.to, &cut(self.wide, self.high))
+            {
+                let mut old = std::mem::replace(&mut self.child, child);
+                self.out = out;
+                let _ = old.kill();
+                let _ = old.wait();
+            }
+            self.fitted = None;
+        }
+    }
+
     pub fn next(&mut self) -> Option<RgbaImage> {
+        self.settle();
         let mut raw = vec![0; self.wide as usize * self.high as usize * 4];
         self.out.read_exact(&mut raw).ok()?;
         RgbaImage::from_raw(self.wide, self.high, raw)

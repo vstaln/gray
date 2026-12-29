@@ -6,7 +6,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Cursor;
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui_kit::*;
 use image::codecs::jpeg::JpegEncoder;
@@ -234,13 +234,7 @@ async fn play(
     };
     let gap = Duration::from_secs_f32(1. / fps);
     let mut film = None;
-    let mut last = Instant::now();
     while sight.recv().await.is_ok() {
-        let early = gap.saturating_sub(last.elapsed());
-        if !early.is_zero() {
-            cx.background_executor().timer(early).await;
-        }
-        last = Instant::now();
         let (held, from) = (film.take(), from.clone());
         let read = cx.background_spawn(async move {
             let mut film = match held {
@@ -254,6 +248,9 @@ async fn play(
             return;
         };
         film = Some(held);
+        cx.background_executor()
+            .timer(crate::motion::until_next(gap))
+            .await;
         let _ = cx.update(|window, cx| {
             let shelf = cx.default_global::<Shelves>().0.entry(slot).or_default();
             if let Some(shown) = &mut shelf.shown {
