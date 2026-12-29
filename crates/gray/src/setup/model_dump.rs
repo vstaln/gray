@@ -160,7 +160,13 @@ fn build_model_catalog(config: &Config, mode: DumpModels) -> Value {
             let api_key = env_key(p, &keys, config, &detected);
             let key = (
                 p.list_key.clone(),
-                p.installed.as_ref().map(|i| i.name.clone()),
+                p.installed.as_ref().map(|i| {
+                    (
+                        i.plugin.clone(),
+                        i.provider.id.clone(),
+                        i.auth_method.id.clone(),
+                    )
+                }),
                 p.item.base_url.clone(),
                 api_key,
             );
