@@ -145,6 +145,12 @@ pub struct Turn {
     pub edited: Edited,
     pub compacting: bool,
     pub limited: Option<Hit>,
+    pub moved: Option<Moved>,
+}
+
+pub struct Moved {
+    pub said: String,
+    pub cold: f64,
 }
 
 pub struct Hit {
@@ -308,6 +314,10 @@ impl Tool {
 
     pub fn shell(&self) -> bool {
         self.title() == "Run" && !self.subject().is_empty()
+    }
+
+    pub fn handoff(&self) -> Option<shell::Handoff> {
+        shell::handoff(&self.subject()).filter(|_| self.shell())
     }
 
     fn done_by(&self) -> Option<Deeds> {

@@ -638,7 +638,7 @@ impl Gray {
                 words.extend(value.iter().flat_map(|value| [flag, value]));
             }
             plugins::ask(PLUGIN, &cwd, Some(&sub.owner), &words)?;
-            Ok::<_, String>(entries())
+            Ok::<_, String>(entries(false))
         });
         cx.spawn_in(window, async move |this, cx| {
             let done = task.await;

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::accounts;
 use crate::app::{Act, Gray, Kinds};
 use crate::dither::{self, Moves, Paint};
-use crate::model::{self, Hit, Kind, Level, SWITCHED, Turn};
+use crate::model::{self, Hit, Kind, Level, Moved, SWITCHED, Turn};
 use crate::theme::{Ink, px};
 
 const HIT: [&str; 2] = [
@@ -99,7 +99,7 @@ pub fn took_over(session: Option<&str>, turns: &mut [Turn], said: &str) -> bool 
         text: format!("{SWITCHED}{}", name.trim_end().trim_end_matches('.')),
     };
     if let Some((path, mut saved)) = session.and_then(kept) {
-        saved.retain(|row| row["at"] != turn);
+        saved.retain(|row| row["at"] != turn || row["moved"].is_string());
         write(path, &saved);
     }
     true
@@ -175,6 +175,15 @@ pub fn note(turns: &mut [Turn], provider: &str) {
     }
 }
 
+pub fn moved(session: Option<&str>, turn: &Turn) {
+    if let Some((path, mut saved)) = session.and_then(kept)
+        && let Some(moved) = &turn.moved
+    {
+        saved.push(json!({"at": turn.started, "moved": moved.said, "cold": moved.cold}));
+        write(path, &saved);
+    }
+}
+
 pub fn remember(session: Option<&str>, turns: &[Turn]) {
     let Some((path, mut saved)) = session.and_then(kept) else {
         return;
@@ -185,7 +194,7 @@ pub fn remember(session: Option<&str>, turns: &[Turn]) {
     let duration = turn
         .duration
         .unwrap_or_else(|| model::now().saturating_sub(turn.started));
-    saved.retain(|row| row["at"] != turn.started);
+    saved.retain(|row| row["at"] != turn.started || row["moved"].is_string());
     let mut row = json!({"at": turn.started, "duration": duration, "text": text});
     if let Some(hit) = &turn.limited {
         row["provider"] = json!(hit.provider);
@@ -209,6 +218,19 @@ pub fn restore(session: Option<&str>, turns: &mut [Turn]) {
         return;
     };
     for row in saved {
+        if let (Some(at), Some(said)) = (row["at"].as_u64(), row["moved"].as_str()) {
+            let near = turns
+                .iter_mut()
+                .filter(|t| t.started.abs_diff(at) < NEAR_MS)
+                .min_by_key(|t| t.started.abs_diff(at));
+            if let Some(turn) = near {
+                turn.moved = Some(Moved {
+                    said: said.to_string(),
+                    cold: row["cold"].as_f64().unwrap_or_default(),
+                });
+            }
+            continue;
+        }
         let (Some(at), Some(text)) = (row["at"].as_u64(), row["text"].as_str()) else {
             continue;
         };

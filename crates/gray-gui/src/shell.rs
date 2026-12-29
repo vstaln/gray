@@ -437,6 +437,54 @@ pub fn title(tool: &str) -> String {
     words.collect::<Vec<_>>().join(" ")
 }
 
+const KIT_HANDOFF: [&str; 2] = ["kit", "handoff"];
+
+pub struct Handoff {
+    pub name: String,
+    pub brief: String,
+}
+
+pub fn handoff(command: &str) -> Option<Handoff> {
+    let (before, call) = command.split_once("kit handoff ")?;
+    let before = before.trim_end_matches(' ');
+    if !before.is_empty() && !before.ends_with([';', '&', '\n']) {
+        return None;
+    }
+    let (name, brief) = match call.split_once('\n') {
+        Some((head, rest)) if head.contains("<<") => {
+            let (flags, mark) = head.split_once("<<")?;
+            let mark = mark.trim_start_matches('-').trim();
+            let mark = mark.trim_matches(['\'', '"']);
+            let mut lines = rest.lines();
+            let brief: Vec<&str> = lines.by_ref().take_while(|l| l.trim() != mark).collect();
+            if lines.any(|l| l.contains("kit ")) || !flags.contains("--task") {
+                return None;
+            }
+            let flags: Vec<String> = flags
+                .split_whitespace()
+                .map(|w| w.trim_matches(['\'', '"']).to_string())
+                .collect();
+            (flagged(&flags, &["--name"]), brief.join("\n"))
+        }
+        _ => {
+            let parts = parts(command)?;
+            let mut calls = parts
+                .iter()
+                .filter(|p| p.words.starts_with(&KIT_HANDOFF.map(Into::into)));
+            let call = calls.next().filter(|_| calls.next().is_none())?;
+            (
+                flagged(&call.words, &["--name"]),
+                flagged(&call.words, &["--task"])?,
+            )
+        }
+    };
+    Some(Handoff {
+        name: name.unwrap_or_default(),
+        brief: brief.trim().to_string(),
+    })
+    .filter(|h| !h.brief.is_empty())
+}
+
 fn kit(words: &[String]) -> Option<(Verb, Vec<String>)> {
     const TOLD: [&str; 16] = [
         "--query",
@@ -468,6 +516,7 @@ fn kit(words: &[String]) -> Option<(Verb, Vec<String>)> {
             let own = inner.strip_prefix(&format!("{tool}_")).unwrap_or(inner);
             (title(&format!("{tool} {own}")), None)
         }
+        None if tool == "handoff" => ("Sidekick".into(), None),
         None => (title(tool), None),
     };
     let kind = match tool {

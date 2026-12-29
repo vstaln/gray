@@ -556,6 +556,33 @@ fn ruled(said: impl Into<SharedString>, ink: &Ink) -> AnyElement {
         .into_any_element()
 }
 
+fn switched(moved: &model::Moved, ink: &Ink) -> AnyElement {
+    let line = || div().flex_1().min_w(px(12.)).h(px(1.)).bg(ink.line);
+    h_flex()
+        .w_full()
+        .pt(px(4.))
+        .pb(px(18.))
+        .gap(px(12.))
+        .text_size(ink.size(13.))
+        .text_color(ink.mute)
+        .child(line())
+        .child(
+            v_flex()
+                .min_w_0()
+                .items_center()
+                .text_center()
+                .child(moved.said.clone())
+                .when(moved.cold > 0., |s| {
+                    s.child(div().text_color(ink.warn).child(format!(
+                        "Cold cache, {} tokens sent again",
+                        tokens(moved.cold)
+                    )))
+                }),
+        )
+        .child(line())
+        .into_any_element()
+}
+
 fn verb_icon(verb: Verb) -> GIcon {
     match verb {
         Verb::View => GIcon::File,
@@ -653,7 +680,7 @@ pub(crate) fn line_glyph(verb: Option<Verb>, title: &str, about: &str, ink: &Ink
         "loop" => GIcon::Refresh,
         "memory" | "skill" | "skills" => GIcon::Book,
         "monitor" | "schedule" => GIcon::Clock,
-        "narrow" | "subagent" => GIcon::Subagents,
+        "narrow" | "sidekick" | "subagent" => GIcon::Subagents,
         "mcp" => return logo("mcp"),
         "plugin" | "kit" => GIcon::Plug,
         "recall" | "ctx" => GIcon::Search,
@@ -1945,6 +1972,17 @@ impl Gray {
             Row::Item(t, i) => self.item(side, t, i, &ink, cx),
             Row::Foot(t) => self.foot(side, t, &ink, cx),
         };
+        let moved = match row {
+            Row::Item(t, 0) => conv.turns[t].moved.as_ref(),
+            _ => None,
+        };
+        let body = match moved {
+            Some(moved) => v_flex()
+                .child(switched(moved, &ink))
+                .child(body)
+                .into_any_element(),
+            None => body,
+        };
         let entering = self.entering(side, row, &ink);
         let toggled = self.toggled.as_ref();
         let unfolding = toggled
@@ -3139,6 +3177,9 @@ impl Gray {
                 } else {
                     spinner(ink.mute).into_any_element()
                 };
+                if let Some(handoff) = tool.handoff() {
+                    return self.handed((side, t, i), tool, handoff, ink, cx);
+                }
                 let subject = tool.subject();
                 let shell = tool.shell();
                 let input = tool.told();
@@ -3318,6 +3359,74 @@ impl Gray {
         }
     }
 
+    fn handed(
+        &self,
+        (side, t, i): (usize, usize, usize),
+        tool: &Tool,
+        handoff: crate::shell::Handoff,
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = |what: &str| SharedString::from(format!("{what}-{side}-{t}-{i}"));
+        let glyph = match (tool.done, tool.failed) {
+            (_, true) => Icon::new(GIcon::CircleX)
+                .size(px(14.))
+                .text_color(ink.del)
+                .into_any_element(),
+            (true, _) => Icon::new(GIcon::Subagents).size(px(14.)).into_any_element(),
+            _ => spinner(ink.mute).into_any_element(),
+        };
+        let title = match handoff.name.as_str() {
+            "" | "sidekick" => "Sidekick".to_string(),
+            name => format!("Sidekick {name}"),
+        };
+        let part = |label: &'static str, text: AnyElement| {
+            v_flex()
+                .min_w_0()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .text_size(ink.size(12.))
+                        .text_color(ink.mute)
+                        .child(label),
+                )
+                .child(text)
+        };
+        let soft = ink.text.blend(ink.mute.opacity(0.5));
+        let report = tool.said().trim();
+        let answer = match tool.failed {
+            true => ("Failed", ink.del),
+            false => ("Report", ink.text),
+        };
+        let detail = v_flex()
+            .px(px(14.))
+            .pt(px(10.))
+            .pb(px(14.))
+            .gap(px(14.))
+            .text_size(ink.size(14.))
+            .line_height(ink.size(22.))
+            .child(part(
+                "Brief",
+                prose(id("brief"), &handoff.brief, soft, None, cx).into_any_element(),
+            ))
+            .when(!report.is_empty(), |s| {
+                let said = prose(id("answer"), report, answer.1, None, cx);
+                s.child(part(answer.0, said.into_any_element()))
+            })
+            .into_any_element();
+        let summary = first_line(&handoff.brief);
+        self.step(
+            (side, t, i),
+            glyph,
+            title.into_any_element(),
+            summary,
+            Vec::new(),
+            detail,
+            ink,
+            cx,
+        )
+    }
+
     fn pictures(
         &self,
         (side, t, i): (usize, usize, usize),
@@ -3381,7 +3490,9 @@ impl Gray {
         let waiting = active_step && conv.ask.is_some();
         let spent = turn.spent(&[i]).filter(|s| !waiting && *s != summary);
         let spoken = matches!(kind, Kind::Relay { .. });
-        let boxed = spoken || matches!(kind, Kind::Report(report) if !report.event);
+        let boxed = spoken
+            || matches!(kind, Kind::Report(report) if !report.event)
+            || matches!(kind, Kind::Tool(tool) if tool.handoff().is_some());
         let summary = if open && spoken {
             String::new()
         } else {
@@ -3873,7 +3984,7 @@ impl Gray {
         )
     }
 
-    fn slot_name(slot: &Value) -> (String, String) {
+    pub(crate) fn slot_name(slot: &Value) -> (String, String) {
         let id = slot["value"].as_str().unwrap_or_default();
         let mut options = slot["options"].as_array().into_iter().flatten();
         let name = options

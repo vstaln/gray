@@ -22,10 +22,10 @@ const WINDOW: &str = "context_memory";
 const COMPACT_AT: &str = "compact_memory";
 const HUGE: f64 = 80_000.;
 
-fn named(model: &str) -> u64 {
+fn named(provider: &str, model: &str) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::hash::DefaultHasher::new();
-    model.hash(&mut hasher);
+    (provider, model).hash(&mut hasher);
     hasher.finish()
 }
 
@@ -153,9 +153,10 @@ impl Usage {
         let known = self.until.map(|until| until + Duration::from_secs(2));
         self.expire(history);
         if let Some(model) = history["model"].as_str()
+            && let Some(provider) = history["provider_id"].as_str()
             && (self.warm_for == 0 || self.until > known)
         {
-            self.warm_for = named(model);
+            self.warm_for = named(provider, model);
         }
         self.lapsed = history["cache_left_ms"].is_null();
     }
@@ -203,9 +204,9 @@ impl Usage {
         self.cached = told.then_some(read / used * 100.);
     }
 
-    pub fn step(&mut self, row: &Value, model: &str) {
+    pub fn step(&mut self, row: &Value, provider: &str, model: &str) {
         self.limits(row);
-        self.warm_for = named(model);
+        self.warm_for = named(provider, model);
         self.lapsed = false;
         self.renewed = 0;
         let usage = &row["usage"];
@@ -239,8 +240,15 @@ impl Usage {
         self.used / self.window
     }
 
-    pub fn cold(&self, model: &str) -> Option<String> {
-        let moved = self.warm_for != 0 && self.warm_for != named(model);
+    pub fn carried(&self) -> f64 {
+        match self.cached.is_some() || self.lapsed {
+            true => self.used,
+            false => 0.,
+        }
+    }
+
+    pub fn cold(&self, provider: &str, model: &str) -> Option<String> {
+        let moved = self.warm_for != 0 && self.warm_for != named(provider, model);
         let kept = self.cached.is_some() || self.lapsed;
         let cold = kept && (moved || self.left().is_none());
         let why = match moved {

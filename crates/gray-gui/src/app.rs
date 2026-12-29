@@ -135,6 +135,33 @@ fn lane_name(provider: &Value) -> String {
     name.strip_suffix(" subscription").unwrap_or(&name).into()
 }
 
+#[derive(Clone, PartialEq)]
+struct Lane {
+    provider: String,
+    model: String,
+    parts: Vec<Value>,
+}
+
+impl Lane {
+    fn of(conv: &Conv) -> Self {
+        let parts = conv.composite["slots"].as_array();
+        Self {
+            provider: conv.provider.clone(),
+            model: conv.model.clone(),
+            parts: parts.cloned().unwrap_or_default(),
+        }
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        let picked =
+            |lane: &Self| -> Vec<Value> { lane.parts.iter().map(|p| p["value"].clone()).collect() };
+        let known = !self.parts.is_empty() && !other.parts.is_empty();
+        self.model == other.model
+            && (self.provider == other.provider || self.provider.is_empty())
+            && (!known || picked(self) == picked(other))
+    }
+}
+
 const LIVE_ENGINES: usize = 4;
 const TYPING: Duration = Duration::from_secs(3);
 const SETTLE: Duration = Duration::from_millis(700);
@@ -316,6 +343,7 @@ pub struct Conv {
     pub loading: bool,
     pub model: String,
     pub provider: String,
+    lane: Option<Lane>,
     limits: String,
     pub account: Value,
     pub effort: String,
@@ -3031,6 +3059,7 @@ impl Gray {
                                     }
                                     model::still(&mut turns);
                                     conv.turns = turns;
+                                    conv.lane = Some(Lane::of(conv));
                                 }
                                 None => {
                                     conv.trouble = Some(text_of(&answers[0], "error"));
@@ -3529,6 +3558,7 @@ impl Gray {
             return;
         };
         let mut relist = false;
+        let mut moves = false;
         let mut writes = false;
         if let Some(id) = id
             && conv.session.as_deref() != Some(id)
@@ -3580,6 +3610,7 @@ impl Gray {
             },
             "turn_start" => {
                 conv.begin(&row);
+                moves = true;
                 if conv.halting {
                     conv.post("interrupt", json!({"type": "interrupt"}));
                 } else {
@@ -3626,10 +3657,11 @@ impl Gray {
                 }
             }
             "usage" => {
-                let model = conv.model.clone();
-                conv.usage.step(&row, &model);
+                conv.usage.step(&row, &conv.provider, &conv.model);
+                let told = conv.turn().moved.as_ref().is_some_and(|m| m.cold > 0.);
                 if let Some(said) = row["cache_miss"]["notice"].as_str()
                     && tells
+                    && !(told && said.starts_with(MOVED))
                 {
                     conv.turn().push(Kind::Notice {
                         level: Level::Warn,
@@ -3926,6 +3958,9 @@ impl Gray {
         }
         if writes {
             self.settle_code(key, window);
+        }
+        if moves {
+            self.mark_move(key);
         }
         if relist {
             self.refresh_sessions(cx);
@@ -5027,6 +5062,64 @@ impl Gray {
             })
             .map(lane_name)
             .unwrap_or_default()
+    }
+
+    fn lane_called(&self, lane: &Lane) -> (String, String) {
+        if !lane.parts.is_empty() {
+            let names: Vec<String> = lane
+                .parts
+                .iter()
+                .map(|slot| {
+                    let (_, name) = Self::slot_name(slot);
+                    name.strip_prefix("Claude ").unwrap_or(&name).to_string()
+                })
+                .collect();
+            return (format!("Fusion ({})", names.join(" + ")), String::new());
+        }
+        let provider = self.providers().find(|p| p["id"] == lane.provider.as_str());
+        let provider = provider.map(|p| text_of(p, "name")).unwrap_or_default();
+        (self.model_called(&lane.model, &lane.provider), provider)
+    }
+
+    fn mark_move(&mut self, key: usize) {
+        let Some(conv) = self.known(key) else {
+            return;
+        };
+        if self.subagent(conv).is_some() {
+            return;
+        }
+        let now = Lane::of(conv);
+        let was = conv.lane.clone().filter(|was| !was.same(&now));
+        let earlier = conv.turns.len() > 1;
+        let taken = conv.turns.last().is_none_or(|t| {
+            t.moved.is_some()
+                || matches!(t.items.first().map(|i| &i.kind), Some(Kind::Notice { text, .. })
+                    if text.starts_with(model::SWITCHED))
+        });
+        let moved = was.filter(|_| earlier && !taken).map(|was| {
+            let ((from, old), (to, new)) = (self.lane_called(&was), self.lane_called(&now));
+            let on = |model: String, provider: String| match old == new || provider.is_empty() {
+                true => model,
+                false => format!("{model} on {provider}"),
+            };
+            model::Moved {
+                said: format!(
+                    "Switched from {} to {}",
+                    on(from, old.clone()),
+                    on(to, new.clone())
+                ),
+                cold: conv.usage.carried(),
+            }
+        });
+        if let Some(conv) = self.by_key(key) {
+            conv.lane = Some(now);
+            if moved.is_some()
+                && let Some(turn) = conv.turns.last_mut()
+            {
+                turn.moved = moved;
+                crate::limits::moved(conv.session.as_deref(), turn);
+            }
+        }
     }
 
     pub fn model_name(&self, conv: &Conv) -> String {
@@ -6267,7 +6360,7 @@ impl Gray {
         if conv.running || !self.prefs.flag(&["warn_cold"], true) || self.subagent(conv).is_some() {
             return None;
         }
-        conv.usage.cold(&conv.model)
+        conv.usage.cold(&conv.provider, &conv.model)
     }
 
     fn holds_cold(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
@@ -7831,6 +7924,7 @@ impl Conv {
     }
 }
 
+const MOVED: &str = "Cache miss after model switch";
 const FRESH: &str = "✓ New conversation started";
 
 fn retry_reason(details: &str) -> String {
