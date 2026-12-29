@@ -277,7 +277,7 @@ impl Event {
             Event::ToolStart => ("tool_start", "`id`, `name`"),
             Event::ToolProgress => (
                 "tool_progress",
-                "`id`, `name`, `args_so_far` (~4K; not repeated once it is cut)",
+                "`id`, `name`, `args_so_far` (first ~128K chars; large drafts are throttled)",
             ),
             Event::ToolCall => ("tool_call", "`id`, `name`, `args`"),
             Event::ToolOutput => (
