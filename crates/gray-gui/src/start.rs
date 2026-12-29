@@ -197,6 +197,16 @@ impl Gray {
             .pt(ink.gap(8.))
             .gap(px(4.))
             .ml(px(-8.))
+            .flex_wrap()
+            .child(
+                Button::new("start-plugins")
+                    .ghost()
+                    .small()
+                    .label("Plugins")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.act(crate::app::Act::Tab(crate::app::Tab::Plugins), window, cx)
+                    })),
+            )
             .child(
                 Button::new("start-key")
                     .ghost()

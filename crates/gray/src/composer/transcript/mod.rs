@@ -802,6 +802,13 @@ pub(crate) fn split_synthetic_prompt(text: &str) -> (String, Vec<SyntheticNotice
             }
             continue;
         }
+        if line.starts_with(CRON_DELIVERY_MARKER) {
+            finish_report(&mut report, &mut notices);
+            in_notice = true;
+            captured = true;
+            notices.push(SyntheticNotice::Dim("Scheduled task".to_string()));
+            continue;
+        }
         if is_notice_marker(line) {
             finish_report(&mut report, &mut notices);
             in_notice = true;

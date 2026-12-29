@@ -483,12 +483,27 @@ impl Gray {
     pub fn subagent_line(&self, side: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ink = ink(cx);
         let mine = self.subagents(self.conv_at(side));
-        let busy = mine.iter().filter(|s| s.running).count();
-        if busy == 0 {
+        if mine.is_empty() {
             return None;
         }
-        let said = format!("{} working", counted(busy));
-        let line = h_flex()
+        let running: Vec<_> = mine.iter().filter(|s| s.running).collect();
+        let busy = running.len();
+        let said = match busy {
+            0 => format!("{} done", counted(mine.len())),
+            _ => {
+                let first = running[0];
+                let model = first.short_model();
+                let name = match model.is_empty() {
+                    true => first.name.clone(),
+                    false => format!("{} · {}", first.name, model),
+                };
+                match busy {
+                    1 => name,
+                    _ => format!("{name} +{} more", busy - 1),
+                }
+            }
+        };
+        let mut line = h_flex()
             .id(("subagents", side))
             .flex_none()
             .gap(px(8.))
@@ -497,9 +512,12 @@ impl Gray {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.at = side;
                 this.act(Act::Pick(Kinds::Subagents), window, cx)
-            }))
-            .child(view::spinner(ink.mute))
-            .child(said)
+            }));
+        if busy > 0 {
+            line = line.child(view::spinner(ink.mute));
+        }
+        line = line
+            .child(div().min_w_0().truncate().child(said))
             .child(Icon::new(GIcon::ChevronRight).size(px(12.)));
         Some(motion::risen(("subagents-in", side), line, ink.moves).into_any_element())
     }

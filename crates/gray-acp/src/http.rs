@@ -1,6 +1,8 @@
 use std::io::{Read, Write};
 use std::net::TcpStream;
 
+use serde_json::json;
+
 const MAX_HEAD: usize = 1 << 20;
 
 pub(crate) struct Request {
@@ -80,4 +82,14 @@ pub(crate) fn write_json(s: &mut TcpStream, code: u16, body: &[u8]) {
     let _ = s.write_all(head.as_bytes());
     let _ = s.write_all(body);
     let _ = s.flush();
+}
+
+pub(crate) fn refuse(s: &mut TcpStream, code: u16, message: &str) {
+    let kind = match code {
+        401 | 403 => "authentication_error",
+        ..500 => "invalid_request_error",
+        _ => "server_error",
+    };
+    let body = json!({"type": "error", "error": {"type": kind, "message": message}});
+    write_json(s, code, body.to_string().as_bytes());
 }

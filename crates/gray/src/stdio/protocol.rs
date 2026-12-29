@@ -89,7 +89,11 @@ impl Request {
                 "`requests`",
                 "take queued inputs back by the ids that sent them; `removed` lists the ones not used yet",
             ),
-            Request::Interrupt => ("interrupt", "—", "cancel the running turn, as SIGINT does"),
+            Request::Interrupt => (
+                "interrupt",
+                "`steer?`",
+                "cancel the running turn, as SIGINT does; optional `steer` is the id of a queued plain-text input and cancels only while that input is still queued",
+            ),
             Request::Approve => (
                 "approve",
                 "`ask_id`, `answers`",
@@ -214,6 +218,7 @@ pub(crate) enum Event {
     Usage,
     TurnUsage,
     Statuses,
+    Ghost,
     Cache,
     Steered,
     Compacting,
@@ -230,7 +235,7 @@ pub(crate) enum Event {
 }
 
 impl Event {
-    const ALL: [Event; 25] = [
+    const ALL: [Event; 26] = [
         Event::Hello,
         Event::TurnStart,
         Event::Text,
@@ -243,6 +248,7 @@ impl Event {
         Event::Usage,
         Event::TurnUsage,
         Event::Statuses,
+        Event::Ghost,
         Event::Cache,
         Event::Steered,
         Event::Compacting,
@@ -296,6 +302,10 @@ impl Event {
             Event::Statuses => (
                 "statuses",
                 "`statuses` = `{key: text}`, what plugins put in the status line; sent when one changes",
+            ),
+            Event::Ghost => (
+                "ghost",
+                "`text`, a plugin's guess at the next prompt, to offer while the input is empty; empty text withdraws it; stale once a turn starts",
             ),
             Event::Cache => (
                 "cache",

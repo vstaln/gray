@@ -83,9 +83,7 @@ fn git_file_diff(path: &Path, created: bool) -> Option<String> {
             return Some(text);
         }
     }
-    if created
-        && let Ok(raw) = read(path)
-    {
+    if created && let Ok(raw) = read(path) {
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())

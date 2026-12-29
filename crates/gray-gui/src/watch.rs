@@ -172,7 +172,7 @@ fn written(tool: &Tool) -> String {
 }
 
 fn edit_pairs(args: &serde_json::Value) -> Vec<(&str, &str)> {
-    let pair = |v: &serde_json::Value| -> Option<(&str, &str)> {
+    fn pair(v: &serde_json::Value) -> Option<(&str, &str)> {
         let old = ["Target", "old_string", "old_str"]
             .iter()
             .find_map(|k| v[*k].as_str());
@@ -183,7 +183,7 @@ fn edit_pairs(args: &serde_json::Value) -> Vec<(&str, &str)> {
             (Some(o), Some(n)) => Some((o, n)),
             _ => None,
         }
-    };
+    }
     if let Some(edits) = args["edits"]
         .as_array()
         .or_else(|| args["Edits"].as_array())
@@ -757,8 +757,8 @@ impl Gray {
                 .child(
                     Diff::new(&state)
                         .header_visible(false)
-                        .hunk_separator(DiffHunkSeparator::Simple)
-                        .soft_wrap(true)
+                        .hunk_separator(DiffHunkSeparator::LineInfo)
+                        .line_number(self.pane_width >= crate::changes::NUMBERED)
                         .border_0()
                         .bg(transparent_black())
                         .flex_1()

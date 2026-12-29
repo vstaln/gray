@@ -198,7 +198,7 @@ fn parts_with(command: &str, partial: bool) -> Option<Vec<Part>> {
             },
             '#' if word.is_none() => while chars.next_if(|c| *c != '\n').is_some() {},
             '`' => {
-                while let Some(ch) = chars.next() {
+                for ch in chars.by_ref() {
                     if ch == '`' {
                         break;
                     }
@@ -210,7 +210,7 @@ fn parts_with(command: &str, partial: bool) -> Option<Vec<Part>> {
                 word.get_or_insert_default().push('…');
             }
             '(' if word.as_ref().is_some_and(|w| w.ends_with('=')) => {
-                while let Some(ch) = chars.next() {
+                for ch in chars.by_ref() {
                     if ch == ')' {
                         break;
                     }
@@ -760,7 +760,6 @@ pub fn deeds(command: &str) -> Option<Deeds> {
 }
 
 pub struct Code {
-    pub verb: Verb,
     pub name: String,
     pub language: &'static str,
     pub text: String,
@@ -789,7 +788,6 @@ pub fn code(command: &str) -> Option<Code> {
             _ => return None,
         };
         Some(Code {
-            verb,
             name: listed(&what),
             language,
             text,

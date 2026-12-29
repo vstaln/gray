@@ -148,18 +148,7 @@ impl JsonlSessionStore {
     }
 
     pub async fn append(&self, id: &SessionId, msg: &Message) -> Result<SessionEntryId> {
-        self.append_with_usage_and_duration(id, msg, None, None)
-            .await
-    }
-
-    pub async fn append_with_usage_and_duration(
-        &self,
-        id: &SessionId,
-        msg: &Message,
-        usage: Option<gray_core::event::Usage>,
-        duration_ms: Option<u64>,
-    ) -> Result<SessionEntryId> {
-        self.append_batch(id, std::slice::from_ref(msg), usage, duration_ms, None)
+        self.append_with_usage_duration_and_context(id, msg, None, None, None)
             .await
     }
 
@@ -181,9 +170,15 @@ impl JsonlSessionStore {
         .await
     }
 
-    pub async fn append_many(&self, id: &SessionId, msgs: &[Message]) -> Result<()> {
+    pub async fn append_many(
+        &self,
+        id: &SessionId,
+        msgs: &[Message],
+        context_tokens: Option<usize>,
+    ) -> Result<()> {
         if !msgs.is_empty() {
-            self.append_batch(id, msgs, None, None, None).await?;
+            self.append_batch(id, msgs, None, None, context_tokens)
+                .await?;
         }
         Ok(())
     }
@@ -273,10 +268,10 @@ impl JsonlSessionStore {
         let now = now_millis();
         for (index, msg) in std::iter::once(&marker).chain(replacement).enumerate() {
             let boundary = index == 0;
-            let (timestamp, usage, duration_ms, context_tokens) = carry_key(msg)
+            let (timestamp, usage, duration_ms) = carry_key(msg)
                 .and_then(|k| carried.get_mut(&k)?.pop_front())
                 .filter(|_| !boundary)
-                .unwrap_or((now, None, None, None));
+                .unwrap_or((now, None, None));
             let entry = SessionEntry {
                 compaction_boundary: boundary,
                 entry_id: next_id,
@@ -285,7 +280,7 @@ impl JsonlSessionStore {
                 message: store_media(&self.media_dir(id), msg)?,
                 usage,
                 duration_ms,
-                context_tokens,
+                context_tokens: None,
             };
             serde_json::to_writer(&mut out, &entry)?;
             out.push(b'\n');

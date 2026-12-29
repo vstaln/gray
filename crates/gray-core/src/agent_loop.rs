@@ -272,7 +272,7 @@ fn terminal_error(e: ProviderError, retries: u8) -> CoreError {
             ..
         }
     ) {
-        return CoreError::from(e);
+        return e;
     }
     if retries >= MAX_TURN_RETRIES {
         return retry_give_up(&e.to_string(), retries, None);
@@ -282,7 +282,7 @@ fn terminal_error(e: ProviderError, retries: u8) -> CoreError {
             message: e.to_string(),
             resets_in: Some(resets_in),
         },
-        None => CoreError::from(e),
+        None => e,
     }
 }
 
@@ -818,7 +818,12 @@ impl Agent {
         let mut overflow_recovery_attempted = false;
 
         if let Some(hook) = self.checkpoint.clone() {
-            hook(&self.messages, self.history_revision()).await;
+            hook(
+                &self.messages,
+                self.history_revision(),
+                self.measured_context_tokens(),
+            )
+            .await;
         }
         self.gather_context().await;
 
@@ -861,7 +866,12 @@ impl Agent {
             }
 
             if let Some(hook) = self.checkpoint.clone() {
-                hook(&self.messages, self.history_revision()).await;
+                hook(
+                    &self.messages,
+                    self.history_revision(),
+                    self.measured_context_tokens(),
+                )
+                .await;
             }
 
             if self.prefix_rewrite_ok
@@ -1203,7 +1213,12 @@ impl Agent {
                             emit!(AgentEvent::MessageBoundary);
                             self.steps_completed = self.steps_completed.saturating_add(1);
                             if let Some(hook) = self.checkpoint.clone() {
-                                hook(&self.messages, self.history_revision()).await;
+                                hook(
+                                    &self.messages,
+                                    self.history_revision(),
+                                    self.measured_context_tokens(),
+                                )
+                                .await;
                             }
 
                             let steer = self.steer.as_ref().and_then(|steer| steer());
@@ -1679,7 +1694,12 @@ impl Agent {
             if !tool_uses.is_empty()
                 && let Some(hook) = self.checkpoint.clone()
             {
-                hook(&self.messages, self.history_revision()).await;
+                hook(
+                    &self.messages,
+                    self.history_revision(),
+                    self.measured_context_tokens(),
+                )
+                .await;
             }
 
             if tool_uses.is_empty() {

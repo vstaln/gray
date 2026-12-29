@@ -213,7 +213,7 @@ pub fn provider(id: &str, name: &str) -> Option<&'static str> {
 }
 
 fn fused(id: &str, name: &str) -> bool {
-    id == "gray-fusion" || name == "Fusion"
+    id == "gray-fusion" || matches!(name, "Fusion" | "Devin Fusion")
 }
 
 pub fn model(id: &str, name: &str, from: &str) -> Option<&'static str> {

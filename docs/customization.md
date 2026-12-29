@@ -115,6 +115,7 @@ alone.
 | `corners` | corner radius in px, 0 to 24 | `0` |
 | `lines` | divider lines between areas | `false` |
 | `width` | conversation column: `narrow`, `medium`, `wide`, `full` | `medium` |
+| `pictures` | the largest a picture in a chat is drawn: `small` (240 by 180), `medium` (400 by 300), `large` (640 by 480) or `full` (its own size, up to the width of the chat); a click opens it large | `medium` |
 | `thinking` | `hidden`, `folded` or `open` | `folded` |
 | `tools` | `hidden`, `folded` (one line for the turn), `listed` (one line for each tool) or `open` (each tool with its input and output); a failed tool shows even when hidden | `folded` |
 | `show.<name>` | show or hide one part of the window, see [Hiding parts of the window](#hiding-parts-of-the-window) | `true` |

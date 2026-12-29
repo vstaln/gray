@@ -116,11 +116,13 @@ impl Machines {
         let list: Map<String, Value> = list
             .map(|(name, m)| (name.clone(), json!(m.sessions)))
             .collect();
-        let mut saved = Map::new();
-        saved.insert("machines".into(), list.into());
-        saved.insert("place".into(), json!(self.place));
-        saved.insert("runs_on".into(), self.places.saved());
-        let _ = prefs::write_object(&file(), &saved);
+        let written = prefs::read_object(&file()).and_then(|mut saved| {
+            saved.insert("machines".into(), list.into());
+            saved.insert("place".into(), json!(self.place));
+            saved.insert("runs_on".into(), self.places.saved());
+            prefs::write_object(&file(), &saved)
+        });
+        prefs::settle(&file(), written);
     }
 
     pub fn show(&mut self, place: Option<String>) {
@@ -956,6 +958,14 @@ impl Gray {
                 conv.welcome(&row["hello"]);
                 if watched {
                     conv.trouble = trouble;
+                }
+                if conv.near() && conv.ready && conv.outbox.is_empty() {
+                    if !conv.pending.values().any(|k| *k == "status") {
+                        conv.post("status", json!({"type": "status"}));
+                    }
+                    if !conv.pending.values().any(|k| *k == "jobs") {
+                        conv.post("jobs", json!({"type": "jobs"}));
+                    }
                 }
                 self.sync(cx);
                 if let Some(side) = side.filter(|_| first) {

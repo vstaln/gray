@@ -975,25 +975,3 @@ pub fn dispatch_slash_command(
     };
     Some(json!({"prompt": prompt}))
 }
-
-pub fn load_cached_commands(path: &std::path::Path) -> Vec<SlashCommand> {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|t| serde_json::from_str::<Vec<SlashCommand>>(&t).ok())
-        .unwrap_or_default()
-}
-
-pub fn save_cached_commands(path: &std::path::Path, commands: &[SlashCommand]) {
-    if commands.is_empty() {
-        return;
-    }
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if let Ok(bytes) = serde_json::to_vec(commands) {
-        let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, bytes).is_ok() {
-            let _ = std::fs::rename(&tmp, path);
-        }
-    }
-}

@@ -62,15 +62,19 @@ impl PluginCredentialSource {
         )
     }
 
-    fn map_error(&self, error: ProviderRpcError) -> CredentialError {
+    fn map_error(&self, error: ProviderRpcError, account: &str) -> CredentialError {
         let identity = self.identity();
         match error {
             ProviderRpcError::Rpc(failure) => match failure.code.as_str() {
                 "invalid_grant" | "refresh_reuse" | "invalid_account" | "account_changed" => {
-                    if let Err(error) = self.store.remove(&self.auth_ref()) {
-                        return CredentialError::Store(error.to_string());
+                    match self.store.drop_account(&self.auth_ref(), account) {
+                        Err(error) => CredentialError::Store(error.to_string()),
+                        Ok(0) => CredentialError::ReauthRequired(identity),
+                        Ok(_) => CredentialError::Unavailable(format!(
+                            "{identity}: the sign-in for account {account} has ended, so Gray \
+                             removed it. Send again to use another account"
+                        )),
                     }
-                    CredentialError::ReauthRequired(identity)
                 }
                 "profile_mismatch" => {
                     CredentialError::Invalid(format!("{identity} profile binding changed"))
@@ -108,6 +112,7 @@ impl PluginCredentialSource {
     async fn rotate(
         &self,
         current: CredentialEnvelope,
+        account: &str,
     ) -> Result<CredentialMaterial, CredentialError> {
         let request = ProviderRefreshRequest {
             provider: self.installed.provider.id.clone(),
@@ -126,7 +131,7 @@ impl PluginCredentialSource {
                 if Self::is_transient(&error) && valid_lease(&current, 0).is_some() {
                     return Ok(current.credential.clone());
                 }
-                Err(self.map_error(error))
+                Err(self.map_error(error, account))
             }
         }
     }
@@ -206,7 +211,7 @@ impl PluginCredentialSource {
         {
             if valid_lease(&stored, 0).is_none() {
                 self.store
-                    .remove(&auth_ref)
+                    .drop_account(&auth_ref, &account_label)
                     .map_err(|e| CredentialError::Store(e.to_string()))?;
             }
             return Err(CredentialError::ReauthRequired(identity));
@@ -227,7 +232,7 @@ impl PluginCredentialSource {
             .serving_plugin(&auth_ref)
             .map_err(|e| CredentialError::Store(e.to_string()))?
             .ok_or_else(|| CredentialError::ReauthRequired(identity.clone()))?;
-        let next = self.rotate(current).await?;
+        let next = self.rotate(current, &current_label).await?;
         self.store
             .replace_plugin_if_bound(
                 &auth_ref,
@@ -289,7 +294,7 @@ impl PluginCredentialSource {
             gray_plugin::ProviderRpcError::Unavailable(message) => {
                 CredentialError::Unavailable(format!("{identity}: {message}"))
             }
-            other => self.map_error(other),
+            other => self.map_error(other, "default"),
         })?;
         if result.relay_url.trim().is_empty() || result.relay_token.trim().is_empty() {
             return Err(CredentialError::ReauthRequired(identity));

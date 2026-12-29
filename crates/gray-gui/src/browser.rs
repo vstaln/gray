@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use crate::b64;
 use crate::cdp::{Cdp, CdpMsg};
 use crate::icons::GIcon;
-use crate::prefs::{Prefs, read_object, write_object};
+use crate::prefs::{Prefs, read_object, settle, write_object};
 use crate::stage;
 use crate::theme::{ink, px};
 
@@ -820,9 +820,11 @@ impl Browser {
             return;
         }
         let path = remembered();
-        let mut saved = read_object(&path).unwrap_or_default();
-        saved.insert(self.folder.to_string_lossy().into_owned(), json!(self.url));
-        let _ = write_object(&path, &saved);
+        let written = read_object(&path).and_then(|mut saved| {
+            saved.insert(self.folder.to_string_lossy().into_owned(), json!(self.url));
+            write_object(&path, &saved)
+        });
+        settle(&path, written);
     }
 
     fn heard(&mut self, message: CdpMsg, window: &mut Window, cx: &mut Context<Self>) {

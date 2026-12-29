@@ -257,6 +257,14 @@ impl Usage {
         }
     }
 
+    pub fn used(&self) -> f64 {
+        self.used
+    }
+
+    pub fn cache_lapsed(&self) -> bool {
+        self.left().is_none()
+    }
+
     pub fn cold(&self, provider: &str, model: &str) -> Option<String> {
         let moved = self.warm_for != 0 && self.warm_for != named(provider, model);
         let kept = self.cached.is_some() || self.lapsed;
@@ -342,12 +350,12 @@ fn most(model: &str) -> Option<u64> {
             .copied()
             .filter(|size| *size > 0)
     };
-    let strip_variant = |name: &str| -> Option<&str> {
+    fn strip_variant(name: &str) -> Option<&str> {
         const SUFFIXES: &[&str] = &[
             "-none", "-minimal", "-low", "-medium", "-high", "-xhigh", "-max", "-fast",
         ];
         SUFFIXES.iter().find_map(|s| name.strip_suffix(s))
-    };
+    }
     let suffix = model.rsplit_once('/').map(|(_, name)| name);
     let candidates = [
         Some(model),
@@ -574,8 +582,8 @@ impl Gray {
         if kept.read(cx).is_none() {
             let state = cx.new(|_| {
                 SliderState::new()
-                    .min(low as f32)
                     .max(full as f32)
+                    .min(low as f32)
                     .step(1_000.)
                     .default_value(cur as f32)
             });
@@ -729,7 +737,10 @@ impl Gray {
                 .text_color(if scrubbing { ink.text } else { ink.mute })
                 .when(scrubbing, |s| s.bg(ink.frame))
                 .hover(|s| s.bg(ink.frame).text_color(ink.text))
-                .tooltip("Drag or scroll to adjust (Alt: 0.1k, Shift: 10k) · Click to type")
+                .tooltip(|window, cx| {
+                    Tooltip::new("Drag or scroll to adjust (Alt: 0.1k, Shift: 10k) · Click to type")
+                        .build(window, cx)
+                })
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |_, ev: &MouseDownEvent, _, cx| {

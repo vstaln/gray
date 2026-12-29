@@ -8,6 +8,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::Position;
 use gpui_kit::component::menu::DropdownMenu;
 use gpui_kit::component::{Icon, Sizable, h_flex};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::{Map, Value};
 
@@ -39,6 +40,7 @@ pub struct Job {
     child: Arc<Mutex<Child>>,
     stdin: Option<ChildStdin>,
     pub text: String,
+    hint: String,
     levels: Vec<usize>,
     dot: bool,
     ending: bool,
@@ -49,6 +51,7 @@ pub struct Job {
 
 enum Said {
     Line(String),
+    Send,
     Done(Result<String, String>),
 }
 
@@ -78,7 +81,8 @@ impl Drop for Job {
 
 impl Job {
     fn line(&mut self, line: &str) {
-        let text = line.split('\t').next().unwrap_or_default();
+        let (text, hint) = line.split_once('\t').unwrap_or((line, ""));
+        self.hint = hint.trim().into();
         let bar = |c: &char| ('\u{2581}'..='\u{2588}').contains(c);
         self.levels = text
             .chars()
@@ -201,6 +205,7 @@ impl Gray {
             .args(&action.argv[1..])
             .env("GRAY_ACTION_INSERT", "1")
             .env("GRAY_ACTION_PRESS", "1")
+            .env("GRAY_ACTION_SUBMIT", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -222,9 +227,15 @@ impl Gray {
         std::thread::spawn(move || {
             let mut last = String::new();
             let mut heard = String::new();
+            let mut send = false;
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
                 if let Some(text) = line.strip_prefix("insert\t") {
                     heard.push_str(text);
+                } else if line == "submit" {
+                    send = true;
+                    if tx.send_blocking(Said::Send).is_err() {
+                        return;
+                    }
                 } else if !line.trim().is_empty() {
                     last = line.trim().into();
                     if tx.send_blocking(Said::Line(line)).is_err() {
@@ -236,7 +247,8 @@ impl Gray {
             let _ = stdout.read_to_string(&mut out);
             heard.push_str(out.trim());
             let ended = waiting.lock().ok().and_then(|mut c| c.wait().ok());
-            let done = if ended.is_some_and(|s| s.success()) && (quiet || !heard.is_empty()) {
+            let done = if ended.is_some_and(|s| s.success()) && (quiet || send || !heard.is_empty())
+            {
                 Ok(heard)
             } else {
                 Err(last)
@@ -249,6 +261,13 @@ impl Gray {
                     Said::Line(line) => {
                         if let Some(job) = &mut this.job {
                             job.line(&line);
+                        }
+                        cx.notify();
+                    }
+                    Said::Send => {
+                        if let Some(job) = &mut this.job {
+                            job.submit = true;
+                            job.ending = true;
                         }
                         cx.notify();
                     }
@@ -276,6 +295,7 @@ impl Gray {
             child,
             stdin,
             text: String::new(),
+            hint: String::new(),
             levels: Vec::new(),
             dot: false,
             ending: quiet,
@@ -309,7 +329,7 @@ impl Gray {
             return;
         };
         let text = match said {
-            Ok(text) if text.is_empty() => return self.sync(cx),
+            Ok(text) if text.is_empty() && !job.submit => return self.sync(cx),
             Ok(text) => text,
             Err(problem) => {
                 let problem = if problem.is_empty() {
@@ -386,15 +406,17 @@ impl Gray {
         Some(menu.into_any_element())
     }
 
-    pub fn job_bar(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {
+    pub fn job_bar(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.job_side()? != side {
             return None;
         }
         let job = self.job.as_ref()?;
-        let count = job.levels.len().max(1) as f32;
+        let count = job.levels.len();
         let wave = job.levels.iter().enumerate().map(|(i, level)| {
-            let old = ((i as f32 + 0.5) / count * 2.4).min(1.);
-            let new = ((count - i as f32) / 5.).min(1.);
+            let fade = match count {
+                0 | 1 => 1.,
+                _ => 0.55 + 0.45 * i as f32 / (count - 1) as f32,
+            };
             let loud = (*level as f32 / 4.).min(1.);
             let tall = if *level == 0 {
                 2.
@@ -402,14 +424,27 @@ impl Gray {
                 3. + *level as f32 * 2.6
             };
             div()
-                .flex_none()
-                .w(px(2.))
-                .h(px(tall))
-                .rounded(px(1.))
-                .bg(ink.text.opacity((0.16 + 0.84 * loud) * old * new))
+                .flex_1()
+                .min_w(px(4.))
+                .h(px(28.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(2.))
+                        .h(px(tall))
+                        .rounded(px(1.))
+                        .bg(ink.text.opacity((0.30 + 0.70 * loud) * fade)),
+                )
         });
         let mark = if job.dot && !job.ending {
-            div().size(px(8.)).rounded(px(2.)).bg(ink.text).into_any_element()
+            div()
+                .size(px(8.))
+                .rounded(px(2.))
+                .bg(ink.text)
+                .into_any_element()
         } else {
             spinner(ink.mute).into_any_element()
         };
@@ -421,26 +456,44 @@ impl Gray {
                 .child(Icon::new(icon).size(px(17.)))
                 .tooltip(about)
         };
-        let mut bar = h_flex()
-            .p(px(8.))
-            .gap(px(8.))
-            .child(
-                h_flex()
-                    .flex_none()
-                    .size(px(28.))
-                    .justify_center()
-                    .child(mark),
-            )
-            .child(
+        let mut bar = h_flex().p(px(8.)).gap(px(8.)).child(
+            h_flex()
+                .flex_none()
+                .size(px(28.))
+                .justify_center()
+                .child(mark),
+        );
+        if job.levels.is_empty() {
+            bar = bar
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(ink.mute)
+                        .child(job.text.clone()),
+                )
+                .child(div().flex_1());
+        } else {
+            bar = bar.child(
                 h_flex()
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(72.))
                     .h(px(28.))
-                    .gap(px(2.))
                     .justify_end()
                     .overflow_hidden()
                     .children(wave),
-            )
+            );
+        }
+        if !job.ending && !job.hint.is_empty() {
+            bar = bar.child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(ink.mute)
+                    .child(job.hint.clone()),
+            );
+        }
+        bar = bar
             .child(
                 h_flex()
                     .flex_none()
@@ -448,13 +501,15 @@ impl Gray {
                     .when(job.dot && !job.ending, |s| {
                         s.child(div().size(px(6.)).rounded_full().bg(ink.del))
                     })
-                    .child(
-                        div()
-                            .min_w(px(36.))
-                            .text_right()
-                            .text_color(ink.mute)
-                            .child(job.text.clone()),
-                    ),
+                    .when(!job.levels.is_empty(), |s| {
+                        s.child(
+                            div()
+                                .min_w(px(36.))
+                                .text_right()
+                                .text_color(ink.mute)
+                                .child(job.text.clone()),
+                        )
+                    }),
             )
             .child(div().flex_none().w(px(1.)).h(px(16.)).bg(ink.line))
             .child(
@@ -484,6 +539,6 @@ impl Gray {
                         })),
                 );
         }
-        Some(bar)
+        Some(crate::motion::risen(("job-bar", side), bar, ink.moves).into_any_element())
     }
 }

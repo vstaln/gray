@@ -46,7 +46,7 @@ fn beat(window: &mut Window, cx: &mut App) {
     }
     cx.spawn(async move |cx| {
         cx.background_executor().timer(until_next(BEAT)).await;
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             cx.default_global::<Beats>().0.remove(&view);
             cx.notify(view);
         });

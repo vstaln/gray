@@ -495,8 +495,19 @@ pub(crate) fn spawn_key_watcher_with_typing(
                             let attached: Vec<std::path::PathBuf> =
                                 std::mem::take(&mut t.attachments);
 
+                            let steer = attached.is_empty()
+                                && matches!(
+                                    super::parse_command(&text),
+                                    super::ReplCommand::Prompt(_)
+                                );
                             crate::prompt_history::record(&mut t.history, &text, &attached);
                             t.queued_inputs.push_back((text, attached));
+                            if steer
+                                && let Some(executor) =
+                                    turn_locals.as_ref().and_then(|l| l.executor.as_ref())
+                            {
+                                executor.background_foreground_commands();
+                            }
                             t.textarea.set_text("");
                             t.pending_pastes.clear();
                             t.history_idx = None;

@@ -496,23 +496,25 @@ impl Gray {
         &self,
         name: String,
         pictures: Vec<Picture>,
-        (wide, tall): (f32, f32),
         ink: &Ink,
         cx: &mut Context<Self>,
     ) -> Div {
         let alone = pictures.len() == 1;
+        let (wide, tall) = ink.pictures;
+        let tile = (tall / 2.).min(240.);
         let mut out = h_flex().flex_wrap().items_start().gap(px(8.));
         for (n, Picture { path, size }) in pictures.iter().enumerate() {
             let fit = (wide / size.0).min(tall / size.1).min(1.);
             let (across, down, how) = match alone {
                 true => (size.0 * fit, size.1 * fit, ObjectFit::Contain),
-                false => (tall, tall, ObjectFit::Cover),
+                false => (tile, tile, ObjectFit::Cover),
             };
             let all = pictures.clone();
             out = out.child(picture_menu(
                 div()
                     .id(SharedString::from(format!("{name}-{n}")))
                     .flex_none()
+                    .max_w_full()
                     .overflow_hidden()
                     .rounded(ink.round)
                     .cursor_pointer()
@@ -524,6 +526,7 @@ impl Gray {
                         img(path.clone())
                             .w(px(across))
                             .h(px(down))
+                            .max_w_full()
                             .when(!alone, |s| s.aspect_square())
                             .object_fit(how)
                             .rounded(ink.round),

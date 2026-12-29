@@ -335,12 +335,8 @@ impl Gray {
                     if item.images.is_empty() {
                         return row;
                     }
-                    let room = match item.images.len() {
-                        1 => (380., 240.),
-                        _ => (190., 140.),
-                    };
                     let shown = lens::sized(&item.images);
-                    let shown = self.thumbnails(format!("insp-{idx}"), shown, room, &ink, cx);
+                    let shown = self.thumbnails(format!("insp-{idx}"), shown, &ink, cx);
                     v_flex()
                         .flex_none()
                         .gap(px(6.))

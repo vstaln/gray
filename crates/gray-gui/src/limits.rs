@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
@@ -9,8 +7,11 @@ use serde_json::{Value, json};
 use crate::accounts;
 use crate::app::{Act, Gray, Kinds};
 use crate::dither::{self, Moves, Paint};
+use crate::kept;
 use crate::model::{self, Hit, Kind, Level, Moved, SWITCHED, Turn};
 use crate::theme::{Ink, px};
+
+const KIND: &str = "limits";
 
 const HIT: [&str; 2] = [
     "\u{2717} Model limit reached",
@@ -98,10 +99,9 @@ pub fn took_over(session: Option<&str>, turns: &mut [Turn], said: &str) -> bool 
         level: Level::Info,
         text: format!("{SWITCHED}{}", name.trim_end().trim_end_matches('.')),
     };
-    if let Some((path, mut saved)) = session.and_then(kept) {
-        saved.retain(|row| row["at"] != turn || row["moved"].is_string());
-        write(path, &saved);
-    }
+    let mut saved: Vec<Value> = kept::load(KIND, session);
+    saved.retain(|row| row["at"] != turn || row["moved"].is_string());
+    kept::note(KIND, session, &saved);
     true
 }
 
@@ -123,11 +123,10 @@ pub fn go_on(session: Option<&str>, turns: &mut [Turn], next: &mut Turn) {
         return;
     };
     before.failed = false;
-    if let Some((path, mut saved)) = session.and_then(kept)
-        && let Kind::Notice { text, .. } = &switched.kind
-    {
+    if let Kind::Notice { text, .. } = &switched.kind {
+        let mut saved: Vec<Value> = kept::load(KIND, session);
         saved.push(json!({"at": next.started, "text": text}));
-        write(path, &saved);
+        kept::note(KIND, session, &saved);
     }
     next.items[0] = switched;
 }
@@ -140,19 +139,6 @@ pub fn counting(turns: &[Turn]) -> bool {
 }
 
 const NEAR_MS: u64 = 30_000;
-
-fn kept(session: &str) -> Option<(PathBuf, Vec<Value>)> {
-    if session.contains(['/', '\\', '.']) {
-        return None;
-    }
-    let path = crate::data_dir()
-        .join("limits")
-        .join(format!("{session}.json"));
-    let saved = std::fs::read(&path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
-    Some((path, saved.unwrap_or_default()))
-}
 
 fn said(turn: &Turn) -> Option<&String> {
     turn.items.iter().find_map(|i| match &i.kind {
@@ -176,24 +162,21 @@ pub fn note(turns: &mut [Turn], provider: &str) {
 }
 
 pub fn moved(session: Option<&str>, turn: &Turn) {
-    if let Some((path, mut saved)) = session.and_then(kept)
-        && let Some(moved) = &turn.moved
-    {
+    if let Some(moved) = &turn.moved {
+        let mut saved: Vec<Value> = kept::load(KIND, session);
         saved.push(json!({"at": turn.started, "moved": moved.said, "cold": moved.cold}));
-        write(path, &saved);
+        kept::note(KIND, session, &saved);
     }
 }
 
 pub fn remember(session: Option<&str>, turns: &[Turn]) {
-    let Some((path, mut saved)) = session.and_then(kept) else {
-        return;
-    };
     let Some((turn, text)) = turns.iter().rev().take(2).find_map(|t| Some((t, said(t)?))) else {
         return;
     };
     let duration = turn
         .duration
         .unwrap_or_else(|| model::now().saturating_sub(turn.started));
+    let mut saved: Vec<Value> = kept::load(KIND, session);
     saved.retain(|row| row["at"] != turn.started || row["moved"].is_string());
     let mut row = json!({"at": turn.started, "duration": duration, "text": text});
     if let Some(hit) = &turn.limited {
@@ -201,23 +184,11 @@ pub fn remember(session: Option<&str>, turns: &[Turn]) {
         row["back"] = json!(hit.back);
     }
     saved.push(row);
-    write(path, &saved);
-}
-
-fn write(path: PathBuf, saved: &[Value]) {
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    if let Ok(bytes) = serde_json::to_vec(saved) {
-        let _ = std::fs::write(path, bytes);
-    }
+    kept::note(KIND, session, &saved);
 }
 
 pub fn restore(session: Option<&str>, turns: &mut [Turn]) {
-    let Some((_, saved)) = session.and_then(kept) else {
-        return;
-    };
-    for row in saved {
+    for row in kept::load::<Vec<Value>>(KIND, session) {
         if let (Some(at), Some(said)) = (row["at"].as_u64(), row["moved"].as_str()) {
             let near = turns
                 .iter_mut()
@@ -261,7 +232,7 @@ pub fn restore(session: Option<&str>, turns: &mut [Turn]) {
     }
 }
 
-fn clock(at: u64) -> Option<String> {
+pub fn clock(at: u64) -> Option<String> {
     let at = chrono::DateTime::from_timestamp(at as i64, 0)?.with_timezone(&chrono::Local);
     let far = at.signed_duration_since(chrono::Local::now()).num_hours() >= 24;
     let shown = match far {

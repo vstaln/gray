@@ -357,7 +357,7 @@ pub(crate) async fn run_prompt_turn(
         let (done, failed) = (checkpointed.clone(), checkpoint_failed.clone());
         let saved = saved_revision.clone();
         agent.set_checkpoint(Some(std::sync::Arc::new(
-            move |msgs: &[Message], rev: u64| {
+            move |msgs: &[Message], rev: u64, context: Option<usize>| {
                 use std::sync::atomic::Ordering::Relaxed;
                 let rewritten = rev != saved.load(Relaxed);
                 let from = if rewritten { 0 } else { done.load(Relaxed) };
@@ -383,7 +383,7 @@ pub(crate) async fn run_prompt_turn(
                         }
                         return;
                     }
-                    match store.append_many(&sid, &fresh).await {
+                    match store.append_many(&sid, &fresh, context).await {
                         Ok(()) => {
                             done.fetch_add(fresh.len(), Relaxed);
                         }

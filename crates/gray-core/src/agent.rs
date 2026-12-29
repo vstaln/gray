@@ -9,75 +9,9 @@ use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use crate::error::CoreError;
+pub use crate::error::CoreError as ProviderError;
 use crate::event::{StreamEvent, Usage};
 use crate::message::ChatRequest;
-
-#[derive(Debug, thiserror::Error)]
-pub enum ProviderError {
-    #[error("rate limited: {0}")]
-    RateLimited(String),
-    #[error("auth failed: {0}")]
-    Auth(String),
-    #[error("quota exhausted: {message}")]
-    Quota {
-        message: String,
-        resets_in: Option<Duration>,
-    },
-    #[error("bad request: {0}")]
-    BadRequest(String),
-    #[error("context exhausted — start /new or compact: {0}")]
-    ContextOverflow(String),
-    #[error("connection failed: {0}")]
-    Connection(String),
-    #[error("request timed out: {0}")]
-    Timeout(String),
-    #[error("server error: {0}")]
-    ServerError(String),
-    #[error("stream broken: {0}")]
-    Stream(String),
-
-    #[error("budget exhausted: {0}")]
-    BudgetExhausted(String),
-
-    #[error("{class}")]
-    Detailed {
-        class: Box<ProviderError>,
-        detail: Box<crate::error::ProviderDetail>,
-    },
-}
-
-impl ProviderError {
-    pub fn class(&self) -> &ProviderError {
-        let mut cur = self;
-        while let Self::Detailed { class, .. } = cur {
-            cur = class;
-        }
-        cur
-    }
-
-    pub fn detail(&self) -> Option<&crate::error::ProviderDetail> {
-        if let Self::Detailed { detail, .. } = self {
-            Some(detail.as_ref())
-        } else {
-            None
-        }
-    }
-
-    pub fn should_compress(&self) -> bool {
-        matches!(self.class(), Self::ContextOverflow(_))
-    }
-
-    pub fn retryable(&self) -> bool {
-        matches!(
-            self.class(),
-            Self::RateLimited(_)
-                | Self::ServerError(_)
-                | Self::Stream(_)
-                | Self::Connection(_)
-                | Self::Timeout(_)
-        )
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolOutput {
@@ -125,23 +59,15 @@ impl ToolOutput {
     }
     pub fn error(content: impl Into<String>) -> Self {
         Self {
-            content: content.into(),
             is_error: true,
-            images: Vec::new(),
-            media: Vec::new(),
-            usage: None,
-            elapsed_ms: None,
+            ..Self::ok(content)
         }
     }
 
     pub fn image(content: impl Into<String>, media_type: String, data: String) -> Self {
         Self {
-            content: content.into(),
-            is_error: false,
             images: vec![AttachedImage { media_type, data }],
-            media: Vec::new(),
-            usage: None,
-            elapsed_ms: None,
+            ..Self::ok(content)
         }
     }
 
@@ -212,7 +138,11 @@ pub trait Provider: Send + Sync {
 pub type SteerHook = std::sync::Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
 pub type CheckpointHook = std::sync::Arc<
-    dyn Fn(&[Message], u64) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
+    dyn Fn(
+            &[Message],
+            u64,
+            Option<usize>,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
         + Send
         + Sync,
 >;
@@ -750,27 +680,6 @@ pub trait PluginHooks: Send + Sync {
 
     fn is_global(&self) -> bool {
         false
-    }
-}
-
-impl From<ProviderError> for CoreError {
-    fn from(e: ProviderError) -> Self {
-        match e {
-            ProviderError::RateLimited(msg) => CoreError::RateLimited(msg),
-            ProviderError::Auth(msg) => CoreError::Auth(msg),
-            ProviderError::Quota { message, resets_in } => CoreError::Quota { message, resets_in },
-            ProviderError::BadRequest(msg) => CoreError::BadRequest(msg),
-            ProviderError::ContextOverflow(msg) => CoreError::ContextOverflow(msg),
-            ProviderError::Connection(msg) => CoreError::Connection(msg),
-            ProviderError::Timeout(msg) => CoreError::Timeout(msg),
-            ProviderError::ServerError(msg) => CoreError::ServerError(msg),
-            ProviderError::Stream(msg) => CoreError::Stream(msg),
-            ProviderError::BudgetExhausted(msg) => CoreError::BudgetExhausted(msg),
-            ProviderError::Detailed { class, detail } => CoreError::Detailed {
-                class: Box::new((*class).into()),
-                detail,
-            },
-        }
     }
 }
 

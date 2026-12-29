@@ -117,6 +117,18 @@ impl State {
                 }
             }
         }
+        if row["type"] == "interrupt" && !row["steer"].is_null() && row.get("steer").is_some() {
+            let wanted = row["steer"].clone();
+            let known = self
+                .owners
+                .iter()
+                .find(|(_, owner)| matches!(owner, Owner::Client(c, i, _) if *c == client && *i == wanted))
+                .map(|(ours, _)| *ours);
+            row["steer"] = match known {
+                Some(ours) => json!(ours),
+                None => Value::Null,
+            };
+        }
         row["id"] = json!(self.count);
         let ask = row["ask_id"].as_u64().filter(|_| row["type"] == "approve");
         self.owners
@@ -146,6 +158,9 @@ impl State {
             "account",
             "base_url",
             "context_window",
+            "composite",
+            "fast",
+            "limits_key",
         ] {
             if let Some(value) = from.get(key) {
                 hello[key] = value.clone();

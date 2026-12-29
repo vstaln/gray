@@ -16,6 +16,7 @@ pub(super) enum SessionFileRead {
 
 const SYNTHETIC_USER_PREFIXES: &[&str] = &[
     crate::composer::transcript::CONTEXT_UPDATE_MARKER,
+    crate::composer::transcript::CRON_DELIVERY_MARKER,
     "<system-reminder>",
     crate::composer::transcript::SUBAGENT_DONE_MARKER,
     crate::composer::transcript::MONITOR_OPEN,

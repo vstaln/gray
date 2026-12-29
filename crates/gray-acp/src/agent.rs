@@ -11,7 +11,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde_json::{Value, json};
 
-use crate::http::{read_request, write_json};
+use crate::http::{read_request, refuse, write_json};
 use crate::relay::client_gone;
 
 const HEADER_GRACE: Duration = Duration::from_secs(20);
@@ -338,15 +338,6 @@ fn send(stream: &mut TcpStream, streaming: &mut bool, bytes: &[u8]) -> std::io::
         )?;
     }
     stream.write_all(bytes)
-}
-
-fn refuse(stream: &mut TcpStream, code: u16, message: &str) {
-    let kind = match code {
-        401 | 403 => "authentication_error",
-        _ => "invalid_request_error",
-    };
-    let body = json!({"type": "error", "error": {"type": kind, "message": message}});
-    write_json(stream, code, body.to_string().as_bytes());
 }
 
 #[derive(Clone, Default)]

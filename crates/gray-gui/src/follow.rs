@@ -15,6 +15,7 @@ use crate::{engine, prefs};
 const EVERY: Duration = Duration::from_millis(700);
 const QUIET: Duration = Duration::from_secs(2);
 const HEARD: Duration = Duration::from_secs(3);
+pub const APART: Duration = Duration::from_secs(20);
 pub const LINGER: u64 = 20_000;
 const FROM: &str = "Gray window";
 const MISSING: &str = "install plugin gateway";
@@ -33,6 +34,7 @@ struct Look {
     session: String,
     sight: Sight,
     fates: Vec<(String, Fate)>,
+    ours: bool,
 }
 
 pub fn last_line(said: &[u8]) -> Option<String> {
@@ -126,6 +128,15 @@ impl Gray {
         })
     }
 
+    fn can_join(&self, key: usize) -> bool {
+        engine::lasting()
+            && self.known(key).is_some_and(|conv| {
+                conv.queued.is_empty()
+                    && self.subagent(conv).is_none()
+                    && conv.session.as_deref().is_some_and(live::served)
+            })
+    }
+
     pub fn refuse(
         &self,
         key: usize,
@@ -136,7 +147,7 @@ impl Gray {
         if self.adrift(key, window, cx) {
             return true;
         }
-        let held = self.held_elsewhere(key);
+        let held = self.held_elsewhere(key) && !self.can_join(key);
         if let Some(id) = self.known(key).and_then(|c| c.session.as_ref())
             && held
         {
@@ -271,9 +282,20 @@ impl Gray {
                             session,
                             sight,
                             fates,
+                            ours: false,
                         }
                     };
-                    wanted.into_iter().map(look).collect::<Vec<_>>()
+                    let mut looks: Vec<Look> = wanted.into_iter().map(look).collect();
+                    let served = |l: &Look| {
+                        l.sight.working.is_some() && live::place(&l.session) == live::WINDOW
+                    };
+                    if engine::lasting() && looks.iter().any(served) {
+                        let held = crate::remote::held();
+                        for look in &mut looks {
+                            look.ours = held.iter().any(|(id, _)| *id == look.session);
+                        }
+                    }
+                    looks
                 });
                 let looks = looks.await;
                 let sights: Vec<(usize, Sight)> =
@@ -319,7 +341,13 @@ impl Gray {
     fn notice_look(&mut self, look: Look, window: &mut Window, cx: &mut Context<Self>) {
         let held = look.sight.working.is_some();
         let idle = look.sight.working != Some(true);
-        let Some(conv) = self.by_key(look.key).filter(|c| !c.live()) else {
+        if self.known(look.key).is_none_or(Conv::live) {
+            return;
+        }
+        if look.ours && self.may_rejoin(look.key) {
+            return self.join_chat(look.key, cx);
+        }
+        let Some(conv) = self.by_key(look.key) else {
             return;
         };
         let before = conv.queued.len();
@@ -360,6 +388,14 @@ impl Gray {
         if moved {
             self.sync(cx);
         }
+    }
+
+    fn may_rejoin(&self, key: usize) -> bool {
+        self.known(key).is_some_and(|conv| {
+            conv.queued.is_empty()
+                && conv.apart_until.is_none_or(|until| Instant::now() >= until)
+                && self.subagent(conv).is_none()
+        })
     }
 
     pub fn see(&mut self, session: &str, working: Option<bool>, cx: &mut Context<Self>) {

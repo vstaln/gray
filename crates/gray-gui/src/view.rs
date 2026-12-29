@@ -180,6 +180,7 @@ fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, cwd: Option<&Path>, 
     }
     let style = reading(&ink, cx)
         .with_paragraph_gap(rems(1.))
+        .with_image_room(gpui_kit::size(px(ink.pictures.0), px(ink.pictures.1)))
         .with_heading(move |level| {
             let size = heads[usize::from(level.clamp(1, 4)) - 1];
             StyleRefinement::default().text_size(size)
@@ -602,7 +603,7 @@ fn switched(moved: &model::Moved, ink: &Ink) -> AnyElement {
                 .child(moved.said.clone())
                 .when(moved.cold > 0., |s| {
                     s.child(div().text_color(ink.warn).child(format!(
-                        "Cold cache, {} tokens sent again",
+                        "Up to {} tokens may need to be sent again",
                         tokens(moved.cold)
                     )))
                 }),
@@ -2147,6 +2148,7 @@ impl Gray {
                 Some(Relay::Sent(_)) => "Delivered",
                 Some(_) => "Queued",
                 None if !conv.running => "Queued",
+                None if conv.jumping && (prompt.sent || prompt.command) => "Sending",
                 None if prompt.sent => "Next step",
                 None => "After this turn",
             };
@@ -2749,8 +2751,8 @@ impl Gray {
                                 } else {
                                     "Bookmark turn"
                                 })
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.toggle_bookmark(side, t, cx)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.toggle_bookmark(side, t, window, cx)
                                 })),
                         )
                 })
@@ -3499,28 +3501,14 @@ impl Gray {
         ink: &Ink,
         cx: &mut Context<Self>,
     ) -> Div {
-        let room = match images.len() {
-            1 => (440., 280.),
-            _ => (210., 150.),
-        };
-        self.thumbnails(
-            format!("seen-{side}-{t}-{i}"),
-            images.to_vec(),
-            room,
-            ink,
-            cx,
-        )
-        .pl(px(24.))
-        .pt(px(4.))
-        .pb(px(8.))
+        self.thumbnails(format!("seen-{side}-{t}-{i}"), images.to_vec(), ink, cx)
+            .pl(px(24.))
+            .pt(px(4.))
+            .pb(px(8.))
     }
 
     fn sent(&self, name: String, files: &[PathBuf], ink: &Ink, cx: &mut Context<Self>) -> Div {
-        let room = match files.len() {
-            1 => (440., 320.),
-            _ => (260., 200.),
-        };
-        self.thumbnails(name, lens::sized(files), room, ink, cx)
+        self.thumbnails(name, lens::sized(files), ink, cx)
     }
 
     fn to_background(&self, side: usize, cx: &mut Context<Self>) -> Button {
@@ -3986,6 +3974,21 @@ impl Gray {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let ring = cx.theme().ring;
+        let entering = kind == Kinds::Models && self.conv_at(id.1).pending_pick.is_some();
+        let text: AnyElement = if entering && ink.moves {
+            div()
+                .min_w_0()
+                .truncate()
+                .child(label)
+                .with_animation(
+                    SharedString::from(format!("chip-next-{}-{}", id.0, id.1)),
+                    Animation::new(motion::QUICK),
+                    |s, along| s.opacity(along).left(px(5. * (1. - along))),
+                )
+                .into_any_element()
+        } else {
+            div().min_w_0().truncate().child(label).into_any_element()
+        };
         div()
             .id(id)
             .h(ink.row(28.))
@@ -4005,7 +4008,7 @@ impl Gray {
             .cursor_pointer()
             .hover(|s| s.bg(ink.hover).text_color(ink.text))
             .children(logo)
-            .child(div().min_w_0().truncate().child(label))
+            .child(text)
             .on_click(cx.listener(move |this, _, window, cx| this.open_picker(kind, window, cx)))
     }
 
@@ -4075,32 +4078,95 @@ impl Gray {
         if slots.is_empty() {
             return None;
         }
-        let mut logos = h_flex().flex_none().gap(px(4.));
-        let (mut short, mut told) = (Vec::new(), Vec::new());
+        let active_key = conv
+            .turns
+            .last()
+            .and_then(|turn| turn.active_sidekick())
+            .map(|sidekick| if sidekick { "sidekick" } else { "lead" });
+        let mut names = h_flex().min_w_0().gap(px(5.));
+        let mut told = Vec::new();
         for (i, slot) in slots.iter().enumerate() {
             let (id, name) = Self::slot_name(slot);
             let raw = id.split_once(':').map_or(id.as_str(), |(_, m)| m);
-            logos = logos.child(brands::logo(brands::model(raw, &name, ""), 14., ink));
-            short.push(name.strip_prefix("Claude ").unwrap_or(&name).to_string());
+            let short = name.strip_prefix("Claude ").unwrap_or(&name).to_string();
             let label = slot["label"].as_str().unwrap_or_default();
             let from = self.slot_provider(conv, i, &id);
             told.push(match from.is_empty() {
                 true => format!("{label}: {name}"),
                 false => format!("{label}: {name} ({from})"),
             });
+            if i > 0 {
+                names = names.child(div().flex_none().text_color(ink.mute).child("·"));
+            }
+            let role = slot["key"].as_str().unwrap_or_default();
+            let emphasized = active_key.is_some_and(|active| slot["key"].as_str() == Some(active));
+            let known = matches!(role, "lead" | "sidekick");
+            let dimmed = active_key.is_some() && known && !emphasized;
+            let mut group = h_flex()
+                .min_w_0()
+                .gap(px(4.))
+                .child(brands::logo(brands::model(raw, &name, ""), 14., ink))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(if emphasized { ink.text } else { ink.mute })
+                        .child(short),
+                );
+            if dimmed {
+                group = group.opacity(0.6);
+            }
+            let group: AnyElement = if emphasized && ink.moves {
+                group
+                    .with_animation(
+                        SharedString::from(format!("slot-active-{side}-{role}")),
+                        Animation::new(motion::QUICK),
+                        |s, along| s.opacity(0.6 + 0.4 * along),
+                    )
+                    .into_any_element()
+            } else {
+                group.into_any_element()
+            };
+            let group = div()
+                .id(SharedString::from(format!("slot-role-{side}-{i}")))
+                .flex_shrink_1()
+                .min_w_0()
+                .child(group)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.at = side;
+                    this.open_picker(Kinds::Part(i), window, cx)
+                }));
+            names = names.child(group);
         }
         let open = match self.picker.as_ref().map(|p| p.kind) {
             Some(Kinds::Part(at)) => Kinds::Part(at),
             _ => Kinds::Part(0),
         };
-        let chip = self.chip(
-            ("part", side),
-            Some(logos.into_any_element()),
-            short.join(" + "),
-            Kinds::Part(0),
-            ink,
-            cx,
-        );
+        let ring = cx.theme().ring;
+        let chip = div()
+            .id(("part", side))
+            .h(ink.row(28.))
+            .flex_shrink_1()
+            .min_w_0()
+            .max_w(px(300.))
+            .overflow_hidden()
+            .px(px(8.))
+            .tab_index(0)
+            .border_1()
+            .border_color(transparent_black())
+            .focus_visible(|s| s.border_color(ring))
+            .flex()
+            .items_center()
+            .rounded(ink.round)
+            .text_color(ink.mute)
+            .cursor_pointer()
+            .hover(|s| s.bg(ink.hover))
+            .child(names)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.at = side;
+                this.open_picker(Kinds::Part(0), window, cx)
+            }));
         Some(
             div()
                 .relative()
@@ -4167,6 +4233,7 @@ impl Gray {
                 )
                 .on_click(cx.listener(move |this, _, window, cx| {
                     if i != on {
+                        this.at = side;
                         this.open_picker(Kinds::Part(i), window, cx)
                     }
                 }))
@@ -4214,17 +4281,28 @@ impl Gray {
                 _ if id.starts_with(MIXED) => brands::logo(brands::model("", &name, ""), 15., ink),
                 _ => brands::logo(brands::provider(&id, &name), 15., ink),
             };
-            let gone = (kind == Kinds::Models && self.removable(&id))
-                .then(|| (cx.weak_entity(), id.clone()));
+            let mates = self.lane_mates(&id);
+            let gone: Vec<(String, String)> = mates
+                .iter()
+                .map(|p| (text_of(p, "id"), text_of(p, "name")))
+                .filter(|(id, _)| kind == Kinds::Models && self.removable(id))
+                .map(|(id, name)| match mates.len() {
+                    1 => (id, "Disconnect".to_string()),
+                    _ => (id, format!("Disconnect {name}")),
+                })
+                .collect();
+            let gone = (!gone.is_empty()).then(|| (cx.weak_entity(), gone));
             let row = lane_row(("lane", i), here, logo, name.clone(), ink)
                 .when(snug, |s| s.tooltip(whole(name)))
                 .on_click(
                     cx.listener(move |this, _, window, cx| this.show_lane(id.clone(), window, cx)),
                 );
             match gone {
-                Some((me, id)) => row
+                Some((me, gone)) => row
                     .context_menu(move |menu, _, _| {
-                        menu.item(choice(&me, "Disconnect", Act::Disconnect(id.clone())))
+                        gone.iter().fold(menu, |menu, (id, said)| {
+                            menu.item(choice(&me, said.clone(), Act::Disconnect(id.clone())))
+                        })
                     })
                     .into_any_element(),
                 None => row.into_any_element(),
@@ -4713,8 +4791,13 @@ impl Gray {
                             .when(
                                 tuned && !conv.model.is_empty() && self.prefs.shows("model"),
                                 |s| {
-                                    let name = self.model_name(conv);
-                                    let brand = brands::serving(&conv.model, &name, &conv.provider);
+                                    let current = self.model_name(conv);
+                                    let brand =
+                                        brands::serving(&conv.model, &current, &conv.provider);
+                                    let name = match conv.pending_pick.as_ref() {
+                                        Some(next) => format!("Next: {next} · {current}"),
+                                        None => current,
+                                    };
                                     let logo = brands::logo(brand, 14., &ink);
                                     s.child(self.chip(
                                         ("model", side),
@@ -4815,7 +4898,9 @@ impl Gray {
                 }
             };
         }
-        let bar = self.job_bar(side, &ink, cx).unwrap_or(bar);
+        let bar = self
+            .job_bar(side, &ink, cx)
+            .unwrap_or_else(|| bar.into_any_element());
         let inline = self.at == side
             && self
                 .picker
@@ -5748,8 +5833,10 @@ impl Gray {
                 .flex()
                 .items_center()
                 .justify_center()
+                .min_h_0()
+                .px(px(32.))
                 .text_color(ink.mute)
-                .child(said)
+                .child(div().max_w(px(320.)).min_w_0().text_center().child(said))
                 .into_any_element()
         };
         let file = self
@@ -5853,8 +5940,8 @@ impl Gray {
                             .into_any_element(),
                         Shown::Diff(state) => Diff::new(state)
                             .header_visible(false)
-                            .hunk_separator(gpui_kit::component::diff::DiffHunkSeparator::Simple)
-                            .soft_wrap(true)
+                            .hunk_separator(gpui_kit::component::diff::DiffHunkSeparator::LineInfo)
+                            .line_number(self.pane_width >= crate::changes::NUMBERED)
                             .border_0()
                             .bg(gpui_kit::transparent_black())
                             .flex_1()
@@ -5876,7 +5963,12 @@ impl Gray {
                     Some(state) => self.changes_body(state, window, cx),
                     None => note(self.no_changes()),
                 };
-                (self.changes_title(cx), body)
+                let body = v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .children(self.changes_bar(cx))
+                    .child(body);
+                (div(), body.into_any_element())
             }
         };
         let is_md_file = file.as_ref().is_some_and(|p| {
@@ -5930,10 +6022,10 @@ impl Gray {
             };
             tabs = tabs.child(canvas_tab(label.into(), id == own, Act::Pane(own), cx));
         }
-        let title = h_flex().gap(px(12.)).child(tabs).child(match id {
-            "changes" => title.flex_none().ml_auto(),
-            _ => title.flex_1().min_w_0().overflow_hidden(),
-        });
+        let title = h_flex()
+            .gap(px(12.))
+            .child(tabs)
+            .child(title.flex_1().min_w_0().overflow_hidden());
         v_flex()
             .size_full()
             .child(
@@ -6311,6 +6403,7 @@ impl Render for Gray {
             window.request_animation_frame();
         }
         self.settle_tabs(window, cx);
+        self.settle_ghosts(window, cx);
         let bare = self.uncovered();
         let page = self.home && self.settings.is_none() && self.pages.open.is_some();
         let art = (bare || !page && self.prefs.art_in_chats())
@@ -6377,7 +6470,7 @@ impl Render for Gray {
                     cx.stop_propagation();
                 } else if this.picker.is_some() {
                     this.complete(window, cx);
-                } else {
+                } else if !this.take_ghost(window, cx) {
                     window.focus_next(cx);
                 }
             }))

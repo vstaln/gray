@@ -20,6 +20,8 @@ use crate::projects::{self, Repo};
 use crate::theme::{ink, px};
 use crate::{flash, remote, worktree};
 
+pub const NUMBERED: f32 = 520.;
+
 pub struct Note {
     path: String,
     lines: String,
@@ -279,7 +281,7 @@ impl Gray {
         match (answered, self.review.turn) {
             (false, _) => "",
             _ if !far && self.review.repos.is_empty() => {
-                "These files are not in a git project, so changes cannot be shown"
+                "This folder is not a git project, so there are no changes to show."
             }
             (true, true) => "No changes this turn",
             (true, false) => "No uncommitted changes",
@@ -483,7 +485,7 @@ impl Gray {
         self.sync(cx);
     }
 
-    pub fn changes_title(&self, cx: &mut Context<Self>) -> Div {
+    pub fn changes_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
         let ink = ink(cx);
         let tab = |id: &'static str, title: &'static str, turn: bool, cx: &mut Context<Self>| {
             let on = self.review.turn == turn;
@@ -507,17 +509,23 @@ impl Gray {
             .last()
             .is_some_and(|t| t.changed() > 0);
         if !many && !edited && !self.review.turn && !self.no_changes().is_empty() {
-            return div();
+            return None;
         }
-        h_flex()
-            .min_w_0()
-            .justify_end()
-            .text_size(ink.size(13.))
-            .gap(px(14.))
-            .children(first)
-            .child(tab("scope-all", "Uncommitted", false, cx))
-            .when(own, |s| s.child(tab("scope-turn", "This turn", true, cx)))
-            .children(last)
+        Some(
+            h_flex()
+                .flex_none()
+                .min_w_0()
+                .px(px(20.))
+                .py(px(8.))
+                .gap(px(14.))
+                .border_b_1()
+                .border_color(ink.line)
+                .text_size(ink.size(13.))
+                .children(first)
+                .child(tab("scope-all", "Uncommitted", false, cx))
+                .when(own, |s| s.child(tab("scope-turn", "This turn", true, cx)))
+                .children(last),
+        )
     }
 
     pub fn changes_body(
@@ -554,8 +562,8 @@ impl Gray {
         let controls = self.controls(cx);
         let (size, small) = (ink.size(14.), ink.size(12.));
         let diff = Diff::new(&state)
-            .soft_wrap(true)
-            .hunk_separator(DiffHunkSeparator::Simple)
+            .line_number(self.pane_width >= NUMBERED)
+            .hunk_separator(DiffHunkSeparator::LineInfo)
             .border_0()
             .bg(transparent_black())
             .on_line_click(move |at, _, window, cx| {
@@ -573,8 +581,8 @@ impl Gray {
                 let cut = path.rfind('/').map_or(0, |at| at + 1);
                 let moved = file.original_path().filter(|old| *old != path);
                 let folder = match moved {
-                    Some(old) => format!("{old} → {}", &path[..cut]),
-                    None => path[..cut].to_string(),
+                    Some(old) => format!("from {old}"),
+                    None => path[..cut].trim_end_matches('/').to_string(),
                 };
                 let status = match file.status() {
                     DiffFileStatus::Added => "Added",
@@ -593,18 +601,40 @@ impl Gray {
                             .id("diff-path")
                             .flex_1()
                             .min_w_0()
-                            .font_weight(FontWeight::MEDIUM)
+                            .gap(px(8.))
                             .tooltip(crate::view::whole(path.to_string()))
-                            .child(div().min_w_0().truncate().child(folder))
                             .child(
                                 div()
                                     .flex_none()
                                     .max_w_full()
                                     .truncate()
+                                    .font_weight(FontWeight::MEDIUM)
                                     .child(path[cut..].to_string()),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(small)
+                                    .text_color(ink.mute)
+                                    .child(folder),
                             ),
                     )
-                    .child(quiet().child(format!("+{} −{}", file.additions(), file.deletions())))
+                    .child(
+                        h_flex()
+                            .flex_none()
+                            .gap(px(6.))
+                            .text_size(small)
+                            .when(file.additions() > 0, |s| {
+                                let count = format!("+{}", file.additions());
+                                s.child(div().text_color(ink.add).child(count))
+                            })
+                            .when(file.deletions() > 0, |s| {
+                                let count = format!("−{}", file.deletions());
+                                s.child(div().text_color(ink.del).child(count))
+                            }),
+                    )
                     .when(!status.is_empty(), |s| s.child(quiet().child(status)))
                     .child(controls(file, window, cx))
             })

@@ -12,7 +12,30 @@ use super::{
     sync_session,
 };
 
-pub(crate) fn interrupt(id: &Value) {
+pub(crate) fn interrupt(v: &Value, id: &Value) {
+    if let Some(steer) = v.get("steer") {
+        let q = lock(&super::STEER_QUEUE);
+        let queued = !steer.is_null()
+            && q.iter()
+                .any(|(text, images, req)| req == steer && super::plain_prompt(text, images));
+        if !queued {
+            drop(q);
+            return emit_result(id, true, json!({"interrupted": false}));
+        }
+        let token = lock(&crate::repl::TURN_STATE).as_ref().cloned();
+        let interrupted = if let Some(token) = token {
+            if let Some((exec, ..)) = crate::host::background_source() {
+                exec.background_foreground_commands();
+            }
+            mark_turn_interrupted();
+            token.cancel();
+            true
+        } else {
+            false
+        };
+        drop(q);
+        return emit_result(id, true, json!({"interrupted": interrupted}));
+    }
     let token = lock(&crate::repl::TURN_STATE).as_ref().cloned();
     match token {
         Some(token) => {
@@ -367,13 +390,41 @@ fn remember_parts(config: &Config) {
 pub(crate) fn composite(config: &Config) -> Value {
     use crate::setup::variants;
     let scope = variants::models_scope(config);
-    let Some((model, shape)) = config.model.as_deref().and_then(|model| {
-        let shape = variants::row_shape(&scope, model).filter(|s| s.is_composite())?;
-        Some((model, shape))
-    }) else {
+    let Some(model) = config.model.as_deref() else {
         return Value::Null;
     };
-    let parts = crate::setup::selection_parts(&shape, &config.model_parts);
+    let parts = crate::setup::selection_parts(
+        &variants::row_shape(&scope, model)
+            .filter(|s| s.is_composite())
+            .unwrap_or_default(),
+        &config.model_parts,
+    );
+    composite_for(
+        &scope,
+        model,
+        &parts,
+        config.fast_mode == Some(true),
+        crate::setup::offers_fast(config),
+    )
+}
+
+pub(crate) fn composite_for(
+    scope: &str,
+    model: &str,
+    parts: &crate::setup::variants::Parts,
+    fast: bool,
+    fast_offered: bool,
+) -> Value {
+    use crate::setup::variants;
+    let Some(shape) = variants::row_shape(scope, model).filter(|s| s.is_composite()) else {
+        return Value::Null;
+    };
+    let parts = if shape.serves(parts) {
+        parts.clone()
+    } else {
+        shape.settle_parts(Some(parts))
+    };
+    let parts = &parts;
     let slots: Vec<Value> = shape
         .slots
         .iter()
@@ -408,11 +459,10 @@ pub(crate) fn composite(config: &Config) -> Value {
             })
         })
         .collect();
-    let fast = config.fast_mode == Some(true);
     json!({
         "slots": slots,
-        "efforts": crate::setup::row_levels(&scope, model, fast, &parts),
-        "fast": crate::setup::offers_fast(config),
+        "efforts": crate::setup::row_levels(scope, model, fast, parts),
+        "fast": fast_offered,
     })
 }
 
@@ -520,6 +570,7 @@ pub(crate) async fn set_model(
             "effort": config.thinking_effort,
             "fast": crate::setup::runs_fast(config),
             "provider_id": config.provider_id,
+            "composite": composite(config),
             "base_url": config.base_url,
             "credential_source": config.credential_source,
             "limits_key": crate::setup::context::limits_key(config),
@@ -670,6 +721,30 @@ pub(crate) async fn history(
         }
         if let Some(fast) = frozen["fast"].as_bool() {
             payload["fast"] = json!(fast);
+        }
+    }
+    if let Some(model) = payload["model"].as_str().map(str::to_string) {
+        let provider = payload["provider_id"].as_str().unwrap_or_default();
+        let scope = match provider.is_empty() {
+            false => crate::setup::catalog::plugin_models_key(provider),
+            true => frozen["base_url"]
+                .as_str()
+                .unwrap_or(&config.base_url)
+                .to_string(),
+        };
+        let parts: crate::setup::variants::Parts = frozen["parts"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+            .collect();
+        let fast = frozen["fast"].as_bool().unwrap_or(false);
+        let fast_offered = crate::setup::variants::row_shape(&scope, &model)
+            .map(|shape| shape.variants.iter().any(|v| v.fast && v.parts == parts))
+            .unwrap_or(false);
+        let composite = composite_for(&scope, &model, &parts, fast, fast_offered);
+        if !composite.is_null() {
+            payload["composite"] = composite;
         }
     }
     emit_result(id, true, payload);

@@ -4,7 +4,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use crate::session_store::{JsonlSessionStore, SessionId, SessionMeta};
-use gray_core::agent::ToolContext;
+use gray_core::agent::{Agent, ToolContext};
 use gray_core::event::AgentEvent;
 use gray_core::input::{InputEnvelope, InputError};
 use gray_core::message::Message;
@@ -1007,6 +1007,15 @@ fn quota_resume_wait(error: &anyhow::Error) -> Option<Duration> {
     }
 }
 
+fn is_free_limit(error: &anyhow::Error) -> bool {
+    let core = error.downcast_ref::<gray_core::error::CoreError>();
+    matches!(
+        core.map(|e| e.class()),
+        Some(gray_core::error::CoreError::Quota { message, .. })
+            if crate::usage_cache::is_free_limit(message)
+    )
+}
+
 fn ends_with_text(messages: &[Message]) -> bool {
     messages.last().is_some_and(|m| {
         m.role == gray_core::message::Role::Assistant && !m.text_content().trim().is_empty()
@@ -1477,7 +1486,10 @@ async fn run_print_inner(
                 break;
             };
             let full = reset_in + QUOTA_MARGIN;
-            let cap = if quota_probes == 0 {
+            let one_model = is_free_limit(error);
+            let cap = if one_model {
+                full
+            } else if quota_probes == 0 {
                 QUOTA_PROBE_FIRST
             } else {
                 QUOTA_PROBE_EVERY
@@ -1520,7 +1532,7 @@ async fn run_print_inner(
             }
             tokio::select! {
                 _ = tokio::time::sleep(wait) => {}
-                _ = account_freed(&config.provider_id, freed_at) => {
+                _ = account_freed(&config.provider_id, freed_at), if !one_model => {
                     freed_at = Some(std::time::Instant::now());
                 }
                 _ = cancel.cancelled() => break,
@@ -1625,7 +1637,7 @@ async fn run_print_inner(
         &store,
         &session_id,
         persist_from,
-        agent.messages(),
+        &agent,
         rewritten,
         turn_usage,
         Some(turn_duration_ms),
@@ -1706,7 +1718,7 @@ fn session_checkpoint(
     saved: std::sync::Arc<std::sync::atomic::AtomicU64>,
 ) -> gray_core::agent::CheckpointHook {
     let store = std::sync::Arc::new(store);
-    std::sync::Arc::new(move |msgs: &[Message], rev: u64| {
+    std::sync::Arc::new(move |msgs: &[Message], rev: u64, context: Option<usize>| {
         use std::sync::atomic::Ordering::Relaxed;
         let rewritten = rev != saved.load(Relaxed);
         let from = if rewritten { 0 } else { done.load(Relaxed) };
@@ -1732,8 +1744,18 @@ fn session_checkpoint(
                 }
                 return;
             }
-            for m in &fresh {
-                if store.append(&sid, &redact_message(m)).await.is_err() {
+            for (i, m) in fresh.iter().enumerate() {
+                let context = context.filter(|_| i + 1 == fresh.len());
+                let saved = store
+                    .append_with_usage_duration_and_context(
+                        &sid,
+                        &redact_message(m),
+                        None,
+                        None,
+                        context,
+                    )
+                    .await;
+                if saved.is_err() {
                     failed.store(true, Relaxed);
                     return;
                 }
@@ -1747,11 +1769,13 @@ pub async fn append_new_messages(
     store: &JsonlSessionStore,
     sid: &SessionId,
     prior_count: usize,
-    messages: &[Message],
+    agent: &Agent,
     history_rewritten: bool,
     usage: Option<gray_core::event::Usage>,
     duration_ms: Option<u64>,
 ) -> anyhow::Result<()> {
+    let messages = agent.messages();
+    let context_tokens = agent.measured_context_tokens();
     if history_rewritten || messages.len() < prior_count {
         let redacted: Vec<Message> = messages.iter().map(redact_message).collect();
         return store
@@ -1765,11 +1789,12 @@ pub async fn append_new_messages(
 
         let redacted = redact_message(msg);
         store
-            .append_with_usage_and_duration(
+            .append_with_usage_duration_and_context(
                 sid,
                 &redacted,
-                if is_last { usage } else { None },
-                if is_last { duration_ms } else { None },
+                usage.filter(|_| is_last),
+                duration_ms.filter(|_| is_last),
+                context_tokens.filter(|_| is_last),
             )
             .await
             .map_err(|e| anyhow::anyhow!("failed to append message to session: {e}"))?;

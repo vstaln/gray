@@ -377,7 +377,6 @@ impl Tool {
         });
         let name = what.concat();
         Some(shell::Code {
-            verb,
             language: shell::language(&name),
             name,
             text: text.filter(|text| !text.trim().is_empty())?,
@@ -907,6 +906,34 @@ impl Turn {
     fn before_calls(&self) -> usize {
         let waiting = |i: &&Item| matches!(&i.kind, Kind::Tool(t) if !t.done);
         self.items.len() - self.items.iter().rev().take_while(waiting).count()
+    }
+
+    pub fn active_sidekick(&self) -> Option<bool> {
+        if !self.running || !self.confirmed {
+            return None;
+        }
+        let mut lead_tool = false;
+        for item in &self.items {
+            let Kind::Tool(tool) = &item.kind else {
+                continue;
+            };
+            if tool.done || tool.draft {
+                continue;
+            }
+            if tool.id.starts_with("call_sk::") || tool.handoff().is_some() {
+                return Some(true);
+            }
+            lead_tool = true;
+        }
+        if lead_tool {
+            return Some(false);
+        }
+        let at = self.before_calls();
+        match self.items[..at].last().map(|item| &item.kind) {
+            Some(Kind::Text(_)) if !self.text_sealed => Some(false),
+            Some(Kind::Thinking(_)) => Some(false),
+            _ => None,
+        }
     }
 
     pub fn seal_text(&mut self) {

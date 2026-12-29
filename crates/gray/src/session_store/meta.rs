@@ -36,12 +36,9 @@ pub(super) fn carried_meta(
     let mut map: std::collections::HashMap<_, std::collections::VecDeque<_>> = Default::default();
     for e in &entries[start..] {
         if let Some(k) = carry_key(&e.message) {
-            map.entry(k).or_default().push_back((
-                e.timestamp,
-                e.usage,
-                e.duration_ms,
-                e.context_tokens,
-            ));
+            map.entry(k)
+                .or_default()
+                .push_back((e.timestamp, e.usage, e.duration_ms));
         }
     }
     map

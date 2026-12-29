@@ -22,19 +22,29 @@ pub(super) struct Job {
     stop: String,
 }
 
-#[derive(Default)]
 pub(super) struct Foreground {
     running: std::sync::atomic::AtomicUsize,
-    detach: tokio::sync::Notify,
+    detach: watch::Sender<()>,
 }
 
-pub(super) struct ForegroundEntry<'a>(&'a Foreground);
+pub(super) struct ForegroundEntry<'a>(&'a Foreground, watch::Receiver<()>);
+
+impl Default for Foreground {
+    fn default() -> Self {
+        let (detach, _) = watch::channel(());
+        Self {
+            running: Default::default(),
+            detach,
+        }
+    }
+}
 
 impl Foreground {
     pub(super) fn enter(&self) -> ForegroundEntry<'_> {
+        let detached = self.detach.subscribe();
         self.running
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        ForegroundEntry(self)
+        ForegroundEntry(self, detached)
     }
 
     pub(super) fn is_running(&self) -> bool {
@@ -42,13 +52,14 @@ impl Foreground {
     }
 
     pub(super) fn detach_all(&self) {
-        self.detach.notify_waiters();
+        self.detach.send_modify(|_| ());
     }
 }
 
 impl ForegroundEntry<'_> {
     pub(super) async fn detached(&self) {
-        self.0.detach.notified().await
+        let mut detached = self.1.clone();
+        let _ = detached.changed().await;
     }
 }
 
@@ -77,7 +88,7 @@ impl Jobs {
         started: Instant,
         stop: String,
     ) -> (String, watch::Sender<Option<ToolOutput>>, ToolContext) {
-        let cancel = parent.cancel.child_token();
+        let cancel = CancellationToken::new();
         let mut worker_ctx = parent.clone();
         worker_ctx.cancel = cancel.clone();
         let (tx, rx) = watch::channel(None);

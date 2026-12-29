@@ -143,13 +143,27 @@ pub fn held(id: &str) -> bool {
     session_file(id, "open").is_some_and(|path| locked(&path))
 }
 
+pub const WINDOW: &str = "another window";
+
 pub fn place(id: &str) -> &'static str {
     let pid = holder(id)["pid"].as_u64().unwrap_or_default();
     let line = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
     match line.split(|b| *b == 0).any(|word| word == b"--stdio") {
-        true => "another window",
+        true => WINDOW,
         false => "a terminal",
     }
+}
+
+pub fn served(id: &str) -> bool {
+    let pid = holder(id)["pid"].as_u64().unwrap_or_default();
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
+    let parent = status
+        .lines()
+        .find_map(|line| line.strip_prefix("PPid:"))
+        .unwrap_or_default()
+        .trim();
+    let line = std::fs::read(format!("/proc/{parent}/cmdline")).unwrap_or_default();
+    line.split(|b| *b == 0).nth(1) == Some(b"serve".as_slice())
 }
 
 fn tail(path: &Path) -> Option<String> {
@@ -367,6 +381,7 @@ fn is_system_text(text: &str) -> bool {
     let t = text.trim_start();
     t.starts_with("[Context update]")
         || t.starts_with("[Background task")
+        || t.starts_with("[Cron delivery: ")
         || t.starts_with("<kit>")
         || t.starts_with("[Wake] ")
 }

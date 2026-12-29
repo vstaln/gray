@@ -25,6 +25,13 @@ pub const TEXT_SIZE: f32 = 14.;
 pub const CODE_SIZE: f32 = 12.;
 const THEMED: &str = "theme";
 pub const ZOOM: (f32, f32) = (60., 200.);
+pub const PICTURES: [(&str, (f32, f32)); 4] = [
+    ("Small", (240., 180.)),
+    ("Medium", (400., 300.)),
+    ("Large", (640., 480.)),
+    ("Full", (100_000., 100_000.)),
+];
+
 pub const WIDTHS: [(&str, f32); 4] = [
     ("Narrow", 560.),
     ("Medium", 680.),
@@ -230,10 +237,29 @@ pub fn flush() -> Result<(), String> {
     let _writing = lock(&WRITING);
     let pending = std::mem::take(&mut *lock(&PENDING));
     let mut done = Ok(());
-    for (path, object) in &pending {
-        done = done.and(write_object(path, object));
+    for (path, object) in pending {
+        let written = write_object(&path, &object);
+        settle(&path, written.clone());
+        if written.is_err() {
+            lock(&PENDING).entry(path).or_insert(object);
+        }
+        done = done.and(written);
     }
     done
+}
+
+static UNSAVED: Mutex<BTreeMap<PathBuf, String>> = Mutex::new(BTreeMap::new());
+
+pub fn settle(path: &Path, written: Result<(), String>) {
+    let mut unsaved = lock(&UNSAVED);
+    match written {
+        Ok(()) => unsaved.remove(path),
+        Err(why) => unsaved.insert(path.to_path_buf(), why),
+    };
+}
+
+pub fn unsaved() -> Vec<String> {
+    lock(&UNSAVED).values().cloned().collect()
 }
 
 pub fn strokes(keys: &str) -> Option<Vec<Keystroke>> {
@@ -339,6 +365,7 @@ fn defaults() -> Map<String, Value> {
         "code_font": CODE_FONT,
         "code_size": CODE_SIZE,
         "width": "medium",
+        "pictures": "medium",
         "thinking": "folded",
         "tools": "folded",
         "show": {
@@ -837,6 +864,14 @@ impl Prefs {
             .into_iter()
             .find(|(n, _)| n.eq_ignore_ascii_case(&name))
             .unwrap_or(WIDTHS[1])
+    }
+
+    pub fn pictures(&self) -> (&'static str, (f32, f32)) {
+        let name = self.text("pictures", "");
+        PICTURES
+            .into_iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(&name))
+            .unwrap_or(PICTURES[1])
     }
 
     pub fn notify(&self) -> bool {

@@ -794,6 +794,7 @@ async fn settle_command(
     }
     let mut exited: Option<std::process::ExitStatus> = None;
     let cause = tokio::select! {
+        biased;
         s = child.wait() => match s {
             Ok(st) => { exited = Some(st); Cause::Exit }
             Err(e) => {
@@ -803,13 +804,6 @@ async fn settle_command(
                 return Settled::Done(fail(format!("failed to wait for command: {e}")));
             }
         },
-        _ = wait_or_pend(secs, start) => {
-
-            match child.try_wait() {
-                Ok(Some(st)) => { exited = Some(st); Cause::Exit }
-                _ => Cause::Timeout,
-            }
-        }
         _ = async {
             match foreground {
                 Some(entry) => entry.detached().await,
@@ -817,6 +811,13 @@ async fn settle_command(
             }
         } => Cause::Detach,
         _ = ctx.cancel.cancelled() => Cause::Cancel,
+        _ = wait_or_pend(secs, start) => {
+
+            match child.try_wait() {
+                Ok(Some(st)) => { exited = Some(st); Cause::Exit }
+                _ => Cause::Timeout,
+            }
+        }
     };
     let by_user = matches!(cause, Cause::Detach);
     if by_user || foreground.is_some() && matches!(cause, Cause::Timeout) {

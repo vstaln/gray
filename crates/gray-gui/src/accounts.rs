@@ -137,6 +137,22 @@ fn tightest(account: &Value) -> Option<&Value> {
     rows(&account["windows"]).min_by(|a, b| left(a).total_cmp(&left(b)))
 }
 
+fn free_limits(account: &Value, ink: &Ink) -> Vec<Div> {
+    rows(&account["limits"])
+        .filter(|limit| until(&limit["resets_at"]).is_some())
+        .filter_map(|limit| {
+            let back = crate::limits::clock(limit["resets_at"].as_u64()?)?;
+            Some(
+                h_flex()
+                    .min_h(ink.row(24.))
+                    .text_size(ink.size(13.))
+                    .text_color(ink.mute)
+                    .child(format!("{}, back {back}", text_of(limit, "label"))),
+            )
+        })
+        .collect()
+}
+
 fn key(provider: &Value, account: &Value) -> String {
     format!("{}/{}", text_of(provider, "id"), text_of(account, "label"))
 }
@@ -720,7 +736,8 @@ impl Gray {
             let windows = rows(&account["windows"]);
             out = out
                 .child(head)
-                .children(windows.map(|w| self.meter(&of, w, ink, cx)));
+                .children(windows.map(|w| self.meter(&of, w, ink, cx)))
+                .children(free_limits(account, ink));
         }
         Some(out)
     }
@@ -1235,6 +1252,7 @@ impl Gray {
             .border_color(ink.line)
             .child(head)
             .children(rows(&account["windows"]).map(|w| self.meter(&of, w, ink, cx)))
+            .children(free_limits(account, ink))
             .when(
                 !error.is_empty() && account["signed_out"] != true && !waits(account),
                 |s| {

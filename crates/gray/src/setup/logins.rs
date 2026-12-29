@@ -821,10 +821,19 @@ impl Logins {
 
     fn cached_windows(&self, plugin: &str, label: Option<&str>) -> Vec<crate::usage_cache::Window> {
         let provider = self.provider_of(plugin);
-        let serving = self
-            .doc(plugin)
-            .is_some_and(|doc| Self::serving(doc).as_deref() == label);
-        crate::usage_cache::for_row(&provider, label, serving)
+        crate::usage_cache::for_row(&provider, label, self.serves(plugin, label))
+    }
+
+    fn serves(&self, plugin: &str, label: Option<&str>) -> bool {
+        self.doc(plugin)
+            .is_some_and(|doc| Self::serving(doc).as_deref() == label)
+    }
+
+    fn free_limits(&self, plugin: &str, label: Option<&str>) -> Vec<(String, i64)> {
+        match self.serves(plugin, label) {
+            true => crate::usage_cache::free_limits(&self.provider_of(plugin)),
+            false => Vec::new(),
+        }
     }
 
     fn strategy(&self, source: &Source) -> String {
@@ -1041,6 +1050,14 @@ impl Logins {
             out.extend(gauge_lines(&live, w));
         } else if let Some(mode) = mode {
             out.extend(cached_lines(&cached, mode, w));
+        }
+        for (name, at) in strip
+            .plugin()
+            .map(|plugin| self.free_limits(plugin, label))
+            .unwrap_or_default()
+        {
+            let line = format!("{name}, back at {}", crate::usage_cache::clock(at));
+            out.push(dim(&fit_chars(&line, w.saturating_sub(5)), t.text_dim));
         }
         out
     }

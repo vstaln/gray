@@ -10,7 +10,8 @@ pub(crate) fn provider_token(list_key: &str) -> String {
     if let Some(pid) = list_key.strip_prefix("plugin:") {
         return pid.replacen(':', "/", 1);
     }
-    if list_key == crate::setup::normalize_custom_base_url(crate::setup::catalog::GRAY_PORTAL_BASE_URL)
+    if list_key
+        == crate::setup::normalize_custom_base_url(crate::setup::catalog::GRAY_PORTAL_BASE_URL)
     {
         return crate::setup::catalog::GRAY_PORTAL_ID.to_string();
     }

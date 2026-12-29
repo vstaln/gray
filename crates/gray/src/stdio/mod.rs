@@ -206,17 +206,15 @@ pub(crate) fn is_active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }
 
-fn is_command(text: &str) -> bool {
-    text.starts_with('/')
-        && !crate::composer::transcript::is_command_prompt(text)
-        && !matches!(repl::parse_command(text), repl::ReplCommand::Prompt(_))
+fn plain_prompt(text: &str, images: &[PathBuf]) -> bool {
+    images.is_empty() && matches!(repl::parse_command(text), repl::ReplCommand::Prompt(_))
 }
 
 pub(crate) fn take_steer() -> Option<String> {
     let item = {
         let mut q = lock(&STEER_QUEUE);
         match q.front() {
-            Some((text, images, _)) if images.is_empty() && !is_command(text) => q.pop_front(),
+            Some((text, images, _)) if plain_prompt(text, images) => q.pop_front(),
             _ => None,
         }
     };
@@ -239,14 +237,26 @@ fn unqueue(v: &Value, id: &Value) {
         }
         !back
     });
+    emit_result(id, true, json!({"removed": &removed}));
     for req in &removed {
         emit_result(req, true, json!({"unqueued": true}));
     }
-    emit_result(id, true, json!({"removed": removed}));
 }
 
 fn push_queued(text: String, images: Vec<PathBuf>, req: Value) {
-    lock(&STEER_QUEUE).push_back((text, images, req));
+    let eligible = plain_prompt(&text, &images);
+    let mut q = lock(&STEER_QUEUE);
+    q.push_back((text, images, req));
+    let open = q
+        .front()
+        .is_some_and(|(text, images, _)| plain_prompt(text, images));
+    if eligible
+        && open
+        && is_turn_active()
+        && let Some((exec, ..)) = crate::host::background_source()
+    {
+        exec.background_foreground_commands();
+    }
 }
 
 pub(crate) struct Session {
@@ -387,7 +397,7 @@ fn route_incoming(tx: &tokio::sync::mpsc::UnboundedSender<Value>, v: Value) {
         .to_string();
     let id = v.get("id").cloned().unwrap_or(Value::Null);
     match Request::parse(&ty) {
-        Some(Request::Interrupt) => requests::interrupt(&id),
+        Some(Request::Interrupt) => requests::interrupt(&v, &id),
         Some(Request::Approve) => requests::approve(&v, &id),
         Some(Request::Unqueue) => unqueue(&v, &id),
         Some(Request::Steer) => {

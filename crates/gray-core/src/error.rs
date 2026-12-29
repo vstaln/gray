@@ -58,13 +58,13 @@ pub enum CoreError {
     #[error("stream broken: {0}")]
     Stream(String),
 
-    #[error("Connection failed: {0}")]
+    #[error("connection failed: {0}")]
     Connection(String),
 
-    #[error("Request timed out: {0}")]
+    #[error("request timed out: {0}")]
     Timeout(String),
 
-    #[error("Budget exhausted: {0}")]
+    #[error("budget exhausted: {0}")]
     BudgetExhausted(String),
 
     #[error("Operation cancelled")]
@@ -96,6 +96,10 @@ impl CoreError {
 
     pub fn retry_after(&self) -> Option<std::time::Duration> {
         self.detail().and_then(ProviderDetail::retry_after)
+    }
+
+    pub fn should_compress(&self) -> bool {
+        matches!(self.class(), Self::ContextOverflow(_))
     }
 
     pub fn code(&self) -> &'static str {

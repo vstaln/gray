@@ -56,13 +56,15 @@ use crate::terminal::Drawer;
 use crate::theme::{self, Skin, px};
 use crate::undo::Undo;
 use crate::update;
-use crate::usage::Usage;
+use crate::usage::{Usage, tokens};
 use crate::view::Carried;
 use crate::views::{self, Place};
 use crate::watch::Follow;
 use crate::worktree;
 
 actions!(gray, [Dismiss, Complete]);
+
+const ASK: &str = "Ask Gray";
 
 #[derive(Clone, PartialEq, Action)]
 #[action(namespace = gray, no_json)]
@@ -291,6 +293,7 @@ pub struct Talk {
     pub place: Option<ListOffset>,
     pub drawn: bool,
     pub seen: usize,
+    pub offered: Option<String>,
 }
 
 #[derive(Default)]
@@ -331,8 +334,8 @@ pub struct Conv {
     engine: Option<Engine>,
     generation: usize,
     pub ready: bool,
-    outbox: Vec<(&'static str, Value)>,
-    pending: HashMap<u64, &'static str>,
+    pub outbox: Vec<(&'static str, Value)>,
+    pub pending: HashMap<u64, &'static str>,
     rewriting: bool,
     pub spoke: bool,
     pub jobs: Jobs,
@@ -342,7 +345,8 @@ pub struct Conv {
     pub running: bool,
     pub worked: bool,
     halting: bool,
-    jumping: bool,
+    pub jumping: bool,
+    pub ghost: Option<String>,
     fresh: bool,
     emptied: bool,
     twin: usize,
@@ -356,6 +360,8 @@ pub struct Conv {
     pub fast: bool,
     pub composite: Value,
     pub usage: Usage,
+    pub pending_pick: Option<String>,
+    switch_confirmed: Option<bool>,
     pub warned: Option<Resend>,
     pub compacting: Option<u64>,
     pub statuses: Vec<(String, String)>,
@@ -371,6 +377,7 @@ pub struct Conv {
     reading: usize,
     misread: bool,
     rest: Option<Instant>,
+    pub apart_until: Option<Instant>,
     pub away: Option<String>,
     pub isolate: bool,
     pub creating: bool,
@@ -972,8 +979,9 @@ impl Gray {
                     TextareaState::new(window, cx)
                         .auto_grow(1, 12)
                         .submit_on_enter(true)
-                        .placeholder("Ask Gray")
+                        .placeholder(ASK)
                 }),
+                offered: None,
                 rows: Vec::new(),
                 list,
             }
@@ -1879,14 +1887,17 @@ impl Gray {
             || self.losable().is_some()
             || self.convs.iter().any(|c| !c.near() && !c.jobs.idle())
             || self.convs.iter().any(|c| c.near() && !c.carried())
-            || (window.is_window_active()
-                && (self.typed.elapsed() < TYPING
-                    || self.convs.iter().any(|c| c.running && !c.near())))
+            || self
+                .convs
+                .iter()
+                .any(|c| c.running || c.halting || c.pending_pick.is_some())
+            || self.recording.is_some()
+            || (window.is_window_active() && self.typed.elapsed() < TYPING)
         {
             return false;
         }
         self.gui_update_pending = false;
-        self.restart(cx);
+        self.restart(window, cx);
         true
     }
 
@@ -1910,11 +1921,18 @@ impl Gray {
         None
     }
 
-    fn restart(&self, cx: &mut Context<Self>) {
+    fn restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.save_window(cx);
-        let _ = prefs::flush();
-        if self.conv_at(0).session.is_some() {
-            let _ = std::fs::write(restarted(), "");
+        let marked = self.keep_now().and_then(|()| {
+            if self.conv_at(0).session.is_none() {
+                return Ok(());
+            }
+            std::fs::write(restarted(), "").map_err(|e| e.to_string())
+        });
+        if let Err(why) = marked {
+            self.told.extend(prefs::unsaved());
+            let said = format!("Gray did not restart, because your work was not saved. {why}");
+            return complain(said, window, cx);
         }
         cx.restart();
     }
@@ -1944,12 +1962,12 @@ impl Gray {
     }
 
     fn tell_torn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        for said in &self.torn {
-            if !self.told.contains(said) {
-                complain(said.clone(), window, cx);
-            }
+        let mut wrong = self.torn.clone();
+        wrong.extend(prefs::unsaved());
+        for said in wrong.iter().filter(|said| !self.told.contains(said)) {
+            complain(said.clone(), window, cx);
         }
-        self.told.clone_from(&self.torn);
+        self.told = wrong;
     }
 
     fn fill_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2343,7 +2361,7 @@ impl Gray {
                 if let Some(said) = self.losable() {
                     return window.push_notification(Notification::new().message(said), cx);
                 }
-                return self.restart(cx);
+                return self.restart(window, cx);
             }
             "quit" => return cx.quit(),
             _ if id.starts_with("plugin.") => return self.start_job(id, self.at, None, window, cx),
@@ -2989,28 +3007,51 @@ impl Gray {
     pub fn reread(&mut self, key: usize, cx: &mut Context<Self>) {
         let reading = self.token();
         let began = Instant::now();
-        let Some(conv) = self.by_key(key).filter(|c| c.engine.is_none()) else {
-            return;
+        let (far, dir, session, sight, queued_empty) = {
+            let Some(conv) = self.by_key(key).filter(|c| c.engine.is_none()) else {
+                return;
+            };
+            if remote::far(&conv.cwd) && conv.session.is_some() {
+                return self.join_chat(key, cx);
+            }
+            conv.reading = reading;
+            let dir = reading_dir(&conv.cwd);
+            let session = conv.session.clone();
+            let sight = session.as_deref().map(live::sight);
+            conv.sight = sight.clone();
+            (
+                remote::far(&conv.cwd),
+                dir,
+                session,
+                sight,
+                conv.queued.is_empty(),
+            )
         };
-        if remote::far(&conv.cwd) && conv.session.is_some() {
-            return self.join_chat(key, cx);
-        }
-        conv.reading = reading;
-        let (dir, session) = (reading_dir(&conv.cwd), conv.session.clone());
-        let sight = session.as_deref().map(live::sight);
-        conv.sight = sight.clone();
         if let Some((id, sight)) = session.as_ref().zip(sight) {
             self.see(id, sight.working, cx);
         }
+        let no_sub = self
+            .known(key)
+            .is_some_and(|conv| self.subagent(conv).is_none());
+        let joinable = session.is_some()
+            && !far
+            && crate::engine::lasting()
+            && queued_empty
+            && no_sub
+            && self.side_of(key).is_some();
         let request = match &session {
             Some(id) => json!({"type": "history", "session": id}),
             None => json!({"type": "status"}),
         };
-        let task = cx
-            .background_executor()
-            .spawn(async move { query(&dir, &[request]) });
+        let task = cx.background_executor().spawn(async move {
+            let held = match joinable {
+                true => remote::held(),
+                false => Vec::new(),
+            };
+            (held, query(&dir, &[request]))
+        });
         cx.spawn(async move |this, cx| {
-            let answer = task.await;
+            let (held, answer) = task.await;
             let _ = this.update(cx, |this, cx| {
                 let side = this.side_of(key);
                 let working = session.as_ref().and_then(|id| this.open_elsewhere(id));
@@ -3024,6 +3065,20 @@ impl Gray {
                     return;
                 }
                 let first = std::mem::take(&mut conv.loading);
+                if first
+                    && conv.session.is_some()
+                    && conv.session == session
+                    && conv.queued.is_empty()
+                    && sub.is_none()
+                    && side.is_some()
+                    && conv
+                        .session
+                        .as_ref()
+                        .is_some_and(|id| held.iter().any(|(known, _)| known == id))
+                {
+                    this.join_chat(key, cx);
+                    return;
+                }
                 let mut unconfigured = None;
                 let mut usual = None;
                 let machine = remote::machine(&conv.cwd);
@@ -3042,11 +3097,21 @@ impl Gray {
                             if let Some(model) =
                                 answers[0]["model"].as_str().filter(|m| !m.is_empty())
                             {
-                                if conv.model != model {
+                                let provider = text_of(&answers[0], "provider_id");
+                                let differs = conv.model != model || conv.provider != provider;
+                                if answers[0]
+                                    .as_object()
+                                    .is_some_and(|r| r.contains_key("composite"))
+                                {
+                                    let composite = answers[0]["composite"].clone();
+                                    if composite.is_object() || composite.is_null() {
+                                        conv.composite = composite;
+                                    }
+                                } else if differs {
                                     conv.composite = Value::Null;
                                 }
                                 conv.model = model.to_string();
-                                conv.provider = text_of(&answers[0], "provider_id");
+                                conv.provider = provider;
                                 conv.limits = text_of(&answers[0], "limits_key");
                                 conv.effort = text_of(&answers[0], "effort");
                                 conv.fast = answers[0]["fast"] == true;
@@ -3252,7 +3317,7 @@ impl Gray {
                         this.names.take();
                         this.meet(hello["unconfigured"] == true);
                     }
-                    if let Some(lane) = this.wanted_lane.take()
+                    if let Some(lane) = this.wanted_lane.take().map(|id| this.lane_key(&id))
                         && let Some(picker) = &mut this.picker
                     {
                         picker.lane = lane;
@@ -3435,6 +3500,7 @@ impl Gray {
             .iter()
             .filter(|c| c.engine.is_some() && !c.running && !c.worked && c.key != key)
             .filter(|c| self.side_of(c.key).is_none())
+            .filter(|c| c.ready && !c.near() && Self::can_recycle(c))
             .map(|c| (c.used, c.key))
             .collect();
         idle.sort();
@@ -3596,9 +3662,7 @@ impl Gray {
             if self.making == Some(key) {
                 self.making = None;
                 self.main = Some(id.to_string());
-                if let Err(why) = keep_main_chat(id) {
-                    eprintln!("main chat not saved: {why}");
-                }
+                prefs::settle(&main_path(), keep_main_chat(id));
             }
             if old != new
                 && let Some(text) = self.drafts.remove(&old)
@@ -3617,12 +3681,14 @@ impl Gray {
             let name = row["name"].as_str().unwrap_or_default();
             self.pages.touch(&session, &kind, name);
         }
+        let mut clear_unconfigured = false;
+        let mut usual_status = None;
         let Some(conv) = self.by_key(key) else {
             return;
         };
         if !matches!(
             kind.as_str(),
-            "statuses" | "notice" | "hello" | "usage" | "cache" | "result"
+            "statuses" | "notice" | "hello" | "usage" | "cache" | "result" | "ghost"
         ) {
             conv.compacting = None;
             if let Some(turn) = conv.turns.last_mut() {
@@ -3635,6 +3701,8 @@ impl Gray {
                 None => conv.compacting = Some(model::now()),
             },
             "turn_start" => {
+                conv.switch_confirmed = None;
+                conv.ghost = None;
                 conv.begin(&row);
                 moves = true;
                 if conv.halting {
@@ -3685,10 +3753,8 @@ impl Gray {
             "usage" => {
                 conv.turn().seal_text();
                 conv.usage.step(&row, &conv.provider, &conv.model);
-                let told = conv.turn().moved.as_ref().is_some_and(|m| m.cold > 0.);
                 if let Some(said) = row["cache_miss"]["notice"].as_str()
                     && tells
-                    && !(told && said.starts_with(MOVED))
                 {
                     conv.turn().push(Kind::Notice {
                         level: Level::Warn,
@@ -3699,6 +3765,10 @@ impl Gray {
             "statuses" => {
                 conv.statuses = said(&row["statuses"]);
                 conv.ask_jobs();
+            }
+            "ghost" => {
+                let text = text_of(&row, "text");
+                conv.ghost = (!text.is_empty() && !conv.running).then_some(text);
             }
             "cache" => conv.usage.renew(&row),
             "compacted" => {
@@ -3911,7 +3981,7 @@ impl Gray {
                             self.after_turn(key, true, window, cx);
                         }
                     }
-                    Some("set_model" | "retry-model") => {
+                    Some("set_model" | "pick-model" | "retry-model") => {
                         let retry = (ok && asked == Some("retry-model") && !conv.running)
                             .then(|| conv.turns.last().filter(|turn| turn.broke()))
                             .flatten()
@@ -3922,14 +3992,39 @@ impl Gray {
                             })
                             .map(|i| (conv.turns.len() - 1, i));
                         conv.post("status", json!({"type": "status"}));
+                        let picked = matches!(asked, Some("pick-model" | "retry-model"));
                         if ok {
+                            if let Some(model) = row["model"].as_str() {
+                                conv.model = model.to_string();
+                            }
+                            if let Some(provider) = row["provider_id"].as_str() {
+                                conv.provider = provider.to_string();
+                            }
+                            if let Some(effort) = row["effort"].as_str() {
+                                conv.effort = effort.to_string();
+                            }
+                            if let Some(fast) = row["fast"].as_bool() {
+                                conv.fast = fast;
+                            }
+                            if row
+                                .as_object()
+                                .is_some_and(|row| row.contains_key("composite"))
+                            {
+                                conv.composite = row["composite"].clone();
+                            }
                             let limits_key = text_of(&row, "limits_key");
                             if !limits_key.is_empty() {
                                 conv.limits = limits_key;
                             }
                             conv.usage.read(&row);
                             conv.trouble = None;
-                            self.unconfigured = false;
+                            clear_unconfigured = true;
+                        }
+                        if picked {
+                            conv.pending_pick = None;
+                            if !ok {
+                                conv.switch_confirmed = None;
+                            }
                         }
                         if let (Some(side), Some(at)) = (side, retry)
                             && side == self.at
@@ -3972,6 +4067,7 @@ impl Gray {
                     Some("context") => {
                         conv.post("status", json!({"type": "status"}));
                     }
+                    Some("interrupt") if row["interrupted"] == false => conv.jumping = false,
                     Some("chat_account") if ok => conv.account = row["account"].clone(),
                     Some("status") if ok => {
                         let status = &row["status"];
@@ -3979,7 +4075,7 @@ impl Gray {
                         conv.ask_jobs();
                         if conv.blank() {
                             let machine = remote::machine(&conv.cwd);
-                            self.usual.insert(machine, status.clone());
+                            usual_status = Some((machine, status.clone()));
                         }
                         let idle = !conv.running
                             && status["turn_in_flight"] != true
@@ -4019,6 +4115,12 @@ impl Gray {
                 }
             }
             _ => {}
+        }
+        if clear_unconfigured {
+            self.unconfigured = false;
+        }
+        if let Some((machine, status)) = usual_status {
+            self.usual.insert(machine, status);
         }
         if writes {
             self.settle_code(key, window);
@@ -4111,6 +4213,7 @@ impl Gray {
         }
         let Some(conv) = self.by_key(key) else { return };
         conv.release();
+        conv.apart_until = Some(Instant::now() + follow::APART);
         conv.running = false;
         conv.loading = false;
         conv.ask = None;
@@ -4380,6 +4483,12 @@ impl Gray {
         let recents = self.recents();
         let near = self.on_this_computer();
         let mixed = self.mixed();
+        let keys: HashMap<String, String> = self
+            .providers()
+            .chain(self.lent())
+            .map(|p| text_of(p, "id"))
+            .map(|id| (id.clone(), self.lane_key(&id)))
+            .collect();
         let origin = self.origin(self.conv());
         let part_lanes = match self.picker.as_ref().map(|p| p.kind) {
             Some(Kinds::Part(at)) => self.part_lanes(at),
@@ -4399,6 +4508,7 @@ impl Gray {
                             .unwrap_or_else(|| origin.clone()),
                         _ => String::new(),
                     };
+                    let lane = keys.get(&lane).cloned().unwrap_or(lane);
                     (i, lane)
                 })
                 .collect(),
@@ -4415,7 +4525,7 @@ impl Gray {
                     Act::Model(provider, id) if blend(provider, id) => {
                         format!("{MIXED}{}", c.title)
                     }
-                    Act::Model(provider, _) => provider.clone(),
+                    Act::Model(provider, _) => keys.get(provider).unwrap_or(provider).clone(),
                     Act::Connect(_) => OFFERS.to_string(),
                     _ => String::new(),
                 };
@@ -4838,15 +4948,36 @@ impl Gray {
                         let name = lane_name(p);
                         let tail = format!(" ({name})");
                         let from = &from;
+                        let mates = self.lane_mates(&provider);
+                        let full = text_of(p, "name");
+                        let way = full
+                            .split_once(" (")
+                            .map(|(_, way)| way.trim_end_matches(')').to_string());
                         p["models"].as_array().into_iter().flatten().map(move |m| {
                             let id = text_of(m, "id");
+                            let twice = mates.iter().any(|q| {
+                                q["id"] != provider.as_str()
+                                    && q["models"]
+                                        .as_array()
+                                        .is_some_and(|ms| ms.iter().any(|n| n["id"] == m["id"]))
+                            });
                             let title = m["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(&id);
                             let title = title.strip_suffix(&tail).unwrap_or(title);
+                            let title = Self::fusion_label(&id, &provider).unwrap_or(title);
                             let icon = match id == model && provider == *from {
                                 true => GIcon::Check,
                                 false => GIcon::Bot,
                             };
-                            choice(icon, title, &name, Act::Model(provider.clone(), id.clone()))
+                            let title = match way.as_ref().filter(|_| twice) {
+                                Some(way) => format!("{title} \u{b7} {way}"),
+                                None => title.to_string(),
+                            };
+                            choice(
+                                icon,
+                                &title,
+                                &name,
+                                Act::Model(provider.clone(), id.clone()),
+                            )
                         })
                     })
                     .chain(self.offer_choices())
@@ -4888,7 +5019,7 @@ impl Gray {
                                     icon,
                                     title,
                                     &name,
-                                    Act::Part(None, key.clone(), id),
+                                    Act::Part(None, key.clone(), id.clone()),
                                 ));
                             }
                         } else {
@@ -4904,7 +5035,7 @@ impl Gray {
                                     GIcon::Bot,
                                     title,
                                     &name,
-                                    Act::Part(Some(provider.clone()), key.clone(), id),
+                                    Act::Part(Some(provider.clone()), key.clone(), id.clone()),
                                 ));
                             }
                         }
@@ -5145,6 +5276,40 @@ impl Gray {
             .unwrap_or_default()
     }
 
+    pub fn lane_mates(&self, id: &str) -> Vec<&Value> {
+        let maker = |id: &str| id.split_once(':').map(|(plugin, _)| plugin.to_string());
+        let full = |p: &&Value| p["models"].as_array().is_some_and(|m| !m.is_empty());
+        let all = || self.providers().chain(self.lent()).filter(full);
+        let Some(own) = all().find(|p| p["id"] == id) else {
+            return Vec::new();
+        };
+        let name = lane_name(own);
+        all()
+            .filter(|p| {
+                p["id"] == id
+                    || maker(id).is_some()
+                        && maker(&text_of(p, "id")) == maker(id)
+                        && lane_name(p) == name
+            })
+            .collect()
+    }
+
+    fn lane_key(&self, id: &str) -> String {
+        let mates = self.lane_mates(id);
+        mates
+            .first()
+            .map_or_else(|| id.to_string(), |p| text_of(p, "id"))
+    }
+
+    fn joined_lanes(&self, lanes: Vec<(String, String)>) -> Vec<(String, String)> {
+        let mut seen = std::collections::HashSet::new();
+        lanes
+            .into_iter()
+            .map(|(id, name)| (self.lane_key(&id), name))
+            .filter(|(id, _)| seen.insert(id.clone()))
+            .collect()
+    }
+
     pub fn lanes(&self) -> Vec<(String, String)> {
         let recent = !self.recents().is_empty();
         let recent = recent.then(|| (RECENT.to_string(), "Recent".to_string()));
@@ -5152,6 +5317,7 @@ impl Gray {
             .providers()
             .chain(self.lent())
             .filter(|p| p["models"].as_array().is_some_and(|m| !m.is_empty()))
+            .filter(|p| self.lane_key(&text_of(p, "id")) == text_of(p, "id"))
             .map(|p| (text_of(p, "id"), lane_name(p)));
         let mut mixed: Vec<(String, String)> = Vec::new();
         for (_, _, name) in self.mixed() {
@@ -5181,7 +5347,13 @@ impl Gray {
                             .as_bool()
                             .unwrap_or_else(|| text_of(m, "id") == "gray-fusion")
                 })
-                .map(|m| (provider.clone(), text_of(m, "id"), text_of(m, "name")))
+                .map(|m| {
+                    let id = text_of(m, "id");
+                    let name = Self::fusion_label(&id, &provider)
+                        .map(str::to_string)
+                        .unwrap_or_else(|| text_of(m, "name"));
+                    (provider.clone(), id, name)
+                })
                 .collect::<Vec<_>>()
         };
         self.providers().chain(self.lent()).flat_map(of).collect()
@@ -5211,6 +5383,7 @@ impl Gray {
                 })
                 .map(|p| (text_of(p, "id"), lane_name(p)))
                 .collect();
+            let lanes = self.joined_lanes(lanes);
             return if lanes.len() > 1 { lanes } else { Vec::new() };
         }
         let mut seen = std::collections::HashSet::new();
@@ -5223,11 +5396,13 @@ impl Gray {
         if seen.len() <= 1 {
             return Vec::new();
         }
-        self.providers()
+        let lanes = self
+            .providers()
             .chain(self.lent())
             .filter(|p| seen.contains(&text_of(p, "id")))
             .map(|p| (text_of(p, "id"), lane_name(p)))
-            .collect()
+            .collect();
+        self.joined_lanes(lanes)
     }
 
     fn recents(&self) -> Vec<(String, String)> {
@@ -5367,6 +5542,196 @@ impl Gray {
         String::new()
     }
 
+    fn same_pick(&self, conv: &Conv, act: &Act) -> bool {
+        let provider_same =
+            |picked: &str| picked.is_empty() || conv.provider.is_empty() || conv.provider == picked;
+        match act {
+            Act::Model(provider, model) => conv.model == *model && provider_same(provider),
+            Act::Part(provider, key, option) => {
+                let current = self
+                    .slots(conv)
+                    .iter()
+                    .find(|slot| slot["key"].as_str() == Some(key.as_str()))
+                    .and_then(|slot| slot["value"].as_str());
+                current == Some(option.as_str())
+                    && provider
+                        .as_ref()
+                        .is_none_or(|provider| provider_same(provider))
+            }
+            _ => false,
+        }
+    }
+
+    fn pick_label(&self, conv: &Conv, act: &Act) -> String {
+        match act {
+            Act::Model(provider, model) => self.model_called(model, provider),
+            Act::Part(_, key, option) => {
+                let Some(slot) = self
+                    .slots(conv)
+                    .iter()
+                    .find(|slot| slot["key"].as_str() == Some(key.as_str()))
+                else {
+                    return option.clone();
+                };
+                let mut picked = slot.clone();
+                picked["value"] = json!(option);
+                Self::slot_name(&picked).1
+            }
+            _ => String::new(),
+        }
+    }
+
+    fn choose_model_part(
+        &mut self,
+        key: usize,
+        act: Act,
+        retry_turn: Option<(usize, u64)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(conv) = self.known(key) else { return };
+        if conv.pending_pick.is_some() {
+            return complain("Finish the pending model switch first.".into(), window, cx);
+        }
+        if self.same_pick(conv, &act) {
+            if retry_turn.is_some() {
+                return self.apply_model_part(key, act, retry_turn, window, cx);
+            }
+            return;
+        }
+        let original = Lane::of(conv);
+        let chat = conv.slot();
+        let amount = conv.usage.used();
+        let nonempty = conv.turns.iter().any(|turn| !turn.items.is_empty());
+        let running = conv.running;
+        let warn = nonempty
+            && amount > 0.
+            && self.prefs.flag(&["warn_cold"], true)
+            && self.subagent(conv).is_none()
+            && !self.held_elsewhere(key);
+        if !warn {
+            return self.apply_model_part(key, act, retry_turn, window, cx);
+        }
+        let me = cx.weak_entity();
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let (me, act, original, chat) =
+                (me.clone(), act.clone(), original.clone(), chat.clone());
+            let mut about = format!(
+                "Switching may resend up to {} tokens from this chat.",
+                tokens(amount)
+            );
+            if running {
+                about.push_str(" The switch takes effect after this turn.");
+            }
+            alert
+                .confirm()
+                .title("Switch model?")
+                .description(about)
+                .ok_text("Switch model")
+                .on_ok(move |_, window, cx| {
+                    let act = act.clone();
+                    let _ = me.update(cx, |this, cx| {
+                        let stale = this
+                            .known(key)
+                            .is_none_or(|conv| conv.slot() != chat || Lane::of(conv) != original);
+                        if stale {
+                            return;
+                        }
+                        if let Some(conv) = this.by_key(key) {
+                            let lapsed = conv.usage.cache_lapsed();
+                            conv.switch_confirmed = Some(lapsed);
+                        }
+                        this.apply_model_part(key, act, retry_turn, window, cx);
+                    });
+                    true
+                })
+        });
+    }
+
+    fn apply_model_part(
+        &mut self,
+        key: usize,
+        act: Act,
+        retry_turn: Option<(usize, u64)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(conv) = self.known(key) else { return };
+        let label = self.pick_label(conv, &act);
+        let (kind, row) = match act {
+            Act::Model(provider, model) => {
+                let (old, retry) = {
+                    let conv = self.known(key).expect("checked above");
+                    let old = (conv.provider.clone(), conv.model.clone());
+                    let retry = retry_turn.is_some_and(|(target, started)| {
+                        target == key
+                            && conv
+                                .turns
+                                .last()
+                                .is_some_and(|t| t.started == started && t.broke())
+                    });
+                    (old, retry)
+                };
+                for used in [old, (provider.clone(), model.clone())] {
+                    self.recent.retain(|m| *m != used);
+                    if !used.0.is_empty() && !used.1.is_empty() {
+                        self.recent.insert(0, used);
+                    }
+                }
+                self.recent.truncate(6);
+                self.save_window(cx);
+                let row = json!({"type": "set_model", "provider": provider, "model": model});
+                (if retry { "retry-model" } else { "pick-model" }, row)
+            }
+            Act::Part(provider, slot, option) => {
+                let row = match provider {
+                    Some(provider) => {
+                        let (model, mut parts) = {
+                            let conv = self.known(key).expect("checked above");
+                            let mut parts = serde_json::Map::new();
+                            for s in self.slots(conv) {
+                                let k = text_of(s, "key");
+                                if let Some(v) = s["value"].as_str() {
+                                    parts.insert(k, json!(v));
+                                }
+                            }
+                            (conv.model.clone(), parts)
+                        };
+                        parts.insert(slot, json!(option));
+                        json!({
+                            "type": "set_model",
+                            "provider": provider,
+                            "model": model,
+                            "parts": parts,
+                        })
+                    }
+                    None => json!({"type": "set_model", "parts": {slot: option}}),
+                };
+                ("pick-model", row)
+            }
+            _ => return,
+        };
+        if self.send(key, kind, row, window, cx) {
+            if let Some(conv) = self.by_key(key) {
+                conv.pending_pick = Some(label);
+            }
+        } else if let Some(conv) = self.by_key(key) {
+            conv.pending_pick = None;
+            conv.switch_confirmed = None;
+        }
+    }
+
+    fn fusion_label(model: &str, provider: &str) -> Option<&'static str> {
+        if model == "gray-fusion" {
+            return Some("Fusion");
+        }
+        let unprefixed = provider.strip_prefix("devin-sub:").unwrap_or(provider);
+        if model == "fusion" && unprefixed == "devin-subscription" {
+            return Some("Devin Fusion");
+        }
+        None
+    }
+
     fn lane_called(&self, lane: &Lane) -> (String, String) {
         if !lane.parts.is_empty() {
             let names: Vec<String> = lane
@@ -5377,7 +5742,8 @@ impl Gray {
                     name.strip_prefix("Claude ").unwrap_or(&name).to_string()
                 })
                 .collect();
-            return (format!("Fusion ({})", names.join(" + ")), String::new());
+            let fusion = Self::fusion_label(&lane.model, &lane.provider).unwrap_or("Fusion");
+            return (format!("{fusion} ({})", names.join(" · ")), String::new());
         }
         let provider = self.providers().find(|p| p["id"] == lane.provider.as_str());
         let provider = provider.map(|p| text_of(p, "name")).unwrap_or_default();
@@ -5430,6 +5796,9 @@ impl Gray {
     }
 
     pub fn model_called(&self, model: &str, provider: &str) -> String {
+        if let Some(name) = Self::fusion_label(model, provider) {
+            return name.into();
+        }
         let of = (model.to_string(), provider.to_string());
         if let Some(name) = self.names.borrow().get(&of) {
             return name.clone();
@@ -5476,6 +5845,41 @@ impl Gray {
             }
             None => false,
         }
+    }
+
+    pub fn settle_ghosts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for side in 0..self.talks.len() {
+            let ghost = self
+                .known(self.talks[side].key)
+                .and_then(|c| c.ghost.clone());
+            let talk = &mut self.talks[side];
+            if talk.offered == ghost {
+                continue;
+            }
+            let hint = match &ghost {
+                Some(text) => format!("{text}  (Tab)"),
+                None => ASK.to_string(),
+            };
+            talk.offered = ghost;
+            talk.composer.clone().update(cx, |c, cx| {
+                c.set_placeholder(hint, window, cx);
+            });
+        }
+    }
+
+    pub fn take_ghost(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let talk = &self.talks[self.at];
+        let composer = talk.composer.read(cx);
+        if !composer.value().is_empty() || !composer.focus_handle(cx).is_focused(window) {
+            return false;
+        }
+        let key = talk.key;
+        let Some(text) = self.by_key(key).and_then(|c| c.ghost.take()) else {
+            return false;
+        };
+        self.fill(&text, window, cx);
+        cx.notify();
+        true
     }
 
     pub fn complete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -6056,59 +6460,19 @@ impl Gray {
                 return self.bring_model(provider, model, window, cx);
             }
             Act::Model(provider, model) => {
-                let conv = self.conv();
-                let old = (conv.provider.clone(), conv.model.clone());
-                for used in [old, (provider.clone(), model.clone())] {
-                    self.recent.retain(|m| *m != used);
-                    if !used.0.is_empty() && !used.1.is_empty() {
-                        self.recent.insert(0, used);
-                    }
-                }
-                self.recent.truncate(6);
-                self.save_window(cx);
-                let row = json!({"type": "set_model", "provider": provider, "model": model});
-                let retry = retry_turn.is_some_and(|(target, started)| {
-                    target == key
-                        && self
-                            .conv()
-                            .turns
-                            .last()
-                            .is_some_and(|t| t.started == started && t.broke())
-                });
-                self.send(
-                    key,
-                    if retry { "retry-model" } else { "set_model" },
-                    row,
-                    window,
-                    cx,
-                );
+                self.choose_model_part(key, Act::Model(provider, model), retry_turn, window, cx)
             }
             Act::Effort(effort) => {
                 let row = json!({"type": "set_model", "effort": effort});
                 self.send(key, "set_model", row, window, cx);
             }
-            Act::Part(provider, slot, option) => {
-                let row = match provider {
-                    Some(provider) => {
-                        let mut parts = serde_json::Map::new();
-                        for s in self.slots(self.conv()) {
-                            let k = text_of(s, "key");
-                            if let Some(v) = s["value"].as_str() {
-                                parts.insert(k, json!(v));
-                            }
-                        }
-                        parts.insert(slot, json!(option));
-                        json!({
-                            "type": "set_model",
-                            "provider": provider,
-                            "model": self.conv().model,
-                            "parts": parts,
-                        })
-                    }
-                    None => json!({"type": "set_model", "parts": {slot: option}}),
-                };
-                self.send(key, "set_model", row, window, cx);
-            }
+            Act::Part(provider, slot, option) => self.choose_model_part(
+                key,
+                Act::Part(provider, slot, option),
+                retry_turn,
+                window,
+                cx,
+            ),
             Act::Fast(on) => {
                 let row = json!({"type": "set_model", "fast": on});
                 self.send(key, "set_model", row, window, cx);
@@ -6242,7 +6606,7 @@ impl Gray {
                 if let Some((id, input, _)) = self.renaming.take() {
                     let said = input.read(cx).value().to_string();
                     if !self.rename_far(&id, &said, window, cx) {
-                        self.rename(&id, &said, cx);
+                        self.rename(&id, &said, window, cx);
                     }
                     self.refocus(window, cx);
                 }
@@ -6681,6 +7045,11 @@ impl Gray {
         if conv.running || !self.prefs.flag(&["warn_cold"], true) || self.subagent(conv).is_some() {
             return None;
         }
+        if let Some(was_lapsed) = conv.switch_confirmed
+            && (was_lapsed || !conv.usage.cache_lapsed())
+        {
+            return None;
+        }
         conv.usage.cold(&conv.provider, &conv.model)
     }
 
@@ -6951,7 +7320,19 @@ impl Gray {
         }
         if command || conv.queued.get(q).is_some_and(|p| p.sent) {
             conv.jumping = true;
-            conv.post("interrupt", json!({"type": "interrupt"}));
+            let row = if command {
+                Some(json!({"type": "interrupt"}))
+            } else {
+                conv.queued
+                    .get(q)
+                    .map(|prompt| match prompt.req.filter(|_| prompt.steers()) {
+                        Some(req) => json!({"type": "interrupt", "steer": req}),
+                        None => json!({"type": "interrupt"}),
+                    })
+            };
+            if let Some(row) = row {
+                conv.post("interrupt", row);
+            }
         }
         self.sync(cx);
     }
@@ -7578,7 +7959,7 @@ impl Gray {
         }
     }
 
-    pub fn rename(&mut self, id: &str, said: &str, cx: &mut Context<Self>) {
+    pub fn rename(&mut self, id: &str, said: &str, window: &mut Window, cx: &mut Context<Self>) {
         let title: String = said.split_whitespace().collect::<Vec<_>>().join(" ");
         let title: String = title.chars().take(80).collect();
         let Some(session) = self.sessions.iter_mut().find(|s| s.id == id) else {
@@ -7590,10 +7971,15 @@ impl Gray {
         let path = prefs::gray_home()
             .join("sessions")
             .join(format!("{id}.title"));
-        if title.is_empty() {
-            let _ = std::fs::remove_file(path);
-        } else if std::fs::write(path, &title).is_ok() {
-            session.title = title;
+        let written = match title.is_empty() {
+            true if !path.exists() => Ok(()),
+            true => std::fs::remove_file(path),
+            false => std::fs::write(path, &title),
+        };
+        match written {
+            Ok(()) if title.is_empty() => {}
+            Ok(()) => session.title = title,
+            Err(e) => complain(format!("The chat could not be renamed: {e}"), window, cx),
         }
         self.refresh_sessions(cx);
     }
@@ -7852,6 +8238,7 @@ impl Gray {
                 p.name, p.enabled, p.options.iter().map(|o| &o.value).collect::<Vec<_>>(),
             ])).collect::<Vec<_>>(),
             "widget": self.widget,
+            "told": self.told,
             "subagents": self.subagent_choices().iter().map(|c| json!([c.title, c.detail])).collect::<Vec<_>>(),
             "held": self.live,
             "queued": conv.queued.iter().map(|q| json!([q.text, format!("{:?}", q.relay)])).collect::<Vec<_>>(),
@@ -7963,6 +8350,8 @@ impl Conv {
         self.pending.clear();
         self.jobs = Jobs::default();
         self.statuses.clear();
+        self.pending_pick = None;
+        self.switch_confirmed = None;
     }
 
     pub fn queue(&mut self, kind: &'static str, row: Value) {
@@ -8197,7 +8586,7 @@ impl Conv {
         let quiet = self
             .pending
             .values()
-            .any(|k| matches!(*k, "set_model" | "context"));
+            .any(|k| matches!(*k, "set_model" | "pick-model" | "retry-model" | "context"));
         if quiet && level == Level::Info {
             return;
         }
@@ -8275,7 +8664,6 @@ impl Conv {
     }
 }
 
-const MOVED: &str = "Cache miss after model switch";
 const FRESH: &str = "✓ New conversation started";
 
 fn retry_reason(details: &str) -> String {

@@ -92,8 +92,7 @@ pub(crate) fn effort_owner(
     parts: &super::super::variants::Parts,
 ) -> String {
     let Some(shape) = super::super::variants::row_shape(scope, model).filter(|s| {
-        s.is_composite()
-            && (s.is_unconstrained() || s.variants.iter().all(|v| v.effort.is_none()))
+        s.is_composite() && (s.is_unconstrained() || s.variants.iter().all(|v| v.effort.is_none()))
     }) else {
         return model.to_string();
     };
