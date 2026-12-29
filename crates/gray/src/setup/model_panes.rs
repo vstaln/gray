@@ -754,10 +754,11 @@ pub(super) fn fast_wire(
     model: &str,
     effort: Option<&str>,
     models: &[(String, String)],
+    parts: &Parts,
 ) -> Option<String> {
     match super::variants::row_shape(scope, model) {
         Some(shape) if !shape.variants.is_empty() => {
-            let parts = selection_parts(&shape, &Parts::new());
+            let parts = selection_parts(&shape, parts);
             super::variants::has_variant(&shape.variants, true, &parts)
                 .then(|| super::variants::resolve_variant(&shape.variants, effort, true, &parts))
                 .flatten()
@@ -775,7 +776,7 @@ pub(super) fn has_fast(
 ) -> bool {
     std::iter::once(None)
         .chain(levels.iter().copied().map(Some))
-        .any(|effort| fast_wire(scope, model, effort, models).is_some())
+        .any(|effort| fast_wire(scope, model, effort, models, &Parts::new()).is_some())
 }
 
 fn active_fast_wire(config: &Config) -> Option<String> {
@@ -786,6 +787,7 @@ fn active_fast_wire(config: &Config) -> Option<String> {
         config.model.as_deref()?,
         config.thinking_effort.as_deref(),
         &rows,
+        &config.model_parts,
     )
 }
 
@@ -1258,7 +1260,7 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
                     Span::styled(super::context::format_context_length(c), fg(t.text_body)),
                 ]);
             }
-            if fast_wire(scope, id, v.shown(id), v.models).is_some() {
+            if fast_wire(scope, id, v.shown(id), v.models, &Parts::new()).is_some() {
                 parts.push(vec![
                     dim("Fast ".into()),
                     if v.toggles.fast {
@@ -1296,7 +1298,7 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
 
     let has_effort = highlighted.is_some_and(|(id, _)| v.shown(id).is_some());
     let has_fast = highlighted.is_some_and(|(id, _)| {
-        v.toggles.fast || fast_wire(scope, id, v.shown(id), v.models).is_some()
+        v.toggles.fast || fast_wire(scope, id, v.shown(id), v.models, &Parts::new()).is_some()
     });
     let enter = match (v.adoptable, v.focus) {
         (false, _) if provider.is_some_and(|p| p.install.is_some()) => "install",
@@ -1800,9 +1802,9 @@ pub(crate) fn model_panes_loop(
                 .zip(highlighted.as_deref())
                 .and_then(|(p, id)| efforts.shown(&scoped, &saved, p, id));
             let fast_supported = toggles.fast
-                || highlighted
-                    .as_deref()
-                    .is_some_and(|id| fast_wire(scope, id, shown, &models).is_some());
+                || highlighted.as_deref().is_some_and(|id| {
+                    fast_wire(scope, id, shown, &models, &Parts::new()).is_some()
+                });
 
             let tags: Vec<_> = rail
                 .iter()

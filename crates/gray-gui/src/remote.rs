@@ -15,6 +15,7 @@ use crate::mend::fingerprint;
 use crate::model::text_of;
 
 pub const NOT_YET: &str = "This does not work yet for chats on another machine.";
+pub const HERE: &str = "this machine";
 const SPEAKS: u64 = 1;
 pub static OFF: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 const GREETING: Duration = Duration::from_secs(20);
@@ -162,6 +163,9 @@ pub fn ssh(machine: &str) -> Command {
 }
 
 pub fn hang_up(machine: &str) {
+    if machine == HERE {
+        return;
+    }
     let Some(path) = sharing() else { return };
     let _ = crate::command("ssh")
         .args(["-o", &path, "-O", "exit", "--", machine])
@@ -264,19 +268,34 @@ impl Line {
             lasting: true,
             cure: None,
         };
-        if !proper(machine) {
+        let here = machine == HERE;
+        if !here && !proper(machine) {
             return Err(failed(format!("{machine} is not a machine name.")));
         }
         if lock(&OFF).contains(machine) {
             return Err(failed(format!("{machine} is not running.")));
         }
-        let mut child = ssh(machine)
-            .arg(attach())
+        let mut command = match here {
+            true => {
+                let mut gray = crate::command(crate::engine::binary());
+                gray.args(["serve", "attach"]);
+                gray
+            }
+            false => {
+                let mut ssh = ssh(machine);
+                ssh.arg(attach());
+                ssh
+            }
+        };
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound if here => {
+                    failed("Gray is not installed or not on your PATH".into())
+                }
                 std::io::ErrorKind::NotFound => {
                     failed("ssh is not installed on this machine.".into())
                 }
@@ -358,6 +377,11 @@ impl Line {
             return Err(failed(format!(
                 "Gray on {machine} and this window are different versions. Update both."
             )));
+        }
+        if here && line.greeting["near"] != true {
+            return Err(failed(
+                "An older Gray is still keeping chats running in the background. Wait for them to finish, then try again.".into(),
+            ));
         }
         Ok(line)
     }
@@ -505,6 +529,22 @@ pub fn look(cwd: &Path, op: &str, mut asked: Value) -> Option<Result<Value, Prob
     asked["op"] = json!(op);
     asked["cwd"] = json!(path);
     Some(ask(&machine, &asked))
+}
+
+pub fn held() -> Vec<(String, PathBuf)> {
+    if !crate::prefs::gray_home()
+        .join("serve")
+        .join("socket")
+        .exists()
+    {
+        return Vec::new();
+    }
+    let Ok(said) = ask(HERE, &json!({"op": "held"})) else {
+        return Vec::new();
+    };
+    let rows = said["held"].as_array().into_iter().flatten();
+    rows.filter_map(|r| Some((r["session"].as_str()?.into(), r["cwd"].as_str()?.into())))
+        .collect()
 }
 
 type About = (Option<String>, Option<PathBuf>);

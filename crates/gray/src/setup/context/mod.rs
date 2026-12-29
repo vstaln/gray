@@ -35,6 +35,40 @@ pub fn get_user_context_window() -> Option<usize> {
     user_context_window_cell().read().ok().and_then(|g| *g)
 }
 
+static WINDOW_GIVEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static COMPACT_AT_GIVEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn hold_limits(window: bool, compact_at: bool) {
+    WINDOW_GIVEN.store(window, std::sync::atomic::Ordering::Relaxed);
+    COMPACT_AT_GIVEN.store(compact_at, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn apply_model_limits(
+    config: &mut crate::Config,
+    saved: &crate::setup::catalog::SavedConfig,
+) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if config.bare {
+        return;
+    }
+    let key = limits_key(config);
+    if !WINDOW_GIVEN.load(Relaxed) && std::env::var_os("GRAY_CONTEXT_WINDOW").is_none() {
+        config.context_window = saved.window_for(&key);
+        set_user_context_window(config.context_window);
+    }
+    if !COMPACT_AT_GIVEN.load(Relaxed) && std::env::var_os("GRAY_COMPACT_AT").is_none() {
+        config.compact_at = saved.compact_at_for(&key);
+    }
+}
+
+pub(crate) fn limits_key(config: &crate::Config) -> String {
+    crate::setup::effort_memory_key(
+        &config.provider_id,
+        &config.base_url,
+        config.model.as_deref().unwrap_or_default(),
+    )
+}
+
 pub const DEFAULT_KEEP_RECENT_TOKENS: usize = 20_000;
 
 static USER_RESERVE_TOKENS: std::sync::OnceLock<std::sync::RwLock<Option<usize>>> =

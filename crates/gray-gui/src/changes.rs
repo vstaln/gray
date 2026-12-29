@@ -169,6 +169,12 @@ impl Gray {
         let conv = self.conv_at(0);
         let (key, cwd, turn) = (conv.key, conv.cwd.clone(), self.review.turn);
         let tree = conv.tree.clone();
+        let edited: Vec<PathBuf> = conv
+            .turns
+            .iter()
+            .flat_map(|t| t.edits())
+            .map(|path| cwd.join(path))
+            .collect();
         let picked = self.review.picked.clone();
         let project = worktree::project_of(&cwd);
         let shown = self.pane == Some("changes");
@@ -182,7 +188,7 @@ impl Gray {
             let (repos, added) = match far {
                 true => Default::default(),
                 false => (
-                    projects::repos(&cwd, &project, shown),
+                    projects::repos(&cwd, &project, &edited, shown),
                     projects::extras(&project),
                 ),
             };
@@ -269,7 +275,15 @@ impl Gray {
         let answered = self.review.none.as_ref().is_some_and(|(key, turn, cwd)| {
             *key == conv.key && *turn == self.review.turn && *cwd == conv.cwd
         });
-        if answered { "No changes" } else { "" }
+        let far = remote::far(&conv.cwd);
+        match (answered, self.review.turn) {
+            (false, _) => "",
+            _ if !far && self.review.repos.is_empty() => {
+                "These files are not in a git project, so changes cannot be shown"
+            }
+            (true, true) => "No changes this turn",
+            (true, false) => "No uncommitted changes",
+        }
     }
 
     pub fn scope(&mut self, turn: bool, cx: &mut Context<Self>) {

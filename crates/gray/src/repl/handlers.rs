@@ -552,42 +552,38 @@ pub(crate) fn apply_model_selection_at(
         Some(path) => Some(crate::setup::lock_saved_config_at(path).map_err(|e| format!("{e:#}"))?),
         None => None,
     };
-    let mut saved = saved_path.map(crate::setup::load_saved_config_at);
+    let mut saved = saved_path
+        .map(Path::to_path_buf)
+        .or_else(|| crate::setup::saved_config_path().ok())
+        .map(|path| crate::setup::load_saved_config_at(&path))
+        .unwrap_or_default();
 
-    if let Some(f) = fast {
-        config.fast_mode = Some(f);
-        if let Some(saved) = saved.as_mut() {
-            saved.fast_mode = Some(f);
-        }
-    }
+    let switched = config.model.as_deref() != Some(m.as_str());
     config.model = Some(m.clone());
+    let key = crate::setup::context::limits_key(config);
+    match fast {
+        Some(f) => {
+            config.fast_mode = Some(f);
+            saved.remember_fast(&key, f);
+        }
+        None if switched => config.fast_mode = saved.fast_for(&key),
+        None => {}
+    }
+    crate::setup::context::apply_model_limits(config, &saved);
 
     match variant_tier.or_else(|| effort.map(str::to_string)) {
         Some(e) if std::env::var_os("GRAY_THINKING_EFFORT").is_none() => {
             config.thinking_effort = Some(e.clone());
-            if let Some(saved) = saved.as_mut() {
-                saved.remember_effort(
-                    &crate::setup::effort_memory_key(&config.provider_id, &config.base_url, &m),
-                    &e,
-                );
-                saved.thinking_effort = config.thinking_effort.clone();
-            }
+            saved.remember_effort(&key, &e);
         }
         Some(_) => {}
-        None => {
-            crate::setup::apply_connection_effort(
-                config,
-                saved.get_or_insert_with(Default::default),
-            );
-        }
+        None => crate::setup::apply_connection_effort(config, &mut saved),
     }
     let clamped = super::clamp_thinking_to_model(config);
-    if let Some(saved) = saved.as_mut() {
-        crate::setup::save_provider(config, saved);
+    if let Some(path) = saved_path {
+        crate::setup::save_provider(config, &mut saved);
         saved.model = Some(m.clone());
-    }
-    if let (Some(path), Some(saved)) = (saved_path, saved.as_ref()) {
-        crate::setup::save_saved_config_at(path, saved)
+        crate::setup::save_saved_config_at(path, &saved)
             .map_err(|e| format!("could not save the model choice: {e:#}"))?;
     }
     Ok(ModelApply { model: m, clamped })

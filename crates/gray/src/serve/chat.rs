@@ -26,6 +26,7 @@ pub(super) struct Chat {
     pub id: String,
     cwd: PathBuf,
     program: PathBuf,
+    env: Option<HashMap<String, String>>,
     state: Mutex<State>,
     news: watch::Sender<u64>,
 }
@@ -35,6 +36,7 @@ struct State {
     feed: Option<mpsc::UnboundedSender<Value>>,
     ready: bool,
     leaving: bool,
+    renewing: bool,
     said: String,
     waiting: Vec<(String, Value)>,
     log: VecDeque<Entry>,
@@ -151,9 +153,23 @@ impl State {
         }
     }
 
-    fn hear(&mut self, mut row: Value, size: usize) {
+    fn draft(&mut self, row: Value, size: usize) {
+        if let Some(old) = self.log.back_mut()
+            && old.row["type"] == "tool_progress"
+            && old.row["id"] == row["id"]
+        {
+            self.bytes -= std::mem::take(&mut old.size);
+            old.row = Value::Null;
+        }
+        self.push(row, size, None);
+    }
+
+    fn hear(&mut self, mut row: Value, size: usize, near: bool) {
         let kind = row["type"].as_str().unwrap_or_default().to_string();
         if kind == "tool_progress" {
+            if near && self.ready {
+                self.draft(row, size);
+            }
             return;
         }
         if !self.ready {
@@ -268,6 +284,9 @@ fn began(row: &Value) -> u64 {
 }
 
 fn shown(entry: &Entry, client: &str) -> Option<Value> {
+    if entry.row.is_null() {
+        return None;
+    }
     let mut row = entry.row.clone();
     let mine = entry.owner.as_ref().filter(|(c, _)| c == client);
     let id = mine.map_or(Value::Null, |(_, id)| id.clone());
@@ -287,16 +306,23 @@ fn shown(entry: &Entry, client: &str) -> Option<Value> {
 }
 
 impl Chat {
-    pub fn new(program: PathBuf, cwd: PathBuf, session: Option<&str>) -> Self {
+    pub fn new(
+        program: PathBuf,
+        cwd: PathBuf,
+        session: Option<&str>,
+        env: Option<HashMap<String, String>>,
+    ) -> Self {
         Self {
             id: uuid::Uuid::new_v4().to_string(),
             cwd,
             program,
+            env,
             state: Mutex::new(State {
                 session: session.map(str::to_string),
                 feed: None,
                 ready: false,
                 leaving: false,
+                renewing: false,
                 said: String::new(),
                 waiting: Vec::new(),
                 log: VecDeque::new(),
@@ -324,6 +350,36 @@ impl Chat {
         Some((state.session.clone()?, state.turn.is_some(), asking))
     }
 
+    pub fn held(&self) -> Option<Value> {
+        let state = lock(&self.state);
+        if self.env.is_none() || state.leaving {
+            return None;
+        }
+        Some(json!({"session": state.session.clone()?, "cwd": self.cwd}))
+    }
+
+    fn untouched(&self) -> bool {
+        let state = lock(&self.state);
+        state.last == 0 && state.feed.is_none()
+    }
+
+    fn close(&self) {
+        let mut state = lock(&self.state);
+        if state.readers == 1 && state.feed.is_some() && !state.leaving {
+            state.waiting.clear();
+            state.end();
+        }
+    }
+
+    fn renew(&self) {
+        let mut state = lock(&self.state);
+        let calm = state.ready && state.turn.is_none() && state.asks.is_empty();
+        if calm && !state.leaving {
+            state.renewing = true;
+            state.end();
+        }
+    }
+
     pub fn join(self: Arc<Self>) -> Arc<Self> {
         lock(&self.state).readers += 1;
         self
@@ -341,7 +397,8 @@ impl Chat {
     pub fn rest(&self, idle: Duration) {
         let mut state = lock(&self.state);
         let calm = state.ready && state.turn.is_none() && state.asks.is_empty();
-        if !calm || state.leaving || state.quiet.elapsed() < idle {
+        let watched = self.env.is_some() && state.readers > 0;
+        if !calm || watched || state.leaving || state.quiet.elapsed() < idle {
             return;
         }
         state.quiet = Instant::now();
@@ -380,7 +437,7 @@ impl Chat {
         if let Some(session) = &state.session {
             args.extend(["--session", session]);
         }
-        let child = match engine(&self.program, &self.cwd, &args) {
+        let child = match engine(&self.program, &self.cwd, &args, self.env.as_ref()) {
             Ok(child) => child,
             Err(e) => {
                 state.stop(&format!("{e:#}"));
@@ -428,7 +485,7 @@ impl Chat {
                 if row["protocol"] != 2 {
                     continue;
                 }
-                lock(&self.state).hear(row, said.len());
+                lock(&self.state).hear(row, said.len(), self.env.is_some());
                 self.told();
             }
         }
@@ -446,7 +503,7 @@ impl Chat {
             }
             state.turn = None;
             state.asks.clear();
-            !state.waiting.is_empty()
+            std::mem::take(&mut state.renewing) || !state.waiting.is_empty()
         };
         self.told();
         if again {
@@ -500,12 +557,14 @@ impl Chat {
             let root = default_root().context("there is no place for saved chats")?;
             let id = SessionId::new(session.as_deref().unwrap_or_default());
             let interrupts = crate::session_store::read_interrupts(&root, &id);
+            let window = crate::stdio::history::chosen_window(&root, id.as_str());
             let entries = JsonlSessionStore::new(root).read_transcript(&id).await?;
             let mut items = crate::stdio::history::items(&entries, &interrupts);
             items.retain(|i| i["at"].as_u64().unwrap_or_default() < cut);
             let config =
                 Config::resolve_with(&Cli::try_parse_from(["gray"])?, |k| std::env::var(k).ok())?;
             let mut row = crate::stdio::history::saved_limits(&config, &entries);
+            row["context_window"] = json!(window);
             row["context_used"] = json!(crate::stdio::history::context_used(&entries));
             row["items"] = json!(items);
             anyhow::Ok(row)
@@ -515,7 +574,9 @@ impl Chat {
                 Some(hello) => hello,
                 None => {
                     let asked = json!({"cwd": self.cwd, "requests": []});
-                    let mut row = query(&self.program, &asked).await.unwrap_or_default();
+                    let mut row = ask(&self.program, &asked, self.env.as_ref())
+                        .await
+                        .unwrap_or_default();
                     row["hello"].take()
                 }
             }
@@ -538,11 +599,20 @@ impl Chat {
     }
 }
 
-fn engine(program: &Path, cwd: &Path, args: &[&str]) -> anyhow::Result<Child> {
+fn engine(
+    program: &Path,
+    cwd: &Path,
+    args: &[&str],
+    env: Option<&HashMap<String, String>>,
+) -> anyhow::Result<Child> {
     if !cwd.is_dir() {
         anyhow::bail!("{} no longer exists", cwd.display());
     }
-    Command::new(program)
+    let mut command = Command::new(program);
+    if let Some(env) = env {
+        command.env_clear().envs(env);
+    }
+    command
         .arg("--stdio")
         .args(args)
         .current_dir(cwd)
@@ -555,13 +625,21 @@ fn engine(program: &Path, cwd: &Path, args: &[&str]) -> anyhow::Result<Child> {
 }
 
 pub(super) async fn query(program: &Path, asked: &Value) -> anyhow::Result<Value> {
+    ask(program, asked, None).await
+}
+
+async fn ask(
+    program: &Path,
+    asked: &Value,
+    env: Option<&HashMap<String, String>>,
+) -> anyhow::Result<Value> {
     let cwd = Path::new(asked["cwd"].as_str().unwrap_or_default());
     let bare: &[&str] = match asked["plugins"] == true {
         true => &[],
         false => &["--bare"],
     };
     let requests = asked["requests"].as_array().cloned().unwrap_or_default();
-    let mut child = engine(program, cwd, bare)?;
+    let mut child = engine(program, cwd, bare, env)?;
     let mut stdin = child.stdin.take().context("no input")?;
     let stdout = child.stdout.take().context("no output")?;
     for (id, mut request) in requests.iter().cloned().enumerate() {
@@ -603,7 +681,7 @@ pub(super) async fn stream(
     let seen = json!({"type": "attached", "chat": chat.id, "seen": hub.seen(client)});
     write.write_all(&line(&seen)).await?;
     let mut cursor = asked["after"].as_u64().filter(|_| known);
-    if chat.session().is_none() {
+    if chat.session().is_none() || (chat.env.is_some() && chat.untouched()) {
         chat.start();
         cursor = cursor.or(Some(0));
     }
@@ -635,6 +713,15 @@ pub(super) async fn stream(
                 let Ok(mut asked) = serde_json::from_str::<Value>(&said) else { continue };
                 if asked["again"] == true {
                     cursor = None;
+                    continue;
+                }
+                if asked["end"] == true {
+                    chat.close();
+                    write.write_all(&line(&json!({"ended": true}))).await?;
+                    return Ok(());
+                }
+                if asked["renew"] == true {
+                    chat.renew();
                     continue;
                 }
                 let Some(k) = asked["k"].as_u64() else { continue };

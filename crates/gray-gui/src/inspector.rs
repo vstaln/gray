@@ -447,7 +447,7 @@ fn inspected(idx: usize, tool: &Tool, open: bool, ink: &Ink, cx: &mut Context<Gr
     let seen = if open { Vec::new() } else { tool.glimpse() };
     let subject = tool.subject();
     let detail = open.then(|| {
-        let (asked, said) = (view::opening(&subject), view::ending(tool.said()));
+        let (asked, said) = (view::opening(&subject), view::shown(tool));
         let language = if tool.shell() { "bash" } else { "" };
         let part = || div().min_w_0().px(px(10.)).py(px(7.));
         v_flex()

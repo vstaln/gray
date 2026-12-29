@@ -24,7 +24,7 @@ const fn basic(key: &'static str, title: &'static str, usual: bool) -> Basic {
     Basic { key, title, usual }
 }
 
-const ENGINE: [Basic; 5] = [
+const ENGINE: [Basic; if cfg!(unix) { 6 } else { 5 }] = [
     basic(
         "commit_attribution",
         "Add a Co-Authored-By line to commits",
@@ -42,6 +42,12 @@ const ENGINE: [Basic; 5] = [
     ),
     basic("cache_warming", "Keep the cache warm in idle chats", true),
     basic("intro", "Play the intro", true),
+    #[cfg(unix)]
+    basic(
+        crate::engine::LASTING,
+        "Keep chats running while the window restarts (new chats only)",
+        false,
+    ),
 ];
 
 fn config() -> PathBuf {
@@ -96,6 +102,24 @@ pub fn put(key: &str, value: Option<Value>) -> Result<(), String> {
         Some(value) => saved.insert(key.to_string(), value),
         None => saved.remove(key),
     };
+    write_object(&path, &saved)
+}
+
+pub fn put_in(key: &str, name: &str, value: Option<Value>) -> Result<(), String> {
+    let path = config();
+    let _held = lock(&path)?;
+    let mut saved = read_object(&path)?;
+    let mut kept = match saved.remove(key) {
+        Some(Value::Object(kept)) => kept,
+        _ => Default::default(),
+    };
+    match value {
+        Some(value) => kept.insert(name.to_string(), value),
+        None => kept.remove(name),
+    };
+    if !kept.is_empty() {
+        saved.insert(key.to_string(), Value::Object(kept));
+    }
     write_object(&path, &saved)
 }
 

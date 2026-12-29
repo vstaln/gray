@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use flate2::read::GzDecoder;
+use gpui_kit::component::ActiveTheme;
 use gpui_kit::*;
 
 use crate::app::{Act, Gray, complain, home};
@@ -15,6 +16,7 @@ const PLAYED: [&str; 11] = [
 const MODELS: [&str; 2] = ["glb", "vrm"];
 const LARGEST: u64 = 300_000_000;
 const VIEWER: &[u8] = include_bytes!("../assets/model-viewer.js.gz");
+const PLAYER: &str = include_str!("../assets/player.html");
 const PAGE: &str = r#"<!doctype html>
 <meta charset="utf-8">
 <style>html, body, model-viewer { margin: 0; width: 100%; height: 100%; background: #111 }</style>
@@ -83,8 +85,9 @@ pub fn label(url: &str) -> Option<String> {
         rest = if byte.is_some() { &after[2..] } else { after };
     }
     let name = String::from_utf8_lossy(&bytes).into_owned();
-    let model = url.contains("/scratch/") && url.contains("/model/");
-    Some(match name.strip_suffix(".html").filter(|_| model) {
+    let made = url.contains("/model/") || url.contains("/film/");
+    let made = made && url.contains("/scratch/");
+    Some(match name.strip_suffix(".html").filter(|_| made) {
         Some(name) => name.to_string(),
         None => name,
     })
@@ -130,12 +133,30 @@ fn reachable(path: &Path) -> std::io::Result<PathBuf> {
     Ok(copy)
 }
 
-fn modelled(path: &Path) -> std::io::Result<PathBuf> {
+fn own_dir(kind: &str, path: &Path) -> std::io::Result<PathBuf> {
     let mut hasher = DefaultHasher::new();
     path.hash(&mut hasher);
     let own = format!("{:016x}", hasher.finish());
-    let dir = git::scratch().join("model").join(own);
+    let dir = git::scratch().join(kind).join(own);
     std::fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+fn filmed(path: &Path, accent: &str) -> std::io::Result<PathBuf> {
+    let source = address(&reachable(path)?);
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let given = serde_json::json!([name, source]).to_string();
+    let given = given.replace('<', "\\u003c");
+    let given = format!("<script>const [NAME, SOURCE] = {given};</script>\n<style>");
+    let page = PLAYER.replacen("ACCENT", accent, 1);
+    let page = page.replacen("<style>", &given, 1);
+    let file = own_dir("film", path)?.join(format!("{name}.html"));
+    std::fs::write(&file, page)?;
+    Ok(file)
+}
+
+fn modelled(path: &Path) -> std::io::Result<PathBuf> {
+    let dir = own_dir("model", path)?;
     let mut viewer = Vec::new();
     GzDecoder::new(VIEWER).read_to_end(&mut viewer)?;
     std::fs::write(dir.join("viewer.js"), viewer)?;
@@ -149,10 +170,13 @@ fn modelled(path: &Path) -> std::io::Result<PathBuf> {
 
 impl Gray {
     pub fn play(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let accent = u32::from(Rgba::from(cx.theme().primary)) >> 8;
+        let accent = format!("#{accent:06x}");
         let made = cx.background_executor().spawn(async move {
-            match among(&path, &MODELS) {
-                true => modelled(&path),
-                false => reachable(&path),
+            match () {
+                _ if among(&path, &MODELS) => modelled(&path),
+                _ if among(&path, &["pdf"]) => reachable(&path),
+                _ => filmed(&path, &accent),
             }
         });
         cx.spawn_in(window, async move |this, cx| {

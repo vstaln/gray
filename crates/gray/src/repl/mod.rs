@@ -378,7 +378,11 @@ pub(crate) fn clamp_thinking_to_model_name(
 }
 
 pub(crate) fn clamp_thinking_to_model(config: &mut Config) -> Option<(String, String)> {
-    let model = config.model.clone().unwrap_or_default();
+    let model = crate::setup::effort_owner(
+        &crate::setup::variants::models_scope(config),
+        config.model.as_deref().unwrap_or_default(),
+        &config.model_parts,
+    );
     clamp_thinking_to_model_name(config, &model)
 }
 

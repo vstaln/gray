@@ -269,6 +269,8 @@ fn activate_plugin_connection_at(
     saved.model = config.model.clone();
 
     apply_connection_effort(config, &mut saved);
+    config.fast_mode = saved.fast_for(&crate::setup::context::limits_key(config));
+    crate::setup::context::apply_model_limits(config, &saved);
     crate::config::export_provider_env(config);
     save_saved_config_at(path, &saved)
 }
@@ -387,6 +389,8 @@ pub(crate) fn adopt_connection_effort(config: &mut Config) {
         .ok();
     let mut saved = load_saved_config_at(&path);
     apply_connection_effort(config, &mut saved);
+    config.fast_mode = saved.fast_for(&crate::setup::context::limits_key(config));
+    crate::setup::context::apply_model_limits(config, &saved);
     if let Err(e) = save_saved_config_at(&path, &saved) {
         log::warn!("cannot save {} ({e:#})", path.display());
     }

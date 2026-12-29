@@ -38,6 +38,21 @@ fn push_interrupt(stop: &Interrupt, last: u64, out: &mut Vec<Value>) {
     }
 }
 
+pub(crate) fn window_of(key: &str, model: &str) -> Option<usize> {
+    crate::setup::catalog::saved_config_locked()
+        .window_for(key)
+        .or_else(|| crate::setup::context::known_model_context(model))
+}
+
+pub(crate) fn chosen_window(root: &std::path::Path, session: &str) -> Option<usize> {
+    let kept = std::fs::read(root.join(format!("{session}.system.json"))).ok()?;
+    let kept: Value = serde_json::from_slice(&kept).ok()?;
+    let word = |key: &str| kept[key].as_str().unwrap_or_default();
+    let model = Some(word("model")).filter(|model| !model.is_empty())?;
+    let key = crate::setup::effort_memory_key(word("provider_id"), word("base_url"), model);
+    window_of(&key, model)
+}
+
 pub(crate) fn saved_limits(config: &Config, entries: &[SessionEntry]) -> Value {
     let saved = crate::setup::saved_config_path()
         .map(|path| crate::setup::load_saved_config_at(&path))
@@ -56,7 +71,9 @@ pub(crate) fn saved_limits(config: &Config, entries: &[SessionEntry]) -> Value {
         .and_then(|(at, _)| (at + ttl).checked_sub(gray_core::time::now_millis()))
         .filter(|left| *left > 0);
     json!({
-        "context_window": config.context_window.or(saved.context_window),
+        "context_window": config
+            .context_window
+            .or_else(|| saved.window_for(&crate::setup::context::limits_key(config))),
         "cache_ttl_ms": ttl,
         "cache_left_ms": left,
     })

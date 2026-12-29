@@ -48,7 +48,7 @@ turn, `{"steered": true}` if the running turn consumed them, or
 | `list_models` | `live?` | the catalog schema of `gray --dump-models`, with this session's effort levels |
 | `connect` | `provider` or `base_url`, `key?` | connect a provider from the catalog's `offers`, or a server at `base_url`, without switching to it; answers with the connected `provider`, or with `needs`: `key` (ask again with one) or `terminal` (`run` = the sign-in command to run in a terminal); a browser sign-in can take 5 minutes |
 | `disconnect` | `provider` | forget a connected provider's key or sign-in |
-| `set_model` | `provider?`, `model?`, `effort?`, `fast?` | `/models` semantics, incl. variant suffixes and clamping; at least one field. `fast` is saved as the default, like `effort` |
+| `set_model` | `provider?`, `model?`, `parts?`, `effort?`, `fast?` | `/models` semantics, incl. variant suffixes and clamping; at least one field. `parts` is `{<slot>: <option>}` for a model made of several, such as Fusion; `hello` and `status` list the choices in `composite`. `fast` is saved as the default, like `effort` |
 | `status` | — | session/model/context/usage snapshot, `turn_in_flight`, `queued_inputs`, `cache_ttl_ms`, `cache_left_ms`, `statuses` |
 | `list_sessions` | `all?`, `limit?` | saved sessions for this cwd, newest first |
 | `history` | `session?` | a saved session as ordered `items` (`user`, `thinking`, `text`, `tool`, `relay`, `report`, `notice`, `compacted`, `turn_end` with `interrupted` when the turn was stopped), compacted turns included, with your `context_window?`, `cache_ttl_ms` and `cache_left_ms`; reads the file without opening the session |

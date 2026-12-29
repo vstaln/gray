@@ -52,6 +52,7 @@ mod math;
 mod mend;
 mod mermaid;
 mod model;
+mod motion;
 mod named;
 mod names;
 mod openvsx;

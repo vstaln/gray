@@ -81,7 +81,7 @@ pub fn lists(folder: &Path, top: &Path) -> bool {
     (1..=2).contains(&parts.len())
         && git::top(folder).is_none()
         && !parts.iter().any(|p| skipped(p))
-        && !(parts.len() == 2 && folder.join(parts[0].as_ref()).join(".git").exists())
+        && !(parts.len() == 2 && git::holds(&folder.join(parts[0].as_ref())))
         && !linked(top)
 }
 
@@ -99,7 +99,7 @@ fn scan(dir: &Path, deeper: bool, found: &mut Vec<PathBuf>) {
         if found.len() >= PLENTY {
             return;
         }
-        if path.join(".git").exists() {
+        if git::holds(&path) {
             if !linked(&path) {
                 found.push(path);
             }
@@ -109,11 +109,26 @@ fn scan(dir: &Path, deeper: bool, found: &mut Vec<PathBuf>) {
     }
 }
 
-pub fn repos(cwd: &Path, project: &Path, count: bool) -> Vec<Repo> {
+pub fn repos(cwd: &Path, project: &Path, edited: &[PathBuf], count: bool) -> Vec<Repo> {
     let own = git::top(cwd);
     let mut tops: Vec<PathBuf> = own.iter().cloned().collect();
+    let home = std::env::var_os("HOME").is_some_and(|h| Path::new(&h) == cwd);
     if own.is_none() {
-        scan(cwd, true, &mut tops);
+        let mut worked: Vec<(usize, PathBuf)> = Vec::new();
+        for top in edited.iter().filter_map(|f| git::top(f)) {
+            match worked.iter_mut().find(|(_, t)| *t == top) {
+                Some((files, _)) => *files += 1,
+                None => worked.push((1, top)),
+            }
+        }
+        worked.sort_by_key(|(files, _)| std::cmp::Reverse(*files));
+        tops.extend(worked.into_iter().map(|(_, top)| top));
+        if !home {
+            let mut found = Vec::new();
+            scan(cwd, true, &mut found);
+            found.retain(|top| !tops.contains(top));
+            tops.extend(found);
+        }
     }
     for top in extras(project).iter().filter_map(|f| git::top(f)) {
         let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());

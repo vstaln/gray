@@ -12,6 +12,7 @@ use crate::follow::{self, Relay};
 use crate::grid::Way;
 use crate::icons::GIcon;
 use crate::model::{self, text_of};
+use crate::motion;
 use crate::prefs::gray_home;
 use crate::remote::{self, Problem};
 use crate::theme::{ink, px};
@@ -408,7 +409,7 @@ impl Gray {
             .child(view::spinner(ink.mute))
             .child(said)
             .child(Icon::new(GIcon::ChevronRight).size(px(12.)));
-        Some(line.into_any_element())
+        Some(motion::risen(("subagents-in", side), line, ink.moves).into_any_element())
     }
 
     pub fn open_subagent(&mut self, run: &str, window: &mut Window, cx: &mut Context<Self>) {

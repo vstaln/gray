@@ -796,12 +796,43 @@ impl Gray {
         });
     }
 
+    pub fn rejoin_held(&self, cx: &mut Context<Self>) {
+        if !crate::engine::lasting() {
+            return;
+        }
+        let task = cx.background_executor().spawn(async { remote::held() });
+        cx.spawn(async move |this, cx| {
+            let held = task.await;
+            let _ = this.update(cx, |this, cx| {
+                for (session, cwd) in held {
+                    let known = |c: &&Conv| c.session.as_ref() == Some(&session);
+                    let key = match this.convs.iter().find(known) {
+                        Some(conv) if conv.live() => continue,
+                        Some(conv) => conv.key,
+                        None => {
+                            let key = this.token();
+                            let mut conv = Conv::default();
+                            conv.key = key;
+                            conv.cwd = cwd;
+                            conv.session = Some(session);
+                            conv.loading = true;
+                            this.convs.push(conv);
+                            key
+                        }
+                    };
+                    this.join_chat(key, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     pub fn adrift(&self, key: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(conv) = self.known(key).filter(|c| c.away.is_some()) else {
             return false;
         };
         conv.hurry();
-        let machine = remote::split(&conv.cwd).map(|(m, _)| m).unwrap_or_default();
+        let machine = remote::machine(&conv.cwd).unwrap_or_else(|| remote::HERE.into());
         let said = format!("Not connected to {machine}. Try again when it is back.");
         window.push_notification(Notification::new().message(said), cx);
         true
@@ -896,10 +927,20 @@ impl Gray {
 
     pub fn heard_far(&mut self, key: usize, row: &Value, cx: &mut Context<Self>) -> bool {
         let side = self.side_of(key);
-        let Some((machine, _)) = self.known(key).and_then(|c| remote::split(&c.cwd)) else {
+        let Some(conv) = self.known(key) else {
             return false;
         };
-        if ["turn_start", "turn_end"].contains(&row["type"].as_str().unwrap_or_default()) {
+        let near = conv.near();
+        let machine = remote::machine(&conv.cwd);
+        if machine.is_none() && !near {
+            return false;
+        }
+        if near && row["type"] == "hello" {
+            self.unconfigured = row["unconfigured"] == true;
+        }
+        if let Some(machine) = machine
+            && ["turn_start", "turn_end"].contains(&row["type"].as_str().unwrap_or_default())
+        {
             self.ask_machine(machine, cx);
         }
         let watched = self.known(key).is_some_and(|c| self.subagent(c).is_some());
@@ -923,6 +964,7 @@ impl Gray {
                 true
             }
             "hello" => {
+                conv.loading = false;
                 conv.welcome(row);
                 true
             }
@@ -1002,6 +1044,10 @@ impl Conv {
         let running = row["running"] == true;
         let mut turns = model::from_history(&items);
         crate::limits::restore(self.session.as_deref(), &mut turns);
+        if self.near() {
+            crate::edited::restore(self.session.as_deref(), &mut turns);
+            self.bookmarks = crate::bookmarks::load(self.session.as_deref());
+        }
         if running {
             follow::resume(&mut turns, &items);
         }
@@ -1028,6 +1074,7 @@ impl Conv {
         }
         self.usage.saved(row);
         self.running = running || waiting.is_some();
+        model::still(&mut turns);
         self.turns = turns;
         self.turns.extend(waiting);
         self.ask = None;

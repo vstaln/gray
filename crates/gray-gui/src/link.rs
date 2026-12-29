@@ -13,6 +13,7 @@ use crate::engine::EngineMsg;
 use crate::remote::{self, Line, lock};
 
 pub const RESTARTED: &str = "was restarted";
+const FAREWELL: Duration = Duration::from_secs(5);
 const PAUSES: [u64; 6] = [1, 2, 4, 8, 15, 30];
 
 #[derive(Default)]
@@ -38,6 +39,19 @@ pub struct Link {
 impl Link {
     pub fn open(cwd: &Path, session: Option<&str>) -> Option<(Self, Receiver<EngineMsg>)> {
         let (machine, folder) = remote::split(cwd)?;
+        Some(Self::join(machine, folder, cwd, session))
+    }
+
+    pub fn near(cwd: &Path, session: Option<&str>) -> (Self, Receiver<EngineMsg>) {
+        Self::join(remote::HERE.into(), cwd.to_path_buf(), cwd, session)
+    }
+
+    fn join(
+        machine: String,
+        folder: PathBuf,
+        cwd: &Path,
+        session: Option<&str>,
+    ) -> (Self, Receiver<EngineMsg>) {
         let (tx, rx) = unbounded();
         let shared = Arc::new(Shared::default());
         let mut keeper = Keeper {
@@ -54,13 +68,38 @@ impl Link {
             after: None,
         };
         thread::spawn(move || keeper.keep());
-        Some((Self { shared }, rx))
+        (Self { shared }, rx)
+    }
+
+    fn say(&self, row: Value) {
+        if let Some(feed) = &lock(&self.shared.state).feed {
+            let _ = feed.send(row.to_string());
+        }
+    }
+
+    pub fn renew(&self) {
+        self.say(json!({"renew": true}));
+    }
+
+    pub fn settled(&self) -> bool {
+        let state = lock(&self.shared.state);
+        state.feed.is_some() && state.owed.is_empty()
+    }
+
+    pub fn end(self) {
+        self.say(json!({"end": true}));
+        lock(&self.shared.state).over = true;
+        thread::spawn(move || {
+            let state = lock(&self.shared.state);
+            let _ = self
+                .shared
+                .wake
+                .wait_timeout_while(state, FAREWELL, |s| s.process.is_some());
+        });
     }
 
     pub fn again(&self) {
-        if let Some(feed) = &lock(&self.shared.state).feed {
-            let _ = feed.send(json!({"again": true}).to_string());
-        }
+        self.say(json!({"again": true}));
     }
 
     pub fn send(&self, mut row: Value) {
@@ -131,6 +170,7 @@ impl Keeper {
                 Ok(line) => {
                     let end = self.follow(&line, &mut failures);
                     lock(&self.shared.state).process = None;
+                    self.shared.wake.notify_all();
                     match end {
                         Some(end) => return self.tell(EngineMsg::Died(end)),
                         None => format!("Lost the connection to {}.", self.machine),
@@ -197,10 +237,15 @@ impl Keeper {
             state.process = Some(line.process());
         }
         let feed = line.feed();
-        let asked = json!({
+        let mut asked = json!({
             "op": "attach", "client": self.client, "chat": self.chat,
             "session": self.session, "cwd": self.folder, "after": self.after,
         });
+        if self.machine == remote::HERE {
+            let env = std::env::vars_os()
+                .filter_map(|(k, v)| Some((k.into_string().ok()?, json!(v.into_string().ok()?))));
+            asked["env"] = Value::Object(env.collect());
+        }
         feed.send(asked.to_string()).ok()?;
         let attached = line.hear()?;
         if attached["type"] != "attached" {
@@ -248,6 +293,9 @@ impl Keeper {
     }
 
     fn place(&self, row: &mut Value) {
+        if self.machine == remote::HERE {
+            return;
+        }
         let mut pictures = Vec::new();
         let lists = match row.get_mut("items") {
             Some(Value::Array(items)) => items.iter_mut().collect(),

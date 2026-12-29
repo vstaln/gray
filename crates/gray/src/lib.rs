@@ -329,14 +329,13 @@ async fn build_agent_inner(
 
     let scope = crate::setup::variants::models_scope(config);
     let effort_model = if crate::setup::variants::row_shape(&scope, model).is_some() {
-        model
+        crate::setup::effort_owner(&scope, model, &config.model_parts)
     } else {
-        &wire_model
+        wire_model.clone()
     };
-    let reasoning_effort = config
-        .thinking_effort
-        .as_deref()
-        .map(|effort| crate::setup::clamp_thinking_level(&scope, effort_model, effort).to_string());
+    let reasoning_effort = config.thinking_effort.as_deref().map(|effort| {
+        crate::setup::clamp_thinking_level(&scope, &effort_model, effort).to_string()
+    });
     let plugin_warm_replay = dynamic
         .as_ref()
         .is_some_and(|p| p.installed().provider.transport.request.warm_replay);

@@ -258,7 +258,7 @@ pub(crate) fn canonicalize_effort_variant(
                     saved.remember_effort(&key, e);
                 }
                 saved.remember_parts(&key, &v.parts);
-                saved.fast_mode = config.fast_mode;
+                saved.remember_fast(&key, v.fast);
                 if let Err(e) = save_saved_config_at(&path, &saved) {
                     log::warn!("cannot save {} ({e:#})", path.display());
                 }
@@ -291,7 +291,7 @@ pub(crate) fn canonicalize_effort_variant(
             }
             saved.thinking_effort = config.thinking_effort.clone();
             if fast {
-                saved.fast_mode = Some(true);
+                saved.remember_fast(&crate::setup::context::limits_key(config), true);
             }
             if let Err(e) = save_saved_config_at(&path, &saved) {
                 log::warn!("cannot save {} ({e:#})", path.display());

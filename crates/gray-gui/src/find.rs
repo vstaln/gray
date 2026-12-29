@@ -120,27 +120,8 @@ fn spans(text: &str, query: &str) -> Vec<Range<usize>> {
     found.collect()
 }
 
-fn told(tool: &Tool) -> String {
-    let subject = match tool.shell() {
-        true => crate::shell::without_kit(&tool.subject()),
-        false => tool.subject(),
-    };
-    let shell = tool.shell();
-    match &tool.args {
-        Value::Object(map) if !shell && map.len() > 1 => {
-            let lines = map.iter().map(|(k, v)| match v {
-                Value::String(s) if s.contains('\n') => format!("{k}:\n{s}"),
-                Value::String(s) => format!("{k}: {s}"),
-                _ => format!("{k}: {v}"),
-            });
-            lines.collect::<Vec<_>>().join("\n")
-        }
-        _ => subject,
-    }
-}
-
 fn titled(tool: &Tool) -> bool {
-    let input = told(tool);
+    let input = tool.told();
     tool.verb().is_none()
         && !input.contains('\n')
         && input.chars().count() <= TITLED
@@ -181,7 +162,7 @@ fn count(item: &Item, query: &str) -> usize {
         | Kind::Text(text)
         | Kind::Relay { text, .. }
         | Kind::Notice { text, .. } => tally(text, query),
-        Kind::Tool(tool) => tally(&told(tool), query) + tally(&tool.output, query),
+        Kind::Tool(tool) => tally(&tool.told(), query) + tally(&tool.output, query),
         Kind::Report(report) => tally(&report.text, query),
         Kind::Card(card) => {
             tally(&card.title, query)
@@ -561,7 +542,7 @@ impl Gray {
         if what == "output"
             && let Kind::Tool(tool) = &conv.turns.get(t)?.items.get(i)?.kind
         {
-            nth = nth.checked_sub(tally(&told(tool), &find.query))?;
+            nth = nth.checked_sub(tally(&tool.told(), &find.query))?;
         }
         let marks = cx.global::<Marks>();
         for n in 0..piece.parse().ok()? {

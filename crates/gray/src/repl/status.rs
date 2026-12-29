@@ -271,7 +271,10 @@ pub(crate) fn persist_context_window(config: &Config, field: usize) -> anyhow::R
     let _cfg_lock = crate::setup::lock_saved_config_at(&path)?;
     let mut saved = crate::setup::load_saved_config_at(&path);
     match field {
-        0 => saved.context_window = config.context_window,
+        0 => saved.remember_window(
+            &crate::setup::context::limits_key(config),
+            config.context_window,
+        ),
         1 => saved.context_reserve = config.context_reserve,
         _ => saved.context_keep = config.context_keep,
     }

@@ -309,6 +309,7 @@ pub fn select_cli_provider(
     }
 
     let kept_model = config.model.clone();
+    let before = super::context::limits_key(config);
     let explicit_model = cli_model.is_some() || std::env::var_os("GRAY_MODEL").is_some();
     *config = scoped_config(config, p, &keys);
     if config.api_key.is_none()
@@ -334,6 +335,7 @@ pub fn select_cli_provider(
             .find(|(id, _)| !is_composite_id(&p.list_key, id))
             .map(|(id, _)| id.clone());
     }
+    let mut id_fast = false;
     if let Some(raw) = config.model.clone()
         && let Ok(canonical) = super::model_modal::validate_direct_model_id(&raw, &models)
     {
@@ -345,13 +347,18 @@ pub fn select_cli_provider(
                 {
                     config.thinking_effort = Some(tier);
                 }
-                if fast {
-                    config.fast_mode = Some(true);
-                }
+                id_fast = fast;
             }
             None => config.model = Some(canonical),
         }
     }
+    let key = super::context::limits_key(config);
+    if id_fast {
+        config.fast_mode = Some(true);
+    } else if key != before {
+        config.fast_mode = saved.fast_for(&key);
+    }
+    super::context::apply_model_limits(config, &saved);
 
     if std::env::var_os("GRAY_THINKING_EFFORT").is_none() {
         super::provider_auth::apply_connection_effort(config, &mut saved);

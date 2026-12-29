@@ -226,13 +226,16 @@ pub fn diff(dir: &Path, from: Option<&str>) -> String {
     .unwrap_or_default()
 }
 
+pub fn holds(dir: &Path) -> bool {
+    let at = dir.join(".git");
+    at.is_file() || at.join("HEAD").exists()
+}
+
 pub fn top(dir: &Path) -> Option<PathBuf> {
     if remote::far(dir) {
         return remote::top(dir);
     }
-    dir.ancestors()
-        .find(|d| d.join(".git").exists())
-        .map(Path::to_path_buf)
+    dir.ancestors().find(|d| holds(d)).map(Path::to_path_buf)
 }
 
 pub fn files(dir: &Path) -> Vec<String> {

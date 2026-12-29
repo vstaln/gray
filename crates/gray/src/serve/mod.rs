@@ -127,7 +127,8 @@ impl Hub {
             return (chat.clone().join(), false);
         }
         let cwd = wanted["cwd"].as_str().unwrap_or_default();
-        let chat = Arc::new(Chat::new(self.program.clone(), cwd.into(), session));
+        let env = serde_json::from_value(wanted["env"].clone()).ok();
+        let chat = Arc::new(Chat::new(self.program.clone(), cwd.into(), session, env));
         chats.push(chat.clone());
         (chat.join(), false)
     }
@@ -259,6 +260,7 @@ async fn answer(hub: &Arc<Hub>, stream: UnixStream) -> anyhow::Result<bool> {
         "version": env!("CARGO_PKG_VERSION"),
         "env_id": hub.env_id,
         "boot": hub.boot,
+        "near": true,
         "home": gray_core::paths::user_home(),
     });
     write.write_all(&line(&hello)).await?;
@@ -304,6 +306,7 @@ async fn answer(hub: &Arc<Hub>, stream: UnixStream) -> anyhow::Result<bool> {
 async fn look_or_do(hub: &Hub, asked: Value) -> Value {
     answered(match asked["op"].as_str().unwrap_or_default() {
         "sessions" => sessions(hub, &asked).await,
+        "held" => Ok(held(hub)),
         "query" => chat::query(&hub.program, &asked).await,
         "put" => aside(move || deeds::put(&asked)).await,
         "rename" => deeds::rename(&asked).await,
@@ -319,6 +322,12 @@ async fn aside(
     work: impl FnOnce() -> anyhow::Result<Value> + Send + 'static,
 ) -> anyhow::Result<Value> {
     tokio::task::spawn_blocking(work).await?
+}
+
+fn held(hub: &Hub) -> Value {
+    let chats = lock(&hub.chats);
+    let rows: Vec<Value> = chats.iter().filter_map(|c| c.held()).collect();
+    json!({"held": rows})
 }
 
 async fn sessions(hub: &Hub, asked: &Value) -> anyhow::Result<Value> {

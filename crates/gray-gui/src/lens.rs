@@ -13,7 +13,7 @@ use gpui_kit::*;
 use crate::app::{Act, Gray, complain};
 use crate::float::{Panel, Showing};
 use crate::icons::GIcon;
-use crate::loupe::{Loupe, Tracks, magnified};
+use crate::loupe::{Loupe, Tracks, magnified, picture_menu};
 use crate::model::Picture;
 use crate::remote;
 use crate::theme::{Ink, ink, px};
@@ -412,7 +412,7 @@ impl Gray {
                 }),
             )
             .child(
-                img(path)
+                img(path.clone())
                     .absolute()
                     .left(raw((view.0 - w) / 2. + off.0))
                     .top(raw((view.1 - h) / 2. + off.1))
@@ -421,7 +421,7 @@ impl Gray {
                     .object_fit(ObjectFit::Contain),
             )
             .child(drawn.absolute().inset_0());
-        Some(body.into_any_element())
+        Some(picture_menu(body, path, cx).into_any_element())
     }
 
     pub fn put_down(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -509,7 +509,7 @@ impl Gray {
                 false => (tall, tall, ObjectFit::Cover),
             };
             let all = pictures.clone();
-            out = out.child(
+            out = out.child(picture_menu(
                 div()
                     .id(SharedString::from(format!("{name}-{n}")))
                     .flex_none()
@@ -528,7 +528,9 @@ impl Gray {
                             .object_fit(how)
                             .rounded(ink.round),
                     ),
-            );
+                path.clone(),
+                cx,
+            ));
         }
         out
     }

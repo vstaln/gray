@@ -258,6 +258,7 @@ async fn run() -> anyhow::Result<()> {
             }
         }
     }
+    gray::setup::context::hold_limits(cli.context_window.is_some(), cli.compact_at.is_some());
     gray::setup::set_user_context_window(config.context_window);
     gray::setup::set_user_reserve_tokens(config.context_reserve);
     gray::setup::set_user_keep_recent_tokens(config.context_keep);

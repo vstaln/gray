@@ -149,6 +149,15 @@ pub struct SavedConfig {
 
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub effort_memory: BTreeMap<String, String>,
+
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub context_memory: BTreeMap<String, usize>,
+
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub compact_memory: BTreeMap<String, crate::setup::CompactAt>,
+
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fast_memory: BTreeMap<String, bool>,
 }
 
 pub const AUTH_MODE_API_KEY: &str = "api_key";
@@ -201,7 +210,7 @@ pub fn load_saved_config_at(path: &Path) -> SavedConfig {
             return SavedConfig::default();
         }
     };
-    match serde_json::from_str::<SavedConfig>(&body) {
+    let mut saved = match serde_json::from_str::<SavedConfig>(&body) {
         Ok(cfg) => cfg,
         Err(e) => {
             let recovered = serde_json::from_str::<serde_json::Value>(&body)
@@ -212,6 +221,27 @@ pub fn load_saved_config_at(path: &Path) -> SavedConfig {
             warn_bad_config(path, &e.to_string());
             recovered
         }
+    };
+    saved.settle_shared_limits();
+    saved
+}
+
+pub(crate) fn persist_settled_limits() {
+    let Ok(path) = saved_config_path() else {
+        return;
+    };
+    let shared = ["context_window", "compact_at_tokens", "fast_mode"];
+    let unsettled = gray_core::paths::read_text(&path)
+        .ok()
+        .and_then(|body| serde_json::from_str::<serde_json::Value>(&body).ok())
+        .is_some_and(|v| v["model"].is_string() && shared.iter().any(|key| !v[*key].is_null()));
+    if !unsettled {
+        return;
+    }
+    let kept = lock_saved_config_at(&path)
+        .and_then(|_lock| save_saved_config_at(&path, &load_saved_config_at(&path)));
+    if let Err(e) = kept {
+        log::warn!("cannot save {} ({e:#})", path.display());
     }
 }
 
@@ -264,6 +294,9 @@ fn partial_saved_config(obj: &serde_json::Map<String, serde_json::Value>) -> Sav
         credential_source: string_field(obj, "credential_source"),
         auth_ref: string_field(obj, "auth_ref"),
         effort_memory: opt_field(obj, "effort_memory").unwrap_or_default(),
+        context_memory: opt_field(obj, "context_memory").unwrap_or_default(),
+        compact_memory: opt_field(obj, "compact_memory").unwrap_or_default(),
+        fast_memory: opt_field(obj, "fast_memory").unwrap_or_default(),
     }
 }
 
@@ -855,6 +888,55 @@ pub(crate) fn sort_connect_items(
 }
 
 impl SavedConfig {
+    fn settle_shared_limits(&mut self) {
+        let Some(model) = self.model.as_deref().filter(|m| !m.trim().is_empty()) else {
+            return;
+        };
+        let base = self
+            .base_url
+            .as_deref()
+            .unwrap_or(crate::config::DEFAULT_BASE_URL);
+        let key = effort_memory_key(&self.provider_id, base, model);
+        if let Some(size) = self.context_window.take() {
+            self.context_memory.insert(key.clone(), size);
+        }
+        if let Some(at) = self.compact_at.take() {
+            self.compact_memory.insert(key.clone(), at);
+        }
+        if let Some(fast) = self.fast_mode.take() {
+            self.remember_fast(&key, fast);
+        }
+    }
+
+    pub(crate) fn window_for(&self, key: &str) -> Option<usize> {
+        self.context_memory
+            .get(key)
+            .copied()
+            .or(self.context_window)
+    }
+
+    pub(crate) fn compact_at_for(&self, key: &str) -> Option<crate::setup::CompactAt> {
+        self.compact_memory.get(key).copied().or(self.compact_at)
+    }
+
+    pub(crate) fn fast_for(&self, key: &str) -> Option<bool> {
+        self.fast_memory.get(key).copied().or(self.fast_mode)
+    }
+
+    pub(crate) fn remember_window(&mut self, key: &str, size: Option<usize>) {
+        match size {
+            Some(size) => self.context_memory.insert(key.to_string(), size),
+            None => self.context_memory.remove(key),
+        };
+    }
+
+    pub(crate) fn remember_fast(&mut self, key: &str, fast: bool) {
+        match fast {
+            true => self.fast_memory.insert(key.to_string(), true),
+            false => self.fast_memory.remove(key),
+        };
+    }
+
     pub(crate) fn remembered_effort(&self, key: &str) -> Option<String> {
         self.effort_memory.get(key).cloned()
     }

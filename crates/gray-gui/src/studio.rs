@@ -15,6 +15,7 @@ use serde_json::{Map, Value, json};
 
 use crate::app::{Act, Gray, complain};
 use crate::icons::GIcon;
+use crate::motion;
 use crate::prefs::{colors_key, theme_key, write_object};
 use crate::recipe::{self, Recipe, faint, free_name, slug, tones};
 use crate::theme::{self, Ink, Skin, built_in, find, hex, ink, is_dark, px, rgb_of, scale};
@@ -1452,7 +1453,12 @@ impl Gray {
                 .when(!docked, |s| {
                     s.absolute().top_0().right_0().bg(ink.side).shadow_lg()
                 })
-                .child(studio)
+                .child(motion::slid(
+                    "studio-in",
+                    div().size_full().child(studio),
+                    10.,
+                    ink.moves,
+                ))
                 .into_any_element(),
         )
     }

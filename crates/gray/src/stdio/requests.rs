@@ -200,6 +200,7 @@ pub(crate) fn status(sess: &mut Session, config: &Config, cwd: &std::path::Path,
                 "model": config.model,
                 "model_label": crate::setup::composite_label_for(config)
                     .or_else(|| crate::setup::selected_model_label(config)),
+                "composite": composite(config),
                 "effort": config.thinking_effort,
                 "fast": crate::setup::runs_fast(config),
                 "fast_mode": config.fast_mode,
@@ -213,6 +214,7 @@ pub(crate) fn status(sess: &mut Session, config: &Config, cwd: &std::path::Path,
                 "turn_in_flight": crate::repl::TURN_IN_FLIGHT.load(Ordering::Relaxed),
                 "queued_inputs": lock(&super::STEER_QUEUE).len(),
                 "context_window": window,
+                "limits_key": crate::setup::context::limits_key(config),
                 "compact_ceiling": crate::compact::effective_compact_ceiling(config),
                 "context_used": used,
                 "last_turn_usage": last,
@@ -330,6 +332,71 @@ pub(crate) fn connected(id: &Value, said: Result<Value, String>) {
     }
 }
 
+fn remember_parts(config: &Config) {
+    let Some(path) = crate::repl::handlers::default_choice_path() else {
+        return;
+    };
+    let _lock = crate::setup::lock_saved_config_at(&path)
+        .inspect_err(|e| log::warn!("cannot lock {} ({e:#})", path.display()))
+        .ok();
+    let mut saved = crate::setup::load_saved_config_at(&path);
+    let key = crate::setup::effort_memory_key(
+        &config.provider_id,
+        &config.base_url,
+        config.model.as_deref().unwrap_or_default(),
+    );
+    saved.remember_parts(&key, &config.model_parts);
+    if let Err(e) = crate::setup::save_saved_config_at(&path, &saved) {
+        log::warn!("cannot save {} ({e:#})", path.display());
+    }
+}
+
+pub(crate) fn composite(config: &Config) -> Value {
+    use crate::setup::variants;
+    let scope = variants::models_scope(config);
+    let Some((model, shape)) = config.model.as_deref().and_then(|model| {
+        let shape = variants::row_shape(&scope, model).filter(|s| s.is_composite())?;
+        Some((model, shape))
+    }) else {
+        return Value::Null;
+    };
+    let parts = crate::setup::selection_parts(&shape, &config.model_parts);
+    let slots: Vec<Value> = shape
+        .slots
+        .iter()
+        .enumerate()
+        .map(|(at, slot)| {
+            let served: std::collections::BTreeSet<&str> = shape
+                .variants
+                .iter()
+                .filter(|v| {
+                    let mut earlier = shape.slots[..at].iter();
+                    earlier.all(|s| v.parts.get(&s.key) == parts.get(&s.key))
+                })
+                .filter_map(|v| v.parts.get(&slot.key).map(String::as_str))
+                .collect();
+            let options: Vec<Value> = slot
+                .options
+                .iter()
+                .filter(|o| served.contains(o.id.as_str()))
+                .map(|o| json!({"id": o.id, "name": o.name}))
+                .collect();
+            json!({
+                "key": slot.key,
+                "label": slot.label,
+                "value": parts.get(&slot.key),
+                "options": options,
+            })
+        })
+        .collect();
+    let fast = config.fast_mode == Some(true);
+    json!({
+        "slots": slots,
+        "efforts": crate::setup::row_levels(&scope, model, fast, &parts),
+        "fast": crate::setup::offers_fast(config),
+    })
+}
+
 pub(crate) async fn set_model(
     sess: &mut Session,
     config: &mut Config,
@@ -342,12 +409,23 @@ pub(crate) async fn set_model(
     let model = v.get("model").and_then(|m| m.as_str());
     let effort = v.get("effort").and_then(|e| e.as_str());
     let fast = v.get("fast").and_then(|f| f.as_bool());
-    let tuned = effort.is_some() || fast.is_some();
+    let picks: std::collections::BTreeMap<String, String> = match v.get("parts") {
+        None | Some(Value::Null) => Default::default(),
+        Some(parts) => match serde_json::from_value(parts.clone()) {
+            Ok(picks) => picks,
+            Err(_) => {
+                let error = "parts needs {<slot>: <option>}";
+                return emit_result(id, false, json!({"error": error}));
+            }
+        },
+    };
+    let current = config.model.clone();
+    let tuned = effort.is_some() || fast.is_some() || !picks.is_empty();
     if provider.is_none() && (model.is_none() && !tuned || config.model.is_none()) {
         emit_result(
             id,
             false,
-            json!({"error": "set_model needs provider, model, effort or fast"}),
+            json!({"error": "set_model needs provider, model, parts, effort or fast"}),
         );
         return;
     }
@@ -364,8 +442,14 @@ pub(crate) async fn set_model(
         .map(str::to_string)
         .or_else(|| config.thinking_effort.clone().filter(|_| model.is_none()));
     if let Some(m) = target {
+        let parts = match crate::cmd::settled_parts(config, current.as_deref(), &m, &picks) {
+            Ok(parts) => parts,
+            Err(error) => return emit_result(id, false, json!({"error": error})),
+        };
+        let old = std::mem::replace(&mut config.model_parts, parts);
         match crate::repl::handlers::apply_model_selection(config, &m, effort.as_deref(), fast) {
             Ok(applied) => {
+                remember_parts(config);
                 emit_say("info", &format!("✓ Model set to {}", applied.model));
                 if let Some((old, new)) = &applied.clamped {
                     emit_say(
@@ -380,6 +464,7 @@ pub(crate) async fn set_model(
                 }
             }
             Err(msg) => {
+                config.model_parts = old;
                 emit_result(id, false, json!({"error": msg}));
                 return;
             }
@@ -542,7 +627,16 @@ pub(crate) async fn history(
             }
         };
         payload["model"] = json!(model);
-        if let Some(provider_id) = served.or(provider_id) {
+        let provider_id = served.or(provider_id);
+        let base = frozen["base_url"].as_str().unwrap_or(&config.base_url);
+        let key = crate::setup::effort_memory_key(
+            provider_id.as_deref().unwrap_or_default(),
+            base,
+            plain,
+        );
+        payload["context_window"] = json!(super::history::window_of(&key, plain));
+        payload["limits_key"] = json!(key);
+        if let Some(provider_id) = provider_id {
             payload["provider_id"] = json!(provider_id);
         }
         if let Some(effort) = chosen.or(effort) {

@@ -828,6 +828,7 @@ pub async fn run_stdio_mode(
     let _ = crossterm::terminal::disable_raw_mode();
     let cwd = std::env::current_dir()?;
 
+    crate::setup::catalog::persist_settled_limits();
     crate::setup::set_user_context_window(config.context_window);
     crate::setup::set_user_reserve_tokens(config.context_reserve);
     crate::setup::set_user_keep_recent_tokens(config.context_keep);
@@ -962,11 +963,13 @@ pub async fn run_stdio_mode(
             "gray_version": env!("CARGO_PKG_VERSION"),
             "cwd": cwd.display().to_string(),
             "model": config.model,
+            "composite": requests::composite(config),
             "effort": config.thinking_effort,
             "fast": crate::setup::runs_fast(config),
             "provider_id": config.provider_id,
             "account": crate::auth::chat_account::current(),
             "base_url": config.base_url,
+            "limits_key": crate::setup::context::limits_key(config),
             "unconfigured": sess.unconfigured,
             "context_window": config.model.as_deref().and_then(|model| {
                 config.context_window.or_else(|| crate::setup::context::known_model_context(model))

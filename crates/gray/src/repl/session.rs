@@ -418,9 +418,9 @@ pub(crate) async fn handle_resume(
                     config.thinking_effort = build_config.thinking_effort.clone();
                     *hide_thinking = build_config.reasoning_hidden();
                 }
-                if build_config.fast_mode != config.fast_mode {
-                    config.fast_mode = build_config.fast_mode;
-                }
+                config.fast_mode = build_config.fast_mode;
+                config.context_window = build_config.context_window;
+                config.compact_at = build_config.compact_at;
                 if let Some((old, new)) = clamped {
                     say(
                         tui,

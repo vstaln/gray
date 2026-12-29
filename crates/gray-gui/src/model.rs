@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::time::Instant;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui_kit::http_client::Url;
@@ -83,6 +84,7 @@ impl Report {
 }
 
 pub struct Item {
+    pub born: Option<Instant>,
     pub kind: Kind,
     pub open: Option<bool>,
     pub whole: bool,
@@ -256,7 +258,20 @@ impl Tool {
             draft: false,
         };
         tool.deeds = tool.done_by();
+        tool.tidy();
         tool
+    }
+
+    fn tidy(&mut self) {
+        let wrote = self.deeds.iter().flatten();
+        let mut wrote = wrote.filter(|(verb, _)| matches!(verb, Verb::Edit | Verb::Write));
+        if !self.shell()
+            && self.output.starts_with("@@ -")
+            && wrote.next().is_some()
+            && let Some(tidy) = tidied(&self.output)
+        {
+            self.output = tidy;
+        }
     }
 
     pub fn title(&self) -> String {
@@ -431,7 +446,25 @@ impl Tool {
             .collect()
     }
 
+    pub fn patched(&self) -> bool {
+        self.done && !self.failed && self.output.starts_with("@@ -")
+    }
+
+    pub fn told(&self) -> String {
+        if self.patched() {
+            return String::new();
+        }
+        match &self.args {
+            _ if self.shell() => shell::without_kit(&self.subject()),
+            Value::Object(map) if map.len() > 1 => laid(&self.args),
+            _ => self.subject(),
+        }
+    }
+
     pub fn language(&self) -> &'static str {
+        if self.patched() {
+            return "diff";
+        }
         match self.deeds.as_deref() {
             Some([(Verb::View, what)]) if what.len() == 1 => shell::language(&what[0]),
             _ => "",
@@ -503,6 +536,118 @@ impl Tool {
     }
 }
 
+fn laid(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        Value::Object(map) => {
+            let rows = map.iter().map(|(key, value)| {
+                let text = laid(value);
+                let nested = matches!(value, Value::Array(_) | Value::Object(_));
+                match nested || text.contains('\n') {
+                    true => format!("{key}:\n{text}"),
+                    false => format!("{key}: {text}"),
+                }
+            });
+            rows.collect::<Vec<_>>().join("\n")
+        }
+        Value::Array(all) => {
+            let gap = match all.iter().any(Value::is_object) {
+                true => "\n\n",
+                false => "\n",
+            };
+            all.iter().map(laid).collect::<Vec<_>>().join(gap)
+        }
+        _ => value.to_string(),
+    }
+}
+
+const AROUND: usize = 3;
+const COMPARED: usize = 4_000_000;
+
+fn compared<'a>(old: &[&'a str], new: &[&'a str], rows: &mut Vec<(char, &'a str)>) {
+    let wide = new.len() + 1;
+    if old.is_empty() || new.is_empty() || (old.len() + 1) * wide > COMPARED {
+        rows.extend(old.iter().map(|l| ('-', *l)));
+        rows.extend(new.iter().map(|l| ('+', *l)));
+        return;
+    }
+    let mut same = vec![0u32; (old.len() + 1) * wide];
+    for a in (0..old.len()).rev() {
+        for b in (0..new.len()).rev() {
+            same[a * wide + b] = match old[a] == new[b] {
+                true => same[(a + 1) * wide + b + 1] + 1,
+                false => same[(a + 1) * wide + b].max(same[a * wide + b + 1]),
+            };
+        }
+    }
+    let (mut a, mut b) = (0, 0);
+    while a < old.len() || b < new.len() {
+        if a < old.len() && b < new.len() && old[a] == new[b] {
+            rows.push((' ', old[a]));
+            (a, b) = (a + 1, b + 1);
+        } else if b == new.len()
+            || a < old.len() && same[(a + 1) * wide + b] >= same[a * wide + b + 1]
+        {
+            rows.push(('-', old[a]));
+            a += 1;
+        } else {
+            rows.push(('+', new[b]));
+            b += 1;
+        }
+    }
+}
+
+fn starts(head: &str) -> Option<(usize, usize)> {
+    let (_, rest) = head.split_once("@@ -")?;
+    let (old, rest) = rest.split_once(" +")?;
+    let (new, _) = rest.split_once(" @@")?;
+    let first = |said: &str| said.split(',').next()?.parse().ok();
+    Some((first(old)?, first(new)?))
+}
+
+fn tidied(output: &str) -> Option<String> {
+    let mut lines = output.trim_end_matches('\n').split('\n').peekable();
+    let mut out = Vec::new();
+    while let Some(head) = lines.next() {
+        let (mut from, mut to) = starts(head)?;
+        let mut rows = Vec::new();
+        let (mut old, mut new) = (Vec::new(), Vec::new());
+        while let Some(line) = lines.next_if(|l| !l.starts_with("@@ -")) {
+            let mark = line.chars().next().unwrap_or(' ');
+            let text = line.get(1..).unwrap_or_default();
+            if mark != '+' && !new.is_empty() || mark == ' ' {
+                compared(&old, &new, &mut rows);
+                old.clear();
+                new.clear();
+            }
+            match mark {
+                '-' => old.push(text),
+                '+' => new.push(text),
+                ' ' => rows.push((' ', text)),
+                _ => return None,
+            }
+        }
+        compared(&old, &new, &mut rows);
+        let changed: Vec<usize> = (0..rows.len()).filter(|n| rows[*n].0 != ' ').collect();
+        let mut done = 0;
+        for group in changed.chunk_by(|a, b| b - a <= AROUND * 2 + 1) {
+            let start = group[0].saturating_sub(AROUND).max(done);
+            let end = (group[group.len() - 1] + AROUND + 1).min(rows.len());
+            from += rows[done..start].len();
+            to += rows[done..start].len();
+            let part = &rows[start..end];
+            let olds = part.iter().filter(|(mark, _)| *mark != '+').count();
+            let news = part.iter().filter(|(mark, _)| *mark != '-').count();
+            out.push(format!("@@ -{from},{olds} +{to},{news} @@"));
+            out.extend(part.iter().map(|(mark, text)| format!("{mark}{text}")));
+            from += olds;
+            to += news;
+            done = end;
+        }
+    }
+    (!out.is_empty()).then(|| out.join("\n"))
+}
+
 pub fn base(path: &str) -> String {
     let path = path.trim_end_matches('/');
     path.rsplit('/').next().unwrap_or(path).to_string()
@@ -558,6 +703,7 @@ fn args_of(v: &Value) -> Value {
 impl Item {
     fn new(kind: Kind) -> Self {
         Self {
+            born: Some(Instant::now()),
             kind,
             open: None,
             whole: false,
@@ -781,6 +927,7 @@ impl Turn {
         if done {
             tool.tail.clear();
             tool.output = text_of(row, "output");
+            tool.tidy();
             tool.images = pictures_of(&row["images"]);
             tool.exit = exit_of(&row["exit"]);
             tool.failed = (row["is_error"] == true || tool.exit.is_some())
@@ -953,30 +1100,31 @@ impl Turn {
         })
     }
 
+    pub fn edits(&self) -> Vec<&str> {
+        let mut paths: Vec<&str> = self
+            .items
+            .iter()
+            .filter_map(|i| match &i.kind {
+                Kind::Tool(tool) if !tool.failed => Some(tool),
+                _ => None,
+            })
+            .filter(|t| {
+                let name = t.name.to_lowercase();
+                ["edit", "write", "patch"].iter().any(|w| name.contains(w))
+            })
+            .filter_map(|t| {
+                t.args["path"]
+                    .as_str()
+                    .or_else(|| t.args["file_path"].as_str())
+            })
+            .collect();
+        paths.sort();
+        paths.dedup();
+        paths
+    }
+
     pub fn changed(&self) -> usize {
-        let edited = || {
-            let mut paths: Vec<&str> = self
-                .items
-                .iter()
-                .filter_map(|i| match &i.kind {
-                    Kind::Tool(tool) if !tool.failed => Some(tool),
-                    _ => None,
-                })
-                .filter(|t| {
-                    let name = t.name.to_lowercase();
-                    ["edit", "write", "patch"].iter().any(|w| name.contains(w))
-                })
-                .filter_map(|t| {
-                    t.args["path"]
-                        .as_str()
-                        .or_else(|| t.args["file_path"].as_str())
-                })
-                .collect();
-            paths.sort();
-            paths.dedup();
-            paths.len()
-        };
-        self.changed.unwrap_or_else(edited)
+        self.changed.unwrap_or_else(|| self.edits().len())
     }
 
     pub fn answered(&self) -> bool {
@@ -1394,6 +1542,12 @@ pub fn woken(label: &str) -> Option<String> {
         "essentials" => Some(RESET.into()),
         name if name.chars().all(slug) => Some(format!("{RESUMED}{name} plugin")),
         _ => None,
+    }
+}
+
+pub fn still(turns: &mut [Turn]) {
+    for item in turns.iter_mut().flat_map(|turn| &mut turn.items) {
+        item.born = None;
     }
 }
 

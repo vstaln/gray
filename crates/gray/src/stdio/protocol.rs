@@ -113,8 +113,8 @@ impl Request {
             ),
             Request::SetModel => (
                 "set_model",
-                "`provider?`, `model?`, `effort?`, `fast?`",
-                "`/models` semantics, incl. variant suffixes and clamping; at least one field. `fast` is saved as the default, like `effort`",
+                "`provider?`, `model?`, `parts?`, `effort?`, `fast?`",
+                "`/models` semantics, incl. variant suffixes and clamping; at least one field. `parts` is `{<slot>: <option>}` for a model made of several, such as Fusion; `hello` and `status` list the choices in `composite`. `fast` is saved as the default, like `effort`",
             ),
             Request::Status => (
                 "status",
@@ -266,7 +266,7 @@ impl Event {
         match self {
             Event::Hello => (
                 "hello",
-                "`gray_version`, `cwd`, `model`, `effort`, `provider_id`, `base_url`, `unconfigured`, `context_window` (always the first row)",
+                "`gray_version`, `cwd`, `model`, `effort`, `provider_id`, `base_url`, `unconfigured`, `context_window`, `limits_key` (always the first row)",
             ),
             Event::TurnStart => (
                 "turn_start",

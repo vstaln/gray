@@ -5,6 +5,7 @@ use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gpui_kit::component::menu::{ContextMenu, ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -15,6 +16,7 @@ use crate::flash;
 use crate::icons::GIcon;
 use crate::prefs::Prefs;
 use crate::theme::{Ink, px, scale};
+use crate::view::choice;
 
 const KEY: &str = "loupe";
 const TRACK: f32 = 176.;
@@ -224,6 +226,33 @@ fn save_picture(path: PathBuf, window: &mut Window, cx: &mut Context<Gray>) {
         });
     })
     .detach();
+}
+
+pub fn picture_menu<E: ParentElement + InteractiveElement + IntoElement + Styled + 'static>(
+    on: E,
+    path: PathBuf,
+    cx: &mut Context<Gray>,
+) -> ContextMenu<E> {
+    let me = cx.weak_entity();
+    on.context_menu(move |menu, _, _| {
+        let act = |name: &'static str, what: fn(PathBuf, &mut Window, &mut Context<Gray>)| {
+            let (me, path) = (me.clone(), path.clone());
+            PopupMenuItem::new(name).on_click(move |_, window, cx| {
+                let _ = me.update(cx, |_, cx| what(path.clone(), window, cx));
+            })
+        };
+        menu.item(act("Copy image", copy_picture))
+            .item(act("Save image", save_picture))
+            .separator()
+            .item(act("Copy file path", |path, _, cx| {
+                flash::copy(path.to_string_lossy().into_owned(), cx)
+            }))
+            .item(choice(
+                &me,
+                "Open in another app",
+                Act::Reveal(path.clone()),
+            ))
+    })
 }
 
 impl Gray {

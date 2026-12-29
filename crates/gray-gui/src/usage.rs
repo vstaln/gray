@@ -18,8 +18,8 @@ use crate::settings::row;
 use crate::theme::{Ink, ink, px};
 use crate::view::whole_only;
 
-const WINDOW: &str = "context_window";
-const COMPACT_AT: &str = "compact_at_tokens";
+const WINDOW: &str = "context_memory";
+const COMPACT_AT: &str = "compact_memory";
 const HUGE: f64 = 80_000.;
 
 fn named(model: &str) -> u64 {
@@ -477,6 +477,7 @@ impl Gray {
     fn budget_dial(
         &self,
         key: &'static str,
+        model: &str,
         usual: String,
         stops: Vec<Option<u64>>,
         now: Option<u64>,
@@ -497,7 +498,8 @@ impl Gray {
         if last == 0 {
             return label(name(None)).into_any_element();
         }
-        let id = SharedString::from(format!("{key}{stops:?}"));
+        let id = SharedString::from(format!("{key}{model}{stops:?}"));
+        let model = model.to_string();
         let kept = window.use_keyed_state(id.clone(), cx, |_, _| None::<Dial>);
         if kept.read(cx).is_none() {
             let state = cx.new(|_| {
@@ -505,13 +507,14 @@ impl Gray {
                 fresh.default_value(at as f32)
             });
             let stops = stops.clone();
+            let model = model.clone();
             let heard = cx.subscribe_in(&state, window, move |this, state, event, window, cx| {
                 let SliderEvent::Release(value) = event else {
                     return;
                 };
                 let to = (value.end().round() as usize).min(last);
                 state.update(cx, |s, cx| s.set_value(to as f32, window, cx));
-                this.budget(key, stops[to], window, cx);
+                this.budget(key, &model, stops[to], window, cx);
             });
             let dial = Dial {
                 state,
@@ -550,7 +553,7 @@ impl Gray {
                 };
                 cx.stop_propagation();
                 if to != at {
-                    this.budget(key, stops[to], window, cx);
+                    this.budget(key, &model, stops[to], window, cx);
                 }
             }))
             .child(
@@ -590,20 +593,31 @@ impl Gray {
             .child(div().mt(ink.gap(12.)).h(px(1.)).bg(ink.line));
         if !remote::far(&conv.cwd) {
             let most = most(&conv.model);
-            let window = basics::saved(WINDOW).as_ref().and_then(size);
+            let model = conv.limits_key();
+            let kept = |key: &str| size(basics::saved(key)?.get(&model)?);
+            let window = kept(WINDOW);
             let window = window.filter(|w| most.is_none_or(|most| *w < most));
             let full = window.or(most).unwrap_or(conv.usage.window as u64);
-            let at = basics::saved(COMPACT_AT).as_ref().and_then(size);
+            let at = kept(COMPACT_AT);
             let limit = most.unwrap_or(256_000);
             let usual = match most {
                 Some(most) => format!("Maximum, {}", tokens(most as f64)),
                 None => "Maximum".into(),
             };
             let windows = stops(50_000, limit, window);
-            let size = self.budget_dial(WINDOW, usual, windows, window, &ink, shown, cx);
+            let size = self.budget_dial(WINDOW, &model, usual, windows, window, &ink, shown, cx);
             let compact_at = at.map(|at| {
                 let ats = stops(50_000, full, Some(at));
-                self.budget_dial(COMPACT_AT, "Auto".into(), ats, Some(at), &ink, shown, cx)
+                self.budget_dial(
+                    COMPACT_AT,
+                    &model,
+                    "Auto".into(),
+                    ats,
+                    Some(at),
+                    &ink,
+                    shown,
+                    cx,
+                )
             });
             body = body
                 .child(row("Context size", size, &ink))
@@ -657,16 +671,17 @@ impl Gray {
     pub fn budget(
         &mut self,
         key: &'static str,
+        model: &str,
         size: Option<u64>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Err(e) = basics::put(key, size.map(|n| json!(n))) {
+        if let Err(e) = basics::put_in(key, model, size.map(|n| json!(n))) {
             return complain(e, window, cx);
         }
         let mut told = Vec::new();
         for conv in &mut self.convs {
-            if remote::far(&conv.cwd) {
+            if remote::far(&conv.cwd) || conv.limits_key() != model {
                 continue;
             }
             let used = conv.live() && conv.worked;

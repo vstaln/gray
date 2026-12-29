@@ -40,6 +40,9 @@ const DESCRIBE: &str = r#"function() {
     return { selector: parts.join(' > '), text: String(text) };
 }"#;
 const HUSH: &str = "document.querySelectorAll('video, audio').forEach(m => m.pause())";
+const PLAY: &str = "document.querySelector('video')?.play()";
+const WATCH: &str = "if (window === top) document.addEventListener('fullscreenchange', () => grayFull(String(!!document.fullscreenElement)))";
+const LEAVE: &str = "document.fullscreenElement && document.exitFullscreen()";
 const SELECTED: &str = r#"(() => {
     let doc = document, el = doc.activeElement;
     while (el && el.contentDocument) { doc = el.contentDocument; el = doc.activeElement; }
@@ -81,6 +84,7 @@ pub struct Browser {
     forward: Option<i64>,
     loading: bool,
     shown: bool,
+    full: Option<bool>,
     view: (u32, u32),
     scale: f32,
     frame: Option<(Arc<RenderImage>, f32, f32)>,
@@ -316,9 +320,22 @@ async fn attach(cdp: &mut Cdp) -> Result<String, String> {
         json!({"behavior": "deny", "eventsEnabled": true}),
     );
     cdp.session = session["sessionId"].as_str().unwrap_or_default().into();
-    for method in ["Page.enable", "DOM.enable", "Overlay.enable"] {
+    for method in [
+        "Page.enable",
+        "DOM.enable",
+        "Overlay.enable",
+        "Runtime.enable",
+    ] {
         cdp.send(method, json!({}));
     }
+    cdp.send(
+        "Runtime.addBinding",
+        json!({"name": "grayFull", "executionContextName": "gray"}),
+    );
+    cdp.send(
+        "Page.addScriptToEvaluateOnNewDocument",
+        json!({"worldName": "gray", "source": WATCH}),
+    );
     cdp.send(
         "Emulation.setFocusEmulationEnabled",
         json!({"enabled": true}),
@@ -473,6 +490,7 @@ impl Browser {
             forward: None,
             loading: false,
             shown: false,
+            full: None,
             view: (0, 0),
             scale: window.scale_factor(),
             frame: None,
@@ -699,9 +717,39 @@ impl Browser {
             .update(cx, |field, cx| field.set_value(url, window, cx));
     }
 
-    pub fn show(&mut self, shown: bool) {
+    pub fn full(&self) -> bool {
+        self.full.is_some()
+    }
+
+    fn fill(&mut self, full: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if full == self.full() || full && !self.shown {
+            return;
+        }
+        match self.full.take() {
+            Some(before) => {
+                self.send("Runtime.evaluate", json!({"expression": LEAVE}));
+                if !before && window.is_fullscreen() {
+                    window.toggle_fullscreen();
+                }
+            }
+            None => {
+                let before = window.is_fullscreen();
+                self.full = Some(before);
+                if !before {
+                    window.toggle_fullscreen();
+                }
+                self.focus.focus(window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn show(&mut self, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
         if shown == self.shown {
             return;
+        }
+        if !shown {
+            self.fill(false, window, cx);
         }
         self.shown = shown;
         match shown {
@@ -779,6 +827,7 @@ impl Browser {
 
     fn heard(&mut self, message: CdpMsg, window: &mut Window, cx: &mut Context<Self>) {
         let CdpMsg::Event(row) = message else {
+            self.fill(false, window, cx);
             return self.stopped("The browser stopped.".into(), cx);
         };
         let said = &row["params"];
@@ -788,20 +837,31 @@ impl Browser {
             "Page.frameStoppedLoading" if ours(&said["frameId"]) => {
                 self.loading = false;
                 self.view = (0, 0);
-                if self.going.take().is_some() && !self.address.focus_handle(cx).is_focused(window)
-                {
-                    self.name_page(window, cx);
+                if let Some(url) = self.going.take() {
+                    if url.starts_with("file:") {
+                        self.send(
+                            "Runtime.evaluate",
+                            json!({"expression": PLAY, "userGesture": true}),
+                        );
+                    }
+                    if !self.address.focus_handle(cx).is_focused(window) {
+                        self.name_page(window, cx);
+                    }
                 }
                 self.history(window, cx);
             }
             "Page.frameNavigated" if ours(&said["frame"]["id"]) => {
                 self.notice = None;
                 self.dialog = None;
+                self.fill(false, window, cx);
                 self.history(window, cx);
             }
             "Page.navigatedWithinDocument" if ours(&said["frameId"]) => {
                 self.going = None;
                 self.history(window, cx);
+            }
+            "Runtime.bindingCalled" if said["name"] == "grayFull" => {
+                self.fill(said["payload"] == "true", window, cx);
             }
             "Page.windowOpen" => {
                 let url = said["url"].as_str().unwrap_or_default();
@@ -819,9 +879,11 @@ impl Browser {
                 }
             }
             "Target.targetCrashed" if ours(&said["targetId"]) => {
+                self.fill(false, window, cx);
                 return self.stopped("The page crashed.".into(), cx);
             }
             "Target.targetDestroyed" if ours(&said["targetId"]) => {
+                self.fill(false, window, cx);
                 return self.stopped("The page was closed.".into(), cx);
             }
             "Browser.downloadWillBegin" => self.notice = Some("Downloads are not supported here."),
@@ -1141,6 +1203,10 @@ impl Browser {
         }
         if pressed.key == "escape" && self.picking {
             self.unpick(cx);
+            return cx.stop_propagation();
+        }
+        if pressed.key == "escape" && self.full() {
+            self.fill(false, window, cx);
             return cx.stop_propagation();
         }
         let main = match cfg!(target_os = "macos") {

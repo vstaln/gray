@@ -188,7 +188,7 @@ impl Config {
         let model_explicit =
             nonempty(cli.model.as_deref()).or_else(|| nonempty(env("GRAY_MODEL").as_deref()));
         let from_saved_model = model_explicit.is_none();
-        let model = model_explicit.or(saved.model);
+        let model = model_explicit.or(saved.model.clone());
 
         let explicit_key = nonempty(cli.api_key.as_deref())
             .or_else(|| nonempty(env("GRAY_API_KEY").as_deref()))
@@ -247,24 +247,27 @@ impl Config {
                     nonempty(env("GRAY_BASE_URL").as_deref())
                 }
             })
-            .or(saved.base_url)
+            .or(saved.base_url.clone())
             .unwrap_or_else(|| DEFAULT_BASE_URL.to_string());
-        let target_effort = nonempty(model.as_deref()).and_then(|model| {
-            saved
-                .effort_memory
-                .get(&crate::setup::effort_memory_key(
-                    &provider_id,
-                    &base_url,
-                    &model,
-                ))
-                .cloned()
-        });
+        let limits_key = crate::setup::effort_memory_key(
+            &provider_id,
+            &base_url,
+            model.as_deref().unwrap_or_default(),
+        );
+        let target_effort =
+            nonempty(model.as_deref()).and_then(|_| saved.effort_memory.get(&limits_key).cloned());
 
-        let api_key = resolve_api_key(cli, &base_url, &provider_id, &mut env, saved.api_key);
+        let api_key = resolve_api_key(
+            cli,
+            &base_url,
+            &provider_id,
+            &mut env,
+            saved.api_key.clone(),
+        );
 
         let thinking_effort = nonempty(env("GRAY_THINKING_EFFORT").as_deref())
             .or(target_effort)
-            .or(saved.thinking_effort);
+            .or(saved.thinking_effort.clone());
 
         let show_reasoning = env("GRAY_SHOW_REASONING")
             .map(|s| {
@@ -275,7 +278,7 @@ impl Config {
             })
             .or(saved.show_reasoning);
 
-        let fast_mode = saved.fast_mode;
+        let fast_mode = saved.fast_for(&limits_key);
 
         let temperature = env("GRAY_TEMPERATURE")
             .and_then(|s| s.trim().parse::<f32>().ok())
@@ -288,19 +291,25 @@ impl Config {
 
         let bare = cli.is_bare();
 
-        let context_window = cli
-            .context_window
-            .or_else(|| {
-                env("GRAY_CONTEXT_WINDOW").and_then(|s| crate::setup::parse_context_window(&s))
-            })
-            .or(if bare { None } else { saved.context_window });
+        let given_window = cli.context_window.or_else(|| {
+            env("GRAY_CONTEXT_WINDOW").and_then(|s| crate::setup::parse_context_window(&s))
+        });
+        let context_window = given_window.or(if bare {
+            None
+        } else {
+            saved.window_for(&limits_key)
+        });
 
         let context_reserve = if bare { None } else { saved.context_reserve };
 
-        let compact_at = cli
+        let given_compact_at = cli
             .compact_at
-            .or(env("GRAY_COMPACT_AT").and_then(|s| crate::setup::parse_compact_at(&s)))
-            .or(if bare { None } else { saved.compact_at });
+            .or(env("GRAY_COMPACT_AT").and_then(|s| crate::setup::parse_compact_at(&s)));
+        let compact_at = given_compact_at.or(if bare {
+            None
+        } else {
+            saved.compact_at_for(&limits_key)
+        });
         let context_keep = if bare { None } else { saved.context_keep };
 
         let exec_prefix = nonempty(env("GRAY_EXEC_PREFIX").as_deref()).or(saved.exec_prefix);
