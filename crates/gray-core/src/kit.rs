@@ -673,6 +673,13 @@ fn infer_untyped(raw: &str) -> Value {
     serde_json::from_str(raw).unwrap_or_else(|_| Value::String(raw.to_string()))
 }
 
+fn type_listed(shape: &Shape, kind: TypeKind) -> bool {
+    shape
+        .types
+        .as_ref()
+        .is_some_and(|types| types.contains(&kind))
+}
+
 fn coerce_text(raw: &str, schema: Option<&Shape>) -> Result<Value, String> {
     let Some(shape) = schema else {
         return Ok(infer_untyped(raw));
@@ -683,6 +690,9 @@ fn coerce_text(raw: &str, schema: Option<&Shape>) -> Result<Value, String> {
         .is_some_and(|choices| choices.iter().any(|v| v.as_str() == Some(raw)))
     {
         return Ok(Value::String(raw.to_string()));
+    }
+    if shape.types.as_ref().is_none_or(|types| types.is_empty()) {
+        return Ok(infer_untyped(raw));
     }
     let string = type_allows(shape, TypeKind::String);
     let integer = type_allows(shape, TypeKind::Integer);
@@ -745,10 +755,16 @@ fn coerce_json_item(value: &Value, schema: Option<&Shape>) -> Result<Value, Stri
     };
     match value {
         Value::String(text) => coerce_text(text, Some(shape)),
-        Value::Number(number) if type_allows(shape, TypeKind::String) => {
+        Value::Number(number)
+            if type_listed(shape, TypeKind::String)
+                && !type_allows(shape, TypeKind::Number)
+                && !(type_allows(shape, TypeKind::Integer) && valid_integer_json(value)) =>
+        {
             Ok(Value::String(number.to_string()))
         }
-        Value::Bool(value) if type_allows(shape, TypeKind::String) => {
+        Value::Bool(value)
+            if type_listed(shape, TypeKind::String) && !type_allows(shape, TypeKind::Boolean) =>
+        {
             Ok(Value::String(value.to_string()))
         }
         Value::Number(_)
