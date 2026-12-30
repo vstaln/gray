@@ -3419,19 +3419,6 @@ impl Gray {
                                 ),
                         )
                     });
-                let bare = !tool.images.is_empty()
-                    && output.is_empty()
-                    && tool.exit.is_none()
-                    && !input.contains('\n');
-                let detail = match bare {
-                    true => div()
-                        .pl(px(24.))
-                        .font_family(ink.mono.clone())
-                        .text_size(ink.mono_size)
-                        .text_color(ink.mute)
-                        .child(SelectableText::new(id("path"), input.clone())),
-                    false => div().child(detail),
-                };
                 let detail = crate::quote::selectable(detail, side, cx).into_any_element();
                 let mut lines = tool.lines(self.prefs.steps().hidden).into_iter();
                 let (first_verb, title, about) = lines.next().unwrap_or_default();

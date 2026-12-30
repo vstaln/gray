@@ -241,10 +241,16 @@ fn drop_media_block(b: &mut ContentBlock) {
         media_type, data, ..
     } = b
     {
-        let stub = format!(
-            "[{media_type} elided from context ({} bytes) to stay under the provider's per-request media limit. View the source file again if you still need it]",
-            data.len()
-        );
+        let bytes = data.len();
+        let stub = match crate::paths::materialize_media(media_type, data) {
+            Some(path) => format!(
+                "[{media_type} elided from context ({bytes} bytes) to stay under the provider's per-request media limit. Saved to {}; read it to re-view]",
+                path.display()
+            ),
+            None => format!(
+                "[{media_type} elided from context ({bytes} bytes) to stay under the provider's per-request media limit. View the source file again if you still need it]"
+            ),
+        };
         *b = ContentBlock::text(stub);
     }
 }
