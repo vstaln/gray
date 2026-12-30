@@ -600,8 +600,105 @@ fn paced(at: &model::Stop, ink: &Ink) -> Div {
     stop(at, ink).children(level.map(|level| div().text_color(ink.mute).child(level)))
 }
 
-fn switched(moved: &model::Moved, ink: &Ink) -> AnyElement {
+fn word(text: &str, size: Pixels, cx: &App) -> f32 {
+    thread_local! {
+        static WIDTHS: RefCell<HashMap<(u64, u32), f32>> = Default::default();
+    }
+    let family = &cx.theme().font_family;
+    let mut hasher = DefaultHasher::new();
+    (text, family).hash(&mut hasher);
+    let key = (hasher.finish(), f32::from(size).to_bits());
+    if let Some(width) = WIDTHS.with_borrow(|widths| widths.get(&key).copied()) {
+        return width;
+    }
+    let system = cx.text_system();
+    let face = system.resolve_font(&font(cx.theme().font_family.clone()));
+    let width: f32 = text
+        .chars()
+        .map(|c| match system.advance(face, size, c) {
+            Ok(step) if f32::from(step.width) > 0. => f32::from(step.width),
+            _ => f32::from(size) * 1.4,
+        })
+        .sum();
+    WIDTHS.with_borrow_mut(|widths| {
+        if widths.len() > 512 {
+            widths.clear();
+        }
+        widths.insert(key, width);
+    });
+    width
+}
+
+fn spanned(at: &model::Stop, size: Pixels, cx: &App) -> f32 {
+    let level = match at.level.is_empty() {
+        true => 0.,
+        false => 6. + word(&at.level, size, cx),
+    };
+    13. + 6. + word(&at.name, size, cx) + level
+}
+
+fn switched(moved: &model::Moved, room: f32, ink: &Ink, cx: &App) -> AnyElement {
     let line = || div().flex_1().min_w(px(12.)).h(px(1.)).bg(ink.line);
+    let size = ink.size(13.);
+    let arrow = word("→", size, cx);
+    let sides = match moved.path.split_last() {
+        Some((now, [.., was])) if was.tuned(now) => {
+            let width = 13.
+                + 6.
+                + word(&now.name, size, cx)
+                + 10.
+                + word(was.pace(), size, cx)
+                + 10.
+                + arrow
+                + 10.
+                + word(now.pace(), size, cx);
+            let from = h_flex()
+                .gap(px(10.))
+                .child(stop(now, ink))
+                .child(was.pace().to_string())
+                .into_any_element();
+            let to = div()
+                .text_color(ink.text)
+                .child(now.pace().to_string())
+                .into_any_element();
+            Some((from, to, width))
+        }
+        Some((now, from)) if !from.is_empty() => {
+            let shown = &from[from.len().saturating_sub(3)..];
+            let width = shown.iter().map(|s| spanned(s, size, cx)).sum::<f32>()
+                + 10. * (shown.len() - 1) as f32
+                + 10.
+                + arrow
+                + 10.
+                + spanned(now, size, cx);
+            let from = h_flex()
+                .flex_wrap()
+                .gap(px(10.))
+                .children(shown.iter().map(|s| paced(s, ink)))
+                .into_any_element();
+            let to = paced(now, ink).text_color(ink.text).into_any_element();
+            Some((from, to, width))
+        }
+        _ => None,
+    };
+    let moved_row = match sides {
+        Some((from, to, width)) if width > room => v_flex()
+            .items_center()
+            .gap(px(6.))
+            .child(from)
+            .child("↓")
+            .child(to)
+            .into_any_element(),
+        Some((from, to, _)) => h_flex()
+            .flex_wrap()
+            .justify_center()
+            .gap(px(10.))
+            .child(from)
+            .child("→")
+            .child(to)
+            .into_any_element(),
+        None => moved.said.clone().into_any_element(),
+    };
     h_flex()
         .w_full()
         .pt(px(4.))
@@ -615,29 +712,7 @@ fn switched(moved: &model::Moved, ink: &Ink) -> AnyElement {
                 .min_w_0()
                 .items_center()
                 .text_center()
-                .child(match moved.path.split_last() {
-                    Some((to, [.., from])) if from.tuned(to) => h_flex()
-                        .flex_wrap()
-                        .justify_center()
-                        .gap(px(10.))
-                        .child(stop(to, ink))
-                        .child(from.pace().to_string())
-                        .child("→")
-                        .child(div().text_color(ink.text).child(to.pace().to_string()))
-                        .into_any_element(),
-                    Some((to, from)) if !from.is_empty() => {
-                        let shown = &from[from.len().saturating_sub(3)..];
-                        h_flex()
-                            .flex_wrap()
-                            .justify_center()
-                            .gap(px(10.))
-                            .children(shown.iter().map(|s| paced(s, ink)))
-                            .child("→")
-                            .child(paced(to, ink).text_color(ink.text))
-                            .into_any_element()
-                    }
-                    _ => moved.said.clone().into_any_element(),
-                })
+                .child(moved_row)
                 .when(moved.cold > 0., |s| {
                     s.child(div().text_color(ink.warn).child(format!(
                         "Up to {} tokens may need to be sent again",
@@ -2115,10 +2190,13 @@ impl Gray {
             _ => None,
         };
         let body = match moved {
-            Some(moved) => v_flex()
-                .child(switched(moved, &ink))
-                .child(body)
-                .into_any_element(),
+            Some(moved) => {
+                let room = (self.span(side) - 40.).min(self.prefs.width().1) - 48.;
+                v_flex()
+                    .child(switched(moved, room, &ink, cx))
+                    .child(body)
+                    .into_any_element()
+            }
             None => body,
         };
         let entering = self.entering(side, row, &ink);
