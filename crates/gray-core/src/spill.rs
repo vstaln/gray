@@ -49,7 +49,7 @@ fn footer_tail(handle: &str) -> String {
 
 pub fn footer(handle: &str, raw_bytes: usize, raw_lines: usize) -> String {
     format!(
-        "\n[spilled {raw_lines} lines / {} B — this is a preview. \
+        "\n[spilled {raw_lines} lines / {} — this is a preview. \
          Read it back with: gray spill head {handle}{}",
         fmt_bytes(raw_bytes),
         footer_tail(handle)

@@ -157,7 +157,11 @@ fn ending_lines(body: &str) -> Option<String> {
 pub(crate) fn tool_result_stub(id: &str, content: &str, session_id: Option<&str>) -> String {
     let bytes = content.len();
     let lines = content.lines().count();
-    let ending = ending_lines(crate::spill::strip_footer(content));
+    let shown = crate::spill::strip_footer(content);
+    let shown = shown
+        .rfind("\nRead more: ")
+        .map_or(shown, |at| &shown[..at]);
+    let ending = ending_lines(shown);
     let mut stub = match crate::spill::dir() {
         Some(dir) => {
             let handle = match crate::spill::footer_handle(content) {
@@ -522,7 +526,13 @@ fn fit_group_to_budget(group: &[Message], budget: usize) -> Option<Vec<Message>>
             _ => true,
         });
     }
-    retained_billable.then_some(out)
+    let has_tools = out.iter().flat_map(|m| &m.content).any(|b| {
+        matches!(
+            b,
+            ContentBlock::ToolUse { .. } | ContentBlock::ToolResult { .. }
+        )
+    });
+    (retained_billable || has_tools).then_some(out)
 }
 
 pub(crate) fn truncate_text_to_budget(text: &str, max_tokens: usize) -> String {

@@ -129,7 +129,7 @@ fn stage_passed(cmd: &str, code: i32) -> bool {
 }
 
 fn masked_note(command: &str, stages: Option<&[i32]>) -> Option<String> {
-    let segs = split_pipeline(command);
+    let segs = split_pipeline(command.trim_end());
     let stages = stages.filter(|s| segs.len() > 1 && s.len() == segs.len())?;
     let failed: Vec<String> = segs
         .iter()

@@ -308,6 +308,12 @@ pub fn spawn_with_prefix(
             spawn_script(&mut cmd, command, &[])
         }
         #[cfg(not(windows))]
+        None if command.len() > ENV_COMMAND_MAX => {
+            cmd.arg("-c")
+                .arg("__gray_c=$(cat); exec </dev/null; eval \"$__gray_c\"");
+            spawn_script(&mut cmd, command, &[])
+        }
+        #[cfg(not(windows))]
         None => {
             cmd.arg("-c")
                 .arg(format!(
@@ -319,6 +325,9 @@ pub fn spawn_with_prefix(
         }
     }
 }
+
+#[cfg(not(windows))]
+const ENV_COMMAND_MAX: usize = 100_000;
 
 fn spawn_script(cmd: &mut Command, command: &str, env: &[(String, String)]) -> io::Result<Spawned> {
     let script = write_script(command, env)?;

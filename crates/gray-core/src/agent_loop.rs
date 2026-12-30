@@ -867,6 +867,7 @@ impl Agent {
 
         let mut retry_clock: Option<tokio::time::Instant> = None;
         let mut stream_output: Option<tokio::time::Instant> = None;
+        let mut last_output: Option<tokio::time::Instant> = None;
         let mut last_retry_err: Option<String> = None;
 
         let mut overflow_recovery_attempted = false;
@@ -973,7 +974,16 @@ impl Agent {
                     emit!(AgentEvent::Compacting);
                     match self.try_compact_pre_turn().await {
                         Ok(true) => {
-                            self.compact_failed_at = None;
+                            let after = self.estimate_tokens();
+                            self.compact_failed_at =
+                                (!crate::compact::media_over_budget(&self.messages)
+                                    && needs_pre_turn_compact(
+                                        after,
+                                        self.context_window,
+                                        self.compact_reserve,
+                                        self.compact_ceiling,
+                                    ))
+                                .then_some(after);
                             let reason = self.ceiling_reason(before.0);
                             emit!(AgentEvent::compacted(
                                 before.0,
@@ -1141,7 +1151,8 @@ impl Agent {
                         _ = async {
                             match retry_clock {
                                 Some(start) => {
-                                    tokio::time::sleep_until(start + retry_budget()).await
+                                    let since = last_output.map_or(start, |at| at.max(start));
+                                    tokio::time::sleep_until(since + retry_budget()).await
                                 }
                                 None => std::future::pending::<()>().await,
                             }
@@ -1168,18 +1179,19 @@ impl Agent {
                     if matches!(next_event, Some(Ok(StreamEvent::MessageComplete { .. }))) {
                         retry_clock = None;
                         stream_output = None;
-                    } else if stream_output.is_none()
-                        && matches!(
-                            next_event,
-                            Some(Ok(StreamEvent::TextDelta { .. }
-                                | StreamEvent::ThinkingDelta { .. }
-                                | StreamEvent::ToolCallDelta { .. }
-                                | StreamEvent::ToolCallDraft { .. }
-                                | StreamEvent::ToolRan { .. }
-                                | StreamEvent::ReasoningItem { .. }))
-                        )
-                    {
-                        stream_output = Some(tokio::time::Instant::now());
+                        last_output = None;
+                    } else if matches!(
+                        next_event,
+                        Some(Ok(StreamEvent::TextDelta { .. }
+                            | StreamEvent::ThinkingDelta { .. }
+                            | StreamEvent::ToolCallDelta { .. }
+                            | StreamEvent::ToolCallDraft { .. }
+                            | StreamEvent::ToolRan { .. }
+                            | StreamEvent::ReasoningItem { .. }))
+                    ) {
+                        let now = tokio::time::Instant::now();
+                        stream_output.get_or_insert(now);
+                        last_output = Some(now);
                     }
 
                     const MAX_EVENTS: usize = 500_000;
@@ -1456,6 +1468,7 @@ impl Agent {
                                 && let Some(delay) =
                                     turn_retry_wait(&e, turn_retries, self.retry_quota)
                             {
+                                last_output = None;
                                 if let Some(started) = stream_output.take()
                                     && let Some(clock) = retry_clock.as_mut()
                                 {
@@ -1627,6 +1640,7 @@ impl Agent {
             for (index, call) in pending.iter().enumerate() {
                 let name = match call.name.as_ref() {
                     Some(n) if !n.trim().is_empty() => n.clone(),
+                    _ if !call.arguments.trim().is_empty() => "unnamed_tool".to_string(),
                     _ => {
                         log::warn!(target: "gray_agent", "dropping tool call index {index} with empty name (args: {})", call.arguments.chars().take(200).collect::<String>());
                         continue;
@@ -1768,8 +1782,21 @@ impl Agent {
                         }],
                     });
                 }
-                emit!(AgentEvent::MessageBoundary);
-                continue 'turn;
+                self.steps_completed = self.steps_completed.saturating_add(1);
+                cutoffs += 1;
+                if cutoffs < MAX_CUTOFFS {
+                    emit!(AgentEvent::MessageBoundary);
+                    continue 'turn;
+                }
+                if let Some(warm) = &self.warm_run
+                    && let Ok(spent) = warm.spent.lock()
+                {
+                    billed.accumulate(&spent);
+                }
+                billed.accumulate(&std::mem::take(&mut self.unbilled));
+                emit!(AgentEvent::turn_end(stop_reason, billed));
+                self.emit_turn_end(&billed).await;
+                return Ok(events);
             }
 
             if text_is_empty && tool_uses.is_empty() && stop_reason != StopReason::MaxTokens {

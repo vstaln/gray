@@ -577,7 +577,7 @@ async fn compact_result(
     .map_err(|e| CmdError::unavailable(format!("compaction failed: {e:#}")))?;
     let Some(summary) = summary else {
         return Ok(CommandResult::text(
-            "nothing to compact (conversation already fits in context)",
+            "nothing to compact (this chat is still short enough to keep whole)",
         ));
     };
     let store = JsonlSessionStore::new(home.join("sessions"));

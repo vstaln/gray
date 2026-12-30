@@ -207,11 +207,22 @@ fn raw_offset_in_line(log: &[u8], s: &str, line: usize, within: usize) -> usize 
     let san = &s.as_bytes()[san_start..];
     let raw_len = raw.iter().position(|&b| b == b'\n').unwrap_or(raw.len());
     let san_len = san.iter().position(|&b| b == b'\n').unwrap_or(san.len());
-    if raw[..raw_len] == san[..san_len] {
-        raw_start + within.min(raw_len)
-    } else {
-        raw_start
+    let raw = &raw[..raw_len];
+    if raw == &san[..san_len] {
+        return raw_start + within.min(raw_len);
     }
+    let shown = raw.trim_ascii_end();
+    let base = shown.iter().rposition(|&b| b == b'\r').map_or(0, |i| i + 1);
+    let (mut low, mut high) = (base, raw_len);
+    while low < high {
+        let mid = low + (high - low) / 2;
+        if sanitize(&raw[base..mid]).len() < within {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    raw_start + low
 }
 
 pub fn middle_out(log: &[u8], budget_bytes: usize, budget_lines: usize, base_offset: u64) -> View {
@@ -414,7 +425,7 @@ pub fn header(report: &ExitReport, view: Option<&View>) -> String {
     if view.is_some_and(|v| v.has_cr) {
         parts.push("CR folded for display".to_string());
     }
-    if view.is_none_or(|v| v.total_lines == 0 && v.body.is_empty()) {
+    if view.is_none_or(|v| v.body.trim().is_empty()) {
         parts.push("no output".to_string());
     }
     parts.join(" \u{00b7} ")

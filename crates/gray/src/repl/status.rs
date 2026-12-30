@@ -692,9 +692,9 @@ pub(crate) async fn handle_compact(
             super::notice::tell(
                 tui,
                 "Nothing to compact",
-                "(a summary would not be smaller than the history it replaces)",
+                "(this chat is still short enough to keep whole)",
                 false,
-                "nothing to compact (a summary would not be smaller than the history it replaces)",
+                "nothing to compact (this chat is still short enough to keep whole)",
             );
         }
         Err(e) => {

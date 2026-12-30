@@ -207,7 +207,7 @@ impl Tool for BashTool {
                 timeout_seconds(n)
             ));
         }
-        if let Some(names) = ignored {
+        if let Some(names) = ignored.filter(|_| !out.content.contains("unsupported argument '")) {
             out.content
                 .push_str(&format!("\n[ignored unknown arguments: {names}]"));
         }
@@ -222,7 +222,7 @@ fn accepted_arguments() -> String {
 }
 
 fn in_milliseconds(timeout: u64) -> bool {
-    timeout >= 10_000 && timeout.is_multiple_of(1000)
+    timeout > MAX_TIMEOUT_SECS && timeout.is_multiple_of(1000)
 }
 
 fn timeout_seconds(timeout: u64) -> u64 {
@@ -487,8 +487,9 @@ fn with_cwd_report(command: &str, pipestatus: bool) -> String {
     } else {
         ("", "")
     };
+    let gap = if command.ends_with('\\') { "\n" } else { "" };
     format!(
-        "{command}\n__gray_rc=$?{capture}\n{write}printf '%s' {reported} > \"$GRAY_CWD_REPORT\" 2>/dev/null\nexit $__gray_rc"
+        "{command}{gap}\n__gray_rc=$?{capture}\n{write}printf '%s' {reported} > \"$GRAY_CWD_REPORT\" 2>/dev/null\nexit $__gray_rc"
     )
 }
 
@@ -1188,7 +1189,7 @@ fn finish_inline(
         .collect::<Vec<_>>()
         .join("\n");
 
-    if !view.body.is_empty() {
+    if !view.body.trim().is_empty() {
         if !out.is_empty() {
             out.push('\n');
         }
