@@ -708,9 +708,11 @@ fn coerce_text(raw: &str, schema: Option<&Shape>) -> Result<Value, String> {
     if string && (integer || number) {
         if let Some(value) = parse_json_number(raw)
             && number_allowed(shape, &value)
-            && value.to_string() == raw
         {
-            return Ok(value);
+            let printed = value.to_string();
+            if printed == raw {
+                return Ok(value);
+            }
         }
         return Ok(Value::String(raw.to_string()));
     }
