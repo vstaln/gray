@@ -27,7 +27,7 @@ pub(crate) const REGISTRY: &[CmdDef] = &[
     CmdDef {
         name: "models",
         desc: "switch provider, model & effort",
-        aliases: &["model", "provider"],
+        aliases: &["model", "provider", "connect"],
         scope: CmdScope::Conversation,
         surface: CmdSurface::Interactive,
     },

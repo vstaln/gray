@@ -25,12 +25,23 @@ pub enum EndpointProbe {
     Down,
 }
 
+const MODEL_LIST_BUDGET: std::time::Duration = std::time::Duration::from_secs(6);
+
+fn budget_left(deadline: std::time::Instant) -> Option<std::time::Duration> {
+    let left = deadline.saturating_duration_since(std::time::Instant::now());
+    (!left.is_zero()).then(|| left.min(std::time::Duration::from_secs(3)))
+}
+
 pub(super) async fn probe_endpoint_async(base: String) -> EndpointProbe {
     let client = crate::util::http_client();
+    let deadline = std::time::Instant::now() + MODEL_LIST_BUDGET;
     for url in model_list_candidates(base.trim_end_matches('/')) {
+        let Some(timeout) = budget_left(deadline) else {
+            break;
+        };
         let Ok(resp) = client
             .get(&url)
-            .timeout(std::time::Duration::from_secs(3))
+            .timeout(timeout)
             .header(reqwest::header::USER_AGENT, crate::util::USER_AGENT)
             .send()
             .await
@@ -107,10 +118,14 @@ pub fn probe_local_endpoints() -> Vec<LocalEndpointSuggestion> {
 
 pub(super) async fn fetch_models_async(base: String, key: Option<String>) -> Vec<(String, String)> {
     let client = crate::util::http_client();
+    let deadline = std::time::Instant::now() + MODEL_LIST_BUDGET;
     for url in model_list_candidates(base.trim_end_matches('/')) {
+        let Some(timeout) = budget_left(deadline) else {
+            break;
+        };
         let mut req = client
             .get(&url)
-            .timeout(std::time::Duration::from_millis(3000))
+            .timeout(timeout)
             .header(reqwest::header::USER_AGENT, crate::util::USER_AGENT);
         if let Some(k) = &key
             && !k.is_empty()

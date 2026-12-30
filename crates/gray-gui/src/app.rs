@@ -632,6 +632,7 @@ pub struct Gray {
     pub intro_done: bool,
     pub departed: Option<(usize, Option<Instant>)>,
     pub names: RefCell<HashMap<(String, String), String>>,
+    seen_models: RefCell<HashMap<String, Value>>,
     pub convs: Vec<Conv>,
     pub pointed: Option<(usize, usize)>,
     pub talks: [Talk; SLOTS],
@@ -1150,6 +1151,7 @@ impl Gray {
             switched: Default::default(),
             flipped: Default::default(),
             names: RefCell::default(),
+            seen_models: RefCell::default(),
             boxed: true,
             minute: 0,
             stopping: HashMap::new(),
@@ -3379,6 +3381,15 @@ impl Gray {
     }
 
     pub fn load_catalog(&mut self, cx: &mut Context<Self>) {
+        let live = self.needs_live();
+        self.load_catalog_mode(live, cx);
+    }
+
+    pub fn load_catalog_live(&mut self, cx: &mut Context<Self>) {
+        self.load_catalog_mode(true, cx);
+    }
+
+    fn load_catalog_mode(&mut self, live: bool, cx: &mut Context<Self>) {
         self.swap_catalog();
         self.machines.unlisted = None;
         let machine = self.machines.catalog_of.clone();
@@ -3389,6 +3400,7 @@ impl Gray {
         }
         let signing = self.signing.clone();
         let refresh = self.wanted_lane.clone().or_else(|| signing.clone());
+        let live = signing.is_some() || live;
         let place = dir.clone();
         let commands = cx
             .background_executor()
@@ -3396,7 +3408,7 @@ impl Gray {
         let models = cx.background_executor().spawn(async move {
             let mut asks = vec![match refresh {
                 Some(id) => json!({"type": "list_models", "live": true, "provider": id}),
-                None => json!({"type": "list_models"}),
+                None => json!({"type": "list_models", "live": live}),
             }];
             if let Some(id) = signing {
                 asks.insert(0, json!({"type": "connect", "provider": id}));
@@ -3423,7 +3435,7 @@ impl Gray {
                     {
                         this.machines.unlisted = Some(plainly(text_of(answer, "error")));
                     } else if let Some(answer) = answers.last_mut() {
-                        this.catalog = answer["catalog"].take();
+                        this.catalog = this.keep_models(answer["catalog"].take());
                         if machine.is_none() {
                             this.machines.own = this.catalog.clone();
                         }
@@ -5393,6 +5405,36 @@ impl Gray {
             })
     }
 
+    fn needs_live(&self) -> bool {
+        !self.catalog.is_object()
+            || self
+                .providers()
+                .any(|p| p["models"].as_array().is_none_or(|m| m.is_empty()))
+    }
+
+    fn keep_models(&self, mut fresh: Value) -> Value {
+        let Some(providers) = fresh["providers"].as_array_mut() else {
+            return fresh;
+        };
+        for p in providers.iter_mut() {
+            let empty = p["models"].as_array().is_none_or(|m| m.is_empty());
+            if !empty || p["connected"] != true {
+                continue;
+            }
+            let id = text_of(p, "id");
+            let held = self.catalog["providers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|q| q["id"] == id.as_str())
+                .map(|q| q["models"].clone());
+            if let Some(models) = held.filter(|m| m.as_array().is_some_and(|a| !a.is_empty())) {
+                p["models"] = models;
+            }
+        }
+        fresh
+    }
+
     fn origin(&self, conv: &Conv) -> String {
         if !conv.provider.is_empty() {
             return conv.provider.clone();
@@ -5596,13 +5638,27 @@ impl Gray {
         self.efforts_of(self.conv())
     }
 
-    fn known_model(&self, conv: &Conv) -> Option<&Value> {
+    fn known_model(&self, conv: &Conv) -> Option<Value> {
+        if conv.model.is_empty() {
+            return None;
+        }
         let matching = |p: &&Value| conv.provider.is_empty() || p["id"] == conv.provider.as_str();
-        self.providers()
+        let found = self
+            .providers()
             .filter(matching)
             .chain(self.providers())
             .flat_map(|p| p["models"].as_array().into_iter().flatten())
             .find(|m| m["id"] == conv.model.as_str())
+            .cloned();
+        match found {
+            Some(model) => {
+                self.seen_models
+                    .borrow_mut()
+                    .insert(conv.model.clone(), model.clone());
+                Some(model)
+            }
+            None => self.seen_models.borrow().get(&conv.model).cloned(),
+        }
     }
 
     pub fn has_fast(&self, conv: &Conv) -> bool {
@@ -5620,11 +5676,17 @@ impl Gray {
     }
 
     pub fn efforts_of(&self, conv: &Conv) -> Vec<String> {
-        let paired = conv.composite["efforts"].as_array();
-        paired
+        let paired = conv.composite["efforts"]
+            .as_array()
             .filter(|_| self.subagent(conv).is_none())
-            .or_else(|| self.known_model(conv)?["efforts"].as_array())
-            .into_iter()
+            .cloned();
+        let held = match paired {
+            Some(efforts) => Some(efforts),
+            None => self
+                .known_model(conv)
+                .and_then(|model| model["efforts"].as_array().cloned()),
+        };
+        held.into_iter()
             .flatten()
             .filter_map(|e| e.as_str().map(str::to_string))
             .collect()
@@ -6165,6 +6227,8 @@ impl Gray {
             && self.settings.is_none()
             && browser.update(cx, |browser, cx| browser.escape(window, cx))
         {
+        } else if self.confirm.is_some() {
+            self.act(Act::Confirm(None), window, cx);
         } else if self.settings.is_some() {
             self.act(Act::Shut, window, cx);
         } else if !self.home && self.conv().warned.is_some() && self.cold(self.at).is_some() {
@@ -6226,8 +6290,10 @@ impl Gray {
         }
         self.drawer = false;
         self.near = false;
-        if matches!(kind, Kinds::Efforts | Kinds::Models | Kinds::Part(_)) {
+        if matches!(kind, Kinds::Efforts | Kinds::Part(_)) {
             self.settings = None;
+        }
+        if matches!(kind, Kinds::Efforts | Kinds::Models | Kinds::Part(_)) {
             self.home = self.home && self.boxed;
         }
         if kind == Kinds::Efforts {
@@ -6276,11 +6342,14 @@ impl Gray {
         if let Some(picker) = &mut self.picker {
             picker.shown = picker.opening();
         }
-        if matches!(kind, Kinds::Models | Kinds::Everything | Kinds::Fallbacks) {
+        if kind == Kinds::Models {
+            self.load_catalog_live(cx);
+        } else if matches!(kind, Kinds::Everything | Kinds::Fallbacks) {
             self.load_catalog(cx);
         }
         if kind == Kinds::Accounts {
             self.load_accounts(cx);
+            self.load_catalog(cx);
             self.refill(kind, cx);
         }
         let secret = kind == Kinds::Connect && self.join_secret();

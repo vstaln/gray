@@ -1408,12 +1408,16 @@ impl Gray {
     }
 
     fn api_keys(&self, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {
-        let keys = self.providers().filter(|p| p["kind"] == "key");
-        let rows: Vec<Div> = keys
-            .map(|p| {
-                let (id, name) = (text_of(p, "id"), text_of(p, "name"));
-                let retry =
-                    p["models"].as_array().is_some_and(Vec::is_empty).then(|| {
+        let keys: Vec<&Value> = self
+            .providers()
+            .filter(|p| p["connected"] == true && p["kind"] != "plugin")
+            .collect();
+        let titled = keys.iter().all(|p| p["kind"] == "key");
+        let rows: Vec<Div> =
+            keys.into_iter()
+                .map(|p| {
+                    let (id, name) = (text_of(p, "id"), text_of(p, "name"));
+                    let retry = p["models"].as_array().is_some_and(Vec::is_empty).then(|| {
                         let act = Act::RefreshModels(id.clone());
                         Button::new(SharedString::from(format!("retry-{id}")))
                             .ghost()
@@ -1423,8 +1427,7 @@ impl Gray {
                                 this.act(act.clone(), window, cx)
                             }))
                     });
-                let leave =
-                    (p["removable"] == true).then(|| {
+                    let leave = (p["removable"] == true).then(|| {
                         let act = Act::Disconnect(id.clone());
                         Button::new(SharedString::from(format!("key-{id}")))
                             .ghost()
@@ -1435,14 +1438,15 @@ impl Gray {
                                 this.act(act.clone(), window, cx)
                             }))
                     });
-                let title = h_flex()
-                    .gap(px(10.))
-                    .child(brands::logo(brands::provider(&id, &name), 18., ink))
-                    .child(name);
-                headed(title, h_flex().children(retry).children(leave), ink)
-            })
-            .collect();
-        (!rows.is_empty()).then(|| v_flex().child(section("API keys", ink)).children(rows))
+                    let title = h_flex()
+                        .gap(px(10.))
+                        .child(brands::logo(brands::provider(&id, &name), 18., ink))
+                        .child(name);
+                    headed(title, h_flex().children(retry).children(leave), ink)
+                })
+                .collect();
+        let title = if titled { "API keys" } else { "Providers" };
+        (!rows.is_empty()).then(|| v_flex().child(section(title, ink)).children(rows))
     }
 
     pub fn accounts_tab(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {

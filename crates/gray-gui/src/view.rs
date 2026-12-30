@@ -4342,13 +4342,13 @@ impl Gray {
             .children(cards)
     }
 
-    fn model_menu(
+    fn model_panel(
         &self,
         side: usize,
         kind: Kinds,
         ink: &Ink,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<(Div, f32)> {
         let picker = self.picker.as_ref()?;
         if picker.kind != kind || self.at != side {
             return None;
@@ -4481,6 +4481,17 @@ impl Gray {
                         )
                     })),
             );
+        Some((panel, shift))
+    }
+
+    fn model_menu(
+        &self,
+        side: usize,
+        kind: Kinds,
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (panel, shift) = self.model_panel(side, kind, ink, cx)?;
         let menu = anchored()
             .anchor(Anchor::BottomLeft)
             .snap_to_window_with_margin(px(8.))
@@ -4613,7 +4624,7 @@ impl Gray {
         )
     }
 
-    fn dial(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn dial_panel(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let picker = self.picker.as_ref()?;
         if picker.kind != Kinds::Efforts || self.at != side {
             return None;
@@ -4621,7 +4632,6 @@ impl Gray {
         let conv = self.conv_at(side);
         let efforts = self.efforts_of(conv);
         let (at, count) = (picker.at, efforts.len());
-        let moves = ink.moves;
         let panel = v_flex()
             .id("dial")
             .track_focus(&self.dial_focus)
@@ -4676,11 +4686,16 @@ impl Gray {
                         ),
                 )
             });
+        Some(panel)
+    }
+
+    fn dial(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let panel = self.dial_panel(side, ink, cx)?;
         Some(
             deferred(div().absolute().bottom(ink.row(36.)).left_0().child(risen(
                 ("dial-in", side),
                 panel,
-                moves,
+                ink.moves,
             )))
             .with_priority(1)
             .into_any_element(),
@@ -6288,6 +6303,19 @@ impl Gray {
                         ),
                 )
             })
+            .children(
+                self.join_said()
+                    .filter(|_| self.join_ready())
+                    .map(|why| div().text_color(ink.mute).child(why)),
+            )
+    }
+
+    fn dock_hidden(&self) -> bool {
+        self.settings.is_some()
+            || self.home
+            || (self.starting
+                && self.at == 0
+                && self.talks.first().is_some_and(|talk| talk.rows.is_empty()))
     }
 
     fn overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -6299,7 +6327,47 @@ impl Gray {
         if picker.kind == Kinds::Themes {
             return self.gallery(cx);
         }
-        if self.near || matches!(picker.kind, Kinds::Efforts | Kinds::Models | Kinds::Part(_)) {
+        if !self.near
+            && self.dock_hidden()
+            && matches!(picker.kind, Kinds::Efforts | Kinds::Models | Kinds::Part(_))
+        {
+            let kind = picker.kind;
+            let panel = match kind {
+                Kinds::Efforts => self
+                    .dial_panel(self.at, &ink, cx)
+                    .map(|panel| div().child(panel)),
+                Kinds::Models | Kinds::Part(_) => self
+                    .model_panel(self.at, kind, &ink, cx)
+                    .map(|(panel, _)| panel),
+                _ => None,
+            };
+            if let Some(panel) = panel {
+                return Some(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .flex()
+                        .justify_center()
+                        .items_start()
+                        .pt(px(96.))
+                        .px(px(24.))
+                        .bg(black().opacity(if cx.theme().mode.is_dark() { 0.5 } else { 0.24 }))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| this.dismiss(window, cx)),
+                        )
+                        .child(motion::risen("picker-in", panel, ink.moves))
+                        .into_any_element(),
+                );
+            }
+        }
+        let anchored = match picker.kind {
+            Kinds::Efforts | Kinds::Part(_) => true,
+            Kinds::Models => !self.dock_hidden(),
+            _ => false,
+        };
+        if self.near || anchored {
             return Some(
                 div()
                     .absolute()

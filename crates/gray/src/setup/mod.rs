@@ -197,19 +197,11 @@ pub fn warm_model_context_cache(config: &Config) {
     });
 }
 
-pub async fn run_onboarding(config: &mut Config) -> anyhow::Result<bool> {
-    let _ = crossterm::terminal::disable_raw_mode();
-    crate::tui::clear_screen();
-    print!("\r\n");
+pub(crate) const WELCOME_HEADLINE: &str = "Welcome to Gray by alignment";
+pub(crate) const WELCOME_TAGLINE: &str =
+    "Gray is a minimal agent that runs tools, edits code, and works with any model provider.";
 
-    crate::tui::print_logo();
-    print!("\r\n");
-    print_wrapped("\x1b[2mWelcome to Gray by alignment\x1b[0m", 2);
-    print_wrapped(
-        "\x1b[2mGray is a minimal agent that runs tools, edits code, and works with any model provider.\x1b[0m",
-        2,
-    );
-    print!("\r\n");
+pub async fn run_onboarding(config: &mut Config) -> anyhow::Result<bool> {
     let model_ok = config
         .model
         .as_deref()
@@ -219,13 +211,21 @@ pub async fn run_onboarding(config: &mut Config) -> anyhow::Result<bool> {
         .as_deref()
         .is_some_and(|k| !k.trim().is_empty());
     if model_ok && key_ok {
+        let _ = crossterm::terminal::disable_raw_mode();
+        crate::tui::clear_screen();
+        print!("\r\n");
+        crate::tui::print_logo();
+        print!("\r\n");
+        print_wrapped(&format!("\x1b[2m{WELCOME_HEADLINE}\x1b[0m"), 2);
+        print_wrapped(&format!("\x1b[2m{WELCOME_TAGLINE}\x1b[0m"), 2);
+        print!("\r\n");
         let model = config.model.as_deref().unwrap_or("default");
         print_wrapped(&format!("using {model} — /models to change"), 2);
         print!("\r\n");
         return Ok(true);
     }
 
-    match run_connect_modal(config, None)? {
+    match connect::run_onboarding_modal(config)? {
         ConnectOutcome::Connected => Ok(true),
         ConnectOutcome::Removed(_) | ConnectOutcome::Dismissed => Ok(false),
     }

@@ -48,12 +48,44 @@ fn link_in(text: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+fn missing_message(tool: &str) -> String {
+    format!(
+        "The sign-in needs {tool}, which is not installed or not on your PATH. Install it, then try again."
+    )
+}
+
+fn on_path(program: &str) -> bool {
+    let Some(path) = std::env::var_os("PATH") else {
+        return true;
+    };
+    std::env::split_paths(&path).any(|dir| dir.join(program).is_file())
+}
+
+fn missing_tool(line: &str) -> Option<String> {
+    let bare = |tail: &str| {
+        let tool = tail.rsplit([':', ' ']).next().unwrap_or_default().trim();
+        (!tool.is_empty() && !tool.contains(['/', '\\'])).then(|| tool.to_string())
+    };
+    if let Some(before) = line.strip_suffix(": command not found") {
+        return bare(before);
+    }
+    if let Some(before) = line.strip_suffix(": not found") {
+        return bare(before);
+    }
+    let mark = "command not found: ";
+    line.find(mark)
+        .and_then(|at| bare(&line[at + mark.len()..]))
+}
+
 fn last_line(text: &str) -> String {
     let line = text.lines().rev().map(str::trim).find(|l| !l.is_empty());
     let line = line.unwrap_or("The sign-in stopped before it finished.");
     let line = line
         .trim_start_matches("error: ")
         .trim_start_matches("Error: ");
+    if let Some(tool) = missing_tool(line) {
+        return missing_message(&tool);
+    }
     let mut letters = line.chars();
     let first = letters.next().into_iter().flat_map(char::to_uppercase);
     plainly(first.chain(letters).collect())
@@ -78,6 +110,7 @@ impl SignIn {
             run[0] = binary();
         }
         let mut trouble = None;
+        let program = run.first().cloned().unwrap_or_default();
         let fresh = cx.new(|cx| match Terminal::running(dir.clone(), run, cx) {
             Ok(terminal) => terminal,
             Err(why) => {
@@ -86,7 +119,12 @@ impl SignIn {
             }
         });
         if let Some(why) = trouble {
-            self.stage = Stage::Failed(plainly(why));
+            let missing =
+                !program.is_empty() && !program.contains(['/', '\\']) && !on_path(&program);
+            self.stage = Stage::Failed(match missing {
+                true => missing_message(&program),
+                false => plainly(why),
+            });
             return cx.notify();
         }
         self.heard = vec![

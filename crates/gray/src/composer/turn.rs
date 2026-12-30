@@ -228,6 +228,7 @@ impl Tui {
             used_tokens,
             cache_hit_rate,
             home: self.is_home(),
+            home_prompt: true,
             home_notice: self.home_notice.clone(),
             plugin_stats: self.plugin_stats.clone(),
             home_update: self.home_update.clone(),

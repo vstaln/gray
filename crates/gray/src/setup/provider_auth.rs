@@ -305,8 +305,8 @@ pub(crate) fn save_provider(config: &Config, saved: &mut SavedConfig) {
         return;
     }
     saved.base_url = Some(config.base_url.clone());
-    saved.api_key = config.api_key.clone().filter(|_| !plugin);
-    saved.auth_mode = saved.api_key.is_some().then(|| AUTH_MODE_API_KEY.into());
+    saved.api_key = None;
+    saved.auth_mode = (!plugin && config.api_key.is_some()).then(|| AUTH_MODE_API_KEY.into());
     saved.provider_id = config.provider_id.clone();
     saved.credential_source = config.credential_source.clone();
     saved.auth_ref = config.auth_ref.clone();
@@ -349,7 +349,7 @@ pub(crate) fn connect_saved_key_at(
     config.base_url = base_url.to_string();
     config.api_key = Some(key.to_string());
     saved.base_url = Some(config.base_url.clone());
-    saved.api_key = config.api_key.clone();
+    saved.api_key = None;
     saved.auth_mode = Some(AUTH_MODE_API_KEY.into());
     clear_plugin_identity(config, &mut saved);
     if is_switching {

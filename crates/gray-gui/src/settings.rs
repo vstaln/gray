@@ -1422,10 +1422,7 @@ impl Gray {
             Tab::Plugins => self.plugins(&ink, cx),
         }
         .children(self.page_settings(tab, &ink, cx));
-        let title = match tab {
-            Tab::Plugins => div().font_weight(FontWeight::MEDIUM).child("Plugins"),
-            _ => h_flex().child(self.segments("tab".into(), tabs, &ink, cx)),
-        };
+        let title = h_flex().child(self.segments("tab".into(), tabs, &ink, cx));
         v_flex()
             .track_focus(&self.settings_focus)
             .size_full()

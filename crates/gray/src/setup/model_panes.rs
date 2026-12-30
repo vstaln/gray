@@ -119,6 +119,7 @@ pub(crate) struct PaneProvider {
     pub(crate) removable: bool,
     pub(crate) installed: Option<InstalledProvider>,
     pub(crate) detected: bool,
+    pub(crate) pending: bool,
     pub(crate) install: Option<String>,
 }
 
@@ -226,6 +227,7 @@ pub(crate) fn build_rail(
                     && super::connect::is_removable(&item, config, &auth),
                 list_key: PaneProvider::list_key(&item),
                 detected: detected.contains_key(&item.id),
+                pending: false,
                 installed,
                 install: None,
                 item,
@@ -259,6 +261,7 @@ pub(crate) fn build_rail(
                 removable: false,
                 installed: None,
                 detected: false,
+                pending: false,
                 install: Some(key.to_string()),
             });
         }
@@ -315,6 +318,7 @@ pub(crate) fn place(p: &PaneProvider) -> Place {
             if p.item.id == "custom"
                 || p.connected
                 || p.detected
+                || p.pending
                 || p.item.id.starts_with("custom:")
             {
                 Place::Flat
@@ -330,7 +334,7 @@ const NOT_CONNECTED: &str = "Not connected";
 
 fn rail_available(p: &PaneProvider) -> bool {
     p.install.is_none()
-        && (p.connected || p.native_connected || (p.item.id == "ollama" && p.detected))
+        && (p.connected || p.native_connected || p.pending || (p.item.id == "ollama" && p.detected))
 }
 
 fn rail_rows(rail: &[PaneProvider], open: bool) -> Vec<RailRow> {
@@ -438,7 +442,8 @@ fn rail_step(rows: &[RailRow], sel: usize, up: bool) -> usize {
 
 fn active_rail_index(rail: &[PaneProvider], config: &Config) -> usize {
     rail.iter()
-        .position(|p| provider_is_active(p, config))
+        .position(|p| p.pending)
+        .or_else(|| rail.iter().position(|p| provider_is_active(p, config)))
         .unwrap_or(0)
 }
 
@@ -621,7 +626,7 @@ fn models_for<'a>(
 
 fn save_key_connection(config: &Config, saved: &mut SavedConfig) {
     saved.base_url = Some(config.base_url.clone());
-    saved.api_key = config.api_key.clone();
+    saved.api_key = None;
     saved.auth_mode = Some(
         if config.api_key.is_none() {
             AUTH_MODE_NONE
@@ -692,6 +697,7 @@ struct PaneView<'a> {
     focus: Focus,
     filter: &'a str,
     adoptable: bool,
+    fetch_failed: bool,
     toggles: PickerToggles,
     config: &'a Config,
     confirm_remove: bool,
@@ -969,6 +975,8 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
                 " + "
             } else if p.install.is_some() {
                 " ○ "
+            } else if p.pending {
+                " • "
             } else if rail_available(p) {
                 " ✓ "
             } else {
@@ -976,7 +984,7 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
             },
             fg(if lit {
                 t.on_selection
-            } else if p.item.id == "custom" {
+            } else if p.item.id == "custom" || p.pending {
                 t.accent
             } else {
                 t.success
@@ -1097,6 +1105,7 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
                         " enter to install"
                     }
                     (false, _) => " no models yet",
+                    (true, true) if v.fetch_failed => " couldn't load models — enter to retry",
                     (true, true) => " fetching models…",
                     (true, false) => " no matches",
                 }
@@ -1252,6 +1261,17 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
             detail.push(dim("not installed — enter to install".into()))
         }
         _ if !v.adoptable => detail.push(dim("enter to sign in".into())),
+        _ if v.fetch_failed => {
+            if let Some(p) = provider {
+                detail.push(Span::styled(
+                    format!(
+                        "couldn't load models from {} — check the URL or key",
+                        p.item.base_url
+                    ),
+                    fg(crate::theme::theme().error),
+                ));
+            }
+        }
         Some((id, _)) if is_composite(scope, id) => detail.push(dim(if v.focus == Focus::Slots {
             "←→ change slot · tab effort · enter select".into()
         } else {
@@ -1308,6 +1328,7 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
     let enter = match (v.adoptable, v.focus) {
         (false, _) if provider.is_some_and(|p| p.install.is_some()) => "install",
         (false, _) => "sign in",
+        _ if v.fetch_failed && v.models.is_empty() => "retry",
         (true, Focus::Rail) => "open",
         (true, Focus::Models | Focus::Logins | Focus::Slots) => "select",
     };
@@ -1409,7 +1430,7 @@ pub(crate) fn run_model_panes(
     focus_row: Option<&str>,
 ) -> anyhow::Result<PanesOutcome> {
     let (_session, mut terminal) = super::open_modal()?;
-    model_panes_loop(&mut terminal, config, bg, focus_row)
+    model_panes_loop(&mut terminal, config, bg, focus_row, None)
 }
 
 pub(crate) fn model_panes_loop(
@@ -1417,6 +1438,7 @@ pub(crate) fn model_panes_loop(
     config: &mut Config,
     bg: Option<&BackgroundSnapshot>,
     focus_row: Option<&str>,
+    pending: Option<(&str, Option<&str>)>,
 ) -> anyhow::Result<PanesOutcome> {
     let bg_snapshot = bg
         .cloned()
@@ -1436,8 +1458,18 @@ pub(crate) fn model_panes_loop(
     let mut first_draw = true;
     let mut before = config.clone();
     let activity = catalog::provider_activity();
+    let pending: Option<(String, Option<String>)> =
+        pending.map(|(id, key)| (id.to_string(), key.map(str::to_string)));
     let ranked_rail = |config: &Config, ollama, index: Option<&gray_pkg::index::Index>| {
-        let (mut rail, keys) = build_rail(config, ollama, index);
+        let (mut rail, mut keys) = build_rail(config, ollama, index);
+        if let Some((id, Some(key))) = &pending {
+            keys.insert(id.clone(), key.clone());
+        }
+        for p in &mut rail {
+            if pending.as_ref().is_some_and(|(id, _)| &p.item.id == id) {
+                p.pending = true;
+            }
+        }
         rail.sort_by_cached_key(|p| {
             let key = catalog::provider_activity_key(
                 &p.item.id,
@@ -1505,6 +1537,7 @@ pub(crate) fn model_panes_loop(
 
     let (refresh_tx, refresh_rx) = std::sync::mpsc::channel::<(String, Vec<(String, String)>)>();
     let mut fetching: HashSet<String> = HashSet::new();
+    let mut fetch_failed: HashSet<String> = HashSet::new();
     let kick = |p: &PaneProvider,
                 key: Option<String>,
                 fetching: &mut HashSet<String>,
@@ -1596,12 +1629,16 @@ pub(crate) fn model_panes_loop(
             }
             while let Ok((list_key, live)) = refresh_rx.try_recv() {
                 dirty = true;
+                fetching.remove(&list_key);
                 if list_key != viewed_list {
                     viewed_list.clear();
                 }
-                if !live.is_empty()
-                    && let Some(p) = rail.iter().find(|p| p.list_key == list_key)
-                {
+                if live.is_empty() {
+                    fetch_failed.insert(list_key);
+                    continue;
+                }
+                fetch_failed.remove(&list_key);
+                if let Some(p) = rail.iter().find(|p| p.list_key == list_key) {
                     model_cache.insert(
                         list_key.clone(),
                         merge_models(&list_key, &p.item.base_url, live),
@@ -1702,6 +1739,7 @@ pub(crate) fn model_panes_loop(
                 .unwrap_or_default();
             if let Some(p) = provider
                 && adoptable
+                && !fetch_failed.contains(&p.list_key)
                 && (all_models.is_empty() || model_refresh_due(&p.list_key))
             {
                 kick(p, p.key(&keys, config), &mut fetching, &refresh_tx);
@@ -1874,6 +1912,8 @@ pub(crate) fn model_panes_loop(
                                 focus,
                                 filter: &filter,
                                 adoptable,
+                                fetch_failed: provider
+                                    .is_some_and(|p| fetch_failed.contains(&p.list_key)),
                                 toggles,
                                 config,
                                 confirm_remove,
@@ -2217,6 +2257,15 @@ pub(crate) fn model_panes_loop(
                                 return Ok(PanesOutcome::Install(name.clone()));
                             }
                             return Ok(PanesOutcome::Connect(p.item.id.clone()));
+                        }
+                    }
+                    _ if models.is_empty()
+                        && provider.is_some_and(|p| fetch_failed.contains(&p.list_key)) =>
+                    {
+                        if let Some(p) = provider {
+                            fetch_failed.remove(&p.list_key);
+                            model_cache.remove(&p.list_key);
+                            fetching.remove(&p.list_key);
                         }
                     }
                     Focus::Rail | Focus::Logins | Focus::Slots => focus = Focus::Models,

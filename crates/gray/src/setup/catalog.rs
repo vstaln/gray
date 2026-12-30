@@ -815,28 +815,81 @@ pub(crate) fn provider_activity() -> BTreeMap<String, u64> {
     totals
 }
 
+pub(crate) fn connect_rank(
+    item: &ConnectItem,
+    config: &crate::config::Config,
+    auth: &BTreeMap<String, AuthEntry>,
+    detected: &BTreeMap<String, Detected>,
+) -> u8 {
+    if item.id == "custom" {
+        0
+    } else if item.is_connected(config, auth) {
+        1
+    } else if detected.contains_key(&item.id) {
+        2
+    } else if item.id.starts_with("custom:")
+        || matches!(item.auth, ConnectAuth::Plugin { .. })
+        || crate::setup::presets::is_popular_preset(&item.id)
+    {
+        3
+    } else {
+        4
+    }
+}
+
 pub(crate) fn sort_connect_items(
     items: &mut [ConnectItem],
     config: &crate::config::Config,
     auth: &BTreeMap<String, AuthEntry>,
     detected: &BTreeMap<String, Detected>,
 ) {
-    items.sort_by_key(|item| {
-        if item.id == "custom" {
-            0
-        } else if item.is_connected(config, auth) {
-            1
-        } else if detected.contains_key(&item.id) {
-            2
-        } else if item.id.starts_with("custom:")
-            || matches!(item.auth, ConnectAuth::Plugin { .. })
-            || crate::setup::presets::is_popular_preset(&item.id)
-        {
-            3
+    items.sort_by_key(|item| connect_rank(item, config, auth, detected));
+}
+
+fn filter_match_rank(item: &ConnectItem, needle: &str) -> Option<u8> {
+    let name = item.name.to_lowercase();
+    if name == needle {
+        return Some(0);
+    }
+    if name.starts_with(needle) {
+        return Some(1);
+    }
+    if name.contains(needle) {
+        return Some(2);
+    }
+    if item.id.to_lowercase().contains(needle) {
+        return Some(3);
+    }
+    if item.sublabel.to_lowercase().contains(needle) {
+        return Some(4);
+    }
+    None
+}
+
+pub(crate) fn visible_connect_items<'a>(
+    items: &'a [ConnectItem],
+    filter: &str,
+    show_all: bool,
+    primary: usize,
+) -> Vec<&'a ConnectItem> {
+    let needle = filter.trim().to_lowercase();
+    if needle.is_empty() {
+        let end = if show_all {
+            items.len()
         } else {
-            4
-        }
-    });
+            primary.min(items.len())
+        };
+        return items[..end].iter().collect();
+    }
+    let mut scored: Vec<(u8, usize, &ConnectItem)> = items
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| {
+            filter_match_rank(item, &needle).map(|rank| (rank, index, item))
+        })
+        .collect();
+    scored.sort_by_key(|(rank, index, _)| (*rank, *index));
+    scored.into_iter().map(|(_, _, item)| item).collect()
 }
 
 impl SavedConfig {

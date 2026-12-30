@@ -11,6 +11,7 @@ pub struct BackgroundSnapshot {
     pub used_tokens: usize,
     pub cache_hit_rate: Option<f64>,
     pub home: bool,
+    pub home_prompt: bool,
     pub home_notice: Option<String>,
     pub plugin_stats: Option<String>,
     pub home_update: Option<String>,
@@ -51,6 +52,7 @@ impl BackgroundSnapshot {
             used_tokens: 0,
             cache_hit_rate: None,
             home: true,
+            home_prompt: true,
             home_notice: None,
             plugin_stats: None,
             home_update: None,
@@ -424,7 +426,11 @@ fn paint_dimmed_background(
             &chips,
             None,
         );
-        let (band, band_x, band_w) = (ibox.lines, ibox.x, ibox.width);
+        let (band, band_x, band_w) = if bg.home_prompt {
+            (ibox.lines, ibox.x, ibox.width)
+        } else {
+            (Vec::new(), 0, w)
+        };
         let transcript_avail_h = h.saturating_sub(band.len() + 1);
         let tail: &[Line<'static>] = if transcript.len() <= transcript_avail_h {
             &transcript
