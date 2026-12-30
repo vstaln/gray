@@ -247,7 +247,7 @@ fn union_types(
     b: Option<BTreeSet<TypeKind>>,
 ) -> Option<BTreeSet<TypeKind>> {
     match (a, b) {
-        (None, types) | (types, None) => types,
+        (None, _) | (_, None) => None,
         (Some(mut a), Some(b)) => {
             a.extend(b);
             Some(a)
@@ -554,18 +554,68 @@ fn integer_literal_overflow(raw: &str) -> bool {
     digits.len() > limit.len() || (digits.len() == limit.len() && digits > limit)
 }
 
+fn json_number_syntax(raw: &str) -> bool {
+    let text = raw.strip_prefix('-').unwrap_or(raw);
+    if text.is_empty() {
+        return false;
+    }
+    let bytes = text.as_bytes();
+    let mut index = 0;
+    if bytes[index] == b'0' {
+        index += 1;
+    } else if bytes[index].is_ascii_digit() {
+        while index < bytes.len() && bytes[index].is_ascii_digit() {
+            index += 1;
+        }
+    } else {
+        return false;
+    }
+    if index < bytes.len() && bytes[index] == b'.' {
+        index += 1;
+        let start = index;
+        while index < bytes.len() && bytes[index].is_ascii_digit() {
+            index += 1;
+        }
+        if index == start {
+            return false;
+        }
+    }
+    if index < bytes.len() && matches!(bytes[index], b'e' | b'E') {
+        index += 1;
+        if index < bytes.len() && matches!(bytes[index], b'+' | b'-') {
+            index += 1;
+        }
+        let start = index;
+        while index < bytes.len() && bytes[index].is_ascii_digit() {
+            index += 1;
+        }
+        if index == start {
+            return false;
+        }
+    }
+    index == bytes.len()
+}
+
 fn parse_number_literal(raw: &str) -> Result<Value, String> {
     if integer_literal_overflow(raw) {
         return Err("integer out of range".into());
     }
-    let value = serde_json::from_str::<Value>(raw).map_err(|_| "invalid number".to_string())?;
-    if !value.is_number() {
+    if !json_number_syntax(raw) {
         return Err("invalid number".into());
     }
-    if value.as_f64().is_some_and(|n| !n.is_finite()) {
+    if let Ok(value) = serde_json::from_str::<Value>(raw) {
+        if !value.is_number() {
+            return Err("invalid number".into());
+        }
+        if value.as_f64().is_some_and(|n| !n.is_finite()) {
+            return Err("number out of range".into());
+        }
+        return Ok(value);
+    }
+    if raw.parse::<f64>().is_ok_and(|n| n.is_infinite()) {
         return Err("number out of range".into());
     }
-    Ok(value)
+    Err("invalid number".into())
 }
 
 fn parse_integer_literal(raw: &str) -> Result<Value, String> {
@@ -739,6 +789,14 @@ fn array_leaf(shape: &Shape) -> bool {
         && !type_allows(shape, TypeKind::Number)
 }
 
+fn array_item_error(error: String) -> String {
+    if error.contains("array item") {
+        error
+    } else {
+        format!("{error} array item")
+    }
+}
+
 fn push_array_value(obj: &mut Map<String, Value>, key: String, item: Value) {
     match obj.get_mut(&key) {
         Some(Value::Array(items)) => items.push(item),
@@ -758,7 +816,7 @@ fn insert_flag(
         let item_schema = shape.items.as_deref();
         if let Ok(Value::Array(items)) = serde_json::from_str::<Value>(raw) {
             for item in &items {
-                let item = coerce_json_item(item, item_schema)?;
+                let item = coerce_json_item(item, item_schema).map_err(array_item_error)?;
                 push_array_value(obj, key.clone(), item);
             }
             if items.is_empty() && !matches!(obj.get(&key), Some(Value::Array(_))) {
@@ -793,7 +851,7 @@ fn insert_flag(
                     Some(item_shape),
                 )?
             }
-            _ => coerce_text(raw, item_schema)?,
+            _ => coerce_text(raw, item_schema).map_err(array_item_error)?,
         };
         push_array_value(obj, key, item);
         return Ok(());
@@ -805,7 +863,7 @@ fn insert_flag(
     {
         let item_schema = shape.items.as_deref();
         for item in &items {
-            let item = coerce_json_item(item, item_schema)?;
+            let item = coerce_json_item(item, item_schema).map_err(array_item_error)?;
             push_array_value(obj, key.clone(), item);
         }
         if items.is_empty() && !matches!(obj.get(&key), Some(Value::Array(_))) {
@@ -1468,14 +1526,12 @@ pub fn parse_cli_args(
                     }
                     Some(key) => {
                         return Err(format!(
-                            "--no-{} only works for boolean flags",
+                            "--no-{}: negation only for boolean flags",
                             flag_spelling(&key)
                         ));
                     }
                     None => {
-                        return Err(format!(
-                            "--{rest} only works as the inverse of a boolean flag"
-                        ));
+                        return Err(format!("--{rest}: negation only for boolean flags"));
                     }
                 }
             }
