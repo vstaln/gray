@@ -74,6 +74,7 @@
 - **The desktop app shows what is left of your subscription** as a logo and a bar beside the message box. Right-click it to add the amount, account, limit or reset time.
 
 ### Changed
+- **Videos are viewed and wallpapers played with `smear` when it is installed.** Gray asks `smear` and `smear-probe` first, and falls back to `ffmpeg` and `ffprobe` when it is not, so a computer with only ffmpeg behaves as before.
 - **Gray does less work while it waits.** Open dialogs and the terminal redraw only when something changed.
 - **Each turn starts and ends with less disk and Git work.** A turn that runs no tool no longer records an undo point, so `/undo` cannot take back edits you made by hand during it.
 - **`gray -c` and `gray sessions list` skip chats of other folders sooner.** With 10,900 saved chats the list took 39 ms instead of 124 ms.
