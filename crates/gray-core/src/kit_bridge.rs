@@ -601,7 +601,7 @@ async fn await_server_tools(state: &BridgeState, server: &str) -> bool {
                     continue;
                 }
                 ready_deadline = None;
-                if server_state != "connecting" {
+                if server_state != "connecting" && server_state != "failed" {
                     return false;
                 }
                 let timeout_secs = info
