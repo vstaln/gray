@@ -588,7 +588,8 @@ impl Tui {
                         let show_prompt = !msg.injected
                             || visible.starts_with(crate::session_send::SEND_FROM_PREFIX);
                         if show_prompt && (!visible.is_empty() || !attached.is_empty()) {
-                            self.push_user_prompt(&visible, &attached, true);
+                            let shown = crate::session_send::display_prompt(&visible);
+                            self.push_user_prompt(&shown, &attached, true);
                         }
                         for notice in notices {
                             match notice {
@@ -619,7 +620,8 @@ impl Tui {
                             for (range, marker) in recalled_markers.into_iter().rev() {
                                 user_text.replace_range(range, &marker);
                             }
-                            let (mut text, _) = super::split_synthetic_prompt(&user_text);
+                            let shown = crate::session_send::display_prompt(&user_text);
+                            let (mut text, _) = super::split_synthetic_prompt(&shown);
                             for marker in unanchored_markers {
                                 if !text.is_empty() {
                                     text.push('\n');

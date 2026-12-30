@@ -733,7 +733,7 @@ async fn idle_tick(
     }
     let mut images = Vec::new();
     for m in &sends {
-        emit_say_in_turn(&crate::session_send::prompt_for(&m.from, &m.text));
+        emit_say_in_turn(&crate::session_send::display_for(m));
         images.extend(m.attachments.iter().cloned());
     }
     crate::session_send::mark_delivered(&sends);

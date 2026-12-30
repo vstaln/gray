@@ -394,7 +394,7 @@ pub(crate) fn idle_wake(
         }
 
         for m in crate::session_send::claim_all(&home, sid) {
-            prompts.push(crate::session_send::prompt_for(&m.from, &m.text));
+            prompts.push(crate::session_send::prompt_for(&m));
             sends.push(m);
         }
     }

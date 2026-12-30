@@ -919,12 +919,7 @@ fn steer_direct_send(
         let pending: Vec<(String, Vec<std::path::PathBuf>)> =
             crate::session_send::peek_sends(&home, sid)
                 .into_iter()
-                .map(|m| {
-                    (
-                        crate::session_send::prompt_for(&m.from, &m.text),
-                        m.attachments,
-                    )
-                })
+                .map(|m| (crate::session_send::display_for(&m), m.attachments))
                 .collect();
         let mut t = shared.lock().expect("tui lock");
         if t.queued_sends != pending {
@@ -932,19 +927,14 @@ fn steer_direct_send(
             let _ = t.draw();
         }
         if let Some(msg) = &msg {
-            let text = crate::session_send::prompt_for(&msg.from, &msg.text);
+            let text = crate::session_send::display_for(msg);
             t.flush_markdown();
             t.end_thinking();
             t.push_user_prompt(&text, &msg.attachments, true);
             let _ = t.draw();
         }
     }
-    msg.map(|m| {
-        (
-            crate::session_send::prompt_for(&m.from, &m.text),
-            m.attachments,
-        )
-    })
+    msg.map(|m| (crate::session_send::prompt_for(&m), m.attachments))
 }
 
 fn steer_inbox(

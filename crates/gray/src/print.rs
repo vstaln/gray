@@ -1377,7 +1377,7 @@ async fn run_print_inner(
                 .map(|d| d.prompt)
                 .collect();
         for m in crate::session_send::claim_all(&home, session_id.as_str()) {
-            delivered.push(crate::session_send::prompt_for(&m.from, &m.text));
+            delivered.push(crate::session_send::prompt_for(&m));
         }
         if !delivered.is_empty() {
             let mut content = gray_core::message::Message::user(delivered.join("\n\n")).content;

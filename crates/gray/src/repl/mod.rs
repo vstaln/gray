@@ -1092,12 +1092,7 @@ pub async fn run_repl_mode(
                     let pending: Vec<(String, Vec<std::path::PathBuf>)> =
                         crate::session_send::peek_sends(&home, &sid)
                             .into_iter()
-                            .map(|m| {
-                                (
-                                    crate::session_send::prompt_for(&m.from, &m.text),
-                                    m.attachments,
-                                )
-                            })
+                            .map(|m| (crate::session_send::display_for(&m), m.attachments))
                             .collect();
                     if t.queued_sends != pending {
                         t.queued_sends = pending;
@@ -1259,7 +1254,7 @@ pub async fn run_repl_mode(
                     crate::session_send::hold_back(&sends);
                 } else {
                     for m in &sends {
-                        let line = crate::session_send::prompt_for(&m.from, &m.text);
+                        let line = crate::session_send::display_for(m);
                         match tui.as_ref() {
                             Some((shared, _)) => {
                                 let mut t = shared.lock().expect("tui lock");
@@ -1276,12 +1271,7 @@ pub async fn run_repl_mode(
                         if let (Ok(home), Some(sid)) = (crate::setup::gray_home(), sid.as_deref()) {
                             t.queued_sends = crate::session_send::peek_sends(&home, sid)
                                 .into_iter()
-                                .map(|m| {
-                                    (
-                                        crate::session_send::prompt_for(&m.from, &m.text),
-                                        m.attachments,
-                                    )
-                                })
+                                .map(|m| (crate::session_send::display_for(&m), m.attachments))
                                 .collect();
                         }
                     }
