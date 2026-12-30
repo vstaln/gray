@@ -344,6 +344,9 @@ pub struct ToolDef {
 
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hide_body: bool,
+
+    #[serde(default, skip_serializing)]
+    pub cli_aliases: Vec<String>,
 }
 
 impl ToolDef {
@@ -360,6 +363,7 @@ impl ToolDef {
             preview: None,
             read_only: false,
             hide_body: false,
+            cli_aliases: Vec::new(),
         }
     }
 
