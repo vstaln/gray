@@ -6956,6 +6956,7 @@ impl Gray {
             Act::Archive(id) => {
                 let back = self.archived.remove(&id);
                 if !back {
+                    self.snoozed.remove(&id);
                     self.archived.insert(id);
                 }
                 flash::show(if back { "Restored" } else { "Archived" }, cx);
@@ -8405,7 +8406,10 @@ impl Gray {
     pub fn pinned(&self) -> Vec<usize> {
         self.pinned
             .iter()
-            .filter(|id| !self.show_snoozed && !self.snoozed.contains_key(*id))
+            .filter(|id| {
+                self.archived.contains(*id) == self.show_archived
+                    && self.snoozed.contains_key(*id) == self.show_snoozed
+            })
             .filter_map(|id| self.sessions.iter().position(|s| s.id == *id))
             .filter(|i| self.machines.shows(&self.sessions[*i].cwd))
             .collect()
