@@ -681,9 +681,10 @@ async fn run_sessions(cmd: gray::SessionsCmd) -> anyhow::Result<()> {
                     })
                     .unwrap_or_default();
                 let text = s
-                    .last_user_text
+                    .title
                     .as_deref()
                     .or(s.first_user_text.as_deref())
+                    .or(s.last_user_text.as_deref())
                     .unwrap_or("");
                 let text: String = text
                     .split_whitespace()

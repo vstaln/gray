@@ -320,19 +320,6 @@ impl Tui {
         self.gap_owed = true;
         self.pay_gap();
         let _ = self.terminal.clear();
-        let _ = crossterm::terminal::disable_raw_mode();
-        let _ = crossterm::execute!(
-            std::io::stdout(),
-            crossterm::event::DisableBracketedPaste,
-            crossterm::event::DisableFocusChange
-        );
-        let _ = std::io::Write::write_all(&mut std::io::stdout(), b"\x1b[?1006l\x1b[?1000l");
-        let _ = crossterm::execute!(
-            std::io::stdout(),
-            crossterm::cursor::Show,
-            crossterm::cursor::MoveToColumn(0),
-            crossterm::terminal::Clear(crossterm::terminal::ClearType::FromCursorDown),
-        );
-        let _ = std::io::stdout().flush();
+        crate::term_keys::reset_terminal_modes(true);
     }
 }

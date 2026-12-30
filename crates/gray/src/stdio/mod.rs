@@ -684,7 +684,12 @@ async fn idle_tick(
     else {
         return Ok(());
     };
-    let capped = crate::turn_caps::check_caps(config, sess.totals.turns, sess.totals.cost);
+    let capped = crate::turn_caps::check_caps(
+        config,
+        sess.totals.turns,
+        sess.totals.cost,
+        crate::turn_caps::WallScope::Process,
+    );
     for card in &cards {
         match card {
             repl::notice::WakeCard::Job(j) => {

@@ -49,6 +49,7 @@ struct State {
     count: u64,
     readers: usize,
     quiet: Instant,
+    lingering: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -251,7 +252,10 @@ impl State {
                         let busy = row["jobs"].as_array().is_some_and(|j| !j.is_empty());
                         let owed = self.owners.values().any(|o| matches!(o, Owner::Client(..)));
                         match busy || owed || self.turn.is_some() {
-                            true => self.quiet = Instant::now(),
+                            true => {
+                                self.quiet = Instant::now();
+                                self.lingering = true;
+                            }
                             false => self.end(),
                         }
                         return;
@@ -350,6 +354,7 @@ impl Chat {
                 count: 0,
                 readers: 0,
                 quiet: Instant::now(),
+                lingering: false,
             }),
             news: watch::channel(0).0,
         }
@@ -396,12 +401,22 @@ impl Chat {
     }
 
     pub fn join(self: Arc<Self>) -> Arc<Self> {
-        lock(&self.state).readers += 1;
+        let mut state = lock(&self.state);
+        state.readers += 1;
+        state.lingering = false;
+        drop(state);
         self
     }
 
     pub fn leave(&self) {
-        lock(&self.state).readers -= 1;
+        let mut state = lock(&self.state);
+        state.readers -= 1;
+        if state.readers > 0 || state.leaving || state.asks.is_empty() {
+            return;
+        }
+        if let Some(feed) = &state.feed {
+            let _ = feed.send(json!({"type": "interrupt"}));
+        }
     }
 
     pub fn done(&self) -> bool {
@@ -413,7 +428,11 @@ impl Chat {
         let mut state = lock(&self.state);
         let calm = state.ready && state.turn.is_none() && state.asks.is_empty();
         let watched = self.env.is_some() && state.readers > 0;
-        if !calm || watched || state.leaving || state.quiet.elapsed() < idle {
+        let grace = match state.readers == 0 && !state.lingering {
+            true => Duration::ZERO,
+            false => idle,
+        };
+        if !calm || watched || state.leaving || state.quiet.elapsed() < grace {
             return;
         }
         state.quiet = Instant::now();

@@ -5,12 +5,23 @@ pub(crate) struct TextElement {
     pub(crate) range: Range<usize>,
 }
 
+#[derive(Debug, Clone)]
+struct Snapshot {
+    text: String,
+    cursor: usize,
+    elements: Vec<TextElement>,
+}
+
+const UNDO_LIMIT: usize = 200;
+
 #[derive(Debug)]
 pub(crate) struct TextArea {
     text: String,
     cursor: usize,
     elements: Vec<TextElement>,
     preferred_col: Option<usize>,
+    undo: Vec<Snapshot>,
+    typing: bool,
 }
 
 impl TextArea {
@@ -20,7 +31,35 @@ impl TextArea {
             cursor: 0,
             elements: Vec::new(),
             preferred_col: None,
+            undo: Vec::new(),
+            typing: false,
         }
+    }
+    fn record(&mut self, typed_char: bool) {
+        if typed_char && self.typing {
+            return;
+        }
+        self.typing = typed_char;
+        if self.undo.len() >= UNDO_LIMIT {
+            self.undo.remove(0);
+        }
+        self.undo.push(Snapshot {
+            text: self.text.clone(),
+            cursor: self.cursor,
+            elements: self.elements.clone(),
+        });
+    }
+    pub(crate) fn undo(&mut self) -> bool {
+        self.typing = false;
+        let Some(snap) = self.undo.pop() else {
+            return false;
+        };
+        self.text = snap.text;
+        self.cursor = snap.cursor.min(self.text.len());
+        self.cursor = self.clamp_to_boundary(self.cursor);
+        self.elements = snap.elements;
+        self.preferred_col = None;
+        true
     }
     pub(crate) fn text(&self) -> &str {
         &self.text
@@ -37,6 +76,8 @@ impl TextArea {
         self.cursor = self.clamp_to_boundary(self.cursor);
         self.elements.clear();
         self.preferred_col = None;
+        self.undo.clear();
+        self.typing = false;
     }
     pub(crate) fn clamp_to_boundary(&self, pos: usize) -> usize {
         let mut p = pos.min(self.text.len());
@@ -87,6 +128,7 @@ impl TextArea {
         n
     }
     pub(crate) fn insert_str(&mut self, s: &str) {
+        self.record(s.chars().count() == 1);
         let pos = self.clamp_to_boundary(self.cursor.min(self.text.len()));
         self.text.insert_str(pos, s);
         if pos <= self.cursor {
@@ -214,6 +256,7 @@ impl TextArea {
         self.set_cursor(target);
     }
     pub(crate) fn replace_range(&mut self, range: Range<usize>, s: &str) {
+        self.record(false);
         let start = range.start.min(self.text.len());
         let end = range.end.min(self.text.len());
         let removed = end - start;
@@ -230,6 +273,7 @@ impl TextArea {
         self.preferred_col = None;
     }
     pub(crate) fn set_cursor(&mut self, pos: usize) {
+        self.typing = false;
         self.cursor = self.clamp_to_boundary(pos.min(self.text.len()));
 
         for el in &self.elements {
@@ -241,10 +285,12 @@ impl TextArea {
         self.preferred_col = None;
     }
     pub(crate) fn move_left(&mut self) {
+        self.typing = false;
         self.cursor = self.prev_boundary(self.cursor);
         self.preferred_col = None;
     }
     pub(crate) fn move_right(&mut self) {
+        self.typing = false;
         self.cursor = self.next_boundary(self.cursor);
         self.preferred_col = None;
     }
@@ -253,6 +299,7 @@ impl TextArea {
         self.preferred_col
     }
     pub(crate) fn move_to_row_pos(&mut self, pos: usize, col: usize, down: bool) {
+        self.typing = false;
         let mut pos = self.clamp_to_boundary(pos);
         if down {
             pos = pos.max(self.next_boundary(self.cursor));
@@ -267,6 +314,7 @@ impl TextArea {
         self.preferred_col = Some(col);
     }
     pub(crate) fn move_to_end(&mut self) {
+        self.typing = false;
         self.cursor = self.text.len();
         self.preferred_col = None;
     }

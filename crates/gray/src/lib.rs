@@ -254,6 +254,7 @@ async fn build_agent_with(
 ) -> anyhow::Result<gray_core::agent::Agent> {
     set_active_model(config);
     let mut agent = build_agent_inner(config, cwd, session_id, spawn_plugins).await?;
+    agent.set_max_steps(config.max_turns);
     agent.set_compaction_provider(compaction_provider(config, cwd, session_id).await);
     Ok(agent)
 }

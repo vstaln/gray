@@ -66,6 +66,56 @@ pub fn tmux_extended_keys_format() -> Option<String> {
     None
 }
 
+static PUSHED_LEVELS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static MODIFY_OTHER_KEYS_LEVELS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+fn note_popped(counter: &std::sync::atomic::AtomicUsize) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut cur = counter.load(Relaxed);
+    while cur > 0 {
+        match counter.compare_exchange_weak(cur, cur - 1, Relaxed, Relaxed) {
+            Ok(_) => break,
+            Err(actual) => cur = actual,
+        }
+    }
+}
+
+pub fn pop_all() {
+    use std::sync::atomic::Ordering::Relaxed;
+    if MODIFY_OTHER_KEYS_LEVELS.swap(0, Relaxed) > 0 {
+        write_mode(MODIFY_OTHER_KEYS_OFF);
+    }
+    for _ in 0..PUSHED_LEVELS.swap(0, Relaxed) {
+        let _ = crossterm::execute!(stdout(), PopKeyboardEnhancementFlags);
+    }
+}
+
+pub fn reset_terminal_modes(clear: bool) {
+    use std::io::Write as _;
+    let _ = crossterm::terminal::disable_raw_mode();
+    let mut out = stdout();
+    let _ = crossterm::queue!(
+        out,
+        crossterm::event::DisableBracketedPaste,
+        crossterm::event::DisableFocusChange
+    );
+    let _ = out.write_all(b"\x1b[?1006l\x1b[?1000l");
+    let _ = crossterm::queue!(
+        out,
+        crossterm::cursor::Show,
+        crossterm::cursor::MoveToColumn(0)
+    );
+    if clear {
+        let _ = crossterm::queue!(
+            out,
+            crossterm::terminal::Clear(crossterm::terminal::ClearType::FromCursorDown)
+        );
+    }
+    pop_all();
+    let _ = out.flush();
+}
+
 #[derive(Debug)]
 pub struct KeyboardEnhancementGuard {
     pushed: bool,
@@ -86,8 +136,12 @@ impl KeyboardEnhancementGuard {
         );
         let modify_other_keys = should_enable_modify_other_keys(in_tmux, format.as_deref());
         let pushed = crossterm::execute!(stdout(), PushKeyboardEnhancementFlags(flags)).is_ok();
+        if pushed {
+            PUSHED_LEVELS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         if modify_other_keys {
             write_mode(MODIFY_OTHER_KEYS_ON);
+            MODIFY_OTHER_KEYS_LEVELS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         Self {
             pushed,
@@ -100,9 +154,11 @@ impl Drop for KeyboardEnhancementGuard {
     fn drop(&mut self) {
         if self.modify_other_keys {
             write_mode(MODIFY_OTHER_KEYS_OFF);
+            note_popped(&MODIFY_OTHER_KEYS_LEVELS);
         }
         if self.pushed {
             let _ = crossterm::execute!(stdout(), PopKeyboardEnhancementFlags);
+            note_popped(&PUSHED_LEVELS);
         }
     }
 }

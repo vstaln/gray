@@ -1252,7 +1252,9 @@ async fn run_print_inner(
         )
     });
 
-    if let Some(cap) = crate::turn_caps::check_caps(config, 0, 0.0) {
+    if let Some(cap) =
+        crate::turn_caps::check_caps(config, 0, 0.0, crate::turn_caps::WallScope::Process)
+    {
         anyhow::bail!("{cap}");
     }
     let mut agent = build_agent(config, &cwd, Some(session_id.as_str())).await?;
@@ -1308,7 +1310,6 @@ async fn run_print_inner(
             Err(e) => log::warn!("session open-lock failed: {e}"),
         }
     }
-    agent.set_max_steps(config.max_turns);
     agent.set_retry_quota(!config.bare);
     if let Some(meter) = meter {
         agent = agent.map_provider(|provider| meter.wrap(provider));

@@ -8247,6 +8247,7 @@ impl Gray {
                 let none = match (self.show_archived, self.show_snoozed) {
                     (true, _) => "No archived chats",
                     (_, true) => "No snoozed chats",
+                    _ if self.listing => "Loading chats…",
                     _ => "No chats yet",
                 };
                 none.into()

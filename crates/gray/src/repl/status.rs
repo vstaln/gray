@@ -595,7 +595,7 @@ pub(crate) async fn handle_compact(
 
     watch_stop.store(true, std::sync::atomic::Ordering::Relaxed);
     if let Some(watcher) = key_watcher {
-        let _ = watcher.await;
+        crate::repl::key_watcher::stop_watcher(watcher).await;
     }
 
     let elapsed = tui

@@ -276,6 +276,16 @@ pub(crate) async fn run_prompt_turn(
     let agent = agent_slot.as_mut().expect("agent built above");
     let turn_cancel = super::TurnCancel::arm();
     let cancel = turn_cancel.token();
+    let wall_hit = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let wall_timer = config.max_wall_secs.map(|max| {
+        let cancel = cancel.clone();
+        let hit = wall_hit.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(max)).await;
+            hit.store(true, std::sync::atomic::Ordering::Relaxed);
+            cancel.cancel();
+        })
+    });
 
     let _turn_in_flight = super::mark_turn_in_flight();
     crate::term_signals::turn_start(cwd);
@@ -513,6 +523,9 @@ pub(crate) async fn run_prompt_turn(
             run_streaming_cancellable(agent, user_msg_for_retry, ctx2, &cancel, &mut on_event2)
                 .await;
     }
+    if let Some(timer) = wall_timer.as_ref() {
+        timer.abort();
+    }
     *config = switch_config
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -542,7 +555,7 @@ pub(crate) async fn run_prompt_turn(
 
     watch_stop.store(true, std::sync::atomic::Ordering::Relaxed);
     let run_returned = std::time::Instant::now();
-    let _ = key_watcher.await;
+    key_watcher::stop_watcher(key_watcher).await;
     slow_turn_end_step("key watcher stop", run_returned);
     if turn_duration_ms.is_none() {
         turn_duration_ms = Some(turn_start.elapsed().as_millis().min(u128::from(u64::MAX)) as u64);
@@ -607,6 +620,15 @@ pub(crate) async fn run_prompt_turn(
             } else {
                 mark_turn_ended(&*session_state);
             }
+            let wall_note = wall_hit
+                .load(std::sync::atomic::Ordering::Relaxed)
+                .then_some(config.max_wall_secs)
+                .flatten()
+                .map(|max| {
+                    format!(
+                        "max wall time {max}s reached — stopping (raise with --max-wall-secs SECS)"
+                    )
+                });
             if interactive {
                 if let Some((shared, _)) = tui {
                     let mut t = shared.lock().expect("tui lock");
@@ -616,9 +638,15 @@ pub(crate) async fn run_prompt_turn(
 
                     t.ensure_gap();
                     t.push_dim(INTERRUPTED_NOTICE.to_string());
+                    if let Some(note) = &wall_note {
+                        t.push_dim(format!("  {note}"));
+                    }
                 }
             } else if !crate::stdio::is_active() {
                 say(None, "(interrupted — press Enter to continue)");
+            }
+            if !interactive && let Some(note) = &wall_note {
+                say(None, note);
             }
         }
         Err(e) => {

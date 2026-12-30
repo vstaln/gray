@@ -428,6 +428,27 @@ pub async fn resolve_session_strict(
     }
 }
 
+pub async fn load_session_strict(
+    store: &JsonlSessionStore,
+    raw: &str,
+) -> anyhow::Result<(
+    SessionId,
+    crate::session_store::SessionMeta,
+    Vec<crate::session_store::SessionEntry>,
+)> {
+    let id = resolve_session_strict(store, raw, false).await?;
+    match store.load(&id).await {
+        Ok((meta, entries)) => Ok((id, meta, entries)),
+        Err(e) if matches!(e, crate::session_store::SessionError::Corrupt { .. }) => {
+            if let Some(q) = quarantined_file_name(store.root_dir(), id.as_str()) {
+                anyhow::bail!("session '{id}' is corrupt (moved to {q}): {e}");
+            }
+            anyhow::bail!("session '{id}' is corrupt: {e}");
+        }
+        Err(e) => anyhow::bail!("could not load session '{id}': {e}"),
+    }
+}
+
 pub async fn latest_session_here(store: &JsonlSessionStore) -> Option<SessionId> {
     let cwd = std::env::current_dir().ok()?;
     if let Some(id) = store.recall_validated(&cwd).await {

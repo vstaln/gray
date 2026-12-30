@@ -13,7 +13,13 @@ pub fn process_start() -> Instant {
     *PROCESS_START.get_or_init(Instant::now)
 }
 
-pub fn check_caps(config: &Config, turns: usize, cost: f64) -> Option<String> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum WallScope {
+    Process,
+    Turn,
+}
+
+pub fn check_caps(config: &Config, turns: usize, cost: f64, wall: WallScope) -> Option<String> {
     if let Some(max) = config.max_turns
         && turns >= max as usize
     {
@@ -31,7 +37,9 @@ pub fn check_caps(config: &Config, turns: usize, cost: f64) -> Option<String> {
             ));
         }
     }
-    if let Some(max) = config.max_wall_secs {
+    if wall == WallScope::Process
+        && let Some(max) = config.max_wall_secs
+    {
         let elapsed = process_start().elapsed().as_secs();
         if elapsed >= max {
             return Some(format!(

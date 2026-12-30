@@ -143,7 +143,7 @@ impl Machines {
     pub fn empty(&self) -> Option<String> {
         let place = self.place.as_ref()?;
         let Some(machine) = self.list.get(place) else {
-            return Some("No chats yet".into());
+            return Some("Loading chats…".into());
         };
         Some(match &machine.trouble {
             Some(trouble) => trouble.clone(),
