@@ -1432,12 +1432,27 @@ pub fn resolve_target(all: &[ToolDef], argv: &[String]) -> Option<(String, usize
         return Some((first_under, 1));
     }
     let second = argv.get(1)?;
+    if let Some(name) = resolve_mcp_original(all, first, second) {
+        return Some((name, 2));
+    }
     for candidate in pair_candidates(first, second) {
         if all.iter().any(|t| t.name == candidate) {
             return Some((candidate, 2));
         }
     }
     resolve_mcp_alias(all, first, second).map(|name| (name, 2))
+}
+
+fn resolve_mcp_original(all: &[ToolDef], first: &str, second: &str) -> Option<String> {
+    let server = sanitise_name(first);
+    all.iter()
+        .filter(|tool| mcp_server(&tool.name) == Some(server.as_str()))
+        .find(|tool| {
+            tool.cli_aliases
+                .first()
+                .is_some_and(|alias| alias == second)
+        })
+        .map(|tool| tool.name.clone())
 }
 
 fn resolve_mcp_alias(all: &[ToolDef], first: &str, second: &str) -> Option<String> {
