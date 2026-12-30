@@ -80,6 +80,10 @@ impl Drop for Job {
 }
 
 impl Job {
+    pub fn loud(&self) -> Option<bool> {
+        (!self.ending).then(|| self.levels.last().is_some_and(|level| *level > 1))
+    }
+
     fn line(&mut self, line: &str) {
         let (text, hint) = line.split_once('\t').unwrap_or((line, ""));
         self.hint = hint.trim().into();

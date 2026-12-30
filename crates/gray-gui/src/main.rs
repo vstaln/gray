@@ -21,6 +21,8 @@ mod connect;
 mod content;
 mod depart;
 mod dither;
+#[cfg(unix)]
+mod door;
 mod edited;
 mod editor;
 mod engine;

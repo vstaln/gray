@@ -1337,6 +1337,8 @@ impl Gray {
         this.watch_machines(cx);
         this.watch_shown(window, cx);
         this.watch_subagents(window, cx);
+        #[cfg(unix)]
+        crate::door::listen(window, cx);
         cx.background_executor()
             .spawn(async { update::check_background() })
             .detach();
