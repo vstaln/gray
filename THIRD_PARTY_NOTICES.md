@@ -111,6 +111,12 @@ this row; no verbatim upstream text ships in gray.
 | `crates/gray/src/repl/attachments.rs`, `crates/gray/src/repl/format.rs`, skills-dir interop | https://github.com/sst/opencode (MIT, Copyright (c) 2025 opencode) | MIT | parity targets, own code |
 | `crates/gray-tools/src/fs/` (read, edit, write, grep, glob tools) | https://github.com/earendil-works/pi 1.5.2 (MIT, Copyright (c) 2025 Mario Zechner) and https://github.com/anomalyco/opencode 2.2.7 (MIT, Copyright (c) 2025 opencode) | MIT | port: tool semantics and edge cases rewritten in Rust |
 
+## MIT — yocontra/pulsar
+
+| gray | upstream | license | relationship |
+|---|---|---|---|
+| `crates/gray/src/session_send.rs` and gateway `src/session/send.rs` | https://github.com/yocontra/pulsar `docs/delivery.md`, `src/mcp/messaging.ts`, `src/push-frame.ts` (Copyright (c) 2026 Contra) | MIT | port of the receipt states, reply rules and model wording to plain files |
+
 ## MIT — theme editor in the desktop app
 
 | gray | upstream | license | relationship |

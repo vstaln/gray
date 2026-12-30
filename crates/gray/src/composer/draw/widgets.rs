@@ -661,7 +661,7 @@ pub(crate) fn queued_preview_lines(
         let first = it.next().unwrap_or("").trim();
         let body = if let Some(from) = first.strip_prefix(crate::session_send::SEND_FROM_PREFIX) {
             let rest = it.find(|l| !l.trim().is_empty()).unwrap_or("").trim();
-            format!("↳ {}: {rest}", from.trim())
+            format!("↳ {}: {rest}", crate::session_send::header_label(from))
         } else {
             first.to_string()
         };

@@ -760,8 +760,8 @@ pub enum Commands {
 
     #[command(about = "Send a message (and attachments) into a live session")]
     Send {
-        #[arg(value_name = "SESSION_ID", help = "Session id or unique prefix")]
-        session: String,
+        #[arg(value_name = "SESSION_ID", required_unless_present_any = ["reply_to", "status_of"])]
+        session: Option<String>,
 
         #[arg(value_name = "TEXT", default_value = "", help = "Message text")]
         text: String,
@@ -778,6 +778,23 @@ pub enum Commands {
 
         #[arg(long, value_name = "SECS", help = "Wait up to SECS for the reply")]
         wait: Option<u64>,
+
+        #[arg(long, value_name = "ID", help = "Answer a message this chat received")]
+        reply_to: Option<String>,
+
+        #[arg(
+            long,
+            value_name = "STATUS",
+            help = "With --reply-to: working, done or declined"
+        )]
+        status: Option<String>,
+
+        #[arg(
+            long,
+            value_name = "ID",
+            help = "Print a message's status and answer as JSON"
+        )]
+        status_of: Option<String>,
     },
 
     #[command(

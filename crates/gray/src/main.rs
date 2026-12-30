@@ -136,9 +136,22 @@ async fn run() -> anyhow::Result<()> {
         attach,
         from,
         wait,
+        reply_to,
+        status,
+        status_of,
     }) = &cli.command
     {
         let mut argv: Vec<String> = vec!["session".into(), "send".into()];
+        let answering = reply_to.is_some() || status_of.is_some();
+        if let Some(id) = reply_to {
+            argv.extend(["--reply-to".into(), id.clone()]);
+        }
+        if let Some(s) = status {
+            argv.extend(["--status".into(), s.clone()]);
+        }
+        if let Some(id) = status_of {
+            argv.extend(["--status-of".into(), id.clone()]);
+        }
         for p in attach {
             argv.push("--attach".into());
             argv.push(p.to_string_lossy().into_owned());
@@ -151,7 +164,15 @@ async fn run() -> anyhow::Result<()> {
             argv.push("--wait".into());
             argv.push(w.to_string());
         }
-        argv.extend(["--".into(), session.clone(), text.clone()]);
+        if status_of.is_none() {
+            argv.push("--".into());
+            match (answering, session) {
+                (true, Some(first)) if text.is_empty() => argv.push(first.clone()),
+                (true, Some(first)) => argv.push(format!("{first} {text}")),
+                (true, None) => argv.push(text.clone()),
+                (false, _) => argv.extend([session.clone().unwrap_or_default(), text.clone()]),
+            }
+        }
         return gray::plugin_cli::forward(&gray::plugin_cli::home()?, "gateway", &argv)
             .await
             .map_err(|e| gray::plugin_cli::missing_plugin_for(e, "send"));
