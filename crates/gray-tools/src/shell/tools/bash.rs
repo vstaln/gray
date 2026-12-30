@@ -396,7 +396,7 @@ fn tool_def(jobs: bool) -> ToolDef {
         format!(
             "Run a non-interactive shell command (no `-i` flags). Calls in one reply run concurrently from the same directory, so put dependent steps in one command or a later reply; never `sleep` to wait for another call. Only a single call persists `cd`. \
              {live}\
-             `timeout` is in seconds (default {default}, max {MAX_TIMEOUT_SECS}); a command still running at `timeout` moves to the background; end your turn and you are woken when it finishes. Start long-running servers in their own call with `nohup CMD > /tmp/name.log 2>&1 &`. {VIEW}"
+             `timeout` is in seconds (default {default}, max {MAX_TIMEOUT_SECS}); a command still running at `timeout` moves to the background; end your turn and you are woken when it finishes. Run a long job this way, with a short `timeout`, whenever you need its result. Use `nohup CMD > /tmp/name.log 2>&1 &`, in its own call, only for servers: nothing tells you when a detached command ends. {VIEW}"
         ),
         json!({
             "type": "object",
@@ -936,7 +936,7 @@ async fn settle_command(
     #[cfg(unix)]
     if detached_group {
         let note = format!(
-            "background processes still running (group {0}, not tracked) \u{b7} stop: `kill -- -{0}`",
+            "background processes still running (group {0}, not tracked, so you will not be woken when they end) \u{b7} stop: `kill -- -{0}`",
             spawned.pgid
         );
         first = Some(match first {
