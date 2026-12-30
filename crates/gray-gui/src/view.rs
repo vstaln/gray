@@ -1715,6 +1715,7 @@ impl Gray {
         let ink = ink(cx);
         let shade = self.dimming().unwrap_or(1.);
         let front = self.settings.is_none() && !self.home;
+        let counted = self.stats != (0, 0) && self.prefs.shows("changed_lines");
         let blank = ink.side.opacity(if over_art { 0. } else { shade });
         let mut tabs = h_flex()
             .id("tabs")
@@ -1894,36 +1895,6 @@ impl Gray {
                 )))
             })
             .child(div().flex_1().h_full().bg(blank))
-            .when(
-                front && self.stats != (0, 0) && self.prefs.shows("changed_lines"),
-                |s| {
-                    let (added, removed) = self.stats;
-                    let active = self.pane == Some("changes");
-                    s.child(
-                        Button::new("strip-changes")
-                            .ghost()
-                            .flex_none()
-                            .h_full()
-                            .px(px(10.))
-                            .bg(if active { ink.pick } else { seat })
-                            .tooltip(if active {
-                                "Hide changes"
-                            } else {
-                                "Show changes"
-                            })
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.act(Act::Pane("changes"), window, cx)
-                            }))
-                            .child(
-                                h_flex()
-                                    .gap(px(5.))
-                                    .text_size(ink.size(12.))
-                                    .child(div().text_color(ink.add).child(format!("+{added}")))
-                                    .child(div().text_color(ink.del).child(format!("−{removed}"))),
-                            ),
-                    )
-                },
-            )
             .when(front && self.prefs.shows("split"), |s| {
                 s.child(square(self.icon_button(
                     "split",
@@ -1942,19 +1913,46 @@ impl Gray {
                     cx,
                 )))
             })
-            .when(front && self.prefs.shows("panel"), |s| {
+            .when(front && (counted || self.prefs.shows("panel")), |s| {
+                let (added, removed) = self.stats;
                 let open = self.pane.is_some();
-                s.child(square(self.icon_button(
-                    "panel",
-                    GIcon::PanelRight,
-                    if open {
-                        "Hide side panel"
-                    } else {
-                        "Show side panel"
-                    },
-                    Act::Pane(self.pane.unwrap_or("changes")),
-                    cx,
-                )))
+                let pane = self.pane.unwrap_or("changes");
+                s.child(
+                    Button::new("panel")
+                        .ghost()
+                        .flex_none()
+                        .h_full()
+                        .px(px(10.))
+                        .bg(if open { ink.pick } else { seat })
+                        .tooltip(if open {
+                            "Hide side panel"
+                        } else {
+                            "Show side panel"
+                        })
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.act(Act::Pane(pane), window, cx)
+                        }))
+                        .child(
+                            h_flex()
+                                .gap(px(5.))
+                                .text_size(ink.size(12.))
+                                .when(counted, |s| {
+                                    s.child(div().text_color(ink.add).child(format!("+{added}")))
+                                        .child(
+                                            div().text_color(ink.del).child(format!("−{removed}")),
+                                        )
+                                })
+                                .when(self.prefs.shows("panel"), |s| {
+                                    s.child(
+                                        div().when(counted, |s| s.pl(px(3.))).child(
+                                            Icon::new(GIcon::PanelRight)
+                                                .size(px(17.))
+                                                .text_color(ink.text),
+                                        ),
+                                    )
+                                }),
+                        ),
+                )
             })
     }
 

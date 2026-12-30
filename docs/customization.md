@@ -173,7 +173,7 @@ each one.
 | `folder` | the folder and branch buttons in an empty chat |
 | `prompt_bar` | the line above a chat with the message you are reading the reply to, and buttons for the previous and next one |
 | `new_tab`, `split`, `zen` | the buttons at the end of the tabs |
-| `changed_lines` | the count of added and removed lines beside the tabs |
+| `changed_lines` | the count of added and removed lines on the button that opens the side panel |
 | `bookmark` | the star under a reply |
 | `commands`, `reading`, `searches`, `edits`, `other_tools` | steps of that kind in a chat |
 | `previews` | the first lines of what was read |

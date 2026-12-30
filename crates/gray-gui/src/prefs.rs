@@ -293,7 +293,7 @@ pub const PIECES: [(&str, &str); 9] = [
     ("Your messages at the top of a chat", "prompt_bar"),
     ("Bookmark button", "bookmark"),
     ("New chat button", "new_tab"),
-    ("Changed lines beside the tabs", "changed_lines"),
+    ("Changed lines on the side panel button", "changed_lines"),
     ("Split button", "split"),
     ("Side panel button", "panel"),
     ("Zen mode button", "zen"),
