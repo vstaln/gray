@@ -491,7 +491,10 @@ async fn guard(
     Ok(args)
 }
 
-fn fresh_tools(state: &BridgeState) -> Vec<ToolDef> {
+async fn fresh_tools(state: &BridgeState, refresh: bool) -> Vec<ToolDef> {
+    if refresh {
+        state.executor.refresh_live_tools().await;
+    }
     if let Some(defs) = state.executor.live_defs()
         && let Ok(mut guard) = state.tools.write()
     {
@@ -541,7 +544,7 @@ async fn await_server_tools(state: &BridgeState, server: &str) -> bool {
     let grace = started + std::time::Duration::from_secs(2);
     let mut deadline = None;
     loop {
-        fresh_tools(state);
+        fresh_tools(state, true).await;
         if server_has_tools(state, server) {
             return false;
         }
@@ -584,14 +587,14 @@ async fn resolve_or_wait(
     state: &BridgeState,
     argv: &[String],
 ) -> (Vec<ToolDef>, Option<(String, usize)>, bool) {
-    let mut tools = fresh_tools(state);
+    let mut tools = fresh_tools(state, false).await;
     if let Some(resolved) = kit::resolve_target(&tools, argv) {
         return (tools, Some(resolved), false);
     }
     let mut connecting = false;
     if let Some(first) = argv.first().filter(|first| !first.starts_with('-')) {
         connecting = await_server_tools(state, first).await;
-        tools = fresh_tools(state);
+        tools = fresh_tools(state, true).await;
     }
     let resolved = kit::resolve_target(&tools, argv);
     let connecting = connecting && resolved.is_none();
@@ -622,7 +625,7 @@ async fn dispatch(req: Value, state: &BridgeState) -> Value {
                     .collect()
             })
             .unwrap_or_default();
-        let tools = fresh_tools(state);
+        let tools = fresh_tools(state, true).await;
         if let Some((name, _)) = kit::resolve_target(&tools, &argv)
             && let Some(def) = tools.iter().find(|t| t.name == name)
             && kit::schema_owns(def, "help")
@@ -633,7 +636,7 @@ async fn dispatch(req: Value, state: &BridgeState) -> Value {
             action = "run".to_string();
         }
     }
-    let tools = fresh_tools(state);
+    let tools = fresh_tools(state, true).await;
     match action.as_str() {
         "list" => json!({"ok": true, "text": kit::list_text(&tools)}),
         "search" => {

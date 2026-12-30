@@ -263,6 +263,10 @@ pub trait ToolExecutor: Send + Sync {
         None
     }
 
+    fn refresh_live_tools(&self) -> BoxFuture<'static, ()> {
+        Box::pin(std::future::ready(()))
+    }
+
     fn wait_for_notification(
         &self,
         _ctx: &ToolContext,

@@ -87,6 +87,10 @@ impl ToolExecutor for LiveRegistry {
         Some(defs)
     }
 
+    fn refresh_live_tools(&self) -> BoxFut<()> {
+        Box::pin(async { crate::refresh_dynamic_tools().await })
+    }
+
     fn execute(&self, ctx: &ToolContext, name: &str, args: Value) -> BoxFut<ToolOutput> {
         if self.static_.tool_names().iter().any(|n| n == name) {
             return self.static_.execute(ctx, name, args);
