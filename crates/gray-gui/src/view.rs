@@ -2526,6 +2526,10 @@ impl Gray {
         };
         let busy = turn.busy().next().filter(|_| turn.running && !waiting);
         let busy = busy.map(|tool| (tool, model::now().saturating_sub(tool.began)));
+        let pause = busy.and_then(|(tool, own)| {
+            let set = tool.verb() == Some(Verb::Wait) && !listed && !subject.is_empty();
+            set.then(|| format!("{} of {subject}", took(own)))
+        });
         let printed = match busy {
             Some((tool, own)) if tool.shell() && tool.tail.is_empty() && own >= 10_000 => {
                 vec!["No output yet".to_string()]
@@ -2553,7 +2557,7 @@ impl Gray {
                         false => said.into_any_element(),
                     }),
             )
-            .when(!subject.is_empty(), |s| {
+            .when(!subject.is_empty() && pause.is_none(), |s| {
                 s.child(
                     div()
                         .min_w_0()
@@ -2570,6 +2574,7 @@ impl Gray {
                         .flex_none()
                         .text_color(ink.mute.opacity(0.7))
                         .child(match busy {
+                            _ if pause.is_some() => pause.unwrap_or_default(),
                             Some((_, own)) if !listed && own >= 5000 && spent >= own + 5000 => {
                                 format!("{} of {}", took(own), took(spent))
                             }
@@ -4896,6 +4901,7 @@ impl Gray {
                             .icon(Icon::new(GIcon::Close).size(px(11.)).text_color(ink.mute))
                             .tooltip("Remove reference")
                             .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
                                 let cur = this.typed_in(side, cx);
                                 let next = cur
                                     .replace(&format!("{drop_token} "), "")
@@ -4904,6 +4910,7 @@ impl Gray {
                                 this.talks[side].composer.update(cx, |ta, cx| {
                                     ta.set_value(next, window, cx);
                                 });
+                                this.remember(side, cx);
                                 cx.notify();
                             })),
                     ),
@@ -6159,6 +6166,7 @@ impl Gray {
                             .header_visible(false)
                             .hunk_separator(gpui_kit::component::diff::DiffHunkSeparator::LineInfo)
                             .line_number(self.pane_width >= crate::changes::NUMBERED)
+                            .soft_wrap(true)
                             .border_0()
                             .bg(gpui_kit::transparent_black())
                             .flex_1()
@@ -6253,6 +6261,7 @@ impl Gray {
             .size_full()
             .child(
                 self.topbar(Some(title), hidden, cx)
+                    .h(ink.row(40.))
                     .when(is_md_file, |s| {
                         let source = self.markdown_source;
                         s.child(

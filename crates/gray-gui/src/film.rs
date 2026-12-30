@@ -12,12 +12,7 @@ fn players() -> Vec<String> {
     for name in ["smear", "ffmpeg"] {
         out.push(name.to_string());
         if let Some(home) = &home {
-            out.push(
-                home.join(".local/bin")
-                    .join(name)
-                    .display()
-                    .to_string(),
-            );
+            out.push(home.join(".local/bin").join(name).display().to_string());
         }
     }
     for path in ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"] {

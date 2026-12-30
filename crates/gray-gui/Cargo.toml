@@ -52,6 +52,7 @@ gpui-pre-wgpu = "=0.3.9"
 [workspace]
 
 [patch.crates-io]
+gpui-pre = { path = "vendor/gpui-pre" }
 gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
 gpui-base = { path = "vendor/gpui-base" }
 

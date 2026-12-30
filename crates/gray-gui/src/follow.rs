@@ -101,12 +101,7 @@ pub fn arrived(conv: &Conv, text: &str) -> bool {
         })
 }
 
-pub fn keep_place<T: PartialEq>(
-    list: &ListState,
-    old: &[T],
-    new: &[T],
-    change: impl FnOnce(),
-) {
+pub fn keep_place<T: PartialEq>(list: &ListState, old: &[T], new: &[T], change: impl FnOnce()) {
     let top = list.logical_scroll_top();
     let read = old.get(..=top.item_ix).unwrap_or_default();
     let reading = !list.is_following_tail();

@@ -761,6 +761,7 @@ impl Gray {
                         .header_visible(false)
                         .hunk_separator(DiffHunkSeparator::LineInfo)
                         .line_number(self.pane_width >= crate::changes::NUMBERED)
+                        .soft_wrap(true)
                         .border_0()
                         .bg(transparent_black())
                         .flex_1()

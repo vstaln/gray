@@ -1091,6 +1091,7 @@ impl Gray {
                         .right_0()
                         .h(px(7.))
                         .cursor_row_resize()
+                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                         .on_drag(TermEdge, |_, _, _, cx| cx.new(|_| gpui_kit::Empty)),
                 ),
         )

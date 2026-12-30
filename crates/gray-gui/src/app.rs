@@ -4020,10 +4020,16 @@ impl Gray {
                     }));
                 }
                 conv.running = false;
-                conv.ask = None;
+                let asked = conv.ask.take().is_some();
                 conv.post("status", json!({"type": "status"}));
                 relist = true;
                 let session = conv.session.clone();
+                if ok && !broke {
+                    let listed = self.sessions.iter_mut();
+                    for listed in listed.filter(|s| Some(&s.id) == session.as_ref()) {
+                        listed.cut = false;
+                    }
+                }
                 self.count_changes(key, cx);
                 if side == Some(0) {
                     self.review.pr.stale = true;
@@ -4036,6 +4042,7 @@ impl Gray {
                     && self.picker.is_none()
                     && self.command_picker.is_none()
                     && self.command_panel.is_none()
+                    && (asked || self.root_focus.is_focused(window) || window.focused(cx).is_none())
                 {
                     self.focus_composer(self.at, window, cx);
                 }
@@ -6463,6 +6470,7 @@ impl Gray {
                 self.pane = (!open).then_some(id);
                 self.unfollow(open);
                 self.review.pr.stale = true;
+                self.review.reading = None;
                 self.refresh_changes(cx);
                 self.refocus(window, cx);
                 if id == "browser" && !open {
@@ -8010,9 +8018,7 @@ impl Gray {
         let first = options.get(ask.cursor).map(|o| text_of(o, "label"));
         let multi = ask.question()["multi"] == true;
         let chosen = match &label {
-            Some(label) => options
-                .iter()
-                .position(|o| text_of(o, "label") == *label),
+            Some(label) => options.iter().position(|o| text_of(o, "label") == *label),
             None => Some(ask.cursor).filter(|_| fills),
         };
         let mut labels: Vec<String> = match label.or(first.filter(|_| fills)) {

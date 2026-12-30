@@ -65,6 +65,8 @@ pub struct Review {
     pub turn: bool,
     draft: Option<Draft>,
     stale: bool,
+    pub reading: Option<usize>,
+    fresh: bool,
     seen: Option<u64>,
     none: Option<(usize, bool, PathBuf)>,
     over: Option<DiffLinePosition>,
@@ -250,7 +252,12 @@ impl Gray {
                 }
                 let none = files.is_empty();
                 this.review.none = none.then(|| (key, turn, this.conv_at(0).cwd.clone()));
+                this.review.fresh = false;
                 if this.review.seen == Some(seen) && this.changes.is_some() {
+                    return;
+                }
+                if this.review.reading == Some(key) && this.changes.is_some() && !none {
+                    this.review.fresh = true;
                     return;
                 }
                 this.review.seen = Some(seen);
@@ -296,6 +303,7 @@ impl Gray {
                 self.changes = None;
             }
             self.review.turn = turn;
+            self.review.reading = None;
             self.review.desk = None;
             self.review.asking = None;
             self.refresh_changes(cx);
@@ -508,7 +516,9 @@ impl Gray {
             .turns
             .last()
             .is_some_and(|t| t.changed() > 0);
-        if !many && !edited && !self.review.turn && !self.no_changes().is_empty() {
+        let fresh = self.review.fresh && self.review.reading == Some(self.talks[0].key);
+        let turns = own && (edited || self.review.turn);
+        if first.is_none() && last.is_none() && !turns && !fresh {
             return None;
         }
         Some(
@@ -516,15 +526,27 @@ impl Gray {
                 .flex_none()
                 .min_w_0()
                 .px(px(20.))
-                .py(px(8.))
+                .py(px(4.))
                 .gap(px(14.))
                 .border_b_1()
                 .border_color(ink.line)
-                .text_size(ink.size(13.))
+                .text_size(ink.size(12.))
                 .children(first)
                 .child(tab("scope-all", "Uncommitted", false, cx))
-                .when(own, |s| s.child(tab("scope-turn", "This turn", true, cx)))
-                .children(last),
+                .when(turns, |s| s.child(tab("scope-turn", "This turn", true, cx)))
+                .children(last)
+                .when(fresh, |s| {
+                    s.child(div().flex_1()).child(
+                        Button::new("changes-fresh")
+                            .ghost()
+                            .xsmall()
+                            .label("Show new changes")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.review.reading = None;
+                                this.refresh_changes(cx);
+                            })),
+                    )
+                }),
         )
     }
 
@@ -564,6 +586,7 @@ impl Gray {
         let diff = Diff::new(&state)
             .line_number(self.pane_width >= NUMBERED)
             .hunk_separator(DiffHunkSeparator::LineInfo)
+            .soft_wrap(true)
             .border_0()
             .bg(transparent_black())
             .on_line_click(move |at, _, window, cx| {
@@ -679,7 +702,11 @@ impl Gray {
         div()
             .flex_1()
             .min_h_0()
+            .on_scroll_wheel(cx.listener(|this, _, _, _| {
+                this.review.reading = Some(this.talks[0].key);
+            }))
             .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _, _| {
+                this.review.reading = Some(this.talks[0].key);
                 let left = ev.button == MouseButton::Left;
                 this.review.from = this.review.over.clone().filter(|_| left);
             }))
@@ -929,6 +956,7 @@ impl Gray {
     }
 
     fn work(&mut self, work: Work, window: &mut Window, cx: &mut Context<Self>) {
+        self.review.reading = None;
         let dir = self.repo_dir();
         if remote::far(&dir) {
             return complain(remote::NOT_YET.into(), window, cx);

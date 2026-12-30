@@ -116,6 +116,11 @@
 - **The voice waveform is mirrored and has twice the detail.** It fades at both ends and glows brighter the louder you speak. With text already in the input box, it gets its own row below the text instead of being squeezed against the edge.
 
 ### Fixed
+- **A long reply is no longer cut off a minute after a reconnect.** The time limit now runs from the last text received, not from the first failure.
+- **A model that keeps hitting its output limit in the middle of a command stops after three tries,** where it used to repeat until the turn ran out.
+- **Very long commands run.** Commands over about 128 KB failed on Linux because they did not fit in one argument.
+- **Compaction keeps recent commands and their results,** and it no longer runs again and again when a chat is still large afterwards.
+- **`/compact` in a short chat says why it did nothing.**
 - **The model button no longer disappears for a chat on another machine.** It stays when the machine is slow, cannot be reached or runs an older Gray, and the menu says what is wrong.
 - **An update no longer stops monitors and background commands.** The desktop app closed a chat's engine while they were still running and left "3 monitors" on screen with nothing behind it. A running monitor is now a line you can open.
 - **You can right-click any picture** in a chat or the side pane to copy it, save it, copy its path or open it in another app. Before, this only worked in the full view.
