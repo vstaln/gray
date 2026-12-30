@@ -875,6 +875,30 @@ fn insert_flag(
     Ok(())
 }
 
+fn decorate_flag_error(path: &[String], schema: Option<&Shape>, error: String) -> String {
+    if error.starts_with("--") || error.contains("conflicts with an existing") {
+        return error;
+    }
+    let Some(shape) = schema else {
+        return error;
+    };
+    let expected = expectation(shape);
+    if expected == "value" {
+        return error;
+    }
+    format!("--{} must be {} ({})", path.join("."), expected, error)
+}
+
+fn insert_flag_path(
+    obj: &mut Map<String, Value>,
+    path: &[String],
+    raw: &str,
+    schema: Option<&Shape>,
+) -> Result<(), String> {
+    insert_path_value(obj, path, raw, schema)
+        .map_err(|error| decorate_flag_error(path, schema, error))
+}
+
 fn insert_path_value(
     obj: &mut Map<String, Value>,
     path: &[String],
@@ -1212,8 +1236,8 @@ fn example_value(shape: &Shape) -> Value {
     Value::Null
 }
 
-fn example_command(root: &Shape, t: &ToolDef) -> String {
-    let mut command = format!("kit {}", t.name);
+fn example_command(root: &Shape, t: &ToolDef, all: &[ToolDef]) -> String {
+    let mut command = format!("kit {}", call_name(all, t));
     for key in &root.required {
         let Some(shape) = root.properties.get(key) else {
             continue;
@@ -1322,7 +1346,10 @@ pub fn format_help(all: &[ToolDef], t: &ToolDef) -> String {
             "\nWhole input: {whole_flag} '{{...}}'; a JSON object on stdin also works.\n"
         ));
     }
-    out.push_str(&format!("\nExample:\n  {}\n", example_command(&root, t)));
+    out.push_str(&format!(
+        "\nExample:\n  {}\n",
+        example_command(&root, t, all)
+    ));
     out
 }
 
@@ -1506,7 +1533,7 @@ pub fn parse_cli_args(
             }
             if let Some((raw_key, raw_value)) = rest.split_once('=') {
                 let (path, schema) = flag_path(&root, raw_key, &def.name)?;
-                insert_path_value(&mut obj, &path, raw_value, schema)?;
+                insert_flag_path(&mut obj, &path, raw_value, schema)?;
                 i += 1;
                 continue;
             }
@@ -1543,19 +1570,23 @@ pub fn parse_cli_args(
             let typeless = schema.is_none_or(|shape| shape.types.is_none());
             match args.get(i + 1) {
                 Some(next) if is_bool && bool_literal(next).is_some() => {
-                    insert_path_value(&mut obj, &path, next, schema)?;
+                    insert_flag_path(&mut obj, &path, next, schema)?;
                     i += 2;
                 }
                 Some(_) if is_bool => {
-                    insert_path_value(&mut obj, &path, "true", schema)?;
+                    insert_flag_path(&mut obj, &path, "true", schema)?;
+                    i += 1;
+                }
+                None if is_bool => {
+                    insert_flag_path(&mut obj, &path, "true", schema)?;
                     i += 1;
                 }
                 Some(next) if !next.starts_with("--") => {
-                    insert_path_value(&mut obj, &path, next, schema)?;
+                    insert_flag_path(&mut obj, &path, next, schema)?;
                     i += 2;
                 }
                 _ if typeless => {
-                    insert_path_value(&mut obj, &path, "true", schema)?;
+                    insert_flag_path(&mut obj, &path, "true", schema)?;
                     i += 1;
                 }
                 Some(_) => {
