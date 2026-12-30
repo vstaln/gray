@@ -592,6 +592,64 @@ fn kit(words: &[String]) -> Option<(Verb, Vec<String>)> {
     Some((Verb::Named(kind), what.collect()))
 }
 
+fn gray(words: &[String]) -> Option<(Verb, Vec<String>)> {
+    const GROUPS: [&str; 20] = [
+        "bots",
+        "claude-sub",
+        "codex-sub",
+        "comms",
+        "gateway",
+        "loop",
+        "machines",
+        "mcp",
+        "memory",
+        "plugin",
+        "plugins",
+        "remote",
+        "secrets",
+        "session",
+        "sessions",
+        "skill",
+        "skills",
+        "spill",
+        "subagent",
+        "subagents",
+    ];
+    let (first, rest) = words.split_first()?;
+    let first = first.as_str();
+    if first == "kit" {
+        return kit(rest);
+    }
+    if !first.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    let mut said = plain(
+        rest,
+        &["--scope", "--session", "--lines", "--from", "--limit"],
+    );
+    let worded = |w: &String| w.chars().all(|c| c.is_ascii_alphabetic() || c == '-');
+    let name = match GROUPS.contains(&first) {
+        true if said.first().is_some_and(worded) => title(&format!("{first} {}", said.remove(0))),
+        true => title(first),
+        false => title(&format!("gray {first}")),
+    };
+    let kind = match first {
+        "spill" => SEARCHES,
+        "read" => READS,
+        _ => OTHERS,
+    };
+    let told = match rest.iter().any(|w| w == "--help" || w == "-h") {
+        true => Some("Help".into()),
+        false => flagged(rest, &["--name"]).or_else(|| said.into_iter().next()),
+    };
+    let told = told.map(|t| match t.contains('/') {
+        true => base(&t),
+        false => short(&t, 60),
+    });
+    let what = std::iter::once(name).chain(told.filter(|t| !t.is_empty()));
+    Some((Verb::Named(kind), what.collect()))
+}
+
 fn deed(part: &Part) -> Option<(Verb, Vec<String>)> {
     let mut words = &part.words[..];
     while let Some(first) = words.first() {
@@ -724,6 +782,7 @@ fn deed(part: &Part) -> Option<(Verb, Vec<String>)> {
         }
         "git" => git(words),
         "kit" => kit(words),
+        "gray" => gray(words).or_else(|| some(Verb::Run, vec![call(whole, words)])),
         _ if program.starts_with(|c: char| c.is_alphanumeric() || c == '_')
             && !program.contains(['=', '{', '}', '*', '"', '\'', ',']) =>
         {

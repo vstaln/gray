@@ -702,7 +702,7 @@ pub(crate) fn line_glyph(verb: Option<Verb>, title: &str, about: &str, ink: &Ink
     }
     plain(match named.as_str() {
         "browser" | "web" => GIcon::Globe,
-        "comms" => GIcon::Message,
+        "comms" | "session" | "sessions" => GIcon::Message,
         "db" => GIcon::Database,
         "desktop" | "device" => GIcon::Eye,
         "goal" => GIcon::Target,
@@ -710,10 +710,11 @@ pub(crate) fn line_glyph(verb: Option<Verb>, title: &str, about: &str, ink: &Ink
         "loop" => GIcon::Refresh,
         "memory" | "skill" | "skills" => GIcon::Book,
         "monitor" | "schedule" => GIcon::Clock,
-        "narrow" | "sidekick" | "subagent" => GIcon::Subagents,
+        "narrow" | "sidekick" | "subagent" | "subagents" => GIcon::Subagents,
         "mcp" => return logo("mcp"),
-        "plugin" | "kit" => GIcon::Plug,
-        "recall" | "ctx" => GIcon::Search,
+        "gray" => return logo("gray"),
+        "plugin" | "plugins" | "kit" => GIcon::Plug,
+        "recall" | "ctx" | "spill" => GIcon::Search,
         "voice" => GIcon::Voice,
         name => match brands::connected(name) {
             Some(brand) => return logo(brand),
