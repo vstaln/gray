@@ -606,7 +606,10 @@ pub(crate) async fn set_model(
             }
             sess.agent = Some(fresh);
         }
-        None => sess.agent = Some(fresh),
+        None => {
+            crate::repl::handlers::reload_agent(&mut sess.agent, config, cwd, sid.as_deref(), None)
+                .await;
+        }
     }
     if let Some(agent) = sess.agent.as_mut()
         && agent.messages().is_empty()
