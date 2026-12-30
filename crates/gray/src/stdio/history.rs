@@ -49,6 +49,7 @@ pub(crate) fn window_of(key: &str, model: &str) -> Option<usize> {
     )
 }
 
+#[cfg(unix)]
 pub(crate) fn chosen_window(root: &std::path::Path, session: &str) -> Option<usize> {
     let kept = std::fs::read(root.join(format!("{session}.system.json"))).ok()?;
     let kept: Value = serde_json::from_slice(&kept).ok()?;
