@@ -287,7 +287,7 @@ pub const KINDS: [(&str, &str, u8); 5] = [
     ("Other tools", "other_tools", model::OTHERS),
 ];
 
-pub const PIECES: [(&str, &str); 8] = [
+pub const PIECES: [(&str, &str); 9] = [
     ("Logo in empty chats", "logo"),
     ("Folder and branch", "folder"),
     ("Your messages at the top of a chat", "prompt_bar"),
@@ -295,6 +295,7 @@ pub const PIECES: [(&str, &str); 8] = [
     ("New chat button", "new_tab"),
     ("Changed lines beside the tabs", "changed_lines"),
     ("Split button", "split"),
+    ("Side panel button", "panel"),
     ("Zen mode button", "zen"),
 ];
 

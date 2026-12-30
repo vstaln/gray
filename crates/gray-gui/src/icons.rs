@@ -79,6 +79,7 @@ icons! {
     Message "message",
     Minus "minus",
     PanelLeft "panel-left",
+    PanelRight "panel-right",
     More "more",
     Pin "pin",
     Plug "plug",

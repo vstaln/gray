@@ -1941,6 +1941,20 @@ impl Gray {
                     cx,
                 )))
             })
+            .when(front && self.prefs.shows("panel"), |s| {
+                let open = self.pane.is_some();
+                s.child(square(self.icon_button(
+                    "panel",
+                    GIcon::PanelRight,
+                    if open {
+                        "Hide side panel"
+                    } else {
+                        "Show side panel"
+                    },
+                    Act::Pane(self.pane.unwrap_or("changes")),
+                    cx,
+                )))
+            })
     }
 
     fn row(
