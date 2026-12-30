@@ -595,7 +595,7 @@ async fn await_server_tools(state: &BridgeState, server: &str) -> bool {
                     let deadline = ready_deadline
                         .get_or_insert_with(|| now + std::time::Duration::from_secs(2));
                     if now >= *deadline {
-                        return false;
+                        return true;
                     }
                     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
                     continue;
