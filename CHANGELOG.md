@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.3.0] - Unreleased
+## [0.3.0] - 2026-12-31
 
 ### Added
 - **A desktop app for Linux, macOS and Windows.** Chats with tabs and split panes, subagents, goals, routines, a Changes pane for staging and committing, and chats that work in their own Git worktree. The macOS app is not signed by Apple; the README says how to open it.
@@ -72,8 +72,15 @@
 - **A reply in the terminal ends with the files it changed,** and `/undo` puts them back.
 - **Links in replies have an icon.** Known sites such as GitHub show their logo, other sites a globe, and links to files the same icon as file names.
 - **The desktop app shows what is left of your subscription** as a logo and a bar beside the message box. Right-click it to add the amount, account, limit or reset time.
+- **The desktop app replaces itself when it is updated,** while chats keep working. It waits while you type, record or read further up.
+- **Edit the sidebar in place.** Point at a row and press the minus to remove it. Add, under the rows, puts one back.
+- **`/find` searches the chat you are in** from the terminal.
 
 ### Changed
+- **One button opens the side panel** in the desktop app, and a second chat opens from its Chat tab.
+- **Moving wallpapers use less of the processor** in the desktop app, because playing one no longer redraws the whole window.
+- **A lost cache is a line in the chat** in the desktop app, and one spinner shows that a chat is working.
+- **Provider errors say what to do next,** in words that match where you are reading them.
 - **Videos are viewed and wallpapers played with `smear` when it is installed.** Gray asks `smear` and `smear-probe` first, and falls back to `ffmpeg` and `ffprobe` when it is not, so a computer with only ffmpeg behaves as before.
 - **Gray does less work while it waits.** Open dialogs and the terminal redraw only when something changed.
 - **Each turn starts and ends with less disk and Git work.** A turn that runs no tool no longer records an undo point, so `/undo` cannot take back edits you made by hand during it.
@@ -169,6 +176,10 @@
 - **`gray update` no longer says "updated" when the installer could not be downloaded.** It reports the error instead.
 - **Compacting on a Codex plan no longer re-reads the whole chat without the cache.** Codex caches one thread at a time, so the summary is now asked for on the chat's own thread, between steps, instead of beside it.
 - **A cache miss after compaction is labeled as one.** It used to say the history was rewritten.
+- **Connected providers show in Settings on a new install,** and a failed connection says why.
+- **Scrolling a long chat in the terminal is steady,** and dialogs no longer draw a second message box behind them.
+- **A plugin command that hangs can be stopped with Esc or Ctrl+C,** and its error names the plugin and the command.
+- **A chat's background process ends with it** after Gray is killed, instead of staying behind.
 
 ### Removed
 - **Lean mode is no longer a setting.** It was already the default. `--lean` is still accepted and does nothing; the `lean` config field and `GRAY_LEAN` are ignored.
