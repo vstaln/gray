@@ -150,13 +150,16 @@ alone.
 | `spend.range` | days shown in Settings > Spend: `"7"`, `"30"`, `"90"` or `"all"` | `"30"` |
 | `spend.by` | what Settings > Spend adds up by: `"model"` or `"account"` | `"model"` |
 
+Point at a row in the sidebar and press the minus to remove it. The Add button
+under the rows puts one back.
+
 Settings and Plugins can always be reached from the palette (Ctrl+K), even when
 the sidebar does not list them.
 
 ### Hiding parts of the window
 
 Each of these is `true` until you set it to `false`, except `prompt_bar`,
-`changed_lines`, `split`, `zen` and `bookmark`, which start as `false`. For example
+`changed_lines`, `zen` and `bookmark`, which start as `false`. For example
 `"show": { "effort": false, "split": false }`. Settings > Layout has a switch for
 each one.
 
@@ -172,7 +175,9 @@ each one.
 | `logo` | the Gray logo in an empty chat |
 | `folder` | the folder and branch buttons in an empty chat |
 | `prompt_bar` | the line above a chat with the message you are reading the reply to, and buttons for the previous and next one |
-| `new_tab`, `split`, `zen` | the buttons at the end of the tabs |
+| `new_tab`, `zen` | the buttons at the end of the tabs |
+| `panel` | the button at the far right that opens the side panel |
+| `split` | the Chat tab in the side panel, which opens a second chat beside the first |
 | `changed_lines` | the count of added and removed lines on the button that opens the side panel |
 | `bookmark` | the star under a reply |
 | `commands`, `reading`, `searches`, `edits`, `other_tools` | steps of that kind in a chat |

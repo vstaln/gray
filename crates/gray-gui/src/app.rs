@@ -489,6 +489,7 @@ pub enum Act {
     BesideNew,
     Split(Way),
     Leave(usize),
+    Placeable,
     Unpane,
     Go(isize),
     Folder(PathBuf),
@@ -6457,6 +6458,7 @@ impl Gray {
                 self.at = 0;
                 self.attach(&[path], window, cx);
             }
+            Act::Placeable => self.open_picker(Kinds::Placeable, window, cx),
             Act::Unpane => {
                 self.pane = None;
                 self.unfollow(true);
@@ -6489,6 +6491,9 @@ impl Gray {
             }
             Act::Split(way) => {
                 self.split = Some((self.at, way));
+                if self.pane.take().is_some() {
+                    self.unfollow(true);
+                }
                 return self.open_picker(Kinds::Split, window, cx);
             }
             Act::Leave(side) => self.close_side(side, window, cx),
