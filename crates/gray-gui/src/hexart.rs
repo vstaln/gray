@@ -58,6 +58,66 @@ struct Shelves(HashMap<usize, Shelf>);
 
 impl Global for Shelves {}
 
+struct Screen {
+    whole: EntityId,
+    inside: EntityId,
+}
+
+impl Global for Screen {}
+
+pub struct Framed<V>(Entity<V>);
+
+impl<V: Render> Framed<V> {
+    pub fn new(inside: Entity<V>, cx: &mut Context<Self>) -> Self {
+        cx.set_global(Screen {
+            whole: cx.entity_id(),
+            inside: inside.entity_id(),
+        });
+        Self(inside)
+    }
+}
+
+impl<V: Render> Render for Framed<V> {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .child(
+                self.0
+                    .clone()
+                    .cached(StyleRefinement::default().size_full()),
+            )
+            .child(
+                canvas(|_, _, _| {}, |_, _, window, cx| keep_playing(window, cx))
+                    .absolute()
+                    .size_0(),
+            )
+    }
+}
+
+fn keep_playing(window: &Window, cx: &App) {
+    if !ink(cx).moves || !window.is_window_active() {
+        return;
+    }
+    let shelves = cx.try_global::<Shelves>();
+    for shelf in shelves.iter().flat_map(|shelves| shelves.0.values()) {
+        if let Some(seen) = shelf.seen.upgrade() {
+            let _ = seen.try_send(());
+        }
+    }
+}
+
+pub fn redraw_with<T: 'static>(cx: &App) {
+    cx.observe_new::<T>(|_, _, cx| {
+        cx.observe_self(|_, cx| {
+            if let Some(inside) = cx.try_global::<Screen>().map(|screen| screen.inside) {
+                App::notify(cx, inside);
+            }
+        })
+        .detach();
+    })
+    .detach();
+}
+
 type Opened = Option<(Bytes, Arc<DynamicImage>)>;
 static OPENED: Mutex<Opened> = Mutex::new(None);
 
@@ -110,11 +170,7 @@ fn paint(
         exact,
     };
     let seen = ask(slot, &want, window, cx);
-    let playing = !exact && ink(cx).moves && window.is_window_active();
     let shelves = cx.global::<Shelves>();
-    if playing {
-        let _ = seen.try_send(());
-    }
     window.with_global_id(("hexart", slot).into(), |id, window| {
         window.with_element_state(id, |_: Option<Rc<_>>, _| ((), seen))
     });
@@ -252,8 +308,18 @@ async fn play(
             .timer(crate::motion::until_next(gap))
             .await;
         let _ = cx.update(|window, cx| {
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+            let whole = cx.try_global::<Screen>().map(|screen| screen.whole);
             let shelf = cx.default_global::<Shelves>().0.entry(slot).or_default();
             if let Some(shown) = &mut shelf.shown {
+                #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+                {
+                    let size = shown.image.size(0);
+                    if (size.width.0 as u32, size.height.0 as u32) == frame.dimensions() {
+                        gpui_wgpu::replace_image(shown.image.id, frame.into_raw());
+                        return cx.notify(whole.unwrap_or(view));
+                    }
+                }
                 let new = Arc::new(RenderImage::new(vec![Frame::new(frame)]));
                 let old = std::mem::replace(&mut shown.image, new);
                 cx.drop_image(old, Some(window));

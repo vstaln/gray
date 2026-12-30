@@ -236,6 +236,12 @@ fn main() {
                 ])
                 .expect("load gray fonts");
             cx.set_app_identity("gray-gui", "Gray");
+            hexart::redraw_with::<gpui_kit::component::input::InputState>(cx);
+            hexart::redraw_with::<gpui_kit::component::input::TextareaState>(cx);
+            hexart::redraw_with::<gpui_kit::component::slider::SliderState>(cx);
+            hexart::redraw_with::<gpui_kit::component::color_picker::ColorPickerState>(cx);
+            hexart::redraw_with::<gpui_kit::component::diff::DiffState>(cx);
+            hexart::redraw_with::<gpui_kit::component::text::TextViewState>(cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::centered(size(px(1240.), px(820.)), cx)),
                 window_min_size: Some(size(px(420.), px(420.))),
@@ -254,7 +260,8 @@ fn main() {
             })
             .detach();
             gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| app::Gray::new(folder, window, cx))
+                let gray = cx.new(|cx| app::Gray::new(folder, window, cx));
+                cx.new(|cx| hexart::Framed::new(gray, cx))
             })
             .expect("open window");
             cx.activate(true);

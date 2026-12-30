@@ -2,7 +2,7 @@ use anyhow::{Context as _, Result};
 use etagere::{BucketedAtlasAllocator, size2};
 use gpui::{
     AtlasBackend, AtlasKey, AtlasState, AtlasTextureId, AtlasTextureKind, AtlasTextureList,
-    AtlasTile, Bounds, DevicePixels, PlatformAtlas, Point, Size,
+    AtlasTile, Bounds, DevicePixels, ImageId, PlatformAtlas, Point, RenderImageParams, Size,
 };
 use parking_lot::Mutex;
 use std::{borrow::Cow, ops, sync::Arc};
@@ -18,6 +18,16 @@ fn etagere_point_to_device(point: etagere::Point) -> Point<DevicePixels> {
         x: DevicePixels(point.x),
         y: DevicePixels(point.y),
     }
+}
+
+static REPLACED: Mutex<Vec<(ImageId, Vec<u8>)>> = Mutex::new(Vec::new());
+
+/// Overwrites the pixels of an image that is already on the GPU before the next
+/// frame. `bytes` is BGRA and must have the size the image was painted with.
+pub fn replace_image(id: ImageId, bytes: Vec<u8>) {
+    let mut replaced = REPLACED.lock();
+    replaced.retain(|(old, _)| *old != id);
+    replaced.push((id, bytes));
 }
 
 pub struct WgpuAtlas(Mutex<AtlasState<WgpuAtlasTextures>>);
@@ -72,6 +82,20 @@ impl WgpuAtlas {
 
     pub fn before_frame(&self) {
         let mut lock = self.0.lock();
+        for (image_id, bytes) in std::mem::take(&mut *REPLACED.lock()) {
+            let params = RenderImageParams {
+                image_id,
+                frame_index: 0,
+            };
+            let held = lock.get_or_insert_with(params.into(), &mut || Ok(None));
+            if let Ok(Some(tile)) = held {
+                let size = tile.bounds.size;
+                if bytes.len() == size.width.0 as usize * size.height.0 as usize * 4 {
+                    lock.backend
+                        .upload_texture(tile.texture_id, tile.bounds, bytes.into());
+                }
+            }
+        }
         lock.backend.flush_uploads();
     }
 
@@ -132,7 +156,7 @@ impl AtlasBackend for WgpuAtlasTextures {
         bytes: &[u8],
     ) -> Result<AtlasTile> {
         let tile = self.allocate(size, kind).context("failed to allocate")?;
-        self.upload_texture(tile.texture_id, tile.bounds, bytes);
+        self.upload_texture(tile.texture_id, tile.bounds, bytes.into());
         Ok(tile)
     }
 
@@ -253,12 +277,16 @@ impl WgpuAtlasTextures {
         }
     }
 
-    fn upload_texture(&mut self, id: AtlasTextureId, bounds: Bounds<DevicePixels>, bytes: &[u8]) {
-        let data = self
-            .storage
-            .get(id)
-            .map(|texture| swizzle_upload_data(bytes, texture.format))
-            .unwrap_or_else(|| bytes.to_vec());
+    fn upload_texture(
+        &mut self,
+        id: AtlasTextureId,
+        bounds: Bounds<DevicePixels>,
+        bytes: Cow<[u8]>,
+    ) {
+        let data = match self.storage.get(id) {
+            Some(texture) => swizzle_upload_data(bytes, texture.format),
+            None => bytes.into_owned(),
+        };
 
         self.pending_uploads
             .push(PendingUpload { id, bounds, data });
@@ -378,16 +406,16 @@ impl WgpuAtlasTexture {
     }
 }
 
-fn swizzle_upload_data(bytes: &[u8], format: wgpu::TextureFormat) -> Vec<u8> {
+fn swizzle_upload_data(bytes: Cow<[u8]>, format: wgpu::TextureFormat) -> Vec<u8> {
     match format {
         wgpu::TextureFormat::Rgba8Unorm => {
-            let mut data = bytes.to_vec();
+            let mut data = bytes.into_owned();
             for pixel in data.chunks_exact_mut(4) {
                 pixel.swap(0, 2);
             }
             data
         }
-        _ => bytes.to_vec(),
+        _ => bytes.into_owned(),
     }
 }
 

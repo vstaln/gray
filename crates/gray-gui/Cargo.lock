@@ -2768,6 +2768,7 @@ dependencies = [
  "chrono",
  "flate2",
  "gpui-kit",
+ "gpui-pre-wgpu",
  "image",
  "mermaid-rs-renderer",
  "portable-pty",
