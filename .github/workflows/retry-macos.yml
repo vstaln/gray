@@ -1,0 +1,30 @@
+name: retry-macos
+
+on:
+  workflow_run:
+    workflows: [release, cli-e2e]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 4
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ github.event.workflow_run.id }}
+    steps:
+      - name: run jobs again that never got a macOS machine
+        run: |
+          jobs=$(gh api "repos/$GH_REPO/actions/runs/$RUN/jobs?per_page=100" --jq '.jobs[] | select(.conclusion == "cancelled" and (.steps | length) == 0 and (.labels | index("macos-latest"))) | .id')
+          for job in $jobs; do
+            if gh api "repos/$GH_REPO/check-runs/$job/annotations" --jq '.[].message' | grep -q 'not acquired by Runner'; then
+              gh run rerun "$RUN" --failed
+              exit 0
+            fi
+          done
+          echo "No job was waiting for a macOS machine."
