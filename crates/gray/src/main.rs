@@ -217,12 +217,21 @@ async fn run() -> anyhow::Result<()> {
 
     let borrows = gray::config::borrows(&cli);
     let model_given = borrows || cli.model.is_some() || std::env::var_os("GRAY_MODEL").is_some();
+    let pinned_model = cli
+        .model
+        .clone()
+        .filter(|m| !m.trim().is_empty())
+        .or_else(|| {
+            std::env::var("GRAY_MODEL")
+                .ok()
+                .filter(|m| !m.trim().is_empty())
+        });
     let mut config = Config::resolve(&cli)?;
     if let Some(provider) = cli.provider.as_deref()
         && let Err(e) = gray::setup::select_cli_provider(
             &mut config,
             provider,
-            cli.model.as_deref(),
+            pinned_model.as_deref(),
             cli.model_parts.is_some() || std::env::var_os("GRAY_MODEL_PARTS").is_some(),
         )
     {

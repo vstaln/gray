@@ -395,6 +395,9 @@ pub fn format_core_error(e: &CoreError, base_url: &str) -> String {
                 )
             }
         }
+        CoreError::Auth(_) if e.request_refused() => {
+            format!("✗ Request refused:\n  {short}\n  Try again or switch models with /models.")
+        }
         CoreError::Auth(_) => format!(
             "✗ Auth failed:\n  {short}\n  Run /models to sign in again or update your API key."
         ),

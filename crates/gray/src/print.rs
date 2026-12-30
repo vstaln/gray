@@ -494,6 +494,7 @@ impl PrintFailure {
         match self.code {
             "auth_failed" if self.hint.is_none() => "The provider needs you to sign in.",
             "auth_failed" => "The provider rejected the credentials.",
+            "request_refused" => "The provider refused this request.",
             "rate_limited" => "The provider is rate limiting this account.",
             "bad_request" => "The provider rejected the request as malformed.",
             "context_overflow" => "The conversation outgrew the context window.",
@@ -517,6 +518,7 @@ impl PrintFailure {
             "auth_failed" => {
                 "Check the API key for this provider: `gray setup` (or `/models` in the REPL)."
             }
+            "request_refused" => "Try again, or switch models with `/models`.",
             "rate_limited" => "Back off and retry, or switch provider/models with `/models`.",
             "bad_request" => {
                 "Often a model id the endpoint does not serve; `/models` shows what is configured."
@@ -1718,51 +1720,54 @@ fn session_checkpoint(
     saved: std::sync::Arc<std::sync::atomic::AtomicU64>,
 ) -> gray_core::agent::CheckpointHook {
     let store = std::sync::Arc::new(store);
-    std::sync::Arc::new(move |msgs: &[Message], rev: u64, context: Option<usize>| {
-        use std::sync::atomic::Ordering::Relaxed;
-        let rewritten = rev != saved.load(Relaxed);
-        let from = if rewritten { 0 } else { done.load(Relaxed) };
-        let fresh = if !failed.load(Relaxed) && from <= msgs.len() {
-            msgs[from..].to_vec()
-        } else {
-            Vec::new()
-        };
-        let (store, sid, done, failed) = (store.clone(), sid.clone(), done.clone(), failed.clone());
-        let saved = saved.clone();
-        Box::pin(async move {
-            if rewritten {
-                if failed.load(Relaxed) {
-                    return;
-                }
-                let whole: Vec<Message> = fresh.iter().map(redact_message).collect();
-                match store.append_compaction_replacement(&sid, &whole).await {
-                    Ok(()) => {
-                        done.store(whole.len(), Relaxed);
-                        saved.store(rev, Relaxed);
+    std::sync::Arc::new(
+        move |msgs: &[Message], rev: u64, context: Option<usize>, replayed: usize| {
+            use std::sync::atomic::Ordering::Relaxed;
+            let rewritten = rev != saved.load(Relaxed);
+            let from = if rewritten { 0 } else { done.load(Relaxed) };
+            let fresh = if !failed.load(Relaxed) && from <= msgs.len() {
+                msgs[from..].to_vec()
+            } else {
+                Vec::new()
+            };
+            let (store, sid, done, failed) =
+                (store.clone(), sid.clone(), done.clone(), failed.clone());
+            let saved = saved.clone();
+            Box::pin(async move {
+                if rewritten {
+                    if failed.load(Relaxed) {
+                        return;
                     }
-                    Err(_) => failed.store(true, Relaxed),
-                }
-                return;
-            }
-            for (i, m) in fresh.iter().enumerate() {
-                let context = context.filter(|_| i + 1 == fresh.len());
-                let saved = store
-                    .append_with_usage_duration_and_context(
-                        &sid,
-                        &redact_message(m),
-                        None,
-                        None,
-                        context,
-                    )
-                    .await;
-                if saved.is_err() {
-                    failed.store(true, Relaxed);
+                    let whole: Vec<Message> = fresh.iter().map(redact_message).collect();
+                    match store.append_replacement(&sid, &whole, replayed).await {
+                        Ok(()) => {
+                            done.store(whole.len(), Relaxed);
+                            saved.store(rev, Relaxed);
+                        }
+                        Err(_) => failed.store(true, Relaxed),
+                    }
                     return;
                 }
-                done.fetch_add(1, Relaxed);
-            }
-        })
-    })
+                for (i, m) in fresh.iter().enumerate() {
+                    let context = context.filter(|_| i + 1 == fresh.len());
+                    let saved = store
+                        .append_with_usage_duration_and_context(
+                            &sid,
+                            &redact_message(m),
+                            None,
+                            None,
+                            context,
+                        )
+                        .await;
+                    if saved.is_err() {
+                        failed.store(true, Relaxed);
+                        return;
+                    }
+                    done.fetch_add(1, Relaxed);
+                }
+            })
+        },
+    )
 }
 
 pub async fn append_new_messages(
@@ -1779,7 +1784,7 @@ pub async fn append_new_messages(
     if history_rewritten || messages.len() < prior_count {
         let redacted: Vec<Message> = messages.iter().map(redact_message).collect();
         return store
-            .append_compaction_replacement(sid, &redacted)
+            .append_replacement(sid, &redacted, agent.replayed_len())
             .await
             .map_err(|e| anyhow::anyhow!("failed to persist compacted session: {e}"));
     }

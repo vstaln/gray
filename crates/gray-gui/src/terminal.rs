@@ -104,6 +104,18 @@ struct Shell {
     killer: Box<dyn ChildKiller + Send + Sync>,
 }
 
+fn url_in(text: &str) -> Option<String> {
+    let at = text.rfind("https://").or_else(|| text.rfind("http://"))?;
+    let rest = &text[at..];
+    let end = rest
+        .char_indices()
+        .find(|(_, c)| c.is_whitespace() || c.is_control() || "\"'<>()[]`".contains(*c))
+        .map(|(at, _)| at)
+        .unwrap_or(rest.len());
+    let url = rest[..end].trim_end_matches(['.', ',', ';', ':']);
+    (!url.is_empty()).then(|| url.to_string())
+}
+
 pub struct Terminal {
     cwd: PathBuf,
     pub focus: FocusHandle,
@@ -117,6 +129,7 @@ pub struct Terminal {
     rest: f32,
     first: Option<String>,
     run: Option<Vec<String>>,
+    seen: Arc<Mutex<String>>,
     _heard: Option<Task<()>>,
 }
 
@@ -172,6 +185,7 @@ impl Terminal {
             rest: 0.,
             first: None,
             run: None,
+            seen: Arc::new(Mutex::new(String::new())),
             _heard: None,
         }
     }
@@ -197,6 +211,11 @@ impl Terminal {
         let start = Spot::new(term.topmost_line(), Column(0));
         let end = Spot::new(term.bottommost_line(), term.last_column());
         term.bounds_to_string(start, end)
+    }
+
+    pub fn link(&self) -> Option<String> {
+        let text = self.seen.lock().ok()?;
+        url_in(&text)
     }
 
     fn start(&mut self, cx: &mut Context<Self>) -> Result<(), Box<dyn std::error::Error>> {
@@ -249,12 +268,25 @@ impl Terminal {
         let (wake, woken) = async_channel::bounded(1);
         let mut first = self.first.take();
         let typing = input.clone();
+        let seen = self.seen.clone();
         std::thread::spawn(move || {
             let mut parser: Processor = Processor::new();
             let mut bytes = [0; 16 * 1024];
             while let Ok(count) = reader.read(&mut bytes) {
                 if count == 0 {
                     break;
+                }
+                if let Ok(mut text) = seen.lock() {
+                    text.push_str(&String::from_utf8_lossy(&bytes[..count]));
+                    if text.len() > 65_536 {
+                        let cut = text.len() - 65_536;
+                        let cut = text
+                            .char_indices()
+                            .map(|(at, _)| at)
+                            .find(|&at| at >= cut)
+                            .unwrap_or(text.len());
+                        text.drain(..cut);
+                    }
                 }
                 parser.advance(&mut *term.lock(), &bytes[..count]);
                 if let Some(first) = first.take() {

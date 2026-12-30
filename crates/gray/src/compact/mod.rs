@@ -46,9 +46,9 @@ pub fn expiry_action() -> ExpiryAction {
         .map(|v| v.trim().to_ascii_lowercase())
         .as_deref()
     {
-        Some("off" | "0" | "false" | "no") => ExpiryAction::Off,
+        Some("handoff" | "on" | "1" | "true" | "yes") => ExpiryAction::Handoff,
         Some("compact" | "llm" | "summary") => ExpiryAction::Compact,
-        _ => ExpiryAction::Handoff,
+        _ => ExpiryAction::Off,
     }
 }
 
@@ -338,7 +338,8 @@ pub fn compact_to_handoff(agent: &mut Agent, session_id: Option<&str>) -> Option
     if !is_auto_compact_enabled() || agent.messages().is_empty() {
         return None;
     }
-    let note = handoff_note(agent.messages(), session_id)?;
+    let note = gray_core::redaction::redact_secrets(&handoff_note(agent.messages(), session_id)?)
+        .into_text();
     agent.set_messages(vec![gray_core::agent_compact::summary_message(&note)]);
     Some(note)
 }

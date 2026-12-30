@@ -1030,11 +1030,15 @@ fn connect_modal(
                             let Some(login) = sign_in.take() else {
                                 continue;
                             };
+                            let Some((program, rest)) = login.run.split_first() else {
+                                continue;
+                            };
+                            let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
                             match super::login_pty::PtyPane::spawn(
                                 &login.plugin,
                                 format!("Sign in — {}", item.name),
-                                &login.argv,
-                                &["account", "add", &login.label],
+                                std::slice::from_ref(program),
+                                &rest,
                                 super::connect_draw::signing_in_area(terminal.get_frame().area()),
                             ) {
                                 Ok(pane) => {
@@ -1071,6 +1075,7 @@ fn connect_modal(
                     }
                 }
                 ModalState::SigningIn { item, pane } => {
+                    pane.open_link_once();
                     let mut check_again = pane.succeeded();
                     if !check_again {
                         if !poll(Duration::from_millis(30))? {

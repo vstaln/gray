@@ -225,7 +225,7 @@ pub(super) fn should_retry_request(err: &ProviderError, http_status: u16, attemp
     if is_quota_exhausted(err) {
         return false;
     }
-    if err.retryable() {
+    if err.retryable() || err.request_refused() {
         return true;
     }
     http_status == 403 && attempt == 1 && matches!(err.class(), ProviderError::Auth(_))

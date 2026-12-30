@@ -1078,6 +1078,9 @@ impl Turn {
             _ => None,
         });
         if let Some(tool) = tool {
+            if std::mem::take(&mut tool.draft) {
+                tool.began = now();
+            }
             let lines = row["lines"].as_array().into_iter().flatten();
             tool.tail = lines
                 .filter_map(|l| l.as_str().map(str::to_string))

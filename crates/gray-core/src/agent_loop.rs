@@ -822,6 +822,7 @@ impl Agent {
                 &self.messages,
                 self.history_revision(),
                 self.measured_context_tokens(),
+                self.replayed_len(),
             )
             .await;
         }
@@ -870,6 +871,7 @@ impl Agent {
                     &self.messages,
                     self.history_revision(),
                     self.measured_context_tokens(),
+                    self.replayed_len(),
                 )
                 .await;
             }
@@ -1137,12 +1139,18 @@ impl Agent {
                             if let Some(cb) = sink.as_deref_mut()
                                 && !(self.toolbox && crate::kit::is_kit_name(&name))
                             {
+                                let call = id.clone();
                                 let draft = drafts.entry(id).or_insert_with_key(|id| {
                                     cb(&AgentEvent::tool_call_start(id.as_str(), name.as_str()));
                                     AgentEvent::tool_call_progress(id.as_str(), name.as_str(), "")
                                 });
                                 if let AgentEvent::ToolCallProgress { args_so_far, .. } = draft {
                                     args_so_far.push_str(&arguments_delta);
+                                    if name == "bash"
+                                        && let Some(bridge) = &self.kit_bridge
+                                    {
+                                        bridge.note_draft(&call, args_so_far);
+                                    }
                                 }
                                 cb(draft);
                             }
@@ -1217,6 +1225,7 @@ impl Agent {
                                     &self.messages,
                                     self.history_revision(),
                                     self.measured_context_tokens(),
+                                    self.replayed_len(),
                                 )
                                 .await;
                             }
@@ -1698,6 +1707,7 @@ impl Agent {
                     &self.messages,
                     self.history_revision(),
                     self.measured_context_tokens(),
+                    self.replayed_len(),
                 )
                 .await;
             }

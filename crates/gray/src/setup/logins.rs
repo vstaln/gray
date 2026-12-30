@@ -1196,13 +1196,15 @@ fn gauge_lines(gs: &[Gauge], w: usize) -> Vec<Line<'static>> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SignIn {
     pub(crate) plugin: String,
-    pub(crate) argv: Vec<String>,
-    pub(crate) label: String,
+    pub(crate) run: Vec<String>,
 }
 
 pub(crate) fn sign_in_for(plugin: &str, reason: &str) -> Option<SignIn> {
-    let reason = reason.to_ascii_lowercase();
-    if ![
+    let lower = reason.to_ascii_lowercase();
+    let missing = ["not found", "not installed"]
+        .iter()
+        .any(|sign| lower.contains(sign));
+    let logged_out = [
         "not signed in",
         "not logged in",
         "signed out",
@@ -1210,25 +1212,190 @@ pub(crate) fn sign_in_for(plugin: &str, reason: &str) -> Option<SignIn> {
         "no login",
     ]
     .iter()
-    .any(|sign| reason.contains(sign))
-    {
+    .any(|sign| lower.contains(sign));
+    if !missing && !logged_out {
         return None;
     }
     let argv = cli_argvs().remove(plugin)?;
-    let doc = run_json(&argv, &["account", "list", "--json"], LIST_TIMEOUT).ok()?;
-    let taken: Vec<&str> = doc["accounts"]
-        .as_array()?
-        .iter()
-        .filter_map(|a| a["label"].as_str())
-        .collect();
-    let label = std::iter::once("main".to_string())
-        .chain((2..).map(|n| format!("main-{n}")))
-        .find(|label| !taken.contains(&label.as_str()))?;
+    let (label, supports_account) = sign_in_label(&argv);
+    let login = if supports_account {
+        let mut line = argv;
+        line.extend(["account".to_string(), "add".to_string(), label]);
+        line
+    } else {
+        sign_in_login(reason)
+            .or_else(|| sign_in_cli_login(plugin))
+            .unwrap_or_else(|| {
+                let mut line = argv;
+                line.extend(["account".to_string(), "add".to_string(), label]);
+                line
+            })
+    };
+    let install = missing.then(|| sign_in_install(plugin, reason)).flatten();
+    let run = match install {
+        Some(install) => sign_in_install_run(&install, &login),
+        None => login,
+    };
     Some(SignIn {
         plugin: plugin.to_string(),
-        argv,
-        label,
+        run,
     })
+}
+
+fn sign_in_label(argv: &[String]) -> (String, bool) {
+    let mut taken: Vec<String> = Vec::new();
+    let mut supports = false;
+    if let Ok(doc) = run_json(argv, &["account", "list", "--json"], LIST_TIMEOUT) {
+        supports = true;
+        if let Some(rows) = doc["accounts"].as_array() {
+            taken = rows
+                .iter()
+                .filter_map(|row| row["label"].as_str().map(str::to_string))
+                .collect();
+        }
+    } else if let Ok(text) = run(argv, &["account", "list"], LIST_TIMEOUT) {
+        if !text.trim().is_empty() {
+            supports = true;
+            for line in text.lines().skip(1) {
+                if let Some(word) = line
+                    .trim()
+                    .trim_start_matches('*')
+                    .split_whitespace()
+                    .next()
+                {
+                    taken.push(word.to_string());
+                }
+            }
+        }
+    }
+    let label = std::iter::once("main".to_string())
+        .chain((2..).map(|n| format!("main-{n}")))
+        .find(|label| !taken.iter().any(|taken| taken == label))
+        .unwrap_or_else(|| "main".to_string());
+    (label, supports)
+}
+
+fn sign_in_login(reason: &str) -> Option<Vec<String>> {
+    let lower = reason.to_ascii_lowercase();
+    let mut at = 0;
+    while let Some(found) = lower[at..].find('`') {
+        let start = at + found + 1;
+        let end = lower[start..].find('`')? + start;
+        let word = lower[start..end].trim();
+        if (word.contains("login") || word.ends_with(" auth") || word.contains(" auth "))
+            && !word.contains('|')
+            && !word.contains('>')
+        {
+            let raw = reason[start..end].trim();
+            if raw.contains('=') || raw.contains(';') || raw.contains('$') || raw.contains('&') {
+                return Some(sign_in_shell(raw));
+            }
+            let parts: Vec<String> = raw.split_whitespace().map(str::to_string).collect();
+            if !parts.is_empty() {
+                return Some(parts);
+            }
+        }
+        at = end + 1;
+    }
+    None
+}
+
+fn sign_in_cli_login(plugin: &str) -> Option<Vec<String>> {
+    let words: &[&str] = match plugin {
+        "grok" | "grok-sub" => &["grok", "login"],
+        "cursor" | "cursor-sub" => &["cursor-agent", "login"],
+        "claude" | "claude-sub" => &["claude", "auth", "login"],
+        "cline" | "cline-sub" => &["cline", "auth"],
+        "copilot" | "copilot-sub" => &["copilot", "login"],
+        "antigravity" | "antigravity-sub" => &["agy", "login"],
+        "devin" | "devin-sub" => &["devin", "auth", "login"],
+        "codex" | "codex-sub" => &["codex", "login"],
+        _ => return None,
+    };
+    Some(words.iter().map(|word| word.to_string()).collect())
+}
+
+fn sign_in_shell(cmd: &str) -> Vec<String> {
+    if cfg!(windows) {
+        vec![
+            "powershell".to_string(),
+            "-NoProfile".to_string(),
+            "-Command".to_string(),
+            cmd.to_string(),
+        ]
+    } else {
+        vec!["sh".to_string(), "-lc".to_string(), cmd.to_string()]
+    }
+}
+
+fn sign_in_install(plugin: &str, reason: &str) -> Option<String> {
+    match plugin {
+        "grok" | "grok-sub" => Some(
+            "curl -fsSL https://x.ai/cli/install.sh | GROK_BIN_DIR=\"$HOME/.local/bin\" bash"
+                .to_string(),
+        ),
+        "cursor" | "cursor-sub" => Some("curl https://cursor.com/install -fsS | bash".to_string()),
+        "claude" | "claude-sub" => Some("npm install -g @anthropic-ai/claude-code".to_string()),
+        "cline" | "cline-sub" => Some("npm install -g cline".to_string()),
+        "copilot" | "copilot-sub" => Some("npm install -g @github/copilot".to_string()),
+        "antigravity" | "antigravity-sub" => {
+            Some("curl -fsSL https://antigravity.google/cli/install.sh | bash".to_string())
+        }
+        "codex" | "codex-sub" => Some("npm install -g @openai/codex".to_string()),
+        _ => {
+            let lower = reason.to_ascii_lowercase();
+            let mut at = 0;
+            while let Some(found) = lower[at..].find('`') {
+                let start = at + found + 1;
+                let end = lower[start..].find('`')? + start;
+                let cmd = reason[start..end].trim();
+                if cmd.starts_with("npm install -g ")
+                    || cmd.starts_with("npm i -g ")
+                    || cmd.starts_with("curl ")
+                {
+                    return Some(cmd.to_string());
+                }
+                at = end + 1;
+            }
+            None
+        }
+    }
+}
+
+fn sign_in_install_run(install: &str, login: &[String]) -> Vec<String> {
+    let login = login
+        .iter()
+        .map(|word| sign_in_quote(word))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if cfg!(windows) {
+        vec![
+            "powershell".to_string(),
+            "-NoProfile".to_string(),
+            "-Command".to_string(),
+            format!("{install}; if ($LASTEXITCODE -eq 0) {{ & {login} }}"),
+        ]
+    } else {
+        vec![
+            "sh".to_string(),
+            "-lc".to_string(),
+            format!("{install} && exec {login}"),
+        ]
+    }
+}
+
+fn sign_in_quote(word: &str) -> String {
+    if cfg!(windows) {
+        format!("\"{}\"", word.replace('"', "`\""))
+    } else if !word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_./:@%+=,".contains(c))
+    {
+        word.to_string()
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
+    }
 }
 
 pub(crate) fn account_argv() -> Option<Vec<String>> {

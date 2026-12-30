@@ -74,6 +74,19 @@ pub fn run(args: &[String]) -> anyhow::Result<()> {
         println!("{USAGE}");
         return Ok(());
     }
+    if let (Some("--shell"), Some(id)) = (first, args.get(1)) {
+        let reply = send_request(&json!({
+            "action": "shell",
+            "target": id,
+            "cwd": std::env::current_dir()?,
+        }))?;
+        if let Some(error) = reply["error"].as_str() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        println!("{}", reply["content"].as_str().unwrap_or_default());
+        std::process::exit(reply["code"].as_i64().unwrap_or(1) as i32);
+    }
     let req = match first {
         None | Some("--list") | Some("list") => json!({"action": "list"}),
         Some("search") => {

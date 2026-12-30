@@ -32,6 +32,7 @@ struct SignIn {
     terminal: Option<Entity<Terminal>>,
     stage: Stage,
     link: Option<String>,
+    opened: Option<String>,
     asks: bool,
     details: bool,
     code: Entity<InputState>,
@@ -62,6 +63,7 @@ impl SignIn {
     fn begin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.stage = Stage::Waiting;
         self.link = None;
+        self.opened = None;
         self.asks = false;
         self.heard.clear();
         self.terminal = None;
@@ -94,9 +96,24 @@ impl SignIn {
                 }
             }),
             cx.observe(&fresh, |this, terminal, cx| {
-                let text = terminal.read(cx).text();
-                this.link = link_in(&text).or(this.link.take());
-                this.asks = text.to_lowercase().contains("paste");
+                let (text, link) = {
+                    let term = terminal.read(cx);
+                    let text = term.text();
+                    let link = term.link().or_else(|| link_in(&text));
+                    (text, link)
+                };
+                if let Some(url) = &link
+                    && this.opened.as_deref() != Some(url.as_str())
+                {
+                    this.opened = Some(url.clone());
+                    cx.open_url(url);
+                }
+                this.link = link.or(this.link.take());
+                let lower = text.to_lowercase();
+                this.asks = lower.contains("paste");
+                if lower.contains("code") && !this.asks {
+                    this.details = true;
+                }
                 cx.notify();
             }),
             cx.subscribe_in(&fresh, window, |this, terminal, said, window, cx| {
@@ -206,6 +223,10 @@ impl Render for SignIn {
             ),
         };
         let link = self.link.clone().filter(|_| waiting);
+        let failed_link = match &self.stage {
+            Stage::Failed(why) => link_in(why),
+            _ => None,
+        };
         let failed = matches!(self.stage, Stage::Failed(_));
         let running = waiting && self.terminal.is_some();
         let details = self.details && !matches!(self.stage, Stage::Done);
@@ -260,6 +281,12 @@ impl Render for SignIn {
                         Button::new("signin-link")
                             .icon(GIcon::ExternalLink)
                             .label("Open the page again")
+                            .on_click(move |_, _, cx| cx.open_url(&url))
+                    }))
+                    .children(failed_link.map(|url| {
+                        Button::new("signin-failed-link")
+                            .icon(GIcon::ExternalLink)
+                            .label("Open the page")
                             .on_click(move |_, _, cx| cx.open_url(&url))
                     }))
                     .when(running || failed, |s| {
@@ -319,6 +346,7 @@ impl Gray {
             terminal: None,
             stage: Stage::Waiting,
             link: None,
+            opened: None,
             asks: false,
             details: false,
             code,

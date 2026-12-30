@@ -55,13 +55,13 @@ Type `/` at the start of a new input to see available commands. Tab inserts the 
 
 ## Benchmarks
 
-Gray keeps its core harness minimal: a single Rust binary, a one-line default prompt, and a single `bash` tool in bare mode. That avoids first-request prompt bloat and unnecessary tool overhead while matching or beating heavier harnesses across coding and desktop tasks.
+Gray keeps its core harness minimal: a single Rust binary, a one-line default prompt, and a single `bash` tool in bare mode. That avoids first-request prompt bloat and unnecessary tool overhead while staying competitive with heavier harnesses on some coding and desktop tasks.
 
 | Benchmark | Model & effort | Gray | Baseline / peers | Notes |
 | --- | --- | --- | --- | --- |
 | **Terminal-Bench 4.1** (matched coding tasks, excl. infra errors) | Opus 5.6 (low) | **12/20** (11/19 excl. safety refusal, **$8.17**) | Claude Code **12/20** (12/19, **$8.64**) | Tied overall at lower normalized cost; **7.82x–8.18x** speedup on `kv-live-surgery` vs Claude Code's 5.71x. |
 | **Terminal-Bench 4.1** (matched coding tasks) | Sonnet 5.6 (medium) | **2/5** (`gray-vs-cc`), **1/3** (`normal-gray`) | Claude Code **1/5**, **0/3** | Solved `photonic-waveguide-routing` in **10.7m–24.3m** ($1.02) where Claude Code timed out at 150m; passed `music-harmony` in **1.1m / 3 tool calls / $0.14**. |
-| **DeepSWE** (7 shared tasks × 3 reps) | GLM-5.3-Flash (high) | **10/21** | Claude Code **11/21**, Codex **11/21**, pi **8/21**, Hermes **5/24**, CommandCode **4/24**, OpenCode **0/24** | 3/3 on `anko` and `kysely`, 2/3 on `bandit` and `testem` with a bare single-tool loop. |
+| **DeepSWE** (8 shared tasks × 3 reps) | GLM-5.3-Flash (high) | **13/24** (**225.9M** input tokens) | Claude Code **18/24** (**319.3M** input tokens) | December 27, before the current default prompt. On 8 other tasks that prompt took Gray from **16/24** to **21/24** with 9% fewer input tokens; Claude Code did not run on those. |
 | **Desktop Computer Use** (3 GTK GUI tasks on X11) | Sonnet 5.5 1M (high) | **10.1s** total (**4.9s / 2.6s / 2.7s**) | Claude Code (scrot/xdotool) **58.0s** total (**18.6s / 17.2s / 22.2s**) | **5.7x faster** end-to-end by reading native accessibility trees via the Desktop plugin instead of screenshot-and-click loops. |
 
 Why this matters in practice:

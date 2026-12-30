@@ -29,6 +29,7 @@ const SECRET_NAME_MARKERS: &[&str] = &[
 ];
 
 const SECRET_VALUE_PREFIXES: &[&str] = &[
+    "fw_",
     "sk-",
     "sk_",
     "ghp_",

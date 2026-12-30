@@ -102,8 +102,8 @@ impl Request {
             Request::ListCommands => ("list_commands", "—", "builtin registry + plugin commands"),
             Request::ListModels => (
                 "list_models",
-                "`live?`",
-                "the catalog schema of `gray --dump-models`, with this session's effort levels",
+                "`live?`, `provider?`",
+                "the full catalog with this session's effort levels. With `live`, set `provider` to refresh only that provider",
             ),
             Request::Connect => (
                 "connect",

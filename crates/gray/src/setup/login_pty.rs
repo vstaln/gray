@@ -20,6 +20,8 @@ pub(crate) struct PtyPane {
     exited: Option<String>,
     esc_armed: bool,
     details: bool,
+    seen: Arc<Mutex<String>>,
+    opened_link: Option<String>,
 }
 
 pub(crate) enum PtyKey {
@@ -62,6 +64,18 @@ fn cursor_queries(tail: &mut Vec<u8>, chunk: &[u8]) -> usize {
     count
 }
 
+fn url_in(text: &str) -> Option<String> {
+    let at = text.rfind("https://").or_else(|| text.rfind("http://"))?;
+    let rest = &text[at..];
+    let end = rest
+        .char_indices()
+        .find(|(_, c)| c.is_whitespace() || c.is_control() || "\"'<>()[]`".contains(*c))
+        .map(|(at, _)| at)
+        .unwrap_or(rest.len());
+    let url = rest[..end].trim_end_matches(['.', ',', ';', ':']);
+    (!url.is_empty()).then(|| url.to_string())
+}
+
 fn pty_size(rows: u16, cols: u16) -> PtySize {
     PtySize {
         rows: rows.max(2),
@@ -99,6 +113,8 @@ impl PtyPane {
         let parser = Arc::new(Mutex::new(vt100::Parser::new(size.rows, size.cols, 500)));
         let sink = parser.clone();
         let reply_writer = writer.clone();
+        let seen = Arc::new(Mutex::new(String::new()));
+        let seen_text = seen.clone();
         std::thread::spawn(move || {
             let mut buf = [0u8; 8192];
             let mut tail = Vec::new();
@@ -107,6 +123,18 @@ impl PtyPane {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
                         let chunk = &buf[..n];
+                        if let Ok(mut text) = seen_text.lock() {
+                            text.push_str(&String::from_utf8_lossy(chunk));
+                            if text.len() > 65_536 {
+                                let cut = text.len() - 65_536;
+                                let cut = text
+                                    .char_indices()
+                                    .map(|(at, _)| at)
+                                    .find(|&at| at >= cut)
+                                    .unwrap_or(text.len());
+                                text.drain(..cut);
+                            }
+                        }
                         let pos = sink.lock().ok().map(|mut p| {
                             p.process(chunk);
                             p.screen().cursor_position()
@@ -141,6 +169,8 @@ impl PtyPane {
             exited: None,
             esc_armed: false,
             details: true,
+            seen,
+            opened_link: None,
         })
     }
 
@@ -200,13 +230,17 @@ impl PtyPane {
     }
 
     pub(crate) fn link(&self) -> Option<String> {
-        let contents = self.parser.lock().ok()?.screen().contents();
-        let start = contents.rfind("https://")?;
-        let url: String = contents[start..]
-            .chars()
-            .take_while(|c| !c.is_whitespace())
-            .collect();
-        Some(url)
+        let text = self.seen.lock().ok()?;
+        url_in(&text)
+    }
+
+    pub(crate) fn open_link_once(&mut self) {
+        if let Some(url) = self.link() {
+            if self.opened_link.as_deref() != Some(url.as_str()) {
+                self.opened_link = Some(url.clone());
+                crate::util::open_in_browser(&url);
+            }
+        }
     }
 
     pub(crate) fn key(&mut self, key: KeyEvent) -> PtyKey {

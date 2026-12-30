@@ -418,7 +418,8 @@ impl Gray {
                     .top(raw((view.1 - h) / 2. + off.1))
                     .w(raw(w))
                     .h(raw(h))
-                    .object_fit(ObjectFit::Contain),
+                    .object_fit(ObjectFit::Contain)
+                    .id(("file-picture-image", usize::from(afloat))),
             )
             .child(drawn.absolute().inset_0());
         Some(picture_menu(body, path, cx).into_any_element())
@@ -737,7 +738,8 @@ impl Gray {
                     .top(raw((view.1 - h) / 2. + lens.off.1))
                     .w(raw(w))
                     .h(raw(h))
-                    .object_fit(ObjectFit::Contain),
+                    .object_fit(ObjectFit::Contain)
+                    .id(("lens-picture-image", lens.at)),
             )
             .children(arrows.into_iter().flatten())
             .child(corner)

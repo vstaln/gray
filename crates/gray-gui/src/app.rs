@@ -501,6 +501,7 @@ pub enum Act {
     Mend(String, Cure),
     Model(String, String),
     Connect(String),
+    RefreshModels(String),
     Join(String),
     CopyKey,
     Disconnect(String),
@@ -3279,12 +3280,16 @@ impl Gray {
             self.load_own(cx);
         }
         let signing = self.signing.clone();
+        let refresh = self.wanted_lane.clone().or_else(|| signing.clone());
         let place = dir.clone();
         let commands = cx
             .background_executor()
             .spawn(async move { query_with_plugins(&place, &[json!({"type": "list_commands"})]) });
         let models = cx.background_executor().spawn(async move {
-            let mut asks = vec![json!({"type": "list_models"})];
+            let mut asks = vec![match refresh {
+                Some(id) => json!({"type": "list_models", "live": true, "provider": id}),
+                None => json!({"type": "list_models"}),
+            }];
             if let Some(id) = signing {
                 asks.insert(0, json!({"type": "connect", "provider": id}));
             }
@@ -3730,7 +3735,10 @@ impl Gray {
                 conv.time_command();
                 writes = conv.began_code();
             }
-            "tool_output" => conv.turn().printed(&row),
+            "tool_output" => {
+                conv.turn().printed(&row);
+                conv.time_command();
+            }
             "tool_result" => {
                 conv.turn().tool(&row);
                 conv.time_command();
@@ -4526,6 +4534,7 @@ impl Gray {
                         format!("{MIXED}{}", c.title)
                     }
                     Act::Model(provider, _) => keys.get(provider).unwrap_or(provider).clone(),
+                    Act::RefreshModels(provider) => provider.clone(),
                     Act::Connect(_) => OFFERS.to_string(),
                     _ => String::new(),
                 };
@@ -4558,10 +4567,6 @@ impl Gray {
                                 format!("Led by {}", c.detail)
                             }
                             _ => c.title.clone(),
-                        },
-                        detail: match c.act {
-                            Act::Connect(_) => String::new(),
-                            _ => c.detail.clone(),
                         },
                         ..c.clone()
                     };
@@ -4980,6 +4985,20 @@ impl Gray {
                             )
                         })
                     })
+                    .chain(self.providers().filter_map(|p| {
+                        let id = text_of(p, "id");
+                        if !p["models"].as_array().is_some_and(Vec::is_empty)
+                            || self.lent().any(|q| q["id"] == p["id"])
+                        {
+                            return None;
+                        }
+                        Some(choice(
+                            GIcon::Refresh,
+                            "Retry loading models",
+                            &lane_name(p),
+                            Act::RefreshModels(id),
+                        ))
+                    }))
                     .chain(self.offer_choices())
                     .collect()
             }
@@ -5281,7 +5300,7 @@ impl Gray {
         let full = |p: &&Value| p["models"].as_array().is_some_and(|m| !m.is_empty());
         let all = || self.providers().chain(self.lent()).filter(full);
         let Some(own) = all().find(|p| p["id"] == id) else {
-            return Vec::new();
+            return self.providers().filter(|p| p["id"] == id).collect();
         };
         let name = lane_name(own);
         all()
@@ -5316,7 +5335,6 @@ impl Gray {
         let named = self
             .providers()
             .chain(self.lent())
-            .filter(|p| p["models"].as_array().is_some_and(|m| !m.is_empty()))
             .filter(|p| self.lane_key(&text_of(p, "id")) == text_of(p, "id"))
             .map(|p| (text_of(p, "id"), lane_name(p)));
         let mut mixed: Vec<(String, String)> = Vec::new();
@@ -5327,11 +5345,11 @@ impl Gray {
             }
         }
         let offers = self.has_offers();
-        let offers = offers.then(|| (OFFERS.to_string(), "Not connected".to_string()));
+        let offers = offers.then(|| (OFFERS.to_string(), "Add provider".to_string()));
         recent
             .into_iter()
             .chain(mixed)
-            .chain(named)
+            .chain(self.joined_lanes(named.collect()))
             .chain(offers)
             .collect()
     }
@@ -5832,7 +5850,7 @@ impl Gray {
         true
     }
 
-    fn accept(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn accept(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let act = self
             .picker
             .as_ref()
@@ -6097,12 +6115,12 @@ impl Gray {
             self.load_accounts(cx);
             self.refill(kind, cx);
         }
-        let join_hint = self.join_hint();
         let secret = kind == Kinds::Connect && self.join_secret();
         self.search.update(cx, |s, cx| {
             let hint = match kind {
-                Kinds::Connect => join_hint.as_str(),
-                Kinds::Models | Kinds::Fallbacks | Kinds::Part(_) => "Search models",
+                Kinds::Connect => self.join_hint(),
+                Kinds::Models => "Search models and providers",
+                Kinds::Fallbacks | Kinds::Part(_) => "Search models",
                 Kinds::Accounts => "Account",
                 Kinds::Efforts => "Effort",
                 Kinds::Folders => "Folder",
@@ -6444,6 +6462,11 @@ impl Gray {
             Act::Roam(name, path) => return self.roam(name, path, window, cx),
             Act::Mend(name, cure) => return self.mend(name, cure, window, cx),
             Act::Connect(id) => return self.connect(id, window, cx),
+            Act::RefreshModels(id) => {
+                self.wanted_lane = Some(id.clone());
+                self.open_picker(Kinds::Models, window, cx);
+                return self.show_lane(id, window, cx);
+            }
             Act::Join(typed) => return self.join(typed, window, cx),
             Act::CopyKey => return self.copy_key(window, cx),
             Act::Disconnect(id) => return self.disconnect(id, window, cx),

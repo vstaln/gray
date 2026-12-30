@@ -557,7 +557,9 @@ pub(crate) async fn persist_turn_messages(
             latest_usage,
         );
         if state.full_save_pending {
-            if let Err(error) = save_full_history(state, agent.messages()).await {
+            if let Err(error) =
+                save_full_history(state, agent.messages(), agent.replayed_len()).await
+            {
                 crate::profile::queue_profile_warning(error);
             }
             return;
@@ -1174,7 +1176,8 @@ pub(crate) async fn persist_compaction_tail(
     }
     ensure_session_state(session_state, config, cwd).await;
     if let Some(state) = session_state {
-        if let Err(warning) = save_full_history(state, agent.messages()).await {
+        if let Err(warning) = save_full_history(state, agent.messages(), agent.replayed_len()).await
+        {
             say(tui, &warning);
         }
     } else {
@@ -1199,12 +1202,17 @@ pub(crate) async fn start_over(
     if messages.is_empty() {
         return true;
     }
-    if let Some(state) = session_state
-        && let Err(warning) = save_full_history(state, &[]).await
-    {
-        state.full_save_pending = false;
-        say(tui, &warning);
-        return false;
+    let replayed = agent
+        .as_ref()
+        .map_or(messages.len(), |agent| agent.replayed_len());
+    if let Some(state) = session_state {
+        if state.full_save_pending
+            && let Err(warning) = save_full_history(state, &messages, replayed).await
+        {
+            say(tui, &warning);
+            return false;
+        }
+        state.full_save_pending = true;
     }
     let before = (
         crate::compact::estimate_context_tokens(&messages, None),
@@ -1235,11 +1243,15 @@ fn save_failure_message(operation: &str, error: &impl std::fmt::Display) -> Stri
     )
 }
 
-async fn save_full_history(state: &mut SessionState, messages: &[Message]) -> Result<(), String> {
+async fn save_full_history(
+    state: &mut SessionState,
+    messages: &[Message],
+    replayed: usize,
+) -> Result<(), String> {
     state.full_save_pending = true;
     match state
         .store
-        .append_compaction_replacement(&state.session_id, messages)
+        .append_replacement(&state.session_id, messages, replayed)
         .await
     {
         Ok(()) => {
@@ -1258,7 +1270,7 @@ async fn save_full_history(state: &mut SessionState, messages: &[Message]) -> Re
                 if repaired {
                     match state
                         .store
-                        .append_compaction_replacement(&state.session_id, messages)
+                        .append_replacement(&state.session_id, messages, replayed)
                         .await
                     {
                         Ok(()) => {

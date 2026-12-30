@@ -142,6 +142,7 @@ pub type CheckpointHook = std::sync::Arc<
             &[Message],
             u64,
             Option<usize>,
+            usize,
         ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
         + Send
         + Sync,
@@ -151,8 +152,14 @@ pub type ToolOutputHook = Arc<dyn Fn(&str, &[u8]) + Send + Sync>;
 
 #[derive(Clone)]
 pub struct ToolOutputSink {
-    id: String,
-    hook: ToolOutputHook,
+    pub(crate) id: String,
+    pub(crate) hook: ToolOutputHook,
+}
+
+#[derive(Debug, Default)]
+pub struct HostedShell {
+    pub folder: Option<PathBuf>,
+    pub code: Option<i32>,
 }
 
 impl ToolOutputSink {
@@ -163,6 +170,18 @@ impl ToolOutputSink {
 
 tokio::task_local! {
     static TOOL_OUTPUT: ToolOutputSink;
+    static HOSTED_SHELL: Arc<std::sync::Mutex<HostedShell>>;
+}
+
+pub fn hosted_shell() -> Option<Arc<std::sync::Mutex<HostedShell>>> {
+    HOSTED_SHELL.try_with(Clone::clone).ok()
+}
+
+pub(crate) async fn scope_hosted_shell<T>(
+    shell: Arc<std::sync::Mutex<HostedShell>>,
+    fut: impl std::future::Future<Output = T>,
+) -> T {
+    HOSTED_SHELL.scope(shell, fut).await
 }
 
 pub fn current_tool_output() -> Option<ToolOutputSink> {
@@ -716,6 +735,7 @@ pub struct Agent {
 
     pub(crate) context_usage: Option<(usize, usize)>,
     history_revision: u64,
+    replayed_len: usize,
 
     pub(crate) prefix_fp_sink: Option<crate::prefix_guard::FingerprintSink>,
 
@@ -816,6 +836,7 @@ impl Agent {
             soft_elide_rearm: 0,
             context_usage: None,
             history_revision: 0,
+            replayed_len: 0,
             prefix_fp_sink: None,
             steer: None,
             checkpoint: None,
@@ -902,6 +923,10 @@ impl Agent {
         self.history_revision
     }
 
+    pub fn replayed_len(&self) -> usize {
+        self.replayed_len
+    }
+
     pub fn prefix_rewrite_ok(&self) -> bool {
         self.prefix_rewrite_ok
     }
@@ -983,6 +1008,7 @@ impl Agent {
         }
         self.toolbox_announced.clear();
         self.history_revision = self.history_revision.wrapping_add(1);
+        self.replayed_len = self.messages.len();
         self.warm_run = None;
     }
 
@@ -1037,13 +1063,15 @@ impl Agent {
     pub(crate) fn ensure_kit_bridge(&mut self) {
         let hides_tools = self.toolbox && crate::kit::hidden(&self.tools).next().is_some();
         let guards_tools = self.hooks.iter().any(|h| h.claims("tool/before"));
-        if self.kit_bridge.is_none() && !hides_tools && !guards_tools {
+        let watched = self.tool_output_hook.is_some();
+        if self.kit_bridge.is_none() && !hides_tools && !guards_tools && !watched {
             crate::kit_bridge::set_session_shell(Default::default());
             return;
         }
         if let Some(ref bridge) = self.kit_bridge {
             bridge.sync_tools(&self.tools);
             bridge.sync_hooks(&self.hooks);
+            bridge.sync_output(self.tool_output_hook.clone());
             bridge.publish_shell();
             return;
         }
@@ -1052,7 +1080,10 @@ impl Agent {
             std::sync::Arc::clone(&self.executor),
             self.hooks.clone(),
         ) {
-            Ok(bridge) => self.kit_bridge = Some(bridge),
+            Ok(bridge) => {
+                bridge.sync_output(self.tool_output_hook.clone());
+                self.kit_bridge = Some(bridge);
+            }
             Err(e) => log::warn!("kit bridge disabled: {e}"),
         }
     }

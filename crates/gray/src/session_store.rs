@@ -84,6 +84,9 @@ pub struct SessionEntry<M = Message> {
     #[serde(default, skip_serializing_if = "gray_core::is_false")]
     pub compaction_boundary: bool,
 
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replayed_count: Option<usize>,
+
     pub entry_id: u64,
 
     pub parent_id: Option<u64>,

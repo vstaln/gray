@@ -227,6 +227,9 @@ pub(crate) fn on_agent_event(
                 return;
             }
             pending.shown = Some(Instant::now());
+            if name == "bash" {
+                watch_output(id);
+            }
             emit(
                 Event::ToolProgress,
                 json!({

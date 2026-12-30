@@ -351,15 +351,20 @@ pub(crate) async fn run_prompt_turn(
     let checkpointed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(initial_count));
     let checkpoint_failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let saved_revision = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(history_revision));
-    if let Some(state) = session_state.as_ref().filter(|s| !s.full_save_pending) {
+    let pending_save = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+        session_state.as_ref().is_some_and(|s| s.full_save_pending),
+    ));
+    if let Some(state) = session_state.as_ref() {
+        let pending = pending_save.clone();
         let store = std::sync::Arc::new(state.store.clone());
         let sid = state.session_id.clone();
         let (done, failed) = (checkpointed.clone(), checkpoint_failed.clone());
         let saved = saved_revision.clone();
         agent.set_checkpoint(Some(std::sync::Arc::new(
-            move |msgs: &[Message], rev: u64, context: Option<usize>| {
+            move |msgs: &[Message], rev: u64, context: Option<usize>, replayed: usize| {
                 use std::sync::atomic::Ordering::Relaxed;
-                let rewritten = rev != saved.load(Relaxed);
+                let compacted = rev != saved.load(Relaxed);
+                let rewritten = pending.load(Relaxed) || compacted;
                 let from = if rewritten { 0 } else { done.load(Relaxed) };
                 let fresh = if !failed.load(Relaxed) && from <= msgs.len() {
                     msgs[from..].to_vec()
@@ -367,6 +372,7 @@ pub(crate) async fn run_prompt_turn(
                     Vec::new()
                 };
                 let saved = saved.clone();
+                let pending = pending.clone();
                 let (store, sid, done, failed) =
                     (store.clone(), sid.clone(), done.clone(), failed.clone());
                 Box::pin(async move {
@@ -374,10 +380,16 @@ pub(crate) async fn run_prompt_turn(
                         if failed.load(Relaxed) {
                             return;
                         }
-                        match store.append_compaction_replacement(&sid, &fresh).await {
+                        let replayed = if compacted {
+                            replayed
+                        } else {
+                            done.load(Relaxed)
+                        };
+                        match store.append_replacement(&sid, &fresh, replayed).await {
                             Ok(()) => {
                                 done.store(fresh.len(), Relaxed);
                                 saved.store(rev, Relaxed);
+                                pending.store(false, Relaxed);
                             }
                             Err(_) => failed.store(true, Relaxed),
                         }
@@ -490,11 +502,11 @@ pub(crate) async fn run_prompt_turn(
     };
     let settled = matches!(&run_result, Ok(_) | Err(CoreError::Cancelled));
 
-    if checkpoint_failed.load(std::sync::atomic::Ordering::Relaxed) {
-        if let Some(state) = session_state.as_mut() {
-            state.full_save_pending = true;
-        }
-    } else {
+    let failed = checkpoint_failed.load(std::sync::atomic::Ordering::Relaxed);
+    if let Some(state) = session_state.as_mut() {
+        state.full_save_pending = failed || pending_save.load(std::sync::atomic::Ordering::Relaxed);
+    }
+    if !failed {
         let done = checkpointed.load(std::sync::atomic::Ordering::Relaxed);
         initial_count = match saved_revision.load(std::sync::atomic::Ordering::Relaxed) {
             rev if rev == history_revision => initial_count.max(done),

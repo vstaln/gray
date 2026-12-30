@@ -136,19 +136,31 @@ pub(super) async fn fetch_models_async(base: String, key: Option<String>) -> Vec
             };
 
             if let Some(items) = items_opt {
+                let fireworks = matches!(
+                    base.trim_end_matches('/'),
+                    "https://api.fireworks.ai/inference/v1"
+                        | "https://us.api.fireworks.ai/inference/v1"
+                );
                 for item in items {
+                    if fireworks && item["supports_chat"] == false {
+                        continue;
+                    }
                     let id = item
                         .get("id")
                         .or_else(|| item.get("name"))
                         .or_else(|| item.get("model"))
                         .and_then(|v| v.as_str());
                     if let Some(id_str) = id {
-                        let name = item
-                            .get("name")
-                            .or_else(|| item.get("display_name"))
-                            .and_then(|n| n.as_str())
-                            .map(|s| s.to_string())
-                            .unwrap_or_else(|| friendly_model_name(id_str));
+                        let name = match (fireworks, id_str) {
+                            (true, "auto") => "Nexus Auto".to_string(),
+                            (true, "firerouter/auto") => "FireRouter Auto".to_string(),
+                            _ => item
+                                .get("name")
+                                .or_else(|| item.get("display_name"))
+                                .and_then(|n| n.as_str())
+                                .map(|s| s.to_string())
+                                .unwrap_or_else(|| friendly_model_name(id_str)),
+                        };
                         if let Some(len) = extract_context_length_from_json(item) {
                             cache_model_context(id_str, len);
                         }

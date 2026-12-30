@@ -120,7 +120,12 @@ pub(super) fn recommended_cell()
 }
 
 pub fn curated_recommended(connect_id: &str) -> Option<Vec<String>> {
-    recommended_cell().read().ok()?.get(connect_id).cloned()
+    recommended_cell()
+        .read()
+        .ok()?
+        .get(connect_id)
+        .cloned()
+        .or_else(|| (connect_id == "fireworks-ai").then(|| vec!["auto".into()]))
 }
 
 pub(super) fn apply_recommended(list: RecommendedModels) -> usize {

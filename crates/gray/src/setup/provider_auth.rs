@@ -51,7 +51,11 @@ pub(crate) async fn run_plugin_login(
         verification_uri: operation.verification_uri.clone(),
     });
 
-    crate::util::open_in_browser(&operation.verification_uri);
+    let mut opened_uri = None;
+    if !operation.verification_uri.trim().is_empty() {
+        crate::util::open_in_browser(&operation.verification_uri);
+        opened_uri = Some(operation.verification_uri.clone());
+    }
 
     let mut delay = std::time::Duration::from_millis(1_000);
     loop {
@@ -69,7 +73,16 @@ pub(crate) async fn run_plugin_login(
             return Ok(());
         }
         match rpc.auth_poll(&operation.operation_id).await {
-            Ok(gray_plugin::ProviderAuthPoll::Pending { retry_after_ms }) => {
+            Ok(gray_plugin::ProviderAuthPoll::Pending {
+                retry_after_ms,
+                verification_uri,
+            }) => {
+                if let Some(uri) = verification_uri
+                    && opened_uri.as_deref() != Some(uri.as_str())
+                {
+                    crate::util::open_in_browser(&uri);
+                    opened_uri = Some(uri);
+                }
                 delay = std::time::Duration::from_millis(
                     retry_after_ms.unwrap_or(2_000).clamp(200, 10_000),
                 );

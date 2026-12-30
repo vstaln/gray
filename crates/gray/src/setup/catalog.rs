@@ -158,6 +158,9 @@ pub struct SavedConfig {
 
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub fast_memory: BTreeMap<String, bool>,
+
+    #[serde(flatten)]
+    pub unknown: serde_json::Map<String, serde_json::Value>,
 }
 
 pub const AUTH_MODE_API_KEY: &str = "api_key";
@@ -216,7 +219,7 @@ pub fn load_saved_config_at(path: &Path) -> SavedConfig {
             let recovered = serde_json::from_str::<serde_json::Value>(&body)
                 .ok()
                 .and_then(|v| v.as_object().cloned())
-                .map(|obj| partial_saved_config(&obj))
+                .map(|obj| partial_saved_config(obj))
                 .unwrap_or_default();
             warn_bad_config(path, &e.to_string());
             recovered
@@ -257,63 +260,11 @@ fn warn_bad_config(path: &Path, detail: &dyn std::fmt::Display) {
     log::warn!(target: "gray_config", "{msg}");
 }
 
-fn partial_saved_config(obj: &serde_json::Map<String, serde_json::Value>) -> SavedConfig {
-    SavedConfig {
-        base_url: opt_field(obj, "base_url"),
-        api_key: opt_field(obj, "api_key"),
-        model: opt_field(obj, "model"),
-        recent_models: opt_field(obj, "recent_models").unwrap_or_default(),
-        auth_mode: opt_field(obj, "auth_mode"),
-        thinking_effort: opt_field(obj, "thinking_effort"),
-        show_reasoning: opt_field(obj, "show_reasoning"),
-        fast_mode: opt_field(obj, "fast_mode"),
-        model_parts: opt_field(obj, "model_parts").unwrap_or_default(),
-        parts_memory: opt_field(obj, "parts_memory").unwrap_or_default(),
-        temperature: opt_field(obj, "temperature"),
-        top_p: opt_field(obj, "top_p"),
-        context_window: opt_field(obj, "context_window"),
-        context_reserve: opt_field(obj, "context_reserve"),
-        context_keep: opt_field(obj, "context_keep"),
-        compact_at: opt_field(obj, "compact_at_tokens"),
-        exec_prefix: opt_field(obj, "exec_prefix"),
-        memory_auto: opt_field(obj, "memory_auto"),
-        auto_update: opt_field(obj, "auto_update"),
-        background_compaction: opt_field(obj, "background_compaction"),
-        cold_confirm_usd: opt_field(obj, "cold_confirm_usd"),
-        tool_inline_bytes: opt_field(obj, "tool_inline_bytes"),
-        cache_warming: opt_field(obj, "cache_warming"),
-        terminal_title: opt_field(obj, "terminal_title"),
-        terminal_progress: opt_field(obj, "terminal_progress"),
-        commit_attribution: opt_field(obj, "commit_attribution"),
-        compaction_model: opt_field(obj, "compaction_model"),
-        fallbacks: opt_field(obj, "fallbacks").unwrap_or_default(),
-        intro: opt_field(obj, "intro"),
-        theme: opt_field(obj, "theme"),
-        status_line: opt_field(obj, "status_line"),
-        provider_id: string_field(obj, "provider_id"),
-        credential_source: string_field(obj, "credential_source"),
-        auth_ref: string_field(obj, "auth_ref"),
-        effort_memory: opt_field(obj, "effort_memory").unwrap_or_default(),
-        context_memory: opt_field(obj, "context_memory").unwrap_or_default(),
-        compact_memory: opt_field(obj, "compact_memory").unwrap_or_default(),
-        fast_memory: opt_field(obj, "fast_memory").unwrap_or_default(),
-    }
-}
-
-fn string_field(obj: &serde_json::Map<String, serde_json::Value>, key: &str) -> String {
-    opt_field::<String>(obj, key).unwrap_or_default()
-}
-
-fn opt_field<T>(obj: &serde_json::Map<String, serde_json::Value>, key: &str) -> Option<T>
-where
-    T: for<'de> Deserialize<'de>,
-{
-    match obj.get(key) {
-        None | Some(serde_json::Value::Null) => None,
-        Some(v) => serde_json::from_value::<Option<T>>(v.clone())
-            .ok()
-            .flatten(),
-    }
+fn partial_saved_config(obj: serde_json::Map<String, serde_json::Value>) -> SavedConfig {
+    let readable = obj.into_iter().filter(|(key, value)| {
+        serde_json::from_value::<SavedConfig>(serde_json::json!({key: value})).is_ok()
+    });
+    serde_json::from_value(serde_json::Value::Object(readable.collect())).unwrap_or_default()
 }
 
 const CONFIG_LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -359,6 +310,7 @@ pub fn lock_saved_config_at(path: &Path) -> anyhow::Result<SavedConfigLock> {
 pub fn save_saved_config_at(path: &Path, cfg: &SavedConfig) -> anyhow::Result<()> {
     let previous = load_saved_config_at(path);
     let mut persisted = cfg.clone();
+    persisted.unknown = previous.unknown.clone();
 
     for selection in [&previous, cfg] {
         if let (Some(base), Some(model)) = (&selection.base_url, &selection.model) {

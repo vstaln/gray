@@ -123,13 +123,17 @@ fn ordered_rows(p: &PaneProvider, config: &Config, models: &[(String, String)]) 
 }
 
 pub fn dump_model_catalog_json(config: &Config, mode: DumpModels) -> Value {
+    model_catalog(config, mode, None)
+}
+
+pub(crate) fn model_catalog(config: &Config, mode: DumpModels, provider: Option<String>) -> Value {
     let config = config.clone();
-    bounded(DUMP_BUDGET, move || build_model_catalog(&config, mode)).unwrap_or_else(|| {
+    bounded(DUMP_BUDGET, move || build_model_catalog(&config, mode, provider.as_deref())).unwrap_or_else(|| {
         json!({"version": 1, "active": null, "providers": [], "error": "model catalog timed out"})
     })
 }
 
-fn build_model_catalog(config: &Config, mode: DumpModels) -> Value {
+fn build_model_catalog(config: &Config, mode: DumpModels, provider: Option<&str>) -> Value {
     let (rail, keys, detected) = rail_ctx(config);
     let path = saved_config_path().ok();
     let saved = path
@@ -157,6 +161,9 @@ fn build_model_catalog(config: &Config, mode: DumpModels) -> Value {
         let (tx, rx) = mpsc::channel();
         let mut groups: HashMap<_, (_, Vec<String>)> = HashMap::new();
         for p in &usable {
+            if provider.is_some_and(|id| id != p.item.id) {
+                continue;
+            }
             let api_key = env_key(p, &keys, config, &detected);
             let key = (
                 p.list_key.clone(),

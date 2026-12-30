@@ -102,8 +102,16 @@ impl CoreError {
         matches!(self.class(), Self::ContextOverflow(_))
     }
 
+    pub fn request_refused(&self) -> bool {
+        matches!(self.class(), Self::Auth(_))
+            && self.detail().is_some_and(|d| {
+                d.status == Some(403) && d.vendor_code.as_deref() == Some("permission_denied")
+            })
+    }
+
     pub fn code(&self) -> &'static str {
         match self.class() {
+            Self::Auth(_) if self.request_refused() => "request_refused",
             Self::Auth(_) => "auth_failed",
             Self::RateLimited(_) => "rate_limited",
             Self::Quota { .. } => "quota_exhausted",

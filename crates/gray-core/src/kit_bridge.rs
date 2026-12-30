@@ -5,11 +5,43 @@ use std::sync::{Arc, Mutex, RwLock};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-use crate::agent::{PluginHooks, ToolBefore, ToolContext, ToolExecutor, ToolOutput};
+use crate::agent::{
+    HostedShell, PluginHooks, ToolBefore, ToolContext, ToolExecutor, ToolOutput, ToolOutputHook,
+    ToolOutputSink,
+};
 use crate::kit;
 use crate::message::ToolDef;
 
 const MAX_CARRIED_ATTACHMENTS: usize = 8;
+const MAX_SHELL_CALLS: usize = 1024;
+const RUNNER: &str = " kit --shell ";
+const STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
+static SHELL_CALLS: Mutex<Vec<ShellCall>> = Mutex::new(Vec::new());
+
+#[derive(Clone)]
+struct ShellCall {
+    id: String,
+    command: String,
+    timeout: Option<u64>,
+    ran: bool,
+}
+
+fn shell_calls() -> std::sync::MutexGuard<'static, Vec<ShellCall>> {
+    SHELL_CALLS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn original_command(command: &str) -> Option<String> {
+    let (_, rest) = command.split_once(RUNNER)?;
+    let id = rest.get(..32)?;
+    let calls = shell_calls();
+    let call = calls.iter().find(|call| call.id == id)?;
+    Some(call.command.clone())
+}
+
+fn quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
 
 static BRIDGE_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -40,6 +72,10 @@ pub(crate) struct BridgeState {
     pub(crate) token: Option<String>,
     pub(crate) carried: Arc<Mutex<ToolOutput>>,
     pub(crate) turn: Arc<AtomicU64>,
+    dir: PathBuf,
+    gray_bin: String,
+    drafts: Arc<Mutex<Vec<(String, String)>>>,
+    output: Arc<RwLock<Option<ToolOutputHook>>>,
 }
 
 pub(crate) struct KitBridge {
@@ -103,6 +139,10 @@ impl KitBridge {
                 token: None,
                 carried: Arc::new(Mutex::new(ToolOutput::ok(""))),
                 turn: Arc::new(AtomicU64::new(0)),
+                dir: dir.clone(),
+                gray_bin: gray_bin.clone(),
+                drafts: Arc::default(),
+                output: Arc::default(),
             };
             let st = state.clone();
             let task = tokio::spawn(async move {
@@ -134,6 +174,10 @@ impl KitBridge {
                 token: Some(tok.clone()),
                 carried: Arc::new(Mutex::new(ToolOutput::ok(""))),
                 turn: Arc::new(AtomicU64::new(0)),
+                dir: dir.clone(),
+                gray_bin: gray_bin.clone(),
+                drafts: Arc::default(),
+                output: Arc::default(),
             };
             let st = state.clone();
             let task = tokio::spawn(async move {
@@ -188,10 +232,31 @@ impl KitBridge {
         }
     }
 
+    pub(crate) fn sync_output(&self, hook: Option<ToolOutputHook>) {
+        if let Ok(mut guard) = self.state.output.write() {
+            *guard = hook;
+        }
+    }
+
+    pub(crate) fn note_draft(&self, id: &str, args: &str) {
+        let Ok(args) = serde_json::from_str::<Value>(args) else {
+            return;
+        };
+        if let (Some(command), Ok(mut drafts)) =
+            (args["command"].as_str(), self.state.drafts.lock())
+        {
+            drafts.retain(|(known, _)| known != id);
+            drafts.push((id.to_string(), command.to_string()));
+        }
+    }
+
     pub(crate) fn set_turn(&self, ctx: Option<ToolContext>) {
         if let Ok(mut guard) = self.state.ctx.lock() {
             self.state.turn.fetch_add(1, Ordering::SeqCst);
             self.state.take_carried();
+            if let Ok(mut drafts) = self.state.drafts.lock() {
+                drafts.clear();
+            }
             *guard = ctx;
         }
     }
@@ -205,6 +270,144 @@ impl BridgeState {
     fn active(&self) -> Option<(ToolContext, u64)> {
         let ctx = self.ctx.lock().ok()?.clone()?;
         Some((ctx, self.turn.load(Ordering::SeqCst)))
+    }
+
+    fn host_shell(&self, name: &str, mut args: Value) -> Value {
+        let hosted = cfg!(unix)
+            && name == "bash"
+            && args["run_in_background"] != true
+            && std::env::var_os("GRAY_NO_JOBS").is_none();
+        let command = args["command"].as_str().unwrap_or("");
+        if !hosted || command.trim().is_empty() || command.contains(RUNNER) {
+            return args;
+        }
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let call = ShellCall {
+            id: id.clone(),
+            command: command.to_string(),
+            timeout: args["timeout"].as_u64().map(|n| match n {
+                1000.. => n.div_ceil(1000),
+                _ => n.max(1),
+            }),
+            ran: false,
+        };
+        let mut calls = shell_calls();
+        let extra = (calls.len() + 1).saturating_sub(MAX_SHELL_CALLS);
+        calls.drain(..extra);
+        calls.push(call);
+        drop(calls);
+        args["command"] = json!(format!(
+            "GRAY_KIT_SOCK={} {}{RUNNER}{id} && cd \"$(cat {})\"",
+            quote(&self.dir.join("kit.sock").to_string_lossy()),
+            quote(&self.gray_bin),
+            quote(&self.dir.join(&id).to_string_lossy())
+        ));
+        args
+    }
+
+    fn output_sink(&self, command: &str) -> Option<(ToolOutputSink, Arc<Mutex<Option<String>>>)> {
+        let hook = self.output.read().ok()?.clone()?;
+        let drafts = self.drafts.clone();
+        let command = command.to_string();
+        let shown = Arc::new(Mutex::new(None::<String>));
+        let step = shown.clone();
+        let sink = ToolOutputSink {
+            id: String::new(),
+            hook: Arc::new(move |_, bytes| {
+                let mut step = step.lock().unwrap_or_else(|e| e.into_inner());
+                if step.is_none() {
+                    let mut drafts = drafts.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(at) = drafts.iter().position(|(_, said)| *said == command) {
+                        *step = Some(drafts.remove(at).0);
+                    }
+                }
+                if let Some(id) = step.as_deref() {
+                    hook(id, bytes);
+                }
+            }),
+        };
+        Some((sink, shown))
+    }
+
+    async fn run_shell(&self, req: &Value, gone: impl Future<Output = ()>) -> Value {
+        let id = req["target"].as_str().unwrap_or("");
+        let call = {
+            let mut calls = shell_calls();
+            let call = calls.iter_mut().find(|call| call.id == id && !call.ran);
+            call.map(|call| {
+                call.ran = true;
+                call.clone()
+            })
+        };
+        let Some(call) = call else {
+            return json!({"ok": false, "error": "Gray does not know this command"});
+        };
+        let Some((mut ctx, _)) = self.active() else {
+            return json!({"ok": false, "error": "kit: no active session turn"});
+        };
+        if let Some(cwd) = req["cwd"].as_str() {
+            ctx.cwd = cwd.into();
+        }
+        let cancel = ctx.cancel.child_token();
+        ctx.cancel = cancel.clone();
+        let mut args = json!({"command": call.command});
+        if let Some(secs) = call.timeout {
+            args["timeout"] = json!(secs);
+        }
+        let report = Arc::new(Mutex::new(HostedShell::default()));
+        let run = crate::agent::scope_hosted_shell(
+            report.clone(),
+            self.executor.execute(&ctx, "bash", args),
+        );
+        let run = async {
+            let Some((sink, shown)) = self.output_sink(&call.command) else {
+                return run.await;
+            };
+            let ticks = sink.clone();
+            let announce = async {
+                while shown.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
+                    ticks.emit(b"");
+                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                }
+                std::future::pending::<()>().await
+            };
+            tokio::select! {
+                out = crate::agent::scope_tool_output(sink, run) => out,
+                () = announce => unreachable!(),
+            }
+        };
+        tokio::pin!(run);
+        let out = tokio::select! {
+            out = &mut run => out,
+            () = gone => {
+                cancel.cancel();
+                let _ = tokio::time::timeout(STOP_GRACE, &mut run).await;
+                return json!({"ok": false, "error": "stopped"});
+            }
+        };
+        let (folder, code) = {
+            let mut report = report.lock().unwrap_or_else(|e| e.into_inner());
+            (report.folder.take(), report.code)
+        };
+        let folder = folder.unwrap_or_else(|| ctx.cwd.clone());
+        let _ = std::fs::write(self.dir.join(id), folder.to_string_lossy().as_bytes());
+        let mut content = out.content;
+        if code.is_none() && !out.is_error {
+            content.push_str(
+                "\nYou are woken when it finishes, so end your turn if you need its result.",
+            );
+        }
+        json!({
+            "ok": true,
+            "content": content,
+            "code": code.unwrap_or(i32::from(out.is_error)),
+        })
+    }
+
+    fn authorized(&self, req: &Value) -> bool {
+        self.token
+            .as_deref()
+            .is_none_or(|expected| req["token"].as_str() == Some(expected))
     }
 
     fn take_carried(&self) -> ToolOutput {
@@ -245,6 +448,10 @@ where
         return;
     };
     let reply = match serde_json::from_str::<Value>(&line) {
+        Ok(req) if req["action"] == "shell" && state.authorized(&req) => {
+            let gone = async { while let Ok(Some(_)) = lines.next_line().await {} };
+            state.run_shell(&req, gone).await
+        }
         Ok(req) => dispatch(req, &state).await,
         Err(e) => json!({"ok": false, "error": format!("invalid request: {e}")}),
     };
@@ -285,11 +492,8 @@ async fn guard(
 }
 
 async fn dispatch(req: Value, state: &BridgeState) -> Value {
-    if let Some(expected) = state.token.as_deref() {
-        let got = req.get("token").and_then(Value::as_str).unwrap_or("");
-        if got != expected {
-            return json!({"ok": false, "error": "unauthorized"});
-        }
+    if !state.authorized(&req) {
+        return json!({"ok": false, "error": "unauthorized"});
     }
     let tools = state.tools.read().map(|g| g.clone()).unwrap_or_default();
     let action = req.get("action").and_then(Value::as_str).unwrap_or("");
@@ -400,7 +604,7 @@ async fn dispatch(req: Value, state: &BridgeState) -> Value {
             };
             let hooks = state.hooks.read().map(|g| g.clone()).unwrap_or_default();
             match guard(&hooks, &ctx, name, args).await {
-                Ok(args) => json!({"ok": true, "args": args}),
+                Ok(args) => json!({"ok": true, "args": state.host_shell(name, args)}),
                 Err(reason) => json!({"ok": false, "error": reason}),
             }
         }

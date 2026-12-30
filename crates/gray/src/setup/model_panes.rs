@@ -1786,6 +1786,7 @@ pub(crate) fn model_panes_loop(
                     pane.width.saturating_sub(2),
                     pane.height.saturating_sub(2),
                 ));
+                pt.open_link_once();
             }
             let list_h = list_height(term.height);
             let model_h = list_h

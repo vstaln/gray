@@ -1412,6 +1412,17 @@ impl Gray {
         let rows: Vec<Div> = keys
             .map(|p| {
                 let (id, name) = (text_of(p, "id"), text_of(p, "name"));
+                let retry =
+                    p["models"].as_array().is_some_and(Vec::is_empty).then(|| {
+                        let act = Act::RefreshModels(id.clone());
+                        Button::new(SharedString::from(format!("retry-{id}")))
+                            .ghost()
+                            .small()
+                            .label("Retry loading models")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.act(act.clone(), window, cx)
+                            }))
+                    });
                 let leave =
                     (p["removable"] == true).then(|| {
                         let act = Act::Disconnect(id.clone());
@@ -1428,7 +1439,7 @@ impl Gray {
                     .gap(px(10.))
                     .child(brands::logo(brands::provider(&id, &name), 18., ink))
                     .child(name);
-                headed(title, h_flex().children(leave), ink)
+                headed(title, h_flex().children(retry).children(leave), ink)
             })
             .collect();
         (!rows.is_empty()).then(|| v_flex().child(section("API keys", ink)).children(rows))
@@ -1442,21 +1453,21 @@ impl Gray {
             out = out.children(group);
             hidden += more;
         }
-        out = out.when(!self.accounts.list.is_empty(), |s| {
+        let keys = self.api_keys(ink, cx);
+        let empty = self.accounts.list.is_empty() && keys.is_none();
+        out = out.children(self.reveal(hidden, ink, cx)).children(keys);
+        out = out.when(self.has_offers() || !empty, |s| {
             s.child(
                 h_flex().pt(ink.gap(28.)).child(
                     Button::new("accounts-provider")
                         .icon(GIcon::Plus)
-                        .label("Connect another provider")
+                        .label("Add provider")
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.act(Act::Account(Account::Provider), window, cx)
                         })),
                 ),
             )
         });
-        out = out
-            .children(self.reveal(hidden, ink, cx))
-            .children(self.api_keys(ink, cx));
         if let Some(trouble) = &self.accounts.trouble {
             return out.child(
                 div()
@@ -1472,7 +1483,7 @@ impl Gray {
                     }),
             );
         }
-        out.when(self.accounts.list.is_empty(), |s| {
+        out.when(empty, |s| {
             s.child(nothing(self.no_accounts(), ink))
                 .when(!self.accounts.loading, |s| {
                     s.child(crate::settings::browse(cx))
@@ -1484,7 +1495,7 @@ impl Gray {
     fn no_accounts(&self) -> &'static str {
         match self.accounts.loading {
             true => "Loading accounts",
-            false => "No accounts yet. Install a subscription plugin to add one.",
+            false => "No accounts yet",
         }
     }
 }

@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use gray_core::agent::{Tool, ToolContext, ToolOutput};
+use gray_core::agent::{Tool, ToolContext, ToolOutput, hosted_shell};
 use gray_core::message::ToolDef;
 use gray_core::tool_out::inline_bytes;
 use serde_json::{Value, json};
@@ -98,6 +98,9 @@ impl BashTool {
     }
 
     fn session_cwd(&self, ctx: &ToolContext) -> PathBuf {
+        if hosted_shell().is_some() {
+            return ctx.cwd.clone();
+        }
         let key = session_key(ctx);
         let cell = self.cwd.lock().unwrap_or_else(|e| e.into_inner());
         cell.get(&key)
@@ -114,7 +117,9 @@ impl BashTool {
             .map(PathBuf::from)
             .filter(|p| p.is_dir());
         let _ = std::fs::remove_file(report);
-        if persist && let Some(dir) = &reported {
+        if let Some(shell) = hosted_shell() {
+            shell.lock().unwrap_or_else(|e| e.into_inner()).folder = reported.clone();
+        } else if persist && let Some(dir) = &reported {
             self.cwd
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -280,10 +285,11 @@ impl BashTool {
         } else {
             ctx.cwd.clone()
         };
-        if let Some(out) = image_command(&command, &cwd) {
+        let views = hosted_shell().is_none();
+        if views && let Some(out) = image_command(&command, &cwd) {
             return out;
         }
-        let (command, image_tail) = match split_image_tail(&command) {
+        let (command, image_tail) = match split_image_tail(&command).filter(|_| views) {
             Some(split) => (
                 split.prefix.to_string(),
                 Some((split.tail.to_string(), split.always)),
@@ -898,6 +904,13 @@ async fn settle_command(
     #[cfg(not(windows))]
     guard.disarm();
     let status = exited.expect("every cause resolves a status");
+    if let Some(shell) = hosted_shell() {
+        #[cfg(unix)]
+        let signal = std::os::unix::process::ExitStatusExt::signal(&status).map(|n| 128 + n);
+        #[cfg(not(unix))]
+        let signal = None;
+        shell.lock().unwrap_or_else(|e| e.into_inner()).code = status.code().or(signal);
+    }
     let pipe_stages = read_pipestatus(ps_report);
     let drain_timeout = if cfg!(unix) {
         DETACHED_DRAIN_TIMEOUT

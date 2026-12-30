@@ -3683,6 +3683,9 @@ impl Gray {
     pub fn choices_list(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ink = ink(cx);
         let picker = self.picker.as_ref()?;
+        if self.join_ready() {
+            return None;
+        }
         let split = picker.kind == Kinds::Split;
         let share = 0.45;
         let agents = picker.kind == Kinds::Subagents;
@@ -3694,6 +3697,17 @@ impl Gray {
             Kinds::Part(at) => self.part_lanes(at).len() > 1 && empty,
             _ => false,
         };
+        let retry = laned
+            && matches!(picker.shown.as_slice(), [c] if matches!(c.act, Act::RefreshModels(_)));
+        if retry && self.wanted_lane.as_ref() == Some(&picker.lane) && self.cataloguing {
+            return Some(
+                div()
+                    .p(px(18.))
+                    .text_color(ink.mute)
+                    .child("Loading models…")
+                    .into_any_element(),
+            );
+        }
         if picker.shown.is_empty() {
             let said = match picker.kind {
                 kind if kind.inline() => return None,
@@ -3744,6 +3758,12 @@ impl Gray {
             .p(px(8.))
             .when(agents, |s| s.mt(px(8.)).pt(px(0.)));
         let trouble = match picker.kind {
+            Kinds::Models if retry => Some(
+                self.machines
+                    .unlisted
+                    .clone()
+                    .unwrap_or_else(|| "No models loaded".into()),
+            ),
             Kinds::Connect => self.join_said(),
             kind => self.machines.trouble(kind),
         };
@@ -3782,6 +3802,12 @@ impl Gray {
                     let brand =
                         brands::model(raw, &choice.title, provider.as_deref().unwrap_or(""));
                     Some(brands::logo(brand, 15., &ink))
+                }
+                Act::RefreshModels(_) => {
+                    Some(brands::mark(GIcon::Refresh.path(), 15., &ink).into_any_element())
+                }
+                Act::Connect(id) if models && id.is_empty() => {
+                    Some(brands::mark(GIcon::Globe.path(), 15., &ink).into_any_element())
                 }
                 Act::Connect(id) if models => {
                     Some(brands::logo(brands::provider(id, &choice.title), 15., &ink))
@@ -3888,7 +3914,7 @@ impl Gray {
                                 }
                                 _ => None,
                             })
-                            .when(!laned, |s| {
+                            .when(!laned || matches!(choice.act, Act::Connect(_)), |s| {
                                 s.child(
                                     div()
                                         .when(slash, |s| s.flex_1().min_w_0().text_right())
@@ -4270,10 +4296,11 @@ impl Gray {
             Kinds::Part(at) => Some(at),
             _ => None,
         };
-        let width = room.min(if many { 540. } else { 370. });
+        let width = room.min(if many { 580. } else { 370. });
         let shift = (width + inset - room).clamp(0., inset);
         let snug = many && width < 400.;
-        let column = lanes.into_iter().enumerate().map(|(i, (id, name))| {
+        let add = lanes.last().is_some_and(|(id, _)| id == OFFERS);
+        let mut column = lanes.into_iter().enumerate().map(|(i, (id, name))| {
             let here = laned && id == picker.lane;
             let logo = match id.as_str() {
                 RECENT => brands::mark(GIcon::Clock.path(), 15., ink).into_any_element(),
@@ -4308,9 +4335,27 @@ impl Gray {
                 None => row.into_any_element(),
             }
         });
-        let column = lanes_column(ink)
-            .when(snug, |s| s.w(px(52.)))
-            .children(column);
+        let add = if add { column.next_back() } else { None };
+        let column = v_flex()
+            .flex_none()
+            .h_full()
+            .w(px(if snug { 52. } else { 184. }))
+            .bg(ink.code)
+            .child(
+                lanes_column(ink)
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .children(column),
+            )
+            .children(add.map(|row| {
+                div()
+                    .flex_none()
+                    .p(px(8.))
+                    .border_t_1()
+                    .border_color(ink.line)
+                    .child(row)
+            }));
         let panel = h_flex()
             .items_start()
             .occlude()
@@ -4330,11 +4375,21 @@ impl Gray {
                     .h_full()
                     .children(part.map(|at| self.slot_cards(side, at, ink, cx)))
                     .child(
-                        div().flex_none().px(px(6.)).pt(px(8.)).child(
-                            Input::new(&self.search)
-                                .appearance(false)
-                                .text_size(ink.size(14.)),
-                        ),
+                        h_flex()
+                            .flex_none()
+                            .pl(px(18.))
+                            .pr(px(8.))
+                            .py(px(6.))
+                            .border_b_1()
+                            .border_color(ink.line)
+                            .child(Icon::new(GIcon::Search).size(px(15.)).text_color(ink.mute))
+                            .child(
+                                div().flex_1().min_w_0().child(
+                                    Input::new(&self.search)
+                                        .appearance(false)
+                                        .text_size(ink.size(14.)),
+                                ),
+                            ),
                     )
                     .children(self.choices_list(cx))
                     .children(part.and_then(|_| {
@@ -6117,6 +6172,48 @@ impl Gray {
             .into_any_element()
     }
 
+    fn connection_form(&self, id: &str, name: &str, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        v_flex()
+            .p(px(16.))
+            .gap(px(12.))
+            .child(
+                h_flex()
+                    .gap(px(10.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(brands::logo(brands::provider(id, name), 18., ink))
+                    .child(div().flex_1().min_w_0().truncate().child(name.to_owned()))
+                    .child(
+                        Button::new("close-connect")
+                            .ghost()
+                            .small()
+                            .icon(GIcon::Close)
+                            .on_click(cx.listener(|this, _, window, cx| this.dismiss(window, cx))),
+                    ),
+            )
+            .when(!self.join_hint().is_empty(), |s| {
+                s.child(
+                    h_flex()
+                        .gap(px(10.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(Input::new(&self.search).text_size(ink.size(14.))),
+                        )
+                        .child(
+                            Button::new("connect-provider")
+                                .primary()
+                                .rounded(ink.round)
+                                .disabled(!self.join_ready())
+                                .label("Connect")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.accept(window, cx);
+                                })),
+                        ),
+                )
+            })
+    }
+
     fn overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ink = ink(cx);
         let picker = self.picker.as_ref()?;
@@ -6140,6 +6237,8 @@ impl Gray {
             );
         }
         let placed = Self::place_kind(picker.kind);
+        let connecting = picker.kind == Kinds::Connect;
+        let provider = self.join_provider().filter(|_| connecting);
         Some(
             div()
                 .absolute()
@@ -6160,7 +6259,13 @@ impl Gray {
                     h_flex()
                         .items_start()
                         .w_full()
-                        .max_w(px(if placed { 660. } else { 560. }))
+                        .max_w(px(if connecting {
+                            420.
+                        } else if placed {
+                            660.
+                        } else {
+                            560.
+                        }))
                         .when(placed, |s| s.h(px(420.)))
                         .border(ink.edge)
                         .border_color(ink.line)
@@ -6177,15 +6282,21 @@ impl Gray {
                                 .flex_1()
                                 .min_w_0()
                                 .when(placed, |s| s.h_full())
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .px(px(6.))
-                                        .pt(px(8.))
-                                        .border_b(ink.edge)
-                                        .border_color(ink.line)
-                                        .child(self.search_row(picker.kind, &ink, cx)),
+                                .children(
+                                    provider
+                                        .map(|(id, name)| self.connection_form(id, name, &ink, cx)),
                                 )
+                                .when(!connecting, |s| {
+                                    s.child(
+                                        div()
+                                            .flex_none()
+                                            .px(px(6.))
+                                            .pt(px(8.))
+                                            .border_b(ink.edge)
+                                            .border_color(ink.line)
+                                            .child(self.search_row(picker.kind, &ink, cx)),
+                                    )
+                                })
                                 .children(self.choices_list(cx)),
                         ),
                     ink.moves,

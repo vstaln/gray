@@ -1380,6 +1380,12 @@ fn parse_auth_poll(value: Value) -> Result<ProviderAuthPoll, ProviderRpcError> {
     match state {
         "pending" => Ok(ProviderAuthPoll::Pending {
             retry_after_ms: value.get("retry_after_ms").and_then(Value::as_u64),
+            verification_uri: value
+                .get("verification_uri")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|uri| !uri.is_empty())
+                .map(str::to_string),
         }),
         "completed" => {
             let credential = value

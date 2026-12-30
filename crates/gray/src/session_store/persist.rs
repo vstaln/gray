@@ -207,6 +207,7 @@ impl JsonlSessionStore {
             let is_last = i + 1 == msgs.len();
             let entry = SessionEntry {
                 compaction_boundary: false,
+                replayed_count: None,
                 entry_id: next_id,
                 parent_id,
                 timestamp: now_millis(),
@@ -251,6 +252,16 @@ impl JsonlSessionStore {
         id: &SessionId,
         replacement: &[Message],
     ) -> Result<()> {
+        self.append_replacement(id, replacement, replacement.len())
+            .await
+    }
+
+    pub(crate) async fn append_replacement(
+        &self,
+        id: &SessionId,
+        replacement: &[Message],
+        replayed: usize,
+    ) -> Result<()> {
         let _lock_file = self.lock_session_file(id).await?;
         let _guard = self.lock.lock().await;
         let path = self.session_path(id)?;
@@ -269,11 +280,12 @@ impl JsonlSessionStore {
         for (index, msg) in std::iter::once(&marker).chain(replacement).enumerate() {
             let boundary = index == 0;
             let (timestamp, usage, duration_ms) = carry_key(msg)
+                .filter(|_| !boundary && index <= replayed)
                 .and_then(|k| carried.get_mut(&k)?.pop_front())
-                .filter(|_| !boundary)
                 .unwrap_or((now, None, None));
             let entry = SessionEntry {
                 compaction_boundary: boundary,
+                replayed_count: boundary.then_some(replayed),
                 entry_id: next_id,
                 parent_id,
                 timestamp,

@@ -353,7 +353,8 @@ pub(crate) async fn list_models(config: &Config, v: &Value, id: &Value) {
         crate::setup::DumpModels::Cached
     };
     let config = config.clone();
-    match tokio::task::spawn_blocking(move || crate::setup::dump_model_catalog_json(&config, mode))
+    let provider = v["provider"].as_str().map(str::to_owned);
+    match tokio::task::spawn_blocking(move || crate::setup::model_catalog(&config, mode, provider))
         .await
     {
         Ok(catalog) => emit_result(id, true, json!({"catalog": catalog})),

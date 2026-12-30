@@ -114,11 +114,15 @@ pub(crate) fn items(entries: &[SessionEntry], interrupts: &[Interrupt]) -> Vec<V
     let mut results: Vec<(usize, &str)> = Vec::new();
     let mut answered: HashSet<usize> = HashSet::new();
     let mut prior_images: HashMap<String, String> = HashMap::new();
+    let mut replay_end = None;
     let mut boundary = 0;
     let mut since = 0;
     for (index, entry) in entries.iter().enumerate() {
         if entry.compaction_boundary {
             boundary = entry.timestamp;
+            replay_end = entry
+                .replayed_count
+                .map(|count| index.saturating_add(count));
             let kept: Vec<&SessionEntry> = entries[index + 1..]
                 .iter()
                 .take_while(|e| !e.compaction_boundary)
@@ -127,14 +131,17 @@ pub(crate) fn items(entries: &[SessionEntry], interrupts: &[Interrupt]) -> Vec<V
                 .iter()
                 .find_map(|e| gray_core::agent_compact::summary_in(&e.message));
             let weigh = |e: &SessionEntry| crate::compact::estimate_tokens(&e.message);
-            let after: usize = kept
-                .iter()
-                .filter(|e| {
-                    e.timestamp <= boundary
-                        || gray_core::agent_compact::summary_in(&e.message).is_some()
-                })
-                .map(|e| weigh(e))
-                .sum();
+            let after: usize = match entry.replayed_count {
+                Some(count) => kept.iter().take(count).map(|e| weigh(e)).sum(),
+                None => kept
+                    .iter()
+                    .filter(|e| {
+                        e.timestamp <= boundary
+                            || gray_core::agent_compact::summary_in(&e.message).is_some()
+                    })
+                    .map(|e| weigh(e))
+                    .sum(),
+            };
             let summary = summary.or_else(|| {
                 let first = kept.iter().find(|e| e.message.role == Role::User);
                 let text = first.filter(|_| after == 0)?.message.text_content();
@@ -150,7 +157,7 @@ pub(crate) fn items(entries: &[SessionEntry], interrupts: &[Interrupt]) -> Vec<V
             since = index + 1;
             continue;
         }
-        if entry.timestamp <= boundary {
+        if replay_end.map_or(entry.timestamp <= boundary, |end| index <= end) {
             continue;
         }
         let at = entry.timestamp;

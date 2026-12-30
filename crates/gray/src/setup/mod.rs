@@ -143,6 +143,7 @@ mod recommend;
 
 pub use connect::{ConnectOutcome, active_connect_id, run_connect_modal, run_connect_modal_for};
 pub(crate) use install_manager::{ManagerItem, ManagerSpec, run_install_manager};
+pub(crate) use model_dump::model_catalog;
 pub use model_dump::{DumpModels, dump_model_catalog_json, select_cli_provider};
 pub(crate) use model_modal::{
     VARIANT_EFFORT_WORDS, canonical_model_rows, canonicalize_adopted_model, composite_label_for,
