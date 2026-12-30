@@ -519,7 +519,7 @@ is appended per turn.
 
 Settings > Appearance shows them all. Choose a picture there, or drop one on the page; a copy is kept in `~/.gray/gui/wallpapers`. Collections of pictures come from wallpaper packs, which are folders in `~/.gray/wallpapers`, each with a `pack.json`; Gray itself ships none. "Make a theme from it" takes a dark and a light theme from the colors of the picture and opens them for you to change and save.
 
-A video or an animated GIF plays in a loop, without sound. This needs `ffmpeg`. It stops while the window is in the background and when Motion is off. `art_fps` is how many frames a second are drawn, from 1 to 60; the default is 15, and fewer use less power.
+A video or an animated GIF plays in a loop, without sound. This needs `smear` or `ffmpeg`. It stops while the window is in the background and when Motion is off. `art_fps` is how many frames a second are drawn, from 1 to 60; the default is 15, and fewer use less power.
 
 `art_every` changes the picture by itself: `never`, `15 minutes`, `hour` or `day`. It picks at random from the wallpapers already on this computer, and nothing is downloaded. A video changes to another video and a still picture to another still one.
 

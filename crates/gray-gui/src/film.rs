@@ -6,16 +6,30 @@ use std::time::{Duration, Instant};
 
 use image::{DynamicImage, ImageFormat, RgbaImage};
 
-const PLAYERS: [&str; 3] = [
-    "ffmpeg",
-    "/opt/homebrew/bin/ffmpeg",
-    "/usr/local/bin/ffmpeg",
-];
+fn players() -> Vec<String> {
+    let mut out = Vec::new();
+    let home = crate::user_home();
+    for name in ["smear", "ffmpeg"] {
+        out.push(name.to_string());
+        if let Some(home) = &home {
+            out.push(
+                home.join(".local/bin")
+                    .join(name)
+                    .display()
+                    .to_string(),
+            );
+        }
+    }
+    for path in ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"] {
+        out.push(path.to_string());
+    }
+    out
+}
 const LARGEST: f32 = 1920.;
 const KEPT: usize = 6;
 const SETTLED: u32 = 300;
 const PATIENCE: Duration = Duration::from_secs(120);
-pub const MISSING: &str = "Moving wallpapers are played by ffmpeg, which could not open this one. Install it and try again.";
+pub const MISSING: &str = "Moving wallpapers are played by smear or ffmpeg, neither of which could open this one. Install one and try again.";
 
 pub struct Film {
     child: Child,
@@ -58,8 +72,8 @@ pub fn kind(bytes: &[u8]) -> Option<&'static str> {
 fn run(path: &Path, before: &[&str], after: &[&str]) -> Option<Child> {
     let mut from = std::ffi::OsString::from("file:");
     from.push(path);
-    PLAYERS.iter().find_map(|player| {
-        crate::command(player)
+    players().into_iter().find_map(|player| {
+        crate::command(&player)
             .args([
                 "-nostdin",
                 "-v",
