@@ -543,7 +543,10 @@ impl Gray {
                 .when(self.detail != Some(side), |s| {
                     s.tooltip(move |window, cx| {
                         let rows = rows.clone();
-                        Tooltip::element(move |_, cx| figures(&rows, &ink(cx))).build(window, cx)
+                        Tooltip::element(move |_, cx| figures(&rows, &ink(cx)))
+                            .px(px(14.))
+                            .py(px(10.))
+                            .build(window, cx)
                     })
                 })
                 .child(detail)

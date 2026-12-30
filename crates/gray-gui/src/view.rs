@@ -1638,6 +1638,8 @@ impl Gray {
                                 )
                             })
                     })
+                    .px(px(14.))
+                    .py(px(10.))
                     .ml(beside)
                     .build(window, cx)
                 })
