@@ -966,6 +966,20 @@ pub(crate) fn dispatch_agent_event(
                 }
             }
 
+            AgentEvent::Compacting => {
+                t.flush_markdown();
+                t.end_thinking();
+                t.set_status(Some(crate::composer::COMPACTION_HEADER));
+            }
+
+            AgentEvent::Notice { message } => {
+                t.flush_markdown();
+                t.end_thinking();
+                t.mark_stream_round_boundary();
+                t.push_warning(message);
+                t.set_status(Some("Working"));
+            }
+
             AgentEvent::Compacted {
                 tokens_before,
                 tokens_after,
@@ -978,6 +992,7 @@ pub(crate) fn dispatch_agent_event(
                 t.end_thinking();
                 t.mark_stream_round_boundary();
                 t.reset_cache();
+                t.set_status(Some("Working"));
                 t.push_dim(format!(
                     "↻ compacted {} → {} tok ({} → {} messages){}",
                     crate::repl::fmt_usage(*tokens_before),
@@ -1120,6 +1135,10 @@ pub(crate) fn dispatch_agent_event(
                 } else {
                     eprintln!("\n\x1b[2m{mark} {message}\n  {details}\x1b[0m");
                 }
+            }
+            AgentEvent::Notice { message } => {
+                let mark = crate::tui::glyph("⚠", "!");
+                eprintln!("\n\x1b[2m{mark} {message}\x1b[0m");
             }
             AgentEvent::Compacted {
                 tokens_before,

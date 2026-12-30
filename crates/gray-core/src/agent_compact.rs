@@ -401,6 +401,9 @@ pub(crate) async fn run_compaction_summary(
     )
     .await?;
     spent.accumulate(&fallback_spent);
+    if summary.trim().is_empty() {
+        return Err(CoreError::Provider("compaction summary was empty".into()));
+    }
     Ok((summary, spent))
 }
 
@@ -515,10 +518,6 @@ pub(crate) fn needs_pre_turn_compact(
     }
 }
 
-pub(crate) fn needs_soft_elide(estimate: usize, window: Option<usize>) -> bool {
-    window.is_some_and(|w| estimate >= crate::compact::soft_elide_threshold(w))
-}
-
 impl Agent {
     pub(crate) fn media_pressure(&self) -> MediaPressure {
         if !crate::compact::media_over_budget(&self.messages) {
@@ -535,34 +534,6 @@ impl Agent {
         let elided = crate::compact::elide_media_over_payload_budget(&mut self.messages);
         if elided > 0 {
             self.history_edited_in_place("media payload budget");
-        }
-        elided
-    }
-
-    pub(crate) fn soft_elide(&mut self) -> usize {
-        let Some(window) = self.context_window else {
-            return 0;
-        };
-        if self.estimate_tokens() < self.soft_elide_rearm {
-            return 0;
-        }
-        let keep =
-            crate::compact::soft_elide_keep_budget(window).max(self.compact_keep.unwrap_or(0));
-        let measured = self.estimate_tokens();
-        let raw_before = est_tokens(&self.messages);
-        let elided = crate::compact::elide_stale_tool_results(
-            &mut self.messages,
-            keep,
-            self.session_id.as_deref(),
-        );
-        if elided > 0 {
-            let saved = raw_before.saturating_sub(est_tokens(&self.messages));
-            self.history_rewritten();
-            self.prefix_guard.expect_change("soft elide");
-            self.context_usage = Some((measured.saturating_sub(saved), self.messages.len()));
-            self.soft_elide_rearm = self
-                .estimate_tokens()
-                .saturating_add(crate::compact::soft_elide_rearm_step(window));
         }
         elided
     }

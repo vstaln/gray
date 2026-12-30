@@ -79,10 +79,7 @@ pub(super) fn normalize_tool_args(args: &str, index: usize) -> Result<String, Pr
         return Ok(repaired);
     }
     log::warn!(target: "gray_provider", "tool call {index} malformed args: {}", args.chars().take(300).collect::<String>());
-    Err(ProviderError::Stream(format!(
-        "tool call at index {index} has malformed JSON arguments: {}",
-        args.chars().take(500).collect::<String>()
-    )))
+    Ok(trimmed.to_string())
 }
 
 #[derive(Default)]

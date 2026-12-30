@@ -54,123 +54,67 @@ pub(crate) struct PendingToolCall {
 }
 
 impl PendingToolCall {
-    pub(crate) fn parsed_args(&self) -> serde_json::Value {
+    pub(crate) fn parsed_args(&self) -> (serde_json::Value, bool) {
         if self.arguments.is_empty() {
-            return serde_json::Value::Null;
+            return (serde_json::Value::Null, true);
         }
         let mut parsed = serde_json::from_str(&self.arguments)
             .or_else(|_| serde_json::from_str(&escape_raw_controls(&self.arguments)));
-        if parsed.is_err()
-            && let Some(v) = repair_json_text(&self.arguments)
-        {
-            log::warn!(target: "gray_agent", "repaired malformed tool-call arguments");
-            parsed = Ok(v);
+        if parsed.is_err() {
+            let trimmed = self.arguments.trim();
+            if trimmed.starts_with('{') && !trimmed.ends_with('}') {
+                let closed = format!("{trimmed}}}");
+                if let Ok(v) = serde_json::from_str(&closed)
+                    .or_else(|_| serde_json::from_str(&escape_raw_controls(&closed)))
+                {
+                    log::warn!(target: "gray_agent", "repaired malformed tool-call arguments");
+                    parsed = Ok(v);
+                }
+            }
         }
         match parsed {
-            Ok(serde_json::Value::String(inner)) => serde_json::from_str(&inner)
-                .ok()
-                .or_else(|| repair_json_text(&inner))
-                .filter(serde_json::Value::is_object)
-                .unwrap_or(serde_json::Value::String(inner)),
-            Ok(v) => v,
-            Err(_) => serde_json::Value::String(self.arguments.clone()),
+            Ok(serde_json::Value::String(inner)) => {
+                match serde_json::from_str::<serde_json::Value>(&inner) {
+                    Ok(v) if v.is_object() => (v, true),
+                    _ => (serde_json::Value::String(inner), true),
+                }
+            }
+            Ok(v) => (v, true),
+            Err(_) => (serde_json::Value::Object(Default::default()), false),
         }
     }
 }
 
-pub(crate) fn repair_json_text(raw: &str) -> Option<serde_json::Value> {
-    let mut text = escape_raw_controls(raw);
-    for _ in 0..32 {
-        match serde_json::from_str::<serde_json::Value>(&text) {
-            Ok(v) => return Some(v),
-            Err(e) => {
-                if e.is_eof() {
-                    text = close_unterminated(&text)?;
-                    continue;
-                }
-                let col = e.column();
-                if col == 0 || e.line() != 1 {
-                    return None;
-                }
-                let byte_pos = char_to_byte(&text, col - 1)?;
-                if e.to_string().contains("trailing comma")
-                    && text.as_bytes().get(byte_pos) == Some(&b',')
-                {
-                    text.remove(byte_pos);
-                    continue;
-                }
-                if let Some(q) = last_closing_quote(&text, byte_pos) {
-                    text.insert(q, '\\');
-                    continue;
-                }
-                return None;
-            }
-        }
+pub(crate) fn malformed_arguments_message(
+    tools: &[crate::message::ToolDef],
+    name: &str,
+    cut_off: bool,
+) -> String {
+    let required: Vec<String> = tools
+        .iter()
+        .find(|t| t.name == name)
+        .and_then(|t| t.parameters.get("required"))
+        .and_then(|r| r.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    let required = if required.is_empty() {
+        "none".to_string()
+    } else {
+        required.join(", ")
+    };
+    if cut_off {
+        format!(
+            "Tool '{name}' was not executed: the response hit the output token limit, so its arguments were cut off and are not valid JSON. Required arguments: {required}. Re-issue the tool call with complete arguments."
+        )
+    } else {
+        format!(
+            "Tool '{name}' was not executed: its arguments were not valid JSON or were cut off. Required arguments: {required}. Re-issue the tool call with complete JSON arguments."
+        )
     }
-    None
-}
-
-fn last_closing_quote(text: &str, byte_pos: usize) -> Option<usize> {
-    let mut last_close = None;
-    let (mut in_str, mut esc) = (false, false);
-    for (i, b) in text.bytes().enumerate().take(byte_pos + 1) {
-        if in_str {
-            if esc {
-                esc = false;
-            } else if b == b'\\' {
-                esc = true;
-            } else if b == b'"' {
-                in_str = false;
-                last_close = Some(i);
-            }
-            continue;
-        }
-        if b == b'"' {
-            in_str = true;
-        }
-    }
-    last_close
-}
-
-fn char_to_byte(s: &str, char_idx: usize) -> Option<usize> {
-    s.char_indices().nth(char_idx).map(|(b, _)| b)
-}
-
-fn close_unterminated(text: &str) -> Option<String> {
-    let mut stack: Vec<char> = Vec::new();
-    let (mut in_str, mut esc) = (false, false);
-    for c in text.chars() {
-        if in_str {
-            if esc {
-                esc = false;
-            } else if c == '\\' {
-                esc = true;
-            } else if c == '"' {
-                in_str = false;
-            }
-            continue;
-        }
-        match c {
-            '"' => in_str = true,
-            '{' => stack.push('}'),
-            '[' => stack.push(']'),
-            '}' | ']' => {
-                stack.pop();
-            }
-            _ => {}
-        }
-    }
-    if !in_str && stack.is_empty() {
-        return None;
-    }
-    let mut out = text.to_string();
-    if in_str {
-        out.push('"');
-    }
-    while let Some(c) = stack.pop() {
-        out.push(c);
-    }
-    Some(out)
 }
 
 fn escape_raw_controls(s: &str) -> String {

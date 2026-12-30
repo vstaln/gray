@@ -40,13 +40,45 @@ pub fn dir() -> Option<PathBuf> {
     crate::paths::gray_home().map(|home| home.join("spill"))
 }
 
+fn footer_tail(handle: &str) -> String {
+    format!(
+        " · gray spill tail {handle} · gray spill slice {handle} <line> · \
+         gray spill grep {handle} <pattern> (-n CONTEXT)]"
+    )
+}
+
 pub fn footer(handle: &str, raw_bytes: usize, raw_lines: usize) -> String {
     format!(
         "\n[spilled {raw_lines} lines / {} B — this is a preview. \
-         Read it back with: gray spill head {handle} · gray spill tail {handle} · \
-         gray spill slice {handle} <line> · gray spill grep {handle} <pattern> (-n CONTEXT)]",
-        fmt_bytes(raw_bytes)
+         Read it back with: gray spill head {handle}{}",
+        fmt_bytes(raw_bytes),
+        footer_tail(handle)
     )
+}
+
+fn footer_at(text: &str) -> Option<(usize, &str)> {
+    let start = text.rfind("\n[spilled ")?;
+    let rest = &text[start + "\n[spilled ".len()..];
+    let (counts, after) =
+        rest.split_once(" — this is a preview. Read it back with: gray spill head ")?;
+    let (lines, size) = counts.split_once(" lines / ")?;
+    if lines.is_empty() || !lines.bytes().all(|b| b.is_ascii_digit()) || !size.ends_with('B') {
+        return None;
+    }
+    let handle = after.get(..HANDLE_LEN)?;
+    if !is_handle(handle) {
+        return None;
+    }
+    let tail = footer_tail(handle);
+    (after.strip_prefix(handle) == Some(tail.as_str())).then_some((start, handle))
+}
+
+pub fn footer_handle(text: &str) -> Option<&str> {
+    footer_at(text).map(|(_, handle)| handle)
+}
+
+pub fn strip_footer(text: &str) -> &str {
+    footer_at(text).map_or(text, |(start, _)| &text[..start])
 }
 
 pub fn store(text: &str) -> Option<String> {

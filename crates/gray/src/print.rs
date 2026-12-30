@@ -189,6 +189,11 @@ pub fn render_event_with_context<W: Write>(
         | AgentEvent::PrefixChanged { .. }
         | AgentEvent::Compacting => Ok(()),
 
+        AgentEvent::Notice { message } => {
+            meta(w, format!("\u{26a0} {}", scrub_error_text(message)))?;
+            w.flush()
+        }
+
         AgentEvent::Compacted {
             tokens_before,
             tokens_after,
@@ -719,6 +724,10 @@ impl JsonOutput {
             AgentEvent::StreamError { message, .. } => {
                 row["detail"] = disclose(message, DETAIL_CAP).into();
                 "provider_retry"
+            }
+            AgentEvent::Notice { message } => {
+                row["detail"] = disclose(message, DETAIL_CAP).into();
+                "notice"
             }
             AgentEvent::Steered { text, .. } => {
                 row["detail"] = disclose(text, DETAIL_CAP).into();

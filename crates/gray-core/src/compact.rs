@@ -120,14 +120,84 @@ const TRUNCATION_MARKER: &str = "[…truncated…]";
 
 pub(crate) const ARC_STUB_MIN_BYTES: usize = 8_192;
 
-pub(crate) fn tool_result_stub(id: &str, bytes: usize, session_id: Option<&str>) -> String {
-    let file = match session_id {
-        Some(sid) => format!("~/.gray/sessions/{sid}.jsonl"),
-        None => "this session's file under ~/.gray/sessions/".to_string(),
+fn shown_path(path: &std::path::Path) -> String {
+    crate::paths::user_home()
+        .and_then(|home| crate::paths::tilde(path, &home))
+        .unwrap_or_else(|| path.display().to_string())
+}
+
+const ENDING_LINES: usize = 3;
+
+const ENDING_BYTES: usize = 300;
+
+fn ending_lines(body: &str) -> Option<String> {
+    let mut lines: Vec<&str> = Vec::new();
+    for line in body.lines().rev() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        lines.push(line);
+        if lines.len() == ENDING_LINES {
+            break;
+        }
+    }
+    lines.reverse();
+    if lines.is_empty() {
+        return None;
+    }
+    let joined = lines.join("\n");
+    if joined.len() <= ENDING_BYTES {
+        return Some(joined);
+    }
+    let start = joined.ceil_char_boundary(joined.len() - ENDING_BYTES);
+    Some(joined[start..].to_string())
+}
+
+pub(crate) fn tool_result_stub(id: &str, content: &str, session_id: Option<&str>) -> String {
+    let bytes = content.len();
+    let lines = content.lines().count();
+    let ending = ending_lines(crate::spill::strip_footer(content));
+    let mut stub = match crate::spill::dir() {
+        Some(dir) => {
+            let handle = match crate::spill::footer_handle(content) {
+                Some(handle) => handle.to_string(),
+                None => {
+                    let handle = crate::spill::handle_for(content);
+                    if crate::spill::path(&handle).is_err() {
+                        crate::spill::store(content);
+                    }
+                    handle
+                }
+            };
+            let session = match session_id {
+                Some(sid) => crate::paths::gray_home()
+                    .map(|home| home.join("sessions").join(format!("{sid}.jsonl")))
+                    .map(|path| shown_path(&path))
+                    .unwrap_or_else(|| format!("~/.gray/sessions/{sid}.jsonl")),
+                None => "the session transcript".to_string(),
+            };
+            format!(
+                "[tool output elided from context ({bytes} bytes, {lines} lines). Do not repeat the call; read it back with: gray spill head {handle} · gray spill tail {handle} · gray spill slice {handle} <line> · gray spill grep {handle} <pattern>. Full text: {}/{handle}.txt. If that file has been evicted, the result is in {session} under id {id}.",
+                shown_path(&dir)
+            )
+        }
+        None => {
+            let file = match session_id {
+                Some(sid) => format!("~/.gray/sessions/{sid}.jsonl"),
+                None => "this session's file under ~/.gray/sessions/".to_string(),
+            };
+            format!(
+                "[tool output elided from context ({bytes} bytes). The full output survives in the session transcript; recover it with: grep '{id}' {file}."
+            )
+        }
     };
-    format!(
-        "[tool output elided from context ({bytes} bytes). The full output survives in the session transcript; recover it with: grep '{id}' {file}]"
-    )
+    if let Some(ending) = ending {
+        stub.push_str(" It ended with:\n");
+        stub.push_str(&ending);
+    }
+    stub.push(']');
+    stub
 }
 
 fn has_stubbable_result(group: &[Message]) -> bool {
@@ -143,7 +213,8 @@ fn stub_large_tool_results(group: &mut [Message], session_id: Option<&str>) {
             if let ContentBlock::ToolResult { id, content, .. } = b
                 && content.len() >= ARC_STUB_MIN_BYTES
             {
-                *content = tool_result_stub(id, content.len(), session_id);
+                let stub = tool_result_stub(id, content, session_id);
+                *content = stub;
             }
         }
     }
@@ -297,26 +368,6 @@ pub(crate) fn build_retained_with_session(
     kept_reversed.into_iter().rev().flatten().collect()
 }
 
-pub(crate) const SOFT_ELIDE_RATIO: f64 = 0.6;
-
-pub(crate) const SOFT_ELIDE_KEEP_RATIO: f64 = 0.3;
-
-pub(crate) const SOFT_ELIDE_MIN_RECENT_GROUPS: usize = 2;
-
-pub(crate) const SOFT_ELIDE_REARM_RATIO: f64 = 0.1;
-
-pub(crate) fn soft_elide_threshold(window: usize) -> usize {
-    (window as f64 * SOFT_ELIDE_RATIO) as usize
-}
-
-pub(crate) fn soft_elide_rearm_step(window: usize) -> usize {
-    (window as f64 * SOFT_ELIDE_REARM_RATIO) as usize
-}
-
-pub(crate) fn soft_elide_keep_budget(window: usize) -> usize {
-    (window as f64 * SOFT_ELIDE_KEEP_RATIO) as usize
-}
-
 pub fn price_cliff_ceiling(cliff: usize, reserve: usize) -> Option<usize> {
     cliff
         .checked_sub((cliff / 10).max(reserve))
@@ -324,39 +375,6 @@ pub fn price_cliff_ceiling(cliff: usize, reserve: usize) -> Option<usize> {
 }
 
 pub(crate) const PRICE_CLIFF_KEEP_DIVISOR: usize = 4;
-
-pub(crate) fn elide_stale_tool_results(
-    messages: &mut [Message],
-    keep_budget: usize,
-    session_id: Option<&str>,
-) -> usize {
-    let boundary = {
-        let groups = atomic_groups(messages);
-        let mut remaining = keep_budget;
-        let mut boundary = messages.len();
-        for (kept, group) in groups.iter().rev().enumerate() {
-            let cost = group_tokens(group).max(1);
-            if kept >= SOFT_ELIDE_MIN_RECENT_GROUPS && cost > remaining {
-                break;
-            }
-            remaining = remaining.saturating_sub(cost);
-            boundary -= group.len();
-        }
-        boundary
-    };
-    let mut elided = 0;
-    for m in messages[..boundary].iter_mut() {
-        for b in m.content.iter_mut() {
-            if let ContentBlock::ToolResult { id, content, .. } = b
-                && content.len() >= ARC_STUB_MIN_BYTES
-            {
-                *content = tool_result_stub(id, content.len(), session_id);
-                elided += 1;
-            }
-        }
-    }
-    elided
-}
 
 pub(crate) fn atomic_groups(messages: &[Message]) -> Vec<&[Message]> {
     let mut groups = Vec::new();

@@ -27,6 +27,8 @@ use crate::shell::view::{
 use crate::view::Attached;
 
 const READ_CHUNK: u64 = 16 * 1024;
+
+const READ_BYTE_CHUNK: u64 = 10000;
 const DISK_VIEW_MAX_BYTES: u64 = 1024 * 1024;
 const SLOW_COMMAND: Duration = Duration::from_secs(30);
 use crate::{fail, get_opt_u64, get_str, resolve_path};
@@ -137,7 +139,10 @@ impl BashTool {
         always: bool,
         earlier: ToolOutput,
     ) -> ToolOutput {
-        let running = earlier.content.starts_with("still running ");
+        let running = earlier
+            .content
+            .lines()
+            .any(|l| l.starts_with("still running \u{b7} job "));
         let succeeded = !running
             && (always || !earlier.is_error)
             && earlier
@@ -381,11 +386,16 @@ fn tool_def(jobs: bool) -> ToolDef {
     }
 
     let default = DEFAULT_TIMEOUT_SECS;
+    let live = if gray_core::agent::INTERACTIVE_SESSION.load(std::sync::atomic::Ordering::Relaxed) {
+        "The user watches the output live and long output is trimmed for you, so don't pipe a slow command through `tail` or `grep`. "
+    } else {
+        ""
+    };
     ToolDef::new(
         "bash",
         format!(
             "Run a non-interactive shell command (no `-i` flags). Calls in one reply run concurrently from the same directory, so put dependent steps in one command or a later reply; never `sleep` to wait for another call. Only a single call persists `cd`. \
-             The user watches the output live and long output is trimmed for you, so don't pipe a slow command through `tail` or `grep`. \
+             {live}\
              `timeout` is in seconds (default {default}, max {MAX_TIMEOUT_SECS}); a command still running at `timeout` moves to the background; end your turn and you are woken when it finishes. Start long-running servers in their own call with `nohup CMD > /tmp/name.log 2>&1 &`. {VIEW}"
         ),
         json!({
@@ -1033,7 +1043,7 @@ async fn run_command(
             let stop = format!("taskkill //T //F //PID {}", spawned.pid);
             let (id, tx, worker_ctx) =
                 jobs.register(&ctx, &command, log_path.clone(), start, stop.clone());
-            let notice = handoff_notice(&id, &stop, &log_path, by_user);
+            let notice = handoff_notice(&id, &stop, &log_path, by_user, secs);
             tokio::spawn(async move {
                 let out = match settle_command(
                     &command,
@@ -1066,11 +1076,23 @@ async fn run_command(
     }
 }
 
-fn handoff_notice(id: &str, stop: &str, log: &Path, by_user: bool) -> ToolOutput {
-    let mut text = format!(
+fn handoff_notice(
+    id: &str,
+    stop: &str,
+    log: &Path,
+    by_user: bool,
+    secs: Option<u64>,
+) -> ToolOutput {
+    let mut text = String::new();
+    if !by_user && let Some(secs) = secs {
+        text.push_str(&format!(
+            "The command passed its {secs}s timeout and is still running in the background; it can be given a larger `timeout` next time.\n"
+        ));
+    }
+    text.push_str(&format!(
         "still running \u{b7} job {id} \u{b7} log {} \u{b7} stop: `{stop}`",
         crate::shell::view::shell_path(log)
-    );
+    ));
     if by_user {
         text.push_str("\nThe user moved this to the background. Carry on without waiting for it.");
     }
@@ -1174,7 +1196,12 @@ fn finish_inline(
     }
     if let Some((start, end)) = view.omitted_range {
         let path = shell_quote_path(log_path);
-        let command = if view.omitted_lines > 0 {
+        let command = if view.head_inside || view.tail_inside {
+            format!(
+                "tail -c +{} {path} | head -c {READ_BYTE_CHUNK}",
+                start.saturating_add(1)
+            )
+        } else if view.omitted_lines > 0 {
             let first = view.shown_lines.0 + 1;
             let last = first
                 .saturating_add(199)
@@ -1260,20 +1287,29 @@ fn build_view(log_path: &std::path::Path, summary: &PumpSummary) -> View {
         (VIEW_BUDGET_LINES as f32 * crate::shell::contract::VIEW_HEAD_FRACTION).floor() as usize;
     let tail_lines_cap = VIEW_BUDGET_LINES.saturating_sub(head_lines_cap);
     let mut head_part = middle_out(head_slice, usize::MAX, usize::MAX, 0);
+    let mut head_inside = head_slice.len() == summary.head.len()
+        && summary.total_bytes > summary.head.len() as u64
+        && !summary.head.contains(&b'\n');
     if head_part.total_lines > head_lines_cap {
         let kept: Vec<&str> = head_part.body.lines().take(head_lines_cap).collect();
         head_part.total_lines = kept.len();
         head_part.body = kept.join("\n");
+        head_inside = false;
     }
     let mut tail_part = middle_out(tail_slice, usize::MAX, usize::MAX, 0);
+    let mut tail_inside =
+        tail_slice.len() == summary.tail.len() && summary.total_bytes > summary.tail.len() as u64;
     if tail_part.total_lines > tail_lines_cap {
         let lines: Vec<&str> = tail_part.body.lines().collect();
         let kept = &lines[lines.len() - tail_lines_cap..];
         tail_part.total_lines = kept.len();
         tail_part.body = kept.join("\n");
+        tail_inside = false;
     }
     let shown = (head_part.total_lines, tail_part.total_lines);
-    let omitted_lines = summary.total_lines.saturating_sub(shown.0 + shown.1);
+    let total_lines = summary.total_lines
+        + usize::from(summary.total_bytes > 0 && summary.tail.last().is_some_and(|&b| b != b'\n'));
+    let omitted_lines = total_lines.saturating_sub(shown.0 + shown.1);
     let omitted_bytes = usize::try_from(
         summary
             .total_bytes
@@ -1296,8 +1332,10 @@ fn build_view(log_path: &std::path::Path, summary: &PumpSummary) -> View {
         omitted_lines,
         omitted_bytes,
         omitted_range,
-        total_lines: summary.total_lines,
+        total_lines,
         has_cr: summary.has_cr,
+        head_inside,
+        tail_inside,
     };
     let hint = resume_hint(&view);
 

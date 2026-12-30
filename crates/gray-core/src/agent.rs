@@ -754,8 +754,7 @@ pub struct Agent {
 
     pub(crate) price_cliff: Option<usize>,
     pub(crate) compact_ceiling: Option<usize>,
-
-    pub(crate) soft_elide_rearm: usize,
+    pub(crate) compact_failed_at: Option<usize>,
 
     pub(crate) context_usage: Option<(usize, usize)>,
     history_revision: u64,
@@ -858,7 +857,7 @@ impl Agent {
             compact_keep: None,
             price_cliff: None,
             compact_ceiling: None,
-            soft_elide_rearm: 0,
+            compact_failed_at: None,
             context_usage: None,
             history_revision: 0,
             replayed_len: 0,
@@ -1057,8 +1056,6 @@ impl Agent {
     pub(crate) fn history_rewritten(&mut self) {
         self.held_summary = None;
         self.context_usage = None;
-
-        self.soft_elide_rearm = 0;
 
         self.contaminated.clear();
 

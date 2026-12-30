@@ -341,6 +341,16 @@ pub(crate) fn on_agent_event(
                 }),
             );
         }
+        AgentEvent::Notice { message } => {
+            emit(
+                Event::Say,
+                json!({
+                    "level": "warn",
+                    "kind": "notice",
+                    "text": disclose(message, DETAIL_CAP),
+                }),
+            );
+        }
         AgentEvent::Steered { text, attachments } => {
             emit(
                 Event::Steered,

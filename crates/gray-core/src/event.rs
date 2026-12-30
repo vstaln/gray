@@ -276,6 +276,10 @@ pub enum AgentEvent {
 
     Compacting,
 
+    Notice {
+        message: String,
+    },
+
     Compacted {
         tokens_before: usize,
         tokens_after: usize,

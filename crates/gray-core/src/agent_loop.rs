@@ -4,7 +4,7 @@ use crate::agent::{
     Agent, InputSubmit, LateContext, ProviderError, ToolBefore, ToolContext, ToolOutput,
     salvage_partial_text, thinking_blocks,
 };
-use crate::agent_compact::{needs_pre_turn_compact, needs_soft_elide};
+use crate::agent_compact::needs_pre_turn_compact;
 use crate::agent_tools::{PendingToolCall, answer_pending_tools};
 use crate::error::CoreError;
 use crate::event::{AgentEvent, CompactReason, StopReason, StreamEvent, Usage};
@@ -426,7 +426,7 @@ impl Agent {
                     id: id.clone(),
                     content: crate::compact::tool_result_stub(
                         id,
-                        content.len(),
+                        content,
                         self.session_id.as_deref(),
                     ),
                     is_error: *is_error,
@@ -672,7 +672,10 @@ impl Agent {
             return Err(crate::kit::answer(&self.tools, args));
         }
         if !self.tools.iter().any(|t| t.name == name) {
-            return Err(ToolOutput::error(crate::tool_out::unknown_tool(name)));
+            let names: Vec<String> = self.tools.iter().map(|t| t.name.clone()).collect();
+            return Err(ToolOutput::error(crate::tool_out::unknown_tool(
+                name, &names,
+            )));
         }
         if !args.is_object() {
             let got = match args {
@@ -832,6 +835,7 @@ impl Agent {
         mut sink: Option<&mut dyn FnMut(&AgentEvent)>,
     ) -> Result<Vec<AgentEvent>, CoreError> {
         self.session_id = ctx.session_id.clone();
+        self.compact_failed_at = None;
 
         self.refresh_tools();
         self.ensure_kit_bridge();
@@ -862,6 +866,7 @@ impl Agent {
         let mut turn_retries: u8 = 0;
 
         let mut retry_clock: Option<tokio::time::Instant> = None;
+        let mut stream_output: Option<tokio::time::Instant> = None;
         let mut last_retry_err: Option<String> = None;
 
         let mut overflow_recovery_attempted = false;
@@ -928,21 +933,6 @@ impl Agent {
                 .await;
             }
 
-            if self.prefix_rewrite_ok
-                && self.warm_cache_reported == Some(false)
-                && needs_soft_elide(self.estimate_tokens(), self.context_window)
-            {
-                let before = self.estimate_tokens();
-                let elided = self.soft_elide();
-                if elided > 0 {
-                    log::info!(
-                        target: "gray_agent",
-                        "soft elision: {elided} tool results stubbed, {before} -> {} tokens",
-                        self.estimate_tokens()
-                    );
-                }
-            }
-
             let media_pressure = self.media_pressure();
             if media_pressure == crate::agent_compact::MediaPressure::Stub {
                 let media_elided = self.elide_media_over_budget();
@@ -970,10 +960,20 @@ impl Agent {
                         self.compact_ceiling,
                     )
                 {
+                    let growth = self
+                        .compact_reserve
+                        .unwrap_or(crate::agent_compact::COMPACT_RESERVE_TOKENS);
+                    if self
+                        .compact_failed_at
+                        .is_some_and(|at| self.estimate_tokens() < at.saturating_add(growth))
+                    {
+                        break;
+                    }
                     let before = (self.estimate_tokens(), self.messages.len());
                     emit!(AgentEvent::Compacting);
                     match self.try_compact_pre_turn().await {
                         Ok(true) => {
+                            self.compact_failed_at = None;
                             let reason = self.ceiling_reason(before.0);
                             emit!(AgentEvent::compacted(
                                 before.0,
@@ -988,8 +988,31 @@ impl Agent {
                         }
                         Ok(false) => break,
                         Err(e) => {
+                            if matches!(e.class(), CoreError::Cancelled | CoreError::Auth(_)) {
+                                self.emit_turn_end(&billed).await;
+                                return Err(e);
+                            }
+                            let estimate = self.estimate_tokens();
+                            if self.context_window.is_none_or(|w| estimate < w) {
+                                log::warn!(
+                                    target: "gray_agent",
+                                    "compaction summary failed; continuing with the full history: {e}"
+                                );
+                                let why: String = e.to_string().chars().take(160).collect();
+                                emit!(AgentEvent::Notice {
+                                    message: format!(
+                                        "Could not summarize the earlier conversation ({why}); continuing with the full history."
+                                    ),
+                                });
+                                self.compact_failed_at = Some(estimate);
+                                break;
+                            }
+                            let window = self.context_window.unwrap_or_default();
+                            let err = CoreError::ContextOverflow(format!(
+                                "the request no longer fits the {window}-token context window and the summary failed ({e})"
+                            ));
                             self.emit_turn_end(&billed).await;
-                            return Err(e);
+                            return Err(err);
                         }
                     }
                 }
@@ -1142,17 +1165,21 @@ impl Agent {
                         }
                     };
 
-                    if matches!(
-                        next_event,
-                        Some(Ok(StreamEvent::TextDelta { .. }
-                            | StreamEvent::ThinkingDelta { .. }
-                            | StreamEvent::ToolCallDelta { .. }
-                            | StreamEvent::ToolCallDraft { .. }
-                            | StreamEvent::ToolRan { .. }
-                            | StreamEvent::ReasoningItem { .. }
-                            | StreamEvent::MessageComplete { .. }))
-                    ) {
+                    if matches!(next_event, Some(Ok(StreamEvent::MessageComplete { .. }))) {
                         retry_clock = None;
+                        stream_output = None;
+                    } else if stream_output.is_none()
+                        && matches!(
+                            next_event,
+                            Some(Ok(StreamEvent::TextDelta { .. }
+                                | StreamEvent::ThinkingDelta { .. }
+                                | StreamEvent::ToolCallDelta { .. }
+                                | StreamEvent::ToolCallDraft { .. }
+                                | StreamEvent::ToolRan { .. }
+                                | StreamEvent::ReasoningItem { .. }))
+                        )
+                    {
+                        stream_output = Some(tokio::time::Instant::now());
                     }
 
                     const MAX_EVENTS: usize = 500_000;
@@ -1429,6 +1456,11 @@ impl Agent {
                                 && let Some(delay) =
                                     turn_retry_wait(&e, turn_retries, self.retry_quota)
                             {
+                                if let Some(started) = stream_output.take()
+                                    && let Some(clock) = retry_clock.as_mut()
+                                {
+                                    *clock += started.elapsed();
+                                }
                                 let fresh_clock = provider_reset_hint(&e).is_some()
                                     || silent_stall(&e)
                                     || waits_out_rate_limit(&e.to_string());
@@ -1523,7 +1555,13 @@ impl Agent {
                                         jobs_note_due = true;
                                         continue 'turn;
                                     }
-                                    _ => {
+                                    other => {
+                                        if let Err(summary_err) = &other {
+                                            log::warn!(
+                                                target: "gray_agent",
+                                                "compaction during overflow recovery failed; history unchanged: {summary_err}"
+                                            );
+                                        }
                                         let err = terminal_error(e, turn_retries);
                                         self.emit_turn_end(&billed).await;
                                         return Err(err);
@@ -1540,6 +1578,7 @@ impl Agent {
 
             turn_retries = 0;
             retry_clock = None;
+            stream_output = None;
             last_retry_err = None;
             if usage.any() {
                 total_usage = usage;
@@ -1584,6 +1623,7 @@ impl Agent {
             if !text.is_empty() {
                 content.push(ContentBlock::Text { text });
             }
+            let mut invalid_args: std::collections::HashMap<String, String> = Default::default();
             for (index, call) in pending.iter().enumerate() {
                 let name = match call.name.as_ref() {
                     Some(n) if !n.trim().is_empty() => n.clone(),
@@ -1597,10 +1637,20 @@ impl Agent {
                     log::warn!(target: "gray_agent", "dropping tool call index {index} with empty id after fallback");
                     continue;
                 };
+                let (args, valid) = call.parsed_args();
+                if !valid {
+                    log::warn!(target: "gray_agent", "tool call '{name}' has malformed JSON arguments: {}", call.arguments.chars().take(200).collect::<String>());
+                    let message = crate::agent_tools::malformed_arguments_message(
+                        &self.tools,
+                        &name,
+                        stop_reason == StopReason::MaxTokens,
+                    );
+                    invalid_args.insert(id.clone(), message);
+                }
                 content.push(ContentBlock::ToolUse {
                     id,
                     name,
-                    args: call.parsed_args(),
+                    args,
                     thought_signature: call.thought_signature.clone().map(|signature| {
                         ThoughtSignature {
                             signature,
@@ -1700,9 +1750,12 @@ impl Agent {
             if stop_reason == StopReason::MaxTokens && !tool_uses.is_empty() {
                 for (id, name, args) in &tool_uses {
                     emit!(AgentEvent::tool_call_end(id.clone(), args.clone()));
-                    let content = format!(
-                        "Tool '{name}' was not executed: the response hit the output token limit, so its arguments may be truncated. Re-issue the tool call with complete arguments."
-                    );
+                    let content = match invalid_args.get(id) {
+                        Some(err) => err.clone(),
+                        None => format!(
+                            "Tool '{name}' was not executed: the response hit the output token limit, so its arguments may be truncated. Re-issue the tool call with complete arguments."
+                        ),
+                    };
                     emit!(AgentEvent::tool_result(id.clone(), content.clone(), true));
                     self.messages.push(Message {
                         role: Role::User,
@@ -1817,12 +1870,15 @@ impl Agent {
                         std::collections::HashMap::new();
                     let mut cancelled_at: Option<usize> = None;
                     for &idx in &idxs {
-                        let (_, name, args) = &tool_uses[idx];
+                        let (id, name, args) = &tool_uses[idx];
                         if ctx.cancel.is_cancelled() {
                             cancelled_at = Some(idx);
                             break;
                         }
-                        match self.preflight(&ctx, name, args).await {
+                        match match invalid_args.get(id) {
+                            Some(err) => Err(ToolOutput::error(err.clone())),
+                            None => self.preflight(&ctx, name, args).await,
+                        } {
                             Ok(effective_args) => ready.push((idx, name.clone(), effective_args)),
                             Err(err) => {
                                 inline_errors.insert(idx, err);
@@ -1956,7 +2012,10 @@ impl Agent {
 
                 emit!(AgentEvent::tool_call_end(id.clone(), args.clone()));
 
-                let effective_args = match self.preflight(&ctx, name, args).await {
+                let effective_args = match match invalid_args.get(id) {
+                    Some(err) => Err(ToolOutput::error(err.clone())),
+                    None => self.preflight(&ctx, name, args).await,
+                } {
                     Ok(effective_args) => effective_args,
                     Err(err) => {
                         emit!(AgentEvent::tool_result(

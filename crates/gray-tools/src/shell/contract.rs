@@ -44,6 +44,8 @@ pub struct View {
     pub total_lines: usize,
 
     pub has_cr: bool,
+    pub head_inside: bool,
+    pub tail_inside: bool,
 }
 
 pub struct PumpSummary {
