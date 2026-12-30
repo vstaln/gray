@@ -354,6 +354,7 @@ fn measured_table(text: &str, size: Pixels, cx: &App) -> Option<Pixels> {
     widest.map(gpui_kit::px)
 }
 
+const SPARE: f32 = 48.;
 const PIECE: usize = 3500;
 
 fn fenced<'a>(fence: Option<&'a str>, bare: &'a str) -> Option<&'a str> {
@@ -6374,14 +6375,20 @@ impl Gray {
             .flex_none()
             .w(px(width))
             .h_full()
-            .bg(ink.code.blend(ink.page.opacity(0.5)))
-            .when(right, |s| s.border_l(ink.edge))
-            .when(!right, |s| s.border_r(ink.edge))
-            .border_color(ink.line)
-            .child(motion::slid(
+            .child(motion::popped(
                 "pane-in",
-                v_flex().size_full().child(inner),
-                if right { 10. } else { -10. },
+                h_flex()
+                    .absolute()
+                    .top_0()
+                    .when(right, |s| s.left_0().border_l(ink.edge))
+                    .when(!right, |s| s.right_0().justify_end().border_r(ink.edge))
+                    .w(px(width + SPARE))
+                    .h_full()
+                    .bg(ink.code.blend(ink.page.opacity(0.5)))
+                    .border_color(ink.line)
+                    .child(v_flex().flex_none().w(px(width)).h_full().child(inner)),
+                width * 0.6,
+                right,
                 moves,
             ))
             .child(

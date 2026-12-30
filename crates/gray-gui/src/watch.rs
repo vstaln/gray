@@ -577,7 +577,8 @@ impl Gray {
     }
 
     pub fn live_pane(&mut self, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
-        if let Some((_, text)) = self.streaming_now() {
+        if let Some((label, text)) = self.streaming_now() {
+            let reading = label == "Responding";
             let text = text.to_string();
             let scroll = &self.watch.scroll;
             if scroll.offset().y <= -scroll.max_offset().y + px(24.) {
@@ -590,13 +591,14 @@ impl Gray {
                 .min_h_0()
                 .overflow_y_scroll()
                 .px(px(20.))
+                .pt(px(16.))
                 .pb(px(20.))
-                .child(div().flex_none().child(view::verbatim(
-                    ("live-stream", 0usize),
-                    "",
-                    &text,
-                    cx,
-                )))
+                .child(div().flex_none().child(match reading {
+                    true => view::markdown("live-reply", &text, cx).into_any_element(),
+                    false => {
+                        view::verbatim(("live-stream", 0usize), "", &text, cx).into_any_element()
+                    }
+                }))
                 .into_any_element();
         }
         let Some((key, tool)) = self.watched() else {

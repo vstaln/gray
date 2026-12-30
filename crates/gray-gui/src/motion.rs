@@ -9,6 +9,8 @@ use crate::theme::px;
 
 pub const QUICK: Duration = Duration::from_millis(140);
 pub const SOFT: Duration = Duration::from_millis(220);
+const POP: Duration = Duration::from_millis(340);
+const SPRING: f32 = 1.5;
 const BEAT: Duration = Duration::from_nanos(1_000_000_000 / 15);
 static BEGAN: LazyLock<Instant> = LazyLock::new(Instant::now);
 static STILL: AtomicBool = AtomicBool::new(false);
@@ -78,6 +80,25 @@ pub fn slid(
     panel.with_animation(id, arriving(SOFT), move |s, along| match moves {
         true => s.opacity(along).left(px(from * (1. - along))),
         false => s,
+    })
+}
+
+pub fn popped(
+    id: impl Into<ElementId>,
+    panel: impl IntoElement + Styled + 'static,
+    from: f32,
+    right: bool,
+    moves: bool,
+) -> impl IntoElement {
+    panel.with_animation(id, Animation::new(POP), move |s, along| {
+        if !moves {
+            return s;
+        }
+        let back = along - 1.;
+        let landed = 1. + (SPRING + 1.) * back.powi(3) + SPRING * back.powi(2);
+        let away = px(from * (1. - landed));
+        let s = s.opacity((along * 4.).min(1.));
+        if right { s.left(away) } else { s.right(away) }
     })
 }
 
