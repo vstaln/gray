@@ -6043,13 +6043,26 @@ impl Gray {
                 true => model,
                 false => format!("{model} on {provider}"),
             };
+            let stop = |lane: &Lane, name| model::Stop {
+                provider: lane.provider.clone(),
+                model: lane.model.clone(),
+                name,
+            };
+            let from = stop(&was, on(from, old.clone()));
+            let to = stop(&now, on(to, new.clone()));
+            let said = format!("Switched from {} to {}", from.name, to.name);
+            let before = conv.turns.iter().rev().find_map(|t| t.moved.as_ref());
+            let mut path = before.map(|m| m.path.clone()).unwrap_or_default();
+            path.retain(|s| {
+                [&from, &to]
+                    .iter()
+                    .all(|e| (&e.provider, &e.model) != (&s.provider, &s.model))
+            });
+            path.extend([from, to]);
             model::Moved {
-                said: format!(
-                    "Switched from {} to {}",
-                    on(from, old.clone()),
-                    on(to, new.clone())
-                ),
+                said,
                 cold: conv.usage.carried(),
+                path,
             }
         });
         if let Some(conv) = self.by_key(key) {

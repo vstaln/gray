@@ -3,6 +3,7 @@ use std::time::Instant;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui_kit::http_client::Url;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::app::IMAGES;
@@ -149,9 +150,17 @@ pub struct Turn {
     text_sealed: bool,
 }
 
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Stop {
+    pub provider: String,
+    pub model: String,
+    pub name: String,
+}
+
 pub struct Moved {
     pub said: String,
     pub cold: f64,
+    pub path: Vec<Stop>,
 }
 
 pub struct Hit {

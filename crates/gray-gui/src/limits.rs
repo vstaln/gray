@@ -164,7 +164,7 @@ pub fn note(turns: &mut [Turn], provider: &str) {
 pub fn moved(session: Option<&str>, turn: &Turn) {
     if let Some(moved) = &turn.moved {
         let mut saved: Vec<Value> = kept::load(KIND, session);
-        saved.push(json!({"at": turn.started, "moved": moved.said, "cold": moved.cold}));
+        saved.push(json!({"at": turn.started, "moved": moved.said, "cold": moved.cold, "path": moved.path}));
         kept::note(KIND, session, &saved);
     }
 }
@@ -198,6 +198,7 @@ pub fn restore(session: Option<&str>, turns: &mut [Turn]) {
                 turn.moved = Some(Moved {
                     said: said.to_string(),
                     cold: row["cold"].as_f64().unwrap_or_default(),
+                    path: serde_json::from_value(row["path"].clone()).unwrap_or_default(),
                 });
             }
             continue;

@@ -586,6 +586,15 @@ fn ruled(said: impl Into<SharedString>, ink: &Ink) -> AnyElement {
         .into_any_element()
 }
 
+fn stop(stop: &model::Stop, ink: &Ink) -> Div {
+    let brand = brands::serving(&stop.model, &stop.name, &stop.provider);
+    h_flex()
+        .flex_none()
+        .gap(px(6.))
+        .child(brands::logo(brand, 13., ink))
+        .child(stop.name.clone())
+}
+
 fn switched(moved: &model::Moved, ink: &Ink) -> AnyElement {
     let line = || div().flex_1().min_w(px(12.)).h(px(1.)).bg(ink.line);
     h_flex()
@@ -601,7 +610,20 @@ fn switched(moved: &model::Moved, ink: &Ink) -> AnyElement {
                 .min_w_0()
                 .items_center()
                 .text_center()
-                .child(moved.said.clone())
+                .child(match moved.path.split_last() {
+                    Some((to, from)) if !from.is_empty() => {
+                        let shown = &from[from.len().saturating_sub(3)..];
+                        h_flex()
+                            .flex_wrap()
+                            .justify_center()
+                            .gap(px(10.))
+                            .children(shown.iter().map(|s| stop(s, ink)))
+                            .child("→")
+                            .child(stop(to, ink).text_color(ink.text))
+                            .into_any_element()
+                    }
+                    _ => moved.said.clone().into_any_element(),
+                })
                 .when(moved.cold > 0., |s| {
                     s.child(div().text_color(ink.warn).child(format!(
                         "Up to {} tokens may need to be sent again",
