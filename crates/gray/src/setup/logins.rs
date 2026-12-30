@@ -1259,18 +1259,18 @@ fn sign_in_label(argv: &[String]) -> (String, bool) {
                 .filter_map(|row| row["label"].as_str().map(str::to_string))
                 .collect();
         }
-    } else if let Ok(text) = run(argv, &["account", "list"], LIST_TIMEOUT) {
-        if !text.trim().is_empty() {
-            supports = true;
-            for line in text.lines().skip(1) {
-                if let Some(word) = line
-                    .trim()
-                    .trim_start_matches('*')
-                    .split_whitespace()
-                    .next()
-                {
-                    taken.push(word.to_string());
-                }
+    } else if let Ok(text) = run(argv, &["account", "list"], LIST_TIMEOUT)
+        && !text.trim().is_empty()
+    {
+        supports = true;
+        for line in text.lines().skip(1) {
+            if let Some(word) = line
+                .trim()
+                .trim_start_matches('*')
+                .split_whitespace()
+                .next()
+            {
+                taken.push(word.to_string());
             }
         }
     }

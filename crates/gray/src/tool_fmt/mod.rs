@@ -639,10 +639,9 @@ pub fn danger_note(text: &str) -> Option<&'static str> {
                     .filter(|a| a.starts_with('-') && !a.starts_with("--"))
                     .flat_map(|a| a[1..].chars())
                     .collect();
-                let recursive = short.contains('r')
-                    || short.contains('R')
-                    || args.iter().any(|a| *a == "--recursive");
-                let force = short.contains('f') || args.iter().any(|a| *a == "--force");
+                let recursive =
+                    short.contains('r') || short.contains('R') || args.contains(&"--recursive");
+                let force = short.contains('f') || args.contains(&"--force");
                 if recursive && force {
                     return Some("deletes files recursively with force");
                 }
@@ -660,7 +659,7 @@ pub fn danger_note(text: &str) -> Option<&'static str> {
                 if args
                     .iter()
                     .any(|a| matches!(*a, "-r" | "-R" | "--recursive"))
-                    && args.iter().any(|a| *a == "777") =>
+                    && args.contains(&"777") =>
             {
                 return Some("opens a tree to everyone");
             }

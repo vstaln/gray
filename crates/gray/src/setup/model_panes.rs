@@ -131,11 +131,9 @@ fn draw_scrollbar(
     }
     let thumb_len = (h * visible / total).max(1).min(h);
     let max_top = total.saturating_sub(visible);
-    let start = if max_top == 0 {
-        0
-    } else {
-        top.min(max_top) * (h - thumb_len) / max_top
-    };
+    let start = (top.min(max_top) * (h - thumb_len))
+        .checked_div(max_top)
+        .unwrap_or(0);
     for i in 0..h {
         let (glyph, color) = if i >= start && i < start + thumb_len {
             ("┃", thumb)
@@ -970,7 +968,7 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
     let filter_w: usize = filter.iter().map(Span::width).sum();
     let head_w: usize = head.iter().map(Span::width).sum();
     let inner_w = inner.width as usize;
-    let show_filter = !v.filter.is_empty() || head_w + filter_w + 1 <= inner_w;
+    let show_filter = !v.filter.is_empty() || head_w + filter_w < inner_w;
     let head_room = if show_filter {
         inner_w.saturating_sub(filter_w + 1)
     } else {

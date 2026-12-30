@@ -219,7 +219,7 @@ pub fn load_saved_config_at(path: &Path) -> SavedConfig {
             let recovered = serde_json::from_str::<serde_json::Value>(&body)
                 .ok()
                 .and_then(|v| v.as_object().cloned())
-                .map(|obj| partial_saved_config(obj))
+                .map(partial_saved_config)
                 .unwrap_or_default();
             warn_bad_config(path, &e.to_string());
             recovered

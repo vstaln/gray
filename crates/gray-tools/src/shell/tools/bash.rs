@@ -314,7 +314,7 @@ impl BashTool {
 
         let cwd_report =
             std::env::temp_dir().join(format!("gray-cwd-{}.txt", uuid::Uuid::new_v4()));
-        let capture_ps = crate::shell::split::split_pipeline(&command).len() > 1
+        let capture_ps = crate::shell::split::split_pipeline(command.trim_end()).len() > 1
             && crate::shell::spawn::pipestatus_shell();
         let ps_report = capture_ps
             .then(|| std::env::temp_dir().join(format!("gray-ps-{}", uuid::Uuid::new_v4())));

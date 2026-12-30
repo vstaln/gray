@@ -1499,6 +1499,11 @@ async fn run_print_inner(
                 .map_err(map_err);
             continue;
         }
+        if empty && run_result.is_ok() {
+            let why = gray_core::error::EMPTY_REPLY.to_string();
+            run_result = Err(map_err(gray_core::error::CoreError::Provider(why)));
+            break;
+        }
         if let Err(error) = &run_result {
             observe_quota(&config.provider_id, error);
             if config.bare {

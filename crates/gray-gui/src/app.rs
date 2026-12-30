@@ -5829,7 +5829,7 @@ impl Gray {
                 tokens(amount)
             );
             if running {
-                about.push_str(" The switch takes effect after this turn.");
+                about.push_str(" The switch takes effect at the next step.");
             }
             alert
                 .confirm()
@@ -6180,6 +6180,10 @@ impl Gray {
         if self.undo_dismiss(window, cx) {
             return;
         }
+        if self.settings.is_some() && self.picker.is_none() && self.confirm.is_some() {
+            self.act(Act::Confirm(None), window, cx);
+            return;
+        }
         if self.picker.is_none() && self.renaming.is_none() && self.find_close(window, cx) {
             return;
         }
@@ -6242,8 +6246,6 @@ impl Gray {
             && self.settings.is_none()
             && browser.update(cx, |browser, cx| browser.escape(window, cx))
         {
-        } else if self.confirm.is_some() {
-            self.act(Act::Confirm(None), window, cx);
         } else if self.settings.is_some() {
             self.act(Act::Shut, window, cx);
         } else if !self.home && self.conv().warned.is_some() && self.cold(self.at).is_some() {
@@ -6290,8 +6292,23 @@ impl Gray {
             {
                 return;
             }
-            let row = json!({"type": "set_model", "effort": effort});
-            self.send(self.conv().key, "set_model", row, window, cx);
+            self.set_effort(key, effort, window, cx);
+        }
+    }
+
+    fn set_effort(
+        &mut self,
+        key: usize,
+        effort: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let row = json!({"type": "set_model", "effort": effort});
+        if self.send(key, "set_model", row, window, cx)
+            && let Some(conv) = self.by_key(key)
+        {
+            conv.effort = effort;
+            cx.notify();
         }
     }
 
@@ -6742,10 +6759,7 @@ impl Gray {
             Act::Model(provider, model) => {
                 self.choose_model_part(key, Act::Model(provider, model), retry_turn, window, cx)
             }
-            Act::Effort(effort) => {
-                let row = json!({"type": "set_model", "effort": effort});
-                self.send(key, "set_model", row, window, cx);
-            }
+            Act::Effort(effort) => self.set_effort(key, effort, window, cx),
             Act::Part(provider, slot, option) => self.choose_model_part(
                 key,
                 Act::Part(provider, slot, option),
@@ -6755,7 +6769,11 @@ impl Gray {
             ),
             Act::Fast(on) => {
                 let row = json!({"type": "set_model", "fast": on});
-                self.send(key, "set_model", row, window, cx);
+                if self.send(key, "set_model", row, window, cx)
+                    && let Some(conv) = self.by_key(key)
+                {
+                    conv.fast = on;
+                }
             }
             Act::Pick(kind) => return self.open_picker(kind, window, cx),
             Act::Sidebar => {
@@ -8019,7 +8037,7 @@ impl Gray {
         let multi = ask.question()["multi"] == true;
         let chosen = match &label {
             Some(label) => options.iter().position(|o| text_of(o, "label") == *label),
-            None => Some(ask.cursor).filter(|_| fills),
+            None => fills.then_some(ask.cursor),
         };
         let mut labels: Vec<String> = match label.or(first.filter(|_| fills)) {
             Some(label) => vec![label],

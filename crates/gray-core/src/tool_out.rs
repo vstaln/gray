@@ -106,8 +106,7 @@ fn cut(text: &str, max_lines: usize, max_bytes: usize, head_share: usize, shares
     let head_lines = max_lines * head_share / shares;
     let head_bytes = max_bytes * head_share / shares;
     let mut head_end = 0;
-    let mut head_kept = 0;
-    for piece in text.split_inclusive('\n') {
+    for (head_kept, piece) in text.split_inclusive('\n').enumerate() {
         if head_kept >= head_lines {
             break;
         }
@@ -118,13 +117,11 @@ fn cut(text: &str, max_lines: usize, max_bytes: usize, head_share: usize, shares
             break;
         }
         head_end += piece.len();
-        head_kept += 1;
     }
     let tail_lines = max_lines - head_lines;
     let tail_bytes = max_bytes - head_bytes;
     let mut tail_start = text.len();
-    let mut tail_kept = 0;
-    for piece in text.split_inclusive('\n').rev() {
+    for (tail_kept, piece) in text.split_inclusive('\n').rev().enumerate() {
         if tail_kept >= tail_lines {
             break;
         }
@@ -136,7 +133,6 @@ fn cut(text: &str, max_lines: usize, max_bytes: usize, head_share: usize, shares
             break;
         }
         tail_start -= piece.len();
-        tail_kept += 1;
     }
     if head_end >= tail_start {
         return text.to_string();

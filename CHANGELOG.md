@@ -186,6 +186,14 @@
 - **A plugin command that hangs can be stopped with Esc or Ctrl+C,** and its error names the plugin and the command.
 - **A chat's background process ends with it** after Gray is killed, instead of staying behind.
 
+- **A command that finished is no longer thrown away when the connection drops.** When a provider cut the stream right after a complete command, Gray used to retry the whole turn five times and then fail; it now runs the command.
+- **Switching model or effort during a turn takes effect at the next step,** instead of waiting for the turn to end. The Effort and Fast labels change as soon as you pick.
+- **A step that reads a picture shows its path** instead of an empty box.
+- **The logo fades evenly** as it appears and disappears. It was drawn as separate strokes, so the overlaps showed.
+- **Esc on a confirmation in Settings closes only the confirmation,** not the whole settings window.
+- **The hint under a permission question matches the option you are on.** Deny showed a scope hint even though it has no scopes.
+- **A pipeline that ends with a blank line reports its exit codes** like any other, so `false | true` explains which part failed.
+
 ### Removed
 - **Lean mode is no longer a setting.** It was already the default. `--lean` is still accepted and does nothing; the `lean` config field and `GRAY_LEAN` are ignored.
 - **Environment variables that duplicated a flag or config field, or that nothing used:** `GRAY_BASH_TIMEOUT_SECS`, `GRAY_CONTEXT_KEEP`, `GRAY_CONTEXT_RESERVE`, `GRAY_FAST`, `GRAY_MAX_COST_USD`, `GRAY_MAX_TURNS`, `GRAY_NO_RESUME`, `GRAY_NO_SPILL` and `GRAY_REASONING_REPLAY`.

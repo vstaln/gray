@@ -235,11 +235,11 @@ impl PtyPane {
     }
 
     pub(crate) fn open_link_once(&mut self) {
-        if let Some(url) = self.link() {
-            if self.opened_link.as_deref() != Some(url.as_str()) {
-                self.opened_link = Some(url.clone());
-                crate::util::open_in_browser(&url);
-            }
+        if let Some(url) = self.link()
+            && self.opened_link.as_deref() != Some(url.as_str())
+        {
+            self.opened_link = Some(url.clone());
+            crate::util::open_in_browser(&url);
         }
     }
 

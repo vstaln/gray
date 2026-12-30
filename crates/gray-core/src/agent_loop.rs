@@ -911,6 +911,8 @@ impl Agent {
                 self.surface_running_jobs(&ctx);
             }
 
+            self.switch_during(std::time::Duration::ZERO, &ctx).await;
+
             if let Some(steer) = self.steer.clone() {
                 for _ in 0..STEERS_PER_STEP {
                     let Some(steer) = steer() else {
