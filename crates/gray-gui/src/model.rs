@@ -3,6 +3,7 @@ use std::time::Instant;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui_kit::http_client::Url;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::app::IMAGES;
@@ -149,9 +150,32 @@ pub struct Turn {
     text_sealed: bool,
 }
 
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Stop {
+    pub provider: String,
+    pub model: String,
+    pub name: String,
+    #[serde(default)]
+    pub level: String,
+}
+
+impl Stop {
+    pub fn tuned(&self, to: &Self) -> bool {
+        (&self.provider, &self.model) == (&to.provider, &to.model) && self.level != to.level
+    }
+
+    pub fn pace(&self) -> &str {
+        match self.level.as_str() {
+            "" => "Standard",
+            level => level,
+        }
+    }
+}
+
 pub struct Moved {
     pub said: String,
     pub cold: f64,
+    pub path: Vec<Stop>,
 }
 
 pub struct Hit {
