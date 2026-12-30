@@ -871,20 +871,6 @@ pub fn format_tool_call_lines(
             }
         }
     };
-    let mut head = head;
-    if name == "bash"
-        && let Some(note) = args
-            .get("command")
-            .and_then(|v| v.as_str())
-            .and_then(danger_note)
-    {
-        head.spans.push(Span::styled(
-            format!(" \u{b7} \u{26a0} {note}"),
-            Style::default()
-                .fg(crate::theme::theme().error)
-                .add_modifier(Modifier::BOLD),
-        ));
-    }
     vec![head]
 }
 

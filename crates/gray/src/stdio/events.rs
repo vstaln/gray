@@ -250,14 +250,6 @@ pub(crate) fn on_agent_event(
             } else {
                 entry.name.clone()
             };
-            if name == "bash"
-                && let Some(note) = args
-                    .get("command")
-                    .and_then(|c| c.as_str())
-                    .and_then(crate::tool_fmt::danger_note)
-            {
-                emit_say("warn", &format!("\u{26a0} {note}"));
-            }
             let (name, args) = super::history::tool_call_view(&name, args);
             emit(
                 Event::ToolCall,
