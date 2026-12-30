@@ -212,16 +212,53 @@ pub(crate) async fn run_prompt_turn(
         }
     }
 
+    let switch_config = std::sync::Arc::new(std::sync::Mutex::new(config.clone()));
     if let Some(ag) = agent.as_mut() {
         let steer_tui = tui_stream.clone();
         let steer_sid = session_state
             .as_ref()
             .map(|s| s.session_id.as_str().to_string());
+        let steer_cwd = cwd.to_path_buf();
         ag.set_steer(std::sync::Arc::new(move || {
-            crate::stdio::take_steer()
+            let (text, images) = crate::stdio::take_steer()
                 .or_else(|| steer_queued_input(steer_tui.as_ref()))
                 .or_else(|| steer_direct_send(steer_tui.as_ref(), steer_sid.as_deref()))
-                .or_else(|| steer_inbox(steer_tui.as_ref(), steer_sid.as_deref()))
+                .or_else(|| steer_inbox(steer_tui.as_ref(), steer_sid.as_deref()))?;
+            Some(steer_message(text, images, &steer_cwd))
+        }));
+        let switch_cfg = switch_config.clone();
+        let switch_cwd = cwd.to_path_buf();
+        let switch_sid = session_state
+            .as_ref()
+            .map(|s| s.session_id.as_str().to_string());
+        ag.set_switch_hook(std::sync::Arc::new(move || {
+            let shared = switch_cfg.clone();
+            let cwd = switch_cwd.clone();
+            let sid = switch_sid.clone();
+            Box::pin(async move {
+                let pending = crate::stdio::take_switches();
+                if pending.is_empty() {
+                    return None;
+                }
+                let mut swap = None;
+                for v in pending {
+                    let id = v.get("id").cloned().unwrap_or(serde_json::Value::Null);
+                    let mut cfg = shared.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    let fresh = crate::stdio::requests::apply_model_request(
+                        &mut cfg,
+                        &cwd,
+                        sid.as_deref(),
+                        &v,
+                        &id,
+                    )
+                    .await;
+                    if let Some(fresh) = fresh {
+                        *shared.lock().unwrap_or_else(|e| e.into_inner()) = cfg;
+                        swap = Some(fresh.model_swap());
+                    }
+                }
+                swap
+            })
         }));
         let out_tui = tui_stream.clone();
         ag.set_tool_output_hook(Some(std::sync::Arc::new(move |id: &str, chunk: &[u8]| {
@@ -239,6 +276,16 @@ pub(crate) async fn run_prompt_turn(
     let agent = agent_slot.as_mut().expect("agent built above");
     let turn_cancel = super::TurnCancel::arm();
     let cancel = turn_cancel.token();
+    let wall_hit = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let wall_timer = config.max_wall_secs.map(|max| {
+        let cancel = cancel.clone();
+        let hit = wall_hit.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(max)).await;
+            hit.store(true, std::sync::atomic::Ordering::Relaxed);
+            cancel.cancel();
+        })
+    });
 
     let _turn_in_flight = super::mark_turn_in_flight();
     crate::term_signals::turn_start(cwd);
@@ -249,23 +296,7 @@ pub(crate) async fn run_prompt_turn(
         .as_deref()
         .and_then(|sid| crate::session_mailbox::watch_stop(sid, cancel.clone()));
     let mut images = std::mem::take(&mut *pending_images);
-
-    let link_scan: String = {
-        let mut s = String::with_capacity(prompt_text.len());
-        let mut last = 0usize;
-        for (range, _) in super::attachments::attachment_markers(&prompt_text) {
-            s.push_str(&prompt_text[last..range.start]);
-            last = range.end;
-        }
-        s.push_str(&prompt_text[last..]);
-        s
-    };
-    for p in super::attachments::extract_inline_image_paths(&link_scan, cwd) {
-        if !images.contains(&p) {
-            images.push(p);
-        }
-    }
-    let user_msg = build_user_message_with_attachments(&prompt_text, &images);
+    let user_msg = prompt_message(&prompt_text, &mut images, cwd);
     let user_msg_for_retry = user_msg.clone();
     let mut initial_count = agent.messages().len();
 
@@ -296,7 +327,7 @@ pub(crate) async fn run_prompt_turn(
             hooks: agent.hooks().to_vec(),
         });
     let key_watcher = {
-        if crate::stdio::is_active() {
+        if !interactive || crate::stdio::is_active() {
             tokio::task::spawn_blocking(|| {})
         } else {
             key_watcher::spawn_key_watcher_with_typing(
@@ -351,15 +382,20 @@ pub(crate) async fn run_prompt_turn(
     let checkpointed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(initial_count));
     let checkpoint_failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let saved_revision = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(history_revision));
-    if let Some(state) = session_state.as_ref().filter(|s| !s.full_save_pending) {
+    let pending_save = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+        session_state.as_ref().is_some_and(|s| s.full_save_pending),
+    ));
+    if let Some(state) = session_state.as_ref() {
+        let pending = pending_save.clone();
         let store = std::sync::Arc::new(state.store.clone());
         let sid = state.session_id.clone();
         let (done, failed) = (checkpointed.clone(), checkpoint_failed.clone());
         let saved = saved_revision.clone();
         agent.set_checkpoint(Some(std::sync::Arc::new(
-            move |msgs: &[Message], rev: u64| {
+            move |msgs: &[Message], rev: u64, context: Option<usize>, replayed: usize| {
                 use std::sync::atomic::Ordering::Relaxed;
-                let rewritten = rev != saved.load(Relaxed);
+                let compacted = rev != saved.load(Relaxed);
+                let rewritten = pending.load(Relaxed) || compacted;
                 let from = if rewritten { 0 } else { done.load(Relaxed) };
                 let fresh = if !failed.load(Relaxed) && from <= msgs.len() {
                     msgs[from..].to_vec()
@@ -367,6 +403,7 @@ pub(crate) async fn run_prompt_turn(
                     Vec::new()
                 };
                 let saved = saved.clone();
+                let pending = pending.clone();
                 let (store, sid, done, failed) =
                     (store.clone(), sid.clone(), done.clone(), failed.clone());
                 Box::pin(async move {
@@ -374,16 +411,22 @@ pub(crate) async fn run_prompt_turn(
                         if failed.load(Relaxed) {
                             return;
                         }
-                        match store.append_compaction_replacement(&sid, &fresh).await {
+                        let replayed = if compacted {
+                            replayed
+                        } else {
+                            done.load(Relaxed)
+                        };
+                        match store.append_replacement(&sid, &fresh, replayed).await {
                             Ok(()) => {
                                 done.store(fresh.len(), Relaxed);
                                 saved.store(rev, Relaxed);
+                                pending.store(false, Relaxed);
                             }
                             Err(_) => failed.store(true, Relaxed),
                         }
                         return;
                     }
-                    match store.append_many(&sid, &fresh).await {
+                    match store.append_many(&sid, &fresh, context).await {
                         Ok(()) => {
                             done.fetch_add(fresh.len(), Relaxed);
                         }
@@ -399,7 +442,7 @@ pub(crate) async fn run_prompt_turn(
     let wire_model = crate::setup::wire_model_for(config)
         .unwrap_or_else(|| config.model.clone().unwrap_or_default());
     if let Some(state) = session_state.as_ref() {
-        super::session::freeze_system_prompt(agent, state);
+        super::session::freeze_system_prompt(agent, state, config);
         super::session::wire_prefix_fingerprint(agent, state);
         super::session::trim_if_cold(agent, state);
     }
@@ -480,6 +523,14 @@ pub(crate) async fn run_prompt_turn(
             run_streaming_cancellable(agent, user_msg_for_retry, ctx2, &cancel, &mut on_event2)
                 .await;
     }
+    if let Some(timer) = wall_timer.as_ref() {
+        timer.abort();
+    }
+    *config = switch_config
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    crate::host::set_live_provider(Some(agent.provider_handle()));
     turn_cancel.release();
     agent.set_checkpoint(None);
     let changed = match snapshot_start {
@@ -490,11 +541,11 @@ pub(crate) async fn run_prompt_turn(
     };
     let settled = matches!(&run_result, Ok(_) | Err(CoreError::Cancelled));
 
-    if checkpoint_failed.load(std::sync::atomic::Ordering::Relaxed) {
-        if let Some(state) = session_state.as_mut() {
-            state.full_save_pending = true;
-        }
-    } else {
+    let failed = checkpoint_failed.load(std::sync::atomic::Ordering::Relaxed);
+    if let Some(state) = session_state.as_mut() {
+        state.full_save_pending = failed || pending_save.load(std::sync::atomic::Ordering::Relaxed);
+    }
+    if !failed {
         let done = checkpointed.load(std::sync::atomic::Ordering::Relaxed);
         initial_count = match saved_revision.load(std::sync::atomic::Ordering::Relaxed) {
             rev if rev == history_revision => initial_count.max(done),
@@ -504,7 +555,7 @@ pub(crate) async fn run_prompt_turn(
 
     watch_stop.store(true, std::sync::atomic::Ordering::Relaxed);
     let run_returned = std::time::Instant::now();
-    let _ = key_watcher.await;
+    key_watcher::stop_watcher(key_watcher).await;
     slow_turn_end_step("key watcher stop", run_returned);
     if turn_duration_ms.is_none() {
         turn_duration_ms = Some(turn_start.elapsed().as_millis().min(u128::from(u64::MAX)) as u64);
@@ -569,6 +620,15 @@ pub(crate) async fn run_prompt_turn(
             } else {
                 mark_turn_ended(&*session_state);
             }
+            let wall_note = wall_hit
+                .load(std::sync::atomic::Ordering::Relaxed)
+                .then_some(config.max_wall_secs)
+                .flatten()
+                .map(|max| {
+                    format!(
+                        "max wall time {max}s reached — stopping (raise with --max-wall-secs SECS)"
+                    )
+                });
             if interactive {
                 if let Some((shared, _)) = tui {
                     let mut t = shared.lock().expect("tui lock");
@@ -578,9 +638,15 @@ pub(crate) async fn run_prompt_turn(
 
                     t.ensure_gap();
                     t.push_dim(INTERRUPTED_NOTICE.to_string());
+                    if let Some(note) = &wall_note {
+                        t.push_dim(format!("  {note}"));
+                    }
                 }
             } else if !crate::stdio::is_active() {
                 say(None, "(interrupted — press Enter to continue)");
+            }
+            if !interactive && let Some(note) = &wall_note {
+                say(None, note);
             }
         }
         Err(e) => {
@@ -596,7 +662,12 @@ pub(crate) async fn run_prompt_turn(
             )
             .await;
             mark_turn_cut(&*session_state);
-            let msg = format_core_error(&e, &config.base_url);
+            let surface = match interactive && tui.is_some() {
+                true => crate::repl::format::ErrorSurface::Terminal,
+                false if crate::stdio::is_active() => crate::repl::format::ErrorSurface::Gui,
+                false => crate::repl::format::ErrorSurface::Terminal,
+            };
+            let msg = crate::repl::format::format_core_error_for(&e, &config.base_url, surface);
             if let gray_core::error::CoreError::Quota { message, resets_in } = e.class() {
                 crate::usage_cache::note_quota(&config.provider_id, message, *resets_in);
                 limited = true;
@@ -636,6 +707,7 @@ pub(crate) async fn run_prompt_turn(
                     t.flush_markdown();
                     t.ensure_gap();
 
+                    t.mark_turn_failed();
                     t.push_error(&msg);
                     if matches!(e.class(), CoreError::Quota { .. }) {
                         t.push_dim(
@@ -740,6 +812,43 @@ fn changed_line(files: &[String]) -> Option<String> {
     Some(line)
 }
 
+fn prompt_message(
+    text: &str,
+    images: &mut Vec<std::path::PathBuf>,
+    cwd: &std::path::Path,
+) -> Message {
+    let link_scan: String = {
+        let mut s = String::with_capacity(text.len());
+        let mut last = 0usize;
+        for (range, _) in super::attachments::attachment_markers(text) {
+            s.push_str(&text[last..range.start]);
+            last = range.end;
+        }
+        s.push_str(&text[last..]);
+        s
+    };
+    for p in super::attachments::extract_inline_image_paths(&link_scan, cwd) {
+        if !images.contains(&p) {
+            images.push(p);
+        }
+    }
+    build_user_message_with_attachments(text, images)
+}
+
+fn steer_message(
+    text: String,
+    mut images: Vec<std::path::PathBuf>,
+    cwd: &std::path::Path,
+) -> gray_core::agent::Steer {
+    let message = prompt_message(&text, &mut images, cwd);
+    let attachments = images.iter().map(|p| p.display().to_string()).collect();
+    gray_core::agent::Steer {
+        text,
+        attachments,
+        message,
+    }
+}
+
 pub(crate) fn drain_queued_input(
     tui: &Option<(
         crate::composer::SharedTui,
@@ -784,17 +893,17 @@ fn pop_actionable(
 
 fn take_steerable(
     queued: &mut std::collections::VecDeque<(String, Vec<std::path::PathBuf>)>,
-) -> Option<String> {
+) -> Option<(String, Vec<std::path::PathBuf>)> {
     loop {
-        let (text, images) = queued.front()?;
+        let (text, _) = queued.front()?;
         let command =
             text.starts_with('/') && !crate::composer::transcript::is_command_prompt(text);
-        if !images.is_empty() || command {
+        if command {
             return None;
         }
-        let (text, _) = queued.pop_front().expect("front checked above");
-        if !crate::tui::sanitize_user_text(&text).trim().is_empty() {
-            return Some(text);
+        let (text, images) = queued.pop_front().expect("front checked above");
+        if !crate::tui::sanitize_user_text(&text).trim().is_empty() || !images.is_empty() {
+            return Some((text, images));
         }
     }
 }
@@ -802,7 +911,7 @@ fn take_steerable(
 fn steer_direct_send(
     tui: Option<&crate::composer::SharedTui>,
     sid: Option<&str>,
-) -> Option<String> {
+) -> Option<(String, Vec<std::path::PathBuf>)> {
     let home = crate::setup::gray_home().ok()?;
     let sid = sid?;
     let msg = crate::session_send::claim_steerable(&home, sid);
@@ -826,14 +935,22 @@ fn steer_direct_send(
             let text = crate::session_send::prompt_for(&msg.from, &msg.text);
             t.flush_markdown();
             t.end_thinking();
-            t.push_user_prompt(&text, &[], true);
+            t.push_user_prompt(&text, &msg.attachments, true);
             let _ = t.draw();
         }
     }
-    msg.map(|m| crate::session_send::prompt_for(&m.from, &m.text))
+    msg.map(|m| {
+        (
+            crate::session_send::prompt_for(&m.from, &m.text),
+            m.attachments,
+        )
+    })
 }
 
-fn steer_inbox(tui: Option<&crate::composer::SharedTui>, sid: Option<&str>) -> Option<String> {
+fn steer_inbox(
+    tui: Option<&crate::composer::SharedTui>,
+    sid: Option<&str>,
+) -> Option<(String, Vec<std::path::PathBuf>)> {
     let home = crate::setup::gray_home().ok()?;
     let delivered = crate::session_mailbox::drain_session_inbox(&home, sid?);
     if delivered.is_empty() {
@@ -877,21 +994,24 @@ fn steer_inbox(tui: Option<&crate::composer::SharedTui>, sid: Option<&str>) -> O
     if let Some(shared) = tui {
         let _ = shared.lock().expect("tui lock").draw();
     }
-    Some(
+    Some((
         delivered
             .into_iter()
             .map(|d| d.prompt)
             .collect::<Vec<_>>()
             .join("\n\n"),
-    )
+        Vec::new(),
+    ))
 }
 
-fn steer_queued_input(tui: Option<&crate::composer::SharedTui>) -> Option<String> {
+fn steer_queued_input(
+    tui: Option<&crate::composer::SharedTui>,
+) -> Option<(String, Vec<std::path::PathBuf>)> {
     let mut t = tui?.lock().expect("tui lock");
-    let text = take_steerable(&mut t.queued_inputs)?;
+    let (text, images) = take_steerable(&mut t.queued_inputs)?;
     t.flush_markdown();
     t.end_thinking();
-    t.push_user_prompt(&text, &[], true);
+    t.push_user_prompt(&text, &images, true);
     let _ = t.draw();
-    Some(text)
+    Some((text, images))
 }

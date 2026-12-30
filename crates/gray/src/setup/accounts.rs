@@ -74,6 +74,13 @@ fn account(provider: &str, row: &Value, serving: bool, usage: Option<&Value>) ->
         }
         failed = text(&found["error"]);
     }
+    let limits: Vec<Value> = match serving {
+        true => usage_cache::free_limits(provider)
+            .into_iter()
+            .map(|(label, at)| json!({"label": label, "resets_at": at}))
+            .collect(),
+        false => Vec::new(),
+    };
     let cooling = row["cooling"] == true;
     let partly_cooling = row["cooldowns"].as_object().is_some_and(|c| !c.is_empty());
     let spent = windows
@@ -100,6 +107,7 @@ fn account(provider: &str, row: &Value, serving: bool, usage: Option<&Value>) ->
         "signed_out": row["health"]["state"] == "signed_out",
         "error": error,
         "windows": windows,
+        "limits": limits,
         "checked_at": checked,
     }))
 }

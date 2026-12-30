@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-use crate::http::{read_request, write_json};
+use crate::http::{read_request, refuse, write_json};
 
 const HEADER_GRACE: Duration = Duration::from_secs(20);
 const KEEPALIVE: Duration = Duration::from_secs(15);
@@ -92,16 +92,6 @@ fn serve(listener: TcpListener, intents: Intents, bearer: String, used: Arc<Atom
         let Ok(mut s) = stream else { continue };
         handle_conn(&mut s, &intents, &bearer, &used);
     }
-}
-
-fn refuse(s: &mut std::net::TcpStream, code: u16, message: &str) {
-    let kind = if code < 500 {
-        "invalid_request_error"
-    } else {
-        "server_error"
-    };
-    let body = json!({"type": "error", "error": {"type": kind, "message": message}});
-    write_json(s, code, body.to_string().as_bytes());
 }
 
 fn handle_conn(

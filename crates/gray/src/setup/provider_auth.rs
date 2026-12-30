@@ -51,7 +51,11 @@ pub(crate) async fn run_plugin_login(
         verification_uri: operation.verification_uri.clone(),
     });
 
-    crate::util::open_in_browser(&operation.verification_uri);
+    let mut opened_uri = None;
+    if !operation.verification_uri.trim().is_empty() {
+        crate::util::open_in_browser(&operation.verification_uri);
+        opened_uri = Some(operation.verification_uri.clone());
+    }
 
     let mut delay = std::time::Duration::from_millis(1_000);
     loop {
@@ -69,7 +73,16 @@ pub(crate) async fn run_plugin_login(
             return Ok(());
         }
         match rpc.auth_poll(&operation.operation_id).await {
-            Ok(gray_plugin::ProviderAuthPoll::Pending { retry_after_ms }) => {
+            Ok(gray_plugin::ProviderAuthPoll::Pending {
+                retry_after_ms,
+                verification_uri,
+            }) => {
+                if let Some(uri) = verification_uri
+                    && opened_uri.as_deref() != Some(uri.as_str())
+                {
+                    crate::util::open_in_browser(&uri);
+                    opened_uri = Some(uri);
+                }
                 delay = std::time::Duration::from_millis(
                     retry_after_ms.unwrap_or(2_000).clamp(200, 10_000),
                 );
@@ -269,6 +282,8 @@ fn activate_plugin_connection_at(
     saved.model = config.model.clone();
 
     apply_connection_effort(config, &mut saved);
+    config.fast_mode = saved.fast_for(&crate::setup::context::limits_key(config));
+    crate::setup::context::apply_model_limits(config, &saved);
     crate::config::export_provider_env(config);
     save_saved_config_at(path, &saved)
 }
@@ -290,8 +305,8 @@ pub(crate) fn save_provider(config: &Config, saved: &mut SavedConfig) {
         return;
     }
     saved.base_url = Some(config.base_url.clone());
-    saved.api_key = config.api_key.clone().filter(|_| !plugin);
-    saved.auth_mode = saved.api_key.is_some().then(|| AUTH_MODE_API_KEY.into());
+    saved.api_key = None;
+    saved.auth_mode = (!plugin && config.api_key.is_some()).then(|| AUTH_MODE_API_KEY.into());
     saved.provider_id = config.provider_id.clone();
     saved.credential_source = config.credential_source.clone();
     saved.auth_ref = config.auth_ref.clone();
@@ -334,7 +349,7 @@ pub(crate) fn connect_saved_key_at(
     config.base_url = base_url.to_string();
     config.api_key = Some(key.to_string());
     saved.base_url = Some(config.base_url.clone());
-    saved.api_key = config.api_key.clone();
+    saved.api_key = None;
     saved.auth_mode = Some(AUTH_MODE_API_KEY.into());
     clear_plugin_identity(config, &mut saved);
     if is_switching {
@@ -387,6 +402,8 @@ pub(crate) fn adopt_connection_effort(config: &mut Config) {
         .ok();
     let mut saved = load_saved_config_at(&path);
     apply_connection_effort(config, &mut saved);
+    config.fast_mode = saved.fast_for(&crate::setup::context::limits_key(config));
+    crate::setup::context::apply_model_limits(config, &saved);
     if let Err(e) = save_saved_config_at(&path, &saved) {
         log::warn!("cannot save {} ({e:#})", path.display());
     }

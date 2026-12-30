@@ -50,7 +50,7 @@ pub(super) fn record_turn_state(key: Option<&str>, response_headers: &HeaderMap)
 }
 
 pub(super) fn send_stage_retryable(err: &reqwest::Error) -> bool {
-    err.is_connect() || err.is_request()
+    err.is_connect() || (err.is_request() && !err.is_timeout())
 }
 
 pub(super) async fn send_with_retries(
@@ -98,7 +98,23 @@ pub(super) async fn send_json_once(
             let status = res.status();
             if status.is_success() {
                 record_turn_state(sticky_key, res.headers());
-                return Ok(res);
+                let json = res
+                    .headers()
+                    .get(CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok())
+                    .is_some_and(|v| v.starts_with("application/json"));
+                if !json {
+                    return Ok(res);
+                }
+                let text = res.text().await.unwrap_or_default();
+                let said = match serde_json::from_str::<serde_json::Value>(&text) {
+                    Ok(body) if !body["error"].is_null() => super::dynamic::stream_failure(
+                        &body,
+                        error_body_message(&text).unwrap_or(text),
+                    ),
+                    _ => ProviderError::Stream("the reply was not a stream".into()),
+                };
+                return Err((said, None, 0));
             }
             let retry_after = parse_retry_after(res.headers());
             let cf_ray = res
@@ -259,8 +275,17 @@ impl Drop for FinishedBody {
 }
 
 pub(crate) fn response_events(response: reqwest::Response) -> RawEventStream {
+    let mut at_start = true;
+    let body = response.bytes_stream().map(move |chunk| {
+        let mut chunk = chunk?;
+        while at_start && chunk.starts_with(b"\xEF\xBB\xBF") {
+            chunk = chunk.slice(3..);
+        }
+        at_start &= chunk.is_empty();
+        Ok(chunk)
+    });
     FinishedBody {
-        body: Some(response.bytes_stream().eventsource().boxed()),
+        body: Some(body.eventsource().boxed()),
         last_event_seen: false,
     }
     .boxed()

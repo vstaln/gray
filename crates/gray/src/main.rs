@@ -152,7 +152,9 @@ async fn run() -> anyhow::Result<()> {
             argv.push(w.to_string());
         }
         argv.extend(["--".into(), session.clone(), text.clone()]);
-        return gray::plugin_cli::forward(&gray::plugin_cli::home()?, "gateway", &argv).await;
+        return gray::plugin_cli::forward(&gray::plugin_cli::home()?, "gateway", &argv)
+            .await
+            .map_err(|e| gray::plugin_cli::missing_plugin_for(e, "send"));
     }
 
     if let Some(gray::Commands::Read {
@@ -173,7 +175,9 @@ async fn run() -> anyhow::Result<()> {
         if let Some(id) = session {
             argv.extend(["--".into(), id.clone()]);
         }
-        return gray::plugin_cli::forward(&gray::plugin_cli::home()?, "gateway", &argv).await;
+        return gray::plugin_cli::forward(&gray::plugin_cli::home()?, "gateway", &argv)
+            .await
+            .map_err(|e| gray::plugin_cli::missing_plugin_for(e, "read"));
     }
 
     if let Some(gray::Commands::Kit { args }) = &cli.command {
@@ -216,12 +220,22 @@ async fn run() -> anyhow::Result<()> {
     };
 
     let borrows = gray::config::borrows(&cli);
+    let model_given = borrows || cli.model.is_some() || std::env::var_os("GRAY_MODEL").is_some();
+    let pinned_model = cli
+        .model
+        .clone()
+        .filter(|m| !m.trim().is_empty())
+        .or_else(|| {
+            std::env::var("GRAY_MODEL")
+                .ok()
+                .filter(|m| !m.trim().is_empty())
+        });
     let mut config = Config::resolve(&cli)?;
     if let Some(provider) = cli.provider.as_deref()
         && let Err(e) = gray::setup::select_cli_provider(
             &mut config,
             provider,
-            cli.model.as_deref(),
+            pinned_model.as_deref(),
             cli.model_parts.is_some() || std::env::var_os("GRAY_MODEL_PARTS").is_some(),
         )
     {
@@ -257,11 +271,13 @@ async fn run() -> anyhow::Result<()> {
             }
         }
     }
+    gray::setup::context::hold_limits(cli.context_window.is_some(), cli.compact_at.is_some());
     gray::setup::set_user_context_window(config.context_window);
     gray::setup::set_user_reserve_tokens(config.context_reserve);
     gray::setup::set_user_keep_recent_tokens(config.context_keep);
 
     if cli.stdio {
+        gray::update::auto::spawn_background(config.bare);
         let resume_last = cli.continue_last || matches!(&cli.resume, Some(None));
         let session_arg = cli
             .resume
@@ -272,6 +288,7 @@ async fn run() -> anyhow::Result<()> {
             &mut config,
             resume_last,
             session_arg,
+            model_given,
         ))
         .await;
         exit_after_print(result);
@@ -346,7 +363,9 @@ async fn run() -> anyhow::Result<()> {
                 eprintln!("gray: -p needs a prompt argument or piped stdin");
                 std::process::exit(2);
             }
-            piped = std::io::read_to_string(std::io::stdin())?;
+            let mut bytes = Vec::new();
+            std::io::stdin().read_to_end(&mut bytes)?;
+            piped = gray_core::paths::decode_text(&bytes)?;
             piped.as_str()
         } else {
             prompt
@@ -355,6 +374,21 @@ async fn run() -> anyhow::Result<()> {
             eprintln!("gray: -p got an empty prompt");
             std::process::exit(2);
         }
+        let prompt = match gray::parse_command(prompt) {
+            gray::ReplCommand::Prompt(expanded) => expanded,
+            gray::ReplCommand::Empty => {
+                eprintln!("gray: -p got an empty prompt");
+                std::process::exit(2);
+            }
+            _ => {
+                let word = prompt.split_whitespace().next().unwrap_or(prompt);
+                eprintln!(
+                    "gray: `{word}` is a slash command — it only runs in an interactive session; start `gray` and type it there"
+                );
+                std::process::exit(2);
+            }
+        };
+        let prompt = prompt.as_str();
         let limits = gray::print::PrintLimits {
             max_requests: cli.max_requests,
             input_price: cli.input_price,
@@ -668,9 +702,10 @@ async fn run_sessions(cmd: gray::SessionsCmd) -> anyhow::Result<()> {
                     })
                     .unwrap_or_default();
                 let text = s
-                    .last_user_text
+                    .title
                     .as_deref()
                     .or(s.first_user_text.as_deref())
+                    .or(s.last_user_text.as_deref())
                     .unwrap_or("");
                 let text: String = text
                     .split_whitespace()

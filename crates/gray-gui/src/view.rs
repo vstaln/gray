@@ -4,9 +4,9 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use gpui_kit::base::{TextViewMotion, TextViewStyle};
+use gpui_kit::base::{SelectableText, TextViewMotion, TextViewStyle};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::diff::{Diff, DiffChangeIndicator};
 use gpui_kit::component::input::{Input, MoveDown, MoveLeft, MoveRight, MoveUp, Textarea};
@@ -19,6 +19,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::leaves::SEARCH;
+use crate::motion::{self, risen};
 use crate::remote;
 use crate::snooze;
 use crate::theme::{px, scale};
@@ -27,8 +28,8 @@ use serde_json::{Value, json};
 
 use crate::actions;
 use crate::app::{
-    self, Act, Conv, Gray, Kinds, NARROW, NO_MODEL, PANE, Prompt, RECENT, ROWS_SHOWN, Resend,
-    SIDEBAR, Side, TIGHT, effort_name, folder_name, home, sidebar_width,
+    self, Act, Conv, Gray, Kinds, MIXED, NARROW, NO_MODEL, PANE, Prompt, RECENT, ROWS_SHOWN,
+    Resend, SIDEBAR, Side, TIGHT, effort_name, folder_name, home, sidebar_width,
 };
 use crate::aside;
 use crate::brands;
@@ -179,6 +180,7 @@ fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, cwd: Option<&Path>, 
     }
     let style = reading(&ink, cx)
         .with_paragraph_gap(rems(1.))
+        .with_image_room(gpui_kit::size(px(ink.pictures.0), px(ink.pictures.1)))
         .with_heading(move |level| {
             let size = heads[usize::from(level.clamp(1, 4)) - 1];
             StyleRefinement::default().text_size(size)
@@ -352,6 +354,7 @@ fn measured_table(text: &str, size: Pixels, cx: &App) -> Option<Pixels> {
     widest.map(gpui_kit::px)
 }
 
+const SPARE: f32 = 48.;
 const PIECE: usize = 3500;
 
 fn fenced<'a>(fence: Option<&'a str>, bare: &'a str) -> Option<&'a str> {
@@ -428,6 +431,34 @@ fn card(id: ElementId, text: &str, ink: &Ink, cx: &App) -> Div {
         .child(prose(id, &body.join("\n"), ink.mute, None, cx))
 }
 
+fn diff_view(text: &str, ink: &Ink) -> Div {
+    let rows = text.lines().map(|line| {
+        let (fg, bg) = if line.starts_with('+') && !line.starts_with("+++") {
+            (ink.add, Some(ink.add.opacity(0.10)))
+        } else if line.starts_with('-') && !line.starts_with("---") {
+            (ink.del, Some(ink.del.opacity(0.10)))
+        } else if line.starts_with("@@") {
+            (ink.mute, None)
+        } else {
+            (ink.text, None)
+        };
+        div()
+            .w_full()
+            .px(px(14.))
+            .font_family(ink.mono.clone())
+            .text_size(ink.mono_size)
+            .line_height(ink.mono_size * 1.55)
+            .text_color(fg)
+            .when_some(bg, |s, bg| s.bg(bg))
+            .child(if line.is_empty() {
+                " ".to_string()
+            } else {
+                line.to_string()
+            })
+    });
+    v_flex().w_full().py(px(6.)).children(rows)
+}
+
 pub(crate) fn verbatim(
     id: impl Into<ElementId>,
     language: &str,
@@ -475,8 +506,19 @@ fn rows_of(line: &str) -> usize {
     line.chars().count().div_ceil(ROW_CHARS).max(1)
 }
 
-fn opening(text: &str) -> &str {
-    let (mut end, mut left) = (0, INPUT_ROWS);
+pub(crate) fn shown(tool: &Tool) -> &str {
+    match tool.patched() {
+        true => starting(tool.said(), OUTPUT_ROWS),
+        false => ending(tool.said()),
+    }
+}
+
+pub(crate) fn opening(text: &str) -> &str {
+    starting(text, INPUT_ROWS)
+}
+
+fn starting(text: &str, rows: usize) -> &str {
+    let (mut end, mut left) = (0, rows);
     for line in text.split_inclusive('\n') {
         let rows = rows_of(line.trim_end());
         if rows > left {
@@ -492,7 +534,7 @@ fn opening(text: &str) -> &str {
     &text[..end]
 }
 
-fn ending(text: &str) -> &str {
+pub(crate) fn ending(text: &str) -> &str {
     let (mut start, mut left) = (text.len(), OUTPUT_ROWS);
     for line in text.split_inclusive('\n').rev() {
         let rows = rows_of(line.trim_end());
@@ -519,7 +561,7 @@ pub fn first_line(text: &str) -> String {
         .collect()
 }
 
-fn faulted(said: String, ink: &Ink) -> Div {
+pub(crate) fn faulted(said: String, ink: &Ink) -> Div {
     div().flex_none().text_color(ink.del).child(said)
 }
 
@@ -540,6 +582,33 @@ fn ruled(said: impl Into<SharedString>, ink: &Ink) -> AnyElement {
         .text_color(ink.mute)
         .child(line())
         .child(div().flex_none().child(said.into()))
+        .child(line())
+        .into_any_element()
+}
+
+fn switched(moved: &model::Moved, ink: &Ink) -> AnyElement {
+    let line = || div().flex_1().min_w(px(12.)).h(px(1.)).bg(ink.line);
+    h_flex()
+        .w_full()
+        .pt(px(4.))
+        .pb(px(18.))
+        .gap(px(12.))
+        .text_size(ink.size(13.))
+        .text_color(ink.mute)
+        .child(line())
+        .child(
+            v_flex()
+                .min_w_0()
+                .items_center()
+                .text_center()
+                .child(moved.said.clone())
+                .when(moved.cold > 0., |s| {
+                    s.child(div().text_color(ink.warn).child(format!(
+                        "Up to {} tokens may need to be sent again",
+                        tokens(moved.cold)
+                    )))
+                }),
+        )
         .child(line())
         .into_any_element()
 }
@@ -611,7 +680,7 @@ fn tool_brand(tool: &Tool) -> Option<&'static str> {
         .find_map(|rest| brands::connected(rest.split_whitespace().next()?))
 }
 
-fn line_glyph(verb: Option<Verb>, title: &str, about: &str, ink: &Ink) -> AnyElement {
+pub(crate) fn line_glyph(verb: Option<Verb>, title: &str, about: &str, ink: &Ink) -> AnyElement {
     let plain = |icon: GIcon| Icon::new(icon).size(px(14.)).into_any_element();
     let Some(verb) = verb else {
         return plain(GIcon::Plug);
@@ -633,7 +702,7 @@ fn line_glyph(verb: Option<Verb>, title: &str, about: &str, ink: &Ink) -> AnyEle
     }
     plain(match named.as_str() {
         "browser" | "web" => GIcon::Globe,
-        "comms" => GIcon::Message,
+        "comms" | "session" | "sessions" => GIcon::Message,
         "db" => GIcon::Database,
         "desktop" | "device" => GIcon::Eye,
         "goal" => GIcon::Target,
@@ -641,10 +710,11 @@ fn line_glyph(verb: Option<Verb>, title: &str, about: &str, ink: &Ink) -> AnyEle
         "loop" => GIcon::Refresh,
         "memory" | "skill" | "skills" => GIcon::Book,
         "monitor" | "schedule" => GIcon::Clock,
-        "narrow" | "subagent" => GIcon::Subagents,
+        "narrow" | "sidekick" | "subagent" | "subagents" => GIcon::Subagents,
         "mcp" => return logo("mcp"),
-        "plugin" | "kit" => GIcon::Plug,
-        "recall" | "ctx" => GIcon::Search,
+        "gray" => return logo("gray"),
+        "plugin" | "plugins" | "kit" => GIcon::Plug,
+        "recall" | "ctx" | "spill" => GIcon::Search,
         "voice" => GIcon::Voice,
         name => match brands::connected(name) {
             Some(brand) => return logo(brand),
@@ -653,7 +723,7 @@ fn line_glyph(verb: Option<Verb>, title: &str, about: &str, ink: &Ink) -> AnyEle
     })
 }
 
-fn tool_icon(tool: &Tool) -> GIcon {
+pub(crate) fn tool_icon(tool: &Tool) -> GIcon {
     if let Some(verb) = tool.verb() {
         return verb_icon(verb);
     }
@@ -676,62 +746,31 @@ fn tool_icon(tool: &Tool) -> GIcon {
     }
 }
 
-fn looped(ms: u64, easing: impl Fn(f32) -> f32 + 'static) -> Animation {
-    Animation::new(Duration::from_millis(ms))
-        .repeat_synced()
-        .with_max_fps(30.)
-        .with_easing(easing)
-}
-
 pub fn spinner(color: Hsla) -> impl IntoElement {
-    div().child(
+    let at = ease_in_out(motion::phase(Duration::from_millis(800)));
+    div().child(motion::beating()).child(
         Icon::new(GIcon::Working)
             .with_size(px(14.))
             .text_color(color)
-            .with_animation("circle", looped(800, ease_in_out), |icon, at| {
-                icon.transform(Transformation::rotate(percentage(at)))
-            }),
+            .transform(Transformation::rotate(percentage(at))),
     )
 }
 
-fn risen(
-    id: impl Into<ElementId>,
-    panel: impl IntoElement + Styled + 'static,
-    moves: bool,
-) -> impl IntoElement {
-    panel.with_animation(
-        id,
-        Animation::new(Duration::from_millis(140)).with_easing(ease_out_quint()),
-        move |s, along| match moves {
-            true => s.opacity(along).mt(px(5. * (1. - along))),
-            false => s,
-        },
-    )
-}
-
-fn swept(id: impl Into<ElementId>, said: String, ink: &Ink) -> AnyElement {
-    let (dim, bright) = (ink.mute, ink.text);
+fn swept(said: String, ink: &Ink) -> AnyElement {
     let long = said.chars().count().max(1) as f32;
+    let light = (motion::phase(Duration::from_millis(2400)) / 0.7).min(1.) * 1.6 - 0.3;
+    let runs = said.char_indices().enumerate().map(|(i, (from, letter))| {
+        let away = ((i as f32 + 0.5) / long - light).abs();
+        let lit = (1. - away / 0.28).max(0.);
+        let style = HighlightStyle {
+            color: Some(between(ink.mute, ink.text, lit)),
+            ..Default::default()
+        };
+        (from..from + letter.len_utf8(), style)
+    });
     div()
-        .with_animation(
-            id,
-            Animation::new(Duration::from_millis(2400))
-                .repeat_synced()
-                .with_max_fps(30.),
-            move |s, at| {
-                let light = (at / 0.7).min(1.) * 1.6 - 0.3;
-                let runs = said.char_indices().enumerate().map(|(i, (from, letter))| {
-                    let away = ((i as f32 + 0.5) / long - light).abs();
-                    let lit = (1. - away / 0.28).max(0.);
-                    let style = HighlightStyle {
-                        color: Some(between(dim, bright, lit)),
-                        ..Default::default()
-                    };
-                    (from..from + letter.len_utf8(), style)
-                });
-                s.child(StyledText::new(said.clone()).with_highlights(runs))
-            },
-        )
+        .child(motion::beating())
+        .child(StyledText::new(said.clone()).with_highlights(runs))
         .into_any_element()
 }
 
@@ -921,6 +960,8 @@ impl Gray {
                 .filter(|p| !p.is_empty());
             let less: Vec<String> = items.iter().filter(|i| **i != item).cloned().collect();
             let hide = Act::Set(vec!["sidebar", "items"], Some(json!(less)));
+            let remove = hide.clone();
+            let minus = SharedString::from(format!("remove-{item}"));
             let row = match views::find(&item, Place::Sidebar) {
                 Some(view) => {
                     let on = self.settings.is_none();
@@ -955,6 +996,26 @@ impl Gray {
                     self.nav(item, GIcon::SquareTerminal, false, act, cx)
                 }
             };
+            let row = row.group("nav").child(
+                div()
+                    .ml_auto()
+                    .flex_none()
+                    .invisible()
+                    .group_hover("nav", |s| s.visible())
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        Button::new(minus)
+                            .ghost()
+                            .size(px(22.))
+                            .p_0()
+                            .child(Icon::new(GIcon::Minus).size(px(14.)).text_color(ink.mute))
+                            .tooltip("Remove from sidebar")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.act(remove.clone(), window, cx)
+                            })),
+                    ),
+            );
             let me = cx.weak_entity();
             let row = row.context_menu(move |menu, _, _| {
                 let menu = match &from {
@@ -966,6 +1027,7 @@ impl Gray {
             });
             nav = nav.child(row);
         }
+        let nav = nav.child(self.nav_add(items, cx));
         v_flex()
             .relative()
             .w(px(self.sidebar_width))
@@ -1096,6 +1158,48 @@ impl Gray {
         } else {
             None
         }
+    }
+
+    fn nav_add(&self, items: Vec<String>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let ink = ink(cx);
+        let me = cx.weak_entity();
+        Button::new("nav-add")
+            .ghost()
+            .w_full()
+            .h(ink.row(28.))
+            .px(px(9.))
+            .rounded(ink.round)
+            .tooltip("Add to sidebar")
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap(px(10.))
+                    .text_size(ink.size(12.))
+                    .text_color(ink.mute)
+                    .child(
+                        div()
+                            .w(px(17.))
+                            .flex()
+                            .justify_center()
+                            .child(Icon::new(GIcon::Plus).size(px(14.)).text_color(ink.mute)),
+                    )
+                    .child("Add"),
+            )
+            .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
+                let views =
+                    views::at(Place::Sidebar).map(|v| (v.id.to_string(), v.title.to_string()));
+                let pages = pages::all().into_iter().map(|p| (p.id, p.title));
+                let mut menu = menu;
+                for (id, title) in views.chain(pages).filter(|(id, _)| !items.contains(id)) {
+                    let mut more = items.clone();
+                    more.push(id);
+                    let act = Act::Set(vec!["sidebar", "items"], Some(json!(more)));
+                    menu = menu.item(choice(&me, title, act));
+                }
+                menu.separator()
+                    .item(choice(&me, "A command", Act::Placeable))
+                    .item(choice(&me, "Arrange", Act::Tab(app::Tab::Layout)))
+            })
     }
 
     pub fn nav(
@@ -1378,8 +1482,7 @@ impl Gray {
             .flatten();
         let live = busy.is_some() || live_act.is_some();
         let shining = |said: String| {
-            let key = SharedString::from(format!("doing-{id}"));
-            let line = div().min_w_0().truncate().child(swept(key, said, &ink));
+            let line = div().min_w_0().truncate().child(swept(said, &ink));
             line.into_any_element()
         };
         let when = match (busy, live_act.clone()) {
@@ -1535,6 +1638,8 @@ impl Gray {
                                 )
                             })
                     })
+                    .px(px(14.))
+                    .py(px(10.))
                     .ml(beside)
                     .build(window, cx)
                 })
@@ -1663,7 +1768,7 @@ impl Gray {
             )
     }
 
-    fn uncovered(&self) -> bool {
+    pub fn uncovered(&self) -> bool {
         if self.home {
             return self.settings.is_none() && self.boxed;
         }
@@ -1678,6 +1783,7 @@ impl Gray {
         let ink = ink(cx);
         let shade = self.dimming().unwrap_or(1.);
         let front = self.settings.is_none() && !self.home;
+        let counted = self.stats != (0, 0) && self.prefs.shows("changed_lines");
         let blank = ink.side.opacity(if over_art { 0. } else { shade });
         let mut tabs = h_flex()
             .id("tabs")
@@ -1692,7 +1798,12 @@ impl Gray {
         for key in self.tabs_shown() {
             let conv = self.known(key);
             let active = ahead == key;
-            let rest = if active { ink.page } else { ink.side };
+            let shown = self.leaf().is_none() && self.side_of(key).is_some();
+            let rest = match (active, shown) {
+                (true, _) => ink.page,
+                (false, true) => ink.hover,
+                _ => ink.side,
+            };
             let over = if active { ink.page } else { ink.hover };
             let session_id = conv.and_then(|c| c.session.clone());
             let mark = session_id.as_ref().and_then(|id| self.mark(id, &ink));
@@ -1852,45 +1963,6 @@ impl Gray {
                 )))
             })
             .child(div().flex_1().h_full().bg(blank))
-            .when(
-                front && self.stats != (0, 0) && self.prefs.shows("changed_lines"),
-                |s| {
-                    let (added, removed) = self.stats;
-                    let active = self.pane == Some("changes");
-                    s.child(
-                        Button::new("strip-changes")
-                            .ghost()
-                            .flex_none()
-                            .h_full()
-                            .px(px(10.))
-                            .bg(if active { ink.pick } else { seat })
-                            .tooltip(if active {
-                                "Hide changes"
-                            } else {
-                                "Show changes"
-                            })
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.act(Act::Pane("changes"), window, cx)
-                            }))
-                            .child(
-                                h_flex()
-                                    .gap(px(5.))
-                                    .text_size(ink.size(12.))
-                                    .child(div().text_color(ink.add).child(format!("+{added}")))
-                                    .child(div().text_color(ink.del).child(format!("−{removed}"))),
-                            ),
-                    )
-                },
-            )
-            .when(front && self.prefs.shows("split"), |s| {
-                s.child(square(self.icon_button(
-                    "split",
-                    GIcon::Columns,
-                    "Split",
-                    Act::Split(Way::Right),
-                    cx,
-                )))
-            })
             .when(front && self.prefs.shows("zen"), |s| {
                 s.child(square(self.icon_button(
                     "zen",
@@ -1900,9 +1972,56 @@ impl Gray {
                     cx,
                 )))
             })
+            .when(front && (counted || self.prefs.shows("panel")), |s| {
+                let (added, removed) = self.stats;
+                let open = self.pane.is_some();
+                let pane = self.pane.unwrap_or("changes");
+                s.child(
+                    Button::new("panel")
+                        .ghost()
+                        .flex_none()
+                        .h_full()
+                        .px(px(10.))
+                        .bg(if open { ink.pick } else { seat })
+                        .tooltip(if open {
+                            "Hide side panel"
+                        } else {
+                            "Show side panel"
+                        })
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.act(Act::Pane(pane), window, cx)
+                        }))
+                        .child(
+                            h_flex()
+                                .gap(px(5.))
+                                .text_size(ink.size(12.))
+                                .when(counted, |s| {
+                                    s.child(div().text_color(ink.add).child(format!("+{added}")))
+                                        .child(
+                                            div().text_color(ink.del).child(format!("−{removed}")),
+                                        )
+                                })
+                                .when(self.prefs.shows("panel"), |s| {
+                                    s.child(
+                                        div().when(counted, |s| s.pl(px(3.))).child(
+                                            Icon::new(GIcon::PanelRight)
+                                                .size(px(17.))
+                                                .text_color(ink.text),
+                                        ),
+                                    )
+                                }),
+                        ),
+                )
+            })
     }
 
-    fn row(&mut self, side: usize, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn row(
+        &mut self,
+        side: usize,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         self.talks[side].drawn |= ix + 1 == self.talks[side].rows.len();
         let rows = &self.talks[side].rows;
         let Some(&row) = rows.get(ix) else {
@@ -1954,6 +2073,28 @@ impl Gray {
             Row::Item(t, i) => self.item(side, t, i, &ink, cx),
             Row::Foot(t) => self.foot(side, t, &ink, cx),
         };
+        let moved = match row {
+            Row::Item(t, 0) => conv.turns[t].moved.as_ref(),
+            _ => None,
+        };
+        let body = match moved {
+            Some(moved) => v_flex()
+                .child(switched(moved, &ink))
+                .child(body)
+                .into_any_element(),
+            None => body,
+        };
+        let entering = self.entering(side, row, &ink);
+        let toggled = self.toggled.as_ref();
+        let unfolding = toggled
+            .filter(|t| t.key == self.talks[side].key && t.row == row && t.open)
+            .map(|t| t.at);
+        if entering.is_some()
+            || self.turning(side, row, &ink).is_some()
+            || motion::eased(unfolding, motion::SOFT, ink.moves).is_some()
+        {
+            window.request_animation_frame();
+        }
         div()
             .id(("row", ix))
             .w_full()
@@ -1989,6 +2130,9 @@ impl Gray {
                     .when_some(depart, |s, along| {
                         let shown = if ix == 0 { (along * 2.).min(1.) } else { along };
                         s.relative().top(px(rise * (1. - along))).opacity(shown)
+                    })
+                    .when_some(entering, |s, (along, from)| {
+                        s.relative().top(px(from * (1. - along))).opacity(along)
                     })
                     .child(body),
             )
@@ -2075,6 +2219,8 @@ impl Gray {
                 Some(Relay::Sending(_)) => "Sending",
                 Some(Relay::Sent(_)) => "Delivered",
                 Some(_) => "Queued",
+                None if !conv.running => "Queued",
+                None if conv.jumping && (prompt.sent || prompt.command) => "Sending",
                 None if prompt.sent => "Next step",
                 None => "After this turn",
             };
@@ -2086,12 +2232,17 @@ impl Gray {
                     .tooltip(tip)
             };
             let send_now = || {
+                let tip = if conv.running {
+                    "Send now, stopping the reply"
+                } else {
+                    "Send now"
+                };
                 Button::new(("now", q))
                     .ghost()
                     .small()
                     .icon(Icon::new(GIcon::ArrowUp).text_color(ink.text))
                     .accessibility_label("Send now")
-                    .tooltip("Send now, stopping the reply")
+                    .tooltip(tip)
             };
             h_flex()
                 .id(("queued", q))
@@ -2145,10 +2296,10 @@ impl Gray {
                                     },
                                 )))
                             })
-                            .when(ours && conv.running, |s| {
-                                s.child(send_now().on_click(
-                                    cx.listener(move |this, _, _, cx| this.send_now(side, q, cx)),
-                                ))
+                            .when(ours && (conv.running || conv.ready), |s| {
+                                s.child(send_now().on_click(cx.listener(
+                                    move |this, _, window, cx| this.send_now(side, q, window, cx),
+                                )))
                             }),
                     )
                 })
@@ -2178,38 +2329,43 @@ impl Gray {
             true => fit - 0.5,
             false => total_queued as f32,
         };
-        Some(
-            div()
-                .relative()
-                .border_b_1()
-                .border_color(ink.line)
-                .child(
-                    v_flex()
-                        .id("tray")
-                        .h(ink.row(32.) * shown)
-                        .overflow_y_scroll()
-                        .track_scroll(&conv.tray)
-                        .children(rows),
-                )
-                .vertical_scrollbar(&conv.tray)
-                .into_any_element(),
-        )
+        let held = div()
+            .relative()
+            .border_b_1()
+            .border_color(ink.line)
+            .child(
+                v_flex()
+                    .id("tray")
+                    .h(ink.row(32.) * shown)
+                    .overflow_y_scroll()
+                    .track_scroll(&conv.tray)
+                    .children(rows),
+            )
+            .vertical_scrollbar(&conv.tray);
+        Some(motion::risen(("tray-in", side), held, ink.moves).into_any_element())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn asked(
         &self,
+        side: usize,
+        id: SharedString,
         text: &str,
         shown: Option<Div>,
         tools: Option<Div>,
         lit: Vec<(Range<usize>, HighlightStyle)>,
         ink: &Ink,
+        cx: &mut Context<Self>,
     ) -> Div {
-        let words = StyledText::new(text.to_string()).with_highlights(lit);
+        let words = SelectableText::new(id.clone(), text.to_string())
+            .highlights(lit)
+            .selection_color(cx.theme().selection);
         let headline = self.prefs.headline();
         let body = match headline {
             true => headlined(text, words, ink),
             false => bubble(words, ink),
         };
+        let body = crate::quote::selectable(body.id(id), side, cx);
         v_flex()
             .group("asked")
             .w_full()
@@ -2279,13 +2435,76 @@ impl Gray {
         .size(px(13.))
     }
 
-    fn chevron(open: bool, group: &'static str, ink: &Ink) -> Div {
+    fn folding(open: bool, turning: Option<f32>) -> Icon {
+        let icon = Self::fold(open);
+        let Some(along) = turning else {
+            return icon;
+        };
+        let side = if open { -1. } else { 1. };
+        let left = side * std::f32::consts::FRAC_PI_2 * (1. - along);
+        icon.transform(Transformation::rotate(radians(left)))
+    }
+
+    fn turning(&self, side: usize, row: Row, ink: &Ink) -> Option<f32> {
+        let key = self.talks[side].key;
+        let toggled = self.toggled.as_ref();
+        let at = toggled.filter(|t| t.key == key && t.row == row)?.at;
+        motion::eased(Some(at), motion::QUICK, ink.moves)
+    }
+
+    fn dropped(&self, side: usize, row: Row, detail: impl IntoElement, ink: &Ink) -> Div {
+        let key = self.talks[side].key;
+        let toggled = self.toggled.as_ref();
+        let at = toggled
+            .filter(|t| t.key == key && t.row == row && t.open)
+            .map(|t| t.at);
+        v_flex()
+            .relative()
+            .w_full()
+            .min_w_0()
+            .when_some(motion::eased(at, motion::SOFT, ink.moves), |s, along| {
+                s.top(px(-6. * (1. - along))).opacity(along)
+            })
+            .child(detail)
+    }
+
+    fn entering(&self, side: usize, row: Row, ink: &Ink) -> Option<(f32, f32)> {
+        if self.intro_active() {
+            return None;
+        }
+        let conv = self.conv_at(side);
+        if self.departing(conv.key).is_some() {
+            return None;
+        }
+        let toggled = self.toggled.as_ref().filter(|t| t.key == conv.key);
+        let revealed = toggled.filter(|t| t.shown.contains(&row)).map(|t| t.at);
+        if let Some(along) = motion::eased(revealed, motion::SOFT, ink.moves) {
+            return Some((along, -6.));
+        }
+        let Row::Item(t, i) = row else {
+            return None;
+        };
+        let item = conv.turns.get(t)?.items.get(i)?;
+        let arrives = matches!(
+            item.kind,
+            Kind::User { .. }
+                | Kind::Relay { .. }
+                | Kind::Report(_)
+                | Kind::Text(_)
+                | Kind::Thinking(_)
+                | Kind::Tool(_)
+        );
+        let born = item.born.filter(|_| arrives);
+        motion::eased(born, motion::SOFT, ink.moves).map(|along| (along, 8.))
+    }
+
+    fn chevron(open: bool, turning: Option<f32>, group: &'static str, ink: &Ink) -> Div {
         let bright = ink.text;
         div()
             .flex_none()
             .text_color(ink.mute)
             .group_hover(group, move |s| s.text_color(bright))
-            .child(Self::fold(open))
+            .child(Self::folding(open, turning))
     }
 
     fn head(&self, side: usize, t: usize, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
@@ -2295,8 +2514,12 @@ impl Gray {
         let steps = self.prefs.steps();
         let open = turn.opened(steps);
         let listed = turn.items.iter().enumerate().any(|(i, item)| {
-            matches!(&item.kind, Kind::Tool(tool) if !tool.done)
-                && self.talks[side].rows.contains(&Row::Item(t, i))
+            let live = match &item.kind {
+                Kind::Tool(tool) => !tool.done,
+                Kind::Thinking(_) => i + 1 == turn.items.len(),
+                _ => false,
+            };
+            live && self.talks[side].rows.contains(&Row::Item(t, i))
         });
         let (said, subject) = match turn.running {
             true if listed && !waiting => ("Working".into(), String::new()),
@@ -2306,6 +2529,10 @@ impl Gray {
         };
         let busy = turn.busy().next().filter(|_| turn.running && !waiting);
         let busy = busy.map(|tool| (tool, model::now().saturating_sub(tool.began)));
+        let pause = busy.and_then(|(tool, own)| {
+            let set = tool.verb() == Some(Verb::Wait) && !listed && !subject.is_empty();
+            set.then(|| format!("{} of {subject}", took(own)))
+        });
         let printed = match busy {
             Some((tool, own)) if tool.shell() && tool.tail.is_empty() && own >= 10_000 => {
                 vec!["No output yet".to_string()]
@@ -2329,11 +2556,11 @@ impl Gray {
                 div()
                     .flex_none()
                     .child(match turn.running && !waiting && ink.moves {
-                        true => swept(("live", t), said, ink),
+                        true => swept(said, ink),
                         false => said.into_any_element(),
                     }),
             )
-            .when(!subject.is_empty(), |s| {
+            .when(!subject.is_empty() && pause.is_none(), |s| {
                 s.child(
                     div()
                         .min_w_0()
@@ -2350,7 +2577,8 @@ impl Gray {
                         .flex_none()
                         .text_color(ink.mute.opacity(0.7))
                         .child(match busy {
-                            Some((_, own)) if own >= 5000 && spent >= own + 5000 => {
+                            _ if pause.is_some() => pause.unwrap_or_default(),
+                            Some((_, own)) if !listed && own >= 5000 && spent >= own + 5000 => {
                                 format!("{} of {}", took(own), took(spent))
                             }
                             _ => took(spent),
@@ -2408,7 +2636,12 @@ impl Gray {
                 })
                 .cursor_pointer()
                 .hover(|s| s.text_color(ink.text))
-                .child(Self::chevron(open, "head", ink))
+                .child(Self::chevron(
+                    open,
+                    self.turning(side, Row::Head(t), ink),
+                    "head",
+                    ink,
+                ))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.toggle(side, Row::Head(t), cx);
                     this.refocus(window, cx)
@@ -2487,7 +2720,10 @@ impl Gray {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(Self::fold(open)),
+                    .child(Self::folding(
+                        open,
+                        self.turning(side, Row::Group(t, i), ink),
+                    )),
             )
             .child(match said {
                 Some(said) => div().min_w_0().truncate().child(said).into_any_element(),
@@ -2596,8 +2832,8 @@ impl Gray {
                                 } else {
                                     "Bookmark turn"
                                 })
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.toggle_bookmark(side, t, cx)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.toggle_bookmark(side, t, window, cx)
                                 })),
                         )
                 })
@@ -2661,7 +2897,7 @@ impl Gray {
                 let lit = self.find_lit(side, (t, i), text, ink);
                 let shown = (!files.is_empty())
                     .then(|| self.sent(format!("sent-{side}-{t}-{i}"), files, ink, cx));
-                self.asked(text, shown, Some(tools), lit, ink)
+                self.asked(side, id("asked"), text, shown, Some(tools), lit, ink, cx)
                     .into_any_element()
             }
             Kind::Text(text) => div()
@@ -2702,7 +2938,12 @@ impl Gray {
                                         ))
                                     })
                                     .when(opens, |s| {
-                                        s.child(Self::chevron(open, "compacted", ink))
+                                        s.child(Self::chevron(
+                                            open,
+                                            self.turning(side, Row::Item(t, i), ink),
+                                            "compacted",
+                                            ink,
+                                        ))
                                     }),
                             )
                             .child(line())
@@ -2716,14 +2957,13 @@ impl Gray {
                             }),
                     )
                     .when(open && opens, |s| {
-                        s.child(
-                            div()
-                                .pt(px(8.))
-                                .text_size(ink.size(14.))
-                                .line_height(ink.size(23.))
-                                .text_color(ink.mute)
-                                .child(markdown(id("summary"), &shrunk.summary, cx)),
-                        )
+                        let summary = div()
+                            .pt(px(8.))
+                            .text_size(ink.size(14.))
+                            .line_height(ink.size(23.))
+                            .text_color(ink.mute)
+                            .child(markdown(id("summary"), &shrunk.summary, cx));
+                        s.child(self.dropped(side, Row::Item(t, i), summary, ink))
                     })
                     .into_any_element()
             }
@@ -2782,14 +3022,15 @@ impl Gray {
                     _ => title.to_string(),
                 };
                 let source = name.as_ref().map(|_| from.clone());
+                let soft = ink.text.blend(ink.mute.opacity(0.5));
                 let detail = v_flex()
-                    .pl(px(24.))
-                    .pt(px(4.))
-                    .pb(px(8.))
-                    .gap(px(8.))
-                    .text_size(ink.size(15.))
-                    .line_height(ink.size(24.))
-                    .child(markdown(id("relay"), text, cx))
+                    .px(px(14.))
+                    .pt(px(10.))
+                    .pb(px(14.))
+                    .gap(px(12.))
+                    .text_size(ink.size(14.))
+                    .line_height(ink.size(22.))
+                    .child(prose(id("relay"), text, soft, None, cx))
                     .when(!files.is_empty(), |s| {
                         let name = format!("told-{side}-{t}-{i}");
                         s.child(self.sent(name, files, ink, cx))
@@ -2815,7 +3056,7 @@ impl Gray {
                 self.step(
                     (side, t, i),
                     glyph,
-                    title.into_any_element(),
+                    format!("Message from {title}").into_any_element(),
                     said,
                     Vec::new(),
                     detail,
@@ -2966,24 +3207,22 @@ impl Gray {
             Kind::Notice { text, .. } if model::is_resume(text) => ruled(text.clone(), ink),
             Kind::Notice { text, .. } if text.starts_with(CACHE_MISS) => {
                 let lit = self.find_lit(side, (t, i), text, ink);
+                let line = || div().flex_1().min_w(px(12.)).h(px(1.)).bg(ink.line);
                 h_flex()
-                    .items_start()
-                    .gap(px(8.))
+                    .w_full()
+                    .py(px(8.))
+                    .gap(px(12.))
                     .text_size(ink.size(13.))
-                    .line_height(ink.size(20.))
                     .text_color(ink.mute)
+                    .child(line())
                     .child(
-                        h_flex()
-                            .h(ink.size(20.))
-                            .flex_none()
-                            .text_color(ink.warn)
-                            .child(Icon::new(GIcon::Refresh).size(px(13.))),
+                        div().min_w_0().child(
+                            SelectableText::new(id("notice"), text.clone())
+                                .highlights(lit)
+                                .selection_color(cx.theme().selection),
+                        ),
                     )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .child(StyledText::new(text.clone()).with_highlights(lit)),
-                    )
+                    .child(line())
                     .into_any_element()
             }
             Kind::Notice { level, text } => div()
@@ -2999,17 +3238,17 @@ impl Gray {
                 } else {
                     let lit = self.find_lit(side, (t, i), text, ink);
                     div()
-                        .child(StyledText::new(text.clone()).with_highlights(lit))
+                        .child(
+                            SelectableText::new(id("notice"), text.clone())
+                                .highlights(lit)
+                                .selection_color(cx.theme().selection),
+                        )
                         .into_any_element()
                 })
                 .into_any_element(),
             Kind::Thinking(text) => {
                 let live = conv.turns[t].running && i + 1 == conv.turns[t].items.len();
-                let glyph = if live {
-                    spinner(ink.mute).into_any_element()
-                } else {
-                    Icon::new(GIcon::Effort).size(px(14.)).into_any_element()
-                };
+                let glyph = Icon::new(GIcon::Effort).size(px(14.)).into_any_element();
                 let title = if live { "Thinking" } else { "Thought" }.into_any_element();
                 let thought = div()
                     .text_size(ink.size(14.))
@@ -3037,7 +3276,7 @@ impl Gray {
                         .size(px(14.))
                         .text_color(ink.del)
                         .into_any_element()
-                } else if tool.done || asking {
+                } else if tool.done || asking || conv.turns[t].running {
                     match tool_brand(tool) {
                         Some(brand) => brands::mark(brands::path(brand), 14., ink)
                             .text_color(ink.mute)
@@ -3047,24 +3286,36 @@ impl Gray {
                 } else {
                     spinner(ink.mute).into_any_element()
                 };
+                if let Some(handoff) = tool.handoff() {
+                    return self.handed((side, t, i), tool, handoff, ink, cx);
+                }
                 let subject = tool.subject();
                 let shell = tool.shell();
-                let input = match &tool.args {
-                    Value::Object(map) if !shell && map.len() > 1 => map
-                        .iter()
-                        .map(|(k, v)| match v {
-                            Value::String(s) if s.contains('\n') => format!("{k}:\n{s}"),
-                            Value::String(s) => format!("{k}: {s}"),
-                            _ => format!("{k}: {v}"),
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                    _ if shell => crate::shell::without_kit(&subject),
-                    _ => subject.clone(),
+                let inline_diff = (!tool.failed)
+                    .then(|| crate::watch::inline_patch(tool))
+                    .flatten();
+                let live_tail = (!tool.done && !tool.tail.is_empty()).then(|| tool.tail.join("\n"));
+                let input = if inline_diff.is_some() && !shell {
+                    String::new()
+                } else {
+                    tool.told()
                 };
-                let output = tool.said();
+                let output = match (&inline_diff, &live_tail) {
+                    (Some(patch), _) => patch.as_str(),
+                    (None, Some(tail)) if tool.said().is_empty() => tail.as_str(),
+                    _ => tool.said(),
+                };
                 let whole = conv.turns[t].items[i].whole;
-                let (asked, said) = (opening(&input), ending(output));
+                let (asked, said) = (
+                    opening(&input),
+                    if inline_diff.is_some() {
+                        starting(output, OUTPUT_ROWS)
+                    } else if live_tail.is_some() && tool.said().is_empty() {
+                        ending(output)
+                    } else {
+                        shown(tool)
+                    },
+                );
                 let clipped = asked.len() < input.len() || said.len() < output.len();
                 let (asked, said) = match whole {
                     true => (input.as_str(), output),
@@ -3105,10 +3356,16 @@ impl Gray {
                     .when(!said.is_empty(), |s| {
                         s.child(
                             div()
-                                .px(px(14.))
-                                .py(px(10.))
                                 .when(asks, |s| s.border_t_1().border_color(ink.line))
-                                .child(verbatim(id("output"), tool.language(), said, cx)),
+                                .child(if inline_diff.is_some() {
+                                    diff_view(said, ink).into_any_element()
+                                } else {
+                                    div()
+                                        .px(px(14.))
+                                        .py(px(10.))
+                                        .child(verbatim(id("output"), tool.language(), said, cx))
+                                        .into_any_element()
+                                }),
                         )
                     })
                     .when_some(tool.exit.clone(), |s, exit| {
@@ -3207,7 +3464,11 @@ impl Gray {
                 });
                 let mut under: Vec<AnyElement> = Vec::new();
                 if self.prefs.shows("previews") && !self.unfolded(side, t, i) {
-                    let seen = tool.glimpse();
+                    let seen: Vec<String> = if !tool.done && !tool.tail.is_empty() {
+                        tool.tail.iter().rev().take(3).rev().cloned().collect()
+                    } else {
+                        tool.glimpse()
+                    };
                     if !seen.is_empty() {
                         let seen = seen.into_iter().map(|line| div().truncate().child(line));
                         under.push(
@@ -3238,6 +3499,74 @@ impl Gray {
         }
     }
 
+    fn handed(
+        &self,
+        (side, t, i): (usize, usize, usize),
+        tool: &Tool,
+        handoff: crate::shell::Handoff,
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = |what: &str| SharedString::from(format!("{what}-{side}-{t}-{i}"));
+        let glyph = match (tool.done, tool.failed) {
+            (_, true) => Icon::new(GIcon::CircleX)
+                .size(px(14.))
+                .text_color(ink.del)
+                .into_any_element(),
+            (true, _) => Icon::new(GIcon::Subagents).size(px(14.)).into_any_element(),
+            _ => spinner(ink.mute).into_any_element(),
+        };
+        let title = match handoff.name.as_str() {
+            "" | "sidekick" => "Sidekick".to_string(),
+            name => format!("Sidekick {name}"),
+        };
+        let part = |label: &'static str, text: AnyElement| {
+            v_flex()
+                .min_w_0()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .text_size(ink.size(12.))
+                        .text_color(ink.mute)
+                        .child(label),
+                )
+                .child(text)
+        };
+        let soft = ink.text.blend(ink.mute.opacity(0.5));
+        let report = tool.said().trim();
+        let answer = match tool.failed {
+            true => ("Failed", ink.del),
+            false => ("Report", ink.text),
+        };
+        let detail = v_flex()
+            .px(px(14.))
+            .pt(px(10.))
+            .pb(px(14.))
+            .gap(px(14.))
+            .text_size(ink.size(14.))
+            .line_height(ink.size(22.))
+            .child(part(
+                "Brief",
+                prose(id("brief"), &handoff.brief, soft, None, cx).into_any_element(),
+            ))
+            .when(!report.is_empty(), |s| {
+                let said = prose(id("answer"), report, answer.1, None, cx);
+                s.child(part(answer.0, said.into_any_element()))
+            })
+            .into_any_element();
+        let summary = first_line(&handoff.brief);
+        self.step(
+            (side, t, i),
+            glyph,
+            title.into_any_element(),
+            summary,
+            Vec::new(),
+            detail,
+            ink,
+            cx,
+        )
+    }
+
     fn pictures(
         &self,
         (side, t, i): (usize, usize, usize),
@@ -3245,28 +3574,14 @@ impl Gray {
         ink: &Ink,
         cx: &mut Context<Self>,
     ) -> Div {
-        let room = match images.len() {
-            1 => (440., 280.),
-            _ => (210., 150.),
-        };
-        self.thumbnails(
-            format!("seen-{side}-{t}-{i}"),
-            images.to_vec(),
-            room,
-            ink,
-            cx,
-        )
-        .pl(px(24.))
-        .pt(px(4.))
-        .pb(px(8.))
+        self.thumbnails(format!("seen-{side}-{t}-{i}"), images.to_vec(), ink, cx)
+            .pl(px(24.))
+            .pt(px(4.))
+            .pb(px(8.))
     }
 
     fn sent(&self, name: String, files: &[PathBuf], ink: &Ink, cx: &mut Context<Self>) -> Div {
-        let room = match files.len() {
-            1 => (440., 320.),
-            _ => (260., 200.),
-        };
-        self.thumbnails(name, lens::sized(files), room, ink, cx)
+        self.thumbnails(name, lens::sized(files), ink, cx)
     }
 
     fn to_background(&self, side: usize, cx: &mut Context<Self>) -> Button {
@@ -3299,9 +3614,16 @@ impl Gray {
         let kind = &turn.items[i].kind;
         let active_step = matches!(kind, Kind::Tool(tool) if !tool.done);
         let waiting = active_step && conv.ask.is_some();
-        let boxed = matches!(kind, Kind::Report(report) if !report.event);
-        let spent = turn.spent(&[i]).filter(|s| !waiting && *s != summary);
+        let timed_below = turn.running
+            && matches!(kind, Kind::Tool(tool)
+                if !tool.done && tool.began < turn.started + 5000);
+        let spent = turn
+            .spent(&[i])
+            .filter(|s| !waiting && !timed_below && *s != summary);
         let spoken = matches!(kind, Kind::Relay { .. });
+        let boxed = spoken
+            || matches!(kind, Kind::Report(report) if !report.event)
+            || matches!(kind, Kind::Tool(tool) if tool.handoff().is_some());
         let summary = if open && spoken {
             String::new()
         } else {
@@ -3373,7 +3695,10 @@ impl Gray {
                     )
                     .child(
                         div()
-                            .map(|s| if boxed { s.min_w_0() } else { s.flex_none() })
+                            .map(|s| match boxed && !spoken {
+                                true => s.min_w_0(),
+                                false => s.flex_none(),
+                            })
                             .when(active_step, |s| s.text_color(ink.text))
                             .child(title),
                     )
@@ -3389,10 +3714,7 @@ impl Gray {
                                     }
                                 })
                                 .child(match active_step && !waiting && lit.is_empty() {
-                                    true => {
-                                        let key = format!("sweep-{side}-{t}-{i}");
-                                        swept(SharedString::from(key), summary.to_string(), ink)
-                                    }
+                                    true => swept(summary.to_string(), ink),
                                     false => StyledText::new(summary)
                                         .with_highlights(lit)
                                         .into_any_element(),
@@ -3407,8 +3729,13 @@ impl Gray {
                             && matches!(kind, Kind::Tool(tool) if !tool.done && tool.shell()),
                         |s| s.child(self.to_background(side, cx)),
                     )
-                    .children(beside)
-                    .child(Self::chevron(open, "step", ink)),
+                    .child(Self::chevron(
+                        open,
+                        self.turning(side, Row::Item(t, i), ink),
+                        "step",
+                        ink,
+                    ))
+                    .children(beside),
             )
             .when(!under.is_empty(), |s| {
                 s.child(
@@ -3425,24 +3752,50 @@ impl Gray {
                         .children(under),
                 )
             })
-            .when(open, |s| s.child(detail))
+            .when(open, |s| {
+                s.child(self.dropped(side, Row::Item(t, i), detail, ink))
+            })
             .into_any_element()
     }
 
     pub fn choices_list(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ink = ink(cx);
         let picker = self.picker.as_ref()?;
+        if self.join_ready() {
+            return None;
+        }
         let split = picker.kind == Kinds::Split;
         let share = 0.45;
         let agents = picker.kind == Kinds::Subagents;
         let fonts = matches!(picker.kind, Kinds::TextFonts | Kinds::CodeFonts);
-        let models = picker.kind == Kinds::Models;
-        let laned =
-            models && picker.lane != RECENT && self.search.read(cx).value().trim().is_empty();
+        let models = matches!(picker.kind, Kinds::Models | Kinds::Part(_));
+        let empty = self.search.read(cx).value().trim().is_empty();
+        let laned = match picker.kind {
+            Kinds::Models => picker.lane != RECENT && empty,
+            Kinds::Part(at) => self.part_lanes(at).len() > 1 && empty,
+            _ => false,
+        };
+        let retry = laned
+            && matches!(picker.shown.as_slice(), [c] if matches!(c.act, Act::RefreshModels(_)));
+        if retry && self.wanted_lane.as_ref() == Some(&picker.lane) && self.cataloguing {
+            return Some(
+                div()
+                    .p(px(18.))
+                    .text_color(ink.mute)
+                    .child("Loading models…")
+                    .into_any_element(),
+            );
+        }
         if picker.shown.is_empty() {
             let said = match picker.kind {
                 kind if kind.inline() => return None,
-                Kinds::Models if self.cataloguing => "Loading models…".to_string(),
+                Kinds::Models if self.machines.unlisted.is_some() => {
+                    self.machines.unlisted.clone().unwrap_or_default()
+                }
+                Kinds::Models if self.cataloguing => match &self.machines.catalog_of {
+                    Some(machine) => format!("Loading models from {machine}…"),
+                    None => "Loading models…".to_string(),
+                },
                 Kinds::Branches if !self.branches_loaded() => "Loading branches…".into(),
                 Kinds::Models if self.search.read(cx).value().trim().is_empty() => NO_MODEL.into(),
                 Kinds::Accounts if self.accounts.loading => "Loading accounts…".into(),
@@ -3483,6 +3836,12 @@ impl Gray {
             .p(px(8.))
             .when(agents, |s| s.mt(px(8.)).pt(px(0.)));
         let trouble = match picker.kind {
+            Kinds::Models if retry => Some(
+                self.machines
+                    .unlisted
+                    .clone()
+                    .unwrap_or_else(|| "No models loaded".into()),
+            ),
             Kinds::Connect => self.join_said(),
             kind => self.machines.trouble(kind),
         };
@@ -3510,8 +3869,23 @@ impl Gray {
             };
             let logo = match &choice.act {
                 Act::Model(from, id) if models => {
-                    let brand = brands::model(id, &choice.title, from);
+                    let brand = match laned && picker.lane.starts_with(MIXED) {
+                        true => brands::provider(from, &choice.detail),
+                        false => brands::model(id, &choice.title, from),
+                    };
                     Some(brands::logo(brand, 15., &ink))
+                }
+                Act::Part(provider, _, id) => {
+                    let raw = id.split_once(':').map_or(id.as_str(), |(_, m)| m);
+                    let brand =
+                        brands::model(raw, &choice.title, provider.as_deref().unwrap_or(""));
+                    Some(brands::logo(brand, 15., &ink))
+                }
+                Act::RefreshModels(_) => {
+                    Some(brands::mark(GIcon::Refresh.path(), 15., &ink).into_any_element())
+                }
+                Act::Connect(id) if models && id.is_empty() => {
+                    Some(brands::mark(GIcon::Globe.path(), 15., &ink).into_any_element())
                 }
                 Act::Connect(id) if models => {
                     Some(brands::logo(brands::provider(id, &choice.title), 15., &ink))
@@ -3618,7 +3992,7 @@ impl Gray {
                                 }
                                 _ => None,
                             })
-                            .when(!laned, |s| {
+                            .when(!laned || matches!(choice.act, Act::Connect(_)), |s| {
                                 s.child(
                                     div()
                                         .when(slash, |s| s.flex_1().min_w_0().text_right())
@@ -3704,6 +4078,21 @@ impl Gray {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let ring = cx.theme().ring;
+        let entering = kind == Kinds::Models && self.conv_at(id.1).pending_pick.is_some();
+        let text: AnyElement = if entering && ink.moves {
+            div()
+                .min_w_0()
+                .truncate()
+                .child(label)
+                .with_animation(
+                    SharedString::from(format!("chip-next-{}-{}", id.0, id.1)),
+                    Animation::new(motion::QUICK),
+                    |s, along| s.opacity(along).left(px(5. * (1. - along))),
+                )
+                .into_any_element()
+        } else {
+            div().min_w_0().truncate().child(label).into_any_element()
+        };
         div()
             .id(id)
             .h(ink.row(28.))
@@ -3723,7 +4112,7 @@ impl Gray {
             .cursor_pointer()
             .hover(|s| s.bg(ink.hover).text_color(ink.text))
             .children(logo)
-            .child(div().min_w_0().truncate().child(label))
+            .child(text)
             .on_click(cx.listener(move |this, _, window, cx| this.open_picker(kind, window, cx)))
     }
 
@@ -3776,49 +4165,280 @@ impl Gray {
         )
     }
 
-    fn model_menu(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn slot_name(slot: &Value) -> (String, String) {
+        let id = slot["value"].as_str().unwrap_or_default();
+        let mut options = slot["options"].as_array().into_iter().flatten();
+        let name = options
+            .find(|o| o["id"] == id)
+            .and_then(|o| o["name"].as_str())
+            .filter(|n| !n.is_empty())
+            .unwrap_or(id);
+        (id.to_string(), name.to_string())
+    }
+
+    fn slot_chips(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let conv = self.conv_at(side);
+        let slots = self.slots(conv);
+        if slots.is_empty() {
+            return None;
+        }
+        let active_key = conv
+            .turns
+            .last()
+            .and_then(|turn| turn.active_sidekick())
+            .map(|sidekick| if sidekick { "sidekick" } else { "lead" });
+        let mut names = h_flex().min_w_0().gap(px(5.));
+        let mut told = Vec::new();
+        for (i, slot) in slots.iter().enumerate() {
+            let (id, name) = Self::slot_name(slot);
+            let raw = id.split_once(':').map_or(id.as_str(), |(_, m)| m);
+            let short = name.strip_prefix("Claude ").unwrap_or(&name).to_string();
+            let label = slot["label"].as_str().unwrap_or_default();
+            let from = self.slot_provider(conv, i, &id);
+            told.push(match from.is_empty() {
+                true => format!("{label}: {name}"),
+                false => format!("{label}: {name} ({from})"),
+            });
+            if i > 0 {
+                names = names.child(div().flex_none().text_color(ink.mute).child("·"));
+            }
+            let role = slot["key"].as_str().unwrap_or_default();
+            let emphasized = active_key.is_some_and(|active| slot["key"].as_str() == Some(active));
+            let known = matches!(role, "lead" | "sidekick");
+            let dimmed = active_key.is_some() && known && !emphasized;
+            let mut group = h_flex()
+                .min_w_0()
+                .gap(px(4.))
+                .child(brands::logo(brands::model(raw, &name, ""), 14., ink))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(if emphasized { ink.text } else { ink.mute })
+                        .child(short),
+                );
+            if dimmed {
+                group = group.opacity(0.6);
+            }
+            let group: AnyElement = if emphasized && ink.moves {
+                group
+                    .with_animation(
+                        SharedString::from(format!("slot-active-{side}-{role}")),
+                        Animation::new(motion::QUICK),
+                        |s, along| s.opacity(0.6 + 0.4 * along),
+                    )
+                    .into_any_element()
+            } else {
+                group.into_any_element()
+            };
+            let group = div()
+                .id(SharedString::from(format!("slot-role-{side}-{i}")))
+                .flex_shrink_1()
+                .min_w_0()
+                .child(group)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.at = side;
+                    this.open_picker(Kinds::Part(i), window, cx)
+                }));
+            names = names.child(group);
+        }
+        let open = match self.picker.as_ref().map(|p| p.kind) {
+            Some(Kinds::Part(at)) => Kinds::Part(at),
+            _ => Kinds::Part(0),
+        };
+        let ring = cx.theme().ring;
+        let chip = div()
+            .id(("part", side))
+            .h(ink.row(28.))
+            .flex_shrink_1()
+            .min_w_0()
+            .max_w(px(300.))
+            .overflow_hidden()
+            .px(px(8.))
+            .tab_index(0)
+            .border_1()
+            .border_color(transparent_black())
+            .focus_visible(|s| s.border_color(ring))
+            .flex()
+            .items_center()
+            .rounded(ink.round)
+            .text_color(ink.mute)
+            .cursor_pointer()
+            .hover(|s| s.bg(ink.hover))
+            .child(names)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.at = side;
+                this.open_picker(Kinds::Part(0), window, cx)
+            }));
+        Some(
+            div()
+                .relative()
+                .min_w_0()
+                .child(
+                    div()
+                        .id(("part-tip", side))
+                        .min_w_0()
+                        .tooltip(whole(told.join(", ")))
+                        .child(chip),
+                )
+                .children(self.model_menu(side, open, ink, cx))
+                .into_any_element(),
+        )
+    }
+
+    fn slot_cards(&self, side: usize, on: usize, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        let ring = cx.theme().ring;
+        let conv = self.conv_at(side);
+        let slots = self.slots(conv).iter().enumerate();
+        let cards = slots.map(|(i, slot)| {
+            let (id, name) = Self::slot_name(slot);
+            let raw = id.split_once(':').map_or(id.as_str(), |(_, m)| m);
+            let label = slot["label"].as_str().unwrap_or_default();
+            let from = self.slot_provider(conv, i, &id);
+            let heading = match from.is_empty() {
+                true => label.to_string(),
+                false => format!("{label} · {from}"),
+            };
+            let short = name.strip_prefix("Claude ").unwrap_or(&name).to_string();
+            v_flex()
+                .id(("part-card", i))
+                .flex_1()
+                .min_w_0()
+                .px(px(12.))
+                .py(px(9.))
+                .gap(px(4.))
+                .tab_index(0)
+                .rounded(ink.round)
+                .border_1()
+                .border_color(if i == on { ink.mute } else { ink.line })
+                .when(i == on, |s| s.bg(ink.pick))
+                .when(i != on, |s| s.cursor_pointer().hover(|s| s.bg(ink.hover)))
+                .focus_visible(|s| s.border_color(ring))
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(ink.size(12.))
+                        .text_color(ink.mute)
+                        .child(heading),
+                )
+                .child(
+                    h_flex()
+                        .min_w_0()
+                        .gap(px(7.))
+                        .child(brands::logo(brands::model(raw, &name, ""), 15., ink))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(short),
+                        ),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if i != on {
+                        this.at = side;
+                        this.open_picker(Kinds::Part(i), window, cx)
+                    }
+                }))
+        });
+        h_flex()
+            .flex_none()
+            .px(px(8.))
+            .pt(px(8.))
+            .gap(px(8.))
+            .children(cards)
+    }
+
+    fn model_panel(
+        &self,
+        side: usize,
+        kind: Kinds,
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> Option<(Div, f32)> {
         let picker = self.picker.as_ref()?;
-        if picker.kind != Kinds::Models || self.at != side {
+        if picker.kind != kind || self.at != side {
             return None;
         }
         let laned = self.search.read(cx).value().trim().is_empty();
-        let lanes = self.lanes();
+        let lanes = match kind {
+            Kinds::Models => self.lanes(),
+            Kinds::Part(at) => self.part_lanes(at),
+            _ => Vec::new(),
+        };
         let many = lanes.len() > 1;
         let inset = 40.;
         let room = (self.span(side) - 56.).clamp(200., self.prefs.width().1);
-        let width = room.min(if many { 540. } else { 370. });
+        let part = match kind {
+            Kinds::Part(at) => Some(at),
+            _ => None,
+        };
+        let width = room.min(if many { 580. } else { 370. });
         let shift = (width + inset - room).clamp(0., inset);
         let snug = many && width < 400.;
-        let column = lanes.into_iter().enumerate().map(|(i, (id, name))| {
+        let add = lanes.last().is_some_and(|(id, _)| id == OFFERS);
+        let mut column = lanes.into_iter().enumerate().map(|(i, (id, name))| {
             let here = laned && id == picker.lane;
             let logo = match id.as_str() {
                 RECENT => brands::mark(GIcon::Clock.path(), 15., ink).into_any_element(),
                 OFFERS => brands::mark(GIcon::Plus.path(), 15., ink).into_any_element(),
+                _ if id.starts_with(MIXED) => brands::logo(brands::model("", &name, ""), 15., ink),
                 _ => brands::logo(brands::provider(&id, &name), 15., ink),
             };
-            let gone = self.removable(&id).then(|| (cx.weak_entity(), id.clone()));
+            let mates = self.lane_mates(&id);
+            let gone: Vec<(String, String)> = mates
+                .iter()
+                .map(|p| (text_of(p, "id"), text_of(p, "name")))
+                .filter(|(id, _)| kind == Kinds::Models && self.removable(id))
+                .map(|(id, name)| match mates.len() {
+                    1 => (id, "Disconnect".to_string()),
+                    _ => (id, format!("Disconnect {name}")),
+                })
+                .collect();
+            let gone = (!gone.is_empty()).then(|| (cx.weak_entity(), gone));
             let row = lane_row(("lane", i), here, logo, name.clone(), ink)
                 .when(snug, |s| s.tooltip(whole(name)))
                 .on_click(
                     cx.listener(move |this, _, window, cx| this.show_lane(id.clone(), window, cx)),
                 );
             match gone {
-                Some((me, id)) => row
+                Some((me, gone)) => row
                     .context_menu(move |menu, _, _| {
-                        menu.item(choice(&me, "Disconnect", Act::Disconnect(id.clone())))
+                        gone.iter().fold(menu, |menu, (id, said)| {
+                            menu.item(choice(&me, said.clone(), Act::Disconnect(id.clone())))
+                        })
                     })
                     .into_any_element(),
                 None => row.into_any_element(),
             }
         });
-        let column = lanes_column(ink)
-            .when(snug, |s| s.w(px(52.)))
-            .children(column);
+        let add = if add { column.next_back() } else { None };
+        let column = v_flex()
+            .flex_none()
+            .h_full()
+            .w(px(if snug { 52. } else { 184. }))
+            .bg(ink.code)
+            .child(
+                lanes_column(ink)
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .children(column),
+            )
+            .children(add.map(|row| {
+                div()
+                    .flex_none()
+                    .p(px(8.))
+                    .border_t_1()
+                    .border_color(ink.line)
+                    .child(row)
+            }));
         let panel = h_flex()
             .items_start()
             .occlude()
             .w(px(width))
-            .h(px(380.))
+            .h(px(if part.is_some() { 470. } else { 380. }))
             .border(ink.edge)
             .border_color(ink.line)
             .rounded(ink.round)
@@ -3831,15 +4451,55 @@ impl Gray {
                     .flex_1()
                     .min_w_0()
                     .h_full()
+                    .children(part.map(|at| self.slot_cards(side, at, ink, cx)))
                     .child(
-                        div().flex_none().px(px(6.)).pt(px(8.)).child(
-                            Input::new(&self.search)
-                                .appearance(false)
-                                .text_size(ink.size(14.)),
-                        ),
+                        h_flex()
+                            .flex_none()
+                            .pl(px(18.))
+                            .pr(px(8.))
+                            .py(px(6.))
+                            .border_b_1()
+                            .border_color(ink.line)
+                            .child(Icon::new(GIcon::Search).size(px(15.)).text_color(ink.mute))
+                            .child(
+                                div().flex_1().min_w_0().child(
+                                    Input::new(&self.search)
+                                        .appearance(false)
+                                        .text_size(ink.size(14.)),
+                                ),
+                            ),
                     )
-                    .children(self.choices_list(cx)),
+                    .children(self.choices_list(cx))
+                    .children(part.and_then(|_| {
+                        let rows = self.effort_rows(side, picker.level, ink, cx)?;
+                        Some(
+                            rows.flex_none()
+                                .px(px(14.))
+                                .py(px(12.))
+                                .border_t_1()
+                                .border_color(ink.line)
+                                .on_mouse_up(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, window, cx| this.set_dial(window, cx)),
+                                )
+                                .on_mouse_up_out(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, window, cx| this.set_dial(window, cx)),
+                                ),
+                        )
+                    })),
             );
+        Some((panel, shift))
+    }
+
+    fn model_menu(
+        &self,
+        side: usize,
+        kind: Kinds,
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (panel, shift) = self.model_panel(side, kind, ink, cx)?;
         let menu = anchored()
             .anchor(Anchor::BottomLeft)
             .snap_to_window_with_margin(px(8.))
@@ -3877,14 +4537,19 @@ impl Gray {
         }
     }
 
-    fn dial(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let picker = self.picker.as_ref()?;
-        if picker.kind != Kinds::Efforts || self.at != side {
-            return None;
-        }
+    fn effort_rows(
+        &self,
+        side: usize,
+        at: usize,
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         let conv = self.conv_at(side);
         let efforts = self.efforts_of(conv);
-        let (at, count) = (picker.at, efforts.len());
+        let count = efforts.len();
+        if count == 0 {
+            return None;
+        }
         let steps = count.saturating_sub(1).max(1) as f32;
         let level = efforts.get(at);
         let full = level.map(|_| if count > 1 { at as f32 / steps } else { 1. });
@@ -3937,6 +4602,44 @@ impl Gray {
                     }
                 }))
         });
+        Some(
+            v_flex()
+                .gap(px(12.))
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .child(div().text_color(ink.mute).child("Effort"))
+                        .child(name),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .h(px(30.))
+                        .cursor_pointer()
+                        .child(track)
+                        .child(h_flex().relative().size_full().children(stops)),
+                )
+                .when(count > 1, |s| {
+                    s.child(
+                        h_flex()
+                            .justify_between()
+                            .text_size(ink.size(12.))
+                            .text_color(ink.mute)
+                            .child("Faster")
+                            .child("Smarter"),
+                    )
+                }),
+        )
+    }
+
+    fn dial_panel(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let picker = self.picker.as_ref()?;
+        if picker.kind != Kinds::Efforts || self.at != side {
+            return None;
+        }
+        let conv = self.conv_at(side);
+        let efforts = self.efforts_of(conv);
+        let (at, count) = (picker.at, efforts.len());
         let panel = v_flex()
             .id("dial")
             .track_focus(&self.dial_focus)
@@ -3968,32 +4671,7 @@ impl Gray {
                 cx.listener(|this, _, window, cx| this.set_dial(window, cx)),
             )
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .when(count > 0, |s| {
-                s.child(
-                    h_flex()
-                        .justify_between()
-                        .child(div().text_color(ink.mute).child("Effort"))
-                        .child(name),
-                )
-                .child(
-                    div()
-                        .relative()
-                        .h(px(30.))
-                        .cursor_pointer()
-                        .child(track)
-                        .child(h_flex().relative().size_full().children(stops)),
-                )
-                .when(count > 1, |s| {
-                    s.child(
-                        h_flex()
-                            .justify_between()
-                            .text_size(ink.size(12.))
-                            .text_color(ink.mute)
-                            .child("Faster")
-                            .child("Smarter"),
-                    )
-                })
-            })
+            .children(self.effort_rows(side, at, ink, cx))
             .when(self.has_fast(conv), |s| {
                 s.child(
                     h_flex()
@@ -4016,11 +4694,16 @@ impl Gray {
                         ),
                 )
             });
+        Some(panel)
+    }
+
+    fn dial(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let panel = self.dial_panel(side, ink, cx)?;
         Some(
             deferred(div().absolute().bottom(ink.row(36.)).left_0().child(risen(
                 ("dial-in", side),
                 panel,
-                moves,
+                ink.moves,
             )))
             .with_priority(1)
             .into_any_element(),
@@ -4046,6 +4729,37 @@ impl Gray {
                     this.start_job(&action.id, side, None, window, cx)
                 })),
         )
+    }
+
+    fn send_face(&self, side: usize, stop: bool, idle: bool, ink: &Ink) -> AnyElement {
+        let (was, mut at) = self.flipped[side].get();
+        if was != stop {
+            at = Some(Instant::now());
+            self.flipped[side].set((stop, at));
+        }
+        let (icon, other) = match stop {
+            true => (GIcon::Square, GIcon::ArrowUp),
+            false => (GIcon::ArrowUp, GIcon::Square),
+        };
+        let face = pressable(icon, !idle, ink);
+        if motion::eased(at, motion::QUICK, ink.moves).is_none() {
+            return face.into_any_element();
+        }
+        let gone = pressable(other, true, ink).absolute().top_0().left_0();
+        div()
+            .relative()
+            .size(px(32.))
+            .child(gone.with_animation(
+                ("send-gone", usize::from(stop)),
+                Animation::new(motion::QUICK),
+                |s, along| s.opacity(1. - along),
+            ))
+            .child(face.with_animation(
+                ("send-face", usize::from(stop)),
+                Animation::new(motion::QUICK),
+                |s, along| s.opacity(along),
+            ))
+            .into_any_element()
     }
 
     fn composer(&self, side: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -4190,6 +4904,7 @@ impl Gray {
                             .icon(Icon::new(GIcon::Close).size(px(11.)).text_color(ink.mute))
                             .tooltip("Remove reference")
                             .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
                                 let cur = this.typed_in(side, cx);
                                 let next = cur
                                     .replace(&format!("{drop_token} "), "")
@@ -4198,11 +4913,13 @@ impl Gray {
                                 this.talks[side].composer.update(cx, |ta, cx| {
                                     ta.set_value(next, window, cx);
                                 });
+                                this.remember(side, cx);
                                 cx.notify();
                             })),
                     ),
             );
         }
+        let tuned = sub.is_none_or(|sub| sub.tunable());
         let order = self.prefs.order("message_box", &MESSAGE_BOX);
         let mut bar = h_flex().overflow_hidden().p(px(8.)).gap(px(4.));
         for id in &order {
@@ -4216,46 +4933,68 @@ impl Gray {
                     Act::Attach,
                     cx,
                 )),
-                "model" => bar.child(
-                    div()
-                        .relative()
-                        .min_w_0()
-                        .when(
-                            sub.is_none() && !conv.model.is_empty() && self.prefs.shows("model"),
-                            |s| {
-                                let name = self.model_name(conv);
-                                let brand = brands::serving(&conv.model, &name, &conv.provider);
-                                let logo = brands::logo(brand, 14., &ink);
-                                s.child(self.chip(
-                                    ("model", side),
-                                    Some(logo),
-                                    name,
-                                    Kinds::Models,
-                                    &ink,
-                                    cx,
-                                ))
-                            },
-                        )
-                        .when(
-                            sub.is_none()
-                                && conv.model.is_empty()
-                                && conv.greeted()
-                                && self.has_offers(),
-                            |s| {
-                                s.child(
-                                    Button::new(("model", side))
-                                        .primary()
-                                        .small()
-                                        .label("Connect a model")
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.open_picker(Kinds::Models, window, cx)
-                                        })),
-                                )
-                            },
-                        )
-                        .children(self.model_menu(side, &ink, cx)),
-                ),
-                "effort" if shown && sub.is_none() && self.tunes(conv) => bar.child(
+                "model" => bar
+                    .child(
+                        div()
+                            .relative()
+                            .min_w_0()
+                            .when(
+                                tuned && !conv.model.is_empty() && self.prefs.shows("model"),
+                                |s| {
+                                    let current = self.model_name(conv);
+                                    let brand =
+                                        brands::serving(&conv.model, &current, &conv.provider);
+                                    let name = match conv.pending_pick.as_ref() {
+                                        Some(next) => format!("{next} · from the next step"),
+                                        None => current,
+                                    };
+                                    let logo = brands::logo(brand, 14., &ink);
+                                    s.child(self.chip(
+                                        ("model", side),
+                                        Some(logo),
+                                        name,
+                                        Kinds::Models,
+                                        &ink,
+                                        cx,
+                                    ))
+                                },
+                            )
+                            .when(sub.is_none() && conv.model.is_empty(), |s| {
+                                let listed = self.machines.catalog_of == remote::machine(&conv.cwd)
+                                    && self.catalog.is_object();
+                                if conv.greeted() && listed {
+                                    let ready = self.providers().any(|p| p["connected"] == true);
+                                    return s.child(
+                                        Button::new(("model", side))
+                                            .primary()
+                                            .small()
+                                            .label(match ready {
+                                                true => "Choose a model",
+                                                false => "Connect a model",
+                                            })
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.at = side;
+                                                this.open_picker(Kinds::Models, window, cx)
+                                            })),
+                                    );
+                                }
+                                s.when(conv.greeted() || remote::far(&conv.cwd), |s| {
+                                    s.child(self.chip(
+                                        ("model", side),
+                                        None,
+                                        "Choose a model".into(),
+                                        Kinds::Models,
+                                        &ink,
+                                        cx,
+                                    ))
+                                })
+                            })
+                            .children(self.model_menu(side, Kinds::Models, &ink, cx)),
+                    )
+                    .when(tuned && self.prefs.shows("model"), |s| {
+                        s.children(self.slot_chips(side, &ink, cx))
+                    }),
+                "effort" if shown && tuned && self.tunes(conv) => bar.child(
                     div()
                         .relative()
                         .min_w_0()
@@ -4279,18 +5018,14 @@ impl Gray {
                 }
                 "send" => bar.child(div().w(px(4.))).child({
                     let idle = empty && !stop;
-                    let (icon, tip) = if stop {
-                        (GIcon::Square, "Stop")
-                    } else {
-                        (GIcon::ArrowUp, "Send")
-                    };
+                    let tip = if stop { "Stop" } else { "Send" };
                     let go = Button::new(("send", side))
                         .flex_none()
                         .size(px(32.))
                         .p_0()
                         .border_0()
                         .rounded(ink.round)
-                        .child(pressable(icon, !idle, &ink))
+                        .child(self.send_face(side, stop, idle, &ink))
                         .accessibility_label(tip)
                         .disabled(idle)
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -4313,7 +5048,9 @@ impl Gray {
                 }
             };
         }
-        let bar = self.job_bar(side, &ink, cx).unwrap_or(bar);
+        let bar = self
+            .job_bar(side, &ink, cx)
+            .unwrap_or_else(|| bar.into_any_element());
         let inline = self.at == side
             && self
                 .picker
@@ -4387,6 +5124,13 @@ impl Gray {
                     .child(bar),
             )
             .when(inline, |s| {
+                let list = div()
+                    .occlude()
+                    .border(ink.edge)
+                    .border_color(ink.line)
+                    .rounded(ink.round)
+                    .bg(ink.frame)
+                    .children(self.choices_list(cx));
                 s.child(
                     div()
                         .absolute()
@@ -4394,12 +5138,7 @@ impl Gray {
                         .left_0()
                         .right_0()
                         .mb(px(8.))
-                        .occlude()
-                        .border(ink.edge)
-                        .border_color(ink.line)
-                        .rounded(ink.round)
-                        .bg(ink.frame)
-                        .children(self.choices_list(cx)),
+                        .child(motion::risen(("inline-in", side), list, ink.moves)),
                 )
             })
             .into_any_element()
@@ -4427,6 +5166,7 @@ impl Gray {
         let plain = options
             .iter()
             .all(|o| text_of(o, "description").is_empty() && text_of(o, "label").len() < 60);
+        let warning = text_of(question, "warning");
         let count = ask.questions.len();
         let mut body = v_flex()
             .id(("ask", key))
@@ -4482,16 +5222,41 @@ impl Gray {
                     )),
             );
         }
+        if !warning.is_empty() {
+            body = body.child(
+                div()
+                    .id(("ask-warning", key))
+                    .rounded(ink.round)
+                    .px(px(12.))
+                    .py(px(6.))
+                    .text_color(ink.warn)
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(format!("\u{26a0} {warning}")),
+            );
+        }
         let mut list = if plain {
             h_flex().flex_wrap().gap(px(8.))
         } else {
             v_flex().gap(px(4.))
         };
+        let scoped = !multi
+            && options
+                .get(ask.cursor)
+                .and_then(|o| o["scopes"].as_array())
+                .is_some_and(|s| !s.is_empty());
         for (i, option) in options.iter().enumerate() {
             let label = text_of(option, "label");
             let about = text_of(option, "description");
             let on = ask.picked.contains(&label);
             let choice = label.clone();
+            let scopes: Vec<String> = option["scopes"]
+                .as_array()
+                .map(|s| {
+                    s.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
             list = list.child(
                 h_flex()
                     .id(("option", i))
@@ -4499,6 +5264,7 @@ impl Gray {
                     .px(px(12.))
                     .py(px(5.))
                     .gap(px(10.))
+                    .when(!scopes.is_empty(), |s| s.justify_between())
                     .rounded(ink.round)
                     .cursor_pointer()
                     .bg(if i == ask.cursor {
@@ -4532,9 +5298,52 @@ impl Gray {
                             .when(!about.is_empty(), |s| {
                                 s.child(div().text_color(ink.mute).child(about))
                             }),
-                    ),
+                    )
+                    .when(!scopes.is_empty(), |s| {
+                        let at = ask
+                            .scope
+                            .get(ask.at)
+                            .and_then(|row| row.get(i))
+                            .copied()
+                            .unwrap_or(0)
+                            .min(scopes.len() - 1);
+                        let bar: String = (0..scopes.len())
+                            .map(|k| if k == at { '\u{25a0}' } else { '\u{25a1}' })
+                            .collect();
+                        s.child(
+                            h_flex()
+                                .flex_none()
+                                .items_center()
+                                .gap(px(4.))
+                                .child(
+                                    Button::new(("scope-prev", i))
+                                        .ghost()
+                                        .xsmall()
+                                        .label("\u{2190}")
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.shift_scope(key, -1, window, cx)
+                                        })),
+                                )
+                                .child(div().text_color(ink.mute).child(bar))
+                                .child(
+                                    Button::new(("scope-next", i))
+                                        .ghost()
+                                        .xsmall()
+                                        .label("\u{2192}")
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.shift_scope(key, 1, window, cx)
+                                        })),
+                                )
+                                .child(div().text_color(ink.text).child(scopes[at].clone())),
+                        )
+                    }),
             );
         }
+        let hint = match (scoped, ask.approval()) {
+            (true, _) => "\u{2190} \u{2192} change scope \u{b7} Esc declines and stops the turn",
+            (false, true) => "Esc declines and stops the turn",
+            _ => "",
+        };
         let ready = !ask.reply.read(cx).value().trim().is_empty() || !ask.picked.is_empty();
         let send = Button::new(("answer", key))
             .flex_none()
@@ -4548,6 +5357,14 @@ impl Gray {
             .on_click(cx.listener(move |this, _, window, cx| this.answer(key, None, window, cx)));
         Some(
             body.when(!options.is_empty(), |s| s.child(list))
+                .when(!hint.is_empty(), |s| {
+                    s.child(
+                        div()
+                            .text_size(ink.size(12.))
+                            .text_color(ink.mute)
+                            .child(hint),
+                    )
+                })
                 .when(typing, |s| {
                     s.child(
                         h_flex()
@@ -4588,7 +5405,7 @@ impl Gray {
         let conv = self.conv_at(side);
         let approval = conv.ask.as_ref().is_some_and(|ask| ask.approval());
         let asking = self.question(conv.key, cx).map(|question| {
-            v_flex()
+            let card = v_flex()
                 .border(ink.edge)
                 .border_color(ink.line)
                 .rounded(ink.round)
@@ -4608,8 +5425,8 @@ impl Gray {
                                 })),
                         ),
                     )
-                })
-                .into_any_element()
+                });
+            motion::risen(("ask-in", side), card, ink.moves).into_any_element()
         });
         let blank = conv.blank();
         let line = |color, said: String| {
@@ -4861,6 +5678,9 @@ impl Gray {
         }
         let talk = &self.talks[side];
         if talk.rows.is_empty() {
+            if self.starting && side == 0 {
+                return self.start_page(side, cx);
+            }
             return self.welcome(side, cx).into_any_element();
         }
         let list_state = talk.list.clone();
@@ -4920,7 +5740,9 @@ impl Gray {
                     .child(
                         list(
                             list_state.clone(),
-                            cx.processor(move |this, ix: usize, _, cx| this.row(side, ix, cx)),
+                            cx.processor(move |this, ix: usize, window, cx| {
+                                this.row(side, ix, window, cx)
+                            }),
                         )
                         .size_full()
                         .when(self.finds(side), |s| s.pt(px(52.))),
@@ -5109,7 +5931,24 @@ impl Gray {
             )
     }
 
+    fn switching(&self, side: usize, ink: &Ink) -> Option<f32> {
+        if self.intro_active() || self.departing(self.talks[side].key).is_some() {
+            return None;
+        }
+        motion::eased(self.switched[side], motion::QUICK, ink.moves)
+    }
+
     pub fn side_of_stage(&mut self, side: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+        let ink = ink(cx);
+        let chat = v_flex()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .when_some(self.switching(side, &ink), |s, along| {
+                s.top(px(4. * (1. - along))).opacity(along)
+            })
+            .child(self.conversation(side, cx));
         div()
             .id(("side", side))
             .flex_1()
@@ -5134,7 +5973,7 @@ impl Gray {
                 }),
             )
             .on_drop(cx.listener(|this, _: &TermEdge, _, cx| this.save_window(cx)))
-            .child(self.conversation(side, cx))
+            .child(chat)
             .when(!self.zen, |s| {
                 s.children(self.terminal_of(self.conv_at(side), cx))
             })
@@ -5222,8 +6061,10 @@ impl Gray {
                 .flex()
                 .items_center()
                 .justify_center()
+                .min_h_0()
+                .px(px(32.))
                 .text_color(ink.mute)
-                .child(said)
+                .child(div().max_w(px(320.)).min_w_0().text_center().child(said))
                 .into_any_element()
         };
         let file = self
@@ -5250,7 +6091,45 @@ impl Gray {
                 Some(_) => (div(), self.page_pane(cx)),
                 None => (titled("Plugin".into()), note("No plugin has a tab here")),
             },
-            "live" => (self.live_title(&ink, cx), self.live_pane(&ink, cx)),
+            "live" => {
+                let follow_toggle = h_flex()
+                    .id("pane-follow")
+                    .flex_none()
+                    .gap(px(6.))
+                    .text_size(ink.size(12.))
+                    .text_color(ink.mute)
+                    .child("Auto-open")
+                    .child(
+                        self.switch(
+                            "Show code here as it is written",
+                            vec!["pane", "follow"],
+                            self.prefs.follows(),
+                            cx,
+                        )
+                        .small(),
+                    )
+                    .tooltip(|window, cx| {
+                        let said = "Open this pane when Gray writes code";
+                        Tooltip::new(said).build(window, cx)
+                    });
+                let live_head = h_flex()
+                    .flex_none()
+                    .min_w_0()
+                    .px(px(20.))
+                    .py(px(8.))
+                    .gap(px(12.))
+                    .border_b_1()
+                    .border_color(ink.line)
+                    .child(self.live_title(&ink, cx).flex_1().min_w_0())
+                    .child(follow_toggle);
+                let live_body = self.live_pane(&ink, cx);
+                let body = v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(live_head)
+                    .child(live_body);
+                (div(), body.into_any_element())
+            }
             "jobs" => (div(), self.jobs_pane(&ink, cx)),
             "browser" => match self.browser.clone() {
                 Some(browser) => {
@@ -5287,6 +6166,16 @@ impl Gray {
                             .flex_1()
                             .min_h_0()
                             .into_any_element(),
+                        Shown::Diff(state) => Diff::new(state)
+                            .header_visible(false)
+                            .hunk_separator(gpui_kit::component::diff::DiffHunkSeparator::LineInfo)
+                            .line_number(self.pane_width >= crate::changes::NUMBERED)
+                            .soft_wrap(true)
+                            .border_0()
+                            .bg(gpui_kit::transparent_black())
+                            .flex_1()
+                            .min_h_0()
+                            .into_any_element(),
                         Shown::Picture => self
                             .easel_view(false, cx)
                             .unwrap_or_else(|| note("This picture cannot be shown")),
@@ -5303,7 +6192,12 @@ impl Gray {
                     Some(state) => self.changes_body(state, window, cx),
                     None => note(self.no_changes()),
                 };
-                (self.changes_title(cx), body)
+                let body = v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .children(self.changes_bar(cx))
+                    .child(body);
+                (div(), body.into_any_element())
             }
         };
         let is_md_file = file.as_ref().is_some_and(|p| {
@@ -5357,14 +6251,21 @@ impl Gray {
             };
             tabs = tabs.child(canvas_tab(label.into(), id == own, Act::Pane(own), cx));
         }
-        let title = h_flex().gap(px(12.)).child(tabs).child(match id {
-            "changes" => title.flex_none().ml_auto(),
-            _ => title.flex_1().min_w_0(),
-        });
+        if self.prefs.shows("split") {
+            let act = Act::Split(Way::Right);
+            tabs = tabs.child(
+                canvas_tab("Chat".into(), false, act, cx).tooltip("Open a second chat here"),
+            );
+        }
+        let title = h_flex()
+            .gap(px(12.))
+            .child(tabs)
+            .child(title.flex_1().min_w_0().overflow_hidden());
         v_flex()
             .size_full()
             .child(
                 self.topbar(Some(title), hidden, cx)
+                    .h(ink.row(40.))
                     .when(is_md_file, |s| {
                         let source = self.markdown_source;
                         s.child(
@@ -5452,6 +6353,61 @@ impl Gray {
             .into_any_element()
     }
 
+    fn connection_form(&self, id: &str, name: &str, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        v_flex()
+            .p(px(16.))
+            .gap(px(12.))
+            .child(
+                h_flex()
+                    .gap(px(10.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(brands::logo(brands::provider(id, name), 18., ink))
+                    .child(div().flex_1().min_w_0().truncate().child(name.to_owned()))
+                    .child(
+                        Button::new("close-connect")
+                            .ghost()
+                            .small()
+                            .icon(GIcon::Close)
+                            .on_click(cx.listener(|this, _, window, cx| this.dismiss(window, cx))),
+                    ),
+            )
+            .when(!self.join_hint().is_empty(), |s| {
+                s.child(
+                    h_flex()
+                        .gap(px(10.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(Input::new(&self.search).text_size(ink.size(14.))),
+                        )
+                        .child(
+                            Button::new("connect-provider")
+                                .primary()
+                                .rounded(ink.round)
+                                .disabled(!self.join_ready())
+                                .label("Connect")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.accept(window, cx);
+                                })),
+                        ),
+                )
+            })
+            .children(
+                self.join_said()
+                    .filter(|_| self.join_ready())
+                    .map(|why| div().text_color(ink.mute).child(why)),
+            )
+    }
+
+    fn dock_hidden(&self) -> bool {
+        self.settings.is_some()
+            || self.home
+            || (self.starting
+                && self.at == 0
+                && self.talks.first().is_some_and(|talk| talk.rows.is_empty()))
+    }
+
     fn overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ink = ink(cx);
         let picker = self.picker.as_ref()?;
@@ -5461,7 +6417,47 @@ impl Gray {
         if picker.kind == Kinds::Themes {
             return self.gallery(cx);
         }
-        if self.near || matches!(picker.kind, Kinds::Efforts | Kinds::Models) {
+        if !self.near
+            && self.dock_hidden()
+            && matches!(picker.kind, Kinds::Efforts | Kinds::Models | Kinds::Part(_))
+        {
+            let kind = picker.kind;
+            let panel = match kind {
+                Kinds::Efforts => self
+                    .dial_panel(self.at, &ink, cx)
+                    .map(|panel| div().child(panel)),
+                Kinds::Models | Kinds::Part(_) => self
+                    .model_panel(self.at, kind, &ink, cx)
+                    .map(|(panel, _)| panel),
+                _ => None,
+            };
+            if let Some(panel) = panel {
+                return Some(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .flex()
+                        .justify_center()
+                        .items_start()
+                        .pt(px(96.))
+                        .px(px(24.))
+                        .bg(black().opacity(if cx.theme().mode.is_dark() { 0.5 } else { 0.24 }))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| this.dismiss(window, cx)),
+                        )
+                        .child(motion::risen("picker-in", panel, ink.moves))
+                        .into_any_element(),
+                );
+            }
+        }
+        let anchored = match picker.kind {
+            Kinds::Efforts | Kinds::Part(_) => true,
+            Kinds::Models => !self.dock_hidden(),
+            _ => false,
+        };
+        if self.near || anchored {
             return Some(
                 div()
                     .absolute()
@@ -5475,6 +6471,8 @@ impl Gray {
             );
         }
         let placed = Self::place_kind(picker.kind);
+        let connecting = picker.kind == Kinds::Connect;
+        let provider = self.join_provider().filter(|_| connecting);
         Some(
             div()
                 .absolute()
@@ -5490,11 +6488,18 @@ impl Gray {
                     MouseButton::Left,
                     cx.listener(|this, _, window, cx| this.dismiss(window, cx)),
                 )
-                .child(
+                .child(motion::risen(
+                    "overlay-in",
                     h_flex()
                         .items_start()
                         .w_full()
-                        .max_w(px(if placed { 660. } else { 560. }))
+                        .max_w(px(if connecting {
+                            420.
+                        } else if placed {
+                            660.
+                        } else {
+                            560.
+                        }))
                         .when(placed, |s| s.h(px(420.)))
                         .border(ink.edge)
                         .border_color(ink.line)
@@ -5511,18 +6516,25 @@ impl Gray {
                                 .flex_1()
                                 .min_w_0()
                                 .when(placed, |s| s.h_full())
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .px(px(6.))
-                                        .pt(px(8.))
-                                        .border_b(ink.edge)
-                                        .border_color(ink.line)
-                                        .child(self.search_row(picker.kind, &ink, cx)),
+                                .children(
+                                    provider
+                                        .map(|(id, name)| self.connection_form(id, name, &ink, cx)),
                                 )
+                                .when(!connecting, |s| {
+                                    s.child(
+                                        div()
+                                            .flex_none()
+                                            .px(px(6.))
+                                            .pt(px(8.))
+                                            .border_b(ink.edge)
+                                            .border_color(ink.line)
+                                            .child(self.search_row(picker.kind, &ink, cx)),
+                                    )
+                                })
                                 .children(self.choices_list(cx)),
                         ),
-                )
+                    ink.moves,
+                ))
                 .into_any_element(),
         )
     }
@@ -5536,11 +6548,20 @@ impl Gray {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ink = ink(cx);
+        let moves = ink.moves && !self.intro_active();
         if self.settings.is_some() {
-            return self.settings(hidden, cx);
+            let page = v_flex().size_full().child(self.settings(hidden, cx));
+            return motion::slid("settings-in", page, 10., moves).into_any_element();
         }
         if self.home {
-            return self.home_view(hidden, room, cx);
+            let what = match self.pages.open.clone() {
+                _ if self.searching() => "search-in".to_string(),
+                Some(id) => format!("page-in-{id}"),
+                None if self.boxed => return self.home_view(hidden, room, cx),
+                None => "home-in".to_string(),
+            };
+            let page = v_flex().size_full().child(self.home_view(hidden, room, cx));
+            return motion::slid(SharedString::from(what), page, 10., moves).into_any_element();
         }
         let Some(open) = self.pane else {
             return div()
@@ -5550,10 +6571,53 @@ impl Gray {
                 .into_any_element();
         };
         if tight && !self.choosing() {
+            let waiting = self
+                .convs
+                .iter()
+                .enumerate()
+                .filter(|(_, conv)| conv.ask.is_some())
+                .map(|(side, conv)| (side, conv.key))
+                .max_by_key(|(side, _)| *side == self.at);
             return div()
                 .size_full()
+                .relative()
                 .bg(ink.code.blend(ink.page.opacity(0.5)))
-                .child(self.pane(open, hidden, window, cx))
+                .child(motion::slid(
+                    "pane-in",
+                    v_flex()
+                        .size_full()
+                        .child(self.pane(open, hidden, window, cx)),
+                    if self.prefs.pane_right() { 10. } else { -10. },
+                    moves,
+                ))
+                .when_some(waiting, |s, (side, key)| {
+                    let title = self
+                        .known(key)
+                        .map(|conv| self.title_of(conv))
+                        .unwrap_or_default();
+                    s.child(
+                        div()
+                            .id("waiting-banner")
+                            .absolute()
+                            .top(px(10.))
+                            .left_0()
+                            .right_0()
+                            .flex()
+                            .justify_center()
+                            .child(
+                                Button::new("waiting-answer")
+                                    .primary()
+                                    .small()
+                                    .label(format!("Waiting for your answer \u{b7} {title}"))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.at = side;
+                                        this.pane = None;
+                                        this.refocus(window, cx);
+                                        this.sync(cx);
+                                    })),
+                            ),
+                    )
+                })
                 .into_any_element();
         }
         let right = self.prefs.pane_right();
@@ -5565,11 +6629,22 @@ impl Gray {
             .flex_none()
             .w(px(width))
             .h_full()
-            .bg(ink.code.blend(ink.page.opacity(0.5)))
-            .when(right, |s| s.border_l(ink.edge))
-            .when(!right, |s| s.border_r(ink.edge))
-            .border_color(ink.line)
-            .child(inner)
+            .child(motion::popped(
+                "pane-in",
+                h_flex()
+                    .absolute()
+                    .top_0()
+                    .when(right, |s| s.left_0().border_l(ink.edge))
+                    .when(!right, |s| s.right_0().justify_end().border_r(ink.edge))
+                    .w(px(width + SPARE))
+                    .h_full()
+                    .bg(ink.code.blend(ink.page.opacity(0.5)))
+                    .border_color(ink.line)
+                    .child(v_flex().flex_none().w(px(width)).h_full().child(inner)),
+                width * 0.6,
+                right,
+                moves,
+            ))
             .child(
                 div()
                     .id("pane-edge")
@@ -5622,7 +6697,7 @@ fn printed(text: &str, ink: &Ink) -> Div {
         )
 }
 
-fn headlined(text: &str, words: StyledText, ink: &Ink) -> Div {
+fn headlined(text: &str, words: SelectableText, ink: &Ink) -> Div {
     let short = text.chars().count() <= 200 && text.lines().count() <= 3;
     div()
         .flex_1()
@@ -5633,7 +6708,7 @@ fn headlined(text: &str, words: StyledText, ink: &Ink) -> Div {
         .child(words)
 }
 
-fn bubble(words: StyledText, ink: &Ink) -> Div {
+fn bubble(words: SelectableText, ink: &Ink) -> Div {
     div()
         .min_w_0()
         .max_w(relative(0.75))
@@ -5682,7 +6757,27 @@ impl Render for Gray {
         }
         if let Some(browser) = &self.browser {
             let shown = self.pane == Some("browser") && !self.home && self.settings.is_none();
-            browser.update(cx, |browser, _| browser.show(shown));
+            let full = browser.update(cx, |browser, cx| {
+                browser.show(shown, window, cx);
+                browser.full()
+            });
+            if full {
+                return div()
+                    .relative()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .bg(black())
+                    .text_color(ink.text)
+                    .text_size(ink.size(14.))
+                    .font_family(cx.theme().font_family.clone())
+                    .on_action(
+                        cx.listener(|this, run: &app::Run, window, cx| {
+                            this.run(&run.0, window, cx)
+                        }),
+                    )
+                    .child(browser.clone());
+            }
         }
         let shape = (room, self.pane_width, self.pane.is_some());
         if self.painted != shape {
@@ -5691,7 +6786,11 @@ impl Render for Gray {
         }
         self.settle_theme(window, cx);
         self.keep_departing(window);
+        if (0..self.switched.len()).any(|side| self.switching(side, &ink).is_some()) {
+            window.request_animation_frame();
+        }
         self.settle_tabs(window, cx);
+        self.settle_ghosts(window, cx);
         let bare = self.uncovered();
         let page = self.home && self.settings.is_none() && self.pages.open.is_some();
         let art = (bare || !page && self.prefs.art_in_chats())
@@ -5758,7 +6857,7 @@ impl Render for Gray {
                     cx.stop_propagation();
                 } else if this.picker.is_some() {
                     this.complete(window, cx);
-                } else {
+                } else if !this.take_ghost(window, cx) {
                     window.focus_next(cx);
                 }
             }))
@@ -5898,7 +6997,7 @@ impl Render for Gray {
             .children(filler)
             .children(self.float_view(window, cx))
             .children(self.overlay(cx))
-            .children(self.asked.as_ref().map(named::Asked::draw))
+            .children(self.asked.as_ref().map(|asked| asked.draw(ink.moves)))
             .children(self.command_picker_view(cx))
             .children(self.command_panel_view(cx))
             .children(self.undo_view(cx))

@@ -21,6 +21,8 @@ mod connect;
 mod content;
 mod depart;
 mod dither;
+#[cfg(unix)]
+mod door;
 mod edited;
 mod editor;
 mod engine;
@@ -41,6 +43,7 @@ mod icons;
 mod inspector;
 mod intro;
 mod jobs;
+mod kept;
 mod leaves;
 mod lens;
 mod limits;
@@ -52,6 +55,7 @@ mod math;
 mod mend;
 mod mermaid;
 mod model;
+mod motion;
 mod named;
 mod names;
 mod openvsx;
@@ -79,6 +83,7 @@ mod slash;
 mod snooze;
 mod spend;
 mod stage;
+mod start;
 mod stash;
 mod studio;
 mod subagents;
@@ -127,7 +132,15 @@ pub fn data_dir() -> PathBuf {
 pub fn program() -> Option<&'static PathBuf> {
     static PROGRAM: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     PROGRAM
-        .get_or_init(|| std::env::current_exe().ok())
+        .get_or_init(|| {
+            let exe = std::env::current_exe().ok()?;
+            let live = exe
+                .to_str()
+                .and_then(|s| s.strip_suffix(" (deleted)"))
+                .map(PathBuf::from)
+                .filter(|p| p.is_file());
+            Some(live.unwrap_or(exe))
+        })
         .as_ref()
 }
 
@@ -233,6 +246,12 @@ fn main() {
                 ])
                 .expect("load gray fonts");
             cx.set_app_identity("gray-gui", "Gray");
+            hexart::redraw_with::<gpui_kit::component::input::InputState>(cx);
+            hexart::redraw_with::<gpui_kit::component::input::TextareaState>(cx);
+            hexart::redraw_with::<gpui_kit::component::slider::SliderState>(cx);
+            hexart::redraw_with::<gpui_kit::component::color_picker::ColorPickerState>(cx);
+            hexart::redraw_with::<gpui_kit::component::diff::DiffState>(cx);
+            hexart::redraw_with::<gpui_kit::component::text::TextViewState>(cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::centered(size(px(1240.), px(820.)), cx)),
                 window_min_size: Some(size(px(420.), px(420.))),
@@ -251,7 +270,8 @@ fn main() {
             })
             .detach();
             gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| app::Gray::new(folder, window, cx))
+                let gray = cx.new(|cx| app::Gray::new(folder, window, cx));
+                cx.new(|cx| hexart::Framed::new(gray, cx))
             })
             .expect("open window");
             cx.activate(true);

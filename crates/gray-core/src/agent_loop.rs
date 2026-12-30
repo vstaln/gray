@@ -4,7 +4,7 @@ use crate::agent::{
     Agent, InputSubmit, LateContext, ProviderError, ToolBefore, ToolContext, ToolOutput,
     salvage_partial_text, thinking_blocks,
 };
-use crate::agent_compact::{needs_pre_turn_compact, needs_soft_elide};
+use crate::agent_compact::needs_pre_turn_compact;
 use crate::agent_tools::{PendingToolCall, answer_pending_tools};
 use crate::error::CoreError;
 use crate::event::{AgentEvent, CompactReason, StopReason, StreamEvent, Usage};
@@ -146,6 +146,20 @@ fn hopeless(e: &ProviderError) -> bool {
     HOPELESS_HINTS.iter().any(|h| lower.contains(h))
 }
 
+const ACTION_LIMIT_HINTS: [&str; 6] = [
+    "connect a provider",
+    "subscribe",
+    "switch models",
+    "upgrade your plan",
+    "add credits",
+    "top up",
+];
+
+fn action_limit(e: &ProviderError) -> bool {
+    let lower = e.to_string().to_lowercase();
+    ACTION_LIMIT_HINTS.iter().any(|h| lower.contains(h))
+}
+
 const ROUTING_FLAVOR_HINTS: [&str; 5] = [
     "not a chat model",
     "does not exist",
@@ -272,7 +286,7 @@ fn terminal_error(e: ProviderError, retries: u8) -> CoreError {
             ..
         }
     ) {
-        return CoreError::from(e);
+        return e;
     }
     if retries >= MAX_TURN_RETRIES {
         return retry_give_up(&e.to_string(), retries, None);
@@ -282,7 +296,7 @@ fn terminal_error(e: ProviderError, retries: u8) -> CoreError {
             message: e.to_string(),
             resets_in: Some(resets_in),
         },
-        None => CoreError::from(e),
+        None => e,
     }
 }
 
@@ -349,6 +363,13 @@ fn turn_retry_wait(
         return None;
     }
     let hint = provider_reset_hint(e);
+    if hint.is_none()
+        && quota_flavored(e)
+        && action_limit(e)
+        && crate::agent::INTERACTIVE_SESSION.load(std::sync::atomic::Ordering::Relaxed)
+    {
+        return None;
+    }
     if hint.is_none() && hopeless(e) {
         return None;
     }
@@ -405,7 +426,7 @@ impl Agent {
                     id: id.clone(),
                     content: crate::compact::tool_result_stub(
                         id,
-                        content.len(),
+                        content,
                         self.session_id.as_deref(),
                     ),
                     is_error: *is_error,
@@ -482,6 +503,34 @@ fn context_prefix(source: &str) -> String {
 }
 
 impl Agent {
+    async fn switch_during(&mut self, wait: std::time::Duration, ctx: &ToolContext) -> bool {
+        let Some(hook) = self.switch.clone() else {
+            if !wait.is_zero() {
+                tokio::select! {
+                    _ = tokio::time::sleep(wait) => {}
+                    _ = ctx.cancel.cancelled() => {}
+                }
+            }
+            return false;
+        };
+        let until = tokio::time::Instant::now() + wait;
+        loop {
+            if let Some(swap) = hook().await {
+                self.adopt_model(swap);
+                return true;
+            }
+            let now = tokio::time::Instant::now();
+            if now >= until {
+                return false;
+            }
+            let step = (until - now).min(std::time::Duration::from_millis(100));
+            tokio::select! {
+                _ = tokio::time::sleep(step) => {}
+                _ = ctx.cancel.cancelled() => return false,
+            }
+        }
+    }
+
     async fn gather_context(&mut self) {
         self.place_late_context().await;
         let deadline = tokio::time::Instant::now() + CONTEXT_WAIT;
@@ -623,7 +672,10 @@ impl Agent {
             return Err(crate::kit::answer(&self.tools, args));
         }
         if !self.tools.iter().any(|t| t.name == name) {
-            return Err(ToolOutput::error(crate::tool_out::unknown_tool(name)));
+            let names: Vec<String> = self.tools.iter().map(|t| t.name.clone()).collect();
+            return Err(ToolOutput::error(crate::tool_out::unknown_tool(
+                name, &names,
+            )));
         }
         if !args.is_object() {
             let got = match args {
@@ -783,6 +835,7 @@ impl Agent {
         mut sink: Option<&mut dyn FnMut(&AgentEvent)>,
     ) -> Result<Vec<AgentEvent>, CoreError> {
         self.session_id = ctx.session_id.clone();
+        self.compact_failed_at = None;
 
         self.refresh_tools();
         self.ensure_kit_bridge();
@@ -813,12 +866,20 @@ impl Agent {
         let mut turn_retries: u8 = 0;
 
         let mut retry_clock: Option<tokio::time::Instant> = None;
+        let mut stream_output: Option<tokio::time::Instant> = None;
+        let mut last_output: Option<tokio::time::Instant> = None;
         let mut last_retry_err: Option<String> = None;
 
         let mut overflow_recovery_attempted = false;
 
         if let Some(hook) = self.checkpoint.clone() {
-            hook(&self.messages, self.history_revision()).await;
+            hook(
+                &self.messages,
+                self.history_revision(),
+                self.measured_context_tokens(),
+                self.replayed_len(),
+            )
+            .await;
         }
         self.gather_context().await;
 
@@ -850,33 +911,29 @@ impl Agent {
                 self.surface_running_jobs(&ctx);
             }
 
+            self.switch_during(std::time::Duration::ZERO, &ctx).await;
+
             if let Some(steer) = self.steer.clone() {
                 for _ in 0..STEERS_PER_STEP {
-                    let Some(text) = steer() else {
+                    let Some(steer) = steer() else {
                         break;
                     };
-                    emit!(AgentEvent::Steered { text: text.clone() });
-                    self.messages.push(Message::user(text));
+                    emit!(AgentEvent::Steered {
+                        text: steer.text.clone(),
+                        attachments: steer.attachments,
+                    });
+                    self.messages.push(steer.message);
                 }
             }
 
             if let Some(hook) = self.checkpoint.clone() {
-                hook(&self.messages, self.history_revision()).await;
-            }
-
-            if self.prefix_rewrite_ok
-                && self.warm_cache_reported == Some(false)
-                && needs_soft_elide(self.estimate_tokens(), self.context_window)
-            {
-                let before = self.estimate_tokens();
-                let elided = self.soft_elide();
-                if elided > 0 {
-                    log::info!(
-                        target: "gray_agent",
-                        "soft elision: {elided} tool results stubbed, {before} -> {} tokens",
-                        self.estimate_tokens()
-                    );
-                }
+                hook(
+                    &self.messages,
+                    self.history_revision(),
+                    self.measured_context_tokens(),
+                    self.replayed_len(),
+                )
+                .await;
             }
 
             let media_pressure = self.media_pressure();
@@ -906,10 +963,29 @@ impl Agent {
                         self.compact_ceiling,
                     )
                 {
+                    let growth = self
+                        .compact_reserve
+                        .unwrap_or(crate::agent_compact::COMPACT_RESERVE_TOKENS);
+                    if self
+                        .compact_failed_at
+                        .is_some_and(|at| self.estimate_tokens() < at.saturating_add(growth))
+                    {
+                        break;
+                    }
                     let before = (self.estimate_tokens(), self.messages.len());
                     emit!(AgentEvent::Compacting);
                     match self.try_compact_pre_turn().await {
                         Ok(true) => {
+                            let after = self.estimate_tokens();
+                            self.compact_failed_at =
+                                (!crate::compact::media_over_budget(&self.messages)
+                                    && needs_pre_turn_compact(
+                                        after,
+                                        self.context_window,
+                                        self.compact_reserve,
+                                        self.compact_ceiling,
+                                    ))
+                                .then_some(after);
                             let reason = self.ceiling_reason(before.0);
                             emit!(AgentEvent::compacted(
                                 before.0,
@@ -924,8 +1000,31 @@ impl Agent {
                         }
                         Ok(false) => break,
                         Err(e) => {
+                            if matches!(e.class(), CoreError::Cancelled | CoreError::Auth(_)) {
+                                self.emit_turn_end(&billed).await;
+                                return Err(e);
+                            }
+                            let estimate = self.estimate_tokens();
+                            if self.context_window.is_none_or(|w| estimate < w) {
+                                log::warn!(
+                                    target: "gray_agent",
+                                    "compaction summary failed; continuing with the full history: {e}"
+                                );
+                                let why: String = e.to_string().chars().take(160).collect();
+                                emit!(AgentEvent::Notice {
+                                    message: format!(
+                                        "Could not summarize the earlier conversation ({why}); continuing with the full history."
+                                    ),
+                                });
+                                self.compact_failed_at = Some(estimate);
+                                break;
+                            }
+                            let window = self.context_window.unwrap_or_default();
+                            let err = CoreError::ContextOverflow(format!(
+                                "the request no longer fits the {window}-token context window and the summary failed ({e})"
+                            ));
                             self.emit_turn_end(&billed).await;
-                            return Err(e);
+                            return Err(err);
                         }
                     }
                 }
@@ -1054,7 +1153,8 @@ impl Agent {
                         _ = async {
                             match retry_clock {
                                 Some(start) => {
-                                    tokio::time::sleep_until(start + retry_budget()).await
+                                    let since = last_output.map_or(start, |at| at.max(start));
+                                    tokio::time::sleep_until(since + retry_budget()).await
                                 }
                                 None => std::future::pending::<()>().await,
                             }
@@ -1078,17 +1178,22 @@ impl Agent {
                         }
                     };
 
-                    if matches!(
+                    if matches!(next_event, Some(Ok(StreamEvent::MessageComplete { .. }))) {
+                        retry_clock = None;
+                        stream_output = None;
+                        last_output = None;
+                    } else if matches!(
                         next_event,
                         Some(Ok(StreamEvent::TextDelta { .. }
                             | StreamEvent::ThinkingDelta { .. }
                             | StreamEvent::ToolCallDelta { .. }
                             | StreamEvent::ToolCallDraft { .. }
                             | StreamEvent::ToolRan { .. }
-                            | StreamEvent::ReasoningItem { .. }
-                            | StreamEvent::MessageComplete { .. }))
+                            | StreamEvent::ReasoningItem { .. }))
                     ) {
-                        retry_clock = None;
+                        let now = tokio::time::Instant::now();
+                        stream_output.get_or_insert(now);
+                        last_output = Some(now);
                     }
 
                     const MAX_EVENTS: usize = 500_000;
@@ -1127,12 +1232,18 @@ impl Agent {
                             if let Some(cb) = sink.as_deref_mut()
                                 && !(self.toolbox && crate::kit::is_kit_name(&name))
                             {
+                                let call = id.clone();
                                 let draft = drafts.entry(id).or_insert_with_key(|id| {
                                     cb(&AgentEvent::tool_call_start(id.as_str(), name.as_str()));
                                     AgentEvent::tool_call_progress(id.as_str(), name.as_str(), "")
                                 });
                                 if let AgentEvent::ToolCallProgress { args_so_far, .. } = draft {
                                     args_so_far.push_str(&arguments_delta);
+                                    if name == "bash"
+                                        && let Some(bridge) = &self.kit_bridge
+                                    {
+                                        bridge.note_draft(&call, args_so_far);
+                                    }
                                 }
                                 cb(draft);
                             }
@@ -1143,6 +1254,7 @@ impl Agent {
                             args,
                             output,
                             is_error,
+                            images,
                             usage,
                         }) => {
                             provider_ran_tools = true;
@@ -1156,6 +1268,7 @@ impl Agent {
                             emit!(AgentEvent::tool_call_end(id.clone(), args.clone()));
                             let output = ToolOutput {
                                 is_error,
+                                images,
                                 ..ToolOutput::ok(output)
                             };
                             self.notify_post_tool(&name, &output).await;
@@ -1201,14 +1314,23 @@ impl Agent {
                             emit!(AgentEvent::MessageBoundary);
                             self.steps_completed = self.steps_completed.saturating_add(1);
                             if let Some(hook) = self.checkpoint.clone() {
-                                hook(&self.messages, self.history_revision()).await;
+                                hook(
+                                    &self.messages,
+                                    self.history_revision(),
+                                    self.measured_context_tokens(),
+                                    self.replayed_len(),
+                                )
+                                .await;
                             }
 
                             let steer = self.steer.as_ref().and_then(|steer| steer());
                             let steered = steer.is_some();
-                            if let Some(text) = steer {
-                                emit!(AgentEvent::Steered { text: text.clone() });
-                                self.messages.push(Message::user(text));
+                            if let Some(steer) = steer {
+                                emit!(AgentEvent::Steered {
+                                    text: steer.text.clone(),
+                                    attachments: steer.attachments,
+                                });
+                                self.messages.push(steer.message);
                             }
                             if steered || self.max_steps.is_some_and(|m| self.steps_completed >= m)
                             {
@@ -1348,6 +1470,12 @@ impl Agent {
                                 && let Some(delay) =
                                     turn_retry_wait(&e, turn_retries, self.retry_quota)
                             {
+                                last_output = None;
+                                if let Some(started) = stream_output.take()
+                                    && let Some(clock) = retry_clock.as_mut()
+                                {
+                                    *clock += started.elapsed();
+                                }
                                 let fresh_clock = provider_reset_hint(&e).is_some()
                                     || silent_stall(&e)
                                     || waits_out_rate_limit(&e.to_string());
@@ -1401,11 +1529,11 @@ impl Agent {
                                     format!("Retrying turn... {turn_retries}/{allowed}"),
                                     turn_retry_detail(&e, turn_retries, already_shown)
                                 ));
-                                if !wait.is_zero() {
-                                    tokio::select! {
-                                        _ = tokio::time::sleep(wait) => {}
-                                        _ = ctx.cancel.cancelled() => {}
-                                    }
+                                if self.switch_during(wait, &ctx).await {
+                                    turn_retries = 0;
+                                    retry_clock = None;
+                                    last_retry_err = None;
+                                    continue 'turn;
                                 }
                                 if ctx.cancel.is_cancelled() {
                                     self.emit_turn_end(&billed).await;
@@ -1442,7 +1570,13 @@ impl Agent {
                                         jobs_note_due = true;
                                         continue 'turn;
                                     }
-                                    _ => {
+                                    other => {
+                                        if let Err(summary_err) = &other {
+                                            log::warn!(
+                                                target: "gray_agent",
+                                                "compaction during overflow recovery failed; history unchanged: {summary_err}"
+                                            );
+                                        }
                                         let err = terminal_error(e, turn_retries);
                                         self.emit_turn_end(&billed).await;
                                         return Err(err);
@@ -1459,6 +1593,7 @@ impl Agent {
 
             turn_retries = 0;
             retry_clock = None;
+            stream_output = None;
             last_retry_err = None;
             if usage.any() {
                 total_usage = usage;
@@ -1503,9 +1638,11 @@ impl Agent {
             if !text.is_empty() {
                 content.push(ContentBlock::Text { text });
             }
+            let mut invalid_args: std::collections::HashMap<String, String> = Default::default();
             for (index, call) in pending.iter().enumerate() {
                 let name = match call.name.as_ref() {
                     Some(n) if !n.trim().is_empty() => n.clone(),
+                    _ if !call.arguments.trim().is_empty() => "unnamed_tool".to_string(),
                     _ => {
                         log::warn!(target: "gray_agent", "dropping tool call index {index} with empty name (args: {})", call.arguments.chars().take(200).collect::<String>());
                         continue;
@@ -1516,10 +1653,20 @@ impl Agent {
                     log::warn!(target: "gray_agent", "dropping tool call index {index} with empty id after fallback");
                     continue;
                 };
+                let (args, valid) = call.parsed_args();
+                if !valid {
+                    log::warn!(target: "gray_agent", "tool call '{name}' has malformed JSON arguments: {}", call.arguments.chars().take(200).collect::<String>());
+                    let message = crate::agent_tools::malformed_arguments_message(
+                        &self.tools,
+                        &name,
+                        stop_reason == StopReason::MaxTokens,
+                    );
+                    invalid_args.insert(id.clone(), message);
+                }
                 content.push(ContentBlock::ToolUse {
                     id,
                     name,
-                    args: call.parsed_args(),
+                    args,
                     thought_signature: call.thought_signature.clone().map(|signature| {
                         ThoughtSignature {
                             signature,
@@ -1619,9 +1766,12 @@ impl Agent {
             if stop_reason == StopReason::MaxTokens && !tool_uses.is_empty() {
                 for (id, name, args) in &tool_uses {
                     emit!(AgentEvent::tool_call_end(id.clone(), args.clone()));
-                    let content = format!(
-                        "Tool '{name}' was not executed: the response hit the output token limit, so its arguments may be truncated. Re-issue the tool call with complete arguments."
-                    );
+                    let content = match invalid_args.get(id) {
+                        Some(err) => err.clone(),
+                        None => format!(
+                            "Tool '{name}' was not executed: the response hit the output token limit, so its arguments may be truncated. Re-issue the tool call with complete arguments."
+                        ),
+                    };
                     emit!(AgentEvent::tool_result(id.clone(), content.clone(), true));
                     self.messages.push(Message {
                         role: Role::User,
@@ -1634,8 +1784,21 @@ impl Agent {
                         }],
                     });
                 }
-                emit!(AgentEvent::MessageBoundary);
-                continue 'turn;
+                self.steps_completed = self.steps_completed.saturating_add(1);
+                cutoffs += 1;
+                if cutoffs < MAX_CUTOFFS {
+                    emit!(AgentEvent::MessageBoundary);
+                    continue 'turn;
+                }
+                if let Some(warm) = &self.warm_run
+                    && let Ok(spent) = warm.spent.lock()
+                {
+                    billed.accumulate(&spent);
+                }
+                billed.accumulate(&std::mem::take(&mut self.unbilled));
+                emit!(AgentEvent::turn_end(stop_reason, billed));
+                self.emit_turn_end(&billed).await;
+                return Ok(events);
             }
 
             if text_is_empty && tool_uses.is_empty() && stop_reason != StopReason::MaxTokens {
@@ -1677,7 +1840,13 @@ impl Agent {
             if !tool_uses.is_empty()
                 && let Some(hook) = self.checkpoint.clone()
             {
-                hook(&self.messages, self.history_revision()).await;
+                hook(
+                    &self.messages,
+                    self.history_revision(),
+                    self.measured_context_tokens(),
+                    self.replayed_len(),
+                )
+                .await;
             }
 
             if tool_uses.is_empty() {
@@ -1730,12 +1899,15 @@ impl Agent {
                         std::collections::HashMap::new();
                     let mut cancelled_at: Option<usize> = None;
                     for &idx in &idxs {
-                        let (_, name, args) = &tool_uses[idx];
+                        let (id, name, args) = &tool_uses[idx];
                         if ctx.cancel.is_cancelled() {
                             cancelled_at = Some(idx);
                             break;
                         }
-                        match self.preflight(&ctx, name, args).await {
+                        match match invalid_args.get(id) {
+                            Some(err) => Err(ToolOutput::error(err.clone())),
+                            None => self.preflight(&ctx, name, args).await,
+                        } {
                             Ok(effective_args) => ready.push((idx, name.clone(), effective_args)),
                             Err(err) => {
                                 inline_errors.insert(idx, err);
@@ -1869,7 +2041,10 @@ impl Agent {
 
                 emit!(AgentEvent::tool_call_end(id.clone(), args.clone()));
 
-                let effective_args = match self.preflight(&ctx, name, args).await {
+                let effective_args = match match invalid_args.get(id) {
+                    Some(err) => Err(ToolOutput::error(err.clone())),
+                    None => self.preflight(&ctx, name, args).await,
+                } {
                     Ok(effective_args) => effective_args,
                     Err(err) => {
                         emit!(AgentEvent::tool_result(

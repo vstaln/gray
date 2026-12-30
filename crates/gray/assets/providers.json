@@ -1407,6 +1407,12 @@
    "base_url": "https://openrouter.ai/api/v1"
   },
   {
+   "id": "fireworks-ai",
+   "name": "Fireworks AI",
+   "sublabel": "(Nexus)",
+   "base_url": "https://api.fireworks.ai/inference/v1"
+  },
+  {
    "id": "commandcode",
    "name": "CommandCode",
    "sublabel": "(API key)",
@@ -1451,6 +1457,11 @@
   }
  ],
  "env_keys": {
+  "fireworks-ai": {
+   "vars": [
+    "FIREWORKS_API_KEY"
+   ]
+  },
   "openai": {
    "vars": [
     "OPENAI_API_KEY"

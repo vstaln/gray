@@ -148,24 +148,37 @@ impl JsonlSessionStore {
     }
 
     pub async fn append(&self, id: &SessionId, msg: &Message) -> Result<SessionEntryId> {
-        self.append_with_usage_and_duration(id, msg, None, None)
+        self.append_with_usage_duration_and_context(id, msg, None, None, None)
             .await
     }
 
-    pub async fn append_with_usage_and_duration(
+    pub async fn append_with_usage_duration_and_context(
         &self,
         id: &SessionId,
         msg: &Message,
         usage: Option<gray_core::event::Usage>,
         duration_ms: Option<u64>,
+        context_tokens: Option<usize>,
     ) -> Result<SessionEntryId> {
-        self.append_batch(id, std::slice::from_ref(msg), usage, duration_ms)
-            .await
+        self.append_batch(
+            id,
+            std::slice::from_ref(msg),
+            usage,
+            duration_ms,
+            context_tokens,
+        )
+        .await
     }
 
-    pub async fn append_many(&self, id: &SessionId, msgs: &[Message]) -> Result<()> {
+    pub async fn append_many(
+        &self,
+        id: &SessionId,
+        msgs: &[Message],
+        context_tokens: Option<usize>,
+    ) -> Result<()> {
         if !msgs.is_empty() {
-            self.append_batch(id, msgs, None, None).await?;
+            self.append_batch(id, msgs, None, None, context_tokens)
+                .await?;
         }
         Ok(())
     }
@@ -176,6 +189,7 @@ impl JsonlSessionStore {
         msgs: &[Message],
         usage: Option<gray_core::event::Usage>,
         duration_ms: Option<u64>,
+        context_tokens: Option<usize>,
     ) -> Result<SessionEntryId> {
         let _lock_file = self.lock_session_file(id).await?;
         let mut tails = self.lock.lock().await;
@@ -193,12 +207,14 @@ impl JsonlSessionStore {
             let is_last = i + 1 == msgs.len();
             let entry = SessionEntry {
                 compaction_boundary: false,
+                replayed_count: None,
                 entry_id: next_id,
                 parent_id,
                 timestamp: now_millis(),
                 message: store_media(&media, msg)?,
                 usage: usage.filter(|_| is_last),
                 duration_ms: duration_ms.filter(|_| is_last),
+                context_tokens: context_tokens.filter(|_| is_last),
             };
             lines.append(&mut json_line(&entry)?);
             parent_id = Some(next_id);
@@ -236,6 +252,16 @@ impl JsonlSessionStore {
         id: &SessionId,
         replacement: &[Message],
     ) -> Result<()> {
+        self.append_replacement(id, replacement, replacement.len())
+            .await
+    }
+
+    pub(crate) async fn append_replacement(
+        &self,
+        id: &SessionId,
+        replacement: &[Message],
+        replayed: usize,
+    ) -> Result<()> {
         let _lock_file = self.lock_session_file(id).await?;
         let _guard = self.lock.lock().await;
         let path = self.session_path(id)?;
@@ -254,17 +280,19 @@ impl JsonlSessionStore {
         for (index, msg) in std::iter::once(&marker).chain(replacement).enumerate() {
             let boundary = index == 0;
             let (timestamp, usage, duration_ms) = carry_key(msg)
+                .filter(|_| !boundary && index <= replayed)
                 .and_then(|k| carried.get_mut(&k)?.pop_front())
-                .filter(|_| !boundary)
                 .unwrap_or((now, None, None));
             let entry = SessionEntry {
                 compaction_boundary: boundary,
+                replayed_count: boundary.then_some(replayed),
                 entry_id: next_id,
                 parent_id,
                 timestamp,
                 message: store_media(&self.media_dir(id), msg)?,
                 usage,
                 duration_ms,
+                context_tokens: None,
             };
             serde_json::to_writer(&mut out, &entry)?;
             out.push(b'\n');
@@ -908,6 +936,7 @@ impl JsonlSessionStore {
             "prefix",
             "system.json",
             "account",
+            "asks",
         ] {
             let sidecar = self.root_dir.join(format!("{}.{ext}", id.as_str()));
             let _ = tokio::fs::remove_file(&sidecar).await;

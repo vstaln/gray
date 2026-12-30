@@ -116,38 +116,28 @@ pub(crate) fn repl_exit() {
     }
 }
 
-pub(crate) fn idle(cwd: &Path) {
+fn show(title: Title, progress: Option<&str>, cwd: &Path) {
     let mut st = state();
     if !st.started {
         return;
     }
-    apply_title(&mut st, Title::Idle, cwd);
+    apply_title(&mut st, title, cwd);
+    drop(st);
+    if let Some(progress) = progress.filter(|_| crate::settings::terminal_progress()) {
+        emit(progress);
+    }
+}
+
+pub(crate) fn idle(cwd: &Path) {
+    show(Title::Idle, None, cwd);
 }
 
 pub(crate) fn turn_start(cwd: &Path) {
-    let mut st = state();
-    if !st.started {
-        return;
-    }
-    apply_title(&mut st, Title::Working, cwd);
-    let progress = crate::settings::terminal_progress();
-    drop(st);
-    if progress {
-        emit(PROGRESS_BUSY);
-    }
+    show(Title::Working, Some(PROGRESS_BUSY), cwd);
 }
 
 pub(crate) fn turn_end(cwd: &Path) {
-    let mut st = state();
-    if !st.started {
-        return;
-    }
-    apply_title(&mut st, Title::Idle, cwd);
-    let progress = crate::settings::terminal_progress();
-    drop(st);
-    if progress {
-        emit(PROGRESS_IDLE);
-    }
+    show(Title::Idle, Some(PROGRESS_IDLE), cwd);
 }
 
 fn clean(text: &str) -> String {

@@ -309,11 +309,14 @@ pub(crate) fn copy_reply(
         return;
     };
     match crate::composer::input::copy_text(&text) {
-        Ok(done) => {
+        Ok(how) => {
             let what = if code { "code block" } else { "reply" };
             let n = text.lines().count();
             let s = if n == 1 { "" } else { "s" };
-            say(tui, &format!("\u{2713} {done} {what} ({n} line{s})"));
+            say(
+                tui,
+                &format!("\u{2713} copied {what} ({n} line{s}){}", how.note()),
+            );
         }
         Err(e) => say_err(tui, &format!("copy failed: {e}")),
     }
@@ -461,13 +464,24 @@ pub(crate) async fn switch_agent_model(
 ) {
     let Some(old) = agent.take() else {
         reload_agent(agent, config, cwd, session_id, tui).await;
+        if let (Some(agent), Some(sid)) = (agent.as_ref(), session_id) {
+            super::session::remember_choice(agent, config, sid);
+        }
         return;
     };
     let started = std::time::Instant::now();
     match crate::build_model_agent(config, cwd, session_id).await {
         Ok(fresh) => {
+            let measured = old.measured_context_tokens();
             let messages = old.messages().to_vec();
-            *agent = Some(fresh.with_tool_surface_of(old).with_messages(messages));
+            let mut fresh = fresh.with_tool_surface_of(old).with_messages(messages);
+            if let Some(tokens) = measured {
+                fresh.seed_context_usage(tokens, fresh.messages().len());
+            }
+            if let Some(sid) = session_id {
+                super::session::remember_choice(&fresh, config, sid);
+            }
+            *agent = Some(fresh);
             log::debug!(target: "gray_timing", "switch_agent_model elapsed_ms={}", started.elapsed().as_millis());
         }
         Err(e) => {
@@ -482,13 +496,20 @@ pub(crate) struct ModelApply {
     pub(crate) clamped: Option<(String, String)>,
 }
 
+pub(crate) fn default_choice_path() -> Option<std::path::PathBuf> {
+    match crate::stdio::chat_has_begun() {
+        true => None,
+        false => crate::setup::saved_config_path().ok(),
+    }
+}
+
 pub(crate) fn apply_model_selection(
     config: &mut Config,
     raw: &str,
     effort: Option<&str>,
     fast: Option<bool>,
 ) -> Result<ModelApply, String> {
-    let path = crate::setup::saved_config_path().ok();
+    let path = default_choice_path();
     apply_model_selection_at(config, raw, effort, fast, path.as_deref())
 }
 
@@ -500,15 +521,25 @@ pub(crate) fn apply_model_selection_at(
     saved_path: Option<&Path>,
 ) -> Result<ModelApply, String> {
     let (_, list_key, _) = crate::setup::picker_scope(config);
+    let scope = crate::setup::variants::models_scope(config);
     let cached = crate::setup::saved_models_for(&list_key, &config.base_url);
-    let mut checked = crate::setup::validate_direct_model_id(raw, &cached);
-    let cached_variant = if checked.is_err() {
+    let mut checked = if cached.is_empty() {
+        Err("no cached model list".to_string())
+    } else {
+        crate::setup::validate_direct_model_id(raw, &cached)
+    };
+    let cached_owner = if checked.is_err() {
+        crate::setup::variant_owner(&scope, raw, &cached)
+    } else {
+        None
+    };
+    let cached_variant = if checked.is_err() && cached_owner.is_none() {
         crate::setup::decompose_model_variant(raw, &cached)
     } else {
         None
     };
     let mut live_rows: Vec<(String, String)> = Vec::new();
-    if checked.is_err() && cached_variant.is_none() {
+    if checked.is_err() && cached_owner.is_none() && cached_variant.is_none() {
         let started = std::time::Instant::now();
         let (_, known) = crate::setup::provider_models_for_config(config);
         checked = crate::setup::validate_direct_model_id(raw, &known);
@@ -522,13 +553,25 @@ pub(crate) fn apply_model_selection_at(
             ids.push(row);
         }
     }
-    let (m, variant_tier, id_fast) = match checked {
-        Ok(canonical) => crate::setup::decompose_model_variant(&canonical, &ids)
-            .unwrap_or((canonical, None, false)),
+    let (m, variant_tier, id_fast, variant_parts) = match checked {
+        Ok(canonical) => match crate::setup::variant_owner(&scope, &canonical, &ids) {
+            Some((row, v)) => (row, v.effort, v.fast, Some(v.parts)),
+            None => match crate::setup::decompose_model_variant(&canonical, &ids) {
+                Some((base, tier, fast)) => (base, tier, fast, None),
+                None => (canonical, None, false, None),
+            },
+        },
         Err(msg) => {
-            match cached_variant.or_else(|| crate::setup::decompose_model_variant(raw, &ids)) {
-                Some(v) => v,
-                None => return Err(msg),
+            if let Some((row, v)) =
+                cached_owner.or_else(|| crate::setup::variant_owner(&scope, raw, &ids))
+            {
+                (row, v.effort, v.fast, Some(v.parts))
+            } else if let Some((base, tier, fast)) =
+                cached_variant.or_else(|| crate::setup::decompose_model_variant(raw, &ids))
+            {
+                (base, tier, fast, None)
+            } else {
+                return Err(msg);
             }
         }
     };
@@ -538,42 +581,43 @@ pub(crate) fn apply_model_selection_at(
         Some(path) => Some(crate::setup::lock_saved_config_at(path).map_err(|e| format!("{e:#}"))?),
         None => None,
     };
-    let mut saved = saved_path.map(crate::setup::load_saved_config_at);
+    let mut saved = saved_path
+        .map(Path::to_path_buf)
+        .or_else(|| crate::setup::saved_config_path().ok())
+        .map(|path| crate::setup::load_saved_config_at(&path))
+        .unwrap_or_default();
 
-    if let Some(f) = fast {
-        config.fast_mode = Some(f);
-        if let Some(saved) = saved.as_mut() {
-            saved.fast_mode = Some(f);
-        }
-    }
+    let switched = config.model.as_deref() != Some(m.as_str());
     config.model = Some(m.clone());
+    if let Some(parts) = variant_parts {
+        config.model_parts = parts;
+        let parts_key = crate::setup::effort_memory_key(&config.provider_id, &config.base_url, &m);
+        saved.remember_parts(&parts_key, &config.model_parts);
+    }
+    let key = crate::setup::context::limits_key(config);
+    match fast {
+        Some(f) => {
+            config.fast_mode = Some(f);
+            saved.remember_fast(&key, f);
+        }
+        None if switched => config.fast_mode = saved.fast_for(&key),
+        None => {}
+    }
+    crate::setup::context::apply_model_limits(config, &saved);
 
     match variant_tier.or_else(|| effort.map(str::to_string)) {
         Some(e) if std::env::var_os("GRAY_THINKING_EFFORT").is_none() => {
             config.thinking_effort = Some(e.clone());
-            if let Some(saved) = saved.as_mut() {
-                saved.remember_effort(
-                    &crate::setup::effort_memory_key(&config.provider_id, &config.base_url, &m),
-                    &e,
-                );
-                saved.thinking_effort = config.thinking_effort.clone();
-            }
+            saved.remember_effort(&key, &e);
         }
         Some(_) => {}
-        None => {
-            crate::setup::apply_connection_effort(
-                config,
-                saved.get_or_insert_with(Default::default),
-            );
-        }
+        None => crate::setup::apply_connection_effort(config, &mut saved),
     }
     let clamped = super::clamp_thinking_to_model(config);
-    if let Some(saved) = saved.as_mut() {
-        crate::setup::save_provider(config, saved);
+    if let Some(path) = saved_path {
+        crate::setup::save_provider(config, &mut saved);
         saved.model = Some(m.clone());
-    }
-    if let (Some(path), Some(saved)) = (saved_path, saved.as_ref()) {
-        crate::setup::save_saved_config_at(path, saved)
+        crate::setup::save_saved_config_at(path, &saved)
             .map_err(|e| format!("could not save the model choice: {e:#}"))?;
     }
     Ok(ModelApply { model: m, clamped })
@@ -618,6 +662,9 @@ async fn finish_model_pick(
         }
         if config.thinking_effort != prev_effort || show_changed {
             t.set_hide_thinking(*hide_thinking);
+            if show_changed {
+                t.refresh_transcript();
+            }
         }
         if let Some((old, new)) = clamped {
             super::notice::push_notice(

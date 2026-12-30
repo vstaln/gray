@@ -10,6 +10,7 @@ use crate::app::{Act, Choice, Gray, Prompt, complain};
 use crate::flash;
 use crate::icons::GIcon;
 use crate::model::{Kind, files_of, text_of, unmarked};
+use crate::motion;
 use crate::theme::{ink, px};
 use crate::view::first_line;
 
@@ -484,7 +485,8 @@ impl Gray {
                         this.undo_dismiss(window, cx);
                     }),
                 )
-                .child(
+                .child(motion::risen(
+                    "undo-in",
                     v_flex()
                         .track_focus(&undo.focus)
                         .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
@@ -508,7 +510,8 @@ impl Gray {
                         .children(gone)
                         .child(list)
                         .child(buttons),
-                )
+                    ink.moves,
+                ))
                 .into_any_element(),
         )
     }

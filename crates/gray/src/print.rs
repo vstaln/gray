@@ -4,13 +4,13 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use crate::session_store::{JsonlSessionStore, SessionId, SessionMeta};
-use gray_core::agent::ToolContext;
+use gray_core::agent::{Agent, ToolContext};
 use gray_core::event::AgentEvent;
 use gray_core::input::{InputEnvelope, InputError};
 use gray_core::message::Message;
 use gray_core::redaction::{redact_for_disclosure, redact_message};
 
-use crate::build_agent;
+use crate::build_agent_plain;
 use crate::config::Config;
 use crate::text_width::fit_chars;
 
@@ -189,6 +189,11 @@ pub fn render_event_with_context<W: Write>(
         | AgentEvent::PrefixChanged { .. }
         | AgentEvent::Compacting => Ok(()),
 
+        AgentEvent::Notice { message } => {
+            meta(w, format!("\u{26a0} {}", scrub_error_text(message)))?;
+            w.flush()
+        }
+
         AgentEvent::Compacted {
             tokens_before,
             tokens_after,
@@ -237,6 +242,9 @@ pub fn render_event_with_context<W: Write>(
                         crate::repl::fmt_usage(usage.total())
                     ),
                 )?;
+            }
+            if !std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+                writeln!(w)?;
             }
             w.flush()
         }
@@ -494,6 +502,7 @@ impl PrintFailure {
         match self.code {
             "auth_failed" if self.hint.is_none() => "The provider needs you to sign in.",
             "auth_failed" => "The provider rejected the credentials.",
+            "request_refused" => "The provider refused this request.",
             "rate_limited" => "The provider is rate limiting this account.",
             "bad_request" => "The provider rejected the request as malformed.",
             "context_overflow" => "The conversation outgrew the context window.",
@@ -517,6 +526,7 @@ impl PrintFailure {
             "auth_failed" => {
                 "Check the API key for this provider: `gray setup` (or `/models` in the REPL)."
             }
+            "request_refused" => "Try again, or switch models with `/models`.",
             "rate_limited" => "Back off and retry, or switch provider/models with `/models`.",
             "bad_request" => {
                 "Often a model id the endpoint does not serve; `/models` shows what is configured."
@@ -718,7 +728,11 @@ impl JsonOutput {
                 row["detail"] = disclose(message, DETAIL_CAP).into();
                 "provider_retry"
             }
-            AgentEvent::Steered { text } => {
+            AgentEvent::Notice { message } => {
+                row["detail"] = disclose(message, DETAIL_CAP).into();
+                "notice"
+            }
+            AgentEvent::Steered { text, .. } => {
                 row["detail"] = disclose(text, DETAIL_CAP).into();
                 "steered"
             }
@@ -1007,6 +1021,15 @@ fn quota_resume_wait(error: &anyhow::Error) -> Option<Duration> {
     }
 }
 
+fn is_free_limit(error: &anyhow::Error) -> bool {
+    let core = error.downcast_ref::<gray_core::error::CoreError>();
+    matches!(
+        core.map(|e| e.class()),
+        Some(gray_core::error::CoreError::Quota { message, .. })
+            if crate::usage_cache::is_free_limit(message)
+    )
+}
+
 fn ends_with_text(messages: &[Message]) -> bool {
     messages.last().is_some_and(|m| {
         m.role == gray_core::message::Role::Assistant && !m.text_content().trim().is_empty()
@@ -1232,10 +1255,25 @@ async fn run_print_inner(
         )
     });
 
-    if let Some(cap) = crate::turn_caps::check_caps(config, 0, 0.0) {
+    if let Some(cap) =
+        crate::turn_caps::check_caps(config, 0, 0.0, crate::turn_caps::WallScope::Process)
+    {
         anyhow::bail!("{cap}");
     }
-    let mut agent = build_agent(config, &cwd, Some(session_id.as_str())).await?;
+    let mut agent = build_agent_plain(config, &cwd, Some(session_id.as_str())).await?;
+    if !agent
+        .system_prompt()
+        .contains("No one will answer questions")
+    {
+        let mut prompt = agent.system_prompt().to_string();
+        if !prompt.is_empty() {
+            prompt.push_str("\n\n");
+        }
+        prompt.push_str(
+            "No one will answer questions: work until the task is fully done, verify, then reply.",
+        );
+        agent.set_system_prompt(prompt);
+    }
     agent.set_idle_cache_warm(false);
     log::debug!(target: "gray_timing", "spawn agent_built elapsed_ms={}", crate::turn_caps::process_start().elapsed().as_millis());
 
@@ -1275,7 +1313,6 @@ async fn run_print_inner(
             Err(e) => log::warn!("session open-lock failed: {e}"),
         }
     }
-    agent.set_max_steps(config.max_turns);
     agent.set_retry_quota(!config.bare);
     if let Some(meter) = meter {
         agent = agent.map_provider(|provider| meter.wrap(provider));
@@ -1314,7 +1351,14 @@ async fn run_print_inner(
     if let Some(rx) = &steer_rx {
         let rx = rx.clone();
         agent.set_steer(std::sync::Arc::new(move || {
-            rx.lock().ok().and_then(|mut r| r.try_recv().ok())
+            rx.lock()
+                .ok()
+                .and_then(|mut r| r.try_recv().ok())
+                .map(|text| gray_core::agent::Steer {
+                    text: text.clone(),
+                    attachments: Vec::new(),
+                    message: gray_core::message::Message::user(text),
+                })
         }));
     }
 
@@ -1455,6 +1499,11 @@ async fn run_print_inner(
                 .map_err(map_err);
             continue;
         }
+        if empty && run_result.is_ok() {
+            let why = gray_core::error::EMPTY_REPLY.to_string();
+            run_result = Err(map_err(gray_core::error::CoreError::Provider(why)));
+            break;
+        }
         if let Err(error) = &run_result {
             observe_quota(&config.provider_id, error);
             if config.bare {
@@ -1464,7 +1513,10 @@ async fn run_print_inner(
                 break;
             };
             let full = reset_in + QUOTA_MARGIN;
-            let cap = if quota_probes == 0 {
+            let one_model = is_free_limit(error);
+            let cap = if one_model {
+                full
+            } else if quota_probes == 0 {
                 QUOTA_PROBE_FIRST
             } else {
                 QUOTA_PROBE_EVERY
@@ -1507,7 +1559,7 @@ async fn run_print_inner(
             }
             tokio::select! {
                 _ = tokio::time::sleep(wait) => {}
-                _ = account_freed(&config.provider_id, freed_at) => {
+                _ = account_freed(&config.provider_id, freed_at), if !one_model => {
                     freed_at = Some(std::time::Instant::now());
                 }
                 _ = cancel.cancelled() => break,
@@ -1535,7 +1587,10 @@ async fn run_print_inner(
         if let Some(rx) = &steer_rx
             && let Some(text) = rx.lock().ok().and_then(|mut r| r.try_recv().ok())
         {
-            on_event(&AgentEvent::Steered { text: text.clone() });
+            on_event(&AgentEvent::Steered {
+                text: text.clone(),
+                attachments: Vec::new(),
+            });
             run_result = agent
                 .run_streaming(
                     gray_core::message::Message::user(text),
@@ -1612,7 +1667,7 @@ async fn run_print_inner(
         &store,
         &session_id,
         persist_from,
-        agent.messages(),
+        &agent,
         rewritten,
         turn_usage,
         Some(turn_duration_ms),
@@ -1693,56 +1748,71 @@ fn session_checkpoint(
     saved: std::sync::Arc<std::sync::atomic::AtomicU64>,
 ) -> gray_core::agent::CheckpointHook {
     let store = std::sync::Arc::new(store);
-    std::sync::Arc::new(move |msgs: &[Message], rev: u64| {
-        use std::sync::atomic::Ordering::Relaxed;
-        let rewritten = rev != saved.load(Relaxed);
-        let from = if rewritten { 0 } else { done.load(Relaxed) };
-        let fresh = if !failed.load(Relaxed) && from <= msgs.len() {
-            msgs[from..].to_vec()
-        } else {
-            Vec::new()
-        };
-        let (store, sid, done, failed) = (store.clone(), sid.clone(), done.clone(), failed.clone());
-        let saved = saved.clone();
-        Box::pin(async move {
-            if rewritten {
-                if failed.load(Relaxed) {
-                    return;
-                }
-                let whole: Vec<Message> = fresh.iter().map(redact_message).collect();
-                match store.append_compaction_replacement(&sid, &whole).await {
-                    Ok(()) => {
-                        done.store(whole.len(), Relaxed);
-                        saved.store(rev, Relaxed);
+    std::sync::Arc::new(
+        move |msgs: &[Message], rev: u64, context: Option<usize>, replayed: usize| {
+            use std::sync::atomic::Ordering::Relaxed;
+            let rewritten = rev != saved.load(Relaxed);
+            let from = if rewritten { 0 } else { done.load(Relaxed) };
+            let fresh = if !failed.load(Relaxed) && from <= msgs.len() {
+                msgs[from..].to_vec()
+            } else {
+                Vec::new()
+            };
+            let (store, sid, done, failed) =
+                (store.clone(), sid.clone(), done.clone(), failed.clone());
+            let saved = saved.clone();
+            Box::pin(async move {
+                if rewritten {
+                    if failed.load(Relaxed) {
+                        return;
                     }
-                    Err(_) => failed.store(true, Relaxed),
-                }
-                return;
-            }
-            for m in &fresh {
-                if store.append(&sid, &redact_message(m)).await.is_err() {
-                    failed.store(true, Relaxed);
+                    let whole: Vec<Message> = fresh.iter().map(redact_message).collect();
+                    match store.append_replacement(&sid, &whole, replayed).await {
+                        Ok(()) => {
+                            done.store(whole.len(), Relaxed);
+                            saved.store(rev, Relaxed);
+                        }
+                        Err(_) => failed.store(true, Relaxed),
+                    }
                     return;
                 }
-                done.fetch_add(1, Relaxed);
-            }
-        })
-    })
+                for (i, m) in fresh.iter().enumerate() {
+                    let context = context.filter(|_| i + 1 == fresh.len());
+                    let saved = store
+                        .append_with_usage_duration_and_context(
+                            &sid,
+                            &redact_message(m),
+                            None,
+                            None,
+                            context,
+                        )
+                        .await;
+                    if saved.is_err() {
+                        failed.store(true, Relaxed);
+                        return;
+                    }
+                    done.fetch_add(1, Relaxed);
+                }
+            })
+        },
+    )
 }
 
 pub async fn append_new_messages(
     store: &JsonlSessionStore,
     sid: &SessionId,
     prior_count: usize,
-    messages: &[Message],
+    agent: &Agent,
     history_rewritten: bool,
     usage: Option<gray_core::event::Usage>,
     duration_ms: Option<u64>,
 ) -> anyhow::Result<()> {
+    let messages = agent.messages();
+    let context_tokens = agent.measured_context_tokens();
     if history_rewritten || messages.len() < prior_count {
         let redacted: Vec<Message> = messages.iter().map(redact_message).collect();
         return store
-            .append_compaction_replacement(sid, &redacted)
+            .append_replacement(sid, &redacted, agent.replayed_len())
             .await
             .map_err(|e| anyhow::anyhow!("failed to persist compacted session: {e}"));
     }
@@ -1752,11 +1822,12 @@ pub async fn append_new_messages(
 
         let redacted = redact_message(msg);
         store
-            .append_with_usage_and_duration(
+            .append_with_usage_duration_and_context(
                 sid,
                 &redacted,
-                if is_last { usage } else { None },
-                if is_last { duration_ms } else { None },
+                usage.filter(|_| is_last),
+                duration_ms.filter(|_| is_last),
+                context_tokens.filter(|_| is_last),
             )
             .await
             .map_err(|e| anyhow::anyhow!("failed to append message to session: {e}"))?;

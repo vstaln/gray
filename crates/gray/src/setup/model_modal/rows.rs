@@ -86,6 +86,24 @@ pub(crate) fn picker_row_order<'a>(
     }
 }
 
+pub(crate) fn effort_owner(
+    scope: &str,
+    model: &str,
+    parts: &super::super::variants::Parts,
+) -> String {
+    let Some(shape) = super::super::variants::row_shape(scope, model).filter(|s| {
+        s.is_composite() && (s.is_unconstrained() || s.variants.iter().all(|v| v.effort.is_none()))
+    }) else {
+        return model.to_string();
+    };
+    let parts = selection_parts(&shape, parts);
+    if let Some(own) = shape.own_model(&parts) {
+        return own.to_string();
+    }
+    super::super::variants::resolve_variant(&shape.variants, None, false, &parts)
+        .map_or_else(|| model.to_string(), |v| v.id.clone())
+}
+
 pub(crate) fn row_levels(
     scope: &str,
     model: &str,
@@ -93,8 +111,12 @@ pub(crate) fn row_levels(
     parts: &super::super::variants::Parts,
 ) -> Vec<&'static str> {
     if let Some(shape) = super::super::variants::row_shape(scope, model)
-        && !shape.variants.is_empty()
+        && (shape.is_unconstrained() || !shape.variants.is_empty())
     {
+        let owner = effort_owner(scope, model, parts);
+        if owner != model {
+            return row_levels(scope, &owner, fast, &super::super::variants::Parts::new());
+        }
         let parts = selection_parts(&shape, parts);
         return super::super::variants::variant_levels(&shape.variants, fast, &parts);
     }
@@ -146,6 +168,8 @@ pub(crate) fn commit_row_effort(
     shown: Option<&str>,
     stepped: bool,
 ) {
+    config.fast_mode = saved.fast_for(&crate::setup::context::limits_key(config));
+    crate::setup::context::apply_model_limits(config, saved);
     match shown {
         Some(eff) if stepped || std::env::var_os("GRAY_THINKING_EFFORT").is_none() => {
             config.thinking_effort = Some(eff.to_string());
@@ -195,7 +219,7 @@ impl PickerToggles {
     pub(crate) fn commit(&self, config: &mut Config, saved: &mut SavedConfig) {
         if self.fast != self.opened_fast {
             config.fast_mode = Some(self.fast);
-            saved.fast_mode = Some(self.fast);
+            saved.remember_fast(&crate::setup::context::limits_key(config), self.fast);
         }
         if self.show_reasoning != self.opened_show {
             config.show_reasoning = Some(self.show_reasoning);

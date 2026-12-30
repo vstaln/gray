@@ -38,6 +38,8 @@ drawings![
     "docker",
     "email",
     "figma",
+    "fireworks",
+    "fusion",
     "gchat",
     "github",
     "gitlab",
@@ -142,6 +144,7 @@ const PROVIDERS: &[(&str, &[&str])] = &[
     ("neon", &["neon"]),
     ("opencode", &["opencode"]),
     ("openrouter", &["openrouter"]),
+    ("fireworks", &["fireworks"]),
     ("chatgpt", &["openai", "chatgpt"]),
     ("gemini", &["gemini", "google", "vertex"]),
     ("grok", &["grok", "xai"]),
@@ -211,7 +214,14 @@ pub fn provider(id: &str, name: &str) -> Option<&'static str> {
     known(PROVIDERS, name).or_else(|| known(PROVIDERS, id))
 }
 
+fn fused(id: &str, name: &str) -> bool {
+    id == "gray-fusion" || matches!(name, "Fusion" | "Devin Fusion")
+}
+
 pub fn model(id: &str, name: &str, from: &str) -> Option<&'static str> {
+    if fused(id, name) {
+        return Some("fusion");
+    }
     let short = id.rsplit('/').next().unwrap_or(id);
     known(MAKERS, short)
         .or_else(|| known(MAKERS, name))
@@ -221,7 +231,7 @@ pub fn model(id: &str, name: &str, from: &str) -> Option<&'static str> {
 
 pub fn serving(id: &str, name: &str, from: &str) -> Option<&'static str> {
     provider(from, name)
-        .filter(|p| *p == "antigravity")
+        .filter(|p| *p == "antigravity" && !fused(id, name))
         .or_else(|| model(id, name, from))
 }
 

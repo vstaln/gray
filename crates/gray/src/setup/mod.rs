@@ -17,6 +17,16 @@ pub(crate) type ModalTerminal = ratatui::Terminal<
 >;
 
 pub(crate) fn open_modal() -> std::io::Result<(TuiSession, ModalTerminal)> {
+    let (session, terminal) = open_modal_alt()?;
+    drain_queued_events();
+    Ok((session, terminal))
+}
+
+pub(crate) fn open_modal_queued() -> std::io::Result<(TuiSession, ModalTerminal)> {
+    open_modal_alt()
+}
+
+fn open_modal_alt() -> std::io::Result<(TuiSession, ModalTerminal)> {
     let session = TuiSession::acquire()?;
     let mut stdout = std::io::stdout();
     crossterm::execute!(
@@ -28,7 +38,6 @@ pub(crate) fn open_modal() -> std::io::Result<(TuiSession, ModalTerminal)> {
     let terminal = ratatui::Terminal::new(crate::composer::LeveledBackend::new(
         ratatui::backend::CrosstermBackend::new(stdout),
     ))?;
-    drain_queued_events();
     Ok((session, terminal))
 }
 
@@ -143,12 +152,13 @@ mod recommend;
 
 pub use connect::{ConnectOutcome, active_connect_id, run_connect_modal, run_connect_modal_for};
 pub(crate) use install_manager::{ManagerItem, ManagerSpec, run_install_manager};
+pub(crate) use model_dump::model_catalog;
 pub use model_dump::{DumpModels, dump_model_catalog_json, select_cli_provider};
 pub(crate) use model_modal::{
     VARIANT_EFFORT_WORDS, canonical_model_rows, canonicalize_adopted_model, composite_label_for,
-    composite_label_parts_for, decompose_model_variant, effort_chip, picker_scope,
+    composite_label_parts_for, decompose_model_variant, effort_chip, effort_owner, picker_scope,
     provider_models_for_config, row_levels, saved_models_for, selected_model_label,
-    selection_parts, validate_direct_model_id, wire_model_for,
+    selection_parts, validate_direct_model_id, variant_owner, wire_model_for,
 };
 pub(crate) use model_panes::{PanesOutcome, run_model_panes};
 pub(crate) use model_panes::{offers_fast, runs_fast};
@@ -196,19 +206,11 @@ pub fn warm_model_context_cache(config: &Config) {
     });
 }
 
-pub async fn run_onboarding(config: &mut Config) -> anyhow::Result<bool> {
-    let _ = crossterm::terminal::disable_raw_mode();
-    crate::tui::clear_screen();
-    print!("\r\n");
+pub(crate) const WELCOME_HEADLINE: &str = "Welcome to Gray by alignment";
+pub(crate) const WELCOME_TAGLINE: &str =
+    "Gray is a minimal agent that runs tools, edits code, and works with any model provider.";
 
-    crate::tui::print_logo();
-    print!("\r\n");
-    print_wrapped("\x1b[2mWelcome to Gray by alignment\x1b[0m", 2);
-    print_wrapped(
-        "\x1b[2mGray is a minimal agent that runs tools, edits code, and works with any model provider.\x1b[0m",
-        2,
-    );
-    print!("\r\n");
+pub async fn run_onboarding(config: &mut Config) -> anyhow::Result<bool> {
     let model_ok = config
         .model
         .as_deref()
@@ -218,13 +220,21 @@ pub async fn run_onboarding(config: &mut Config) -> anyhow::Result<bool> {
         .as_deref()
         .is_some_and(|k| !k.trim().is_empty());
     if model_ok && key_ok {
+        let _ = crossterm::terminal::disable_raw_mode();
+        crate::tui::clear_screen();
+        print!("\r\n");
+        crate::tui::print_logo();
+        print!("\r\n");
+        print_wrapped(&format!("\x1b[2m{WELCOME_HEADLINE}\x1b[0m"), 2);
+        print_wrapped(&format!("\x1b[2m{WELCOME_TAGLINE}\x1b[0m"), 2);
+        print!("\r\n");
         let model = config.model.as_deref().unwrap_or("default");
         print_wrapped(&format!("using {model} — /models to change"), 2);
         print!("\r\n");
         return Ok(true);
     }
 
-    match run_connect_modal(config, None)? {
+    match connect::run_onboarding_modal(config)? {
         ConnectOutcome::Connected => Ok(true),
         ConnectOutcome::Removed(_) | ConnectOutcome::Dismissed => Ok(false),
     }

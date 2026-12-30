@@ -82,71 +82,7 @@ fn level_from_env() -> LevelFilter {
 }
 
 pub(crate) fn redact(input: &str) -> String {
-    let b = input.as_bytes();
-    let mut out: Vec<u8> = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i..].starts_with(b"Bearer ") {
-            let mut j = i + "Bearer ".len();
-            while j < b.len() && !b[j].is_ascii_whitespace() {
-                j += 1;
-            }
-            if j > i + "Bearer ".len() {
-                out.extend_from_slice(b"Bearer [REDACTED]");
-                i = j;
-                continue;
-            }
-        }
-        if b.len() - i >= "x-api-key".len()
-            && b[i..i + "x-api-key".len()].eq_ignore_ascii_case(b"x-api-key")
-        {
-            let mut k = i + "x-api-key".len();
-            if k < b.len() && (b[k] == b'"' || b[k] == b'\'') {
-                k += 1;
-            }
-            while k < b.len() && (b[k] == b' ' || b[k] == b'\t') {
-                k += 1;
-            }
-            if k < b.len() && (b[k] == b':' || b[k] == b'=') {
-                k += 1;
-                while k < b.len() && (b[k] == b' ' || b[k] == b'\t') {
-                    k += 1;
-                }
-                let quoted = (k < b.len() && (b[k] == b'"' || b[k] == b'\'')) as usize;
-                let vs = k + quoted;
-                let mut e = vs;
-                while e < b.len()
-                    && (if quoted == 1 {
-                        b[e] != b[k]
-                    } else {
-                        !b[e].is_ascii_whitespace() && b[e] != b',' && b[e] != b'}' && b[e] != b']'
-                    })
-                {
-                    e += 1;
-                }
-                if e > vs {
-                    out.extend_from_slice(&b[i..vs]);
-                    out.extend_from_slice(b"[REDACTED]");
-                    i = e;
-                    continue;
-                }
-            }
-        }
-        if b[i..].starts_with(b"sk-") {
-            let mut j = i + "sk-".len();
-            while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'-' || b[j] == b'_') {
-                j += 1;
-            }
-            if j - (i + "sk-".len()) >= 8 {
-                out.extend_from_slice(b"[REDACTED]");
-                i = j;
-                continue;
-            }
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    String::from_utf8(out).unwrap_or_else(|_| input.to_string())
+    gray_core::redaction::redact_secrets(input).into_text()
 }
 
 pub fn init() {

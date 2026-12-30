@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use gpui::{HighlightStyle, Hsla, Rems, StyleRefinement, rems};
+use gpui::{HighlightStyle, Hsla, Pixels, Rems, Size, StyleRefinement, rems};
 
 use crate::ColorTokens;
 
@@ -29,6 +29,7 @@ pub struct TextViewStyle {
     /// [`Self::on_text_color`] sets it, to let a table on an inverted surface
     /// show that surface.
     table_background: Option<Hsla>,
+    image_room: Option<Size<Pixels>>,
     is_dark: bool,
 }
 
@@ -48,6 +49,7 @@ impl PartialEq for TextViewStyle {
             && self.table_cell == other.table_cell
             && self.inline_code == other.inline_code
             && self.table_background == other.table_background
+            && self.image_room == other.image_room
             && self.is_dark == other.is_dark
     }
 }
@@ -91,6 +93,7 @@ impl TextViewStyle {
                 ..Default::default()
             },
             table_background: None,
+            image_room: None,
             is_dark,
         }
     }
@@ -196,6 +199,15 @@ impl TextViewStyle {
     pub fn with_table_cell(mut self, style: StyleRefinement) -> Self {
         self.table_cell = style;
         self
+    }
+
+    pub fn with_image_room(mut self, room: Size<Pixels>) -> Self {
+        self.image_room = Some(room);
+        self
+    }
+
+    pub(super) fn image_room(&self) -> Option<Size<Pixels>> {
+        self.image_room
     }
 
     /// Sets whether content-specific assets should use their dark variant.

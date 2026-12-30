@@ -1544,6 +1544,31 @@ pub(super) fn missing_image(title: &str) -> impl Fn() -> AnyElement + 'static {
     move || div().opacity(0.6).child(title.clone()).into_any_element()
 }
 
+pub(super) fn fitted_image_width(
+    source: &ImageSource,
+    asked: Option<DefiniteLength>,
+    room: Size<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<DefiniteLength> {
+    let natural = img(source.clone()).into_any_element().layout_as_root(
+        AvailableSpace::min_size(),
+        window,
+        cx,
+    );
+    if natural.width <= Pixels::ZERO || natural.height <= Pixels::ZERO {
+        return None;
+    }
+    let most = room
+        .width
+        .min(room.height * (natural.width / natural.height));
+    let wanted = match asked {
+        Some(DefiniteLength::Absolute(width)) => width.to_pixels(window.rem_size()),
+        _ => natural.width,
+    };
+    Some(wanted.min(most).into())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn intrinsic_image_size(
     ix: usize,

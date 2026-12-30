@@ -1,6 +1,7 @@
 use std::io::{BufRead, Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -174,6 +175,7 @@ pub(crate) enum ActionState {
         printed: Option<std::thread::JoinHandle<String>>,
         status: Arc<Mutex<String>>,
         inserts: Arc<Mutex<String>>,
+        asked: Arc<AtomicBool>,
         inserted: bool,
         after: AfterAction,
         auto: bool,
@@ -185,8 +187,21 @@ impl ActionState {
     fn start(&mut self, action: PluginAction, turn_text: Option<String>) {
         let (bin, args) = action.argv.split_first().expect("cli_argv is non-empty");
         let auto = turn_text.is_some();
-        let mut command = Command::new(bin);
-        command.args(args).env("GRAY_ACTION_INSERT", "1");
+        let launch = match crate::plugin_cli::plugin_launch(bin, args) {
+            Ok(launch) => launch,
+            Err(e) => {
+                *self = ActionState::Error(format!("{e:#}"));
+                return;
+            }
+        };
+        let mut command = Command::new(&launch.program);
+        if let Some((key, value)) = launch.path {
+            command.env(key, value);
+        }
+        command
+            .args(&launch.args)
+            .env("GRAY_ACTION_INSERT", "1")
+            .env("GRAY_ACTION_SUBMIT", "1");
         if let Some(text) = turn_text {
             let end = (0..=text.len().min(100_000))
                 .rev()
@@ -210,13 +225,17 @@ impl ActionState {
                 });
                 let status = Arc::new(Mutex::new(String::new()));
                 let inserts = Arc::new(Mutex::new(String::new()));
+                let asked = Arc::new(AtomicBool::new(false));
                 if let Some(err) = child.stderr.take() {
                     let status = status.clone();
                     let inserts = inserts.clone();
+                    let asked = asked.clone();
                     std::thread::spawn(move || {
                         for line in std::io::BufReader::new(err).lines().map_while(Result::ok) {
                             if let Some(text) = line.strip_prefix("insert\t") {
                                 inserts.lock().expect("inserts lock").push_str(text);
+                            } else if line == "submit" {
+                                asked.store(true, Ordering::Relaxed);
                             } else if !line.trim().is_empty() {
                                 *status.lock().expect("status lock") = line;
                             }
@@ -231,6 +250,7 @@ impl ActionState {
                     printed,
                     status,
                     inserts,
+                    asked,
                     inserted: false,
                     after: AfterAction::Insert,
                     auto,
@@ -285,12 +305,16 @@ impl ActionState {
             child,
             inserts,
             inserted,
+            asked,
             after,
             ..
         } = self
         else {
             return (None, false);
         };
+        if asked.load(Ordering::Relaxed) {
+            *after = AfterAction::Submit;
+        }
         let submit_on_exit = *after == AfterAction::Submit;
         let partial = std::mem::take(&mut *inserts.lock().expect("inserts lock"));
         *inserted |= !partial.is_empty();
@@ -315,6 +339,7 @@ impl ActionState {
             status: line,
             inserts,
             inserted,
+            asked,
             auto,
             ..
         } = self
@@ -322,6 +347,7 @@ impl ActionState {
             return None;
         };
         let auto = *auto;
+        let asked = asked.load(Ordering::Relaxed);
         let out = printed
             .take()
             .and_then(|reader| reader.join().ok())
@@ -331,7 +357,7 @@ impl ActionState {
         let late = std::mem::take(&mut *inserts.lock().expect("inserts lock"));
         let typed = *inserted || !late.is_empty();
         let text = late + out.trim();
-        if status.success() && (typed || auto || !text.is_empty()) {
+        if status.success() && (typed || auto || asked || !text.is_empty()) {
             *self = ActionState::Idle;
             return (!text.is_empty()).then_some(text);
         }

@@ -1,50 +1,24 @@
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 
 use gpui_kit::*;
 
-use crate::app::Gray;
-use crate::flash;
+use crate::app::{Gray, complain};
+use crate::{flash, kept};
 
-fn path(session: &str) -> Option<PathBuf> {
-    if session.is_empty() || session.contains(['/', '\\', '.']) {
-        return None;
-    }
-    Some(
-        crate::data_dir()
-            .join("bookmarks")
-            .join(format!("{session}.json")),
-    )
-}
+const KIND: &str = "bookmarks";
 
 pub fn load(session: Option<&str>) -> BTreeSet<u64> {
-    let Some(file) = session.and_then(path) else {
-        return BTreeSet::new();
-    };
-    std::fs::read(&file)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
-}
-
-pub fn save(session: Option<&str>, marks: &BTreeSet<u64>) {
-    let Some(file) = session.and_then(path) else {
-        return;
-    };
-    if marks.is_empty() {
-        let _ = std::fs::remove_file(file);
-        return;
-    }
-    if let Some(dir) = file.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    if let Ok(bytes) = serde_json::to_vec(marks) {
-        let _ = std::fs::write(file, bytes);
-    }
+    kept::load(KIND, session)
 }
 
 impl Gray {
-    pub fn toggle_bookmark(&mut self, side: usize, t: usize, cx: &mut Context<Self>) {
+    pub fn toggle_bookmark(
+        &mut self,
+        side: usize,
+        t: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.at = side;
         let key = self.talks[side].key;
         let Some(conv) = self.by_key(key) else {
@@ -53,15 +27,15 @@ impl Gray {
         let Some(started) = conv.turns.get(t).map(|turn| turn.started) else {
             return;
         };
-        let added = if !conv.bookmarks.remove(&started) {
-            conv.bookmarks.insert(started);
-            true
-        } else {
-            false
-        };
-        let session = conv.session.clone();
-        let marks = conv.bookmarks.clone();
-        save(session.as_deref(), &marks);
+        let mut marks = conv.bookmarks.clone();
+        let added = marks.insert(started);
+        if !added {
+            marks.remove(&started);
+        }
+        if let Err(why) = kept::save(KIND, conv.session.as_deref(), &marks) {
+            return complain(why, window, cx);
+        }
+        conv.bookmarks = marks;
         flash::show(
             if added {
                 "Bookmarked"

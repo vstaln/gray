@@ -13,6 +13,7 @@ pub const REDACTED: &str = "<redacted>";
 
 const SECRET_NAME_MARKERS: &[&str] = &[
     "api_key",
+    "api-key",
     "apikey",
     "secret",
     "token",
@@ -24,9 +25,11 @@ const SECRET_NAME_MARKERS: &[&str] = &[
     "access_key",
     "private_key",
     "session_key",
+    "cookie",
 ];
 
 const SECRET_VALUE_PREFIXES: &[&str] = &[
+    "fw_",
     "sk-",
     "sk_",
     "ghp_",
@@ -222,7 +225,7 @@ fn redact_impl(input: &str, paths: bool) -> Redaction {
                 copied = end;
             }
         }
-        if bytes.get(end) == Some(&b'\n') {
+        if matches!(bytes.get(end), Some(b'\n' | b'\r')) {
             arm = CredentialArm::None;
         }
         start = end + 1;
@@ -236,7 +239,7 @@ fn token_end(bytes: &[u8], start: usize) -> (usize, bool) {
     let mut marked = false;
     for (at, byte) in bytes[start..].iter().enumerate() {
         match byte {
-            b' ' | b'\n' => return (start + at, marked),
+            b' ' | b'\t' | b'\r' | b'\n' => return (start + at, marked),
             b'=' | b':' | b'/' | b'\\' => marked = true,
             _ => {}
         }
@@ -245,7 +248,7 @@ fn token_end(bytes: &[u8], start: usize) -> (usize, bool) {
 }
 
 fn next_token(input: &str, end: usize) -> Option<&str> {
-    let rest = input[end..].trim_start_matches(' ');
+    let rest = input[end..].trim_start_matches([' ', '\t']);
     let (len, _) = token_end(rest.as_bytes(), 0);
     (len > 0).then(|| &rest[..len])
 }

@@ -108,6 +108,8 @@ pub fn binary_notice(
         omitted_range: None,
         total_lines,
         has_cr: false,
+        head_inside: false,
+        tail_inside: false,
     })
 }
 
@@ -119,13 +121,15 @@ fn count_lines(s: &str) -> usize {
     if s.ends_with('\n') { nl } else { nl + 1 }
 }
 
-fn take_head(s: &str, byte_budget: usize, line_budget: usize) -> String {
+fn take_head(s: &str, byte_budget: usize, line_budget: usize) -> (String, bool) {
     if s.is_empty() || byte_budget == 0 || line_budget == 0 {
-        return String::new();
+        return (String::new(), false);
     }
-    let mut end = s.floor_char_boundary(byte_budget.min(s.len()));
-    if end < s.len()
-        && let Some(nl) = s[..end].rfind('\n')
+    let raw = s.floor_char_boundary(byte_budget.min(s.len()));
+    let mut end = raw;
+    if raw < s.len()
+        && let Some(nl) = s[..raw].rfind('\n')
+        && nl >= byte_budget / 2
     {
         end = nl;
     }
@@ -134,23 +138,30 @@ fn take_head(s: &str, byte_budget: usize, line_budget: usize) -> String {
     if count_lines(&head) > line_budget {
         let keep: Vec<&str> = head.lines().take(line_budget).collect();
         head = keep.join("\n");
+        return (head, false);
     }
-    head
+    let inside = end > 0
+        && end < s.len()
+        && s.as_bytes()[end] != b'\n'
+        && s.as_bytes()[end - 1] != b'\n'
+        && !head.is_empty();
+    (head, inside)
 }
 
-fn take_tail(s: &str, byte_budget: usize, line_budget: usize) -> String {
+fn take_tail(s: &str, byte_budget: usize, line_budget: usize) -> (String, bool) {
     if s.is_empty() || byte_budget == 0 || line_budget == 0 {
-        return String::new();
+        return (String::new(), false);
     }
-    let mut start = s.ceil_char_boundary(s.len().saturating_sub(byte_budget));
-    if start > 0 && start < s.len() {
-        if let Some(nl) = s[start..].find('\n') {
-            let after = start + nl + 1;
-            if after < s.len() {
-                start = after;
-            }
+    let raw = s.ceil_char_boundary(s.len().saturating_sub(byte_budget));
+    let mut start = raw;
+    if raw > 0
+        && raw < s.len()
+        && let Some(nl) = s[raw..].find('\n')
+    {
+        let after = raw + nl + 1;
+        if after < s.len() && s.len() - after >= byte_budget / 2 {
+            start = after;
         }
-    } else if start == 0 {
     }
     let mut tail = s[start..].trim_start_matches('\n').to_string();
 
@@ -159,13 +170,63 @@ fn take_tail(s: &str, byte_budget: usize, line_budget: usize) -> String {
         let lines: Vec<&str> = tail.lines().collect();
         let n = lines.len();
         tail = lines[n - line_budget..].join("\n");
+        return (tail, false);
     }
-    tail
+    let lead = s[start..].len() - s[start..].trim_start_matches('\n').len();
+    let tail_start = start + lead;
+    let inside = !tail.is_empty() && tail_start > 0 && s.as_bytes()[tail_start - 1] != b'\n';
+    (tail, inside)
+}
+
+fn raw_line_start(log: &[u8], line: usize) -> usize {
+    if line <= 1 {
+        return 0;
+    }
+    log.iter()
+        .enumerate()
+        .filter(|&(_, b)| *b == b'\n')
+        .nth(line - 2)
+        .map_or(log.len(), |(i, _)| i + 1)
+}
+
+fn sanitized_line_start(s: &str, line: usize) -> usize {
+    if line <= 1 {
+        return 0;
+    }
+    s.bytes()
+        .enumerate()
+        .filter(|&(_, b)| b == b'\n')
+        .nth(line - 2)
+        .map_or(s.len(), |(i, _)| i + 1)
+}
+
+fn raw_offset_in_line(log: &[u8], s: &str, line: usize, within: usize) -> usize {
+    let raw_start = raw_line_start(log, line);
+    let san_start = sanitized_line_start(s, line);
+    let raw = &log[raw_start..];
+    let san = &s.as_bytes()[san_start..];
+    let raw_len = raw.iter().position(|&b| b == b'\n').unwrap_or(raw.len());
+    let san_len = san.iter().position(|&b| b == b'\n').unwrap_or(san.len());
+    let raw = &raw[..raw_len];
+    if raw == &san[..san_len] {
+        return raw_start + within.min(raw_len);
+    }
+    let shown = raw.trim_ascii_end();
+    let base = shown.iter().rposition(|&b| b == b'\r').map_or(0, |i| i + 1);
+    let (mut low, mut high) = (base, raw_len);
+    while low < high {
+        let mid = low + (high - low) / 2;
+        if sanitize(&raw[base..mid]).len() < within {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    raw_start + low
 }
 
 pub fn middle_out(log: &[u8], budget_bytes: usize, budget_lines: usize, base_offset: u64) -> View {
     let s = sanitize(log);
-    let total_bytes = s.len() as u64;
     let total_lines = count_lines(&s);
 
     let has_cr = log.contains(&b'\r');
@@ -178,21 +239,37 @@ pub fn middle_out(log: &[u8], budget_bytes: usize, budget_lines: usize, base_off
             omitted_range: None,
             total_lines,
             has_cr,
+            head_inside: false,
+            tail_inside: false,
         };
     }
     let head_byte_budget = (budget_bytes as f32 * VIEW_HEAD_FRACTION).floor() as usize;
     let tail_byte_budget = budget_bytes.saturating_sub(head_byte_budget);
     let head_line_budget = (budget_lines as f32 * VIEW_HEAD_FRACTION).floor() as usize;
     let tail_line_budget = budget_lines - head_line_budget;
-    let head = take_head(&s, head_byte_budget, head_line_budget);
-    let tail = take_tail(&s, tail_byte_budget, tail_line_budget);
+    let (head, head_inside) = take_head(&s, head_byte_budget, head_line_budget);
+    let (tail, tail_inside) = take_tail(&s, tail_byte_budget, tail_line_budget);
     let (head_lines, tail_lines) = (count_lines(&head), count_lines(&tail));
     let omitted_lines = total_lines.saturating_sub(head_lines + tail_lines);
     let omitted_bytes = s.len().saturating_sub(head.len() + tail.len());
-    let omitted_range = Some((
-        base_offset + head.len() as u64,
-        base_offset + total_bytes.saturating_sub(tail.len() as u64),
-    ));
+    let first_line = if head_inside {
+        head_lines
+    } else {
+        head_lines + 1
+    };
+    let last_line = if tail_inside {
+        total_lines.saturating_sub(tail_lines) + 1
+    } else {
+        total_lines.saturating_sub(tail_lines)
+    };
+    let start = if head_inside {
+        let within = head.len() - head.rfind('\n').map_or(0, |i| i + 1);
+        raw_offset_in_line(log, &s, first_line, within)
+    } else {
+        raw_line_start(log, first_line).saturating_sub(usize::from(first_line > 1))
+    };
+    let end = raw_line_start(log, last_line + 1);
+    let omitted_range = Some((base_offset + start as u64, base_offset + end as u64));
     View {
         body: format!("{}\n{{{{MARKER}}}}\n{}", head, tail),
         shown_lines: (head_lines, tail_lines),
@@ -201,6 +278,8 @@ pub fn middle_out(log: &[u8], budget_bytes: usize, budget_lines: usize, base_off
         omitted_range,
         total_lines,
         has_cr,
+        head_inside,
+        tail_inside,
     }
 }
 
@@ -295,6 +374,29 @@ pub fn resume_hint(view: &View) -> String {
     if view.omitted_lines == 0 && view.omitted_bytes == 0 {
         return String::new();
     }
+    if view.head_inside || view.tail_inside {
+        let first = if view.head_inside {
+            view.shown_lines.0
+        } else {
+            view.shown_lines.0 + 1
+        };
+        let last = if view.tail_inside {
+            view.total_lines.saturating_sub(view.shown_lines.1) + 1
+        } else {
+            view.total_lines.saturating_sub(view.shown_lines.1)
+        };
+        let size = gray_core::spill::fmt_bytes(view.omitted_bytes);
+        if first == last {
+            return format!(
+                "[\u{2026} {size} omitted inside line {first} of {} \u{2026}]",
+                view.total_lines
+            );
+        }
+        return format!(
+            "[\u{2026} lines {first}-{last} of {} partly omitted ({size}) \u{2026}]",
+            view.total_lines
+        );
+    }
 
     if view.omitted_lines == 0 {
         return format!(
@@ -323,7 +425,7 @@ pub fn header(report: &ExitReport, view: Option<&View>) -> String {
     if view.is_some_and(|v| v.has_cr) {
         parts.push("CR folded for display".to_string());
     }
-    if view.is_none_or(|v| v.total_lines == 0 && v.body.is_empty()) {
+    if view.is_none_or(|v| v.body.trim().is_empty()) {
         parts.push("no output".to_string());
     }
     parts.join(" \u{00b7} ")

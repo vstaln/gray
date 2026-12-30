@@ -15,6 +15,7 @@ use serde_json::{Map, Value, json};
 
 use crate::app::{Act, Gray, complain};
 use crate::icons::GIcon;
+use crate::motion;
 use crate::prefs::{colors_key, theme_key, write_object};
 use crate::recipe::{self, Recipe, faint, free_name, slug, tones};
 use crate::theme::{self, Ink, Skin, built_in, find, hex, ink, is_dark, px, rgb_of, scale};
@@ -515,8 +516,10 @@ impl Studio {
         let gone = self.source.as_ref().filter(|s| s.id != ids[0]);
         let gone = gone.map(|s| s.id.clone());
         if let Some(old) = &gone {
-            if let Some(pair) = &self.recipe.pair {
-                relink(pair, Some(&ids[0]));
+            if let Some(pair) = &self.recipe.pair
+                && let Err(e) = relink(pair, Some(&ids[0]))
+            {
+                return self.fail(e, cx);
             }
             if let Err(e) = std::fs::remove_file(recipe::place(old)) {
                 return self.fail(
@@ -1151,18 +1154,18 @@ impl Render for Studio {
     }
 }
 
-fn relink(id: &str, to: Option<&str>) {
+fn relink(id: &str, to: Option<&str>) -> Result<(), String> {
     let Ok(mut theme) = recipe::load(id) else {
-        return;
+        return Ok(());
     };
     let Some(gui) = theme.get_mut("_gui").and_then(Value::as_object_mut) else {
-        return;
+        return Ok(());
     };
     match to {
         Some(to) => gui.insert("pair".into(), json!(to)),
         None => gui.remove("pair"),
     };
-    let _ = recipe::store(id, &theme);
+    recipe::store(id, &theme)
 }
 
 impl Gray {
@@ -1293,8 +1296,10 @@ impl Gray {
     }
 
     fn delete(&mut self, id: &str, dark: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(pair) = find(&self.skins, id, dark).and_then(|s| s.recipe.pair.clone()) {
-            relink(&pair, None);
+        if let Some(pair) = find(&self.skins, id, dark).and_then(|s| s.recipe.pair.clone())
+            && let Err(e) = relink(&pair, None)
+        {
+            return complain(e, window, cx);
         }
         let worn = find(&self.skins, id, dark);
         let picture = worn.and_then(|s| Some(s.recipe.wallpaper.as_ref()?.picture.clone()));
@@ -1452,7 +1457,12 @@ impl Gray {
                 .when(!docked, |s| {
                     s.absolute().top_0().right_0().bg(ink.side).shadow_lg()
                 })
-                .child(studio)
+                .child(motion::slid(
+                    "studio-in",
+                    div().size_full().child(studio),
+                    10.,
+                    ink.moves,
+                ))
                 .into_any_element(),
         )
     }

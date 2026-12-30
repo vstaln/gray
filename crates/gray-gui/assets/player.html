@@ -1,0 +1,146 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+:root { --accent: ACCENT }
+* { box-sizing: border-box }
+html, body { margin: 0; height: 100%; background: #000; overflow: hidden }
+body { font: 13px/1 system-ui, sans-serif; color: #fff; user-select: none }
+#stage { position: relative; width: 100%; height: 100%; background: #000; outline: none }
+video { display: block; width: 100%; height: 100%; object-fit: contain }
+#name { position: absolute; inset: 0 0 90px; display: none; place-items: center; padding: 24px; font-size: 16px; line-height: 1.4; text-align: center; overflow-wrap: anywhere; color: #bbb; pointer-events: none }
+.sound #name, .failed #name { display: grid }
+#big { position: absolute; left: 50%; top: 50%; width: 64px; height: 64px; margin: -32px; border-radius: 50%; background: #000a; display: grid; place-items: center; pointer-events: none; opacity: 0; transition: opacity .15s }
+#big svg { width: 30px; height: 30px }
+.paused:not(.sound):not(.failed) #big { opacity: 1 }
+#bar { position: absolute; inset: auto 0 0; padding: 40px 14px 10px; background: linear-gradient(transparent, #000c); transition: opacity .2s }
+.idle #bar { opacity: 0; pointer-events: none }
+.failed #bar { display: none }
+#row { display: flex; align-items: center; gap: 4px; margin-top: 4px }
+button { width: 34px; height: 34px; flex: none; padding: 0; border: 0; border-radius: 8px; background: none; color: inherit; display: grid; place-items: center; cursor: pointer }
+button:hover { background: #fff2 }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+svg { width: 20px; height: 20px; fill: currentColor }
+#time { margin: 0 8px; font-variant-numeric: tabular-nums; white-space: nowrap }
+#speed { width: auto; min-width: 40px; padding: 0 6px; margin-left: auto; font: inherit; font-variant-numeric: tabular-nums }
+input { appearance: none; display: block; height: 16px; margin: 0; background: none; cursor: pointer; --at: 0% }
+input::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--accent) var(--at), #fff4 var(--at)) }
+input::-webkit-slider-thumb { appearance: none; width: 12px; height: 12px; margin-top: -4px; border-radius: 50%; background: #fff }
+#seek { width: 100% }
+#loud { width: 70px }
+.sound #full { display: none }
+@media (max-width: 380px) { #loud, #speed { display: none } #full { margin-left: auto } }
+</style>
+<div id="stage" class="paused" tabindex="-1">
+<video playsinline></video>
+<div id="name"></div>
+<div id="big"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></div>
+<div id="bar">
+<input id="seek" type="range" min="0" max="1" step="any" value="0" aria-label="Position">
+<div id="row">
+<button id="play" aria-label="Play or pause"><svg viewBox="0 0 24 24"><path/></svg></button>
+<button id="mute" aria-label="Mute"><svg viewBox="0 0 24 24"><path/></svg></button>
+<input id="loud" type="range" min="0" max="1" step="any" value="1" aria-label="Volume">
+<span id="time"></span>
+<button id="speed" aria-label="Speed">1×</button>
+<button id="full" aria-label="Full screen"><svg viewBox="0 0 24 24"><path/></svg></button>
+</div>
+</div>
+</div>
+<script>
+const at = id => document.getElementById(id);
+const [stage, seek, loud, film] = [at('stage'), at('seek'), at('loud'), document.querySelector('video')];
+const SHAPES = {
+    play: 'M8 5v14l11-7z',
+    pause: 'M6 5h4v14H6zM14 5h4v14h-4z',
+    on: 'M4 9v6h4l5 4V5L8 9zM15.5 8.5v7a4 4 0 0 0 0-7z',
+    off: 'M4 9v6h4l5 4V5L8 9zM21 9.9 19.6 8.5 17.5 10.6 15.4 8.5 14 9.9l2.1 2.1L14 14.1l1.4 1.4 2.1-2.1 2.1 2.1 1.4-1.4-2.1-2.1z',
+    grow: 'M5 5h6v2H7v4H5zM13 5h6v6h-2V7h-4zM5 13h2v4h4v2H5zM17 13h2v6h-6v-2h4z',
+    shrink: 'M9 5h2v6H5V9h4zM13 5h2v4h4v2h-6zM5 13h6v6H9v-4H5zM13 13h6v2h-4v4h-2z',
+};
+const SPEEDS = [1, 1.25, 1.5, 2, 0.5];
+const draw = (id, shape) => at(id).querySelector('path').setAttribute('d', SHAPES[shape]);
+const clock = s => {
+    s = Math.floor(s || 0);
+    const two = n => String(n).padStart(2, '0');
+    const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+    return h ? `${h}:${two(m)}:${two(s % 60)}` : `${m}:${two(s % 60)}`;
+};
+const fill = (input, part) => input.style.setProperty('--at', `${part * 100}%`);
+let resting;
+const wake = () => {
+    stage.classList.remove('idle');
+    clearTimeout(resting);
+    resting = setTimeout(() => {
+        if (!film.paused && !stage.classList.contains('sound')) stage.classList.add('idle');
+    }, 2200);
+};
+const tell = () => {
+    const long = Number.isFinite(film.duration) ? film.duration : 0;
+    at('time').textContent = long ? `${clock(film.currentTime)} / ${clock(long)}` : clock(film.currentTime);
+    seek.max = long || 1;
+    seek.value = film.currentTime;
+    fill(seek, long ? film.currentTime / long : 0);
+};
+const state = () => {
+    stage.classList.toggle('paused', film.paused);
+    draw('play', film.paused ? 'play' : 'pause');
+    const quiet = film.muted || film.volume === 0;
+    draw('mute', quiet ? 'off' : 'on');
+    loud.value = quiet ? 0 : film.volume;
+    fill(loud, loud.value);
+    draw('full', document.fullscreenElement ? 'shrink' : 'grow');
+    wake();
+};
+const flip = () => film.paused ? film.play().catch(() => {}) : film.pause();
+const hush = () => {
+    if (film.volume === 0) { film.volume = 1; film.muted = false; }
+    else film.muted = !film.muted;
+};
+const grow = () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else if (!stage.classList.contains('sound')) stage.requestFullscreen().catch(() => {});
+};
+const jump = by => { film.currentTime = Math.max(0, Math.min(film.duration || 0, film.currentTime + by)); };
+const louder = by => { film.muted = false; film.volume = Math.max(0, Math.min(1, film.volume + by)); };
+film.onclick = flip;
+film.ondblclick = grow;
+at('play').onclick = flip;
+at('mute').onclick = hush;
+at('full').onclick = grow;
+at('speed').onclick = () => {
+    film.playbackRate = SPEEDS[(SPEEDS.indexOf(film.playbackRate) + 1) % SPEEDS.length];
+    at('speed').textContent = `${film.playbackRate}×`;
+};
+seek.oninput = () => { film.currentTime = seek.value; tell(); };
+loud.oninput = () => { film.muted = false; film.volume = loud.value; };
+stage.onpointermove = wake;
+for (const button of document.querySelectorAll('button')) button.onmousedown = e => e.preventDefault();
+for (const on of ['play', 'pause', 'volumechange']) film.addEventListener(on, state);
+for (const on of ['timeupdate', 'durationchange', 'seeked']) film.addEventListener(on, tell);
+document.onfullscreenchange = state;
+film.onloadedmetadata = () => {
+    const sound = !film.videoWidth;
+    stage.classList.toggle('sound', sound);
+    if (sound) at('name').textContent = NAME;
+};
+film.onerror = () => {
+    stage.classList.add('failed');
+    at('name').textContent = 'This file cannot be played here';
+};
+document.onkeydown = e => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const does = {
+        ' ': flip, k: flip, m: hush, f: grow,
+        ArrowLeft: () => jump(-5), ArrowRight: () => jump(5),
+        ArrowUp: () => louder(0.1), ArrowDown: () => louder(-0.1),
+    }[e.key];
+    if (!does || (e.key === ' ' && e.target.tagName === 'BUTTON')) return;
+    e.preventDefault();
+    does();
+    wake();
+};
+film.src = SOURCE;
+tell();
+state();
+film.play().catch(() => {});
+</script>

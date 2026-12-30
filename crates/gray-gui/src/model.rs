@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::time::Instant;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui_kit::http_client::Url;
@@ -83,6 +84,7 @@ impl Report {
 }
 
 pub struct Item {
+    pub born: Option<Instant>,
     pub kind: Kind,
     pub open: Option<bool>,
     pub whole: bool,
@@ -143,6 +145,13 @@ pub struct Turn {
     pub edited: Edited,
     pub compacting: bool,
     pub limited: Option<Hit>,
+    pub moved: Option<Moved>,
+    text_sealed: bool,
+}
+
+pub struct Moved {
+    pub said: String,
+    pub cold: f64,
 }
 
 pub struct Hit {
@@ -239,7 +248,7 @@ pub fn text_of(v: &Value, key: &str) -> String {
 const CANCELLED: &str = "cancelled by user";
 
 impl Tool {
-    fn read(v: &Value) -> Self {
+    pub fn read(v: &Value) -> Self {
         let mut tool = Self {
             id: text_of(v, "id"),
             name: text_of(v, "name"),
@@ -256,7 +265,20 @@ impl Tool {
             draft: false,
         };
         tool.deeds = tool.done_by();
+        tool.tidy();
         tool
+    }
+
+    fn tidy(&mut self) {
+        let wrote = self.deeds.iter().flatten();
+        let mut wrote = wrote.filter(|(verb, _)| matches!(verb, Verb::Edit | Verb::Write));
+        if !self.shell()
+            && self.output.starts_with("@@ -")
+            && wrote.next().is_some()
+            && let Some(tidy) = tidied(&self.output)
+        {
+            self.output = tidy;
+        }
     }
 
     pub fn title(&self) -> String {
@@ -295,6 +317,10 @@ impl Tool {
         self.title() == "Run" && !self.subject().is_empty()
     }
 
+    pub fn handoff(&self) -> Option<shell::Handoff> {
+        shell::handoff(&self.subject()).filter(|_| self.shell())
+    }
+
     fn done_by(&self) -> Option<Deeds> {
         let subject = self.subject();
         if subject.is_empty() {
@@ -306,7 +332,7 @@ impl Tool {
         let name = self.name.rsplit("__").next().unwrap_or(&self.name);
         let line = subject.lines().next().unwrap_or_default().trim();
         let (verb, what) = match name.to_lowercase().as_str() {
-            "edit" | "multiedit" | "multi_edit" | "str_replace" | "apply_patch" => {
+            "edit" | "edit_file" | "multiedit" | "multi_edit" | "str_replace" | "apply_patch" => {
                 (Verb::Edit, base(line))
             }
             "write" | "write_file" => (Verb::Write, base(line)),
@@ -319,6 +345,42 @@ impl Tool {
             _ => return None,
         };
         Some(vec![(verb, vec![what])])
+    }
+
+    pub fn code(&self) -> Option<shell::Code> {
+        if self.shell() {
+            return shell::code(&self.subject());
+        }
+        let deeds = self.done_by()?;
+        let (verb, what) = deeds.into_iter().next()?;
+        if !matches!(verb, Verb::Edit | Verb::Write) {
+            return None;
+        }
+        let written = |args: &Value| {
+            let mut keys = [
+                "content",
+                "Content",
+                "new_string",
+                "new_str",
+                "Replacement",
+                "patch",
+            ]
+            .iter();
+            keys.find_map(|key| args[*key].as_str().map(str::to_string))
+        };
+        let text = written(&self.args).or_else(|| {
+            let edits = self.args["edits"]
+                .as_array()
+                .or_else(|| self.args["Edits"].as_array())?;
+            let all: Vec<String> = edits.iter().filter_map(written).collect();
+            Some(all.join("\n\n"))
+        });
+        let name = what.concat();
+        Some(shell::Code {
+            language: shell::language(&name),
+            name,
+            text: text.filter(|text| !text.trim().is_empty())?,
+        })
     }
 
     pub fn files(&self) -> Vec<String> {
@@ -397,14 +459,32 @@ impl Tool {
         let lines = self
             .said()
             .lines()
-            .filter(|l| l.contains(char::is_alphanumeric));
+            .filter(|l| l.contains(char::is_alphanumeric) && l.trim() != "[image]");
         lines
             .take(GLIMPSE)
             .map(|l| l.replace('\t', "    ").chars().take(200).collect())
             .collect()
     }
 
+    pub fn patched(&self) -> bool {
+        self.done && !self.failed && self.output.starts_with("@@ -")
+    }
+
+    pub fn told(&self) -> String {
+        if self.patched() {
+            return String::new();
+        }
+        match &self.args {
+            _ if self.shell() => shell::without_kit(&self.subject()),
+            Value::Object(map) if map.len() > 1 => laid(&self.args),
+            _ => self.subject(),
+        }
+    }
+
     pub fn language(&self) -> &'static str {
+        if self.patched() {
+            return "diff";
+        }
         match self.deeds.as_deref() {
             Some([(Verb::View, what)]) if what.len() == 1 => shell::language(&what[0]),
             _ => "",
@@ -452,9 +532,11 @@ impl Tool {
     }
 
     pub fn subject(&self) -> String {
-        const KEYS: [&str; 9] = [
+        const KEYS: [&str; 11] = [
             "command",
+            "CommandLine",
             "path",
+            "Path",
             "file_path",
             "query",
             "pattern",
@@ -474,6 +556,127 @@ impl Tool {
             _ => String::new(),
         }
     }
+}
+
+fn laid(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        Value::Object(map) => {
+            let rows = map.iter().map(|(key, value)| {
+                let text = laid(value);
+                let nested = matches!(value, Value::Array(_) | Value::Object(_));
+                match nested || text.contains('\n') {
+                    true => format!("{key}:\n{text}"),
+                    false => format!("{key}: {text}"),
+                }
+            });
+            rows.collect::<Vec<_>>().join("\n")
+        }
+        Value::Array(all) => {
+            let gap = match all.iter().any(Value::is_object) {
+                true => "\n\n",
+                false => "\n",
+            };
+            all.iter().map(laid).collect::<Vec<_>>().join(gap)
+        }
+        _ => value.to_string(),
+    }
+}
+
+const AROUND: usize = 3;
+const COMPARED: usize = 4_000_000;
+
+pub(crate) fn compared<'a>(old: &[&'a str], new: &[&'a str], rows: &mut Vec<(char, &'a str)>) {
+    let Some(wide) = new.len().checked_add(1) else {
+        rows.extend(old.iter().map(|l| ('-', *l)));
+        rows.extend(new.iter().map(|l| ('+', *l)));
+        return;
+    };
+    let Some(cells) = old.len().checked_add(1).and_then(|h| h.checked_mul(wide)) else {
+        rows.extend(old.iter().map(|l| ('-', *l)));
+        rows.extend(new.iter().map(|l| ('+', *l)));
+        return;
+    };
+    if old.is_empty() || new.is_empty() || cells > COMPARED {
+        rows.extend(old.iter().map(|l| ('-', *l)));
+        rows.extend(new.iter().map(|l| ('+', *l)));
+        return;
+    }
+    let mut same = vec![0u32; cells];
+    for a in (0..old.len()).rev() {
+        for b in (0..new.len()).rev() {
+            same[a * wide + b] = match old[a] == new[b] {
+                true => same[(a + 1) * wide + b + 1] + 1,
+                false => same[(a + 1) * wide + b].max(same[a * wide + b + 1]),
+            };
+        }
+    }
+    let (mut a, mut b) = (0, 0);
+    while a < old.len() || b < new.len() {
+        if a < old.len() && b < new.len() && old[a] == new[b] {
+            rows.push((' ', old[a]));
+            (a, b) = (a + 1, b + 1);
+        } else if b == new.len()
+            || a < old.len() && same[(a + 1) * wide + b] >= same[a * wide + b + 1]
+        {
+            rows.push(('-', old[a]));
+            a += 1;
+        } else {
+            rows.push(('+', new[b]));
+            b += 1;
+        }
+    }
+}
+
+fn starts(head: &str) -> Option<(usize, usize)> {
+    let (_, rest) = head.split_once("@@ -")?;
+    let (old, rest) = rest.split_once(" +")?;
+    let (new, _) = rest.split_once(" @@")?;
+    let first = |said: &str| said.split(',').next()?.parse().ok();
+    Some((first(old)?, first(new)?))
+}
+
+fn tidied(output: &str) -> Option<String> {
+    let mut lines = output.trim_end_matches('\n').split('\n').peekable();
+    let mut out = Vec::new();
+    while let Some(head) = lines.next() {
+        let (mut from, mut to) = starts(head)?;
+        let mut rows = Vec::new();
+        let (mut old, mut new) = (Vec::new(), Vec::new());
+        while let Some(line) = lines.next_if(|l| !l.starts_with("@@ -")) {
+            let mark = line.chars().next().unwrap_or(' ');
+            let text = line.get(1..).unwrap_or_default();
+            if mark != '+' && !new.is_empty() || mark == ' ' {
+                compared(&old, &new, &mut rows);
+                old.clear();
+                new.clear();
+            }
+            match mark {
+                '-' => old.push(text),
+                '+' => new.push(text),
+                ' ' => rows.push((' ', text)),
+                _ => return None,
+            }
+        }
+        compared(&old, &new, &mut rows);
+        let changed: Vec<usize> = (0..rows.len()).filter(|n| rows[*n].0 != ' ').collect();
+        let mut done = 0;
+        for group in changed.chunk_by(|a, b| b - a <= AROUND * 2 + 1) {
+            let start = group[0].saturating_sub(AROUND).max(done);
+            let end = (group[group.len() - 1] + AROUND + 1).min(rows.len());
+            from += rows[done..start].len();
+            to += rows[done..start].len();
+            let part = &rows[start..end];
+            let olds = part.iter().filter(|(mark, _)| *mark != '+').count();
+            let news = part.iter().filter(|(mark, _)| *mark != '-').count();
+            out.push(format!("@@ -{from},{olds} +{to},{news} @@"));
+            out.extend(part.iter().map(|(mark, text)| format!("{mark}{text}")));
+            from += olds;
+            to += news;
+            done = end;
+        }
+    }
+    (!out.is_empty()).then(|| out.join("\n"))
 }
 
 pub fn base(path: &str) -> String {
@@ -531,6 +734,7 @@ fn args_of(v: &Value) -> Value {
 impl Item {
     fn new(kind: Kind) -> Self {
         Self {
+            born: Some(Instant::now()),
             kind,
             open: None,
             whole: false,
@@ -547,6 +751,11 @@ impl Item {
 
     fn resumed(&self) -> bool {
         matches!(&self.kind, Kind::Notice { text, .. } if is_resume(text))
+    }
+
+    fn same_notice(&self, other: &Self) -> bool {
+        matches!((&self.kind, &other.kind),
+            (Kind::Notice { text: a, .. }, Kind::Notice { text: b, .. }) if a == b)
     }
 
     fn report(&self) -> Option<&Report> {
@@ -699,16 +908,56 @@ impl Turn {
         self.items.len() - self.items.iter().rev().take_while(waiting).count()
     }
 
-    pub fn say(&mut self, delta: &str) {
-        let at = self.before_calls();
-        match self.items[..at].last_mut().map(|i| &mut i.kind) {
-            Some(Kind::Text(text)) => text.push_str(delta),
-            _ if delta.trim().is_empty() => {}
-            _ => {
-                let said = Kind::Text(delta.trim_start().to_string());
-                self.items.insert(at, Item::new(said));
-            }
+    pub fn active_sidekick(&self) -> Option<bool> {
+        if !self.running || !self.confirmed {
+            return None;
         }
+        let mut lead_tool = false;
+        for item in &self.items {
+            let Kind::Tool(tool) = &item.kind else {
+                continue;
+            };
+            if tool.done || tool.draft {
+                continue;
+            }
+            if tool.id.starts_with("call_sk::") || tool.handoff().is_some() {
+                return Some(true);
+            }
+            lead_tool = true;
+        }
+        if lead_tool {
+            return Some(false);
+        }
+        let at = self.before_calls();
+        match self.items[..at].last().map(|item| &item.kind) {
+            Some(Kind::Text(_)) if !self.text_sealed => Some(false),
+            Some(Kind::Thinking(_)) => Some(false),
+            _ => None,
+        }
+    }
+
+    pub fn seal_text(&mut self) {
+        self.text_sealed = true;
+    }
+
+    pub fn say(&mut self, delta: &str) {
+        let at = if self.text_sealed {
+            self.items.len()
+        } else {
+            self.before_calls()
+        };
+        if !self.text_sealed
+            && let Some(Kind::Text(text)) = self.items[..at].last_mut().map(|i| &mut i.kind)
+        {
+            text.push_str(delta);
+            return;
+        }
+        if delta.trim().is_empty() {
+            return;
+        }
+        self.text_sealed = false;
+        let said = Kind::Text(delta.trim_start().to_string());
+        self.items.insert(at, Item::new(said));
     }
 
     pub fn think(&mut self, delta: &str) {
@@ -717,6 +966,7 @@ impl Turn {
             Some(Kind::Thinking(text)) => text.push_str(delta),
             _ if delta.trim().is_empty() => {}
             _ => {
+                self.text_sealed = true;
                 let thought = Kind::Thinking(delta.trim_start().to_string());
                 self.items.insert(at, Item::new(thought));
             }
@@ -727,6 +977,12 @@ impl Turn {
         let incoming = Tool::read(row);
         let elapsed_ms = incoming.elapsed_ms;
         let done = row["type"] == "tool_result" || row["kind"] == "tool";
+        if done
+            || (matches!(row["type"].as_str(), Some("tool_start" | "tool_call"))
+                && matches!(self.items.last().map(|i| &i.kind), Some(Kind::Text(_))))
+        {
+            self.text_sealed = true;
+        }
         let known = self.items.iter_mut().rev().find_map(|i| match &mut i.kind {
             Kind::Tool(t) if t.id == incoming.id && !t.done => Some(t),
             _ => None,
@@ -754,6 +1010,7 @@ impl Turn {
         if done {
             tool.tail.clear();
             tool.output = text_of(row, "output");
+            tool.tidy();
             tool.images = pictures_of(&row["images"]);
             tool.exit = exit_of(&row["exit"]);
             tool.failed = (row["is_error"] == true || tool.exit.is_some())
@@ -772,13 +1029,29 @@ impl Turn {
         });
         let Some(tool) = tool else { return };
         let so_far = text_of(row, "args_so_far");
-        let written = ["command", "content", "new_string", "new_str", "patch"]
-            .iter()
-            .find_map(|key| Some((*key, partial(&so_far, key)?)));
+        let written = [
+            "command",
+            "CommandLine",
+            "content",
+            "Content",
+            "new_string",
+            "new_str",
+            "Replacement",
+            "patch",
+        ]
+        .iter()
+        .find_map(|key| Some((*key, partial(&so_far, key)?)));
         let mut args = serde_json::Map::new();
-        for key in ["path", "file_path"] {
-            if let Some(path) = partial(&so_far, key) {
-                args.insert(key.into(), path.into());
+        for key in [
+            "path",
+            "Path",
+            "file_path",
+            "Target",
+            "old_string",
+            "old_str",
+        ] {
+            if let Some(val) = partial(&so_far, key) {
+                args.insert(key.into(), val.into());
             }
         }
         tool.draft = true;
@@ -795,6 +1068,7 @@ impl Turn {
             args.insert(key.into(), text.into());
         }
         tool.args = args.into();
+        tool.deeds = tool.done_by();
     }
 
     pub fn printed(&mut self, row: &Value) {
@@ -804,6 +1078,9 @@ impl Turn {
             _ => None,
         });
         if let Some(tool) = tool {
+            if std::mem::take(&mut tool.draft) {
+                tool.began = now();
+            }
             let lines = row["lines"].as_array().into_iter().flatten();
             tool.tail = lines
                 .filter_map(|l| l.as_str().map(str::to_string))
@@ -926,30 +1203,31 @@ impl Turn {
         })
     }
 
+    pub fn edits(&self) -> Vec<&str> {
+        let mut paths: Vec<&str> = self
+            .items
+            .iter()
+            .filter_map(|i| match &i.kind {
+                Kind::Tool(tool) if !tool.failed => Some(tool),
+                _ => None,
+            })
+            .filter(|t| {
+                let name = t.name.to_lowercase();
+                ["edit", "write", "patch"].iter().any(|w| name.contains(w))
+            })
+            .filter_map(|t| {
+                t.args["path"]
+                    .as_str()
+                    .or_else(|| t.args["file_path"].as_str())
+            })
+            .collect();
+        paths.sort();
+        paths.dedup();
+        paths
+    }
+
     pub fn changed(&self) -> usize {
-        let edited = || {
-            let mut paths: Vec<&str> = self
-                .items
-                .iter()
-                .filter_map(|i| match &i.kind {
-                    Kind::Tool(tool) if !tool.failed => Some(tool),
-                    _ => None,
-                })
-                .filter(|t| {
-                    let name = t.name.to_lowercase();
-                    ["edit", "write", "patch"].iter().any(|w| name.contains(w))
-                })
-                .filter_map(|t| {
-                    t.args["path"]
-                        .as_str()
-                        .or_else(|| t.args["file_path"].as_str())
-                })
-                .collect();
-            paths.sort();
-            paths.dedup();
-            paths.len()
-        };
-        self.changed.unwrap_or_else(edited)
+        self.changed.unwrap_or_else(|| self.edits().len())
     }
 
     pub fn answered(&self) -> bool {
@@ -1183,7 +1461,10 @@ impl Turn {
                 Kind::Notice { level, .. } if *level != Level::Info => true,
                 _ => told || i >= end,
             };
-            if shown {
+            let again = item.resumed()
+                && matches!(out.last(), Some(Row::Item(of, at))
+                    if *of == t && self.items[*at].same_notice(item));
+            if shown && !again {
                 out.push(Row::Item(t, i));
             }
         }
@@ -1367,6 +1648,12 @@ pub fn woken(label: &str) -> Option<String> {
         "essentials" => Some(RESET.into()),
         name if name.chars().all(slug) => Some(format!("{RESUMED}{name} plugin")),
         _ => None,
+    }
+}
+
+pub fn still(turns: &mut [Turn]) {
+    for item in turns.iter_mut().flat_map(|turn| &mut turn.items) {
+        item.born = None;
     }
 }
 

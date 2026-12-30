@@ -2458,7 +2458,7 @@ impl Paragraph {
         &self,
         fade_key: Option<TextLeafKey>,
         node_cx: &NodeContext,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
         let children = &self.children;
@@ -2545,13 +2545,17 @@ impl Paragraph {
                     );
                 }
                 let link_click_handler = node_cx.link_click_handler.clone();
+                let source = node_cx.image_source(image);
+                let fitted = node_cx.style.image_room().and_then(|room| {
+                    super::inline_flow::fitted_image_width(&source, image.width, room, window, cx)
+                });
                 child_nodes.push(
-                    img(node_cx.image_source(image))
+                    img(source)
                         .with_fallback(super::inline_flow::missing_image(&image.title()))
                         .id(ix)
                         .object_fit(ObjectFit::Contain)
                         .max_w(relative(1.))
-                        .when_some(image.width, |this, width| this.w(width))
+                        .when_some(fitted.or(image.width), |this, width| this.w(width))
                         .when_some(image.link.clone(), |this, link| {
                             let link_click_handler = link_click_handler.clone();
                             let aux_link = link.clone();

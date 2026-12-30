@@ -12,6 +12,7 @@ use crate::app::Gray;
 use crate::flash;
 use crate::icons::GIcon;
 use crate::model::{Kind, Turn};
+use crate::motion;
 use crate::theme::{Ink, ink, px};
 use crate::view::spinner;
 
@@ -1035,7 +1036,8 @@ impl Gray {
                         this.command_modal_dismiss(window, cx);
                     }),
                 )
-                .child(
+                .child(motion::risen(
+                    "command-picker-in",
                     v_flex()
                         .track_focus(&focus)
                         .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
@@ -1080,7 +1082,8 @@ impl Gray {
                         .children(search_bar)
                         .child(list)
                         .child(footer),
-                )
+                    ink.moves,
+                ))
                 .into_any_element(),
         )
     }
@@ -1308,7 +1311,8 @@ impl Gray {
                         this.command_modal_dismiss(window, cx);
                     }),
                 )
-                .child(
+                .child(motion::risen(
+                    "command-panel-in",
                     v_flex()
                         .track_focus(&focus)
                         .w_full()
@@ -1326,7 +1330,8 @@ impl Gray {
                         .children(subtitle)
                         .child(body)
                         .child(footer),
-                )
+                    ink.moves,
+                ))
                 .into_any_element(),
         )
     }

@@ -261,6 +261,26 @@ impl CredentialStore {
         Ok(removed)
     }
 
+    pub fn drop_account(&self, key: &str, label: &str) -> anyhow::Result<usize> {
+        let _lock = self.lock()?;
+        let mut store = self.load()?;
+        let left = match store.get_mut(key) {
+            Some(AuthEntry::PluginPool(pool)) => {
+                pool.accounts.retain(|a| a.label != label);
+                if pool.selected.as_deref() == Some(label) {
+                    pool.selected = None;
+                }
+                pool.accounts.len()
+            }
+            _ => 0,
+        };
+        if left == 0 {
+            store.remove(key);
+        }
+        self.replace_locked(&store)?;
+        Ok(left)
+    }
+
     pub(crate) fn lock(&self) -> anyhow::Result<AuthLock> {
         let parent = self.path.parent().unwrap_or_else(|| Path::new("."));
         #[cfg(unix)]

@@ -1,7 +1,10 @@
 use std::fs::{File, OpenOptions};
+use std::future::poll_fn;
 use std::path::{Path, PathBuf};
+use std::pin::pin;
 use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex};
+use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use async_channel::Receiver;
@@ -15,12 +18,13 @@ use serde_json::{Value, json};
 use crate::b64;
 use crate::cdp::{Cdp, CdpMsg};
 use crate::icons::GIcon;
-use crate::prefs::{Prefs, read_object, write_object};
+use crate::prefs::{Prefs, read_object, settle, write_object};
 use crate::stage;
 use crate::theme::{ink, px};
 
 const MISSING: &str = "Install Chrome, Chromium, Edge or Brave, then reopen this panel";
 const LONGEST: usize = 500;
+const SLOWEST: Duration = Duration::from_millis(250);
 const DESCRIBE: &str = r#"function() {
     const el = this.nodeType === 1 ? this : this.parentElement;
     const secret = el.type === 'password';
@@ -36,6 +40,9 @@ const DESCRIBE: &str = r#"function() {
     return { selector: parts.join(' > '), text: String(text) };
 }"#;
 const HUSH: &str = "document.querySelectorAll('video, audio').forEach(m => m.pause())";
+const PLAY: &str = "document.querySelector('video')?.play()";
+const WATCH: &str = "if (window === top) document.addEventListener('fullscreenchange', () => grayFull(String(!!document.fullscreenElement)))";
+const LEAVE: &str = "document.fullscreenElement && document.exitFullscreen()";
 const SELECTED: &str = r#"(() => {
     let doc = document, el = doc.activeElement;
     while (el && el.contentDocument) { doc = el.contentDocument; el = doc.activeElement; }
@@ -77,12 +84,16 @@ pub struct Browser {
     forward: Option<i64>,
     loading: bool,
     shown: bool,
+    full: Option<bool>,
     view: (u32, u32),
     scale: f32,
     frame: Option<(Arc<RenderImage>, f32, f32)>,
     stale: Vec<Arc<RenderImage>>,
     area: Bounds<Pixels>,
     pressed: Option<MouseButton>,
+    moved: Option<Value>,
+    rolled: Option<Value>,
+    feeding: Option<Task<()>>,
     picking: bool,
     dialog: Option<Dialog>,
     notice: Option<&'static str>,
@@ -309,9 +320,22 @@ async fn attach(cdp: &mut Cdp) -> Result<String, String> {
         json!({"behavior": "deny", "eventsEnabled": true}),
     );
     cdp.session = session["sessionId"].as_str().unwrap_or_default().into();
-    for method in ["Page.enable", "DOM.enable", "Overlay.enable"] {
+    for method in [
+        "Page.enable",
+        "DOM.enable",
+        "Overlay.enable",
+        "Runtime.enable",
+    ] {
         cdp.send(method, json!({}));
     }
+    cdp.send(
+        "Runtime.addBinding",
+        json!({"name": "grayFull", "executionContextName": "gray"}),
+    );
+    cdp.send(
+        "Page.addScriptToEvaluateOnNewDocument",
+        json!({"worldName": "gray", "source": WATCH}),
+    );
     cdp.send(
         "Emulation.setFocusEmulationEnabled",
         json!({"enabled": true}),
@@ -466,12 +490,16 @@ impl Browser {
             forward: None,
             loading: false,
             shown: false,
+            full: None,
             view: (0, 0),
             scale: window.scale_factor(),
             frame: None,
             stale: Vec::new(),
             area: Bounds::default(),
             pressed: None,
+            moved: None,
+            rolled: None,
+            feeding: None,
             picking: false,
             dialog: None,
             notice: None,
@@ -689,9 +717,39 @@ impl Browser {
             .update(cx, |field, cx| field.set_value(url, window, cx));
     }
 
-    pub fn show(&mut self, shown: bool) {
+    pub fn full(&self) -> bool {
+        self.full.is_some()
+    }
+
+    fn fill(&mut self, full: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if full == self.full() || full && !self.shown {
+            return;
+        }
+        match self.full.take() {
+            Some(before) => {
+                self.send("Runtime.evaluate", json!({"expression": LEAVE}));
+                if !before && window.is_fullscreen() {
+                    window.toggle_fullscreen();
+                }
+            }
+            None => {
+                let before = window.is_fullscreen();
+                self.full = Some(before);
+                if !before {
+                    window.toggle_fullscreen();
+                }
+                self.focus.focus(window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn show(&mut self, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
         if shown == self.shown {
             return;
+        }
+        if !shown {
+            self.fill(false, window, cx);
         }
         self.shown = shown;
         match shown {
@@ -762,13 +820,16 @@ impl Browser {
             return;
         }
         let path = remembered();
-        let mut saved = read_object(&path).unwrap_or_default();
-        saved.insert(self.folder.to_string_lossy().into_owned(), json!(self.url));
-        let _ = write_object(&path, &saved);
+        let written = read_object(&path).and_then(|mut saved| {
+            saved.insert(self.folder.to_string_lossy().into_owned(), json!(self.url));
+            write_object(&path, &saved)
+        });
+        settle(&path, written);
     }
 
     fn heard(&mut self, message: CdpMsg, window: &mut Window, cx: &mut Context<Self>) {
         let CdpMsg::Event(row) = message else {
+            self.fill(false, window, cx);
             return self.stopped("The browser stopped.".into(), cx);
         };
         let said = &row["params"];
@@ -778,20 +839,31 @@ impl Browser {
             "Page.frameStoppedLoading" if ours(&said["frameId"]) => {
                 self.loading = false;
                 self.view = (0, 0);
-                if self.going.take().is_some() && !self.address.focus_handle(cx).is_focused(window)
-                {
-                    self.name_page(window, cx);
+                if let Some(url) = self.going.take() {
+                    if url.starts_with("file:") {
+                        self.send(
+                            "Runtime.evaluate",
+                            json!({"expression": PLAY, "userGesture": true}),
+                        );
+                    }
+                    if !self.address.focus_handle(cx).is_focused(window) {
+                        self.name_page(window, cx);
+                    }
                 }
                 self.history(window, cx);
             }
             "Page.frameNavigated" if ours(&said["frame"]["id"]) => {
                 self.notice = None;
                 self.dialog = None;
+                self.fill(false, window, cx);
                 self.history(window, cx);
             }
             "Page.navigatedWithinDocument" if ours(&said["frameId"]) => {
                 self.going = None;
                 self.history(window, cx);
+            }
+            "Runtime.bindingCalled" if said["name"] == "grayFull" => {
+                self.fill(said["payload"] == "true", window, cx);
             }
             "Page.windowOpen" => {
                 let url = said["url"].as_str().unwrap_or_default();
@@ -809,9 +881,11 @@ impl Browser {
                 }
             }
             "Target.targetCrashed" if ours(&said["targetId"]) => {
+                self.fill(false, window, cx);
                 return self.stopped("The page crashed.".into(), cx);
             }
             "Target.targetDestroyed" if ours(&said["targetId"]) => {
+                self.fill(false, window, cx);
                 return self.stopped("The page was closed.".into(), cx);
             }
             "Browser.downloadWillBegin" => self.notice = Some("Downloads are not supported here."),
@@ -990,33 +1064,77 @@ impl Browser {
         .detach();
     }
 
+    fn feed(&mut self, cx: &mut Context<Self>) {
+        if self.feeding.is_some() {
+            return;
+        }
+        self.feeding = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let asked = this.update(cx, |this, _| {
+                    let next = this.rolled.take().or_else(|| this.moved.take());
+                    let asked = next
+                        .zip(this.cdp())
+                        .map(|(row, cdp)| cdp.call("Input.dispatchMouseEvent", row));
+                    if asked.is_none() {
+                        this.feeding = None;
+                    }
+                    asked
+                });
+                let Ok(Some(asked)) = asked else { break };
+                let mut asked = pin!(asked);
+                let mut late = pin!(cx.background_executor().timer(SLOWEST));
+                poll_fn(|cx| {
+                    let answered = asked.as_mut().poll(cx).is_ready();
+                    match answered || late.as_mut().poll(cx).is_ready() {
+                        true => Poll::Ready(()),
+                        false => Poll::Pending,
+                    }
+                })
+                .await;
+            }
+        }));
+    }
+
+    fn flush(&mut self) {
+        for row in [self.rolled.take(), self.moved.take()]
+            .into_iter()
+            .flatten()
+        {
+            self.send("Input.dispatchMouseEvent", row);
+        }
+    }
+
     fn mouse(
-        &self,
+        &mut self,
         kind: &str,
         at: Point<Pixels>,
         button: Option<MouseButton>,
         clicks: usize,
         held: Modifiers,
+        cx: &mut Context<Self>,
     ) {
         if self.dialog.is_some() {
             return;
         }
         let (name, mask) = button.map_or(("none", 0), button_name);
-        self.send(
-            "Input.dispatchMouseEvent",
-            json!({
-                "type": kind,
-                "x": f32::from(at.x - self.area.left()),
-                "y": f32::from(at.y - self.area.top()),
-                "button": name,
-                "buttons": if kind == "mouseReleased" { 0 } else { mask },
-                "clickCount": clicks,
-                "modifiers": modifiers(held),
-            }),
-        );
+        let row = json!({
+            "type": kind,
+            "x": f32::from(at.x - self.area.left()),
+            "y": f32::from(at.y - self.area.top()),
+            "button": name,
+            "buttons": if kind == "mouseReleased" { 0 } else { mask },
+            "clickCount": clicks,
+            "modifiers": modifiers(held),
+        });
+        if kind == "mouseMoved" {
+            self.moved = Some(row);
+            return self.feed(cx);
+        }
+        self.flush();
+        self.send("Input.dispatchMouseEvent", row);
     }
 
-    fn release(&mut self, event: &MouseUpEvent) {
+    fn release(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
         if self.pressed == Some(event.button) {
             self.pressed = None;
             let button = Some(event.button);
@@ -1026,26 +1144,29 @@ impl Browser {
                 button,
                 event.click_count,
                 event.modifiers,
+                cx,
             );
         }
     }
 
-    fn wheel(&self, event: &ScrollWheelEvent) {
+    fn wheel(&mut self, event: &ScrollWheelEvent, cx: &mut Context<Self>) {
         if self.dialog.is_some() {
             return;
         }
         let by = event.delta.pixel_delta(gpui_kit::px(40.));
-        self.send(
-            "Input.dispatchMouseEvent",
-            json!({
-                "type": "mouseWheel",
-                "x": f32::from(event.position.x - self.area.left()),
-                "y": f32::from(event.position.y - self.area.top()),
-                "deltaX": -f32::from(by.x),
-                "deltaY": -f32::from(by.y),
-                "modifiers": modifiers(event.modifiers),
-            }),
-        );
+        let waiting = |key: &str| {
+            let rolled = self.rolled.as_ref().and_then(|row| row[key].as_f64());
+            rolled.unwrap_or_default() as f32
+        };
+        self.rolled = Some(json!({
+            "type": "mouseWheel",
+            "x": f32::from(event.position.x - self.area.left()),
+            "y": f32::from(event.position.y - self.area.top()),
+            "deltaX": waiting("deltaX") - f32::from(by.x),
+            "deltaY": waiting("deltaY") - f32::from(by.y),
+            "modifiers": modifiers(event.modifiers),
+        }));
+        self.feed(cx);
     }
 
     fn copy(&self, cut: bool, cx: &mut Context<Self>) {
@@ -1084,6 +1205,10 @@ impl Browser {
         }
         if pressed.key == "escape" && self.picking {
             self.unpick(cx);
+            return cx.stop_propagation();
+        }
+        if pressed.key == "escape" && self.full() {
+            self.fill(false, window, cx);
             return cx.stop_propagation();
         }
         let main = match cfg!(target_os = "macos") {
@@ -1288,23 +1413,30 @@ impl Browser {
                     button,
                     event.click_count,
                     event.modifiers,
+                    cx,
                 );
                 cx.stop_propagation();
                 cx.notify();
             }))
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, _| {
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
                 if this.pressed.is_none() {
-                    this.mouse("mouseMoved", event.position, None, 0, event.modifiers);
+                    this.mouse("mouseMoved", event.position, None, 0, event.modifiers, cx);
                 }
             }))
             .on_scroll_wheel(cx.listener(|this, event, _, cx| {
-                this.wheel(event);
+                this.wheel(event, cx);
                 cx.stop_propagation();
             }));
         for button in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
             page = page
-                .on_mouse_up(button, cx.listener(|this, event, _, _| this.release(event)))
-                .on_mouse_up_out(button, cx.listener(|this, event, _, _| this.release(event)));
+                .on_mouse_up(
+                    button,
+                    cx.listener(|this, event, _, cx| this.release(event, cx)),
+                )
+                .on_mouse_up_out(
+                    button,
+                    cx.listener(|this, event, _, cx| this.release(event, cx)),
+                );
         }
         page.child(
             canvas(
@@ -1335,8 +1467,16 @@ impl Browser {
                     if pressed.is_some() {
                         let moved = drawn.clone();
                         window.on_mouse_event(move |event: &MouseMoveEvent, _, _, cx| {
-                            let this = moved.read(cx);
-                            this.mouse("mouseMoved", event.position, pressed, 0, event.modifiers);
+                            moved.update(cx, |this, cx| {
+                                this.mouse(
+                                    "mouseMoved",
+                                    event.position,
+                                    pressed,
+                                    0,
+                                    event.modifiers,
+                                    cx,
+                                );
+                            });
                         });
                     }
                 },

@@ -84,14 +84,15 @@ pub fn is_empty_session(s: &SessionSummary) -> bool {
 }
 
 pub fn is_auxiliary_session(s: &SessionSummary) -> bool {
-    s.origin.is_some() || system_tag(s).is_some()
+    system_tag(s).is_some()
 }
 
 pub(crate) fn system_tag(s: &SessionSummary) -> Option<String> {
-    if let Some(o) = &s.origin {
-        return Some(o.clone());
+    match s.origin.as_deref() {
+        Some("print") => None,
+        Some(origin) => Some(origin.to_string()),
+        None => crate::session_store::opener_tag(s.first_user_text.as_deref()?).map(str::to_string),
     }
-    crate::session_store::opener_tag(s.first_user_text.as_deref()?).map(str::to_string)
 }
 
 const MIN_INTERRUPTED_SPAN_MS: u64 = 60_000;
@@ -425,6 +426,27 @@ pub async fn resolve_session_strict(
             }
             anyhow::bail!("no session matching '{raw}': {e}");
         }
+    }
+}
+
+pub async fn load_session_strict(
+    store: &JsonlSessionStore,
+    raw: &str,
+) -> anyhow::Result<(
+    SessionId,
+    crate::session_store::SessionMeta,
+    Vec<crate::session_store::SessionEntry>,
+)> {
+    let id = resolve_session_strict(store, raw, false).await?;
+    match store.load(&id).await {
+        Ok((meta, entries)) => Ok((id, meta, entries)),
+        Err(e) if matches!(e, crate::session_store::SessionError::Corrupt { .. }) => {
+            if let Some(q) = quarantined_file_name(store.root_dir(), id.as_str()) {
+                anyhow::bail!("session '{id}' is corrupt (moved to {q}): {e}");
+            }
+            anyhow::bail!("session '{id}' is corrupt: {e}");
+        }
+        Err(e) => anyhow::bail!("could not load session '{id}': {e}"),
     }
 }
 

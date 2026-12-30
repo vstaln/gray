@@ -25,6 +25,7 @@ pub mod profile;
 pub mod project_context;
 pub mod project_trust;
 pub mod prompt_history;
+pub mod prompts;
 pub mod providers;
 pub mod repl;
 pub mod resume;
@@ -58,7 +59,7 @@ pub(crate) mod util;
 
 use clap::{ArgGroup, Parser};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 pub use config::Config;
 pub use profile::{build_registry, take_profile_warnings};
@@ -80,6 +81,8 @@ Edit with `/agentsmd` (Ctrl-S save & apply, Ctrl-R reset to default,
 Ctrl-X cancel).
 -->
 You are gray. Be ambitious about the outcome, conservative about complexity.
+
+Whatever a call prints is sent again on every later step, so print only what you need. Do not write unit or integration tests unless asked, because they repeat your own mistakes. Before you finish, reread the task and prove every requirement it states end to end, by running the real program the way its user would and reading what it does.
 "#;
 
 const MANAGED_STAMP_PREFIX: &str = "<!-- gray:managed sha256:";
@@ -223,7 +226,55 @@ pub async fn build_agent(
     cwd: &Path,
     session_id: Option<&str>,
 ) -> anyhow::Result<gray_core::agent::Agent> {
+    let agent = build_agent_with(config, cwd, session_id, true).await?;
+    metered(agent, config, session_id)
+}
+
+fn metered(
+    agent: gray_core::agent::Agent,
+    config: &Config,
+    session_id: Option<&str>,
+) -> anyhow::Result<gray_core::agent::Agent> {
+    static LAST: Mutex<Option<(Option<String>, crate::print_meter::Meter)>> = Mutex::new(None);
+    let Some(meter) = session_meter(config)? else {
+        return Ok(agent);
+    };
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((chat, before)) = last.as_ref()
+        && (chat.is_none() || chat.as_deref() == session_id)
+    {
+        meter.carry_spend(before);
+    }
+    *last = Some((session_id.map(str::to_string), meter.clone()));
+    Ok(agent.map_provider(|provider| meter.wrap(provider)))
+}
+
+pub(crate) async fn build_agent_plain(
+    config: &Config,
+    cwd: &Path,
+    session_id: Option<&str>,
+) -> anyhow::Result<gray_core::agent::Agent> {
     build_agent_with(config, cwd, session_id, true).await
+}
+
+fn session_meter(config: &Config) -> anyhow::Result<Option<crate::print_meter::Meter>> {
+    if config.max_cost_micros.is_none()
+        && config.input_price.is_none()
+        && config.output_price.is_none()
+    {
+        return Ok(None);
+    }
+    let meter = crate::print_meter::Meter::new(
+        crate::print_meter::PrintLimits {
+            max_requests: None,
+            input_price: config.input_price,
+            output_price: config.output_price,
+        },
+        config.model.as_deref(),
+        config.max_cost_micros,
+        None,
+    )?;
+    Ok(Some(meter))
 }
 
 pub fn set_active_model(config: &Config) {
@@ -240,8 +291,8 @@ pub async fn build_model_agent(
     cwd: &Path,
     session_id: Option<&str>,
 ) -> anyhow::Result<gray_core::agent::Agent> {
-    set_active_model(config);
-    build_agent_with(config, cwd, session_id, false).await
+    let agent = build_agent_with(config, cwd, session_id, false).await?;
+    metered(agent, config, session_id)
 }
 
 async fn build_agent_with(
@@ -252,6 +303,7 @@ async fn build_agent_with(
 ) -> anyhow::Result<gray_core::agent::Agent> {
     set_active_model(config);
     let mut agent = build_agent_inner(config, cwd, session_id, spawn_plugins).await?;
+    agent.set_max_steps(config.max_turns);
     agent.set_compaction_provider(compaction_provider(config, cwd, session_id).await);
     Ok(agent)
 }
@@ -329,14 +381,13 @@ async fn build_agent_inner(
 
     let scope = crate::setup::variants::models_scope(config);
     let effort_model = if crate::setup::variants::row_shape(&scope, model).is_some() {
-        model
+        crate::setup::effort_owner(&scope, model, &config.model_parts)
     } else {
-        &wire_model
+        wire_model.clone()
     };
-    let reasoning_effort = config
-        .thinking_effort
-        .as_deref()
-        .map(|effort| crate::setup::clamp_thinking_level(&scope, effort_model, effort).to_string());
+    let reasoning_effort = config.thinking_effort.as_deref().map(|effort| {
+        crate::setup::clamp_thinking_level(&scope, &effort_model, effort).to_string()
+    });
     let plugin_warm_replay = dynamic
         .as_ref()
         .is_some_and(|p| p.installed().provider.transport.request.warm_replay);
@@ -531,7 +582,6 @@ pub struct Cli {
 
     #[arg(
         long,
-        requires = "one_shot_input",
         value_name = "USD",
         help = "USD per 1M input tokens, for cost accounting"
     )]
@@ -539,7 +589,6 @@ pub struct Cli {
 
     #[arg(
         long,
-        requires = "one_shot_input",
         value_name = "USD",
         help = "USD per 1M output tokens, for cost accounting"
     )]
@@ -599,7 +648,7 @@ pub struct Cli {
         num_args = 0..=1,
         default_missing_value = "cached",
         value_enum,
-        help = "Print the /models provider rail and model lists as JSON and exit (optional: 'live' to refresh every provider)"
+        help = "Print the /models provider rail and model lists as JSON and exit ('cached': model ids already fetched, the default; 'live': fetch every provider now)"
     )]
     pub dump_models: Option<crate::setup::DumpModels>,
 

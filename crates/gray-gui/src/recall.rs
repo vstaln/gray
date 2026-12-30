@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::app::{Act, Choice, Gray, Prompt};
 use crate::icons::GIcon;
 use crate::model::Kind;
-use crate::prefs::gray_home;
+use crate::prefs::{self, gray_home};
 
 const CAP: usize = 500;
 const SHOWN: usize = 2000;
@@ -89,9 +89,10 @@ pub fn record(text: &str, attachments: &[PathBuf]) {
     if text.is_empty() && attachments.is_empty() {
         return;
     }
-    if let Err(e) = save(text, attachments) {
-        eprintln!("history.jsonl could not be saved: {e}");
-    }
+    let path = path();
+    let saved = save(text, attachments);
+    let saved = saved.map_err(|e| format!("{} could not be saved: {e}", path.display()));
+    prefs::settle(&path, saved);
 }
 
 impl Entry {

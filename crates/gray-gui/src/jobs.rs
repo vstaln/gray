@@ -86,6 +86,10 @@ impl Jobs {
         self.list.iter().any(|j| j.status == status)
     }
 
+    pub fn idle(&self) -> bool {
+        self.list.is_empty()
+    }
+
     pub fn shown(&self) -> Vec<(&str, &str)> {
         let all = self.list.iter();
         all.map(|j| (j.name(), j.output.as_str())).collect()
@@ -171,14 +175,19 @@ impl Gray {
     }
 
     pub fn jobs_line(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let jobs = &self.conv_at(side).jobs.list;
+        let conv = self.conv_at(side);
+        let jobs = &conv.jobs.list;
         let showing = self.pane == Some("jobs") && !self.home && self.settings.is_none();
         if jobs.is_empty() || showing && self.jobs_side == side {
             return None;
         }
-        let said = match jobs.len() {
-            1 => "1 background job".to_string(),
-            n => format!("{n} background jobs"),
+        let kind = &jobs[0].status;
+        let alike = !kind.is_empty() && jobs.iter().all(|j| j.status == *kind);
+        let named = conv.statuses.iter().find(|(key, _)| alike && key == kind);
+        let said = match (named, jobs.len()) {
+            (Some((_, text)), _) => text.clone(),
+            (None, 1) => "1 background job".to_string(),
+            (None, n) => format!("{n} background jobs"),
         };
         let line = h_flex()
             .id(("jobs-line", side))

@@ -9,75 +9,9 @@ use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use crate::error::CoreError;
+pub use crate::error::CoreError as ProviderError;
 use crate::event::{StreamEvent, Usage};
 use crate::message::ChatRequest;
-
-#[derive(Debug, thiserror::Error)]
-pub enum ProviderError {
-    #[error("rate limited: {0}")]
-    RateLimited(String),
-    #[error("auth failed: {0}")]
-    Auth(String),
-    #[error("quota exhausted: {message}")]
-    Quota {
-        message: String,
-        resets_in: Option<Duration>,
-    },
-    #[error("bad request: {0}")]
-    BadRequest(String),
-    #[error("context exhausted — start /new or compact: {0}")]
-    ContextOverflow(String),
-    #[error("connection failed: {0}")]
-    Connection(String),
-    #[error("request timed out: {0}")]
-    Timeout(String),
-    #[error("server error: {0}")]
-    ServerError(String),
-    #[error("stream broken: {0}")]
-    Stream(String),
-
-    #[error("budget exhausted: {0}")]
-    BudgetExhausted(String),
-
-    #[error("{class}")]
-    Detailed {
-        class: Box<ProviderError>,
-        detail: Box<crate::error::ProviderDetail>,
-    },
-}
-
-impl ProviderError {
-    pub fn class(&self) -> &ProviderError {
-        let mut cur = self;
-        while let Self::Detailed { class, .. } = cur {
-            cur = class;
-        }
-        cur
-    }
-
-    pub fn detail(&self) -> Option<&crate::error::ProviderDetail> {
-        if let Self::Detailed { detail, .. } = self {
-            Some(detail.as_ref())
-        } else {
-            None
-        }
-    }
-
-    pub fn should_compress(&self) -> bool {
-        matches!(self.class(), Self::ContextOverflow(_))
-    }
-
-    pub fn retryable(&self) -> bool {
-        matches!(
-            self.class(),
-            Self::RateLimited(_)
-                | Self::ServerError(_)
-                | Self::Stream(_)
-                | Self::Connection(_)
-                | Self::Timeout(_)
-        )
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolOutput {
@@ -97,7 +31,7 @@ pub struct ToolOutput {
     pub elapsed_ms: Option<u64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AttachedImage {
     pub media_type: String,
     pub data: String,
@@ -125,23 +59,15 @@ impl ToolOutput {
     }
     pub fn error(content: impl Into<String>) -> Self {
         Self {
-            content: content.into(),
             is_error: true,
-            images: Vec::new(),
-            media: Vec::new(),
-            usage: None,
-            elapsed_ms: None,
+            ..Self::ok(content)
         }
     }
 
     pub fn image(content: impl Into<String>, media_type: String, data: String) -> Self {
         Self {
-            content: content.into(),
-            is_error: false,
             images: vec![AttachedImage { media_type, data }],
-            media: Vec::new(),
-            usage: None,
-            elapsed_ms: None,
+            ..Self::ok(content)
         }
     }
 
@@ -209,10 +135,39 @@ pub trait Provider: Send + Sync {
     }
 }
 
-pub type SteerHook = std::sync::Arc<dyn Fn() -> Option<String> + Send + Sync>;
+pub struct Steer {
+    pub text: String,
+    pub attachments: Vec<String>,
+    pub message: Message,
+}
+
+pub type SteerHook = std::sync::Arc<dyn Fn() -> Option<Steer> + Send + Sync>;
+
+pub struct ModelSwap {
+    pub provider: Arc<dyn Provider>,
+    pub compaction_provider: Option<Arc<dyn Provider>>,
+    pub context_window: Option<usize>,
+    pub compact_reserve: Option<usize>,
+    pub compact_keep: Option<usize>,
+    pub compact_ceiling: Option<usize>,
+    pub price_cliff: Option<usize>,
+    pub system: String,
+    pub cache_warm: Option<crate::cache_warm::CacheWarmPolicy>,
+}
+
+pub type SwitchHook = std::sync::Arc<
+    dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<ModelSwap>> + Send>>
+        + Send
+        + Sync,
+>;
 
 pub type CheckpointHook = std::sync::Arc<
-    dyn Fn(&[Message], u64) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
+    dyn Fn(
+            &[Message],
+            u64,
+            Option<usize>,
+            usize,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
         + Send
         + Sync,
 >;
@@ -221,8 +176,14 @@ pub type ToolOutputHook = Arc<dyn Fn(&str, &[u8]) + Send + Sync>;
 
 #[derive(Clone)]
 pub struct ToolOutputSink {
-    id: String,
-    hook: ToolOutputHook,
+    pub(crate) id: String,
+    pub(crate) hook: ToolOutputHook,
+}
+
+#[derive(Debug, Default)]
+pub struct HostedShell {
+    pub folder: Option<PathBuf>,
+    pub code: Option<i32>,
 }
 
 impl ToolOutputSink {
@@ -233,6 +194,18 @@ impl ToolOutputSink {
 
 tokio::task_local! {
     static TOOL_OUTPUT: ToolOutputSink;
+    static HOSTED_SHELL: Arc<std::sync::Mutex<HostedShell>>;
+}
+
+pub fn hosted_shell() -> Option<Arc<std::sync::Mutex<HostedShell>>> {
+    HOSTED_SHELL.try_with(Clone::clone).ok()
+}
+
+pub(crate) async fn scope_hosted_shell<T>(
+    shell: Arc<std::sync::Mutex<HostedShell>>,
+    fut: impl std::future::Future<Output = T>,
+) -> T {
+    HOSTED_SHELL.scope(shell, fut).await
 }
 
 pub fn current_tool_output() -> Option<ToolOutputSink> {
@@ -753,27 +726,6 @@ pub trait PluginHooks: Send + Sync {
     }
 }
 
-impl From<ProviderError> for CoreError {
-    fn from(e: ProviderError) -> Self {
-        match e {
-            ProviderError::RateLimited(msg) => CoreError::RateLimited(msg),
-            ProviderError::Auth(msg) => CoreError::Auth(msg),
-            ProviderError::Quota { message, resets_in } => CoreError::Quota { message, resets_in },
-            ProviderError::BadRequest(msg) => CoreError::BadRequest(msg),
-            ProviderError::ContextOverflow(msg) => CoreError::ContextOverflow(msg),
-            ProviderError::Connection(msg) => CoreError::Connection(msg),
-            ProviderError::Timeout(msg) => CoreError::Timeout(msg),
-            ProviderError::ServerError(msg) => CoreError::ServerError(msg),
-            ProviderError::Stream(msg) => CoreError::Stream(msg),
-            ProviderError::BudgetExhausted(msg) => CoreError::BudgetExhausted(msg),
-            ProviderError::Detailed { class, detail } => CoreError::Detailed {
-                class: Box::new((*class).into()),
-                detail,
-            },
-        }
-    }
-}
-
 use futures::StreamExt as _;
 
 use crate::message::{ContentBlock, Message, Role, ToolDef};
@@ -802,15 +754,16 @@ pub struct Agent {
 
     pub(crate) price_cliff: Option<usize>,
     pub(crate) compact_ceiling: Option<usize>,
-
-    pub(crate) soft_elide_rearm: usize,
+    pub(crate) compact_failed_at: Option<usize>,
 
     pub(crate) context_usage: Option<(usize, usize)>,
     history_revision: u64,
+    replayed_len: usize,
 
     pub(crate) prefix_fp_sink: Option<crate::prefix_guard::FingerprintSink>,
 
     pub(crate) steer: Option<SteerHook>,
+    pub(crate) switch: Option<SwitchHook>,
 
     pub(crate) checkpoint: Option<CheckpointHook>,
     pub(crate) turn_end_deferred: bool,
@@ -904,11 +857,13 @@ impl Agent {
             compact_keep: None,
             price_cliff: None,
             compact_ceiling: None,
-            soft_elide_rearm: 0,
+            compact_failed_at: None,
             context_usage: None,
             history_revision: 0,
+            replayed_len: 0,
             prefix_fp_sink: None,
             steer: None,
+            switch: None,
             checkpoint: None,
             turn_end_deferred: false,
             pending_turn_end: None,
@@ -993,6 +948,10 @@ impl Agent {
         self.history_revision
     }
 
+    pub fn replayed_len(&self) -> usize {
+        self.replayed_len
+    }
+
     pub fn prefix_rewrite_ok(&self) -> bool {
         self.prefix_rewrite_ok
     }
@@ -1003,6 +962,41 @@ impl Agent {
 
     pub fn set_steer(&mut self, hook: SteerHook) {
         self.steer = Some(hook);
+    }
+
+    pub fn set_switch_hook(&mut self, hook: SwitchHook) {
+        self.switch = Some(hook);
+    }
+
+    pub fn model_swap(&self) -> ModelSwap {
+        ModelSwap {
+            provider: self.provider.clone(),
+            compaction_provider: self.compaction_provider.clone(),
+            context_window: self.context_window,
+            compact_reserve: self.compact_reserve,
+            compact_keep: self.compact_keep,
+            compact_ceiling: self.compact_ceiling,
+            price_cliff: self.price_cliff,
+            system: self.system.clone(),
+            cache_warm: self.cache_warm.clone(),
+        }
+    }
+
+    pub fn adopt_model(&mut self, swap: ModelSwap) {
+        if let Some(warm) = self.warm_run.take() {
+            warm.settle();
+        }
+        self.provider = swap.provider;
+        self.compaction_provider = swap.compaction_provider;
+        self.context_window = swap.context_window;
+        self.compact_reserve = swap.compact_reserve;
+        self.compact_keep = swap.compact_keep;
+        self.compact_ceiling = swap.compact_ceiling;
+        self.price_cliff = swap.price_cliff;
+        self.turn_system = Some(swap.system.clone());
+        self.system = swap.system;
+        self.cache_warm = swap.cache_warm;
+        self.warm_cache_reported = None;
     }
 
     pub fn set_checkpoint(&mut self, hook: Option<CheckpointHook>) {
@@ -1063,8 +1057,6 @@ impl Agent {
         self.held_summary = None;
         self.context_usage = None;
 
-        self.soft_elide_rearm = 0;
-
         self.contaminated.clear();
 
         self.masked_prefix = 0;
@@ -1074,6 +1066,7 @@ impl Agent {
         }
         self.toolbox_announced.clear();
         self.history_revision = self.history_revision.wrapping_add(1);
+        self.replayed_len = self.messages.len();
         self.warm_run = None;
     }
 
@@ -1128,13 +1121,15 @@ impl Agent {
     pub(crate) fn ensure_kit_bridge(&mut self) {
         let hides_tools = self.toolbox && crate::kit::hidden(&self.tools).next().is_some();
         let guards_tools = self.hooks.iter().any(|h| h.claims("tool/before"));
-        if self.kit_bridge.is_none() && !hides_tools && !guards_tools {
+        let watched = self.tool_output_hook.is_some();
+        if self.kit_bridge.is_none() && !hides_tools && !guards_tools && !watched {
             crate::kit_bridge::set_session_shell(Default::default());
             return;
         }
         if let Some(ref bridge) = self.kit_bridge {
             bridge.sync_tools(&self.tools);
             bridge.sync_hooks(&self.hooks);
+            bridge.sync_output(self.tool_output_hook.clone());
             bridge.publish_shell();
             return;
         }
@@ -1143,7 +1138,10 @@ impl Agent {
             std::sync::Arc::clone(&self.executor),
             self.hooks.clone(),
         ) {
-            Ok(bridge) => self.kit_bridge = Some(bridge),
+            Ok(bridge) => {
+                bridge.sync_output(self.tool_output_hook.clone());
+                self.kit_bridge = Some(bridge);
+            }
             Err(e) => log::warn!("kit bridge disabled: {e}"),
         }
     }
@@ -1293,6 +1291,20 @@ impl Agent {
                 tokens + crate::agent_compact::est_tokens(&self.messages[covered..])
             }
             _ => crate::agent_compact::est_tokens(&self.messages),
+        }
+    }
+
+    pub fn measured_context_tokens(&self) -> Option<usize> {
+        self.context_usage
+            .filter(|&(_, covered)| covered <= self.messages.len())
+            .map(|(tokens, covered)| {
+                tokens + crate::agent_compact::est_tokens(&self.messages[covered..])
+            })
+    }
+
+    pub fn seed_context_usage(&mut self, tokens: usize, covered: usize) {
+        if tokens > 0 && covered <= self.messages.len() {
+            self.context_usage = Some((tokens, covered));
         }
     }
 

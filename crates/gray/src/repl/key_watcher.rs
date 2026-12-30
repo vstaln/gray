@@ -53,6 +53,29 @@ pub(crate) fn is_turn_local_command(
     }
 }
 
+fn replaces_conversation(text: &str) -> bool {
+    matches!(super::parse_command(text), super::ReplCommand::New(_))
+}
+
+fn refuse_mid_turn(t: &mut crate::composer::Tui, text: &str) {
+    let word = text.split_whitespace().next().unwrap_or("/new");
+    t.push_dim(format!(
+        "  {word} can't run while a turn is running — press esc to interrupt first"
+    ));
+    t.ensure_gap();
+}
+
+pub(crate) async fn stop_watcher(handle: tokio::task::JoinHandle<()>) {
+    let wait = if crate::composer::input::stdin_gone() {
+        std::time::Duration::from_millis(100)
+    } else {
+        std::time::Duration::from_secs(2)
+    };
+    if tokio::time::timeout(wait, handle).await.is_err() {
+        log::warn!(target: "gray_turn", "key watcher did not stop within {wait:?}");
+    }
+}
+
 fn run_turn_local_command(ctx: &TurnLocalCommands, text: &str) {
     let tui = Some(&ctx.tui);
     match super::parse_command(text) {
@@ -395,13 +418,25 @@ pub(crate) fn spawn_key_watcher_with_typing(
                     if !interrupts && !t.is_task_running {
                         continue;
                     }
+                    if ev.code == KeyCode::PageUp && ev.modifiers.is_empty() {
+                        drop(t);
+                        if let Err(e) = super::with_modal_sync(Some(shared), || {
+                            crate::composer::scroll_view::run(shared)
+                        }) {
+                            log::warn!(target: "gray_repl", "transcript scroll: {e}");
+                        }
+                        continue;
+                    }
                     use crate::composer::input::keys::{KeyOutcome, dispatch_bindings};
                     match dispatch_bindings(&mut t, &ev, &bindings) {
                         KeyOutcome::Edited => {
                             crate::composer::input::sync_completion(&mut t, &cwd_for_watcher);
                             let _ = t.draw();
                         }
-                        KeyOutcome::Ignored | KeyOutcome::Exit | KeyOutcome::OpenEditor => {}
+                        KeyOutcome::Ignored
+                        | KeyOutcome::Exit
+                        | KeyOutcome::OpenEditor
+                        | KeyOutcome::Scroll => {}
                         KeyOutcome::Clear => {
                             watch_cancel.cancel();
                             return;
@@ -416,15 +451,18 @@ pub(crate) fn spawn_key_watcher_with_typing(
                                 t.local_command = Some(text);
                                 crate::composer::input::clear_draft(&mut t);
                                 let _ = t.draw();
-                            } else if !text.is_empty() {
-                                crate::composer::input::clear_draft(&mut t);
-                                let _ = t.draw();
-                                continue;
                             }
                             watch_cancel.cancel();
                             return;
                         }
                         KeyOutcome::InlineCommand(cmd) => {
+                            if replaces_conversation(&cmd) {
+                                refuse_mid_turn(&mut t, &cmd);
+                                t.matches.clear();
+                                t.sel = 0;
+                                let _ = t.draw();
+                                continue;
+                            }
                             let local = turn_locals
                                 .as_ref()
                                 .filter(|l| is_turn_local_command(&cmd, &l.hooks));
@@ -439,6 +477,13 @@ pub(crate) fn spawn_key_watcher_with_typing(
                             }
                         }
                         KeyOutcome::Command(cmd) => {
+                            if replaces_conversation(&cmd) {
+                                refuse_mid_turn(&mut t, &cmd);
+                                t.matches.clear();
+                                t.sel = 0;
+                                let _ = t.draw();
+                                continue;
+                            }
                             if t.attachments.is_empty()
                                 && let Some(locals) = turn_locals.as_ref()
                                 && is_turn_local_command(&cmd, &locals.hooks)
@@ -472,6 +517,13 @@ pub(crate) fn spawn_key_watcher_with_typing(
                             if !crate::composer::input::attachments_ready(&mut t, &text) {
                                 continue;
                             }
+                            if t.attachments.is_empty() && replaces_conversation(&text) {
+                                refuse_mid_turn(&mut t, &text);
+                                t.matches.clear();
+                                t.sel = 0;
+                                let _ = t.draw();
+                                continue;
+                            }
                             let local = t.attachments.is_empty()
                                 && turn_locals
                                     .as_ref()
@@ -495,8 +547,19 @@ pub(crate) fn spawn_key_watcher_with_typing(
                             let attached: Vec<std::path::PathBuf> =
                                 std::mem::take(&mut t.attachments);
 
+                            let steer = attached.is_empty()
+                                && matches!(
+                                    super::parse_command(&text),
+                                    super::ReplCommand::Prompt(_)
+                                );
                             crate::prompt_history::record(&mut t.history, &text, &attached);
                             t.queued_inputs.push_back((text, attached));
+                            if steer
+                                && let Some(executor) =
+                                    turn_locals.as_ref().and_then(|l| l.executor.as_ref())
+                            {
+                                executor.background_foreground_commands();
+                            }
                             t.textarea.set_text("");
                             t.pending_pastes.clear();
                             t.history_idx = None;

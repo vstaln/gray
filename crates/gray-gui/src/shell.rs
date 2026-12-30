@@ -84,55 +84,61 @@ const LEADS: [&str; 17] = [
 ];
 const ENDS: [&str; 4] = ["done", "fi", "esac", ";;"];
 
-fn nested(chars: &mut Peekable<Chars>) -> Option<()> {
+fn nested(chars: &mut Peekable<Chars>, partial: bool) -> Option<()> {
     let mut deep = 0;
     loop {
-        match chars.next()? {
-            '(' => deep += 1,
-            ')' if deep == 1 => return Some(()),
-            ')' => deep -= 1,
-            '\\' => {
-                chars.next()?;
+        match chars.next() {
+            Some('(') => deep += 1,
+            Some(')') if deep == 1 => return Some(()),
+            Some(')') => deep -= 1,
+            Some('\\') => {
+                if chars.next().is_none() {
+                    return partial.then_some(());
+                }
             }
-            c @ ('\'' | '"') => {
-                quoted(chars, c)?;
+            Some(c @ ('\'' | '"')) => {
+                quoted(chars, c, partial)?;
             }
-            _ => {}
+            Some(_) => {}
+            None => return partial.then_some(()),
         }
     }
 }
 
-fn quoted(chars: &mut Peekable<Chars>, end: char) -> Option<String> {
+fn quoted(chars: &mut Peekable<Chars>, end: char, partial: bool) -> Option<String> {
     let mut out = String::new();
     loop {
-        match chars.next()? {
-            c if c == end => return Some(out),
-            '$' if end == '"' && chars.peek() == Some(&'(') => {
-                nested(chars)?;
+        match chars.next() {
+            Some(c) if c == end => return Some(out),
+            Some('$') if end == '"' && chars.peek() == Some(&'(') => {
+                nested(chars, partial)?;
                 out.push('…');
             }
-            '\\' if end == '"' => {
-                let next = chars.next()?;
-                if !matches!(next, '"' | '\\' | '$' | '`' | '\n') {
-                    out.push('\\');
+            Some('\\') if end == '"' => match chars.next() {
+                Some(next) => {
+                    if !matches!(next, '"' | '\\' | '$' | '`' | '\n') {
+                        out.push('\\');
+                    }
+                    out.push(next);
                 }
-                out.push(next);
-            }
-            c => out.push(c),
+                None => return partial.then_some(out),
+            },
+            Some(c) => out.push(c),
+            None => return partial.then_some(out),
         }
     }
 }
 
-fn target(chars: &mut Peekable<Chars>) -> Option<String> {
+fn target(chars: &mut Peekable<Chars>, partial: bool) -> Option<String> {
     while chars.next_if(|c| *c == ' ').is_some() {}
     let mut out = String::new();
     while let Some(&c) = chars.peek() {
         match c {
             '\'' | '"' => {
                 chars.next();
-                out.push_str(&quoted(chars, c)?);
+                out.push_str(&quoted(chars, c, partial)?);
             }
-            '(' => nested(chars)?,
+            '(' => nested(chars, partial)?,
             '`' | ')' | '<' | '>' => break,
             ' ' | '\t' | '\n' | ';' | '|' => break,
             '&' if !out.is_empty() => break,
@@ -169,6 +175,10 @@ fn body(chars: &mut Peekable<Chars>, end: &str) -> String {
 }
 
 fn parts(command: &str) -> Option<Vec<Part>> {
+    parts_with(command, false)
+}
+
+fn parts_with(command: &str, partial: bool) -> Option<Vec<Part>> {
     let mut out: Vec<Part> = Vec::new();
     let mut part = Part::default();
     let mut word: Option<String> = None;
@@ -177,30 +187,42 @@ fn parts(command: &str) -> Option<Vec<Part>> {
     while let Some(c) = chars.next() {
         match c {
             '\'' | '"' => {
-                let inner = quoted(&mut chars, c)?;
+                let inner = quoted(&mut chars, c, partial)?;
                 word.get_or_insert_default().push_str(&inner);
             }
-            '\\' => match chars.next()? {
-                '\n' => {}
-                next => word.get_or_insert_default().push(next),
+            '\\' => match chars.next() {
+                Some('\n') => {}
+                Some(next) => word.get_or_insert_default().push(next),
+                None if partial => break,
+                None => return None,
             },
             '#' if word.is_none() => while chars.next_if(|c| *c != '\n').is_some() {},
             '`' => {
-                while chars.next()? != '`' {}
+                for ch in chars.by_ref() {
+                    if ch == '`' {
+                        break;
+                    }
+                }
                 word.get_or_insert_default().push('…');
             }
             '$' if chars.peek() == Some(&'(') => {
-                nested(&mut chars)?;
+                nested(&mut chars, partial)?;
                 word.get_or_insert_default().push('…');
             }
-            '(' if word.as_ref().is_some_and(|w| w.ends_with('=')) => while chars.next()? != ')' {},
+            '(' if word.as_ref().is_some_and(|w| w.ends_with('=')) => {
+                for ch in chars.by_ref() {
+                    if ch == ')' {
+                        break;
+                    }
+                }
+            }
             '>' => {
                 let from = word.take();
                 let errors = from.as_deref() == Some("2");
                 part.words
                     .extend(from.filter(|w| !matches!(w.as_str(), "1" | "2")));
                 while chars.next_if(|c| matches!(c, '>' | '|')).is_some() {}
-                let to = target(&mut chars)?;
+                let to = target(&mut chars, partial)?;
                 if !errors && !to.is_empty() && !to.starts_with('&') && to != "/dev/null" {
                     part.writes = Some(to);
                 }
@@ -208,10 +230,10 @@ fn parts(command: &str) -> Option<Vec<Part>> {
             '<' => {
                 part.words.extend(word.take());
                 if chars.next_if_eq(&'<').is_none() || chars.next_if_eq(&'<').is_some() {
-                    target(&mut chars)?;
+                    target(&mut chars, partial)?;
                 } else {
                     chars.next_if_eq(&'-');
-                    bodies.push((out.len(), target(&mut chars)?));
+                    bodies.push((out.len(), target(&mut chars, partial)?));
                 }
             }
             ' ' | '\t' => part.words.extend(word.take()),
@@ -284,6 +306,24 @@ fn literal(text: &str) -> Option<&str> {
     (!found.is_empty() && !found.contains('\n')).then_some(found)
 }
 
+fn last_literal(text: &str) -> Option<&str> {
+    let mut rest = text;
+    let mut last = None;
+    while let Some(at) = rest.find(['\'', '"']) {
+        let quote = rest.as_bytes()[at] as char;
+        let after = &rest[at + 1..];
+        let Some(end) = after.find(quote) else {
+            break;
+        };
+        let found = &after[..end];
+        if !found.is_empty() && !found.contains('\n') {
+            last = Some(found);
+        }
+        rest = &after[end + 1..];
+    }
+    last
+}
+
 fn named<'a>(script: &'a str, what: &'a str) -> Option<&'a str> {
     let what = what.trim_start();
     if let Some(found) = literal(what) {
@@ -297,16 +337,32 @@ fn named<'a>(script: &'a str, what: &'a str) -> Option<&'a str> {
         let value = line.trim().strip_prefix(name)?.trim_start();
         let value = value.strip_prefix('=')?.trim_start();
         let value = value.strip_prefix("Path(").unwrap_or(value);
-        literal(value)
+        literal(value).or_else(|| last_literal(value))
     })
 }
 
 fn changes(script: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut add = |path: Option<&str>| {
-        let path = base(path.unwrap_or_default());
-        if !path.is_empty() && !path.contains(['{', '%']) && !out.contains(&path) {
-            out.push(path);
+    if script.contains("subprocess")
+        || script.contains("os.system")
+        || script.contains("child_process")
+    {
+        return Vec::new();
+    }
+    let mut real = Vec::new();
+    let mut scratch = Vec::new();
+    let mut add = |raw: Option<&str>| {
+        let raw = raw.unwrap_or_default();
+        let path = base(raw);
+        if path.is_empty() || path.contains(['{', '%']) {
+            return;
+        }
+        let target = if raw.starts_with("/tmp/") || raw.starts_with("/var/tmp/") {
+            &mut scratch
+        } else {
+            &mut real
+        };
+        if !target.contains(&path) {
+            target.push(path);
         }
     };
     for (at, _) in script.match_indices("open(") {
@@ -329,7 +385,7 @@ fn changes(script: &str) -> Vec<String> {
             add(named(script, who));
         }
     }
-    out
+    if !real.is_empty() { real } else { scratch }
 }
 
 fn range(script: &str) -> Option<String> {
@@ -437,6 +493,54 @@ pub fn title(tool: &str) -> String {
     words.collect::<Vec<_>>().join(" ")
 }
 
+const KIT_HANDOFF: [&str; 2] = ["kit", "handoff"];
+
+pub struct Handoff {
+    pub name: String,
+    pub brief: String,
+}
+
+pub fn handoff(command: &str) -> Option<Handoff> {
+    let (before, call) = command.split_once("kit handoff ")?;
+    let before = before.trim_end_matches(' ');
+    if !before.is_empty() && !before.ends_with([';', '&', '\n']) {
+        return None;
+    }
+    let (name, brief) = match call.split_once('\n') {
+        Some((head, rest)) if head.contains("<<") => {
+            let (flags, mark) = head.split_once("<<")?;
+            let mark = mark.trim_start_matches('-').trim();
+            let mark = mark.trim_matches(['\'', '"']);
+            let mut lines = rest.lines();
+            let brief: Vec<&str> = lines.by_ref().take_while(|l| l.trim() != mark).collect();
+            if lines.any(|l| l.contains("kit ")) || !flags.contains("--task") {
+                return None;
+            }
+            let flags: Vec<String> = flags
+                .split_whitespace()
+                .map(|w| w.trim_matches(['\'', '"']).to_string())
+                .collect();
+            (flagged(&flags, &["--name"]), brief.join("\n"))
+        }
+        _ => {
+            let parts = parts(command)?;
+            let mut calls = parts
+                .iter()
+                .filter(|p| p.words.starts_with(&KIT_HANDOFF.map(Into::into)));
+            let call = calls.next().filter(|_| calls.next().is_none())?;
+            (
+                flagged(&call.words, &["--name"]),
+                flagged(&call.words, &["--task"])?,
+            )
+        }
+    };
+    Some(Handoff {
+        name: name.unwrap_or_default(),
+        brief: brief.trim().to_string(),
+    })
+    .filter(|h| !h.brief.is_empty())
+}
+
 fn kit(words: &[String]) -> Option<(Verb, Vec<String>)> {
     const TOLD: [&str; 16] = [
         "--query",
@@ -468,6 +572,7 @@ fn kit(words: &[String]) -> Option<(Verb, Vec<String>)> {
             let own = inner.strip_prefix(&format!("{tool}_")).unwrap_or(inner);
             (title(&format!("{tool} {own}")), None)
         }
+        None if tool == "handoff" => ("Sidekick".into(), None),
         None => (title(tool), None),
     };
     let kind = match tool {
@@ -481,6 +586,64 @@ fn kit(words: &[String]) -> Option<(Verb, Vec<String>)> {
     };
     let told = told.map(|t| match t.contains("://") {
         true => address(&t),
+        false => short(&t, 60),
+    });
+    let what = std::iter::once(name).chain(told.filter(|t| !t.is_empty()));
+    Some((Verb::Named(kind), what.collect()))
+}
+
+fn gray(words: &[String]) -> Option<(Verb, Vec<String>)> {
+    const GROUPS: [&str; 20] = [
+        "bots",
+        "claude-sub",
+        "codex-sub",
+        "comms",
+        "gateway",
+        "loop",
+        "machines",
+        "mcp",
+        "memory",
+        "plugin",
+        "plugins",
+        "remote",
+        "secrets",
+        "session",
+        "sessions",
+        "skill",
+        "skills",
+        "spill",
+        "subagent",
+        "subagents",
+    ];
+    let (first, rest) = words.split_first()?;
+    let first = first.as_str();
+    if first == "kit" {
+        return kit(rest);
+    }
+    if !first.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    let mut said = plain(
+        rest,
+        &["--scope", "--session", "--lines", "--from", "--limit"],
+    );
+    let worded = |w: &String| w.chars().all(|c| c.is_ascii_alphabetic() || c == '-');
+    let name = match GROUPS.contains(&first) {
+        true if said.first().is_some_and(worded) => title(&format!("{first} {}", said.remove(0))),
+        true => title(first),
+        false => title(&format!("gray {first}")),
+    };
+    let kind = match first {
+        "spill" => SEARCHES,
+        "read" => READS,
+        _ => OTHERS,
+    };
+    let told = match rest.iter().any(|w| w == "--help" || w == "-h") {
+        true => Some("Help".into()),
+        false => flagged(rest, &["--name"]).or_else(|| said.into_iter().next()),
+    };
+    let told = told.map(|t| match t.contains('/') {
+        true => base(&t),
         false => short(&t, 60),
     });
     let what = std::iter::once(name).chain(told.filter(|t| !t.is_empty()));
@@ -619,6 +782,7 @@ fn deed(part: &Part) -> Option<(Verb, Vec<String>)> {
         }
         "git" => git(words),
         "kit" => kit(words),
+        "gray" => gray(words).or_else(|| some(Verb::Run, vec![call(whole, words)])),
         _ if program.starts_with(|c: char| c.is_alphanumeric() || c == '_')
             && !program.contains(['=', '{', '}', '*', '"', '\'', ',']) =>
         {
@@ -654,6 +818,42 @@ pub fn deeds(command: &str) -> Option<Deeds> {
     (!out.is_empty()).then_some(out)
 }
 
+pub struct Code {
+    pub name: String,
+    pub language: &'static str,
+    pub text: String,
+}
+
+pub fn code(command: &str) -> Option<Code> {
+    let parts = parts_with(command, true)?;
+    parts.into_iter().rev().find_map(|part| {
+        let runs = |name: &str| part.words.iter().any(|w| base(w) == name);
+        let inline = if part.body.is_empty() {
+            flagged(&part.words, &["-c", "-e"]).filter(|s| !s.trim().is_empty())
+        } else {
+            None
+        };
+        let text = if !part.body.is_empty() {
+            part.body.clone()
+        } else {
+            inline?
+        };
+        let (verb, what) = deed(&part)?;
+        let language = match verb {
+            Verb::Write => language(&what[0]),
+            Verb::Edit if runs("python") || runs("python3") => "python",
+            Verb::Edit if runs("node") || runs("bun") => "javascript",
+            Verb::Edit => "",
+            _ => return None,
+        };
+        Some(Code {
+            name: listed(&what),
+            language,
+            text,
+        })
+    })
+}
+
 pub fn without_kit(command: &str) -> String {
     let mut out = String::with_capacity(command.len());
     let (mut quote, mut starts, mut escaped, mut skip) = (None, true, false, 0);
@@ -682,8 +882,19 @@ pub fn without_kit(command: &str) -> String {
     out
 }
 
+fn called(name: &str) -> &str {
+    let id = name
+        .strip_prefix("bash-")
+        .and_then(|rest| rest.strip_suffix(".log"));
+    match id {
+        Some(id) if id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()) => "command output",
+        _ => name,
+    }
+}
+
 pub fn listed(what: &[String]) -> String {
-    let mut out = what[..what.len().min(4)].join(", ");
+    let named: Vec<&str> = what.iter().take(4).map(|name| called(name)).collect();
+    let mut out = named.join(", ");
     if what.len() > 4 {
         out.push_str(&format!(" and {} more", what.len() - 4));
     }

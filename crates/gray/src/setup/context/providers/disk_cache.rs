@@ -72,14 +72,10 @@ pub fn load_models_cache_to_memory() -> usize {
     }
     let map: std::collections::HashMap<String, usize> =
         serde_json::from_str(&s).unwrap_or_default();
-    let (Ok(mut known), Ok(mut sources)) = (
-        model_context_cache().write(),
-        model_context_source_cell().write(),
-    ) else {
+    let Ok(mut known) = model_context_cache().write() else {
         return 0;
     };
     known.reserve(map.len());
-    sources.reserve(map.len());
     let mut n = 0;
     for (name, length) in map {
         let plain = name.is_ascii() && !name.bytes().any(|b| b.is_ascii_uppercase());
@@ -89,8 +85,8 @@ pub fn load_models_cache_to_memory() -> usize {
             continue;
         }
         for key in lower.into_iter().chain([name]) {
-            sources.entry(key.clone()).or_insert("disk");
-            known.insert(key, length);
+            let source = "disk";
+            known.insert(key, KnownContext { length, source });
         }
         n += 1;
     }
@@ -117,7 +113,7 @@ pub fn save_models_cache_to_disk() {
     };
     let mem: Vec<(String, usize)> = model_context_cache()
         .read()
-        .map(|g| g.iter().map(|(k, v)| (k.clone(), *v)).collect())
+        .map(|g| g.iter().map(|(k, v)| (k.clone(), v.length)).collect())
         .unwrap_or_default();
     if mem.is_empty() {
         return;

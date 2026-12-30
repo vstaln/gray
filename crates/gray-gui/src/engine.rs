@@ -22,6 +22,13 @@ pub struct Engine {
     child: Option<Child>,
     next_req: u64,
     link: Option<Link>,
+    near: bool,
+}
+
+pub const LASTING: &str = "lasting_chats";
+
+pub fn lasting() -> bool {
+    cfg!(unix) && crate::basics::on(LASTING, true)
 }
 
 pub fn binary() -> String {
@@ -120,15 +127,52 @@ fn ask(cwd: &Path, args: &[&str], requests: &[Value]) -> Answers {
 }
 
 impl Engine {
+    fn linked(link: Link, near: bool) -> Self {
+        Self {
+            stdin: None,
+            child: None,
+            next_req: 1,
+            link: Some(link),
+            near,
+        }
+    }
+
+    pub fn open(cwd: &Path, session: Option<&str>) -> Result<(Self, Receiver<EngineMsg>), String> {
+        if remote::far(cwd) || !lasting() {
+            return Self::spawn(cwd, session);
+        }
+        if !cwd.is_dir() {
+            return Err(format!("{} no longer exists", cwd.display()));
+        }
+        let (link, rx) = Link::near(cwd, session);
+        Ok((Self::linked(link, true), rx))
+    }
+
+    pub fn near(&self) -> bool {
+        self.near
+    }
+
+    pub fn settled(&self) -> bool {
+        self.link.as_ref().is_some_and(Link::settled)
+    }
+
+    pub fn renew(&self) -> bool {
+        match self
+            .link
+            .as_ref()
+            .filter(|link| self.near && link.settled())
+        {
+            Some(link) => {
+                link.renew();
+                true
+            }
+            None => false,
+        }
+    }
+
     pub fn spawn(cwd: &Path, session: Option<&str>) -> Result<(Self, Receiver<EngineMsg>), String> {
         if let Some((link, rx)) = Link::open(cwd, session) {
-            let engine = Self {
-                stdin: None,
-                child: None,
-                next_req: 1,
-                link: Some(link),
-            };
-            return Ok((engine, rx));
+            return Ok((Self::linked(link, false), rx));
         }
         let args: Vec<&str> = session.map(|s| vec!["--session", s]).unwrap_or_default();
         let mut child = command(cwd, &args)
@@ -161,6 +205,7 @@ impl Engine {
                 child: Some(child),
                 next_req: 1,
                 link: None,
+                near: false,
             },
             rx,
         ))
@@ -193,7 +238,10 @@ impl Engine {
     }
 
     pub fn end(mut self) {
-        if self.link.is_some() {
+        if let Some(link) = self.link.take() {
+            if self.near {
+                link.end();
+            }
             return;
         }
         self.request(json!({"type": "shutdown"}));
@@ -212,6 +260,18 @@ impl Engine {
             let _ = child.kill();
             let _ = child.wait();
         });
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = thread::Builder::new()
+                .name("engine-reap".into())
+                .spawn(move || {
+                    let _ = child.wait();
+                });
+        }
     }
 }
 

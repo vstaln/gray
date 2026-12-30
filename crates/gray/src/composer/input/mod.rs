@@ -585,6 +585,7 @@ pub(crate) fn read_line(
         };
 
         if !paste_burst.has_pending() && !poll(timeout)? {
+            let mut queued = None;
             let tick = {
                 let mut guard = shared.lock().expect("tui lock");
                 let tick = guard.action_tick();
@@ -595,8 +596,18 @@ pub(crate) fn read_line(
                     }
                     needs_draw = true;
                 }
+                if !guard.is_task_running
+                    && guard.attachments.is_empty()
+                    && guard.ask_modal.is_none()
+                    && !guard.modal_open
+                {
+                    queued = guard.queued_inputs.pop_front();
+                }
                 tick
             };
+            if let Some(pair) = queued {
+                return Ok(Some(pair));
+            }
             if tick.running || mention::take_fresh() {
                 needs_draw = true;
             }
@@ -754,6 +765,18 @@ pub(crate) fn read_line(
                     keyboard_enhancement.take();
                     edit_draft_externally(shared);
                     keyboard_enhancement.replace(LockedEnhancement::push(Some(shared.clone())));
+                }
+                KeyOutcome::Scroll => {
+                    quit_arm = None;
+                    drop(guard);
+                    mouse.set(false);
+                    if let Err(e) = crate::repl::with_modal_sync(Some(shared), || {
+                        super::scroll_view::run(shared)
+                    }) {
+                        log::warn!(target: "gray_repl", "transcript scroll: {e}");
+                    }
+                    needs_draw = true;
+                    continue;
                 }
                 KeyOutcome::Command(cmd) | KeyOutcome::InlineCommand(cmd) => {
                     quit_arm = None;

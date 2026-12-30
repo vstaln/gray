@@ -1,10 +1,10 @@
-use std::{rc::Rc, time::Duration};
+use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
 use gpui::{
     AnyElement, AnyView, App, Bounds, Context, Div, ElementId, Global, InteractiveElement,
-    IntoElement, ParentElement, Pixels, Render, RenderOnce, Role, Stateful,
-    StatefulInteractiveElement, Styled, Task, Window, deferred, div, prelude::FluentBuilder as _,
-    px,
+    IntoElement, ParentElement, Pixels, Render, RenderOnce, Role, Size, Stateful,
+    StatefulInteractiveElement, Styled, Task, Window, WindowId, canvas, deferred, div,
+    prelude::FluentBuilder as _, px,
 };
 
 use crate::{Placement, Positioner};
@@ -111,6 +111,59 @@ impl Default for TooltipDefaults {
     fn default() -> Self {
         Self::new()
     }
+}
+
+struct ShownTrigger {
+    size: Size<Pixels>,
+    painted: bool,
+}
+
+#[derive(Default)]
+struct ShownTriggers(RefCell<HashMap<WindowId, ShownTrigger>>);
+
+impl Global for ShownTriggers {}
+
+fn watch_trigger(bounds: Bounds<Pixels>, window: &Window, cx: &mut App) {
+    if !cx.has_global::<ShownTriggers>() {
+        cx.set_global(ShownTriggers::default());
+    }
+    cx.global::<ShownTriggers>().0.borrow_mut().insert(
+        window.window_handle().window_id(),
+        ShownTrigger {
+            size: bounds.size,
+            painted: false,
+        },
+    );
+}
+
+pub(crate) fn mark_trigger_painted(bounds: Bounds<Pixels>, window: &Window, cx: &App) {
+    let Some(shown) = cx.try_global::<ShownTriggers>() else {
+        return;
+    };
+    if !bounds.contains(&window.mouse_position()) {
+        return;
+    }
+    if let Some(trigger) = shown
+        .0
+        .borrow_mut()
+        .get_mut(&window.window_handle().window_id())
+        && (trigger.size.width - bounds.size.width).abs() <= px(1.)
+        && (trigger.size.height - bounds.size.height).abs() <= px(1.)
+    {
+        trigger.painted = true;
+    }
+}
+
+fn take_trigger_painted(window: &Window, cx: &App) -> bool {
+    cx.try_global::<ShownTriggers>()
+        .and_then(|shown| {
+            shown
+                .0
+                .borrow_mut()
+                .get_mut(&window.window_handle().window_id())
+                .map(|trigger| std::mem::take(&mut trigger.painted))
+        })
+        .unwrap_or(false)
 }
 
 /// Content requested by a tooltip trigger.
@@ -230,6 +283,7 @@ impl TooltipOverlay {
         let was_visible = self.content.is_some();
         if was_visible || self.had_recent_tooltip || show_delay.is_zero() {
             self.previous_bounds = self.content.as_ref().map(|content| content.trigger_bounds);
+            watch_trigger(content.trigger_bounds, window, cx);
             self.content = Some(content);
             self.show_task = None;
             self.is_switching = was_visible;
@@ -241,8 +295,9 @@ impl TooltipOverlay {
         let epoch = self.next_epoch();
         self.show_task = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(show_delay).await;
-            let _ = this.update_in(cx, |this, _, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 if this.epoch == epoch {
+                    watch_trigger(content.trigger_bounds, window, cx);
                     this.content = Some(content);
                     this.previous_bounds = None;
                     this.is_switching = false;
@@ -272,6 +327,12 @@ impl TooltipOverlay {
                 }
             });
         }));
+    }
+
+    fn trigger_removed(&mut self, animation_epoch: usize, cx: &mut Context<Self>) {
+        if self.animation_epoch == animation_epoch && self.hide_task.is_none() {
+            self.hide(cx);
+        }
     }
 
     pub fn hide(&mut self, cx: &mut Context<Self>) {
@@ -315,15 +376,34 @@ impl Render for TooltipOverlay {
             },
         };
         let rendered = (self.renderer)(view, transition, window, cx);
-        deferred(
+        let overlay = cx.entity().downgrade();
+        let animation_epoch = self.animation_epoch;
+        let watcher = canvas(
+            move |_, window, cx| {
+                if take_trigger_painted(window, cx) {
+                    return;
+                }
+                window.defer(cx, move |_, cx| {
+                    let _ =
+                        overlay.update(cx, |this, cx| this.trigger_removed(animation_epoch, cx));
+                });
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_0();
+        let tooltip = deferred(
             TooltipPositioner::new(content.trigger_bounds)
                 .when_some(content.preferred_placement, |this, placement| {
                     this.placement(placement)
                 })
                 .child(rendered),
         )
-        .with_priority(TOOLTIP_PRIORITY)
-        .into_any_element()
+        .with_priority(TOOLTIP_PRIORITY);
+        div()
+            .child(tooltip)
+            .child(deferred(watcher).with_priority(TOOLTIP_PRIORITY))
+            .into_any_element()
     }
 }
 

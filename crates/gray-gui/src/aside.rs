@@ -263,7 +263,7 @@ impl Gray {
             .unwrap_or_default()
     }
 
-    fn keep_model(&self, from: &str, to: &str) {
+    fn keep_model(&self, from: &str, to: &str, window: &mut Window, cx: &mut App) {
         if [from, to].iter().any(|id| id.contains(['/', '\\'])) {
             return;
         }
@@ -281,7 +281,10 @@ impl Gray {
                 saved
             }
         };
-        let _ = std::fs::write(dir.join(format!("{to}.system.json")), row.to_string());
+        if let Err(e) = std::fs::write(dir.join(format!("{to}.system.json")), row.to_string()) {
+            let said = format!("The fork did not keep the model of this chat: {e}");
+            complain(said, window, cx);
+        }
     }
 
     fn aside_done(
@@ -298,7 +301,7 @@ impl Gray {
                 if let Some((cwd, title)) = self.source_of(id) {
                     let far = remote::far(&cwd);
                     if !far {
-                        self.keep_model(id, &fork);
+                        self.keep_model(id, &fork, window, cx);
                     }
                     let model = self.model_of(id);
                     let title: String = title.chars().take(70).collect();
@@ -316,7 +319,7 @@ impl Gray {
                         },
                     );
                     if !self.rename_far(&fork, &named, window, cx) {
-                        self.rename(&fork, &named, cx);
+                        self.rename(&fork, &named, window, cx);
                     }
                     self.act(Act::Tabbed(fork), window, cx);
                     self.refresh_sessions(cx);

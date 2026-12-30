@@ -101,10 +101,28 @@ impl Tui {
     pub(crate) fn flush_thinking_fragment(&mut self, fragment: &str, terminated: bool) {
         self.drain_reveal();
         let mid_line = self.thinking_run_mid_line();
+        let started = !matches!(
+            self.history_entries.last(),
+            Some(crate::composer::TranscriptEntry::ThinkingRun(_))
+        );
         self.append_thinking_text(fragment, terminated);
+        if started {
+            self.paint_thinking_label();
+        }
         if let Some(text) = thinking_paint_text(fragment, mid_line) {
             self.paint_thinking_fragment(text);
         }
+    }
+
+    pub(crate) fn paint_thinking_label(&mut self) {
+        self.emit_styled(vec![thinking_label()], Vec::new());
+        let _ = std::io::stdout().flush();
+    }
+
+    pub(crate) fn paint_thinking_hidden_label(&mut self) {
+        self.ensure_gap();
+        self.emit_styled(vec![super::rows::thinking_hidden_label()], Vec::new());
+        let _ = std::io::stdout().flush();
     }
 
     pub(crate) fn paint_thinking_fragment(&mut self, fragment: &str) {
@@ -351,6 +369,7 @@ impl Tui {
         history: std::sync::Arc<Vec<gray_core::Message>>,
         cwd: &std::path::Path,
         display: crate::tool_fmt::ToolDisplay<'_>,
+        asks: std::collections::HashMap<String, Vec<crate::tool_fmt::ask_card::AskedRow>>,
         tail: Vec<String>,
     ) {
         self.left_home = true;
@@ -379,6 +398,7 @@ impl Tui {
             previews: display.previews.cloned(),
             cwd: cwd.to_path_buf(),
             estimate,
+            asks,
         }));
         self.replay_for(std::time::Duration::from_secs(2));
     }
@@ -398,7 +418,13 @@ impl Tui {
                 labels: q.labels.as_ref(),
                 previews: q.previews.as_ref(),
             };
-            self.replay_entry(&q.history[q.next], &mut q.tool_calls, &q.cwd, display);
+            self.replay_entry(
+                &q.history[q.next],
+                &mut q.tool_calls,
+                &mut q.asks,
+                &q.cwd,
+                display,
+            );
             q.next += 1;
             if std::time::Instant::now() >= deadline {
                 break;
@@ -444,6 +470,7 @@ impl Tui {
         &mut self,
         msg: &gray_core::Message,
         tool_calls: &mut HashMap<String, (String, serde_json::Value)>,
+        asks: &mut HashMap<String, Vec<crate::tool_fmt::ask_card::AskedRow>>,
         cwd: &std::path::Path,
         display: crate::tool_fmt::ToolDisplay<'_>,
     ) {
@@ -537,6 +564,7 @@ impl Tui {
                             } => replay_tool_result(
                                 self,
                                 tool_calls,
+                                asks,
                                 ReplayResult {
                                     id,
                                     content,
@@ -613,10 +641,14 @@ impl Tui {
                     for block in &msg.content {
                         match block {
                             gray_core::ContentBlock::Thinking { text, .. } => {
-                                if !self.hide_thinking && !text.trim().is_empty() {
+                                if !text.trim().is_empty() {
                                     self.ensure_gap();
-                                    let rows =
-                                        thinking_run_rows(text, prose_width(self.width()), false);
+                                    let rows = thinking_block_rows(
+                                        text,
+                                        prose_width(self.width()),
+                                        false,
+                                        self.hide_thinking,
+                                    );
                                     self.push_styled_lines_with_hyperlinks(rows, &[], 0);
                                 }
                             }
@@ -666,6 +698,7 @@ impl Tui {
                             replay_tool_result(
                                 self,
                                 tool_calls,
+                                asks,
                                 ReplayResult {
                                     id,
                                     content,
@@ -709,6 +742,7 @@ struct ReplayResult<'a> {
 fn replay_tool_result(
     tui: &mut Tui,
     tool_calls: &mut HashMap<String, (String, serde_json::Value)>,
+    asks: &mut HashMap<String, Vec<crate::tool_fmt::ask_card::AskedRow>>,
     result: ReplayResult<'_>,
     cwd: &std::path::Path,
     display: crate::tool_fmt::ToolDisplay<'_>,
@@ -720,6 +754,12 @@ fn replay_tool_result(
         is_error,
         elapsed_ms,
     } = result;
+    if let Some(rows) = asks.remove(id) {
+        tui.push_tool_box(
+            crate::tool_fmt::ask_card::asked_header(rows.len()),
+            crate::tool_fmt::ask_card::asked_lines(&rows, "skipped"),
+        );
+    }
     let (name, args) = tool_calls
         .remove(id)
         .map(|(n, a)| (n, Some(a)))

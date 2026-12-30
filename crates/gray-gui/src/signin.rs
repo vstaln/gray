@@ -32,6 +32,7 @@ struct SignIn {
     terminal: Option<Entity<Terminal>>,
     stage: Stage,
     link: Option<String>,
+    opened: Option<String>,
     asks: bool,
     details: bool,
     code: Entity<InputState>,
@@ -47,12 +48,44 @@ fn link_in(text: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+fn missing_message(tool: &str) -> String {
+    format!(
+        "The sign-in needs {tool}, which is not installed or not on your PATH. Install it, then try again."
+    )
+}
+
+fn on_path(program: &str) -> bool {
+    let Some(path) = std::env::var_os("PATH") else {
+        return true;
+    };
+    std::env::split_paths(&path).any(|dir| dir.join(program).is_file())
+}
+
+fn missing_tool(line: &str) -> Option<String> {
+    let bare = |tail: &str| {
+        let tool = tail.rsplit([':', ' ']).next().unwrap_or_default().trim();
+        (!tool.is_empty() && !tool.contains(['/', '\\'])).then(|| tool.to_string())
+    };
+    if let Some(before) = line.strip_suffix(": command not found") {
+        return bare(before);
+    }
+    if let Some(before) = line.strip_suffix(": not found") {
+        return bare(before);
+    }
+    let mark = "command not found: ";
+    line.find(mark)
+        .and_then(|at| bare(&line[at + mark.len()..]))
+}
+
 fn last_line(text: &str) -> String {
     let line = text.lines().rev().map(str::trim).find(|l| !l.is_empty());
     let line = line.unwrap_or("The sign-in stopped before it finished.");
     let line = line
         .trim_start_matches("error: ")
         .trim_start_matches("Error: ");
+    if let Some(tool) = missing_tool(line) {
+        return missing_message(&tool);
+    }
     let mut letters = line.chars();
     let first = letters.next().into_iter().flat_map(char::to_uppercase);
     plainly(first.chain(letters).collect())
@@ -62,6 +95,7 @@ impl SignIn {
     fn begin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.stage = Stage::Waiting;
         self.link = None;
+        self.opened = None;
         self.asks = false;
         self.heard.clear();
         self.terminal = None;
@@ -76,6 +110,7 @@ impl SignIn {
             run[0] = binary();
         }
         let mut trouble = None;
+        let program = run.first().cloned().unwrap_or_default();
         let fresh = cx.new(|cx| match Terminal::running(dir.clone(), run, cx) {
             Ok(terminal) => terminal,
             Err(why) => {
@@ -84,7 +119,12 @@ impl SignIn {
             }
         });
         if let Some(why) = trouble {
-            self.stage = Stage::Failed(plainly(why));
+            let missing =
+                !program.is_empty() && !program.contains(['/', '\\']) && !on_path(&program);
+            self.stage = Stage::Failed(match missing {
+                true => missing_message(&program),
+                false => plainly(why),
+            });
             return cx.notify();
         }
         self.heard = vec![
@@ -94,9 +134,24 @@ impl SignIn {
                 }
             }),
             cx.observe(&fresh, |this, terminal, cx| {
-                let text = terminal.read(cx).text();
-                this.link = link_in(&text).or(this.link.take());
-                this.asks = text.to_lowercase().contains("paste");
+                let (text, link) = {
+                    let term = terminal.read(cx);
+                    let text = term.text();
+                    let link = term.link().or_else(|| link_in(&text));
+                    (text, link)
+                };
+                if let Some(url) = &link
+                    && this.opened.as_deref() != Some(url.as_str())
+                {
+                    this.opened = Some(url.clone());
+                    cx.open_url(url);
+                }
+                this.link = link.or(this.link.take());
+                let lower = text.to_lowercase();
+                this.asks = lower.contains("paste");
+                if lower.contains("code") && !this.asks {
+                    this.details = true;
+                }
                 cx.notify();
             }),
             cx.subscribe_in(&fresh, window, |this, terminal, said, window, cx| {
@@ -121,7 +176,10 @@ impl SignIn {
         };
         let Some((id, label)) = self.account.clone() else {
             window.close_dialog(cx);
-            return app.update(cx, |app, cx| app.open_picker(Kinds::Models, window, cx));
+            return app.update(cx, |app, cx| match app.starting {
+                true => app.load_catalog(cx),
+                false => app.open_picker(Kinds::Models, window, cx),
+            });
         };
         self.stage = Stage::Checking;
         cx.notify();
@@ -203,6 +261,10 @@ impl Render for SignIn {
             ),
         };
         let link = self.link.clone().filter(|_| waiting);
+        let failed_link = match &self.stage {
+            Stage::Failed(why) => link_in(why),
+            _ => None,
+        };
         let failed = matches!(self.stage, Stage::Failed(_));
         let running = waiting && self.terminal.is_some();
         let details = self.details && !matches!(self.stage, Stage::Done);
@@ -257,6 +319,12 @@ impl Render for SignIn {
                         Button::new("signin-link")
                             .icon(GIcon::ExternalLink)
                             .label("Open the page again")
+                            .on_click(move |_, _, cx| cx.open_url(&url))
+                    }))
+                    .children(failed_link.map(|url| {
+                        Button::new("signin-failed-link")
+                            .icon(GIcon::ExternalLink)
+                            .label("Open the page")
                             .on_click(move |_, _, cx| cx.open_url(&url))
                     }))
                     .when(running || failed, |s| {
@@ -316,6 +384,7 @@ impl Gray {
             terminal: None,
             stage: Stage::Waiting,
             link: None,
+            opened: None,
             asks: false,
             details: false,
             code,

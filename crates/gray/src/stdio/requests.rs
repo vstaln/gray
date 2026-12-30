@@ -12,7 +12,30 @@ use super::{
     sync_session,
 };
 
-pub(crate) fn interrupt(id: &Value) {
+pub(crate) fn interrupt(v: &Value, id: &Value) {
+    if let Some(steer) = v.get("steer") {
+        let q = lock(&super::STEER_QUEUE);
+        let queued = !steer.is_null()
+            && q.iter()
+                .any(|(text, images, req)| req == steer && super::plain_prompt(text, images));
+        if !queued {
+            drop(q);
+            return emit_result(id, true, json!({"interrupted": false}));
+        }
+        let token = lock(&crate::repl::TURN_STATE).as_ref().cloned();
+        let interrupted = if let Some(token) = token {
+            if let Some((exec, ..)) = crate::host::background_source() {
+                exec.background_foreground_commands();
+            }
+            mark_turn_interrupted();
+            token.cancel();
+            true
+        } else {
+            false
+        };
+        drop(q);
+        return emit_result(id, true, json!({"interrupted": interrupted}));
+    }
     let token = lock(&crate::repl::TURN_STATE).as_ref().cloned();
     match token {
         Some(token) => {
@@ -179,14 +202,26 @@ pub(crate) fn chat_account(v: &Value, id: &Value) {
 
 pub(crate) fn status(sess: &mut Session, config: &Config, cwd: &std::path::Path, id: &Value) {
     let last = *lock(&LAST_USAGE);
-    let used = match &sess.agent {
-        Some(agent) => agent.estimate_tokens(),
-        None => crate::compact::estimate_context_tokens(&sess.pending_history, None),
+    let (used, measured) = match &sess.agent {
+        Some(agent) => match agent.measured_context_tokens() {
+            Some(tokens) => (tokens, true),
+            None => match sess.pending_context_used {
+                Some(tokens) => (tokens, true),
+                None => (agent.estimate_tokens(), false),
+            },
+        },
+        None => match sess.pending_context_used {
+            Some(tokens) => (tokens, true),
+            None => (
+                crate::compact::estimate_context_tokens(&sess.pending_history, None),
+                false,
+            ),
+        },
     };
     let window = config
         .model
         .as_deref()
-        .and_then(crate::setup::context::known_context_window);
+        .map(crate::setup::resolve_model_context_length);
     let t = &sess.totals;
     let cache_pct =
         (t.cache_input > 0).then_some(t.cache_read as f64 * 100.0 / t.cache_input as f64);
@@ -200,6 +235,7 @@ pub(crate) fn status(sess: &mut Session, config: &Config, cwd: &std::path::Path,
                 "model": config.model,
                 "model_label": crate::setup::composite_label_for(config)
                     .or_else(|| crate::setup::selected_model_label(config)),
+                "composite": composite(config),
                 "effort": config.thinking_effort,
                 "fast": crate::setup::runs_fast(config),
                 "fast_mode": config.fast_mode,
@@ -213,8 +249,10 @@ pub(crate) fn status(sess: &mut Session, config: &Config, cwd: &std::path::Path,
                 "turn_in_flight": crate::repl::TURN_IN_FLIGHT.load(Ordering::Relaxed),
                 "queued_inputs": lock(&super::STEER_QUEUE).len(),
                 "context_window": window,
+                "limits_key": crate::setup::context::limits_key(config),
                 "compact_ceiling": crate::compact::effective_compact_ceiling(config),
                 "context_used": used,
+                "context_measured": measured,
                 "last_turn_usage": last,
                 "cache_ttl_ms": crate::cache::cache_ttl().as_millis() as u64,
                 "cache_left_ms": super::cache_left().map(|left| left.as_millis() as u64),
@@ -315,7 +353,8 @@ pub(crate) async fn list_models(config: &Config, v: &Value, id: &Value) {
         crate::setup::DumpModels::Cached
     };
     let config = config.clone();
-    match tokio::task::spawn_blocking(move || crate::setup::dump_model_catalog_json(&config, mode))
+    let provider = v["provider"].as_str().map(str::to_owned);
+    match tokio::task::spawn_blocking(move || crate::setup::model_catalog(&config, mode, provider))
         .await
     {
         Ok(catalog) => emit_result(id, true, json!({"catalog": catalog})),
@@ -330,32 +369,141 @@ pub(crate) fn connected(id: &Value, said: Result<Value, String>) {
     }
 }
 
-pub(crate) async fn set_model(
-    sess: &mut Session,
+fn remember_parts(config: &Config) {
+    let Some(path) = crate::repl::handlers::default_choice_path() else {
+        return;
+    };
+    let _lock = crate::setup::lock_saved_config_at(&path)
+        .inspect_err(|e| log::warn!("cannot lock {} ({e:#})", path.display()))
+        .ok();
+    let mut saved = crate::setup::load_saved_config_at(&path);
+    let key = crate::setup::effort_memory_key(
+        &config.provider_id,
+        &config.base_url,
+        config.model.as_deref().unwrap_or_default(),
+    );
+    saved.remember_parts(&key, &config.model_parts);
+    if let Err(e) = crate::setup::save_saved_config_at(&path, &saved) {
+        log::warn!("cannot save {} ({e:#})", path.display());
+    }
+}
+
+pub(crate) fn composite(config: &Config) -> Value {
+    use crate::setup::variants;
+    let scope = variants::models_scope(config);
+    let Some(model) = config.model.as_deref() else {
+        return Value::Null;
+    };
+    let parts = crate::setup::selection_parts(
+        &variants::row_shape(&scope, model)
+            .filter(|s| s.is_composite())
+            .unwrap_or_default(),
+        &config.model_parts,
+    );
+    composite_for(
+        &scope,
+        model,
+        &parts,
+        config.fast_mode == Some(true),
+        crate::setup::offers_fast(config),
+    )
+}
+
+pub(crate) fn composite_for(
+    scope: &str,
+    model: &str,
+    parts: &crate::setup::variants::Parts,
+    fast: bool,
+    fast_offered: bool,
+) -> Value {
+    use crate::setup::variants;
+    let Some(shape) = variants::row_shape(scope, model).filter(|s| s.is_composite()) else {
+        return Value::Null;
+    };
+    let parts = if shape.serves(parts) {
+        parts.clone()
+    } else {
+        shape.settle_parts(Some(parts))
+    };
+    let parts = &parts;
+    let slots: Vec<Value> = shape
+        .slots
+        .iter()
+        .enumerate()
+        .map(|(at, slot)| {
+            let options: Vec<Value> = if shape.is_unconstrained() {
+                slot.options
+                    .iter()
+                    .map(|o| json!({"id": o.id, "name": o.name}))
+                    .collect()
+            } else {
+                let served: std::collections::BTreeSet<&str> = shape
+                    .variants
+                    .iter()
+                    .filter(|v| {
+                        let mut earlier = shape.slots[..at].iter();
+                        earlier.all(|s| v.parts.get(&s.key) == parts.get(&s.key))
+                    })
+                    .filter_map(|v| v.parts.get(&slot.key).map(String::as_str))
+                    .collect();
+                slot.options
+                    .iter()
+                    .filter(|o| served.contains(o.id.as_str()))
+                    .map(|o| json!({"id": o.id, "name": o.name}))
+                    .collect()
+            };
+            json!({
+                "key": slot.key,
+                "label": slot.label,
+                "value": parts.get(&slot.key),
+                "options": options,
+            })
+        })
+        .collect();
+    json!({
+        "slots": slots,
+        "efforts": crate::setup::row_levels(scope, model, fast, parts),
+        "fast": fast_offered,
+    })
+}
+
+pub(crate) async fn apply_model_request(
     config: &mut Config,
     cwd: &std::path::Path,
-    tui: &crate::repl::TuiOpt,
+    sid: Option<&str>,
     v: &Value,
     id: &Value,
-) {
+) -> Option<gray_core::agent::Agent> {
     let provider = v.get("provider").and_then(|p| p.as_str());
     let model = v.get("model").and_then(|m| m.as_str());
     let effort = v.get("effort").and_then(|e| e.as_str());
     let fast = v.get("fast").and_then(|f| f.as_bool());
-    let tuned = effort.is_some() || fast.is_some();
+    let picks: std::collections::BTreeMap<String, String> = match v.get("parts") {
+        None | Some(Value::Null) => Default::default(),
+        Some(parts) => match serde_json::from_value(parts.clone()) {
+            Ok(picks) => picks,
+            Err(_) => {
+                let error = "parts needs {<slot>: <option>}";
+                emit_result(id, false, json!({"error": error}));
+                return None;
+            }
+        },
+    };
+    let current = config.model.clone();
+    let tuned = effort.is_some() || fast.is_some() || !picks.is_empty();
     if provider.is_none() && (model.is_none() && !tuned || config.model.is_none()) {
         emit_result(
             id,
             false,
-            json!({"error": "set_model needs provider, model, effort or fast"}),
+            json!({"error": "set_model needs provider, model, parts, effort or fast"}),
         );
-        return;
+        return None;
     }
     if let Some(p) = provider
         && let Err(e) = crate::setup::select_cli_provider(config, p, model, false)
     {
         emit_result(id, false, json!({"error": format!("{e:#}")}));
-        return;
+        return None;
     }
     let target = model
         .map(str::to_string)
@@ -364,8 +512,17 @@ pub(crate) async fn set_model(
         .map(str::to_string)
         .or_else(|| config.thinking_effort.clone().filter(|_| model.is_none()));
     if let Some(m) = target {
+        let parts = match crate::cmd::settled_parts(config, current.as_deref(), &m, &picks) {
+            Ok(parts) => parts,
+            Err(error) => {
+                emit_result(id, false, json!({"error": error}));
+                return None;
+            }
+        };
+        let old = std::mem::replace(&mut config.model_parts, parts);
         match crate::repl::handlers::apply_model_selection(config, &m, effort.as_deref(), fast) {
             Ok(applied) => {
+                remember_parts(config);
                 emit_say("info", &format!("✓ Model set to {}", applied.model));
                 if let Some((old, new)) = &applied.clamped {
                     emit_say(
@@ -380,8 +537,9 @@ pub(crate) async fn set_model(
                 }
             }
             Err(msg) => {
+                config.model_parts = old;
                 emit_result(id, false, json!({"error": msg}));
-                return;
+                return None;
             }
         }
     }
@@ -391,23 +549,18 @@ pub(crate) async fn set_model(
     }
     crate::setup::set_active_model_provider(config);
     crate::config::export_provider_env(config);
-    let sid = sess.sid();
-    crate::repl::handlers::switch_agent_model(
-        &mut sess.agent,
-        config,
-        cwd,
-        sid.as_deref(),
-        tui.as_ref().map(|(s, _)| s),
-    )
-    .await;
-    if let Some(agent) = sess.agent.as_mut()
-        && agent.messages().is_empty()
-        && !sess.pending_history.is_empty()
-    {
-        agent.set_messages(crate::repl::take_pending_history(&mut sess.pending_history));
+    let fresh = match crate::build_model_agent(config, cwd, sid).await {
+        Ok(fresh) => fresh,
+        Err(e) => {
+            crate::repl::say(None, &format!("{e:#}"));
+            emit_result(id, false, json!({"error": format!("{e:#}")}));
+            return None;
+        }
+    };
+    if let Some(sid) = sid {
+        crate::repl::session::remember_choice(&fresh, config, sid);
     }
     crate::setup::warm_unknown_context(config);
-    sess.unconfigured = config.model.is_none();
     emit_result(
         id,
         true,
@@ -416,10 +569,55 @@ pub(crate) async fn set_model(
             "effort": config.thinking_effort,
             "fast": crate::setup::runs_fast(config),
             "provider_id": config.provider_id,
+            "composite": composite(config),
             "base_url": config.base_url,
             "credential_source": config.credential_source,
+            "limits_key": crate::setup::context::limits_key(config),
+            "context_window": config
+                .model
+                .as_deref()
+                .map(crate::setup::resolve_model_context_length),
         }),
     );
+    Some(fresh)
+}
+
+pub(crate) async fn set_model(
+    sess: &mut Session,
+    config: &mut Config,
+    cwd: &std::path::Path,
+    v: &Value,
+    id: &Value,
+) {
+    let sid = sess.sid();
+    let Some(fresh) = apply_model_request(config, cwd, sid.as_deref(), v, id).await else {
+        return;
+    };
+    match sess.agent.take() {
+        Some(old) => {
+            let measured = old.measured_context_tokens();
+            let messages = old.messages().to_vec();
+            let mut fresh = fresh.with_tool_surface_of(old).with_messages(messages);
+            if let Some(tokens) = measured {
+                fresh.seed_context_usage(tokens, fresh.messages().len());
+            }
+            if let Some(sid) = sid.as_deref() {
+                crate::repl::session::remember_choice(&fresh, config, sid);
+            }
+            sess.agent = Some(fresh);
+        }
+        None => {
+            crate::repl::handlers::reload_agent(&mut sess.agent, config, cwd, sid.as_deref(), None)
+                .await;
+        }
+    }
+    if let Some(agent) = sess.agent.as_mut()
+        && agent.messages().is_empty()
+        && !sess.pending_history.is_empty()
+    {
+        agent.set_messages(crate::repl::take_pending_history(&mut sess.pending_history));
+    }
+    sess.unconfigured = config.model.is_none();
 }
 
 pub(crate) async fn list_sessions(v: &Value, id: &Value) -> anyhow::Result<()> {
@@ -506,7 +704,9 @@ pub(crate) async fn history(
     let account = crate::auth::chat_account::saved(&root, &target);
     let items = super::history::items(&entries, &interrupts);
     let mut payload = super::history::saved_limits(config, &entries);
-    payload["context_used"] = json!(super::history::context_used(&entries));
+    let (used, measured) = super::history::context_used(&entries);
+    payload["context_used"] = json!(used);
+    payload["context_measured"] = json!(measured);
     payload["session"] = json!(target);
     payload["account"] = account;
     payload["items"] = json!(items);
@@ -542,11 +742,47 @@ pub(crate) async fn history(
             }
         };
         payload["model"] = json!(model);
-        if let Some(provider_id) = served.or(provider_id) {
+        let provider_id = served.or(provider_id);
+        let base = frozen["base_url"].as_str().unwrap_or(&config.base_url);
+        let key = crate::setup::effort_memory_key(
+            provider_id.as_deref().unwrap_or_default(),
+            base,
+            plain,
+        );
+        payload["context_window"] = json!(super::history::window_of(&key, plain));
+        payload["limits_key"] = json!(key);
+        if let Some(provider_id) = provider_id {
             payload["provider_id"] = json!(provider_id);
         }
         if let Some(effort) = chosen.or(effort) {
             payload["effort"] = json!(effort);
+        }
+        if let Some(fast) = frozen["fast"].as_bool() {
+            payload["fast"] = json!(fast);
+        }
+    }
+    if let Some(model) = payload["model"].as_str().map(str::to_string) {
+        let provider = payload["provider_id"].as_str().unwrap_or_default();
+        let scope = match provider.is_empty() {
+            false => crate::setup::catalog::plugin_models_key(provider),
+            true => frozen["base_url"]
+                .as_str()
+                .unwrap_or(&config.base_url)
+                .to_string(),
+        };
+        let parts: crate::setup::variants::Parts = frozen["parts"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+            .collect();
+        let fast = frozen["fast"].as_bool().unwrap_or(false);
+        let fast_offered = crate::setup::variants::row_shape(&scope, &model)
+            .map(|shape| shape.variants.iter().any(|v| v.fast && v.parts == parts))
+            .unwrap_or(false);
+        let composite = composite_for(&scope, &model, &parts, fast, fast_offered);
+        if !composite.is_null() {
+            payload["composite"] = composite;
         }
     }
     emit_result(id, true, payload);
@@ -586,6 +822,15 @@ pub(crate) async fn resume(
     } else {
         None
     };
+    let before = config.clone();
+    if let (Some(sid), Some(root)) = (expected.as_deref(), default_root())
+        && let Err(e) = crate::repl::session::adopt_choice(config, &root, sid)
+    {
+        emit_say(
+            "warn",
+            &format!("This chat's own model is not available, so it uses your default: {e}"),
+        );
+    }
     *lock(&CURRENT_REQ) = Some(id.clone());
     let r = crate::repl::dispatch::dispatch_command(
         crate::repl::ReplCommand::Resume(crate::repl::ResumeArgs {
@@ -615,6 +860,11 @@ pub(crate) async fn resume(
                 .as_deref()
                 .map(|e| sess.sid().as_deref() == Some(e))
                 .unwrap_or_else(|| sess.state.is_some());
+            if !ok {
+                *config = before;
+                crate::setup::set_active_model_provider(config);
+                crate::config::export_provider_env(config);
+            }
             emit_result(
                 id,
                 ok,

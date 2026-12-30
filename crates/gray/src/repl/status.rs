@@ -15,9 +15,27 @@ pub(crate) struct SessionTotals {
     pub(crate) cache_write: usize,
 
     pub(crate) saved: f64,
+
+    pub(crate) input_price: Option<f64>,
+
+    pub(crate) output_price: Option<f64>,
 }
 
 impl SessionTotals {
+    pub(crate) fn with_pricing(mut self, config: &Config) -> Self {
+        self.input_price = config.input_price;
+        self.output_price = config.output_price;
+        self
+    }
+
+    pub(crate) fn cost_of(&self, usage: &gray_core::event::Usage, model: &str) -> Option<f64> {
+        match (self.input_price, self.output_price) {
+            (Some(input), Some(output)) => {
+                Some(crate::print_meter::explicit_cost_usd(usage, input, output))
+            }
+            _ => crate::setup::turn_cost(usage, model),
+        }
+    }
     pub(crate) fn add(
         &mut self,
         usage: &gray_core::event::Usage,
@@ -35,7 +53,7 @@ impl SessionTotals {
         }
         self.cache_read += read;
         self.cache_write += write;
-        let cost = crate::setup::turn_cost(usage, model);
+        let cost = self.cost_of(usage, model);
         if let Some(c) = cost {
             self.cost += c;
         }
@@ -91,7 +109,7 @@ pub(crate) fn turn_footer(
     let time = duration_ms
         .map(|ms| format!("  {}", crate::repl::format::fmt_duration_ms(ms)))
         .unwrap_or_default();
-    match crate::setup::turn_cost(usage, model) {
+    match totals.cost_of(usage, model) {
         Some(c) if totals.turns > 1 => format!(
             "{base}{rate}{time}  {} ({} session)",
             crate::setup::format_cost(c),
@@ -271,7 +289,10 @@ pub(crate) fn persist_context_window(config: &Config, field: usize) -> anyhow::R
     let _cfg_lock = crate::setup::lock_saved_config_at(&path)?;
     let mut saved = crate::setup::load_saved_config_at(&path);
     match field {
-        0 => saved.context_window = config.context_window,
+        0 => saved.remember_window(
+            &crate::setup::context::limits_key(config),
+            config.context_window,
+        ),
         1 => saved.context_reserve = config.context_reserve,
         _ => saved.context_keep = config.context_keep,
     }
@@ -472,8 +493,10 @@ pub(crate) fn apply_context_arg(config: &mut Config, val: &str) -> (String, bool
     match crate::setup::parse_context_window(val) {
         Some(n) if n > 0 => {
             let model = config.model.as_deref().unwrap_or("");
-            let max = crate::setup::model_max_context(model);
-            let (final_n, clamped) = if n > max { (max, true) } else { (n, false) };
+            let (final_n, clamped) = match crate::setup::context::known_model_context(model) {
+                Some(max) if n > max => (max, true),
+                _ => (n, false),
+            };
             config.context_window = Some(final_n);
             crate::setup::set_user_context_window(Some(final_n));
             let note = persist_note(config, 0);
@@ -537,6 +560,13 @@ pub(crate) async fn handle_compact(
         .await;
     }
     let Some(ag) = agent.as_mut() else {
+        super::notice::tell(
+            tui,
+            "Compaction failed",
+            "(no provider connected)",
+            true,
+            "compaction failed (no provider connected)",
+        );
         return;
     };
 
@@ -590,7 +620,7 @@ pub(crate) async fn handle_compact(
 
     watch_stop.store(true, std::sync::atomic::Ordering::Relaxed);
     if let Some(watcher) = key_watcher {
-        let _ = watcher.await;
+        crate::repl::key_watcher::stop_watcher(watcher).await;
     }
 
     let elapsed = tui
@@ -662,9 +692,9 @@ pub(crate) async fn handle_compact(
             super::notice::tell(
                 tui,
                 "Nothing to compact",
-                "(a summary would not be smaller than the history it replaces)",
+                "(this chat is still short enough to keep whole)",
                 false,
-                "nothing to compact (a summary would not be smaller than the history it replaces)",
+                "nothing to compact (this chat is still short enough to keep whole)",
             );
         }
         Err(e) => {

@@ -288,7 +288,22 @@ fn model_direct(config: &mut Config, home: &Path, raw: &str) -> Result<CommandRe
             }
         }
     };
-    for (k, v) in &picks {
+    let baseline = opening_parts(prev.as_deref(), config, home, &id, &shape);
+    let parts = picked_parts(&id, &shape, &picks, &baseline)?;
+    let applied = handlers::apply_model_selection_at(config, &id, None, None, Some(&path))
+        .map_err(CmdError::args)?;
+    commit_parts(config, home, &parts);
+    let name = crate::setup::composite_label_for(config).unwrap_or_else(|| applied.model.clone());
+    Ok(CommandResult::text(model_set_text(&applied, &name)))
+}
+
+fn picked_parts(
+    id: &str,
+    shape: &RowShape,
+    picks: &Parts,
+    baseline: &Parts,
+) -> Result<Parts, CmdError> {
+    for (k, v) in picks {
         let Some(slot) = shape.slots.iter().find(|s| &s.key == k) else {
             let keys = shape
                 .slots
@@ -313,7 +328,14 @@ fn model_direct(config: &mut Config, home: &Path, raw: &str) -> Result<CommandRe
         }
     }
 
-    let baseline = opening_parts(prev.as_deref(), config, home, &id, &shape);
+    if shape.is_unconstrained() {
+        let mut merged = baseline.clone();
+        for (k, v) in picks {
+            merged.insert(k.clone(), v.clone());
+        }
+        return Ok(shape.settle_parts(Some(&merged)));
+    }
+
     let satisfies =
         |v: &gray_plugin::ModelVariant| picks.iter().all(|(k, val)| v.parts.get(k) == Some(val));
     let drift = |v: &gray_plugin::ModelVariant| {
@@ -338,12 +360,28 @@ fn model_direct(config: &mut Config, home: &Path, raw: &str) -> Result<CommandRe
             "no {id} variant serves {combo} — check the slot options"
         )));
     };
-    let parts = variant.parts.clone();
-    let applied = handlers::apply_model_selection_at(config, &id, None, None, Some(&path))
-        .map_err(CmdError::args)?;
-    commit_parts(config, home, &parts);
-    let name = crate::setup::composite_label_for(config).unwrap_or_else(|| applied.model.clone());
-    Ok(CommandResult::text(model_set_text(&applied, &name)))
+    Ok(variant.parts.clone())
+}
+
+pub(crate) fn settled_parts(
+    config: &Config,
+    current: Option<&str>,
+    row: &str,
+    picks: &Parts,
+) -> Result<Parts, String> {
+    let scope = crate::setup::variants::models_scope(config);
+    let Some(shape) = crate::setup::variants::row_shape(&scope, row).filter(|s| s.is_composite())
+    else {
+        return match picks.is_empty() {
+            true => Ok(Parts::new()),
+            false => Err(format!(
+                "{row} is a single model, so it has no parts to choose"
+            )),
+        };
+    };
+    let home = crate::setup::catalog::gray_home().map_err(|e| format!("{e:#}"))?;
+    let baseline = opening_parts(current, config, &home, row, &shape);
+    picked_parts(row, &shape, picks, &baseline).map_err(|e| e.1)
 }
 
 fn opening_parts(
@@ -539,7 +577,7 @@ async fn compact_result(
     .map_err(|e| CmdError::unavailable(format!("compaction failed: {e:#}")))?;
     let Some(summary) = summary else {
         return Ok(CommandResult::text(
-            "nothing to compact (conversation already fits in context)",
+            "nothing to compact (this chat is still short enough to keep whole)",
         ));
     };
     let store = JsonlSessionStore::new(home.join("sessions"));
@@ -933,14 +971,18 @@ fn interact(
                 let shape = rec.shapes.get(&model).filter(|s| s.is_composite());
                 let parts = match shape {
                     Some(s) => {
-                        if crate::setup::variants::resolve_variant(
-                            &s.variants,
-                            rec.draft.effort.as_deref(),
-                            rec.draft.fast,
-                            &rec.draft.parts,
-                        )
-                        .is_none()
-                        {
+                        let valid = if s.is_unconstrained() {
+                            s.serves(&rec.draft.parts)
+                        } else {
+                            crate::setup::variants::resolve_variant(
+                                &s.variants,
+                                rec.draft.effort.as_deref(),
+                                rec.draft.fast,
+                                &rec.draft.parts,
+                            )
+                            .is_some()
+                        };
+                        if !valid {
                             let combo = rec
                                 .draft
                                 .parts

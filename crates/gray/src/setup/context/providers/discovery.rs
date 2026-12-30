@@ -25,12 +25,23 @@ pub enum EndpointProbe {
     Down,
 }
 
+const MODEL_LIST_BUDGET: std::time::Duration = std::time::Duration::from_secs(6);
+
+fn budget_left(deadline: std::time::Instant) -> Option<std::time::Duration> {
+    let left = deadline.saturating_duration_since(std::time::Instant::now());
+    (!left.is_zero()).then(|| left.min(std::time::Duration::from_secs(3)))
+}
+
 pub(super) async fn probe_endpoint_async(base: String) -> EndpointProbe {
     let client = crate::util::http_client();
+    let deadline = std::time::Instant::now() + MODEL_LIST_BUDGET;
     for url in model_list_candidates(base.trim_end_matches('/')) {
+        let Some(timeout) = budget_left(deadline) else {
+            break;
+        };
         let Ok(resp) = client
             .get(&url)
-            .timeout(std::time::Duration::from_secs(3))
+            .timeout(timeout)
             .header(reqwest::header::USER_AGENT, crate::util::USER_AGENT)
             .send()
             .await
@@ -107,10 +118,14 @@ pub fn probe_local_endpoints() -> Vec<LocalEndpointSuggestion> {
 
 pub(super) async fn fetch_models_async(base: String, key: Option<String>) -> Vec<(String, String)> {
     let client = crate::util::http_client();
+    let deadline = std::time::Instant::now() + MODEL_LIST_BUDGET;
     for url in model_list_candidates(base.trim_end_matches('/')) {
+        let Some(timeout) = budget_left(deadline) else {
+            break;
+        };
         let mut req = client
             .get(&url)
-            .timeout(std::time::Duration::from_millis(3000))
+            .timeout(timeout)
             .header(reqwest::header::USER_AGENT, crate::util::USER_AGENT);
         if let Some(k) = &key
             && !k.is_empty()
@@ -136,19 +151,31 @@ pub(super) async fn fetch_models_async(base: String, key: Option<String>) -> Vec
             };
 
             if let Some(items) = items_opt {
+                let fireworks = matches!(
+                    base.trim_end_matches('/'),
+                    "https://api.fireworks.ai/inference/v1"
+                        | "https://us.api.fireworks.ai/inference/v1"
+                );
                 for item in items {
+                    if fireworks && item["supports_chat"] == false {
+                        continue;
+                    }
                     let id = item
                         .get("id")
                         .or_else(|| item.get("name"))
                         .or_else(|| item.get("model"))
                         .and_then(|v| v.as_str());
                     if let Some(id_str) = id {
-                        let name = item
-                            .get("name")
-                            .or_else(|| item.get("display_name"))
-                            .and_then(|n| n.as_str())
-                            .map(|s| s.to_string())
-                            .unwrap_or_else(|| friendly_model_name(id_str));
+                        let name = match (fireworks, id_str) {
+                            (true, "auto") => "Nexus Auto".to_string(),
+                            (true, "firerouter/auto") => "FireRouter Auto".to_string(),
+                            _ => item
+                                .get("name")
+                                .or_else(|| item.get("display_name"))
+                                .and_then(|n| n.as_str())
+                                .map(|s| s.to_string())
+                                .unwrap_or_else(|| friendly_model_name(id_str)),
+                        };
                         if let Some(len) = extract_context_length_from_json(item) {
                             cache_model_context(id_str, len);
                         }
@@ -261,6 +288,8 @@ pub(crate) fn plugin_catalog_rows(
                 slots: m.slots.clone(),
                 declared: true,
                 price_cliff_tokens: m.price_cliff_tokens,
+                own_slot: None,
+                shared: false,
             })
         })
         .collect()

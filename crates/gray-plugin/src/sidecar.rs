@@ -289,7 +289,7 @@ fn spawn_child(argv: &[String]) -> anyhow::Result<(Child, ChildStdin, ChildStdou
                 .kill_on_drop(true)
                 .spawn()
         })
-        .map_err(|e| anyhow::anyhow!(crate::friendly_spawn_error(&e)))?;
+        .map_err(|e| anyhow::anyhow!("{prog}: {}", crate::friendly_spawn_error(&e)))?;
         return finish_spawn(child);
     }
     let mut cmd = Command::new(prog);
@@ -308,24 +308,29 @@ fn spawn_child(argv: &[String]) -> anyhow::Result<(Child, ChildStdin, ChildStdou
             .kill_on_drop(true)
             .spawn()
     })
-    .map_err(|e| anyhow::anyhow!(crate::friendly_spawn_error(&e)))?;
+    .map_err(|e| anyhow::anyhow!("{prog}: {}", crate::friendly_spawn_error(&e)))?;
     finish_spawn(child)
 }
 
 const SIDECAR_LOG_MAX_BYTES: u64 = 10 * 1024 * 1024;
 
+pub fn sidecar_stderr_path() -> Option<std::path::PathBuf> {
+    Some(
+        gray_core::paths::gray_home()?
+            .join("logs")
+            .join("sidecar-stderr.log"),
+    )
+}
+
 fn sidecar_stderr(prog: &str) -> std::process::Stdio {
     use std::io::Write;
-    let Some(home) = std::env::var_os("HOME")
-        .filter(|h| !h.is_empty())
-        .map(std::path::PathBuf::from)
-        .or_else(std::env::home_dir)
-    else {
+    let Some(path) = sidecar_stderr_path() else {
         return std::process::Stdio::inherit();
     };
-    let dir = std::path::Path::new(&home).join(".gray").join("logs");
-    let _ = std::fs::create_dir_all(&dir);
-    let path = dir.join("sidecar-stderr.log");
+    let Some(dir) = path.parent() else {
+        return std::process::Stdio::inherit();
+    };
+    let _ = std::fs::create_dir_all(dir);
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > SIDECAR_LOG_MAX_BYTES) {
         let _ = std::fs::rename(&path, dir.join("sidecar-stderr.log.1"));
     }
@@ -942,13 +947,11 @@ async fn start(
         .request("plugin/manifest", None, HOST_TTL)
         .await
         .map_err(|e| {
-            let prog = Path::new(&argv[0])
-                .file_name()
-                .map(|f| f.to_string_lossy().into_owned())
-                .unwrap_or_else(|| argv[0].clone());
-            e.context(format!(
-                "{prog} gave no manifest (stderr: ~/.gray/logs/sidecar-stderr.log)"
-            ))
+            let prog = argv[0].clone();
+            let log = sidecar_stderr_path()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "~/.gray/logs/sidecar-stderr.log".to_string());
+            e.context(format!("{prog} gave no manifest (stderr: {log})"))
         })?;
     let mut manifest = Manifest::from_result(&result);
     let name = manifest.name.trim().to_string();
@@ -1380,6 +1383,12 @@ fn parse_auth_poll(value: Value) -> Result<ProviderAuthPoll, ProviderRpcError> {
     match state {
         "pending" => Ok(ProviderAuthPoll::Pending {
             retry_after_ms: value.get("retry_after_ms").and_then(Value::as_u64),
+            verification_uri: value
+                .get("verification_uri")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|uri| !uri.is_empty())
+                .map(str::to_string),
         }),
         "completed" => {
             let credential = value
@@ -1693,11 +1702,25 @@ impl Plugin for SidecarPlugin {
             }
         };
         let params = json!({"name": name, "argv": argv, "raw": raw, "same_chat": true, "session": session_json(&self.pinned_sid(), &live.cwd)});
-        let v = live
+        let v = match live
             .transport
             .request("command/run", Some(params), HOST_TTL)
             .await
-            .ok()?;
+        {
+            Ok(v) => v,
+            Err(e) => {
+                return Some(CommandOutcome::Say(format!(
+                    "plugin {} command {name} failed: {e:#}",
+                    self.manifest.name
+                )));
+            }
+        };
+        if let Some(err) = command_error_text(&v) {
+            return Some(CommandOutcome::Say(format!(
+                "{}: {err}",
+                self.manifest.name
+            )));
+        }
         command_outcome(&v, &live.transport.argv)
     }
     async fn on_event(&self, e: CoreEvent) {
@@ -2087,6 +2110,34 @@ fn attach_media(name: &str, out: &mut ToolOutput, reply: &Value) {
             _ => log::warn!(target: "gray_plugin", "{name}: dropped malformed media entry"),
         }
     }
+}
+
+fn command_error_text(v: &Value) -> Option<String> {
+    let text = |value: &Value| {
+        value
+            .as_str()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_string)
+    };
+    let detail = |value: &Value| {
+        let message = value.get("message").and_then(text);
+        let code = value.get("code").and_then(|c| match c {
+            Value::String(s) => Some(s.clone()),
+            Value::Number(n) => Some(n.to_string()),
+            _ => None,
+        });
+        message.or(code)
+    };
+    if let Some(error) = v.get("error").filter(|e| !e.is_null()) {
+        return text(error)
+            .or_else(|| detail(error))
+            .or_else(|| Some(error.to_string()));
+    }
+    if v.get("text").and_then(text).is_some() {
+        return None;
+    }
+    v.get("message").and_then(text)
 }
 
 pub(crate) fn command_outcome(v: &Value, plugin_argv: &[String]) -> Option<CommandOutcome> {

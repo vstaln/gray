@@ -123,7 +123,14 @@ pub fn run_connect_modal_for(
     preselect: Option<&str>,
 ) -> anyhow::Result<ConnectOutcome> {
     let before = config.clone();
-    let outcome = connect_modal(config, bg, preselect);
+    let outcome = connect_modal(config, bg, preselect, false);
+    super::provider_auth::settle_connect_config(config, before, &outcome);
+    outcome
+}
+
+pub(crate) fn run_onboarding_modal(config: &mut Config) -> anyhow::Result<ConnectOutcome> {
+    let before = config.clone();
+    let outcome = connect_modal(config, None, None, true);
     super::provider_auth::settle_connect_config(config, before, &outcome);
     outcome
 }
@@ -216,6 +223,7 @@ fn connect_modal(
     config: &mut Config,
     bg: Option<&BackgroundSnapshot>,
     preselect: Option<&str>,
+    welcome: bool,
 ) -> anyhow::Result<ConnectOutcome> {
     let mut preselect = preselect.map(str::to_string);
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, poll, read};
@@ -225,6 +233,12 @@ fn connect_modal(
     let mut filter = String::new();
     let mut sel = 0usize;
     let mut scroll_top = 0usize;
+    let mut show_all = false;
+
+    struct PendingKey {
+        id: String,
+        key: String,
+    }
 
     enum ModalState {
         Selecting,
@@ -248,6 +262,7 @@ fn connect_modal(
 
         SelectingModel {
             item: ConnectItem,
+            pending_key: Option<PendingKey>,
         },
         ConfirmingRemove {
             item: ConnectItem,
@@ -303,6 +318,10 @@ fn connect_modal(
             let customs = catalog::load_custom_endpoints();
             let mut all_items = build_connect_items(&catalog, &providers, &customs);
             catalog::sort_connect_items(&mut all_items, config, &auth, &detected);
+            let primary = all_items
+                .iter()
+                .take_while(|item| catalog::connect_rank(item, config, &auth, &detected) < 4)
+                .count();
 
             for item in &mut all_items {
                 if !item.is_connected(config, &auth)
@@ -311,14 +330,14 @@ fn connect_modal(
                     item.sublabel = d.note.clone();
                 }
             }
-            Ok((auth, providers, all_items))
+            Ok((auth, providers, all_items, primary))
         };
-        let (mut auth, mut providers, mut all_items) = load(config)?;
+        let (mut auth, mut providers, mut all_items, mut primary) = load(config)?;
         let mut was_selecting = true;
         let mut dirty = true;
         loop {
             if matches!(state, ModalState::Selecting) && !was_selecting {
-                (auth, providers, all_items) = load(config)?;
+                (auth, providers, all_items, primary) = load(config)?;
                 dirty = true;
             }
             if let Some(id) = preselect.take()
@@ -358,8 +377,12 @@ fn connect_modal(
             }
             was_selecting = matches!(state, ModalState::Selecting);
 
-            if let ModalState::SelectingModel { item } = &state {
+            if let ModalState::SelectingModel { item, pending_key } = &state {
                 let item = item.clone();
+                let pending_key = pending_key.as_ref().map(|p| PendingKey {
+                    id: p.id.clone(),
+                    key: p.key.clone(),
+                });
                 let installed = match &item.auth {
                     ConnectAuth::Plugin { .. } => {
                         let Some(installed) = providers
@@ -392,17 +415,37 @@ fn connect_modal(
                 {
                     let _ = catalog::upsert_custom_endpoint_at(
                         &ep_path,
-                        &config.base_url,
-                        config.api_key.is_none(),
+                        &item.base_url,
+                        pending_key.is_none(),
                     );
                 }
+                let pending_id = match &pending_key {
+                    Some(p) => p.id.clone(),
+                    None if installed.is_none() && item.id == "custom" => {
+                        catalog::custom_key_id(&item.base_url)
+                    }
+                    None if installed.is_none() => item.id.clone(),
+                    None => String::new(),
+                };
+                let pending = (!pending_id.is_empty()).then(|| {
+                    (
+                        pending_id.as_str(),
+                        pending_key.as_ref().map(|p| p.key.as_str()),
+                    )
+                });
                 match super::model_panes::model_panes_loop(
                     &mut terminal,
                     config,
                     Some(&bg_snapshot),
                     None,
+                    pending,
                 )? {
                     super::model_panes::PanesOutcome::Picked => {
+                        if let Some(p) = &pending_key
+                            && config.api_key.as_deref() == Some(p.key.as_str())
+                        {
+                            save_auth_key(&p.id, &p.key)?;
+                        }
                         crate::config::export_provider_env(config);
                         let chosen_model = config
                             .model
@@ -450,6 +493,11 @@ fn connect_modal(
                             config,
                             &auth,
                             &colors,
+                            super::connect_draw::SelectingList {
+                                primary,
+                                show_all,
+                                welcome,
+                            },
                         ),
                         ModalState::EnteringBaseUrl {
                             url_buf,
@@ -523,16 +571,8 @@ fn connect_modal(
 
             match &mut state {
                 ModalState::Selecting => {
-                    let f = filter.to_lowercase();
-                    let filtered: Vec<&ConnectItem> = all_items
-                        .iter()
-                        .filter(|item| {
-                            f.is_empty()
-                                || item.name.to_lowercase().contains(&f)
-                                || item.id.to_lowercase().contains(&f)
-                                || item.sublabel.to_lowercase().contains(&f)
-                        })
-                        .collect();
+                    let filtered =
+                        catalog::visible_connect_items(&all_items, &filter, show_all, primary);
 
                     if filtered.is_empty() {
                         sel = 0;
@@ -592,6 +632,14 @@ fn connect_modal(
                                     sel = (sel + 8).min(filtered.len() - 1);
                                 }
                             }
+                            KeyCode::Home => sel = 0,
+                            KeyCode::End => sel = filtered.len().saturating_sub(1),
+                            KeyCode::Tab => {
+                                if filter.is_empty() {
+                                    show_all = !show_all;
+                                    sel = 0;
+                                }
+                            }
                             KeyCode::Char(ch) => {
                                 filter.push(ch);
                                 sel = 0;
@@ -600,7 +648,17 @@ fn connect_modal(
                                 filter.pop();
                                 sel = 0;
                             }
-                            KeyCode::Esc => return Ok(ConnectOutcome::Dismissed),
+                            KeyCode::Esc => {
+                                if !filter.is_empty() {
+                                    filter.clear();
+                                    sel = 0;
+                                } else if show_all {
+                                    show_all = false;
+                                    sel = 0;
+                                } else {
+                                    return Ok(ConnectOutcome::Dismissed);
+                                }
+                            }
                             KeyCode::Enter => {
                                 if let Some(&item) = filtered.get(sel) {
                                     if item.id == "custom" {
@@ -612,9 +670,10 @@ fn connect_modal(
                                             probe_failed: false,
                                         };
                                     } else if item.no_auth {
-                                        config.base_url = item.base_url.clone();
-                                        config.api_key = None;
-                                        state = ModalState::SelectingModel { item: item.clone() };
+                                        state = ModalState::SelectingModel {
+                                            item: item.clone(),
+                                            pending_key: None,
+                                        };
                                     } else if let ConnectAuth::Plugin { .. } = &item.auth {
                                         let Some(installed) = providers
                                             .iter()
@@ -888,9 +947,10 @@ fn connect_modal(
 
                             if final_key.is_empty() {
                                 if catalog::is_custom_id(&item.id) && existing_key.is_none() {
-                                    config.base_url = item.base_url.clone();
-                                    config.api_key = None;
-                                    state = ModalState::SelectingModel { item: item.clone() };
+                                    state = ModalState::SelectingModel {
+                                        item: item.clone(),
+                                        pending_key: None,
+                                    };
                                 } else {
                                     *status_msg = Some(
                                         "No API key entered — please enter a valid key".into(),
@@ -943,10 +1003,13 @@ fn connect_modal(
                                         return Ok(ConnectOutcome::Connected);
                                     }
 
-                                    save_auth_key(&pid, &final_key)?;
-                                    config.base_url = item.base_url.clone();
-                                    config.api_key = Some(final_key);
-                                    state = ModalState::SelectingModel { item: item.clone() };
+                                    state = ModalState::SelectingModel {
+                                        item: item.clone(),
+                                        pending_key: Some(PendingKey {
+                                            id: pid,
+                                            key: final_key,
+                                        }),
+                                    };
                                 }
                             }
                         }
@@ -989,12 +1052,16 @@ fn connect_modal(
                                     &super::catalog::plugin_models_key(&item.id),
                                     rows,
                                 );
-                                next_state =
-                                    Some(ModalState::SelectingModel { item: item.clone() });
+                                next_state = Some(ModalState::SelectingModel {
+                                    item: item.clone(),
+                                    pending_key: None,
+                                });
                             }
                             PluginLoginProgress::ModelsUnavailable(_message) => {
-                                next_state =
-                                    Some(ModalState::SelectingModel { item: item.clone() });
+                                next_state = Some(ModalState::SelectingModel {
+                                    item: item.clone(),
+                                    pending_key: None,
+                                });
                             }
                             PluginLoginProgress::Cancelled => {
                                 *status_msg = None;
@@ -1030,11 +1097,15 @@ fn connect_modal(
                             let Some(login) = sign_in.take() else {
                                 continue;
                             };
+                            let Some((program, rest)) = login.run.split_first() else {
+                                continue;
+                            };
+                            let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
                             match super::login_pty::PtyPane::spawn(
                                 &login.plugin,
                                 format!("Sign in — {}", item.name),
-                                &login.argv,
-                                &["account", "add", &login.label],
+                                std::slice::from_ref(program),
+                                &rest,
                                 super::connect_draw::signing_in_area(terminal.get_frame().area()),
                             ) {
                                 Ok(pane) => {
@@ -1071,6 +1142,7 @@ fn connect_modal(
                     }
                 }
                 ModalState::SigningIn { item, pane } => {
+                    pane.open_link_once();
                     let mut check_again = pane.succeeded();
                     if !check_again {
                         if !poll(Duration::from_millis(30))? {

@@ -65,11 +65,17 @@ ids (`tui.editor.cursorWordLeft`, `tui.input.submit`, `app.interrupt`,
 (string or list) replaces that action's defaults, `[]` unbinds, pi ids
 Gray doesn't implement are skipped quietly. Gray adds slash-command
 bindings: `"/compact": "ctrl+shift+k"`. Ctrl+C always keeps clearing /
-cancelling. Every editor and mid-turn key goes through one table
+cancelling. `/find <text>` searches the open conversation in the terminal, and
+`/cd <folder>` moves the chat to another folder (no argument shows the current
+one). Every editor and mid-turn key goes through one table
 (`crates/gray/src/keymap.rs`); `/hotkeys` (from the `quality-of-life`
 plugin) lists the live bindings, and `/reload` re-reads the file.
 
 ## The GUI
+
+Everything in this section is the desktop window. None of it exists in the
+terminal: there Ctrl+K deletes to the end of the line, and there is no palette,
+sidebar or side pane. The terminal's own settings are the sections above.
 
 `~/.gray/gui/settings.json` holds only what differs from the defaults. The
 Settings page (Ctrl+,) writes it, and edits made by hand apply within about a
@@ -100,7 +106,7 @@ alone.
     "group": "project",
     "icons": true
   },
-  "pane": { "side": "right" },
+  "pane": { "side": "right", "follow": true },
   "order": { "message_box": ["model", "effort", "attach"] },
   "keys": { "new": "ctrl-shift-n", "/compact": "ctrl-shift-k", "quit": null }
 }
@@ -115,12 +121,14 @@ alone.
 | `corners` | corner radius in px, 0 to 24 | `0` |
 | `lines` | divider lines between areas | `false` |
 | `width` | conversation column: `narrow`, `medium`, `wide`, `full` | `medium` |
+| `pictures` | the largest a picture in a chat is drawn: `small` (240 by 180), `medium` (400 by 300), `large` (640 by 480) or `full` (its own size, up to the width of the chat); a click opens it large | `medium` |
 | `thinking` | `hidden`, `folded` or `open` | `folded` |
 | `tools` | `hidden`, `folded` (one line for the turn), `listed` (one line for each tool) or `open` (each tool with its input and output); a failed tool shows even when hidden | `folded` |
 | `show.<name>` | show or hide one part of the window, see [Hiding parts of the window](#hiding-parts-of-the-window) | `true` |
 | `order.message_box`, `order.around` | the order of the parts in the message box and of the lines around it, see [Order of the parts](#order-of-the-parts) | |
 | `style` | `gray` for the dithered art, or `plain` | `gray` |
 | `zoom` | size of the whole window in percent | `100` |
+| `pane.follow` | open the side pane by itself when Gray writes code, and follow it as it is written | `true` |
 | `loading_logo` | draw the Gray logo while a chat loads, or a small spinner when off | `true` |
 | `warn_cold` | warn before sending a large chat again at full price | `true` |
 | `keep_awake` | keep the computer from sleeping while a reply runs on it, and for a minute after; the screen may still turn off; not available on Windows | `true` |
@@ -136,7 +144,7 @@ alone.
 | `usage.account`, `usage.limit`, `usage.bar` | show the account's name (when there are several), the limit's name and the bar | `true` |
 | `usage.resets` | show the time until that limit resets | `false` |
 | `sidebar.side` | `left`, `right` | `left` |
-| `sidebar.items` | ordered list of `main` (one chat that always stays the same), `inbox`, `new`, `search`, `projects`, `plugins` or any slash command; what is left out is hidden | `main`, `inbox`, `new`, `search`, `plugins`, then every plugin page |
+| `sidebar.items` | ordered list of `main` (one chat that always stays the same), `inbox`, `new`, `search`, `projects`, `plugins` or any slash command; what is left out is hidden | `main`, `new`, `search`, then every plugin page |
 | `sidebar.known` | plugin pages Gray has already offered in a changed sidebar; a page missing here is added to `sidebar.items` once | kept by Gray |
 | `sidebar.group` | `date`, `project`, `none` | `date` |
 | `sidebar.icons` | icons beside the sidebar items | `true` |
@@ -148,20 +156,23 @@ alone.
 | `spend.range` | days shown in Settings > Spend: `"7"`, `"30"`, `"90"` or `"all"` | `"30"` |
 | `spend.by` | what Settings > Spend adds up by: `"model"` or `"account"` | `"model"` |
 
-Settings and Plugins can always be reached from the palette (Ctrl+K), even when
-the sidebar does not list them.
+Point at a row in the sidebar and press the minus to remove it. The Add button
+under the rows puts one back.
+
+In the app, Settings and Plugins can always be reached from the palette
+(Ctrl+K), even when the sidebar does not list them.
 
 ### Hiding parts of the window
 
-Each of these is `true` until you set it to `false`, except `zen` and `bookmark`,
-which start as `false`. For example
+Each of these is `true` until you set it to `false`, except `prompt_bar`,
+`changed_lines`, `zen` and `bookmark`, which start as `false`. For example
 `"show": { "effort": false, "split": false }`. Settings > Layout has a switch for
 each one.
 
 | `show` | What it is |
 | --- | --- |
 | `attach` | the paperclip in the message box; dropping and pasting files still works |
-| `model`, `effort` | the model and effort buttons in the message box; Ctrl+K still changes both |
+| `model`, `effort` | the model and effort buttons in the message box; the app's palette (Ctrl+K) still changes both |
 | `plugin_buttons` | buttons that plugins add to the message box |
 | `worktree` | the name of the worktree a chat works in, on the line under the message box |
 | `context` | how full the chat is; point at it for the cache, the cost and the subscription |
@@ -170,8 +181,10 @@ each one.
 | `logo` | the Gray logo in an empty chat |
 | `folder` | the folder and branch buttons in an empty chat |
 | `prompt_bar` | the line above a chat with the message you are reading the reply to, and buttons for the previous and next one |
-| `new_tab`, `split`, `zen` | the buttons at the end of the tabs |
-| `changed_lines` | the count of added and removed lines beside the tabs |
+| `new_tab`, `zen` | the buttons at the end of the tabs |
+| `panel` | the button at the far right that opens the side panel |
+| `split` | the Chat tab in the side panel, which opens a second chat beside the first |
+| `changed_lines` | the count of added and removed lines on the button that opens the side panel |
 | `bookmark` | the star under a reply |
 | `commands`, `reading`, `searches`, `edits`, `other_tools` | steps of that kind in a chat |
 | `previews` | the first lines of what was read |
@@ -225,13 +238,13 @@ the main ones; these are all of them:
 - Changes: `add`, `del`
 - Code: `key`, `str`, `func`, `kind`, `num`
 
-The theme picker (Ctrl+K, then "theme") draws every theme as a small window in
+The theme picker in the app (Ctrl+K, then "theme") draws every theme as a small window in
 its own colors. The arrow keys or the pointer try a theme on the whole window,
 Enter keeps it and Escape puts back what you had. Typing filters.
 
 ### Your own themes
 
-Settings > Appearance and the theme picker (Ctrl+K, then "theme") both offer New
+Settings > Appearance and the theme picker in the app (Ctrl+K, then "theme") both offer New
 and Import, and Duplicate, Rename, Export and Delete for the theme in use. Pick a
 background and an accent and the other colors follow. The sliders shift the
 background shades, and Advanced lists every color with a filter and a Reset for
@@ -362,7 +375,7 @@ before, and Escape closes the search. The shortcut is named `find`.
 ### Worktree setup command
 
 A chat that works in its own Git worktree starts from a clean checkout. Right-click
-a chat and choose "Worktree setup command…", or pick it in the palette, to save a
+a chat and choose "Worktree setup command…", or pick it in the app's palette, to save a
 command for that project, such as `pnpm install`. It runs with `sh -c` in the new
 worktree before the first message is sent. There is no time limit; Skip stops the
 command and sends the message. If the command fails, the worktree is kept, the
@@ -517,7 +530,7 @@ is appended per turn.
 
 Settings > Appearance shows them all. Choose a picture there, or drop one on the page; a copy is kept in `~/.gray/gui/wallpapers`. Collections of pictures come from wallpaper packs, which are folders in `~/.gray/wallpapers`, each with a `pack.json`; Gray itself ships none. "Make a theme from it" takes a dark and a light theme from the colors of the picture and opens them for you to change and save.
 
-A video or an animated GIF plays in a loop, without sound. This needs `ffmpeg`. It stops while the window is in the background and when Motion is off. `art_fps` is how many frames a second are drawn, from 1 to 60; the default is 15, and fewer use less power.
+A video or an animated GIF plays in a loop, without sound. This needs `smear` or `ffmpeg`. It stops while the window is in the background and when Motion is off. `art_fps` is how many frames a second are drawn, from 1 to 60; the default is 15, and fewer use less power.
 
 `art_every` changes the picture by itself: `never`, `15 minutes`, `hour` or `day`. It picks at random from the wallpapers already on this computer, and nothing is downloaded. A video changes to another video and a still picture to another still one.
 

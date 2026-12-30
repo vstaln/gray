@@ -576,8 +576,39 @@ async fn spawn_lock_plugin(
             }
         }
     }
-    let argv: Vec<String> = if !entry.argv.is_empty() {
-        entry.argv.clone()
+    let argv: Vec<String> = if let Some(recorded) = entry.argv.first() {
+        let recorded_path = std::path::Path::new(recorded);
+        let is_path =
+            recorded_path.is_absolute() || recorded.contains('/') || recorded.contains('\\');
+        if !is_path || recorded_path.is_file() {
+            entry.argv.clone()
+        } else {
+            let Some(pd) = pdir else {
+                outcomes.push(SpawnOutcome {
+                    name: name.to_string(),
+                    error: Some(format!(
+                        "lock.json records {recorded}, which is not on this machine"
+                    )),
+                });
+                return None;
+            };
+            match resolve_argv(&pd.join(name)) {
+                Ok(a) => a
+                    .into_iter()
+                    .chain(entry.argv.iter().skip(1).cloned())
+                    .collect(),
+                Err(e) => {
+                    outcomes.push(SpawnOutcome {
+                        name: name.to_string(),
+                        error: Some(format!(
+                            "lock.json records {recorded}, which is not on this machine, and {} cannot start here: {e:#}",
+                            pd.join(name).display()
+                        )),
+                    });
+                    return None;
+                }
+            }
+        }
     } else {
         let pd = pdir?;
         match resolve_argv(&pd.join(name)) {

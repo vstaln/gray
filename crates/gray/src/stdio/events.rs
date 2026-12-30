@@ -12,8 +12,8 @@ use super::protocol::Event;
 use super::{CURRENT_REQ, CURRENT_SESSION, LAST_USAGE, OUT, SEQ, current_turn_id, lock};
 
 const DETAIL_CAP: usize = 4_000;
-const DRAFT_CAP: usize = 32_000;
-const DRAFT_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
+const DRAFT_CAP: usize = 128_000;
+const DRAFT_EVERY: std::time::Duration = std::time::Duration::from_millis(50);
 const OUTPUT_CAP: usize = 8_000;
 const LINE_CAP: usize = 300;
 const OUTPUT_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
@@ -227,6 +227,9 @@ pub(crate) fn on_agent_event(
                 return;
             }
             pending.shown = Some(Instant::now());
+            if name == "bash" {
+                watch_output(id);
+            }
             emit(
                 Event::ToolProgress,
                 json!({
@@ -315,7 +318,7 @@ pub(crate) fn on_agent_event(
                     "step": true,
                     "cache_miss": miss,
                     "usage": usage,
-                    "context_window": crate::setup::context::known_context_window(model),
+                    "context_window": crate::setup::resolve_model_context_length(model),
                     "cache_ttl_ms": crate::cache::cache_ttl().as_millis() as u64,
                 }),
             );
@@ -333,17 +336,27 @@ pub(crate) fn on_agent_event(
                 json!({
                     "level": "warn",
                     "kind": "provider_retry",
-                    "text": disclose(message, DETAIL_CAP),
-                    "details": disclose(details, DETAIL_CAP),
+                    "text": disclose(&crate::repl::format::retry_attempt_text(message), DETAIL_CAP),
+                    "details": disclose(&crate::repl::format::plain_provider_detail(details), DETAIL_CAP),
                 }),
             );
         }
-        AgentEvent::Steered { text } => {
+        AgentEvent::Notice { message } => {
+            emit(
+                Event::Say,
+                json!({
+                    "level": "warn",
+                    "kind": "notice",
+                    "text": disclose(message, DETAIL_CAP),
+                }),
+            );
+        }
+        AgentEvent::Steered { text, attachments } => {
             emit(
                 Event::Steered,
                 json!({
                     "text": disclose(text, DETAIL_CAP),
-                    "items": super::history::asked(text, Vec::new()),
+                    "items": super::history::asked(text, attachments.clone()),
                 }),
             );
         }

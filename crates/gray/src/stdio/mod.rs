@@ -1,7 +1,7 @@
 pub(crate) mod events;
 pub(crate) mod history;
 pub mod protocol;
-mod requests;
+pub(crate) mod requests;
 mod rewind;
 
 use std::collections::VecDeque;
@@ -105,12 +105,26 @@ pub(crate) fn compacted(
     messages: &[gray_core::Message],
     reason: &'static str,
 ) {
+    let summary = gray_core::agent_compact::last_summary(messages);
+    report_compaction(before, messages, summary, reason);
+}
+
+pub(crate) fn carried_over(before: (usize, usize), note: &str) {
+    let note = crate::composer::transcript::prompt_part(note);
+    report_compaction(before, &[], note.to_string(), "asked");
+}
+
+fn report_compaction(
+    before: (usize, usize),
+    messages: &[gray_core::Message],
+    summary: String,
+    reason: &'static str,
+) {
     if !is_active() {
         return;
     }
     COMPACTING.store(false, Ordering::Relaxed);
     forget_cached();
-    let summary = gray_core::agent_compact::last_summary(messages);
     events::emit(
         protocol::Event::Compacted,
         json!({
@@ -184,6 +198,12 @@ fn end_turn_state() -> bool {
 pub(crate) static STEER_QUEUE: Mutex<VecDeque<(String, Vec<PathBuf>, Value)>> =
     Mutex::new(VecDeque::new());
 
+pub(crate) static PENDING_SWITCHES: Mutex<Vec<Value>> = Mutex::new(Vec::new());
+
+pub(crate) fn take_switches() -> Vec<Value> {
+    std::mem::take(&mut *lock(&PENDING_SWITCHES))
+}
+
 pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -192,27 +212,28 @@ pub(crate) fn is_active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }
 
-fn is_command(text: &str) -> bool {
-    text.starts_with('/')
-        && !crate::composer::transcript::is_command_prompt(text)
-        && !matches!(repl::parse_command(text), repl::ReplCommand::Prompt(_))
+fn plain_prompt(text: &str, images: &[PathBuf]) -> bool {
+    if text.trim().is_empty() {
+        return !images.is_empty();
+    }
+    matches!(repl::parse_command(text), repl::ReplCommand::Prompt(_))
 }
 
-pub(crate) fn take_steer() -> Option<String> {
+pub(crate) fn take_steer() -> Option<(String, Vec<PathBuf>)> {
     let item = {
         let mut q = lock(&STEER_QUEUE);
         match q.front() {
-            Some((text, images, _)) if images.is_empty() && !is_command(text) => q.pop_front(),
+            Some((text, images, _)) if plain_prompt(text, images) => q.pop_front(),
             _ => None,
         }
     };
-    let (text, _, req) = item?;
+    let (text, images, req) = item?;
     let text = text.trim().to_string();
-    if text.is_empty() {
+    if text.is_empty() && images.is_empty() {
         return None;
     }
     emit_result(&req, true, json!({"steered": true}));
-    Some(text)
+    Some((text, images))
 }
 
 fn unqueue(v: &Value, id: &Value) {
@@ -225,14 +246,26 @@ fn unqueue(v: &Value, id: &Value) {
         }
         !back
     });
+    emit_result(id, true, json!({"removed": &removed}));
     for req in &removed {
         emit_result(req, true, json!({"unqueued": true}));
     }
-    emit_result(id, true, json!({"removed": removed}));
 }
 
 fn push_queued(text: String, images: Vec<PathBuf>, req: Value) {
-    lock(&STEER_QUEUE).push_back((text, images, req));
+    let eligible = plain_prompt(&text, &images);
+    let mut q = lock(&STEER_QUEUE);
+    q.push_back((text, images, req));
+    let open = q
+        .front()
+        .is_some_and(|(text, images, _)| plain_prompt(text, images));
+    if eligible
+        && open
+        && is_turn_active()
+        && let Some((exec, ..)) = crate::host::background_source()
+    {
+        exec.background_foreground_commands();
+    }
 }
 
 pub(crate) struct Session {
@@ -240,6 +273,7 @@ pub(crate) struct Session {
     pub state: Option<SessionState>,
     pub totals: SessionTotals,
     pub pending_history: std::sync::Arc<Vec<Message>>,
+    pub pending_context_used: Option<usize>,
     pub pending_command: Option<repl::ReplCommand>,
     pub unconfigured: bool,
     pub hide_thinking: bool,
@@ -255,6 +289,7 @@ impl Session {
             state: None,
             totals: SessionTotals::default(),
             pending_history: std::sync::Arc::new(Vec::new()),
+            pending_context_used: None,
             pending_command: None,
             unconfigured,
             hide_thinking,
@@ -273,6 +308,14 @@ impl Session {
 
 pub(crate) fn set_session(id: &str) {
     *lock(&CURRENT_SESSION) = Some(id.to_string());
+}
+
+pub(crate) fn chat_has_begun() -> bool {
+    ACTIVE.load(Ordering::Relaxed)
+        && lock(&CURRENT_SESSION)
+            .as_deref()
+            .zip(default_root())
+            .is_some_and(|(sid, root)| root.join(format!("{sid}.jsonl")).exists())
 }
 
 fn sync_session(sess: &Session) {
@@ -363,7 +406,7 @@ fn route_incoming(tx: &tokio::sync::mpsc::UnboundedSender<Value>, v: Value) {
         .to_string();
     let id = v.get("id").cloned().unwrap_or(Value::Null);
     match Request::parse(&ty) {
-        Some(Request::Interrupt) => requests::interrupt(&id),
+        Some(Request::Interrupt) => requests::interrupt(&v, &id),
         Some(Request::Approve) => requests::approve(&v, &id),
         Some(Request::Unqueue) => unqueue(&v, &id),
         Some(Request::Steer) => {
@@ -388,6 +431,9 @@ fn route_incoming(tx: &tokio::sync::mpsc::UnboundedSender<Value>, v: Value) {
         Some(Request::Spend) => requests::spend(id),
         Some(Request::Fallbacks) => requests::fallbacks(&v, &id),
         Some(Request::Background) => requests::background(&id),
+        Some(Request::SetModel) if is_turn_active() => {
+            lock(&PENDING_SWITCHES).push(v);
+        }
         Some(Request::Rewind) if is_turn_active() => {
             emit_result(
                 &id,
@@ -493,6 +539,9 @@ async fn run_turn(
         &mut sess.resumable,
     ))
     .await;
+    if sess.agent.is_some() {
+        sess.pending_context_used = None;
+    }
 
     end_compaction();
     let interrupted = end_turn_state();
@@ -635,7 +684,12 @@ async fn idle_tick(
     else {
         return Ok(());
     };
-    let capped = crate::turn_caps::check_caps(config, sess.totals.turns, sess.totals.cost);
+    let capped = crate::turn_caps::check_caps(
+        config,
+        sess.totals.turns,
+        sess.totals.cost,
+        crate::turn_caps::WallScope::Process,
+    );
     for card in &cards {
         match card {
             repl::notice::WakeCard::Job(j) => {
@@ -800,11 +854,13 @@ pub async fn run_stdio_mode(
     config: &mut Config,
     resume_last: bool,
     session_id: Option<&str>,
+    model_given: bool,
 ) -> anyhow::Result<()> {
     ACTIVE.store(true, Ordering::Relaxed);
     let _ = crossterm::terminal::disable_raw_mode();
     let cwd = std::env::current_dir()?;
 
+    crate::setup::catalog::persist_settled_limits();
     crate::setup::set_user_context_window(config.context_window);
     crate::setup::set_user_reserve_tokens(config.context_reserve);
     crate::setup::set_user_keep_recent_tokens(config.context_keep);
@@ -891,8 +947,18 @@ pub async fn run_stdio_mode(
     }
     if let Some((sid, meta, entries, store)) = loaded {
         let open_guard = Some(store.acquire_open(&sid).await?);
+        if !model_given
+            && let Err(e) = repl::session::adopt_choice(config, store.root_dir(), sid.as_str())
+        {
+            emit_say(
+                "warn",
+                &format!("This chat's own model is not available, so it uses your default: {e}"),
+            );
+        }
         if config.model.is_none() && !meta.model.is_empty() {
             config.model = Some(meta.model.clone());
+            let saved = crate::setup::catalog::saved_config_locked();
+            crate::setup::context::apply_model_limits(config, &saved);
         }
         if let Some((old, new)) = repl::normalize_adopted_model(config) {
             emit_say(
@@ -912,7 +978,10 @@ pub async fn run_stdio_mode(
             _open_guard: open_guard,
         });
         repl::session::export_session_env(sid.as_str());
-        sess.totals = SessionTotals::from_entries(&entries, config.model.as_deref().unwrap_or(""));
+        sess.totals = SessionTotals::from_entries(&entries, config.model.as_deref().unwrap_or(""))
+            .with_pricing(config);
+        let (used, measured) = history::context_used(&entries);
+        sess.pending_context_used = measured.then_some(used);
         sess.pending_history = std::sync::Arc::new(
             entries
                 .into_iter()
@@ -931,15 +1000,18 @@ pub async fn run_stdio_mode(
             "gray_version": env!("CARGO_PKG_VERSION"),
             "cwd": cwd.display().to_string(),
             "model": config.model,
+            "composite": requests::composite(config),
             "effort": config.thinking_effort,
             "fast": crate::setup::runs_fast(config),
             "provider_id": config.provider_id,
             "account": crate::auth::chat_account::current(),
             "base_url": config.base_url,
+            "limits_key": crate::setup::context::limits_key(config),
             "unconfigured": sess.unconfigured,
-            "context_window": config.model.as_deref().and_then(|model| {
-                config.context_window.or_else(|| crate::setup::context::known_model_context(model))
-            }),
+            "context_window": config
+                .model
+                .as_deref()
+                .map(crate::setup::resolve_model_context_length),
         }),
     );
 
@@ -979,6 +1051,10 @@ pub async fn run_stdio_mode(
     loop {
         if let Err(e) = idle_tick(&mut sess, config, &cwd, &tui).await {
             emit_say("error", &format!("{e:#}"));
+        }
+        for v in take_switches() {
+            let id = v.get("id").cloned().unwrap_or(Value::Null);
+            requests::set_model(&mut sess, config, &cwd, &v, &id).await;
         }
         drain_queued(&mut sess, config, &cwd, &tui).await;
         if let Err(e) = drain_pending(&mut sess, config, &cwd, &tui).await {
@@ -1064,7 +1140,7 @@ pub async fn run_stdio_mode(
                         Ok(())
                     }
                     Some(Request::SetModel) => {
-                        requests::set_model(&mut sess, config, &cwd, &tui, &v, &id).await;
+                        requests::set_model(&mut sess, config, &cwd, &v, &id).await;
                         Ok(())
                     }
                     Some(Request::ListSessions) => requests::list_sessions(&v, &id).await,

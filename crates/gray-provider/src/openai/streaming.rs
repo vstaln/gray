@@ -79,10 +79,7 @@ pub(super) fn normalize_tool_args(args: &str, index: usize) -> Result<String, Pr
         return Ok(repaired);
     }
     log::warn!(target: "gray_provider", "tool call {index} malformed args: {}", args.chars().take(300).collect::<String>());
-    Err(ProviderError::Stream(format!(
-        "tool call at index {index} has malformed JSON arguments: {}",
-        args.chars().take(500).collect::<String>()
-    )))
+    Ok(trimmed.to_string())
 }
 
 #[derive(Default)]
@@ -197,6 +194,27 @@ pub(super) fn emit_responses_tool_calls_and_completion(
 }
 
 pub(super) type ResponsesToolsByCallId = BTreeMap<String, (usize, String, String)>;
+
+pub(super) fn join_tool_ids(tools_by_call_id: &mut ResponsesToolsByCallId) {
+    let mut joined: BTreeMap<usize, (String, String, String)> = BTreeMap::new();
+    for (id, (idx, name, args)) in std::mem::take(tools_by_call_id) {
+        let entry = joined
+            .entry(idx)
+            .or_insert_with(|| (id.clone(), String::new(), String::new()));
+        if !name.is_empty() {
+            entry.1 = name;
+        }
+        if !args.is_empty() {
+            entry.2 = args;
+        }
+        if entry.0.is_empty() || id.starts_with("call_") {
+            entry.0 = id;
+        }
+    }
+    for (idx, (id, name, args)) in joined {
+        tools_by_call_id.insert(id, (idx, name, args));
+    }
+}
 
 pub(super) fn resume_body_and_tool_prefix(
     mut body: ResponsesRequest,
@@ -1175,30 +1193,7 @@ pub(super) fn stream_unfold_step(
                                         {
                                             last_usage = Some(map_usage(&u));
                                         }
-                                        let mut dedup: BTreeMap<usize, (String, String, String)> =
-                                            BTreeMap::new();
-                                        for (k, (idx, name, args)) in
-                                            std::mem::take(&mut tools_by_call_id)
-                                        {
-                                            let entry = dedup.entry(idx).or_insert((
-                                                k.clone(),
-                                                String::new(),
-                                                String::new(),
-                                            ));
-                                            if !name.is_empty() {
-                                                entry.1 = name;
-                                            }
-                                            if !args.is_empty() {
-                                                entry.2 = args.clone();
-                                            }
-                                            if entry.0.is_empty() || k.starts_with("call_") {
-                                                entry.0 = k;
-                                            }
-                                        }
-                                        for (idx, (call_id, name, args)) in dedup {
-                                            tools_by_call_id
-                                                .insert(call_id.clone(), (idx, name, args));
-                                        }
+                                        join_tool_ids(&mut tools_by_call_id);
                                         if let Err(err) = emit_responses_tool_calls_and_completion(
                                             &mut tools_by_call_id,
                                             last_usage,
@@ -1230,12 +1225,12 @@ pub(super) fn stream_unfold_step(
                                         tools_by_call_id.clear();
                                         completed = true;
                                     } else {
-                                        return Some((
-                                            Err(ProviderError::Stream(format!(
-                                                "Responses incomplete: {reason}"
-                                            ))),
-                                            StreamState::Done,
-                                        ));
+                                        let said = format!("Responses incomplete: {reason}");
+                                        let err = match reason {
+                                            "content_filter" => ProviderError::BadRequest(said),
+                                            _ => ProviderError::Stream(said),
+                                        };
+                                        return Some((Err(err), StreamState::Done));
                                     }
                                 }
                                 "response.failed" | "error" => {
@@ -1380,6 +1375,45 @@ pub(super) fn stream_unfold_step(
                                     stop_reason: Some(StopReason::EndTurn),
                                     usage: last_usage,
                                 });
+                                state = StreamState::ResponsesStreaming {
+                                    event_stream,
+                                    tools_by_call_id,
+                                    last_usage,
+                                    pending_events,
+                                    completed,
+                                    saw_output_text,
+                                    last_text_part,
+                                    client,
+                                    url,
+                                    api_key,
+                                    body,
+                                    stream_attempt,
+                                    last_response_id,
+                                    trail,
+                                    reasoning_deltas,
+                                };
+                                continue;
+                            }
+
+                            join_tool_ids(&mut tools_by_call_id);
+                            let whole = !tools_by_call_id.is_empty()
+                                && tools_by_call_id.values().all(|(_, name, args)| {
+                                    !name.is_empty() && serde_json::from_str::<Value>(args).is_ok()
+                                });
+                            if whole
+                                && !completed
+                                && emit_responses_tool_calls_and_completion(
+                                    &mut tools_by_call_id,
+                                    last_usage,
+                                    &mut pending_events,
+                                )
+                                .is_ok()
+                            {
+                                log::warn!(
+                                    target: "gray_provider",
+                                    "responses stream ended without response.completed; keeping complete tool calls"
+                                );
+                                completed = true;
                                 state = StreamState::ResponsesStreaming {
                                     event_stream,
                                     tools_by_call_id,

@@ -13,7 +13,13 @@ pub fn process_start() -> Instant {
     *PROCESS_START.get_or_init(Instant::now)
 }
 
-pub fn check_caps(config: &Config, turns: usize, cost: f64) -> Option<String> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum WallScope {
+    Process,
+    Turn,
+}
+
+pub fn check_caps(config: &Config, turns: usize, cost: f64, wall: WallScope) -> Option<String> {
     if let Some(max) = config.max_turns
         && turns >= max as usize
     {
@@ -25,13 +31,15 @@ pub fn check_caps(config: &Config, turns: usize, cost: f64) -> Option<String> {
         let spent_micros = (cost * 1_000_000.0).round() as u64;
         if spent_micros >= cap {
             return Some(format!(
-                "max spend ${:.2} reached ({} session) — stopping (raise with --max-cost-usd USD)",
-                cap as f64 / 1_000_000.0,
+                "max spend {} reached ({} session) — stopping (raise with --max-cost-usd USD)",
+                crate::setup::format_cost(cap as f64 / 1_000_000.0),
                 crate::setup::format_cost(cost),
             ));
         }
     }
-    if let Some(max) = config.max_wall_secs {
+    if wall == WallScope::Process
+        && let Some(max) = config.max_wall_secs
+    {
         let elapsed = process_start().elapsed().as_secs();
         if elapsed >= max {
             return Some(format!(

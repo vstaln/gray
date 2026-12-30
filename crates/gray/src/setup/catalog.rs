@@ -149,6 +149,18 @@ pub struct SavedConfig {
 
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub effort_memory: BTreeMap<String, String>,
+
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub context_memory: BTreeMap<String, usize>,
+
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub compact_memory: BTreeMap<String, crate::setup::CompactAt>,
+
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fast_memory: BTreeMap<String, bool>,
+
+    #[serde(flatten)]
+    pub unknown: serde_json::Map<String, serde_json::Value>,
 }
 
 pub const AUTH_MODE_API_KEY: &str = "api_key";
@@ -201,17 +213,38 @@ pub fn load_saved_config_at(path: &Path) -> SavedConfig {
             return SavedConfig::default();
         }
     };
-    match serde_json::from_str::<SavedConfig>(&body) {
+    let mut saved = match serde_json::from_str::<SavedConfig>(&body) {
         Ok(cfg) => cfg,
         Err(e) => {
             let recovered = serde_json::from_str::<serde_json::Value>(&body)
                 .ok()
                 .and_then(|v| v.as_object().cloned())
-                .map(|obj| partial_saved_config(&obj))
+                .map(partial_saved_config)
                 .unwrap_or_default();
             warn_bad_config(path, &e.to_string());
             recovered
         }
+    };
+    saved.settle_shared_limits();
+    saved
+}
+
+pub(crate) fn persist_settled_limits() {
+    let Ok(path) = saved_config_path() else {
+        return;
+    };
+    let shared = ["context_window", "compact_at_tokens", "fast_mode"];
+    let unsettled = gray_core::paths::read_text(&path)
+        .ok()
+        .and_then(|body| serde_json::from_str::<serde_json::Value>(&body).ok())
+        .is_some_and(|v| v["model"].is_string() && shared.iter().any(|key| !v[*key].is_null()));
+    if !unsettled {
+        return;
+    }
+    let kept = lock_saved_config_at(&path)
+        .and_then(|_lock| save_saved_config_at(&path, &load_saved_config_at(&path)));
+    if let Err(e) = kept {
+        log::warn!("cannot save {} ({e:#})", path.display());
     }
 }
 
@@ -227,60 +260,11 @@ fn warn_bad_config(path: &Path, detail: &dyn std::fmt::Display) {
     log::warn!(target: "gray_config", "{msg}");
 }
 
-fn partial_saved_config(obj: &serde_json::Map<String, serde_json::Value>) -> SavedConfig {
-    SavedConfig {
-        base_url: opt_field(obj, "base_url"),
-        api_key: opt_field(obj, "api_key"),
-        model: opt_field(obj, "model"),
-        recent_models: opt_field(obj, "recent_models").unwrap_or_default(),
-        auth_mode: opt_field(obj, "auth_mode"),
-        thinking_effort: opt_field(obj, "thinking_effort"),
-        show_reasoning: opt_field(obj, "show_reasoning"),
-        fast_mode: opt_field(obj, "fast_mode"),
-        model_parts: opt_field(obj, "model_parts").unwrap_or_default(),
-        parts_memory: opt_field(obj, "parts_memory").unwrap_or_default(),
-        temperature: opt_field(obj, "temperature"),
-        top_p: opt_field(obj, "top_p"),
-        context_window: opt_field(obj, "context_window"),
-        context_reserve: opt_field(obj, "context_reserve"),
-        context_keep: opt_field(obj, "context_keep"),
-        compact_at: opt_field(obj, "compact_at_tokens"),
-        exec_prefix: opt_field(obj, "exec_prefix"),
-        memory_auto: opt_field(obj, "memory_auto"),
-        auto_update: opt_field(obj, "auto_update"),
-        background_compaction: opt_field(obj, "background_compaction"),
-        cold_confirm_usd: opt_field(obj, "cold_confirm_usd"),
-        tool_inline_bytes: opt_field(obj, "tool_inline_bytes"),
-        cache_warming: opt_field(obj, "cache_warming"),
-        terminal_title: opt_field(obj, "terminal_title"),
-        terminal_progress: opt_field(obj, "terminal_progress"),
-        commit_attribution: opt_field(obj, "commit_attribution"),
-        compaction_model: opt_field(obj, "compaction_model"),
-        fallbacks: opt_field(obj, "fallbacks").unwrap_or_default(),
-        intro: opt_field(obj, "intro"),
-        theme: opt_field(obj, "theme"),
-        status_line: opt_field(obj, "status_line"),
-        provider_id: string_field(obj, "provider_id"),
-        credential_source: string_field(obj, "credential_source"),
-        auth_ref: string_field(obj, "auth_ref"),
-        effort_memory: opt_field(obj, "effort_memory").unwrap_or_default(),
-    }
-}
-
-fn string_field(obj: &serde_json::Map<String, serde_json::Value>, key: &str) -> String {
-    opt_field::<String>(obj, key).unwrap_or_default()
-}
-
-fn opt_field<T>(obj: &serde_json::Map<String, serde_json::Value>, key: &str) -> Option<T>
-where
-    T: for<'de> Deserialize<'de>,
-{
-    match obj.get(key) {
-        None | Some(serde_json::Value::Null) => None,
-        Some(v) => serde_json::from_value::<Option<T>>(v.clone())
-            .ok()
-            .flatten(),
-    }
+fn partial_saved_config(obj: serde_json::Map<String, serde_json::Value>) -> SavedConfig {
+    let readable = obj.into_iter().filter(|(key, value)| {
+        serde_json::from_value::<SavedConfig>(serde_json::json!({key: value})).is_ok()
+    });
+    serde_json::from_value(serde_json::Value::Object(readable.collect())).unwrap_or_default()
 }
 
 const CONFIG_LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -326,6 +310,7 @@ pub fn lock_saved_config_at(path: &Path) -> anyhow::Result<SavedConfigLock> {
 pub fn save_saved_config_at(path: &Path, cfg: &SavedConfig) -> anyhow::Result<()> {
     let previous = load_saved_config_at(path);
     let mut persisted = cfg.clone();
+    persisted.unknown = previous.unknown.clone();
 
     for selection in [&previous, cfg] {
         if let (Some(base), Some(model)) = (&selection.base_url, &selection.model) {
@@ -830,31 +815,133 @@ pub(crate) fn provider_activity() -> BTreeMap<String, u64> {
     totals
 }
 
+pub(crate) fn connect_rank(
+    item: &ConnectItem,
+    config: &crate::config::Config,
+    auth: &BTreeMap<String, AuthEntry>,
+    detected: &BTreeMap<String, Detected>,
+) -> u8 {
+    if item.id == "custom" {
+        0
+    } else if item.is_connected(config, auth) {
+        1
+    } else if detected.contains_key(&item.id) {
+        2
+    } else if item.id.starts_with("custom:")
+        || matches!(item.auth, ConnectAuth::Plugin { .. })
+        || crate::setup::presets::is_popular_preset(&item.id)
+    {
+        3
+    } else {
+        4
+    }
+}
+
 pub(crate) fn sort_connect_items(
     items: &mut [ConnectItem],
     config: &crate::config::Config,
     auth: &BTreeMap<String, AuthEntry>,
     detected: &BTreeMap<String, Detected>,
 ) {
-    items.sort_by_key(|item| {
-        if item.id == "custom" {
-            0
-        } else if item.is_connected(config, auth) {
-            1
-        } else if detected.contains_key(&item.id) {
-            2
-        } else if item.id.starts_with("custom:")
-            || matches!(item.auth, ConnectAuth::Plugin { .. })
-            || crate::setup::presets::is_popular_preset(&item.id)
-        {
-            3
+    items.sort_by_key(|item| connect_rank(item, config, auth, detected));
+}
+
+fn filter_match_rank(item: &ConnectItem, needle: &str) -> Option<u8> {
+    let name = item.name.to_lowercase();
+    if name == needle {
+        return Some(0);
+    }
+    if name.starts_with(needle) {
+        return Some(1);
+    }
+    if name.contains(needle) {
+        return Some(2);
+    }
+    if item.id.to_lowercase().contains(needle) {
+        return Some(3);
+    }
+    if item.sublabel.to_lowercase().contains(needle) {
+        return Some(4);
+    }
+    None
+}
+
+pub(crate) fn visible_connect_items<'a>(
+    items: &'a [ConnectItem],
+    filter: &str,
+    show_all: bool,
+    primary: usize,
+) -> Vec<&'a ConnectItem> {
+    let needle = filter.trim().to_lowercase();
+    if needle.is_empty() {
+        let end = if show_all {
+            items.len()
         } else {
-            4
-        }
-    });
+            primary.min(items.len())
+        };
+        return items[..end].iter().collect();
+    }
+    let mut scored: Vec<(u8, usize, &ConnectItem)> = items
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| {
+            filter_match_rank(item, &needle).map(|rank| (rank, index, item))
+        })
+        .collect();
+    scored.sort_by_key(|(rank, index, _)| (*rank, *index));
+    scored.into_iter().map(|(_, _, item)| item).collect()
 }
 
 impl SavedConfig {
+    fn settle_shared_limits(&mut self) {
+        let Some(model) = self.model.as_deref().filter(|m| !m.trim().is_empty()) else {
+            return;
+        };
+        let base = self
+            .base_url
+            .as_deref()
+            .unwrap_or(crate::config::DEFAULT_BASE_URL);
+        let key = effort_memory_key(&self.provider_id, base, model);
+        if let Some(size) = self.context_window.take() {
+            self.context_memory.insert(key.clone(), size);
+        }
+        if let Some(at) = self.compact_at.take() {
+            self.compact_memory.insert(key.clone(), at);
+        }
+        if let Some(fast) = self.fast_mode.take() {
+            self.remember_fast(&key, fast);
+        }
+    }
+
+    pub(crate) fn window_for(&self, key: &str) -> Option<usize> {
+        self.context_memory
+            .get(key)
+            .copied()
+            .or(self.context_window)
+    }
+
+    pub(crate) fn compact_at_for(&self, key: &str) -> Option<crate::setup::CompactAt> {
+        self.compact_memory.get(key).copied().or(self.compact_at)
+    }
+
+    pub(crate) fn fast_for(&self, key: &str) -> Option<bool> {
+        self.fast_memory.get(key).copied().or(self.fast_mode)
+    }
+
+    pub(crate) fn remember_window(&mut self, key: &str, size: Option<usize>) {
+        match size {
+            Some(size) => self.context_memory.insert(key.to_string(), size),
+            None => self.context_memory.remove(key),
+        };
+    }
+
+    pub(crate) fn remember_fast(&mut self, key: &str, fast: bool) {
+        match fast {
+            true => self.fast_memory.insert(key.to_string(), true),
+            false => self.fast_memory.remove(key),
+        };
+    }
+
     pub(crate) fn remembered_effort(&self, key: &str) -> Option<String> {
         self.effort_memory.get(key).cloned()
     }
@@ -1056,6 +1143,7 @@ pub fn effort_memory_key(provider_id: &str, base_url: &str, model: &str) -> Stri
 }
 
 pub const GRAY_PORTAL_ID: &str = "gray-portal";
+pub const GRAY_PORTAL_BASE_URL: &str = "https://api-gray.alignment.id/api/portal/v1";
 
 pub(crate) fn load_registry_token() -> Option<String> {
     let path = gray_home().ok()?.join("registry-token.json");
@@ -1120,7 +1208,7 @@ pub fn build_connect_items(
         id: GRAY_PORTAL_ID.to_string(),
         name: "Gray".to_string(),
         sublabel: "(models hosted by Gray)".to_string(),
-        base_url: "https://api-gray.alignment.id/api/portal/v1".to_string(),
+        base_url: GRAY_PORTAL_BASE_URL.to_string(),
         no_auth: false,
         auth: ConnectAuth::ApiKey,
     });

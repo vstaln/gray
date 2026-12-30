@@ -265,6 +265,8 @@ pub enum AgentEvent {
 
     Steered {
         text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<String>,
     },
 
     TurnEnd {
@@ -273,6 +275,10 @@ pub enum AgentEvent {
     },
 
     Compacting,
+
+    Notice {
+        message: String,
+    },
 
     Compacted {
         tokens_before: usize,
@@ -439,6 +445,8 @@ pub enum StreamEvent {
         output: String,
         #[serde(default)]
         is_error: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<crate::agent::AttachedImage>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         usage: Option<Usage>,
     },

@@ -90,9 +90,7 @@ async fn sign_in(p: &PaneProvider) -> Result<Value, String> {
                     context::save_provider_model_rows(&catalog::plugin_models_key(&p.item.id), rows)
                 }
                 PluginLoginProgress::SignInNeeded(login) => {
-                    let mut line = login.argv;
-                    line.extend(["account".into(), "add".into(), login.label]);
-                    return Err(Ok(json!({"needs": "terminal", "run": line})));
+                    return Err(Ok(json!({"needs": "terminal", "run": login.run})));
                 }
                 PluginLoginProgress::Failed(why) => return Err(Err(why)),
                 PluginLoginProgress::Cancelled => return Err(Err("Sign-in was cancelled".into())),

@@ -56,6 +56,7 @@ impl Registry {
 static ALIASES: &[(&str, &str)] = &[
     ("file_path", "path"),
     ("filePath", "path"),
+    ("absolute_path", "path"),
     ("filename", "path"),
     ("file", "path"),
     ("target", "path"),
@@ -63,6 +64,10 @@ static ALIASES: &[(&str, &str)] = &[
     ("target_file", "path"),
     ("targetFile", "path"),
     ("TargetFile", "path"),
+    ("old_str", "old_string"),
+    ("old_string", "old_str"),
+    ("new_str", "new_string"),
+    ("new_string", "new_str"),
     ("contents", "content"),
     ("text", "content"),
     ("code", "content"),
@@ -293,18 +298,26 @@ impl ToolExecutor for Registry {
         args: Value,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ToolOutput> + Send + 'static>> {
         let tool = self.lookup(name);
-        let coerced = match tool.as_ref().map(|t| t.def()) {
-            Some(def) => coerce_args(&def, args),
+        let def = tool.as_ref().map(|t| t.def());
+        let coerced = match &def {
+            Some(def) => coerce_args(def, args),
             None => args,
         };
+        let missing = def
+            .as_ref()
+            .and_then(|def| gray_core::tool_out::missing_required_argument(def, &coerced));
+        let available = self.tool_names();
         let ctx = ctx.clone();
         let name = name.to_string();
         Box::pin(async move {
             log::info!(target: "gray_tools", "tool start: {name}");
 
             let out = match tool {
-                Some(tool) => tool.execute(&ctx, coerced).await,
-                None => ToolOutput::error(gray_core::tool_out::unknown_tool(&name)),
+                Some(tool) => match missing {
+                    Some(err) => ToolOutput::error(err),
+                    None => tool.execute(&ctx, coerced).await,
+                },
+                None => ToolOutput::error(gray_core::tool_out::unknown_tool(&name, &available)),
             };
             if out.is_error {
                 log::warn!(target: "gray_tools", "tool {name} failed: {}", out.content);

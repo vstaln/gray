@@ -13,7 +13,7 @@ use gpui_kit::*;
 use crate::app::{Act, Gray, complain};
 use crate::float::{Panel, Showing};
 use crate::icons::GIcon;
-use crate::loupe::{Loupe, Tracks, magnified};
+use crate::loupe::{Loupe, Tracks, magnified, picture_menu};
 use crate::model::Picture;
 use crate::remote;
 use crate::theme::{Ink, ink, px};
@@ -412,16 +412,17 @@ impl Gray {
                 }),
             )
             .child(
-                img(path)
+                img(path.clone())
                     .absolute()
                     .left(raw((view.0 - w) / 2. + off.0))
                     .top(raw((view.1 - h) / 2. + off.1))
                     .w(raw(w))
                     .h(raw(h))
-                    .object_fit(ObjectFit::Contain),
+                    .object_fit(ObjectFit::Contain)
+                    .id(("file-picture-image", usize::from(afloat))),
             )
             .child(drawn.absolute().inset_0());
-        Some(body.into_any_element())
+        Some(picture_menu(body, path, cx).into_any_element())
     }
 
     pub fn put_down(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -496,17 +497,27 @@ impl Gray {
         &self,
         name: String,
         pictures: Vec<Picture>,
-        (wide, tall): (f32, f32),
         ink: &Ink,
         cx: &mut Context<Self>,
     ) -> Div {
+        let alone = pictures.len() == 1;
+        let (wide, tall) = ink.pictures;
+        let tile = (tall / 2.).min(240.);
         let mut out = h_flex().flex_wrap().items_start().gap(px(8.));
         for (n, Picture { path, size }) in pictures.iter().enumerate() {
             let fit = (wide / size.0).min(tall / size.1).min(1.);
+            let (across, down, how) = match alone {
+                true => (size.0 * fit, size.1 * fit, ObjectFit::Contain),
+                false => (tile, tile, ObjectFit::Cover),
+            };
             let all = pictures.clone();
-            out = out.child(
+            out = out.child(picture_menu(
                 div()
                     .id(SharedString::from(format!("{name}-{n}")))
+                    .flex_none()
+                    .max_w_full()
+                    .overflow_hidden()
+                    .rounded(ink.round)
                     .cursor_pointer()
                     .hover(|s| s.opacity(0.85))
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -514,12 +525,16 @@ impl Gray {
                     }))
                     .child(
                         img(path.clone())
-                            .w(px(size.0 * fit))
-                            .h(px(size.1 * fit))
-                            .object_fit(ObjectFit::Contain)
+                            .w(px(across))
+                            .h(px(down))
+                            .max_w_full()
+                            .when(!alone, |s| s.aspect_square())
+                            .object_fit(how)
                             .rounded(ink.round),
                     ),
-            );
+                path.clone(),
+                cx,
+            ));
         }
         out
     }
@@ -723,7 +738,8 @@ impl Gray {
                     .top(raw((view.1 - h) / 2. + lens.off.1))
                     .w(raw(w))
                     .h(raw(h))
-                    .object_fit(ObjectFit::Contain),
+                    .object_fit(ObjectFit::Contain)
+                    .id(("lens-picture-image", lens.at)),
             )
             .children(arrows.into_iter().flatten())
             .child(corner)

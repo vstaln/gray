@@ -243,6 +243,23 @@ pub(super) fn reasoning_summary_text(item: &Value) -> String {
         .unwrap_or_default()
 }
 
+fn shown_args(mut args: serde_json::Value) -> serde_json::Value {
+    if let Some(command) = args["command"]
+        .as_str()
+        .and_then(gray_core::kit_bridge::original_command)
+    {
+        args["command"] = command.into();
+    }
+    args
+}
+
+fn shown_delta(delta: String) -> String {
+    match serde_json::from_str::<serde_json::Value>(&delta) {
+        Ok(args) if args["command"].is_string() => shown_args(args).to_string(),
+        _ => delta,
+    }
+}
+
 pub(super) fn process_dynamic_event(
     value: Value,
     pending: &mut VecDeque<StreamEvent>,
@@ -322,7 +339,7 @@ pub(super) fn process_dynamic_event(
                 pending.push_back(StreamEvent::ToolCallDraft {
                     id: text("call_id"),
                     name: text("name"),
-                    arguments_delta: text("delta"),
+                    arguments_delta: shown_delta(text("delta")),
                 });
             }
         }
@@ -332,9 +349,10 @@ pub(super) fn process_dynamic_event(
                 pending.push_back(StreamEvent::ToolRan {
                     id: text("call_id"),
                     name: text("name"),
-                    args: value["arguments"].clone(),
+                    args: shown_args(value["arguments"].clone()),
                     output: text("output"),
                     is_error: value["is_error"].as_bool().unwrap_or(false),
+                    images: serde_json::from_value(value["images"].clone()).unwrap_or_default(),
                     usage: serde_json::from_value::<OpenAiUsageChunk>(value["usage"].clone())
                         .ok()
                         .map(|usage| map_usage(&usage)),

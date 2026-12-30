@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use ratatui::style::Color;
 use serde::{Deserialize, Serialize};
 
-pub const DEFAULT_LEFT: &[&str] = &["model", "effort"];
+pub const DEFAULT_LEFT: &[&str] = &["model", "effort", "cwd"];
 pub const DEFAULT_RIGHT: &[&str] = &["context", "cache", "timer", "work", "status"];
 pub const DEFAULT_SEPARATOR: &str = " ";
 

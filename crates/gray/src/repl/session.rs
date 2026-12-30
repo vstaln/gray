@@ -4,10 +4,6 @@ static EXIT_SESSION: StdMutex<Option<String>> = StdMutex::new(None);
 
 static RESUME_TRAILER: StdMutex<Option<String>> = StdMutex::new(None);
 
-static ACTIVE_EFFORT: StdMutex<Option<String>> = StdMutex::new(None);
-
-static ACTIVE_PROVIDER: StdMutex<String> = StdMutex::new(String::new());
-
 pub(crate) fn wire_prefix_fingerprint(agent: &mut gray_core::Agent, state: &super::SessionState) {
     let path = state
         .store
@@ -62,40 +58,120 @@ pub(crate) fn trim_if_cold(agent: &mut gray_core::Agent, state: &super::SessionS
     }
 }
 
-pub(crate) fn freeze_system_prompt(agent: &mut gray_core::Agent, state: &super::SessionState) {
-    let path = state
-        .store
-        .root_dir()
-        .join(format!("{}.system.json", state.session_id.as_str()));
-    let model = agent.provider_handle().model_id().to_string();
-    let fresh = agent.system_prompt().to_string();
-    let effort = serde_json::json!(
-        ACTIVE_EFFORT
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-    );
-    let provider = ACTIVE_PROVIDER
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone();
-    let saved = std::fs::read_to_string(&path)
+fn choice_path(root: &Path, sid: &str) -> std::path::PathBuf {
+    root.join(format!("{sid}.system.json"))
+}
+
+fn read_choice(path: &Path) -> serde_json::Value {
+    std::fs::read_to_string(path)
         .ok()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-        .filter(|saved| saved["model"].as_str() == Some(model.as_str()))
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn write_choice(path: &Path, choice: &serde_json::Value) {
+    if let Err(e) = std::fs::write(path, choice.to_string()) {
+        log::warn!(target: "gray_repl", "could not save the model of this chat: {e}");
+    }
+}
+
+fn choice_of(agent: &gray_core::Agent, config: &Config) -> serde_json::Value {
+    let provider = agent.provider_handle();
+    let wire = provider.model_id();
+    let model = config.model.as_deref().unwrap_or(wire);
+    let mut choice = serde_json::json!({
+        "model": model,
+        "provider_id": config.provider_id,
+        "base_url": config.base_url,
+        "effort": config.thinking_effort,
+        "fast": config.fast_mode,
+    });
+    if !config.model_parts.is_empty() {
+        choice["parts"] = serde_json::json!(config.model_parts);
+    }
+    if wire != model {
+        choice["wire_model"] = serde_json::json!(wire);
+    }
+    choice
+}
+
+fn same_choice_model(saved: &serde_json::Value, choice: &serde_json::Value) -> bool {
+    (saved["model"] == choice["model"] && saved["parts"] == choice["parts"])
+        || (choice["wire_model"].is_string() && saved["model"] == choice["wire_model"])
+}
+
+pub(crate) fn remember_choice(agent: &gray_core::Agent, config: &Config, sid: &str) {
+    let Some(root) = default_root() else { return };
+    if !root.join(format!("{sid}.jsonl")).exists() {
+        return;
+    }
+    let path = choice_path(&root, sid);
+    let saved = read_choice(&path);
+    let mut choice = choice_of(agent, config);
+    if same_choice_model(&saved, &choice) && saved["system"].is_string() {
+        choice["system"] = saved["system"].clone();
+    }
+    if saved != choice {
+        write_choice(&path, &choice);
+    }
+}
+
+pub(crate) fn adopt_choice(config: &mut Config, root: &Path, sid: &str) -> Result<(), String> {
+    let saved = read_choice(&choice_path(root, sid));
+    let word = |key: &str| saved[key].as_str().filter(|word| !word.is_empty());
+    let Some(model) = word("model") else {
+        return Ok(());
+    };
+    let Some(provider) = word("provider_id").or_else(|| word("base_url")) else {
+        return Ok(());
+    };
+    let parts: crate::setup::variants::Parts = saved
+        .get("parts")
+        .and_then(|value| serde_json::from_value(value.clone()).ok())
         .unwrap_or_default();
-    let frozen = saved["system"].as_str().map(str::to_string);
-    if frozen.is_none() || saved["effort"] != effort || saved["provider_id"] != provider.as_str() {
-        let system = frozen.as_deref().unwrap_or(&fresh);
-        let saved = serde_json::json!({
-            "model": model,
-            "provider_id": provider,
-            "effort": effort,
-            "system": system,
-        });
-        if let Err(e) = std::fs::write(&path, saved.to_string()) {
-            log::warn!(target: "gray_repl", "could not save the session system prompt: {e}");
-        }
+    let serving = match config.uses_plugin_credentials() {
+        true => config.provider_id == provider,
+        false => config.base_url == provider,
+    };
+    let mut picked = config.clone();
+    if !serving {
+        crate::setup::select_cli_provider(&mut picked, provider, Some(model), !parts.is_empty())
+            .map_err(|e| format!("{e:#}"))?;
+    }
+    if !parts.is_empty() {
+        picked.model_parts = parts;
+    } else if serving && picked.model.as_deref() != Some(model) {
+        picked.model_parts.clear();
+    }
+    super::handlers::apply_model_selection_at(
+        &mut picked,
+        model,
+        word("effort"),
+        saved["fast"].as_bool(),
+        None,
+    )?;
+    *config = picked;
+    crate::setup::set_active_model_provider(config);
+    crate::config::export_provider_env(config);
+    Ok(())
+}
+
+pub(crate) fn freeze_system_prompt(
+    agent: &mut gray_core::Agent,
+    state: &super::SessionState,
+    config: &Config,
+) {
+    let path = choice_path(state.store.root_dir(), state.session_id.as_str());
+    let fresh = agent.system_prompt().to_string();
+    let mut choice = choice_of(agent, config);
+    let saved = read_choice(&path);
+    let frozen = saved["system"]
+        .as_str()
+        .filter(|_| same_choice_model(&saved, &choice))
+        .map(str::to_string);
+    choice["system"] = serde_json::json!(frozen.as_deref().unwrap_or(&fresh));
+    if saved != choice {
+        write_choice(&path, &choice);
     }
     let Some(frozen) = frozen else {
         return;
@@ -361,14 +437,15 @@ pub(crate) async fn handle_resume(
             if !model.is_empty() {
                 let before_effort = build_config.thinking_effort.clone();
                 crate::setup::adopt_connection_effort(&mut build_config);
-                let clamped = super::clamp_thinking_to_model_name(&mut build_config, model);
+                let clamped = super::clamp_thinking_to_model(&mut build_config);
                 if build_config.thinking_effort != before_effort {
                     config.thinking_effort = build_config.thinking_effort.clone();
                     *hide_thinking = build_config.reasoning_hidden();
                 }
-                if build_config.fast_mode != config.fast_mode {
-                    config.fast_mode = build_config.fast_mode;
-                }
+                config.model_parts = build_config.model_parts.clone();
+                config.fast_mode = build_config.fast_mode;
+                config.context_window = build_config.context_window;
+                config.compact_at = build_config.compact_at;
                 if let Some((old, new)) = clamped {
                     say(
                         tui,
@@ -385,7 +462,7 @@ pub(crate) async fn handle_resume(
                     {
                         say(tui, &line);
                     }
-                    *totals = SessionTotals::from_entries(&entries, model);
+                    *totals = SessionTotals::from_entries(&entries, model).with_pricing(config);
                     let shared_history = std::sync::Arc::new(
                         entries
                             .into_iter()
@@ -416,6 +493,7 @@ pub(crate) async fn handle_resume(
                                 labels: Some(&tool_labels),
                                 previews: Some(&tool_previews),
                             },
+                            crate::ask::load_asks(sid.as_str()),
                             vec![format!(
                                 "{} Resumed session {} ({n} messages)",
                                 crate::tui::glyph("\u{2b22}", "#"),
@@ -480,7 +558,9 @@ pub(crate) async fn persist_turn_messages(
             latest_usage,
         );
         if state.full_save_pending {
-            if let Err(error) = save_full_history(state, agent.messages()).await {
+            if let Err(error) =
+                save_full_history(state, agent.messages(), agent.replayed_len()).await
+            {
                 crate::profile::queue_profile_warning(error);
             }
             return;
@@ -489,13 +569,21 @@ pub(crate) async fn persist_turn_messages(
             return;
         }
         let new_messages = &agent.messages()[initial_count..];
+        let context_tokens = agent.measured_context_tokens();
         for (i, msg) in new_messages.iter().enumerate() {
             let is_last = i == new_messages.len() - 1;
             let usage = if is_last { latest_usage } else { None };
             let duration = if is_last { duration_ms } else { None };
+            let ctx_tokens = if is_last { context_tokens } else { None };
             if let Err(e) = state
                 .store
-                .append_with_usage_and_duration(&state.session_id, msg, usage, duration)
+                .append_with_usage_duration_and_context(
+                    &state.session_id,
+                    msg,
+                    usage,
+                    duration,
+                    ctx_tokens,
+                )
                 .await
             {
                 use crate::session_store::SessionError;
@@ -503,8 +591,8 @@ pub(crate) async fn persist_turn_messages(
                     &e,
                     SessionError::Io(_) | SessionError::Corrupt { .. } | SessionError::NotFound(_)
                 );
-                let healed =
-                    retryable && repair_and_retry_append(state, msg, usage, duration).await;
+                let healed = retryable
+                    && repair_and_retry_append(state, msg, usage, duration, ctx_tokens).await;
                 if !healed {
                     state.full_save_pending = true;
                     let warning = save_failure_message("session save", &e);
@@ -567,8 +655,6 @@ pub(crate) async fn ensure_session_state(
         crate::stdio::set_session(sid);
     }
     remember_exit_session(session_state.as_ref().map(|s| s.session_id.as_str()));
-    *ACTIVE_EFFORT.lock().unwrap_or_else(|e| e.into_inner()) = config.thinking_effort.clone();
-    *ACTIVE_PROVIDER.lock().unwrap_or_else(|e| e.into_inner()) = config.provider_id.clone();
 }
 
 #[derive(Debug, Default)]
@@ -681,6 +767,11 @@ pub(crate) fn dispatch_agent_event(
 ) {
     let elapsed_ms = || turn_start.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
 
+    match ev {
+        AgentEvent::ToolCallEnd { id, .. } => crate::ask::note_tool_call(id),
+        AgentEvent::ToolResult { id, .. } => crate::ask::finish_tool_call(id),
+        _ => {}
+    }
     match ev {
         AgentEvent::Start
         | AgentEvent::ToolResult { .. }
@@ -881,6 +972,20 @@ pub(crate) fn dispatch_agent_event(
                 }
             }
 
+            AgentEvent::Compacting => {
+                t.flush_markdown();
+                t.end_thinking();
+                t.set_status(Some(crate::composer::COMPACTION_HEADER));
+            }
+
+            AgentEvent::Notice { message } => {
+                t.flush_markdown();
+                t.end_thinking();
+                t.mark_stream_round_boundary();
+                t.push_warning(message);
+                t.set_status(Some("Working"));
+            }
+
             AgentEvent::Compacted {
                 tokens_before,
                 tokens_after,
@@ -893,6 +998,7 @@ pub(crate) fn dispatch_agent_event(
                 t.end_thinking();
                 t.mark_stream_round_boundary();
                 t.reset_cache();
+                t.set_status(Some("Working"));
                 t.push_dim(format!(
                     "↻ compacted {} → {} tok ({} → {} messages){}",
                     crate::repl::fmt_usage(*tokens_before),
@@ -903,23 +1009,30 @@ pub(crate) fn dispatch_agent_event(
                 ));
             }
 
-            AgentEvent::StreamError { details, .. } => {
+            AgentEvent::StreamError { message, details } => {
                 t.flush_markdown();
                 t.end_thinking();
                 t.mark_stream_round_boundary();
                 let quota = details.contains("quota exhausted");
-                t.set_status(Some(if quota {
-                    "Waiting for usage limit"
-                } else {
-                    "Reconnecting"
-                }));
+                let label = match quota {
+                    true => "Waiting for usage limit".to_string(),
+                    false => crate::repl::format::retry_status_label(message),
+                };
+                t.set_status(Some(&label));
                 t.note_cache_reconnect();
 
                 if !quota && !details.is_empty() && !t.outage_shown {
                     t.outage_shown = true;
-                    let details = details.replace('\n', " ");
-                    let trunc = crate::repl::format::truncate_chars(&details, 200);
-                    t.push_warning(&format!("Request failed, retrying — {trunc}"));
+                    let said = crate::repl::format::plain_provider_detail(details);
+                    let trunc = crate::repl::format::truncate_chars(&said, 200);
+                    let eta = crate::repl::format::RETRY_GIVE_UP_SECS;
+                    let stop = match trunc.ends_with(['.', '?', '!']) {
+                        true => "",
+                        false => ".",
+                    };
+                    t.push_warning(&format!(
+                        "Request failed, retrying — {trunc}{stop} Gives up after ~{eta}s."
+                    ));
                 }
             }
 
@@ -937,6 +1050,7 @@ pub(crate) fn dispatch_agent_event(
                 t.end_thinking();
 
                 if usage.total() > 0 {
+                    t.turn_cost = totals.cost_of(usage, model);
                     totals.add(usage, model, Some(ms));
                     t.set_turn_billed(usage.output_tokens);
                 }
@@ -960,12 +1074,18 @@ pub(crate) fn dispatch_agent_event(
         return;
     }
     if !interactive {
+        use std::io::IsTerminal as _;
+        let ansi = std::io::stdout().is_terminal();
         match ev {
             AgentEvent::TextDelta { delta } => {
                 print!("{delta}");
             }
             AgentEvent::ThinkingDelta { delta } => {
-                print!("{THINKING_STYLE}{delta}\x1b[0m");
+                if ansi {
+                    print!("{THINKING_STYLE}{delta}\x1b[0m");
+                } else {
+                    eprint!("{delta}");
+                }
             }
             AgentEvent::ToolCallStart { id, name } => {
                 pending_tools.insert(id.clone(), PendingTool::new(name.clone()));
@@ -1030,11 +1150,22 @@ pub(crate) fn dispatch_agent_event(
             }
             AgentEvent::StreamError { message, details } => {
                 let mark = crate::tui::glyph("⚠", "!");
-                if details.is_empty() {
-                    eprintln!("\n\x1b[2m{mark} {message}\x1b[0m");
+                let message = crate::repl::format::retry_attempt_text(message);
+                let details = crate::repl::format::plain_provider_detail(details);
+                let body = if details.is_empty() {
+                    format!("{mark} {message}")
                 } else {
-                    eprintln!("\n\x1b[2m{mark} {message}\n  {details}\x1b[0m");
+                    format!("{mark} {message}\n  {details}")
+                };
+                if ansi {
+                    eprintln!("\n\x1b[2m{body}\x1b[0m");
+                } else {
+                    eprintln!("\n{body}");
                 }
+            }
+            AgentEvent::Notice { message } => {
+                let mark = crate::tui::glyph("⚠", "!");
+                eprintln!("\n\x1b[2m{mark} {message}\x1b[0m");
             }
             AgentEvent::Compacted {
                 tokens_before,
@@ -1044,14 +1175,19 @@ pub(crate) fn dispatch_agent_event(
                 reason,
                 ..
             } => {
-                eprintln!(
-                    "\n\x1b[2m↻ compacted {} → {} tok ({} → {} messages){}\x1b[0m",
+                let line = format!(
+                    "↻ compacted {} → {} tok ({} → {} messages){}",
                     crate::repl::fmt_usage(*tokens_before),
                     crate::repl::fmt_usage(*tokens_after),
                     messages_before,
                     messages_after,
                     crate::compact::compact_reason_note(*reason)
                 );
+                if ansi {
+                    eprintln!("\n\x1b[2m{line}\x1b[0m");
+                } else {
+                    eprintln!("\n{line}");
+                }
             }
 
             AgentEvent::MessageBoundary => {
@@ -1063,10 +1199,13 @@ pub(crate) fn dispatch_agent_event(
                 *turn_duration_ms = Some(ms);
                 if usage.total() > 0 {
                     totals.add(usage, model, Some(ms));
-                    println!(
-                        "\n\x1b[2m{}\x1b[0m",
-                        turn_footer(usage, model, totals, Some(ms), stream_clock.streamed_ms())
-                    );
+                    let footer =
+                        turn_footer(usage, model, totals, Some(ms), stream_clock.streamed_ms());
+                    if ansi {
+                        println!("\n\x1b[2m{footer}\x1b[0m");
+                    } else {
+                        eprintln!("{footer}");
+                    }
                 }
             }
             _ => {}
@@ -1091,7 +1230,8 @@ pub(crate) async fn persist_compaction_tail(
     }
     ensure_session_state(session_state, config, cwd).await;
     if let Some(state) = session_state {
-        if let Err(warning) = save_full_history(state, agent.messages()).await {
+        if let Err(warning) = save_full_history(state, agent.messages(), agent.replayed_len()).await
+        {
             say(tui, &warning);
         }
     } else {
@@ -1103,6 +1243,7 @@ pub(crate) async fn persist_compaction_tail(
 }
 
 pub(crate) async fn start_over(
+    note: &str,
     agent: Option<&mut Agent>,
     session_state: &mut Option<SessionState>,
     pending_history: &mut std::sync::Arc<Vec<Message>>,
@@ -1115,12 +1256,17 @@ pub(crate) async fn start_over(
     if messages.is_empty() {
         return true;
     }
-    if let Some(state) = session_state
-        && let Err(warning) = save_full_history(state, &[]).await
-    {
-        state.full_save_pending = false;
-        say(tui, &warning);
-        return false;
+    let replayed = agent
+        .as_ref()
+        .map_or(messages.len(), |agent| agent.replayed_len());
+    if let Some(state) = session_state {
+        if state.full_save_pending
+            && let Err(warning) = save_full_history(state, &messages, replayed).await
+        {
+            say(tui, &warning);
+            return false;
+        }
+        state.full_save_pending = true;
     }
     let before = (
         crate::compact::estimate_context_tokens(&messages, None),
@@ -1130,7 +1276,7 @@ pub(crate) async fn start_over(
     if let Some(agent) = agent {
         agent.set_messages(Vec::new());
     }
-    crate::stdio::compacted(before, &[], "asked");
+    crate::stdio::carried_over(before, note);
     if let Some(shared) = tui {
         let mut t = shared.lock().expect("tui lock");
         t.seed_estimate_usage(0);
@@ -1151,11 +1297,15 @@ fn save_failure_message(operation: &str, error: &impl std::fmt::Display) -> Stri
     )
 }
 
-async fn save_full_history(state: &mut SessionState, messages: &[Message]) -> Result<(), String> {
+async fn save_full_history(
+    state: &mut SessionState,
+    messages: &[Message],
+    replayed: usize,
+) -> Result<(), String> {
     state.full_save_pending = true;
     match state
         .store
-        .append_compaction_replacement(&state.session_id, messages)
+        .append_replacement(&state.session_id, messages, replayed)
         .await
     {
         Ok(()) => {
@@ -1174,7 +1324,7 @@ async fn save_full_history(state: &mut SessionState, messages: &[Message]) -> Re
                 if repaired {
                     match state
                         .store
-                        .append_compaction_replacement(&state.session_id, messages)
+                        .append_replacement(&state.session_id, messages, replayed)
                         .await
                     {
                         Ok(()) => {
@@ -1218,13 +1368,20 @@ async fn repair_and_retry_append(
     msg: &Message,
     usage: Option<gray_core::event::Usage>,
     duration_ms: Option<u64>,
+    context_tokens: Option<usize>,
 ) -> bool {
     if !remint_missing_session(state).await {
         return false;
     }
     state
         .store
-        .append_with_usage_and_duration(&state.session_id, msg, usage, duration_ms)
+        .append_with_usage_duration_and_context(
+            &state.session_id,
+            msg,
+            usage,
+            duration_ms,
+            context_tokens,
+        )
         .await
         .is_ok()
 }

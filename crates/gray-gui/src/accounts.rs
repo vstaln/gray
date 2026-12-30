@@ -137,6 +137,22 @@ fn tightest(account: &Value) -> Option<&Value> {
     rows(&account["windows"]).min_by(|a, b| left(a).total_cmp(&left(b)))
 }
 
+fn free_limits(account: &Value, ink: &Ink) -> Vec<Div> {
+    rows(&account["limits"])
+        .filter(|limit| until(&limit["resets_at"]).is_some())
+        .filter_map(|limit| {
+            let back = crate::limits::clock(limit["resets_at"].as_u64()?)?;
+            Some(
+                h_flex()
+                    .min_h(ink.row(24.))
+                    .text_size(ink.size(13.))
+                    .text_color(ink.mute)
+                    .child(format!("{}, back {back}", text_of(limit, "label"))),
+            )
+        })
+        .collect()
+}
+
 fn key(provider: &Value, account: &Value) -> String {
     format!("{}/{}", text_of(provider, "id"), text_of(account, "label"))
 }
@@ -720,7 +736,8 @@ impl Gray {
             let windows = rows(&account["windows"]);
             out = out
                 .child(head)
-                .children(windows.map(|w| self.meter(&of, w, ink, cx)));
+                .children(windows.map(|w| self.meter(&of, w, ink, cx)))
+                .children(free_limits(account, ink));
         }
         Some(out)
     }
@@ -1235,6 +1252,7 @@ impl Gray {
             .border_color(ink.line)
             .child(head)
             .children(rows(&account["windows"]).map(|w| self.meter(&of, w, ink, cx)))
+            .children(free_limits(account, ink))
             .when(
                 !error.is_empty() && account["signed_out"] != true && !waits(account),
                 |s| {
@@ -1390,12 +1408,26 @@ impl Gray {
     }
 
     fn api_keys(&self, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {
-        let keys = self.providers().filter(|p| p["kind"] == "key");
-        let rows: Vec<Div> = keys
-            .map(|p| {
-                let (id, name) = (text_of(p, "id"), text_of(p, "name"));
-                let leave =
-                    (p["removable"] == true).then(|| {
+        let keys: Vec<&Value> = self
+            .providers()
+            .filter(|p| p["connected"] == true && p["kind"] != "plugin")
+            .collect();
+        let titled = keys.iter().all(|p| p["kind"] == "key");
+        let rows: Vec<Div> =
+            keys.into_iter()
+                .map(|p| {
+                    let (id, name) = (text_of(p, "id"), text_of(p, "name"));
+                    let retry = p["models"].as_array().is_some_and(Vec::is_empty).then(|| {
+                        let act = Act::RefreshModels(id.clone());
+                        Button::new(SharedString::from(format!("retry-{id}")))
+                            .ghost()
+                            .small()
+                            .label("Retry loading models")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.act(act.clone(), window, cx)
+                            }))
+                    });
+                    let leave = (p["removable"] == true).then(|| {
                         let act = Act::Disconnect(id.clone());
                         Button::new(SharedString::from(format!("key-{id}")))
                             .ghost()
@@ -1406,14 +1438,15 @@ impl Gray {
                                 this.act(act.clone(), window, cx)
                             }))
                     });
-                let title = h_flex()
-                    .gap(px(10.))
-                    .child(brands::logo(brands::provider(&id, &name), 18., ink))
-                    .child(name);
-                headed(title, h_flex().children(leave), ink)
-            })
-            .collect();
-        (!rows.is_empty()).then(|| v_flex().child(section("API keys", ink)).children(rows))
+                    let title = h_flex()
+                        .gap(px(10.))
+                        .child(brands::logo(brands::provider(&id, &name), 18., ink))
+                        .child(name);
+                    headed(title, h_flex().children(retry).children(leave), ink)
+                })
+                .collect();
+        let title = if titled { "API keys" } else { "Providers" };
+        (!rows.is_empty()).then(|| v_flex().child(section(title, ink)).children(rows))
     }
 
     pub fn accounts_tab(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
@@ -1424,21 +1457,21 @@ impl Gray {
             out = out.children(group);
             hidden += more;
         }
-        out = out.when(!self.accounts.list.is_empty(), |s| {
+        let keys = self.api_keys(ink, cx);
+        let empty = self.accounts.list.is_empty() && keys.is_none();
+        out = out.children(self.reveal(hidden, ink, cx)).children(keys);
+        out = out.when(self.has_offers() || !empty, |s| {
             s.child(
                 h_flex().pt(ink.gap(28.)).child(
                     Button::new("accounts-provider")
                         .icon(GIcon::Plus)
-                        .label("Connect another provider")
+                        .label("Add provider")
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.act(Act::Account(Account::Provider), window, cx)
                         })),
                 ),
             )
         });
-        out = out
-            .children(self.reveal(hidden, ink, cx))
-            .children(self.api_keys(ink, cx));
         if let Some(trouble) = &self.accounts.trouble {
             return out.child(
                 div()
@@ -1454,7 +1487,7 @@ impl Gray {
                     }),
             );
         }
-        out.when(self.accounts.list.is_empty(), |s| {
+        out.when(empty, |s| {
             s.child(nothing(self.no_accounts(), ink))
                 .when(!self.accounts.loading, |s| {
                     s.child(crate::settings::browse(cx))
@@ -1466,7 +1499,7 @@ impl Gray {
     fn no_accounts(&self) -> &'static str {
         match self.accounts.loading {
             true => "Loading accounts",
-            false => "No accounts yet. Install a subscription plugin to add one.",
+            false => "No accounts yet",
         }
     }
 }

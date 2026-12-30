@@ -89,7 +89,11 @@ impl Request {
                 "`requests`",
                 "take queued inputs back by the ids that sent them; `removed` lists the ones not used yet",
             ),
-            Request::Interrupt => ("interrupt", "—", "cancel the running turn, as SIGINT does"),
+            Request::Interrupt => (
+                "interrupt",
+                "`steer?`",
+                "cancel the running turn, as SIGINT does; optional `steer` is the id of a queued plain-text input and cancels only while that input is still queued",
+            ),
             Request::Approve => (
                 "approve",
                 "`ask_id`, `answers`",
@@ -98,8 +102,8 @@ impl Request {
             Request::ListCommands => ("list_commands", "—", "builtin registry + plugin commands"),
             Request::ListModels => (
                 "list_models",
-                "`live?`",
-                "the catalog schema of `gray --dump-models`, with this session's effort levels",
+                "`live?`, `provider?`",
+                "the full catalog with this session's effort levels. With `live`, set `provider` to refresh only that provider",
             ),
             Request::Connect => (
                 "connect",
@@ -113,8 +117,8 @@ impl Request {
             ),
             Request::SetModel => (
                 "set_model",
-                "`provider?`, `model?`, `effort?`, `fast?`",
-                "`/models` semantics, incl. variant suffixes and clamping; at least one field. `fast` is saved as the default, like `effort`",
+                "`provider?`, `model?`, `parts?`, `effort?`, `fast?`",
+                "`/models` semantics, incl. variant suffixes and clamping; at least one field. `parts` is `{<slot>: <option>}` for a model made of several, such as Fusion; `hello` and `status` list the choices in `composite`. `fast` is saved as the default, like `effort`",
             ),
             Request::Status => (
                 "status",
@@ -214,6 +218,7 @@ pub(crate) enum Event {
     Usage,
     TurnUsage,
     Statuses,
+    Ghost,
     Cache,
     Steered,
     Compacting,
@@ -230,7 +235,7 @@ pub(crate) enum Event {
 }
 
 impl Event {
-    const ALL: [Event; 25] = [
+    const ALL: [Event; 26] = [
         Event::Hello,
         Event::TurnStart,
         Event::Text,
@@ -243,6 +248,7 @@ impl Event {
         Event::Usage,
         Event::TurnUsage,
         Event::Statuses,
+        Event::Ghost,
         Event::Cache,
         Event::Steered,
         Event::Compacting,
@@ -266,7 +272,7 @@ impl Event {
         match self {
             Event::Hello => (
                 "hello",
-                "`gray_version`, `cwd`, `model`, `effort`, `provider_id`, `base_url`, `unconfigured`, `context_window` (always the first row)",
+                "`gray_version`, `cwd`, `model`, `effort`, `provider_id`, `base_url`, `unconfigured`, `context_window`, `limits_key` (always the first row)",
             ),
             Event::TurnStart => (
                 "turn_start",
@@ -277,7 +283,7 @@ impl Event {
             Event::ToolStart => ("tool_start", "`id`, `name`"),
             Event::ToolProgress => (
                 "tool_progress",
-                "`id`, `name`, `args_so_far` (~4K; not repeated once it is cut)",
+                "`id`, `name`, `args_so_far` (first ~128K chars; large drafts are throttled)",
             ),
             Event::ToolCall => ("tool_call", "`id`, `name`, `args`"),
             Event::ToolOutput => (
@@ -297,11 +303,18 @@ impl Event {
                 "statuses",
                 "`statuses` = `{key: text}`, what plugins put in the status line; sent when one changes",
             ),
+            Event::Ghost => (
+                "ghost",
+                "`text`, a plugin's guess at the next prompt, to offer while the input is empty; empty text withdraws it; stale once a turn starts",
+            ),
             Event::Cache => (
                 "cache",
                 "`cache_left_ms`; sent when a plugin renewed the idle prompt cache",
             ),
-            Event::Steered => ("steered", "`text`, `items` (the text as `history` items)"),
+            Event::Steered => (
+                "steered",
+                "`text`, `items` (the text and pictures as `history` items)",
+            ),
             Event::Compacting => (
                 "compacting",
                 "earlier messages are being summarized; ends with `compacted` or `compact_skipped`",

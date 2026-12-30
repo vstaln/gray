@@ -8,6 +8,13 @@ fn slot() -> std::sync::MutexGuard<'static, Option<String>> {
 
 pub(crate) fn set(text: &str) {
     let text = text.trim();
+    if crate::stdio::is_active() {
+        crate::stdio::events::emit(
+            crate::stdio::protocol::Event::Ghost,
+            serde_json::json!({"text": text, "req": null, "turn_id": null}),
+        );
+        return;
+    }
     *slot() = (!text.is_empty()).then(|| text.to_string());
     crate::host::request_wake();
 }

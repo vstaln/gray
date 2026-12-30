@@ -7,6 +7,7 @@ use serde_json::Value;
 const VERSION: u32 = 1;
 const KEEP_SECS: i64 = 30 * 86_400;
 const LIMIT_UNKNOWN_RESET_SECS: i64 = 6 * 3_600;
+const FREE: &str = "-free";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Window {
@@ -172,7 +173,7 @@ pub(crate) fn record_usage(provider: &str, accounts: &Value) {
     }
     if !reported.is_empty() {
         windows.retain(|w| {
-            if w.provider != provider {
+            if w.provider != provider || free_until(w).is_some_and(|(_, at)| at > now) {
                 return true;
             }
             match reported.iter().find(|(account, _)| *account == w.account) {
@@ -259,6 +260,32 @@ fn window_token(message: &str) -> Option<String> {
     plain.then_some(token)
 }
 
+pub(crate) fn is_free_limit(message: &str) -> bool {
+    window_token(message).is_some_and(|token| token.ends_with(FREE))
+}
+
+fn free_until(window: &Window) -> Option<(&str, i64)> {
+    if window.account.is_some() || window.last_seen_pct.is_some() {
+        return None;
+    }
+    Some((window.window.strip_suffix(FREE)?, window.resets_at?))
+}
+
+pub(crate) fn free_limits(provider: &str) -> Vec<(String, i64)> {
+    let provider = provider_key(provider);
+    let now = now();
+    load()
+        .iter()
+        .filter(|w| w.provider == provider)
+        .filter_map(free_until)
+        .filter(|(_, at)| *at > now)
+        .map(|(model, at)| {
+            let name = crate::setup::friendly_model_name(model);
+            (format!("{name} free limit"), at)
+        })
+        .collect()
+}
+
 fn window_of(message: &str) -> String {
     window_token(message).unwrap_or_else(|| "quota".to_string())
 }
@@ -275,6 +302,7 @@ pub(crate) fn for_row(provider: &str, account: Option<&str>, serving: bool) -> V
     let live: Vec<Window> = load()
         .into_iter()
         .filter(|w| w.provider == provider && now - w.seen_at < KEEP_SECS)
+        .filter(|w| free_until(w).is_none())
         .collect();
     let mut rows: Vec<Window> = live
         .iter()

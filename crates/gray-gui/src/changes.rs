@@ -20,6 +20,8 @@ use crate::projects::{self, Repo};
 use crate::theme::{ink, px};
 use crate::{flash, remote, worktree};
 
+pub const NUMBERED: f32 = 520.;
+
 pub struct Note {
     path: String,
     lines: String,
@@ -63,6 +65,8 @@ pub struct Review {
     pub turn: bool,
     draft: Option<Draft>,
     stale: bool,
+    pub reading: Option<usize>,
+    fresh: bool,
     seen: Option<u64>,
     none: Option<(usize, bool, PathBuf)>,
     over: Option<DiffLinePosition>,
@@ -169,6 +173,12 @@ impl Gray {
         let conv = self.conv_at(0);
         let (key, cwd, turn) = (conv.key, conv.cwd.clone(), self.review.turn);
         let tree = conv.tree.clone();
+        let edited: Vec<PathBuf> = conv
+            .turns
+            .iter()
+            .flat_map(|t| t.edits())
+            .map(|path| cwd.join(path))
+            .collect();
         let picked = self.review.picked.clone();
         let project = worktree::project_of(&cwd);
         let shown = self.pane == Some("changes");
@@ -182,7 +192,7 @@ impl Gray {
             let (repos, added) = match far {
                 true => Default::default(),
                 false => (
-                    projects::repos(&cwd, &project, shown),
+                    projects::repos(&cwd, &project, &edited, shown),
                     projects::extras(&project),
                 ),
             };
@@ -242,7 +252,12 @@ impl Gray {
                 }
                 let none = files.is_empty();
                 this.review.none = none.then(|| (key, turn, this.conv_at(0).cwd.clone()));
+                this.review.fresh = false;
                 if this.review.seen == Some(seen) && this.changes.is_some() {
+                    return;
+                }
+                if this.review.reading == Some(key) && this.changes.is_some() && !none {
+                    this.review.fresh = true;
                     return;
                 }
                 this.review.seen = Some(seen);
@@ -269,7 +284,15 @@ impl Gray {
         let answered = self.review.none.as_ref().is_some_and(|(key, turn, cwd)| {
             *key == conv.key && *turn == self.review.turn && *cwd == conv.cwd
         });
-        if answered { "No changes" } else { "" }
+        let far = remote::far(&conv.cwd);
+        match (answered, self.review.turn) {
+            (false, _) => "",
+            _ if !far && self.review.repos.is_empty() => {
+                "This folder is not a git project, so there are no changes to show."
+            }
+            (true, true) => "No changes this turn",
+            (true, false) => "No uncommitted changes",
+        }
     }
 
     pub fn scope(&mut self, turn: bool, cx: &mut Context<Self>) {
@@ -280,6 +303,7 @@ impl Gray {
                 self.changes = None;
             }
             self.review.turn = turn;
+            self.review.reading = None;
             self.review.desk = None;
             self.review.asking = None;
             self.refresh_changes(cx);
@@ -469,7 +493,7 @@ impl Gray {
         self.sync(cx);
     }
 
-    pub fn changes_title(&self, cx: &mut Context<Self>) -> Div {
+    pub fn changes_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
         let ink = ink(cx);
         let tab = |id: &'static str, title: &'static str, turn: bool, cx: &mut Context<Self>| {
             let on = self.review.turn == turn;
@@ -492,18 +516,38 @@ impl Gray {
             .turns
             .last()
             .is_some_and(|t| t.changed() > 0);
-        if !many && !edited && !self.review.turn && !self.no_changes().is_empty() {
-            return div();
+        let fresh = self.review.fresh && self.review.reading == Some(self.talks[0].key);
+        let turns = own && (edited || self.review.turn);
+        if first.is_none() && last.is_none() && !turns && !fresh {
+            return None;
         }
-        h_flex()
-            .min_w_0()
-            .justify_end()
-            .text_size(ink.size(13.))
-            .gap(px(14.))
-            .children(first)
-            .child(tab("scope-all", "Uncommitted", false, cx))
-            .when(own, |s| s.child(tab("scope-turn", "This turn", true, cx)))
-            .children(last)
+        Some(
+            h_flex()
+                .flex_none()
+                .min_w_0()
+                .px(px(20.))
+                .py(px(4.))
+                .gap(px(14.))
+                .border_b_1()
+                .border_color(ink.line)
+                .text_size(ink.size(12.))
+                .children(first)
+                .child(tab("scope-all", "Uncommitted", false, cx))
+                .when(turns, |s| s.child(tab("scope-turn", "This turn", true, cx)))
+                .children(last)
+                .when(fresh, |s| {
+                    s.child(div().flex_1()).child(
+                        Button::new("changes-fresh")
+                            .ghost()
+                            .xsmall()
+                            .label("Show new changes")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.review.reading = None;
+                                this.refresh_changes(cx);
+                            })),
+                    )
+                }),
+        )
     }
 
     pub fn changes_body(
@@ -540,8 +584,9 @@ impl Gray {
         let controls = self.controls(cx);
         let (size, small) = (ink.size(14.), ink.size(12.));
         let diff = Diff::new(&state)
+            .line_number(self.pane_width >= NUMBERED)
+            .hunk_separator(DiffHunkSeparator::LineInfo)
             .soft_wrap(true)
-            .hunk_separator(DiffHunkSeparator::Simple)
             .border_0()
             .bg(transparent_black())
             .on_line_click(move |at, _, window, cx| {
@@ -559,8 +604,8 @@ impl Gray {
                 let cut = path.rfind('/').map_or(0, |at| at + 1);
                 let moved = file.original_path().filter(|old| *old != path);
                 let folder = match moved {
-                    Some(old) => format!("{old} → {}", &path[..cut]),
-                    None => path[..cut].to_string(),
+                    Some(old) => format!("from {old}"),
+                    None => path[..cut].trim_end_matches('/').to_string(),
                 };
                 let status = match file.status() {
                     DiffFileStatus::Added => "Added",
@@ -579,18 +624,40 @@ impl Gray {
                             .id("diff-path")
                             .flex_1()
                             .min_w_0()
-                            .font_weight(FontWeight::MEDIUM)
+                            .gap(px(8.))
                             .tooltip(crate::view::whole(path.to_string()))
-                            .child(div().min_w_0().truncate().child(folder))
                             .child(
                                 div()
                                     .flex_none()
                                     .max_w_full()
                                     .truncate()
+                                    .font_weight(FontWeight::MEDIUM)
                                     .child(path[cut..].to_string()),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(small)
+                                    .text_color(ink.mute)
+                                    .child(folder),
                             ),
                     )
-                    .child(quiet().child(format!("+{} −{}", file.additions(), file.deletions())))
+                    .child(
+                        h_flex()
+                            .flex_none()
+                            .gap(px(6.))
+                            .text_size(small)
+                            .when(file.additions() > 0, |s| {
+                                let count = format!("+{}", file.additions());
+                                s.child(div().text_color(ink.add).child(count))
+                            })
+                            .when(file.deletions() > 0, |s| {
+                                let count = format!("−{}", file.deletions());
+                                s.child(div().text_color(ink.del).child(count))
+                            }),
+                    )
                     .when(!status.is_empty(), |s| s.child(quiet().child(status)))
                     .child(controls(file, window, cx))
             })
@@ -635,7 +702,11 @@ impl Gray {
         div()
             .flex_1()
             .min_h_0()
+            .on_scroll_wheel(cx.listener(|this, _, _, _| {
+                this.review.reading = Some(this.talks[0].key);
+            }))
             .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _, _| {
+                this.review.reading = Some(this.talks[0].key);
                 let left = ev.button == MouseButton::Left;
                 this.review.from = this.review.over.clone().filter(|_| left);
             }))
@@ -885,6 +956,7 @@ impl Gray {
     }
 
     fn work(&mut self, work: Work, window: &mut Window, cx: &mut Context<Self>) {
+        self.review.reading = None;
         let dir = self.repo_dir();
         if remote::far(&dir) {
             return complain(remote::NOT_YET.into(), window, cx);

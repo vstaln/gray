@@ -475,6 +475,24 @@ fn request_restart(params: &serde_json::Value) -> serde_json::Value {
     serde_json::json!({"ok": true})
 }
 
+pub(crate) fn request_cwd(dir: std::path::PathBuf) -> Result<(), String> {
+    if !REPL_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err("no interactive session to move".to_string());
+    }
+    if FOLDER_PINNED.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err("this session cannot change folder".to_string());
+    }
+    if !dir.is_absolute() || !dir.is_dir() {
+        return Err(format!("not a directory: {}", dir.display()));
+    }
+    *RESTART.lock().unwrap_or_else(|e| e.into_inner()) = Some(Restart {
+        resume: true,
+        cwd: Some(dir),
+    });
+    request_wake();
+    Ok(())
+}
+
 fn session_kind(origin: Option<&str>) -> &'static str {
     match origin {
         None => "tui",

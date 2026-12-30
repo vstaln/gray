@@ -151,6 +151,12 @@ pub(crate) fn restore_handoff(tui: &mut crate::composer::Tui) {
 }
 
 pub(crate) async fn handle_restart(tui: &TuiOpt) {
+    if crate::stdio::is_active() {
+        return super::say_err(
+            None,
+            "this chat is run by another program, so restart Gray from there",
+        );
+    }
     restart_with(tui, true, None).await;
 }
 
@@ -328,7 +334,7 @@ async fn restart_gateway() -> GatewayRestart {
     if text.contains("no service installed")
         || text.contains("not running")
         || text.contains("no supervisor detected")
-        || text.contains("is provided by the gateway plugin")
+        || text.contains("needs the gateway plugin, which is not installed")
     {
         return GatewayRestart::NotRunning;
     }

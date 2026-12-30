@@ -19,7 +19,10 @@ pub trait ElementExt: ParentElement + Sized {
     {
         self.child(
             canvas(
-                move |bounds, window, cx| callback(bounds, window, cx),
+                move |bounds, window, cx| {
+                    crate::tooltip::mark_trigger_painted(bounds, window, cx);
+                    callback(bounds, window, cx)
+                },
                 |_, _, _, _| {},
             )
             .absolute()

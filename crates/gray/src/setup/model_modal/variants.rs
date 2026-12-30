@@ -104,15 +104,24 @@ pub(crate) fn wire_model_for(config: &Config) -> Option<String> {
     let rows = canonical_model_rows(config);
     let scope = super::super::variants::models_scope(config);
     let fast = config.fast_mode == Some(true);
-    if let Some(shape) = super::super::variants::row_shape(&scope, model)
-        && !shape.variants.is_empty()
-    {
-        let parts = selection_parts(&shape, &config.model_parts);
-        let effort = config.thinking_effort.as_deref();
-        return Some(
-            super::super::variants::resolve_variant(&shape.variants, effort, fast, &parts)
-                .map_or_else(|| model.to_string(), |v| v.id.clone()),
-        );
+    if let Some(shape) = super::super::variants::row_shape(&scope, model) {
+        if shape.is_unconstrained() {
+            let parts = selection_parts(&shape, &config.model_parts);
+            if let Some(own) = shape.own_model(&parts) {
+                let mut inner = config.clone();
+                inner.model = Some(own.to_string());
+                inner.model_parts.clear();
+                return wire_model_for(&inner);
+            }
+        }
+        if !shape.variants.is_empty() {
+            let parts = selection_parts(&shape, &config.model_parts);
+            let effort = config.thinking_effort.as_deref();
+            return Some(
+                super::super::variants::resolve_variant(&shape.variants, effort, fast, &parts)
+                    .map_or_else(|| model.to_string(), |v| v.id.clone()),
+            );
+        }
     }
     if fast && let Some(id) = compose_fast_model(model, config.thinking_effort.as_deref(), &rows) {
         return Some(id);
@@ -162,7 +171,7 @@ pub(super) fn load_provider_names(config: &Config) -> Vec<(String, String)> {
     super::super::context::load_provider_model_list(&list_key)
 }
 
-pub(super) fn variant_owner(
+pub(crate) fn variant_owner(
     scope: &str,
     wire: &str,
     known: &[(String, String)],
@@ -188,10 +197,10 @@ pub(super) fn variant_owner(
     })
 }
 
-pub(super) struct ModelVariantRef {
-    pub(super) effort: Option<String>,
-    pub(super) fast: bool,
-    pub(super) parts: super::super::variants::Parts,
+pub(crate) struct ModelVariantRef {
+    pub(crate) effort: Option<String>,
+    pub(crate) fast: bool,
+    pub(crate) parts: super::super::variants::Parts,
 }
 
 pub(crate) fn effort_chip(eff: &str, config: &Config) -> String {
@@ -258,7 +267,7 @@ pub(crate) fn canonicalize_effort_variant(
                     saved.remember_effort(&key, e);
                 }
                 saved.remember_parts(&key, &v.parts);
-                saved.fast_mode = config.fast_mode;
+                saved.remember_fast(&key, v.fast);
                 if let Err(e) = save_saved_config_at(&path, &saved) {
                     log::warn!("cannot save {} ({e:#})", path.display());
                 }
@@ -291,7 +300,7 @@ pub(crate) fn canonicalize_effort_variant(
             }
             saved.thinking_effort = config.thinking_effort.clone();
             if fast {
-                saved.fast_mode = Some(true);
+                saved.remember_fast(&crate::setup::context::limits_key(config), true);
             }
             if let Err(e) = save_saved_config_at(&path, &saved) {
                 log::warn!("cannot save {} ({e:#})", path.display());

@@ -6,6 +6,7 @@ use gpui_kit::*;
 
 use crate::app::Gray;
 use crate::icons::GIcon;
+use crate::motion;
 use crate::theme::{ink, px};
 
 const SHOWN: Duration = Duration::from_millis(1500);
@@ -32,7 +33,7 @@ impl Render for Flash {
             .flex()
             .justify_center()
             .children(self.text.clone().map(|text| {
-                h_flex()
+                let toast = h_flex()
                     .gap(px(6.))
                     .px(px(10.))
                     .h(ink.size(28.))
@@ -43,7 +44,8 @@ impl Render for Flash {
                     .text_size(ink.size(13.))
                     .text_color(ink.text)
                     .child(Icon::new(GIcon::Check).size(px(14.)))
-                    .child(text)
+                    .child(text);
+                motion::risen("flash-in", toast, ink.moves)
             }))
     }
 }

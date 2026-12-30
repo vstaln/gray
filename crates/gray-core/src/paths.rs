@@ -115,21 +115,24 @@ fn media_extension(media_type: &str) -> &'static str {
     }
 }
 
-pub fn read_text(path: &std::path::Path) -> std::io::Result<String> {
-    let bytes = std::fs::read(path)?;
+pub fn decode_text(bytes: &[u8]) -> std::io::Result<String> {
     let wide = |unit: fn([u8; 2]) -> u16| {
         let units: Vec<u16> = bytes[2..].as_chunks().0.iter().map(|c| unit(*c)).collect();
         String::from_utf16(&units).map_err(std::io::Error::other)
     };
-    match bytes.as_slice() {
+    match bytes {
         [0xff, 0xfe, ..] => wide(u16::from_le_bytes),
         [0xfe, 0xff, ..] => wide(u16::from_be_bytes),
         [0xef, 0xbb, 0xbf, rest @ ..] => {
             String::from_utf8(rest.to_vec()).map_err(std::io::Error::other)
         }
-        _ => String::from_utf8(bytes)
+        _ => String::from_utf8(bytes.to_vec())
             .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "not UTF-8 text")),
     }
+}
+
+pub fn read_text(path: &std::path::Path) -> std::io::Result<String> {
+    decode_text(&std::fs::read(path)?)
 }
 
 pub fn expand_shell_path(raw: &str) -> Option<PathBuf> {

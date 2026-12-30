@@ -120,6 +120,31 @@ fn render_input_row(frame: &mut Frame, inner: Rect, content: Line, colors: &Conn
     );
 }
 
+pub(crate) struct SelectingList {
+    pub primary: usize,
+    pub show_all: bool,
+    pub welcome: bool,
+}
+
+fn wrap_words(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut lines: Vec<String> = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > width {
+            lines.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_selecting(
     frame: &mut Frame,
@@ -131,20 +156,46 @@ pub(crate) fn render_selecting(
     config: &Config,
     auth: &std::collections::BTreeMap<String, catalog::AuthEntry>,
     colors: &ConnectColors,
+    list: SelectingList,
 ) {
-    let filtered: Vec<&ConnectItem> = all_items
-        .iter()
-        .filter(|item| {
-            let f = filter.to_lowercase();
-            f.is_empty()
-                || item.name.to_lowercase().contains(&f)
-                || item.id.to_lowercase().contains(&f)
-                || item.sublabel.to_lowercase().contains(&f)
-        })
-        .collect();
-    let inner = centered_dialog(frame, area, 68, 18, 42, 10, colors);
+    let theme = crate::theme::theme();
+    let filtered =
+        super::catalog::visible_connect_items(all_items, filter, list.show_all, list.primary);
+    let width = 68u16
+        .min(area.width.saturating_sub(4))
+        .max(42)
+        .min(area.width);
+    let welcome_lines: Vec<String> = if list.welcome {
+        let mut lines = vec![super::WELCOME_HEADLINE.to_string()];
+        lines.extend(wrap_words(
+            super::WELCOME_TAGLINE,
+            width.saturating_sub(6) as usize,
+        ));
+        lines
+    } else {
+        Vec::new()
+    };
+    let room = area.height.saturating_sub(2).max(10).min(area.height);
+    let cap = room.saturating_sub(18).min(room.saturating_sub(7)) as usize;
+    let welcome_rows = welcome_lines.len().min(cap);
+    let inner = centered_dialog(frame, area, width, 18 + welcome_rows as u16, 42, 10, colors);
 
     render_header_esc(frame, inner, "Connect a provider", colors);
+
+    for (i, line) in welcome_lines.iter().take(welcome_rows).enumerate() {
+        let style = if i == 0 {
+            Style::default()
+                .fg(theme.text_bright)
+                .add_modifier(Modifier::BOLD)
+                .bg(colors.box_bg)
+        } else {
+            Style::default().fg(colors.text_dim).bg(colors.box_bg)
+        };
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(line.clone(), style))),
+            Rect::new(inner.x, inner.y + 2 + i as u16, inner.width, 1),
+        );
+    }
 
     let search_line = if filter.is_empty() {
         Line::from(vec![
@@ -156,10 +207,8 @@ pub(crate) fn render_selecting(
                     .bg(colors.box_bg),
             ),
             Span::styled(
-                "Type to filter providers...",
-                Style::default()
-                    .fg(crate::theme::theme().text_dim)
-                    .bg(colors.box_bg),
+                "type to filter",
+                Style::default().fg(theme.text_dim).bg(colors.box_bg),
             ),
         ])
     } else {
@@ -174,7 +223,7 @@ pub(crate) fn render_selecting(
             Span::styled(
                 filter,
                 Style::default()
-                    .fg(crate::theme::theme().text_bright)
+                    .fg(theme.text_bright)
                     .add_modifier(Modifier::BOLD)
                     .bg(colors.box_bg),
             ),
@@ -188,9 +237,25 @@ pub(crate) fn render_selecting(
         Paragraph::new(search_line),
         Rect::new(inner.x, inner.y + 1, inner.width, 1),
     );
+    if !filtered.is_empty() {
+        let position = format!(
+            "{}/{}",
+            sel.min(filtered.len().saturating_sub(1)) + 1,
+            filtered.len()
+        );
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                position,
+                Style::default().fg(colors.text_dim).bg(colors.box_bg),
+            )))
+            .alignment(ratatui::layout::Alignment::Right),
+            Rect::new(inner.x, inner.y + 1, inner.width, 1),
+        );
+    }
 
-    let list_y = inner.y + 3;
-    let list_h = inner.height.saturating_sub(4) as usize;
+    let head_rows = 1 + welcome_rows;
+    let list_y = inner.y + 2 + head_rows as u16;
+    let list_h = (inner.height as usize).saturating_sub(3 + head_rows);
     let mut rows = Vec::new();
     for (idx, item) in filtered.iter().enumerate() {
         rows.push(Some(idx));
@@ -216,6 +281,7 @@ pub(crate) fn render_selecting(
         } else if selected_row >= *scroll_top + list_h {
             *scroll_top = selected_row.saturating_sub(list_h.saturating_sub(1));
         }
+        *scroll_top = (*scroll_top).min(rows.len().saturating_sub(list_h));
 
         for (r, row) in rows.iter().skip(*scroll_top).take(list_h).enumerate() {
             let Some(idx) = *row else {
@@ -252,7 +318,7 @@ pub(crate) fn render_selecting(
                 Line::from(Span::styled(
                     full_row_str,
                     Style::default()
-                        .fg(crate::theme::theme().on_selection)
+                        .fg(theme.on_selection)
                         .bg(colors.accent_peach)
                         .add_modifier(Modifier::BOLD),
                 ))
@@ -261,7 +327,7 @@ pub(crate) fn render_selecting(
                     Span::styled(
                         " ✓ ",
                         Style::default()
-                            .fg(crate::theme::theme().success)
+                            .fg(theme.success)
                             .add_modifier(Modifier::BOLD)
                             .bg(colors.box_bg),
                     )
@@ -271,16 +337,12 @@ pub(crate) fn render_selecting(
                 let name_span = Span::styled(
                     &item.name,
                     Style::default()
-                        .fg(crate::theme::theme().text_bright)
+                        .fg(theme.text_bright)
                         .add_modifier(Modifier::BOLD)
                         .bg(colors.box_bg),
                 );
-                let sub_span = Span::styled(
-                    sub,
-                    Style::default()
-                        .fg(crate::theme::theme().text_dim)
-                        .bg(colors.box_bg),
-                );
+                let sub_span =
+                    Span::styled(sub, Style::default().fg(theme.text_dim).bg(colors.box_bg));
                 let pad_span = Span::styled(" ".repeat(fill), Style::default().bg(colors.box_bg));
                 Line::from(vec![check_span, name_span, sub_span, pad_span])
             };
@@ -292,32 +354,34 @@ pub(crate) fn render_selecting(
         }
     }
 
-    let mut footer_spans =
-        footer_key_spans(&[("↑↓ ", "navigate    "), ("enter ", "select")], colors);
-
-    if filtered
+    let tab_label = if list.show_all || !filter.is_empty() {
+        "common".to_string()
+    } else {
+        format!("all {}", all_items.len().saturating_sub(list.primary))
+    };
+    let removable = filtered
         .get(sel.min(filtered.len().saturating_sub(1)))
-        .is_some_and(|item| super::connect::is_removable(item, config, auth))
-    {
-        footer_spans.extend([
-            Span::styled(
-                "    ",
-                Style::default().fg(colors.text_dim).bg(colors.box_bg),
-            ),
-            Span::styled(
-                "shift+enter ",
-                Style::default()
-                    .fg(crate::theme::theme().text_bright)
-                    .add_modifier(Modifier::BOLD)
-                    .bg(colors.box_bg),
-            ),
-            Span::styled(
-                "remove",
-                Style::default().fg(colors.text_dim).bg(colors.box_bg),
-            ),
-        ]);
+        .is_some_and(|item| super::connect::is_removable(item, config, auth));
+    let mut keys: Vec<(&str, &str, bool)> = vec![
+        ("↑↓", "navigate", true),
+        ("pgup/pgdn", "page", true),
+        ("enter", "select", true),
+    ];
+    if filter.is_empty() {
+        keys.push(("tab", tab_label.as_str(), true));
     }
-    render_footer(frame, inner, footer_spans);
+    if removable {
+        keys.push(("shift+enter", "remove", true));
+    }
+    let footer = crate::repl::picker::key_hints(
+        keys,
+        &["shift+enter", "pgup/pgdn", "tab"],
+        inner.width as usize,
+    );
+    frame.render_widget(
+        Paragraph::new(footer),
+        Rect::new(inner.x, inner.y + inner.height - 1, inner.width, 1),
+    );
 }
 
 pub(crate) fn render_confirm_remove(

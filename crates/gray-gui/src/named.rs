@@ -21,6 +21,7 @@ use crate::browser;
 use crate::flash;
 use crate::icons::GIcon;
 use crate::math;
+use crate::motion;
 use crate::remote;
 use crate::stage;
 use crate::theme::{Ink, ink};
@@ -244,11 +245,15 @@ pub struct Asked {
 }
 
 impl Asked {
-    pub fn draw(&self) -> Deferred {
+    pub fn draw(&self, moves: bool) -> Deferred {
         let menu = anchored()
             .position(self.at)
             .snap_to_window_with_margin(gpui_kit::px(8.))
-            .child(self.menu.clone());
+            .child(motion::risen(
+                "asked-in",
+                div().child(self.menu.clone()),
+                moves,
+            ));
         deferred(menu).with_priority(2)
     }
 }

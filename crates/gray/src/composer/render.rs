@@ -28,7 +28,7 @@ impl Replay {
         }
     }
 
-    fn format(entry: &TranscriptEntry, w: usize, screen_h: u16) -> Self {
+    fn format(entry: &TranscriptEntry, w: usize, screen_h: u16, hide_thinking: bool) -> Self {
         match entry {
             TranscriptEntry::Welcome => Self::Welcome(build_welcome_lines(w)),
             TranscriptEntry::UserPrompt(text, attached) => {
@@ -62,10 +62,11 @@ impl Replay {
                 Self::Styled(lines, hyperlinks)
             }
             TranscriptEntry::ThinkingRun(text) => Self::Rows(
-                crate::composer::transcript::thinking_run_rows(
+                crate::composer::transcript::thinking_block_rows(
                     text,
                     crate::composer::transcript::prose_width(w),
                     false,
+                    hide_thinking,
                 ),
                 Vec::new(),
                 crate::theme::theme().window_bg,
@@ -202,6 +203,11 @@ impl Tui {
         self.atomic(|t| t.reflow_on_resize_inner(new_cols));
     }
 
+    pub(crate) fn refresh_transcript(&mut self) {
+        let w = self.last_width;
+        self.reflow_on_resize(w);
+    }
+
     pub(super) fn reflow_on_resize_inner(&mut self, new_cols: u16) {
         self.reflow_unsynced(new_cols);
     }
@@ -235,7 +241,7 @@ impl Tui {
             if painted >= REFLOW_REPLAY_ROWS {
                 break;
             }
-            let replay = Replay::format(entry, w, self.last_height.max(1));
+            let replay = Replay::format(entry, w, self.last_height.max(1), self.hide_thinking);
             painted += replay.painted_rows_at_least();
             tail.push(replay);
         }

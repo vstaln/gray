@@ -98,7 +98,7 @@ fn exit_from_signal(code: i32, clear_band: bool) -> ! {
         std::process::exit(code);
     }
 
-    let shared = clear_band.then(crate::host::registered_tui).flatten();
+    let shared = crate::host::registered_tui();
     let mut tui_guard = None;
     if let Some(shared) = &shared {
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
@@ -122,11 +122,12 @@ fn exit_from_signal(code: i32, clear_band: bool) -> ! {
         }
     }
 
-    if let Some(t) = tui_guard.as_mut() {
-        t.shutdown();
-    } else {
-        let _ = crossterm::terminal::disable_raw_mode();
-        let _ = write!(std::io::stdout(), "\x1b[?25h\r\n");
+    match tui_guard.as_mut() {
+        Some(t) if clear_band => t.shutdown(),
+        _ => {
+            crate::term_keys::reset_terminal_modes(false);
+            let _ = write!(std::io::stdout(), "\r\n");
+        }
     }
     if session::claim_exit_hint() {
         let _ = write!(
@@ -179,7 +180,6 @@ async fn spawn_hangup_policy() {
         t.cancel();
     }
     drain_in_flight_turn(TURN_DRAIN_TIMEOUT).await;
-
     exit_from_signal(code, code == 143);
 }
 
@@ -274,6 +274,14 @@ pub(crate) fn say_block(tui: Option<&crate::composer::SharedTui>, block: crate::
             Some(t) => t.lock().expect("tui lock").push_card(&title, &text),
             None => say_lines(None, crate::host::SayBlock::Card(title, text).into_lines()),
         },
+    }
+}
+
+fn caps_wall_scope(interactive: bool) -> crate::turn_caps::WallScope {
+    if interactive {
+        crate::turn_caps::WallScope::Turn
+    } else {
+        crate::turn_caps::WallScope::Process
     }
 }
 
@@ -378,7 +386,11 @@ pub(crate) fn clamp_thinking_to_model_name(
 }
 
 pub(crate) fn clamp_thinking_to_model(config: &mut Config) -> Option<(String, String)> {
-    let model = config.model.clone().unwrap_or_default();
+    let model = crate::setup::effort_owner(
+        &crate::setup::variants::models_scope(config),
+        config.model.as_deref().unwrap_or_default(),
+        &config.model_parts,
+    );
     clamp_thinking_to_model_name(config, &model)
 }
 
@@ -522,6 +534,45 @@ pub(crate) async fn run_plugin_command(
         .iter()
         .find(|h| h.commands().iter().any(|c| c.name == name))?;
     owner.run_command(name, argv, raw).await
+}
+
+pub(crate) async fn with_busy<F: std::future::Future>(
+    tui: Option<&crate::composer::SharedTui>,
+    label: &str,
+    cwd: &Path,
+    fut: F,
+) -> Option<F::Output> {
+    let Some(shared) = tui else {
+        return Some(fut.await);
+    };
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let mut t = shared.lock().expect("tui lock");
+        t.is_task_running = true;
+        t.set_status(Some(label));
+    }
+    let watcher = key_watcher::spawn_key_watcher_with_typing(
+        cancel.clone(),
+        stop.clone(),
+        Some(shared.clone()),
+        cwd.to_path_buf(),
+        None,
+    );
+    let mut fut = std::pin::pin!(fut);
+    let out = tokio::select! {
+        biased;
+        out = &mut fut => Some(out),
+        _ = cancel.cancelled() => None,
+    };
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let _ = watcher.await;
+    {
+        let mut t = shared.lock().expect("tui lock");
+        t.is_task_running = false;
+        t.set_status(None);
+    }
+    out
 }
 
 pub(crate) async fn shutdown_shell_tasks(
@@ -689,7 +740,7 @@ pub async fn run_repl_mode(
 
     let mut agent: Option<Agent> = None;
     let mut session_state: Option<SessionState> = None;
-    let mut session_totals = SessionTotals::default();
+    let mut session_totals = SessionTotals::default().with_pricing(config);
     let mut pending_history: std::sync::Arc<Vec<Message>> = std::sync::Arc::new(Vec::new());
     let mut resumed_session_info: Option<(SessionId, std::sync::Arc<Vec<Message>>)> = None;
 
@@ -705,11 +756,12 @@ pub async fn run_repl_mode(
         && let Some(root) = default_root()
     {
         let store = JsonlSessionStore::new(root);
-        let sid = SessionId::new(id);
-        match store.load(&sid).await {
-            Ok((meta, entries)) => loaded = Some((sid, meta, entries, store)),
+        match crate::resume::load_session_strict(&store, id).await {
+            Ok((sid, meta, entries)) => loaded = Some((sid, meta, entries, store)),
             Err(e) => {
-                say(None, &format!("could not resume session {id}: {e}"));
+                crate::term_signals::repl_exit();
+                eprintln!("Error: {e}");
+                std::process::exit(1);
             }
         }
     }
@@ -782,7 +834,8 @@ pub async fn run_repl_mode(
         log::debug!(target: "gray_timing", "repl open_done elapsed_ms={}", crate::turn_caps::process_start().elapsed().as_millis());
         session::export_session_env(sid.as_str());
         session_totals =
-            SessionTotals::from_entries(&entries, config.model.as_deref().unwrap_or(""));
+            SessionTotals::from_entries(&entries, config.model.as_deref().unwrap_or(""))
+                .with_pricing(config);
         log::debug!(target: "gray_timing", "repl totals_done elapsed_ms={}", crate::turn_caps::process_start().elapsed().as_millis());
         let shared_history = std::sync::Arc::new(
             entries
@@ -876,6 +929,7 @@ pub async fn run_repl_mode(
                     labels: Some(&tool_labels),
                     previews: Some(&tool_previews),
                 },
+                crate::ask::load_asks(sid.as_str()),
                 vec![format!(
                     "{} Resumed session {} ({} messages)",
                     crate::tui::glyph("\u{2b22}", "#"),
@@ -1195,9 +1249,12 @@ pub async fn run_repl_mode(
                     }
                 }
 
-                if let Some(msg) =
-                    crate::turn_caps::check_caps(config, session_totals.turns, session_totals.cost)
-                {
+                if let Some(msg) = crate::turn_caps::check_caps(
+                    config,
+                    session_totals.turns,
+                    session_totals.cost,
+                    caps_wall_scope(interactive),
+                ) {
                     say(tui.as_ref().map(|(s, _)| s), &msg);
                     crate::session_send::hold_back(&sends);
                 } else {
@@ -1332,7 +1389,7 @@ pub async fn run_repl_mode(
                             };
                             watch_stop.store(true, std::sync::atomic::Ordering::Relaxed);
                             if let Some(watcher) = key_watcher {
-                                let _ = watcher.await;
+                                key_watcher::stop_watcher(watcher).await;
                             }
                             let elapsed = tui
                                 .as_ref()
@@ -1500,10 +1557,14 @@ pub async fn run_repl_mode(
                         config,
                         session_totals.turns,
                         session_totals.cost,
+                        caps_wall_scope(interactive),
                     ) {
                         say(tui.as_ref().map(|(s, _)| s), &msg);
-                        shutdown_shell_tasks(agent.as_ref(), &session_state, &cwd).await;
-                        break;
+                        if !interactive {
+                            shutdown_shell_tasks(agent.as_ref(), &session_state, &cwd).await;
+                            break;
+                        }
+                        continue;
                     }
                     if let Some((shared, _)) = tui.as_ref() {
                         shared.lock().expect("tui lock").push_user_prompt(
@@ -1536,12 +1597,18 @@ pub async fn run_repl_mode(
                 }
             }
             ReplCommand::Prompt(prompt_text) => {
-                if let Some(msg) =
-                    crate::turn_caps::check_caps(config, session_totals.turns, session_totals.cost)
-                {
+                if let Some(msg) = crate::turn_caps::check_caps(
+                    config,
+                    session_totals.turns,
+                    session_totals.cost,
+                    caps_wall_scope(interactive),
+                ) {
                     say(tui.as_ref().map(|(s, _)| s), &msg);
-                    shutdown_shell_tasks(agent.as_ref(), &session_state, &cwd).await;
-                    break;
+                    if !interactive {
+                        shutdown_shell_tasks(agent.as_ref(), &session_state, &cwd).await;
+                        break;
+                    }
+                    continue;
                 }
                 prompt_turn::run_prompt_turn(
                     prompt_text,

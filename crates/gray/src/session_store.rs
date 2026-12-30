@@ -84,6 +84,9 @@ pub struct SessionEntry<M = Message> {
     #[serde(default, skip_serializing_if = "gray_core::is_false")]
     pub compaction_boundary: bool,
 
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replayed_count: Option<usize>,
+
     pub entry_id: u64,
 
     pub parent_id: Option<u64>,
@@ -97,6 +100,9 @@ pub struct SessionEntry<M = Message> {
 
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u64>,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_tokens: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -557,7 +563,7 @@ impl JsonlSessionStore {
         };
         write_open_holder(&mut file, &open_path);
         let inner = std::sync::Arc::new(OpenLockInner {
-            _file: file,
+            _file: std::sync::Mutex::new(Some(file)),
             path: open_path.clone(),
         });
         OPEN_LOCKS

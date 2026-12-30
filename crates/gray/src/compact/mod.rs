@@ -46,9 +46,9 @@ pub fn expiry_action() -> ExpiryAction {
         .map(|v| v.trim().to_ascii_lowercase())
         .as_deref()
     {
-        Some("off" | "0" | "false" | "no") => ExpiryAction::Off,
+        Some("handoff" | "on" | "1" | "true" | "yes") => ExpiryAction::Handoff,
         Some("compact" | "llm" | "summary") => ExpiryAction::Compact,
-        _ => ExpiryAction::Handoff,
+        _ => ExpiryAction::Off,
     }
 }
 
@@ -205,7 +205,7 @@ fn handoff_note(messages: &[Message], session_id: Option<&str>) -> Option<String
             out.push_str(&quote_block(&subagents.join("\n"), false, false));
         }
         out.push_str(&format!(
-            "\n\nEarlier turns: `kit recall --session {id} --limit 10`."
+            "\n\nEarlier turns: `kit recall --id {id} --around 5`."
         ));
     }
     Some(out)
@@ -338,7 +338,8 @@ pub fn compact_to_handoff(agent: &mut Agent, session_id: Option<&str>) -> Option
     if !is_auto_compact_enabled() || agent.messages().is_empty() {
         return None;
     }
-    let note = handoff_note(agent.messages(), session_id)?;
+    let note = gray_core::redaction::redact_secrets(&handoff_note(agent.messages(), session_id)?)
+        .into_text();
     agent.set_messages(vec![gray_core::agent_compact::summary_message(&note)]);
     Some(note)
 }

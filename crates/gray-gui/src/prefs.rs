@@ -25,6 +25,13 @@ pub const TEXT_SIZE: f32 = 14.;
 pub const CODE_SIZE: f32 = 12.;
 const THEMED: &str = "theme";
 pub const ZOOM: (f32, f32) = (60., 200.);
+pub const PICTURES: [(&str, (f32, f32)); 4] = [
+    ("Small", (240., 180.)),
+    ("Medium", (400., 300.)),
+    ("Large", (640., 480.)),
+    ("Full", (100_000., 100_000.)),
+];
+
 pub const WIDTHS: [(&str, f32); 4] = [
     ("Narrow", 560.),
     ("Medium", 680.),
@@ -55,7 +62,7 @@ const fn command(
 
 pub const DENSITIES: [(&str, f32); 3] = [("Compact", 0.75), ("Normal", 1.), ("Roomy", 1.3)];
 
-pub const COMMANDS: [Command; 52] = [
+pub const COMMANDS: [Command; 53] = [
     command("main", "Open General chat", "", GIcon::Message),
     command("inbox", "Open Activity", "secondary-i", GIcon::Inbox),
     command("search", "Search", "secondary-k", GIcon::Search),
@@ -78,6 +85,7 @@ pub const COMMANDS: [Command; 52] = [
         GIcon::Effort,
     ),
     command("theme", "Change theme", "", GIcon::Theme),
+    command("start", "Set up Gray", "", GIcon::Plug),
     command("changes", "Toggle changes", "secondary-d", GIcon::Columns),
     command("live", "Toggle live work", "", GIcon::Eye),
     command(
@@ -229,10 +237,29 @@ pub fn flush() -> Result<(), String> {
     let _writing = lock(&WRITING);
     let pending = std::mem::take(&mut *lock(&PENDING));
     let mut done = Ok(());
-    for (path, object) in &pending {
-        done = done.and(write_object(path, object));
+    for (path, object) in pending {
+        let written = write_object(&path, &object);
+        settle(&path, written.clone());
+        if written.is_err() {
+            lock(&PENDING).entry(path).or_insert(object);
+        }
+        done = done.and(written);
     }
     done
+}
+
+static UNSAVED: Mutex<BTreeMap<PathBuf, String>> = Mutex::new(BTreeMap::new());
+
+pub fn settle(path: &Path, written: Result<(), String>) {
+    let mut unsaved = lock(&UNSAVED);
+    match written {
+        Ok(()) => unsaved.remove(path),
+        Err(why) => unsaved.insert(path.to_path_buf(), why),
+    };
+}
+
+pub fn unsaved() -> Vec<String> {
+    lock(&UNSAVED).values().cloned().collect()
 }
 
 pub fn strokes(keys: &str) -> Option<Vec<Keystroke>> {
@@ -260,14 +287,15 @@ pub const KINDS: [(&str, &str, u8); 5] = [
     ("Other tools", "other_tools", model::OTHERS),
 ];
 
-pub const PIECES: [(&str, &str); 8] = [
+pub const PIECES: [(&str, &str); 9] = [
     ("Logo in empty chats", "logo"),
     ("Folder and branch", "folder"),
     ("Your messages at the top of a chat", "prompt_bar"),
     ("Bookmark button", "bookmark"),
     ("New chat button", "new_tab"),
-    ("Changed lines beside the tabs", "changed_lines"),
-    ("Split button", "split"),
+    ("Changed lines on the side panel button", "changed_lines"),
+    ("Chat tab in the side panel", "split"),
+    ("Side panel button", "panel"),
     ("Zen mode button", "zen"),
 ];
 
@@ -338,6 +366,7 @@ fn defaults() -> Map<String, Value> {
         "code_font": CODE_FONT,
         "code_size": CODE_SIZE,
         "width": "medium",
+        "pictures": "medium",
         "thinking": "folded",
         "tools": "folded",
         "show": {
@@ -359,10 +388,10 @@ fn defaults() -> Map<String, Value> {
             "status": true,
             "logo": true,
             "folder": true,
-            "prompt_bar": true,
+            "prompt_bar": false,
             "bookmark": false,
             "new_tab": true,
-            "changed_lines": true,
+            "changed_lines": false,
             "split": true,
             "zen": false,
         },
@@ -377,6 +406,7 @@ fn defaults() -> Map<String, Value> {
         "warn_cold": true,
         "keep_awake": true,
         "loading_logo": true,
+        "started": false,
         "home": "new",
         "sidebar": {"side": "left", "group": "date", "icons": true, "files": false},
         "question": "bubble",
@@ -389,7 +419,7 @@ fn defaults() -> Map<String, Value> {
         "art_every": "never",
         "style": "gray",
         "lines": false,
-        "pane": {"side": "right"},
+        "pane": {"side": "right", "follow": true},
         "order": {
             "message_box": MESSAGE_BOX.map(|p| p.id),
             "around": AROUND.map(|p| p.id),
@@ -602,6 +632,10 @@ impl Prefs {
         self.word(&["sidebar", "side"], &["left", "right"]) == "left"
     }
 
+    pub fn follows(&self) -> bool {
+        self.flag(&["pane", "follow"], true)
+    }
+
     pub fn pane_right(&self) -> bool {
         self.word(&["pane", "side"], &["right", "left"]) == "right"
     }
@@ -685,7 +719,7 @@ impl Prefs {
 
     pub fn items(&self) -> Vec<String> {
         let listed = self.at(&["sidebar", "items"]).as_array();
-        let usual = ["main", "inbox", "new", "search", "plugins"].map(|id| json!(id));
+        let usual = ["main", "new", "search"].map(|id| json!(id));
         let mut out: Vec<String> = Vec::new();
         for item in listed.map_or(&usual[..], Vec::as_slice) {
             let Some(item) = item.as_str().map(str::trim) else {
@@ -831,6 +865,14 @@ impl Prefs {
             .into_iter()
             .find(|(n, _)| n.eq_ignore_ascii_case(&name))
             .unwrap_or(WIDTHS[1])
+    }
+
+    pub fn pictures(&self) -> (&'static str, (f32, f32)) {
+        let name = self.text("pictures", "");
+        PICTURES
+            .into_iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(&name))
+            .unwrap_or(PICTURES[1])
     }
 
     pub fn notify(&self) -> bool {

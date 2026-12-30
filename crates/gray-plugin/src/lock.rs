@@ -138,7 +138,7 @@ impl LockFile {
     }
 
     pub fn load_with_errors(path: &Path) -> anyhow::Result<(Self, Vec<String>)> {
-        match std::fs::read_to_string(path) {
+        match gray_core::paths::read_text(path) {
             Ok(text) => Self::parse(&text),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((Self::default(), Vec::new())),
             Err(e) => Err(e.into()),

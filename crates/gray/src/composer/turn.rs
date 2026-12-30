@@ -32,6 +32,7 @@ impl Tui {
         if self.turn_started.is_none() {
             self.turn_started = Some(now);
             self.turn_had_thinking = false;
+            self.turn_failed = false;
         }
         self.turn_billed_output = None;
         self.streamed_bytes = 0;
@@ -40,6 +41,10 @@ impl Tui {
         self.is_task_running = true;
         self.status = Some((now, label.to_string()));
         let _ = self.draw();
+    }
+
+    pub fn mark_turn_failed(&mut self) {
+        self.turn_failed = true;
     }
 
     pub fn accept_ghost(&mut self) -> bool {
@@ -175,7 +180,7 @@ impl Tui {
         self.live_tools.clear();
 
         let elapsed = self.turn_started.take().map(|s| s.elapsed());
-        let had_thinking = self.turn_had_thinking;
+        let failed = std::mem::take(&mut self.turn_failed);
         self.outage_shown = false;
         self.turn_had_thinking = false;
         if self.thinking {
@@ -193,6 +198,7 @@ impl Tui {
 
         let turn_toks = self.turn_billed_output;
         self.turn_billed_output = None;
+        let cost = self.turn_cost.take();
         self.turn_output_accum = 0;
         self.turn_stream_ms = 0;
 
@@ -205,7 +211,10 @@ impl Tui {
         }
 
         if let Some(elapsed) = elapsed {
-            let line = turn_footer_line(had_thinking, elapsed, turn_toks, stream_ms);
+            let line = match failed {
+                true => turn_failed_line(elapsed, turn_toks, stream_ms, cost),
+                false => turn_footer_line(elapsed, turn_toks, stream_ms, cost),
+            };
             self.ensure_gap();
             self.push_dim(line);
             self.ensure_gap();
@@ -221,20 +230,13 @@ impl Tui {
         let snap = crate::setup::BackgroundSnapshot {
             transcript: self.transcript.clone(),
             history_entries: self.history_entries.clone(),
-            cwd: self.cwd.clone(),
             model_name: self.model_name.clone(),
             thinking_effort: self.thinking_effort.clone(),
             prompt_text: self.textarea.text().to_string(),
             used_tokens,
             cache_hit_rate,
-            home: self.is_home(),
-            home_notice: self.home_notice.clone(),
-            plugin_stats: self.plugin_stats.clone(),
-            home_update: self.home_update.clone(),
-            home_quality_of_life: self.home_quality_of_life.clone(),
-            home_session: self.home_session.clone(),
             attachments: self.attachments.clone(),
-            screen: Some(self.terminal.last_frame().clone()).filter(|b| b.area.height > 0),
+            hide_thinking: self.hide_thinking,
             transcript_cache: Default::default(),
             backdrop_cache: Default::default(),
         };
@@ -320,19 +322,6 @@ impl Tui {
         self.gap_owed = true;
         self.pay_gap();
         let _ = self.terminal.clear();
-        let _ = crossterm::terminal::disable_raw_mode();
-        let _ = crossterm::execute!(
-            std::io::stdout(),
-            crossterm::event::DisableBracketedPaste,
-            crossterm::event::DisableFocusChange
-        );
-        let _ = std::io::Write::write_all(&mut std::io::stdout(), b"\x1b[?1006l\x1b[?1000l");
-        let _ = crossterm::execute!(
-            std::io::stdout(),
-            crossterm::cursor::Show,
-            crossterm::cursor::MoveToColumn(0),
-            crossterm::terminal::Clear(crossterm::terminal::ClearType::FromCursorDown),
-        );
-        let _ = std::io::stdout().flush();
+        crate::term_keys::reset_terminal_modes(true);
     }
 }

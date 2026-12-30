@@ -64,8 +64,18 @@ fn tagged_lines(m: &AskModal, width: usize) -> Vec<(Part, Line<'static>)> {
                     out.push((Part::Detail, l));
                 }
             }
+            "!" => {
+                let style = Style::default().fg(th.error).add_modifier(Modifier::BOLD);
+                for l in hang(vec![Span::raw("    ")], text, style, width) {
+                    out.push((Part::Detail, l));
+                }
+            }
             " " => out.push((Part::Other, Line::default())),
-            "\u{b7}" => out.push((Part::Other, hint_line(text, width))),
+            "\u{b7}" => {
+                for l in hint_lines(text, width) {
+                    out.push((Part::Other, l));
+                }
+            }
             _ => {
                 for l in option_lines(kind, label, text, ri == m.cursor, label_w, width) {
                     out.push((Part::Other, l));
@@ -77,7 +87,7 @@ fn tagged_lines(m: &AskModal, width: usize) -> Vec<(Part, Line<'static>)> {
 }
 
 fn is_option(kind: &str) -> bool {
-    !matches!(kind, "?" | ">" | "\u{2502}" | " " | "\u{b7}")
+    !matches!(kind, "?" | ">" | "\u{2502}" | " " | "\u{b7}" | "!")
 }
 
 fn hang(prefix: Vec<Span<'static>>, text: &str, style: Style, width: usize) -> Vec<Line<'static>> {
@@ -178,7 +188,7 @@ fn option_lines(
     hang(prefix, text, text_style, width)
 }
 
-fn hint_line(hint: &str, width: usize) -> Line<'static> {
+fn hint_lines(hint: &str, width: usize) -> Vec<Line<'static>> {
     let th = crate::theme::theme();
     let key = Style::default().fg(th.text_muted);
     let word = Style::default().fg(th.text_dim);
@@ -198,8 +208,7 @@ fn hint_line(hint: &str, width: usize) -> Line<'static> {
     let line = Line::from(spans);
     wrap_styled_line(line.clone(), width.saturating_sub(1).max(8))
         .into_iter()
-        .next()
-        .unwrap_or(line)
+        .collect()
 }
 
 fn fold_subject(rows: &mut Vec<(Part, Line<'static>)>, max: usize) {

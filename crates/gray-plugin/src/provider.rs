@@ -131,7 +131,10 @@ impl fmt::Debug for ProviderAuthStart {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub enum ProviderAuthPoll {
-    Pending { retry_after_ms: Option<u64> },
+    Pending {
+        retry_after_ms: Option<u64>,
+        verification_uri: Option<String>,
+    },
     Completed(CredentialMaterial),
     Failed(ProviderRpcFailure),
     Cancelled,
@@ -141,9 +144,16 @@ pub enum ProviderAuthPoll {
 impl fmt::Debug for ProviderAuthPoll {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Pending { retry_after_ms } => f
+            Self::Pending {
+                retry_after_ms,
+                verification_uri,
+            } => f
                 .debug_struct("Pending")
                 .field("retry_after_ms", retry_after_ms)
+                .field(
+                    "verification_uri",
+                    &verification_uri.as_deref().map(|_| "<redacted>"),
+                )
                 .finish(),
             Self::Completed(material) => f
                 .debug_struct("Completed")

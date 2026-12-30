@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -12,6 +13,7 @@ use crate::follow::{self, Relay};
 use crate::grid::Way;
 use crate::icons::GIcon;
 use crate::model::{self, text_of};
+use crate::motion;
 use crate::prefs::gray_home;
 use crate::remote::{self, Problem};
 use crate::theme::{ink, px};
@@ -39,6 +41,7 @@ pub struct Subagent {
     pub(crate) time: String,
     pub(crate) model: String,
     pub(crate) task: String,
+    uses: Option<[String; 3]>,
 }
 
 impl Subagent {
@@ -58,6 +61,31 @@ impl Subagent {
             time: stats.split(" · ").next().unwrap_or_default().to_string(),
             model: stats.split(" · ").skip(1).collect::<Vec<_>>().join(" "),
             task: text_of(entry, "task"),
+            uses: entry["provider"]
+                .is_string()
+                .then(|| ["provider", "model", "effort"].map(|key| text_of(entry, key))),
+        }
+    }
+
+    pub fn tunable(&self) -> bool {
+        self.managed && self.machine.is_none() && self.uses.is_some()
+    }
+
+    pub fn dress(&self, conv: &mut Conv) {
+        let Some([provider, model, effort]) = self.uses.as_ref().filter(|_| self.tunable()) else {
+            return;
+        };
+        if !model.is_empty() {
+            conv.model.clone_from(model);
+        }
+        if !provider.is_empty() {
+            conv.provider = match provider.contains(':') && !provider.starts_with("custom:") {
+                true => format!("plugin:{}", provider.trim_start_matches("plugin:")),
+                false => provider.clone(),
+            };
+        }
+        if !effort.is_empty() {
+            conv.effort.clone_from(effort);
         }
     }
 
@@ -173,11 +201,18 @@ fn changed() -> Option<SystemTime> {
         .ok()
 }
 
-fn entries() -> Option<Vec<Subagent>> {
-    let said = plugins::ask(PLUGIN, &gray_home(), None, &["entries", "--all"]).ok()?;
+fn entries(running: bool) -> Option<Vec<Subagent>> {
+    let mut args = vec!["entries", "--all"];
+    args.extend(running.then_some("--running"));
+    let said = plugins::ask(PLUGIN, &gray_home(), None, &args).ok()?;
     let answer: Value = serde_json::from_str(&said).ok()?;
     let entries = answer["entries"].as_array()?;
     Some(entries.iter().map(Subagent::read).collect())
+}
+
+enum Refresh {
+    Live(Vec<Subagent>),
+    Full(Vec<Subagent>),
 }
 
 impl Gray {
@@ -222,16 +257,55 @@ impl Gray {
                 let stamp = cx.background_executor().spawn(async { changed() }).await;
                 if stamp.is_some() && Instant::now() >= next && (busy || stamp != seen) {
                     let began = Instant::now();
-                    let found = cx.background_executor().spawn(async { entries() }).await;
-                    next = Instant::now() + (began.elapsed() * TIMES).max(ACTIVE);
-                    seen = stamp;
-                    let _ = this.update(cx, |this, cx| {
-                        if let Some(mut found) = found {
+                    let found = if busy {
+                        match cx
+                            .background_executor()
+                            .spawn(async { entries(true) })
+                            .await
+                        {
+                            Some(live) => Some(Refresh::Live(live)),
+                            None => cx
+                                .background_executor()
+                                .spawn(async { entries(false) })
+                                .await
+                                .map(Refresh::Full),
+                        }
+                    } else {
+                        cx.background_executor()
+                            .spawn(async { entries(false) })
+                            .await
+                            .map(Refresh::Full)
+                    };
+                    let mut need_full = false;
+                    let updated = this.update(cx, |this, cx| match found {
+                        Some(Refresh::Live(live)) => {
+                            need_full = !this.merge_live_subagents(live, cx);
+                        }
+                        Some(Refresh::Full(mut found)) => {
                             let far = this.subagents.iter().filter(|s| s.machine.is_some());
                             found.extend(far.cloned());
                             this.know_subagents(found, cx);
                         }
+                        None => {}
                     });
+                    if updated.is_err() {
+                        break;
+                    }
+                    if need_full {
+                        let full = cx
+                            .background_executor()
+                            .spawn(async { entries(false) })
+                            .await;
+                        let _ = this.update(cx, |this, cx| {
+                            if let Some(mut found) = full {
+                                let far = this.subagents.iter().filter(|s| s.machine.is_some());
+                                found.extend(far.cloned());
+                                this.know_subagents(found, cx);
+                            }
+                        });
+                    }
+                    next = Instant::now() + (began.elapsed() * TIMES).max(ACTIVE);
+                    seen = stamp;
                 }
                 let pace = if stirring { TICK } else { QUIET };
                 cx.background_executor().timer(pace).await;
@@ -240,10 +314,61 @@ impl Gray {
         .detach();
     }
 
+    fn merge_live_subagents(&mut self, live: Vec<Subagent>, cx: &mut Context<Self>) -> bool {
+        let mut by_run: HashMap<String, Subagent> =
+            live.into_iter().map(|s| (s.run.clone(), s)).collect();
+        let mut updates: Vec<(usize, Subagent)> = Vec::new();
+        for (ix, old) in self.subagents.iter().enumerate() {
+            if old.machine.is_some() {
+                continue;
+            }
+            match by_run.remove(&old.run) {
+                Some(new) => {
+                    if *old != new {
+                        updates.push((ix, new));
+                    }
+                }
+                None if old.running || old.status == "queued" => return false,
+                None => {}
+            }
+        }
+        if !by_run.is_empty() {
+            return false;
+        }
+        if updates.is_empty() {
+            return true;
+        }
+        for (ix, new) in updates {
+            if let Some(conv) = self
+                .convs
+                .iter_mut()
+                .find(|c| c.session.as_deref() == Some(&*new.session))
+            {
+                new.dress(conv);
+            }
+            self.subagents[ix] = new;
+        }
+        self.stopping
+            .retain(|run, _| self.subagents.iter().any(|s| s.running && s.run == *run));
+        self.refill(Kinds::Subagents, cx);
+        self.sync(cx);
+        true
+    }
+
     fn know_subagents(&mut self, found: Vec<Subagent>, cx: &mut Context<Self>) {
         if found != self.subagents {
             self.stopping
                 .retain(|run, _| found.iter().any(|s| s.running && s.run == *run));
+            for conv in &mut self.convs {
+                let Some(id) = conv.session.as_deref().filter(|id| !id.is_empty()) else {
+                    continue;
+                };
+                if let Some(sub) = found.iter().find(|s| s.session == id)
+                    && self.subagents.iter().find(|s| s.run == sub.run) != Some(sub)
+                {
+                    sub.dress(conv);
+                }
+            }
             self.subagents = found;
             self.refill(Kinds::Subagents, cx);
             self.sync(cx);
@@ -358,12 +483,27 @@ impl Gray {
     pub fn subagent_line(&self, side: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ink = ink(cx);
         let mine = self.subagents(self.conv_at(side));
-        let busy = mine.iter().filter(|s| s.running).count();
-        if busy == 0 {
+        if mine.is_empty() {
             return None;
         }
-        let said = format!("{} working", counted(busy));
-        let line = h_flex()
+        let running: Vec<_> = mine.iter().filter(|s| s.running).collect();
+        let busy = running.len();
+        let said = match busy {
+            0 => format!("{} done", counted(mine.len())),
+            _ => {
+                let first = running[0];
+                let model = first.short_model();
+                let name = match model.is_empty() {
+                    true => first.name.clone(),
+                    false => format!("{} · {}", first.name, model),
+                };
+                match busy {
+                    1 => name,
+                    _ => format!("{name} +{} more", busy - 1),
+                }
+            }
+        };
+        let mut line = h_flex()
             .id(("subagents", side))
             .flex_none()
             .gap(px(8.))
@@ -372,11 +512,14 @@ impl Gray {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.at = side;
                 this.act(Act::Pick(Kinds::Subagents), window, cx)
-            }))
-            .child(view::spinner(ink.mute))
-            .child(said)
+            }));
+        if busy > 0 {
+            line = line.child(view::spinner(ink.mute));
+        }
+        line = line
+            .child(div().min_w_0().truncate().child(said))
             .child(Icon::new(GIcon::ChevronRight).size(px(12.)));
-        Some(line.into_any_element())
+        Some(motion::risen(("subagents-in", side), line, ink.moves).into_any_element())
     }
 
     pub fn open_subagent(&mut self, run: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -527,6 +670,66 @@ impl Gray {
                     this.ask_subagents(machine, cx);
                 }
                 this.sync(cx);
+            });
+        })
+        .detach();
+        true
+    }
+
+    pub fn tune(
+        &mut self,
+        key: usize,
+        model: Option<(&str, &str)>,
+        effort: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(conv) = self.known(key) else {
+            return false;
+        };
+        let Some(sub) = self.subagent(conv).filter(|s| s.tunable()).cloned() else {
+            return false;
+        };
+        let cwd = place(&conv.cwd);
+        let before = [&conv.provider, &conv.model, &conv.effort].map(String::clone);
+        if let Some(conv) = self.by_key(key) {
+            if let Some((provider, model)) = model {
+                conv.provider = provider.into();
+                conv.model = model.into();
+            }
+            if let Some(effort) = effort {
+                conv.effort = effort.into();
+            }
+        }
+        cx.notify();
+        let model = model.map(|(provider, model)| {
+            let provider = provider.strip_prefix("plugin:").unwrap_or(provider);
+            format!("{provider}/{model}")
+        });
+        let effort = effort.map(str::to_string);
+        let task = cx.background_executor().spawn(async move {
+            let mut words = vec!["set", &*sub.run];
+            for (flag, value) in [("--model", &model), ("--effort", &effort)] {
+                words.extend(value.iter().flat_map(|value| [flag, value]));
+            }
+            plugins::ask(PLUGIN, &cwd, Some(&sub.owner), &words)?;
+            Ok::<_, String>(entries(false))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let done = task.await;
+            let _ = this.update_in(cx, |this, window, cx| match done {
+                Ok(Some(mut found)) => {
+                    let far = this.subagents.iter().filter(|s| s.machine.is_some());
+                    found.extend(far.cloned());
+                    this.know_subagents(found, cx);
+                }
+                Ok(None) => {}
+                Err(why) => {
+                    if let Some(conv) = this.by_key(key) {
+                        [conv.provider, conv.model, conv.effort] = before;
+                    }
+                    window.push_notification(Notification::new().message(why), cx);
+                }
             });
         })
         .detach();

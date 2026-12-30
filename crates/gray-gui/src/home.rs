@@ -79,6 +79,7 @@ impl Gray {
                     .flex_none()
                     .gap(px(3.))
                     .when(roomy, |s| s.w(px(232.)))
+                    .when(!roomy, |s| s.w_full())
                     .child(
                         div()
                             .w_full()
@@ -97,7 +98,13 @@ impl Gray {
                             .child(entry.about),
                     ),
             )
-            .child(div().when(roomy, |s| s.flex_1()).min_w_0().child(body))
+            .child(
+                div()
+                    .when(roomy, |s| s.flex_1())
+                    .when(!roomy, |s| s.w_full())
+                    .min_w_0()
+                    .child(body),
+            )
             .child(
                 div()
                     .when(!roomy, |s| s.absolute().right(px(16.)).top(ink.gap(16.)))

@@ -366,6 +366,7 @@ pub(crate) async fn run_compaction_summary(
         }))
         .await;
     }
+    let mut spent = Usage::default();
     if let Some(messages) = shared_messages {
         match complete_isolated_detached(
             provider.clone(),
@@ -377,11 +378,19 @@ pub(crate) async fn run_compaction_summary(
         )
         .await
         {
+            Ok((summary, usage)) if !summary.trim().is_empty() => return Ok((summary, usage)),
+            Ok((_, usage)) => {
+                spent.accumulate(&usage);
+                log::info!(
+                    target: "gray_agent",
+                    "compaction: shared-prefix summary was empty, retrying with clipped fallback"
+                );
+            }
             Err(error) if matches!(error.class(), CoreError::ContextOverflow(_)) => {}
-            result => return result,
+            Err(error) => return Err(error),
         }
     }
-    fallback_compaction_summary(
+    let (summary, fallback_spent) = fallback_compaction_summary(
         provider,
         session_id,
         system,
@@ -390,7 +399,12 @@ pub(crate) async fn run_compaction_summary(
         instructions,
         records_index,
     )
-    .await
+    .await?;
+    spent.accumulate(&fallback_spent);
+    if summary.trim().is_empty() {
+        return Err(CoreError::Provider("compaction summary was empty".into()));
+    }
+    Ok((summary, spent))
 }
 
 const CLIP_LEVELS: [usize; 3] = [4_000, 800, 200];
@@ -418,26 +432,39 @@ async fn fallback_compaction_summary(
             false,
         )
     };
-    let too_long = |result: &Result<(String, Usage), CoreError>| matches!(result, Err(error) if matches!(error.class(), CoreError::ContextOverflow(_)));
+    let needs_shorter = |result: &Result<(String, Usage), CoreError>| match result {
+        Err(error) => matches!(error.class(), CoreError::ContextOverflow(_)),
+        Ok((summary, _)) => summary.trim().is_empty(),
+    };
+    let mut spent = Usage::default();
     let mut result = ask(candidate.clone()).await;
-    if !too_long(&result) {
+    if !needs_shorter(&result) {
         return result;
+    }
+    if let Ok((_, ref usage)) = result {
+        spent.accumulate(usage);
     }
     let mut shorter = candidate;
     if crate::compact::stub_all_media(&mut shorter) > 0 {
         result = ask(shorter.clone()).await;
+        if let Ok((_, ref usage)) = result {
+            spent.accumulate(usage);
+        }
     }
     for most in CLIP_LEVELS {
-        if !too_long(&result) {
+        if !needs_shorter(&result) {
             break;
         }
         if crate::compact::clip_long_text(&mut shorter, most) == 0 {
             continue;
         }
-        log::info!(target: "gray_agent", "compaction: summary request too long, clipped to {most} characters per block");
+        log::info!(target: "gray_agent", "compaction: summary request too long or empty, clipped to {most} characters per block");
         result = ask(shorter.clone()).await;
+        if let Ok((_, ref usage)) = result {
+            spent.accumulate(usage);
+        }
     }
-    result
+    result.map(|(summary, _)| (summary, spent))
 }
 
 pub fn estimate_message_tokens(m: &Message) -> usize {
@@ -491,10 +518,6 @@ pub(crate) fn needs_pre_turn_compact(
     }
 }
 
-pub(crate) fn needs_soft_elide(estimate: usize, window: Option<usize>) -> bool {
-    window.is_some_and(|w| estimate >= crate::compact::soft_elide_threshold(w))
-}
-
 impl Agent {
     pub(crate) fn media_pressure(&self) -> MediaPressure {
         if !crate::compact::media_over_budget(&self.messages) {
@@ -511,34 +534,6 @@ impl Agent {
         let elided = crate::compact::elide_media_over_payload_budget(&mut self.messages);
         if elided > 0 {
             self.history_edited_in_place("media payload budget");
-        }
-        elided
-    }
-
-    pub(crate) fn soft_elide(&mut self) -> usize {
-        let Some(window) = self.context_window else {
-            return 0;
-        };
-        if self.estimate_tokens() < self.soft_elide_rearm {
-            return 0;
-        }
-        let keep =
-            crate::compact::soft_elide_keep_budget(window).max(self.compact_keep.unwrap_or(0));
-        let measured = self.estimate_tokens();
-        let raw_before = est_tokens(&self.messages);
-        let elided = crate::compact::elide_stale_tool_results(
-            &mut self.messages,
-            keep,
-            self.session_id.as_deref(),
-        );
-        if elided > 0 {
-            let saved = raw_before.saturating_sub(est_tokens(&self.messages));
-            self.history_rewritten();
-            self.prefix_guard.expect_change("soft elide");
-            self.context_usage = Some((measured.saturating_sub(saved), self.messages.len()));
-            self.soft_elide_rearm = self
-                .estimate_tokens()
-                .saturating_add(crate::compact::soft_elide_rearm_step(window));
         }
         elided
     }

@@ -22,9 +22,9 @@ pub(crate) use boxes::{
 };
 pub(crate) use cards::{format_tool_box_lines, format_tool_box_lines_multi};
 pub(crate) use rows::{
-    GUTTER, format_user_prompt_lines, left_pad, prose_width, thinking_fragment_rows,
-    thinking_paint_text, thinking_run_rows, thinking_style, transcript_row_is_blank,
-    wrap_styled_line, wrap_styled_line_with_ranges,
+    GUTTER, format_user_prompt_lines, left_pad, prose_width, thinking_block_rows,
+    thinking_fragment_rows, thinking_label, thinking_paint_text, thinking_run_rows, thinking_style,
+    transcript_row_is_blank, wrap_styled_line, wrap_styled_line_with_ranges,
 };
 
 pub(crate) fn paint_insert_rows(
@@ -113,6 +113,7 @@ pub(crate) fn layout_history(
     entries: &[super::TranscriptEntry],
     w: usize,
     mascot_h: u16,
+    hide_thinking: bool,
 ) -> Vec<Line<'static>> {
     use super::TranscriptEntry;
     let mut out: Vec<Line<'static>> = Vec::new();
@@ -167,7 +168,7 @@ pub(crate) fn layout_history(
                 place(
                     &mut out,
                     &mut owed,
-                    thinking_run_rows(text, prose_width(w), false),
+                    thinking_block_rows(text, prose_width(w), false, hide_thinking),
                 );
             }
             TranscriptEntry::Gap(_) => owed = true,
@@ -189,11 +190,12 @@ pub(crate) fn layout_history_tail(
     w: usize,
     mascot_h: u16,
     need: usize,
+    hide_thinking: bool,
 ) -> Vec<Line<'static>> {
     let mut take = 8usize;
     loop {
         let start = entries.len().saturating_sub(take);
-        let out = layout_history(&entries[start..], w, mascot_h);
+        let out = layout_history(&entries[start..], w, mascot_h, hide_thinking);
         if start == 0 || out.len() > need {
             return out;
         }
@@ -397,6 +399,16 @@ impl Tui {
         let clean = strip_ansi(chunk);
         self.streamed_bytes = self.streamed_bytes.saturating_add(clean.len() as u64);
         if self.hide_thinking {
+            self.atomic(|t| {
+                let started = !matches!(
+                    t.history_entries.last(),
+                    Some(crate::composer::TranscriptEntry::ThinkingRun(_))
+                );
+                t.append_thinking_text(&clean, false);
+                if started {
+                    t.paint_thinking_hidden_label();
+                }
+            });
             self.draw_paced();
             return;
         }
@@ -594,6 +606,9 @@ impl Tui {
         self.thinking = false;
         if self.hide_thinking {
             self.pending.clear();
+            if spacer {
+                self.ensure_gap();
+            }
             return;
         }
         if !self.pending.is_empty() {
@@ -669,6 +684,13 @@ pub(crate) fn wake_prompt(card: &str, prompt: String) -> String {
 pub(crate) fn typed_part(text: &str) -> &str {
     text.split_once(COMMAND_PROMPT_OPEN)
         .map_or(text, |(typed, _)| typed)
+}
+
+pub(crate) fn prompt_part(text: &str) -> &str {
+    text.split_once(COMMAND_PROMPT_OPEN)
+        .map_or(text, |(_, prompt)| {
+            prompt.strip_suffix("\n</command-prompt>").unwrap_or(prompt)
+        })
 }
 
 pub(crate) fn is_command_prompt(text: &str) -> bool {
@@ -793,6 +815,13 @@ pub(crate) fn split_synthetic_prompt(text: &str) -> (String, Vec<SyntheticNotice
             ) {
                 in_kit_tag = false;
             }
+            continue;
+        }
+        if line.starts_with(CRON_DELIVERY_MARKER) {
+            finish_report(&mut report, &mut notices);
+            in_notice = true;
+            captured = true;
+            notices.push(SyntheticNotice::Dim("Scheduled task".to_string()));
             continue;
         }
         if is_notice_marker(line) {

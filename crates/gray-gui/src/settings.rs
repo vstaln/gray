@@ -16,8 +16,8 @@ use crate::model::Fold;
 use crate::pages;
 use crate::plugins::{self, Field};
 use crate::prefs::{
-    AROUND, CODE_SIZE, DENSITIES, GROUPS, KINDS, MESSAGE_BOX, PANE, PIECES, Part, TEXT_SIZE,
-    WIDTHS, ZOOM, group, label, looks, number,
+    AROUND, CODE_SIZE, DENSITIES, GROUPS, KINDS, MESSAGE_BOX, PANE, PICTURES, PIECES, Part,
+    TEXT_SIZE, WIDTHS, ZOOM, group, label, looks, number,
 };
 use crate::theme::{Ink, Mode, Skin, hex, ink, titled};
 use crate::view::spinner;
@@ -537,6 +537,7 @@ impl Gray {
         let homes: Vec<(&str, &str)> = [("New chat", "new"), ("Last chat", "last")].into();
         let widths = WIDTHS.map(|(name, _)| (name, name));
         let sizes = DENSITIES.map(|(name, _)| (name, name));
+        let rooms = PICTURES.map(|(name, _)| (name, name));
         let lower =
             |at: &'static str, options: &[(&str, &str)], now: &str, cx: &mut Context<Self>| {
                 let options = options
@@ -579,6 +580,7 @@ impl Gray {
             "bubble"
         };
         let width = lower("width", &widths, self.prefs.width().0, cx);
+        let pictures = lower("pictures", &rooms, self.prefs.pictures().0, cx);
         let density = lower("density", &sizes, self.prefs.density().0, cx);
         let more = v_flex()
             .child(row(
@@ -682,6 +684,7 @@ impl Gray {
             .child(row("Spacing", density, ink))
             .child(section("Conversation", ink))
             .child(row("Width", width, ink))
+            .child(row("Picture size", pictures, ink))
             .child(row(
                 "Show thinking",
                 self.options(vec!["thinking"], shown(steps.thinking), &thoughts, ink, cx),
@@ -690,6 +693,16 @@ impl Gray {
             .child(row(
                 "Show tools",
                 self.options(vec!["tools"], shown(steps.tools), &modes, ink, cx),
+                ink,
+            ))
+            .child(row(
+                "Show code in the side pane as it is written",
+                self.switch(
+                    "Show code in the side pane as it is written",
+                    vec!["pane", "follow"],
+                    self.prefs.follows(),
+                    cx,
+                ),
                 ink,
             ))
             .child(row(
@@ -1409,10 +1422,7 @@ impl Gray {
             Tab::Plugins => self.plugins(&ink, cx),
         }
         .children(self.page_settings(tab, &ink, cx));
-        let title = match tab {
-            Tab::Plugins => div().font_weight(FontWeight::MEDIUM).child("Plugins"),
-            _ => h_flex().child(self.segments("tab".into(), tabs, &ink, cx)),
-        };
+        let title = h_flex().child(self.segments("tab".into(), tabs, &ink, cx));
         v_flex()
             .track_focus(&self.settings_focus)
             .size_full()

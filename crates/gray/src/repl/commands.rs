@@ -27,7 +27,7 @@ pub(crate) const REGISTRY: &[CmdDef] = &[
     CmdDef {
         name: "models",
         desc: "switch provider, model & effort",
-        aliases: &["model", "provider"],
+        aliases: &["model", "provider", "connect"],
         scope: CmdScope::Conversation,
         surface: CmdSurface::Interactive,
     },
@@ -84,6 +84,20 @@ pub(crate) const REGISTRY: &[CmdDef] = &[
         name: "last",
         desc: "page through the last turn's tool output and reply",
         aliases: &["view"],
+        scope: CmdScope::Conversation,
+        surface: CmdSurface::Local,
+    },
+    CmdDef {
+        name: "cd",
+        desc: "change the working folder (no argument shows it)",
+        aliases: &["pwd"],
+        scope: CmdScope::Conversation,
+        surface: CmdSurface::Local,
+    },
+    CmdDef {
+        name: "find",
+        desc: "search the conversation",
+        aliases: &[],
         scope: CmdScope::Conversation,
         surface: CmdSurface::Local,
     },
@@ -336,6 +350,16 @@ pub(crate) fn completion_matches_dyn(
         );
 
         matches.extend(
+            crate::prompts::names()
+                .into_iter()
+                .filter(|n| {
+                    n.starts_with(&f)
+                        && resolve(n).is_none()
+                        && !shortcuts.iter().any(|(s, _, _)| s == n)
+                })
+                .map(|n| (n, "prompt template".to_string())),
+        );
+        matches.extend(
             crate::plugin_cli::completions(inner)
                 .into_iter()
                 .filter(|(n, _)| resolve(n).is_none() && !shortcuts.iter().any(|(s, _, _)| s == n)),
@@ -553,6 +577,10 @@ pub enum ReplCommand {
 
     Copy(Option<String>),
 
+    Cd(Option<String>),
+
+    Find(Option<String>),
+
     Export(Option<std::path::PathBuf>),
 
     Last,
@@ -700,6 +728,8 @@ pub fn parse_command(line: &str) -> ReplCommand {
         Some("undo") => ReplCommand::Undo,
         Some("rewind") => ReplCommand::UndoPick,
         Some("copy") => ReplCommand::Copy(opt(rest)),
+        Some("cd") => ReplCommand::Cd(opt(rest)),
+        Some("find") => ReplCommand::Find(opt(rest)),
         Some("export") => ReplCommand::Export(opt(rest).map(std::path::PathBuf::from)),
         Some("last") => ReplCommand::Last,
         Some("effort") => ReplCommand::Effort(opt(rest)),
@@ -731,6 +761,8 @@ pub fn parse_command(line: &str) -> ReplCommand {
             let name = t[1..].split_whitespace().next().unwrap_or("");
             if name.is_empty() || name.contains('/') {
                 ReplCommand::Prompt(t.to_string())
+            } else if let Some(body) = crate::prompts::lookup(name) {
+                ReplCommand::Prompt(crate::prompts::expand(&body, rest))
             } else if let Some((_, id, _)) = provider_shortcuts()
                 .into_iter()
                 .find(|(short, _, _)| short.eq_ignore_ascii_case(name))

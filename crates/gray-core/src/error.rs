@@ -58,13 +58,13 @@ pub enum CoreError {
     #[error("stream broken: {0}")]
     Stream(String),
 
-    #[error("Connection failed: {0}")]
+    #[error("connection failed: {0}")]
     Connection(String),
 
-    #[error("Request timed out: {0}")]
+    #[error("request timed out: {0}")]
     Timeout(String),
 
-    #[error("Budget exhausted: {0}")]
+    #[error("budget exhausted: {0}")]
     BudgetExhausted(String),
 
     #[error("Operation cancelled")]
@@ -98,8 +98,20 @@ impl CoreError {
         self.detail().and_then(ProviderDetail::retry_after)
     }
 
+    pub fn should_compress(&self) -> bool {
+        matches!(self.class(), Self::ContextOverflow(_))
+    }
+
+    pub fn request_refused(&self) -> bool {
+        matches!(self.class(), Self::Auth(_))
+            && self.detail().is_some_and(|d| {
+                d.status == Some(403) && d.vendor_code.as_deref() == Some("permission_denied")
+            })
+    }
+
     pub fn code(&self) -> &'static str {
         match self.class() {
+            Self::Auth(_) if self.request_refused() => "request_refused",
             Self::Auth(_) => "auth_failed",
             Self::RateLimited(_) => "rate_limited",
             Self::Quota { .. } => "quota_exhausted",

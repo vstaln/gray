@@ -69,7 +69,7 @@ fn set_up(
     }
     let mut asks = vec![row];
     if lists {
-        asks.push(json!({"type": "list_models"}));
+        asks.push(json!({"type": "list_models", "live": true, "provider": there}));
     }
     let (_, mut answers) = query(dir, &asks)?;
     if answers.is_empty() {
@@ -197,15 +197,22 @@ impl Gray {
                     text_of(o, "name"),
                     Act::Connect(text_of(o, "id")),
                 );
-                row.detail = "Not connected".into();
+                row.detail = match o["needs"].as_str() {
+                    Some("key") if o["id"] == "fireworks-ai" => "Nexus · API key",
+                    Some("key") => "API key",
+                    Some("sign_in") => "Sign in",
+                    _ => "Connect",
+                }
+                .into();
                 row
             })
             .collect();
-        let custom = choice(
-            GIcon::Plus,
+        let mut custom = choice(
+            GIcon::Globe,
             "Custom server".into(),
             Act::Connect(String::new()),
         );
+        custom.detail = "URL".into();
         out.insert(0, custom);
         out
     }
@@ -265,17 +272,36 @@ impl Gray {
         }
     }
 
-    pub fn join_hint(&self) -> String {
+    pub fn join_provider(&self) -> Option<(&str, &str)> {
+        let j = self.joining.as_ref()?;
+        Some((
+            &j.id,
+            if j.id.is_empty() {
+                "Custom server"
+            } else {
+                &j.name
+            },
+        ))
+    }
+
+    pub fn join_hint(&self) -> &'static str {
         match &self.joining {
-            Some(j) if j.ask == Ask::Address => "https://address/v1".into(),
-            Some(j) if j.ask == Ask::Key => format!("{} API key", j.name),
-            Some(j) => j.name.clone(),
-            None => String::new(),
+            Some(j) if j.ask == Ask::Address => "https://address/v1",
+            Some(j) if j.ask == Ask::Key => "API key",
+            _ => "",
         }
     }
 
     pub fn join_secret(&self) -> bool {
         self.joining.as_ref().is_some_and(|j| j.ask == Ask::Key)
+    }
+
+    pub fn join_ready(&self) -> bool {
+        self.picker.as_ref().is_some_and(|p| {
+            p.kind == Kinds::Connect
+                && !self.join_hint().is_empty()
+                && matches!(p.shown.as_slice(), [c] if matches!(c.act, Act::Join(_)))
+        })
     }
 
     pub fn join_said(&self) -> Option<String> {
@@ -418,6 +444,11 @@ impl Gray {
             }
         }
         self.wanted_lane = Some(there);
+        if self.starting {
+            self.picker = None;
+            self.load_catalog(cx);
+            return self.sync(cx);
+        }
         self.catalog = Value::Null;
         self.names.take();
         self.picker = None;

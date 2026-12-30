@@ -195,9 +195,6 @@ pub fn claim_steerable(home: &Path, session: &str) -> Option<SendMsg> {
             let _ = std::fs::remove_file(&path);
             continue;
         };
-        if !msg.attachments.is_empty() {
-            continue;
-        }
         if std::fs::remove_file(&path).is_err() {
             continue;
         }

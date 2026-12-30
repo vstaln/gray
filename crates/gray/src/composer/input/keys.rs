@@ -22,9 +22,14 @@ pub(crate) enum KeyOutcome {
     InlineCommand(String),
 
     OpenEditor,
+
+    Scroll,
 }
 
 pub(crate) fn dispatch(tui: &mut Tui, ev: &KeyEvent) -> KeyOutcome {
+    if ev.code == KeyCode::PageUp && ev.modifiers.is_empty() && tui.search.is_none() {
+        return KeyOutcome::Scroll;
+    }
     let bindings = crate::keymap::resolve_event(ev);
     if tui.search.is_none()
         && let Some(out) = super::plugin_key::dispatch(tui, ev)
@@ -130,6 +135,10 @@ pub(super) fn apply(tui: &mut Tui, a: Action) -> Option<KeyOutcome> {
             if tui.action.cancel() {
                 return edited;
             }
+            if !tui.is_task_running && !tui.matches.is_empty() {
+                mute_completion(tui);
+                return edited;
+            }
             Some(Interrupt)
         }
         Action::PasteClipboard => {
@@ -153,7 +162,12 @@ pub(super) fn apply(tui: &mut Tui, a: Action) -> Option<KeyOutcome> {
                     && let Some((name, _)) = tui.matches.get(tui.sel).cloned()
                 {
                     let typed = &cur[range.clone()];
-                    if !typed.eq_ignore_ascii_case(&format!("/{name}")) {
+                    let word = typed.split_whitespace().next().unwrap_or(typed);
+                    let exact = tui
+                        .matches
+                        .iter()
+                        .any(|(n, _)| n == word.trim_start_matches('/'));
+                    if !exact && !typed.eq_ignore_ascii_case(&format!("/{name}")) {
                         fill_completion(tui, &name);
                         return edited;
                     }
@@ -162,11 +176,13 @@ pub(super) fn apply(tui: &mut Tui, a: Action) -> Option<KeyOutcome> {
             }
             if let Some((name, _)) = tui.matches.get(tui.sel).cloned() {
                 let trimmed = cur.trim_start();
-                let typed = trimmed.trim_end().trim_start_matches('/');
+                let word = trimmed.split_whitespace().next().unwrap_or("");
+                let typed = word.trim_start_matches('/');
                 let alias = crate::repl::commands::REGISTRY
                     .iter()
                     .any(|d| d.name == name && d.aliases.contains(&typed));
-                if !alias && trimmed != format!("/{name}") && trimmed != format!("/{name} ") {
+                let exact = tui.matches.iter().any(|(n, _)| n == typed);
+                if !alias && !exact && word != format!("/{name}") {
                     fill_completion(tui, &name);
                     return edited;
                 }
@@ -235,9 +251,9 @@ pub(super) fn apply(tui: &mut Tui, a: Action) -> Option<KeyOutcome> {
         }
         Action::DeleteCharBackward => edit(tui, |t| t.textarea.delete_backward()),
         Action::DeleteCharForward => edit(tui, |t| t.textarea.delete_forward()),
-        Action::DeleteWordBackward => edit(tui, |t| t.textarea.delete_word_backward()),
-        Action::DeleteWordForward => edit(tui, |t| t.textarea.delete_word_forward()),
-        Action::DeleteToLineStart => edit(tui, |t| {
+        Action::DeleteWordBackward => kill(tui, |t| t.textarea.delete_word_backward()),
+        Action::DeleteWordForward => kill(tui, |t| t.textarea.delete_word_forward()),
+        Action::DeleteToLineStart => kill(tui, |t| {
             let cur = t.textarea.cursor();
             let start = line_start(t.textarea.text(), cur);
 
@@ -248,7 +264,7 @@ pub(super) fn apply(tui: &mut Tui, a: Action) -> Option<KeyOutcome> {
             };
             t.textarea.replace_range(start..cur, "");
         }),
-        Action::DeleteToLineEnd => edit(tui, |t| {
+        Action::DeleteToLineEnd => kill(tui, |t| {
             let cur = t.textarea.cursor();
             let end = line_end(t.textarea.text(), cur);
             let end = if end == cur && cur < t.textarea.text().len() {
@@ -260,8 +276,49 @@ pub(super) fn apply(tui: &mut Tui, a: Action) -> Option<KeyOutcome> {
         }),
         Action::OpenEditor => (!tui.is_task_running).then_some(OpenEditor),
         Action::Yank => yank_killed(tui),
-        Action::Undo => (!tui.is_task_running).then(|| InlineCommand("/undo".to_string())),
+        Action::Undo => {
+            if !tui.textarea.undo() {
+                return None;
+            }
+            tui.history_idx = None;
+            tui.sel = 0;
+            edited
+        }
     }
+}
+
+fn kill(tui: &mut Tui, f: impl FnOnce(&mut Tui)) -> Option<KeyOutcome> {
+    let before = tui.textarea.text().to_string();
+    f(tui);
+    let after = tui.textarea.text();
+    if after.len() < before.len() {
+        let mut prefix = 0;
+        let (b, a) = (before.as_bytes(), after.as_bytes());
+        while prefix < a.len() && b[prefix] == a[prefix] {
+            prefix += 1;
+        }
+        while prefix > 0 && !before.is_char_boundary(prefix) {
+            prefix -= 1;
+        }
+        let mut suffix = 0;
+        while suffix < a.len() - prefix && b[b.len() - 1 - suffix] == a[a.len() - 1 - suffix] {
+            suffix += 1;
+        }
+        let mut end = before.len() - suffix;
+        while end < before.len() && !before.is_char_boundary(end) {
+            end += 1;
+        }
+        if prefix < end {
+            tui.killed_draft = Some(super::super::KilledDraft {
+                text: before[prefix..end].to_string(),
+                pending_pastes: Vec::new(),
+                attachments: Vec::new(),
+            });
+        }
+    }
+    super::attach::sync_attachment_markers(tui);
+    tui.sel = 0;
+    Some(KeyOutcome::Edited)
 }
 
 fn yank_killed(tui: &mut Tui) -> Option<KeyOutcome> {

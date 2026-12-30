@@ -48,6 +48,9 @@ pub struct AskQuestion {
 
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub masked: bool,
+
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub warning: String,
 }
 
 impl AskQuestion {
@@ -67,9 +70,21 @@ pub struct AskAnswer {
 }
 
 fn parse_params(v: &serde_json::Value) -> anyhow::Result<(Vec<AskQuestion>, bool)> {
-    let questions: Vec<AskQuestion> =
+    let mut questions: Vec<AskQuestion> =
         serde_json::from_value(v.get("questions").cloned().unwrap_or(serde_json::json!([])))
             .map_err(|e| anyhow::anyhow!("host/ask: bad questions: {e}"))?;
+    for question in &mut questions {
+        if question.warning.is_empty() {
+            let mut text = question.question.clone();
+            if !question.detail.is_empty() {
+                text.push('\n');
+                text.push_str(&question.detail);
+            }
+            question.warning = crate::tool_fmt::danger_note(&text)
+                .unwrap_or_default()
+                .to_string();
+        }
+    }
     let blocking = v.get("blocking").and_then(|b| b.as_bool()).unwrap_or(true);
     Ok((questions, blocking))
 }
@@ -795,26 +810,17 @@ pub(crate) fn ask_rows(state: &AskModalState) -> (Vec<(String, String, String)>,
     for l in q.detail.lines().filter(|l| !l.trim().is_empty()) {
         rows.push(row("\u{2502}", String::new(), l.trim_end().to_string()));
     }
+    if !q.warning.is_empty() {
+        rows.push(row("!", String::new(), format!("\u{26a0} {}", q.warning)));
+    }
     rows.push(row(" ", String::new(), String::new()));
     let mut cursor = rows.len();
     let multi = state.multi();
     let editing = state.editing[qi];
     let note = state.notes[qi].trim().to_string();
     if q.compact() {
-        for (i, o) in q.options.iter().enumerate() {
-            let here = i == state.cursor[qi];
-            if here {
-                cursor = rows.len();
-            }
-            if here && (editing || !note.is_empty()) {
-                rows.push((
-                    "*".to_string(),
-                    o.label.clone(),
-                    shown_note(q, &state.notes[qi]),
-                ));
-                continue;
-            }
-            let desc = match o.scopes.len() {
+        let scope_bar = |i: usize, o: &AskOption| -> String {
+            match o.scopes.len() {
                 0 => String::new(),
                 n => {
                     let at = state.scope[qi][i];
@@ -823,9 +829,33 @@ pub(crate) fn ask_rows(state: &AskModalState) -> (Vec<(String, String, String)>,
                         .collect();
                     format!("\u{2190} {bar} \u{2192} {}", o.scopes[at])
                 }
-            };
+            }
+        };
+        for (i, o) in q.options.iter().enumerate() {
+            let here = i == state.cursor[qi];
+            if here {
+                cursor = rows.len();
+            }
+            if here && (editing || !note.is_empty()) {
+                let note_text = shown_note(q, &state.notes[qi]);
+                let scope = scope_bar(i, o);
+                let text = match scope.is_empty() {
+                    true => note_text,
+                    false => format!("{note_text}  {scope}"),
+                };
+                rows.push(("*".to_string(), o.label.clone(), text));
+                continue;
+            }
             let glyph = if o.muted { "~" } else { "" };
-            rows.push((glyph.to_string(), o.label.clone(), desc));
+            rows.push((glyph.to_string(), o.label.clone(), scope_bar(i, o)));
+        }
+        let current = q
+            .options
+            .get(state.cursor[qi])
+            .map(|o| o.description.trim())
+            .unwrap_or("");
+        if !current.is_empty() {
+            rows.push(row("\u{2502}", String::new(), current.to_string()));
         }
         let edit = if q.editable { " \u{b7} e edit" } else { "" };
         let hint = if editing {
@@ -970,15 +1000,6 @@ fn run_ask_modal(
         let now = std::time::Instant::now();
         if now < guard_until {
             guard_until = now + GUARD;
-            if state.questions[state.idx].masked {
-                continue;
-            }
-            if let KeyCode::Char(c) = key.code
-                && !key.modifiers.contains(KeyModifiers::CONTROL)
-                && !key.modifiers.contains(KeyModifiers::ALT)
-            {
-                t_lock(tui).textarea.insert_str(c.encode_utf8(&mut [0; 4]));
-            }
             continue;
         }
         let i = state.idx;
@@ -1139,20 +1160,15 @@ fn run_ask_modal(
     }
 }
 
-fn push_ask_summary(
-    t: &mut crate::composer::Tui,
+fn summary_rows(
     questions: &[AskQuestion],
     answers: &[AskAnswer],
-) {
-    use crate::tool_fmt::ask_card::{AskedRow, asked_header, asked_lines};
-    if questions.is_empty() {
-        return;
-    }
-    let rows: Vec<AskedRow> = questions
+) -> Vec<crate::tool_fmt::ask_card::AskedRow> {
+    use crate::tool_fmt::ask_card::AskedRow;
+    questions
         .iter()
-        .map(|q| AskedRow {
-            question: q.question.clone(),
-            answers: answers
+        .map(|q| {
+            let raw: Vec<String> = answers
                 .iter()
                 .find(|a| a.id == q.id)
                 .map(|a| {
@@ -1166,8 +1182,113 @@ fn push_ask_summary(
                         a.answers.clone()
                     }
                 })
-                .unwrap_or_default(),
+                .unwrap_or_default();
+            let answers = match q.compact() {
+                true => compact_summary_answers(raw),
+                false => raw,
+            };
+            AskedRow {
+                question: q.question.clone(),
+                answers,
+            }
         })
-        .collect();
+        .collect()
+}
+
+fn compact_summary_answers(raw: Vec<String>) -> Vec<String> {
+    if let Some(note) = raw.iter().find_map(|a| a.strip_prefix("user_note: ")) {
+        return vec!["Declined".to_string(), format!("note: {note}")];
+    }
+    match raw.is_empty() {
+        true => vec!["Declined".to_string()],
+        false => raw,
+    }
+}
+
+fn push_ask_summary(
+    t: &mut crate::composer::Tui,
+    questions: &[AskQuestion],
+    answers: &[AskAnswer],
+) {
+    use crate::tool_fmt::ask_card::{asked_header, asked_lines};
+    if questions.is_empty() {
+        return;
+    }
+    let rows = summary_rows(questions, answers);
     t.push_tool_box(asked_header(rows.len()), asked_lines(&rows, "skipped"));
+    record_ask(rows);
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct AskRecord {
+    tool: String,
+    rows: Vec<crate::tool_fmt::ask_card::AskedRow>,
+}
+
+static ACTIVE_TOOL_CALLS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static ASKS_LOCK: Mutex<()> = Mutex::new(());
+
+pub(crate) fn note_tool_call(id: &str) {
+    let mut calls = ACTIVE_TOOL_CALLS.lock().unwrap_or_else(|e| e.into_inner());
+    calls.retain(|c| c != id);
+    calls.push(id.to_string());
+}
+
+pub(crate) fn finish_tool_call(id: &str) {
+    let mut calls = ACTIVE_TOOL_CALLS.lock().unwrap_or_else(|e| e.into_inner());
+    calls.retain(|c| c != id);
+}
+
+fn active_tool_call() -> Option<String> {
+    ACTIVE_TOOL_CALLS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .last()
+        .cloned()
+}
+
+fn asks_path(root: &std::path::Path, sid: &str) -> std::path::PathBuf {
+    root.join(format!("{sid}.asks"))
+}
+
+fn record_ask(rows: Vec<crate::tool_fmt::ask_card::AskedRow>) {
+    let Some(tool) = active_tool_call() else {
+        return;
+    };
+    let (Some(sid), Some(root)) = (
+        crate::host::live_session(),
+        crate::session_store::default_root(),
+    ) else {
+        return;
+    };
+    let _guard = ASKS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = asks_path(&root, sid.as_str());
+    let mut body = std::fs::read_to_string(&path).unwrap_or_default();
+    if !body.is_empty() && !body.ends_with('\n') {
+        body.push('\n');
+    }
+    let Ok(line) = serde_json::to_string(&AskRecord { tool, rows }) else {
+        return;
+    };
+    body.push_str(&line);
+    body.push('\n');
+    let _ = crate::util::replace_file(&path, body);
+}
+
+pub(crate) fn load_asks(
+    sid: &str,
+) -> std::collections::HashMap<String, Vec<crate::tool_fmt::ask_card::AskedRow>> {
+    let mut out = std::collections::HashMap::new();
+    let Some(root) = crate::session_store::default_root() else {
+        return out;
+    };
+    let Ok(text) = std::fs::read_to_string(asks_path(&root, sid)) else {
+        return out;
+    };
+    for line in text.lines() {
+        if let Ok(record) = serde_json::from_str::<AskRecord>(line) {
+            out.insert(record.tool, record.rows);
+        }
+    }
+    out
 }

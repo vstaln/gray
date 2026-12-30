@@ -5,34 +5,69 @@ use crate::images::MediaError;
 
 const SHEET_TIMEOUT: Duration = Duration::from_secs(60);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
+const DECODERS: [&str; 2] = ["smear", "ffmpeg"];
+const PROBERS: [&str; 2] = ["smear-probe", "ffprobe"];
 
 pub const DEFAULT_FRAMES: usize = 16;
 const MAX_FRAMES: usize = 64;
+
+fn candidates(names: &[&str]) -> Vec<String> {
+    let mut out = Vec::with_capacity(names.len() * 2);
+    for name in names {
+        out.push((*name).to_string());
+        if let Some(home) = std::env::var_os("HOME") {
+            out.push(
+                Path::new(&home)
+                    .join(".local/bin")
+                    .join(name)
+                    .display()
+                    .to_string(),
+            );
+        }
+    }
+    out
+}
 
 pub(crate) fn run(
     cmd: &str,
     args: &[&str],
     limit: Duration,
 ) -> Result<std::process::Output, MediaError> {
-    let program = cmd.to_string();
-    let argv: Vec<String> = args.iter().map(|a| a.to_string()).collect();
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(
-            std::process::Command::new(&program)
-                .args(&argv)
-                .output()
-                .map_err(|e| std::io::Error::other(e.to_string())),
-        );
-    });
-    match rx.recv_timeout(limit) {
-        Ok(Ok(out)) => Ok(out),
-        Ok(Err(e)) => Err(MediaError::Extract(format!("{cmd} not available: {e}"))),
-        Err(_) => Err(MediaError::Extract(format!(
-            "{cmd} timed out after {}s",
-            limit.as_secs()
-        ))),
+    run_first(&candidates(&[cmd]), args, limit)
+}
+
+fn run_first(
+    programs: &[String],
+    args: &[&str],
+    limit: Duration,
+) -> Result<std::process::Output, MediaError> {
+    let mut unavailable = None;
+    for program in programs {
+        let name = program.clone();
+        let argv: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(std::process::Command::new(&name).args(&argv).output());
+        });
+        match rx.recv_timeout(limit) {
+            Ok(Ok(out)) => return Ok(out),
+            Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                if !program.contains('/') || unavailable.is_none() {
+                    unavailable = Some(format!("{program} not available: {e}"));
+                }
+            }
+            Ok(Err(e)) => return Err(MediaError::Extract(format!("{program} not available: {e}"))),
+            Err(_) => {
+                return Err(MediaError::Extract(format!(
+                    "{program} timed out after {}s",
+                    limit.as_secs()
+                )));
+            }
+        }
     }
+    Err(MediaError::Extract(
+        unavailable.unwrap_or_else(|| "no media decoder found".to_string()),
+    ))
 }
 
 pub(crate) fn detail(out: &std::process::Output, fallback: &str) -> MediaError {
@@ -46,8 +81,8 @@ pub(crate) fn detail(out: &std::process::Output, fallback: &str) -> MediaError {
 
 fn duration_secs(path: &Path) -> Option<f64> {
     let p = path.display().to_string();
-    let out = run(
-        "ffprobe",
+    let out = run_first(
+        &candidates(&PROBERS),
         &[
             "-v",
             "error",
@@ -87,8 +122,8 @@ pub fn video_sheet(path: &Path, frames: usize) -> Result<Vec<u8>, MediaError> {
     let rows = frames.div_ceil(cols);
 
     let vf = format!("fps={fps},scale='min(640,iw)':-2,tile={cols}x{rows}");
-    let out = run(
-        "ffmpeg",
+    let out = run_first(
+        &candidates(&DECODERS),
         &[
             "-hide_banner",
             "-loglevel",

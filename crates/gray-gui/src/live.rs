@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 
+use crate::model::Tool;
 use crate::prefs::gray_home;
 
 const TAIL: u64 = 256 * 1024;
@@ -94,28 +95,41 @@ fn locked(path: &Path) -> bool {
         .is_ok_and(|file| matches!(file.try_lock(), Err(TryLockError::WouldBlock)))
 }
 
+fn safe_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+fn session_file(id: &str, ext: &str) -> Option<PathBuf> {
+    safe_id(id).then(|| sessions().join(format!("{id}.{ext}")))
+}
+
 fn holder(id: &str) -> Value {
-    std::fs::read(sessions().join(format!("{id}.open")))
+    let Some(path) = session_file(id, "open") else {
+        return Value::Null;
+    };
+    std::fs::read(path)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default()
 }
 
 pub fn title(id: &str) -> Option<String> {
-    let title = std::fs::read_to_string(sessions().join(format!("{id}.title"))).ok()?;
+    let title = std::fs::read_to_string(session_file(id, "title")?).ok()?;
     Some(title.trim().to_string()).filter(|t| !t.is_empty())
 }
 
 pub fn name(id: &str) -> Option<String> {
-    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-';
-    if !id.chars().all(plain) || !sessions().join(format!("{id}.jsonl")).exists() {
+    if !session_file(id, "jsonl")?.exists() {
         return None;
     }
     title(id).or_else(|| Some("Another chat".into()))
 }
 
 fn header(id: &str) -> Option<Value> {
-    let file = std::fs::File::open(sessions().join(format!("{id}.jsonl"))).ok()?;
+    let file = std::fs::File::open(session_file(id, "jsonl")?).ok()?;
     let mut line = String::new();
     std::io::BufRead::read_line(&mut std::io::BufReader::new(file), &mut line).ok()?;
     serde_json::from_str(&line).ok()
@@ -126,16 +140,30 @@ pub fn folder(id: &str) -> Option<PathBuf> {
 }
 
 pub fn held(id: &str) -> bool {
-    locked(&sessions().join(format!("{id}.open")))
+    session_file(id, "open").is_some_and(|path| locked(&path))
 }
+
+pub const WINDOW: &str = "another window";
 
 pub fn place(id: &str) -> &'static str {
     let pid = holder(id)["pid"].as_u64().unwrap_or_default();
     let line = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
     match line.split(|b| *b == 0).any(|word| word == b"--stdio") {
-        true => "another window",
+        true => WINDOW,
         false => "a terminal",
     }
+}
+
+pub fn served(id: &str) -> bool {
+    let pid = holder(id)["pid"].as_u64().unwrap_or_default();
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
+    let parent = status
+        .lines()
+        .find_map(|line| line.strip_prefix("PPid:"))
+        .unwrap_or_default()
+        .trim();
+    let line = std::fs::read(format!("/proc/{parent}/cmdline")).unwrap_or_default();
+    line.split(|b| *b == 0).nth(1) == Some(b"serve".as_slice())
 }
 
 fn tail(path: &Path) -> Option<String> {
@@ -149,11 +177,13 @@ fn tail(path: &Path) -> Option<String> {
 
 fn working(id: &str) -> bool {
     static KNOWN: Mutex<BTreeMap<String, (Stamp, u64, bool)>> = Mutex::new(BTreeMap::new());
-    if sessions().join(format!("{id}.ended")).exists() {
+    if session_file(id, "ended").is_none_or(|p| p.exists()) {
         return false;
     }
     let since = holder(id)["started_ms"].as_u64().unwrap_or_default();
-    let path = sessions().join(format!("{id}.jsonl"));
+    let Some(path) = session_file(id, "jsonl") else {
+        return false;
+    };
     let Some(now) = stamp(id) else {
         return false;
     };
@@ -234,6 +264,9 @@ pub fn helper(id: &str) -> bool {
 }
 
 fn pending(session: &str, send: &str) -> Option<PathBuf> {
+    if !safe_id(session) || !safe_id(send) {
+        return None;
+    }
     let inbox = gray_home().join("cron").join("inbox").join(session);
     std::fs::read_dir(inbox)
         .ok()?
@@ -248,6 +281,9 @@ fn pending(session: &str, send: &str) -> Option<PathBuf> {
 }
 
 pub fn fate(session: &str, send: &str) -> Fate {
+    if !safe_id(session) || !safe_id(send) {
+        return Fate::Gone;
+    }
     let receipt = gray_home()
         .join("cron")
         .join("send-receipts")
@@ -261,13 +297,21 @@ pub fn fate(session: &str, send: &str) -> Fate {
     }
 }
 
-fn stop_file(session: &str) -> PathBuf {
+fn stop_file(session: &str) -> Option<PathBuf> {
+    if !safe_id(session) {
+        return None;
+    }
     let inbox = gray_home().join("cron").join("inbox");
-    inbox.join(session).join(".stop")
+    Some(inbox.join(session).join(".stop"))
 }
 
 pub fn ask_stop(session: &str) -> std::io::Result<()> {
-    let file = stop_file(session);
+    let Some(file) = stop_file(session) else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "invalid session id",
+        ));
+    };
     if let Some(inbox) = file.parent() {
         std::fs::create_dir_all(inbox)?;
     }
@@ -275,7 +319,7 @@ pub fn ask_stop(session: &str) -> std::io::Result<()> {
 }
 
 pub fn unheard(session: &str) -> bool {
-    std::fs::remove_file(stop_file(session)).is_ok()
+    stop_file(session).is_some_and(|file| std::fs::remove_file(file).is_ok())
 }
 
 pub fn withdraw(session: &str, send: &str) -> bool {
@@ -297,15 +341,54 @@ pub enum FeedKind {
     Reply,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+impl FeedItem {
+    fn said(kind: FeedKind, text: String) -> Self {
+        Self {
+            kind,
+            text,
+            tool: None,
+            images: Vec::new(),
+        }
+    }
+}
+
 pub struct FeedItem {
     pub kind: FeedKind,
     pub text: String,
+    pub tool: Option<Tool>,
     pub images: Vec<PathBuf>,
 }
 
+impl PartialEq for FeedItem {
+    fn eq(&self, other: &Self) -> bool {
+        self.kind == other.kind
+            && self.text == other.text
+            && self.images == other.images
+            && match (&self.tool, &other.tool) {
+                (Some(a), Some(b)) => {
+                    a.id == b.id
+                        && a.name == b.name
+                        && a.args == b.args
+                        && a.output == b.output
+                        && a.exit == b.exit
+                        && a.failed == b.failed
+                        && a.done == b.done
+                        && a.elapsed_ms == b.elapsed_ms
+                        && a.began == b.began
+                        && a.tail == b.tail
+                        && a.images
+                            .iter()
+                            .map(|p| &p.path)
+                            .eq(b.images.iter().map(|p| &p.path))
+                }
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
 pub fn stamp(id: &str) -> Option<Stamp> {
-    let about = std::fs::metadata(sessions().join(format!("{id}.jsonl"))).ok()?;
+    let about = std::fs::metadata(session_file(id, "jsonl")?).ok()?;
     Some((about.len(), about.modified().ok()))
 }
 
@@ -326,6 +409,7 @@ fn is_system_text(text: &str) -> bool {
     let t = text.trim_start();
     t.starts_with("[Context update]")
         || t.starts_with("[Background task")
+        || t.starts_with("[Cron delivery: ")
         || t.starts_with("<kit>")
         || t.starts_with("[Wake] ")
 }
@@ -360,7 +444,10 @@ fn describe_tool(part: &Value) -> String {
 }
 
 pub fn preview(id: &str) -> Preview {
-    let text = tail(&sessions().join(format!("{id}.jsonl"))).unwrap_or_default();
+    let Some(path) = session_file(id, "jsonl") else {
+        return Preview::default();
+    };
+    let text = tail(&path).unwrap_or_default();
     let mut out = Preview::default();
     for line in text.lines().rev() {
         if out.activity.is_some() && out.asked.is_some() && out.replied.is_some() {
@@ -420,9 +507,15 @@ pub fn preview(id: &str) -> Preview {
 }
 
 pub fn feed(id: &str, max_items: usize) -> Vec<FeedItem> {
-    let text = tail(&sessions().join(format!("{id}.jsonl"))).unwrap_or_default();
-    let media = sessions().join(format!("{id}.media"));
-    let mut items = Vec::new();
+    let Some(path) = session_file(id, "jsonl") else {
+        return Vec::new();
+    };
+    let Some(media) = session_file(id, "media") else {
+        return Vec::new();
+    };
+    let text = tail(&path).unwrap_or_default();
+    let mut items: Vec<FeedItem> = Vec::new();
+    let mut viewed = None;
     for line in text.lines() {
         let Ok(entry) = serde_json::from_str::<Value>(line) else {
             continue;
@@ -436,25 +529,35 @@ pub fn feed(id: &str, max_items: usize) -> Vec<FeedItem> {
         match role {
             "user" => {
                 for part in parts.into_iter().flatten() {
+                    if part["type"] == "tool_result" {
+                        viewed = items.iter().rposition(|item| {
+                            let tool = item.tool.as_ref();
+                            tool.is_some_and(|tool| part["id"] == tool.id.as_str())
+                        });
+                        if let Some(tool) = viewed.and_then(|at| items[at].tool.as_mut()) {
+                            let said = part["content"].as_str().unwrap_or_default().trim();
+                            let said = said.strip_prefix("<untrusted-output>").unwrap_or(said);
+                            let said = said.strip_suffix("</untrusted-output>").unwrap_or(said);
+                            tool.output = said.trim_matches('\n').to_string();
+                            tool.failed = part["is_error"] == true;
+                            tool.done = true;
+                        }
+                    }
                     if part["type"] == "image"
                         && let Some(name) =
                             part["data"].as_str().and_then(|d| d.strip_prefix("file:"))
                         && name.bytes().all(|b| b.is_ascii_hexdigit())
-                        && let Some(last) = items.last_mut()
+                        && let Some(at) = viewed.or(items.len().checked_sub(1))
                     {
-                        let last: &mut FeedItem = last;
-                        last.images.push(media.join(name));
+                        items[at].images.push(media.join(name));
                     }
                     if part["type"] == "text"
                         && let Some(t) = part["text"].as_str()
                         && !t.trim().is_empty()
                         && !is_system_text(t)
                     {
-                        items.push(FeedItem {
-                            kind: FeedKind::User,
-                            text: clipped(t, 280),
-                            images: Vec::new(),
-                        });
+                        viewed = None;
+                        items.push(FeedItem::said(FeedKind::User, clipped(t, 280)));
                     }
                 }
             }
@@ -463,9 +566,8 @@ pub fn feed(id: &str, max_items: usize) -> Vec<FeedItem> {
                     match part["type"].as_str() {
                         Some("tool_use") => {
                             items.push(FeedItem {
-                                kind: FeedKind::Tool,
-                                text: describe_tool(part),
-                                images: Vec::new(),
+                                tool: Some(Tool::read(part)),
+                                ..FeedItem::said(FeedKind::Tool, String::new())
                             });
                         }
                         Some("text") => {
@@ -478,22 +580,14 @@ pub fn feed(id: &str, max_items: usize) -> Vec<FeedItem> {
                                 } else {
                                     t.trim().to_string()
                                 };
-                                items.push(FeedItem {
-                                    kind: FeedKind::Reply,
-                                    text: body,
-                                    images: Vec::new(),
-                                });
+                                items.push(FeedItem::said(FeedKind::Reply, body));
                             }
                         }
                         Some("thinking") => {
                             if let Some(t) = part["text"].as_str()
                                 && !t.trim().is_empty()
                             {
-                                items.push(FeedItem {
-                                    kind: FeedKind::Thinking,
-                                    text: clipped(t, 120),
-                                    images: Vec::new(),
-                                });
+                                items.push(FeedItem::said(FeedKind::Thinking, clipped(t, 120)));
                             }
                         }
                         _ => {}

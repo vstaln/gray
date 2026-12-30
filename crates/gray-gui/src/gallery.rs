@@ -6,6 +6,7 @@ use gpui_kit::*;
 use crate::app::{Act, Choice, Gray, Kinds};
 use crate::hexart;
 use crate::icons::GIcon;
+use crate::motion;
 use crate::studio::{Do, WIDE};
 use crate::theme::{Ink, Skin, find, hex, ink, px};
 use crate::wallpaper::Source;
@@ -382,7 +383,7 @@ impl Gray {
                     MouseButton::Left,
                     cx.listener(|this, _, window, cx| this.dismiss(window, cx)),
                 )
-                .child(panel)
+                .child(motion::risen("gallery-in", panel, ink.moves))
                 .into_any_element(),
         )
     }

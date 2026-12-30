@@ -6,13 +6,28 @@ pub(super) static OPEN_LOCKS: std::sync::LazyLock<
 
 #[derive(Debug)]
 pub(super) struct OpenLockInner {
-    pub(super) _file: std::fs::File,
+    pub(super) _file: std::sync::Mutex<Option<std::fs::File>>,
     pub(super) path: PathBuf,
+}
+
+impl OpenLockInner {
+    fn release(&self) {
+        let Ok(mut slot) = self._file.lock() else {
+            return;
+        };
+        #[cfg(unix)]
+        if let Some(file) = slot.as_ref() {
+            remove_locked_open_file(file, &self.path);
+        }
+        slot.take();
+        #[cfg(not(unix))]
+        remove_open_files(&self.path);
+    }
 }
 
 impl Drop for OpenLockInner {
     fn drop(&mut self) {
-        remove_locked_open_file(&self._file, &self.path);
+        self.release();
     }
 }
 
@@ -32,10 +47,17 @@ pub(super) fn is_current_open_file(file: &std::fs::File, path: &Path) -> bool {
     }
 }
 
+#[cfg(unix)]
 fn remove_locked_open_file(file: &std::fs::File, path: &Path) {
-    if cfg!(unix) && is_current_open_file(file, path) {
+    if is_current_open_file(file, path) {
         let _ = std::fs::remove_file(path);
     }
+}
+
+#[cfg(not(unix))]
+fn remove_open_files(path: &Path) {
+    let _ = std::fs::remove_file(path);
+    let _ = std::fs::remove_file(path.with_extension("open-holder"));
 }
 
 #[derive(Debug)]
@@ -124,7 +146,11 @@ pub(super) fn open_lock_held_at(open_path: &Path) -> bool {
     };
     match file.try_lock() {
         Ok(()) => {
+            #[cfg(unix)]
             remove_locked_open_file(&file, open_path);
+            drop(file);
+            #[cfg(not(unix))]
+            remove_open_files(open_path);
             false
         }
         Err(std::fs::TryLockError::WouldBlock) => true,
@@ -171,7 +197,12 @@ pub(crate) fn release_open_locks() {
         return;
     };
     for inner in held.values().filter_map(std::sync::Weak::upgrade) {
-        if let Err(e) = inner._file.unlock() {
+        let Ok(slot) = inner._file.lock() else {
+            continue;
+        };
+        if let Some(file) = slot.as_ref()
+            && let Err(e) = file.unlock()
+        {
             log::warn!("failed to release session open-lock before restart: {e}");
         }
     }

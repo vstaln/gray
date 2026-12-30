@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use serde_json::{Value, json};
 
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -9,26 +7,16 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::app::{Act, Gray};
+use crate::kept;
 use crate::model::{Kind, Turn};
 use crate::remote;
 use crate::theme::{Ink, px};
 
+const KIND: &str = "edited";
+
 const FEW: usize = 5;
 
 const NEAR_MS: u64 = 30_000;
-
-fn kept(session: &str) -> Option<(PathBuf, Vec<Value>)> {
-    if session.contains(['/', '\\', '.']) {
-        return None;
-    }
-    let path = crate::data_dir()
-        .join("edited")
-        .join(format!("{session}.json"));
-    let saved = std::fs::read(&path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
-    Some((path, saved.unwrap_or_default()))
-}
 
 fn asked(turn: &Turn) -> Option<&str> {
     turn.items.iter().find_map(|i| match &i.kind {
@@ -38,28 +26,18 @@ fn asked(turn: &Turn) -> Option<&str> {
 }
 
 pub fn remember(session: Option<&str>, turn: &Turn) {
-    let Some((path, mut saved)) = session.and_then(kept) else {
-        return;
-    };
     let files = &turn.edited.files;
     if files.is_empty() {
         return;
     }
+    let mut saved: Vec<Value> = kept::load(KIND, session);
     saved.retain(|row| row["at"] != turn.started);
     saved.push(json!({"at": turn.started, "asked": asked(turn), "files": files}));
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    if let Ok(bytes) = serde_json::to_vec(&saved) {
-        let _ = std::fs::write(path, bytes);
-    }
+    kept::note(KIND, session, &saved);
 }
 
 pub fn restore(session: Option<&str>, turns: &mut [Turn]) {
-    let Some((_, saved)) = session.and_then(kept) else {
-        return;
-    };
-    for row in saved {
+    for row in kept::load::<Vec<Value>>(KIND, session) {
         let Some(at) = row["at"].as_u64() else {
             continue;
         };

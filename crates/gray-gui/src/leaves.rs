@@ -55,7 +55,7 @@ impl Gray {
         }
     }
 
-    fn leaf(&self) -> Option<Leaf> {
+    pub fn leaf(&self) -> Option<Leaf> {
         match self.settings {
             Some(Tab::Plugins) => Some(Leaf::Plugins),
             Some(_) => Some(Leaf::Settings),
@@ -70,7 +70,12 @@ impl Gray {
     pub fn front(&self) -> usize {
         let leaf = self.leaf();
         let found = self.leaves.iter().find(|l| Some(&l.1) == leaf.as_ref());
-        found.map_or(self.talks[0].key, |l| l.0)
+        let at = self.talks[self.at].key;
+        let chat = match self.tabs.contains(&at) {
+            true => at,
+            false => self.talks[0].key,
+        };
+        found.map_or(chat, |l| l.0)
     }
 
     pub fn tabs_shown(&self) -> Vec<usize> {

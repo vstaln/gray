@@ -75,6 +75,7 @@ pub struct Machines {
     pub places: Places,
     pub catalog_of: Option<String>,
     pub own: Value,
+    pub unlisted: Option<String>,
     catalogs: HashMap<Option<String>, Catalog>,
     place: Option<String>,
     at: String,
@@ -115,11 +116,13 @@ impl Machines {
         let list: Map<String, Value> = list
             .map(|(name, m)| (name.clone(), json!(m.sessions)))
             .collect();
-        let mut saved = Map::new();
-        saved.insert("machines".into(), list.into());
-        saved.insert("place".into(), json!(self.place));
-        saved.insert("runs_on".into(), self.places.saved());
-        let _ = prefs::write_object(&file(), &saved);
+        let written = prefs::read_object(&file()).and_then(|mut saved| {
+            saved.insert("machines".into(), list.into());
+            saved.insert("place".into(), json!(self.place));
+            saved.insert("runs_on".into(), self.places.saved());
+            prefs::write_object(&file(), &saved)
+        });
+        prefs::settle(&file(), written);
     }
 
     pub fn show(&mut self, place: Option<String>) {
@@ -140,7 +143,7 @@ impl Machines {
     pub fn empty(&self) -> Option<String> {
         let place = self.place.as_ref()?;
         let Some(machine) = self.list.get(place) else {
-            return Some("No chats yet".into());
+            return Some("Loading chats…".into());
         };
         Some(match &machine.trouble {
             Some(trouble) => trouble.clone(),
@@ -170,6 +173,9 @@ impl Machines {
     pub fn trouble(&self, kind: Kinds) -> Option<String> {
         if kind == Kinds::Runs {
             return self.places.trouble.clone();
+        }
+        if kind == Kinds::Models {
+            return self.unlisted.clone();
         }
         if kind == Kinds::Folders {
             return self.list.get(&self.at)?.trouble.clone();
@@ -753,15 +759,16 @@ impl Gray {
         self.sessions.sort_by_key(|s| std::cmp::Reverse(s.at));
     }
 
-    pub fn swap_catalog(&mut self, cx: &mut Context<Self>) {
+    pub fn swap_catalog(&mut self) -> bool {
         let machine = remote::split(&self.conv().cwd).map(|(m, _)| m);
         if machine == self.machines.catalog_of {
-            return;
+            return false;
         }
         let old = std::mem::replace(&mut self.machines.catalog_of, machine.clone());
+        self.machines.unlisted = None;
         let now = self.machines.catalogs.remove(&machine);
-        let fresh = now.is_none();
         let (catalog, commands, command_args) = now.unwrap_or_default();
+        let fresh = !catalog.is_object();
         let before = (
             std::mem::replace(&mut self.catalog, catalog),
             std::mem::replace(&mut self.commands, commands),
@@ -769,9 +776,7 @@ impl Gray {
         );
         self.names.take();
         self.machines.catalogs.insert(old, before);
-        if fresh {
-            self.load_catalog(cx);
-        }
+        fresh
     }
 
     pub fn join_chat(&self, key: usize, cx: &mut Context<Self>) {
@@ -793,12 +798,43 @@ impl Gray {
         });
     }
 
+    pub fn rejoin_held(&self, cx: &mut Context<Self>) {
+        if !crate::engine::lasting() {
+            return;
+        }
+        let task = cx.background_executor().spawn(async { remote::held() });
+        cx.spawn(async move |this, cx| {
+            let held = task.await;
+            let _ = this.update(cx, |this, cx| {
+                for (session, cwd) in held {
+                    let known = |c: &&Conv| c.session.as_ref() == Some(&session);
+                    let key = match this.convs.iter().find(known) {
+                        Some(conv) if conv.live() => continue,
+                        Some(conv) => conv.key,
+                        None => {
+                            let key = this.token();
+                            let mut conv = Conv::default();
+                            conv.key = key;
+                            conv.cwd = cwd;
+                            conv.session = Some(session);
+                            conv.loading = true;
+                            this.convs.push(conv);
+                            key
+                        }
+                    };
+                    this.join_chat(key, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     pub fn adrift(&self, key: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(conv) = self.known(key).filter(|c| c.away.is_some()) else {
             return false;
         };
         conv.hurry();
-        let machine = remote::split(&conv.cwd).map(|(m, _)| m).unwrap_or_default();
+        let machine = remote::machine(&conv.cwd).unwrap_or_else(|| remote::HERE.into());
         let said = format!("Not connected to {machine}. Try again when it is back.");
         window.push_notification(Notification::new().message(said), cx);
         true
@@ -893,10 +929,20 @@ impl Gray {
 
     pub fn heard_far(&mut self, key: usize, row: &Value, cx: &mut Context<Self>) -> bool {
         let side = self.side_of(key);
-        let Some((machine, _)) = self.known(key).and_then(|c| remote::split(&c.cwd)) else {
+        let Some(conv) = self.known(key) else {
             return false;
         };
-        if ["turn_start", "turn_end"].contains(&row["type"].as_str().unwrap_or_default()) {
+        let near = conv.near();
+        let machine = remote::machine(&conv.cwd);
+        if machine.is_none() && !near {
+            return false;
+        }
+        if near && row["type"] == "hello" {
+            self.unconfigured = row["unconfigured"] == true;
+        }
+        if let Some(machine) = machine
+            && ["turn_start", "turn_end"].contains(&row["type"].as_str().unwrap_or_default())
+        {
             self.ask_machine(machine, cx);
         }
         let watched = self.known(key).is_some_and(|c| self.subagent(c).is_some());
@@ -913,6 +959,14 @@ impl Gray {
                 if watched {
                     conv.trouble = trouble;
                 }
+                if conv.near() && conv.ready && conv.outbox.is_empty() {
+                    if !conv.pending.values().any(|k| *k == "status") {
+                        conv.post("status", json!({"type": "status"}));
+                    }
+                    if !conv.pending.values().any(|k| *k == "jobs") {
+                        conv.post("jobs", json!({"type": "jobs"}));
+                    }
+                }
                 self.sync(cx);
                 if let Some(side) = side.filter(|_| first) {
                     self.arrive(side, cx);
@@ -920,6 +974,7 @@ impl Gray {
                 true
             }
             "hello" => {
+                conv.loading = false;
                 conv.welcome(row);
                 true
             }
@@ -999,6 +1054,10 @@ impl Conv {
         let running = row["running"] == true;
         let mut turns = model::from_history(&items);
         crate::limits::restore(self.session.as_deref(), &mut turns);
+        if self.near() {
+            crate::edited::restore(self.session.as_deref(), &mut turns);
+            self.bookmarks = crate::bookmarks::load(self.session.as_deref());
+        }
         if running {
             follow::resume(&mut turns, &items);
         }
@@ -1025,6 +1084,7 @@ impl Conv {
         }
         self.usage.saved(row);
         self.running = running || waiting.is_some();
+        model::still(&mut turns);
         self.turns = turns;
         self.turns.extend(waiting);
         self.ask = None;

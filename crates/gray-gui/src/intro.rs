@@ -112,20 +112,23 @@ fn clip_to_hull(mut poly: Vec<[f32; 2]>, hull: &[[f32; 2]]) -> Vec<[f32; 2]> {
     poly
 }
 
-#[allow(clippy::too_many_arguments)]
-fn paint_poly(
+fn add_poly(
+    shape: &mut PathBuilder,
     poly: Vec<[f32; 2]>,
     hull: &[[f32; 2]],
     origin: Point<Pixels>,
     x0: f32,
     y0: f32,
     scale: f32,
-    color: Hsla,
-    window: &mut Window,
 ) {
-    let clipped = clip_to_hull(poly, hull);
+    let mut clipped = clip_to_hull(poly, hull);
     if clipped.len() < 3 {
         return;
+    }
+    let turns = |(a, b): (&[f32; 2], &[f32; 2])| a[0] * b[1] - b[0] * a[1];
+    let next = clipped.iter().cycle().skip(1);
+    if clipped.iter().zip(next).map(turns).sum::<f32>() < 0. {
+        clipped.reverse();
     }
     let pts: Vec<Point<Pixels>> = clipped
         .into_iter()
@@ -137,11 +140,7 @@ fn paint_poly(
                 )
         })
         .collect();
-    let mut path = PathBuilder::fill();
-    path.add_polygon(&pts, true);
-    if let Ok(built) = path.build() {
-        window.paint_path(built, color);
-    }
+    shape.add_polygon(&pts, true);
 }
 
 fn disc(center: [f32; 2], radius: f32) -> Vec<[f32; 2]> {
@@ -190,6 +189,8 @@ fn mark(at: f32, color: Hsla) -> Canvas<()> {
             };
 
             let half = pens.band * 0.5;
+            let whole = FillOptions::default().with_fill_rule(FillRule::NonZero);
+            let mut shape = PathBuilder::fill().with_style(PathStyle::Fill(whole));
 
             for s in &pens.strokes {
                 let frac = if complete {
@@ -219,20 +220,15 @@ fn mark(at: f32, color: Hsla) -> Canvas<()> {
                         [w[1][0] - nx, w[1][1] - ny],
                         [ax - nx, ay - ny],
                     ];
-                    paint_poly(quad, &pens.hull, origin, x0, y0, scale, color, window);
+                    add_poly(&mut shape, quad, &pens.hull, origin, x0, y0, scale);
                 }
                 for &pt in &path {
-                    paint_poly(
-                        disc(pt, half),
-                        &pens.hull,
-                        origin,
-                        x0,
-                        y0,
-                        scale,
-                        color,
-                        window,
-                    );
+                    let dot = disc(pt, half);
+                    add_poly(&mut shape, dot, &pens.hull, origin, x0, y0, scale);
                 }
+            }
+            if let Ok(built) = shape.build() {
+                window.paint_path(built, color);
             }
         },
     )

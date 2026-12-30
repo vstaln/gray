@@ -35,12 +35,10 @@ fn slice_line_spans<'a>(
     let start_byte = range.start;
     let end_byte = range.end;
     let mut acc: Vec<Span<'a>> = Vec::new();
-    for (i, (r, style)) in span_bounds.iter().enumerate() {
+    let first = span_bounds.partition_point(|(r, _)| r.end <= start_byte);
+    for (i, (r, style)) in span_bounds.iter().enumerate().skip(first) {
         let s = r.start;
         let e = r.end;
-        if e <= start_byte {
-            continue;
-        }
         if s >= end_byte {
             break;
         }
@@ -382,6 +380,44 @@ pub(crate) fn thinking_fragment_rows(text: &str, max_w: usize) -> Vec<Line<'stat
         }
     }
     lines
+}
+
+pub(crate) fn thinking_label() -> Line<'static> {
+    Line::from(Span::styled(
+        format!("{} Thinking", crate::tui::glyph("\u{25b8}", ">")),
+        Style::default()
+            .fg(crate::theme::theme().text_dim)
+            .add_modifier(Modifier::BOLD),
+    ))
+}
+
+pub(crate) fn thinking_hidden_label() -> Line<'static> {
+    Line::from(Span::styled(
+        format!("{} Thinking (hidden)", crate::tui::glyph("\u{25b8}", ">")),
+        Style::default()
+            .fg(crate::theme::theme().text_dim)
+            .add_modifier(Modifier::BOLD),
+    ))
+}
+
+pub(crate) fn thinking_block_rows(
+    text: &str,
+    max_w: usize,
+    tail_blank: bool,
+    hidden: bool,
+) -> Vec<Line<'static>> {
+    let mut label = if hidden {
+        thinking_hidden_label()
+    } else {
+        thinking_label()
+    };
+    label.spans.insert(0, left_pad());
+    let mut out = vec![label];
+    if hidden {
+        return out;
+    }
+    out.extend(thinking_run_rows(text, max_w, tail_blank));
+    out
 }
 
 pub(crate) fn thinking_run_rows(text: &str, max_w: usize, tail_blank: bool) -> Vec<Line<'static>> {

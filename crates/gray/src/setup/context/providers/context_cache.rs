@@ -1,11 +1,17 @@
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(super) struct KnownContext {
+    pub(super) length: usize,
+    pub(super) source: &'static str,
+}
+
 pub(super) static MODEL_CONTEXT_CACHE: std::sync::OnceLock<
-    std::sync::RwLock<std::collections::HashMap<String, usize>>,
+    std::sync::RwLock<std::collections::HashMap<String, KnownContext>>,
 > = std::sync::OnceLock::new();
 
 pub(super) fn model_context_cache()
--> &'static std::sync::RwLock<std::collections::HashMap<String, usize>> {
+-> &'static std::sync::RwLock<std::collections::HashMap<String, KnownContext>> {
     MODEL_CONTEXT_CACHE.get_or_init(|| std::sync::RwLock::new(std::collections::HashMap::new()))
 }
 
@@ -13,17 +19,25 @@ pub fn cache_model_context(model_id: &str, length: usize) {
     cache_model_context_with_source(model_id, length, "live", true);
 }
 
+fn cached_context(model_id: &str) -> Option<KnownContext> {
+    let known = model_context_cache().read().ok()?;
+    known
+        .get(model_id)
+        .or_else(|| known.get(&model_id.to_lowercase()))
+        .copied()
+}
+
 pub fn get_cached_model_context(model_id: &str) -> Option<usize> {
-    if let Ok(g) = model_context_cache().read() {
-        if let Some(v) = g.get(model_id).copied() {
-            return Some(v);
-        }
-        let lower = model_id.to_lowercase();
-        if let Some(v) = g.get(&lower).copied() {
-            return Some(v);
-        }
-    }
-    None
+    cached_context(model_id).map(|known| known.length)
+}
+
+pub(super) fn known_context(model_name: &str) -> Option<KnownContext> {
+    ensure_disk_loaded();
+    cached_context(model_name).or_else(|| cached_context(model_name.rsplit_once('/')?.1))
+}
+
+pub(crate) fn known_model_context(model_name: &str) -> Option<usize> {
+    known_context(model_name).map(|known| known.length)
 }
 
 pub fn cache_model_context_if_absent(model_id: &str, length: usize) {
@@ -33,79 +47,31 @@ pub fn cache_model_context_if_absent(model_id: &str, length: usize) {
 pub(super) fn cache_model_context_with_source(
     model_id: &str,
     length: usize,
-    src: &'static str,
+    source: &'static str,
     overwrite: bool,
 ) {
     if length == 0 {
         return;
     }
-    if let Ok(mut g) = model_context_cache().write()
-        && (overwrite || !g.contains_key(model_id))
+    if let Ok(mut known) = model_context_cache().write()
+        && (overwrite || !known.contains_key(model_id))
     {
-        g.insert(model_id.to_string(), length);
+        let fact = KnownContext { length, source };
+        known.insert(model_id.to_string(), fact);
         let lower = model_id.to_lowercase();
-        if lower != model_id {
-            if overwrite {
-                g.insert(lower, length);
-            } else {
-                g.entry(lower).or_insert(length);
-            }
+        if overwrite {
+            known.insert(lower, fact);
+        } else {
+            known.entry(lower).or_insert(fact);
         }
     }
-    record_context_source(model_id, src, overwrite);
-}
-
-pub(super) static MODEL_CONTEXT_SOURCE: std::sync::OnceLock<
-    std::sync::RwLock<std::collections::HashMap<String, &'static str>>,
-> = std::sync::OnceLock::new();
-
-pub(super) fn model_context_source_cell()
--> &'static std::sync::RwLock<std::collections::HashMap<String, &'static str>> {
-    MODEL_CONTEXT_SOURCE.get_or_init(|| std::sync::RwLock::new(std::collections::HashMap::new()))
-}
-
-pub(super) fn record_context_source(model_id: &str, src: &'static str, overwrite: bool) {
-    if let Ok(mut g) = model_context_source_cell().write() {
-        if overwrite || !g.contains_key(model_id) {
-            g.insert(model_id.to_string(), src);
-        }
-        let lower = model_id.to_lowercase();
-        if lower != model_id && (overwrite || !g.contains_key(&lower)) {
-            g.insert(lower, src);
-        }
-    }
-}
-
-pub(super) fn get_cached_source(model_id: &str) -> Option<&'static str> {
-    if let Ok(g) = model_context_source_cell().read() {
-        if let Some(s) = g.get(model_id).copied() {
-            return Some(s);
-        }
-        let lower = model_id.to_lowercase();
-        if let Some(s) = g.get(&lower).copied() {
-            return Some(s);
-        }
-        if let Some((_, suffix)) = model_id.rsplit_once('/') {
-            if let Some(s) = g.get(suffix).copied() {
-                return Some(s);
-            }
-            if let Some(s) = g.get(&suffix.to_lowercase()).copied() {
-                return Some(s);
-            }
-        }
-    }
-    None
 }
 
 pub fn context_source(model: &str) -> &'static str {
     if get_user_context_window().is_some() {
         return "override";
     }
-    ensure_disk_loaded();
-    if let Some(s) = get_cached_source(model) {
-        return s;
-    }
-    "guess"
+    known_context(model).map_or("guess", |known| known.source)
 }
 
 pub(super) fn json_usize(v: &serde_json::Value) -> Option<usize> {

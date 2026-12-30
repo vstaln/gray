@@ -65,7 +65,7 @@ pub(crate) async fn handle_plugin_command(raw: &str, tui: Option<&crate::compose
             Err(e) => say_err(tui, &format!("plugin list failed: {e:#}")),
         },
         PluginAction::Install(spec) => match crate::plugin_cli::home() {
-            Ok(home) => match crate::plugin_cli::install_spec_lines(&home, &spec, false).await {
+            Ok(home) => match crate::plugin_cli::install_spec_consent(&home, &spec).await {
                 Ok(lines) => {
                     for line in lines {
                         say(tui, &line);

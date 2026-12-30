@@ -4,7 +4,8 @@ use serde_json::{Value, json};
 
 use super::events::tool_result_view;
 use crate::composer::transcript::{
-    SyntheticNotice, is_media_stub_text, media_stub_saved_path, split_synthetic_prompt,
+    SyntheticNotice, is_command_prompt, is_media_stub_text, media_stub_saved_path, prompt_part,
+    split_synthetic_prompt,
 };
 use crate::config::Config;
 use crate::session_store::{Interrupt, SessionEntry, is_synthetic_user_text};
@@ -37,6 +38,27 @@ fn push_interrupt(stop: &Interrupt, last: u64, out: &mut Vec<Value>) {
     }
 }
 
+pub(crate) fn window_of(key: &str, model: &str) -> Option<usize> {
+    if model.is_empty() {
+        return crate::setup::catalog::saved_config_locked().window_for(key);
+    }
+    Some(
+        crate::setup::catalog::saved_config_locked()
+            .window_for(key)
+            .unwrap_or_else(|| crate::setup::model_max_context(model)),
+    )
+}
+
+#[cfg(unix)]
+pub(crate) fn chosen_window(root: &std::path::Path, session: &str) -> Option<usize> {
+    let kept = std::fs::read(root.join(format!("{session}.system.json"))).ok()?;
+    let kept: Value = serde_json::from_slice(&kept).ok()?;
+    let word = |key: &str| kept[key].as_str().unwrap_or_default();
+    let model = Some(word("model")).filter(|model| !model.is_empty())?;
+    let key = crate::setup::effort_memory_key(word("provider_id"), word("base_url"), model);
+    window_of(&key, model)
+}
+
 pub(crate) fn saved_limits(config: &Config, entries: &[SessionEntry]) -> Value {
     let saved = crate::setup::saved_config_path()
         .map(|path| crate::setup::load_saved_config_at(&path))
@@ -55,18 +77,34 @@ pub(crate) fn saved_limits(config: &Config, entries: &[SessionEntry]) -> Value {
         .and_then(|(at, _)| (at + ttl).checked_sub(gray_core::time::now_millis()))
         .filter(|left| *left > 0);
     json!({
-        "context_window": config.context_window.or(saved.context_window),
+        "context_window": config
+            .context_window
+            .or_else(|| saved.window_for(&crate::setup::context::limits_key(config))),
         "cache_ttl_ms": ttl,
         "cache_left_ms": left,
     })
 }
 
-pub(crate) fn context_used(entries: &[SessionEntry]) -> usize {
+pub(crate) fn context_used(entries: &[SessionEntry]) -> (usize, bool) {
     let start = entries.iter().rposition(|e| e.compaction_boundary);
-    entries[start.map_or(0, |at| at + 1)..]
+    let active = &entries[start.map_or(0, |at| at + 1)..];
+    if let Some((idx, tokens)) = active
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(i, e)| e.context_tokens.filter(|&t| t > 0).map(|t| (i, t)))
+    {
+        let tail: usize = active[idx + 1..]
+            .iter()
+            .map(|e| crate::compact::estimate_tokens(&e.message))
+            .sum();
+        return (tokens.saturating_add(tail), true);
+    }
+    let estimated = active
         .iter()
         .map(|e| crate::compact::estimate_tokens(&e.message))
-        .sum()
+        .sum();
+    (estimated, false)
 }
 
 pub(crate) fn items(entries: &[SessionEntry], interrupts: &[Interrupt]) -> Vec<Value> {
@@ -77,11 +115,15 @@ pub(crate) fn items(entries: &[SessionEntry], interrupts: &[Interrupt]) -> Vec<V
     let mut results: Vec<(usize, &str)> = Vec::new();
     let mut answered: HashSet<usize> = HashSet::new();
     let mut prior_images: HashMap<String, String> = HashMap::new();
+    let mut replay_end = None;
     let mut boundary = 0;
     let mut since = 0;
     for (index, entry) in entries.iter().enumerate() {
         if entry.compaction_boundary {
             boundary = entry.timestamp;
+            replay_end = entry
+                .replayed_count
+                .map(|count| index.saturating_add(count));
             let kept: Vec<&SessionEntry> = entries[index + 1..]
                 .iter()
                 .take_while(|e| !e.compaction_boundary)
@@ -90,14 +132,22 @@ pub(crate) fn items(entries: &[SessionEntry], interrupts: &[Interrupt]) -> Vec<V
                 .iter()
                 .find_map(|e| gray_core::agent_compact::summary_in(&e.message));
             let weigh = |e: &SessionEntry| crate::compact::estimate_tokens(&e.message);
-            let after: usize = kept
-                .iter()
-                .filter(|e| {
-                    e.timestamp <= boundary
-                        || gray_core::agent_compact::summary_in(&e.message).is_some()
-                })
-                .map(|e| weigh(e))
-                .sum();
+            let after: usize = match entry.replayed_count {
+                Some(count) => kept.iter().take(count).map(|e| weigh(e)).sum(),
+                None => kept
+                    .iter()
+                    .filter(|e| {
+                        e.timestamp <= boundary
+                            || gray_core::agent_compact::summary_in(&e.message).is_some()
+                    })
+                    .map(|e| weigh(e))
+                    .sum(),
+            };
+            let summary = summary.or_else(|| {
+                let first = kept.iter().find(|e| e.message.role == Role::User);
+                let text = first.filter(|_| after == 0)?.message.text_content();
+                is_command_prompt(&text).then(|| prompt_part(&text).to_string())
+            });
             out.push(json!({
                 "kind": "compacted",
                 "tokens_before": entries[since..index].iter().map(weigh).sum::<usize>(),
@@ -108,7 +158,7 @@ pub(crate) fn items(entries: &[SessionEntry], interrupts: &[Interrupt]) -> Vec<V
             since = index + 1;
             continue;
         }
-        if entry.timestamp <= boundary {
+        if replay_end.map_or(entry.timestamp <= boundary, |end| index <= end) {
             continue;
         }
         let at = entry.timestamp;

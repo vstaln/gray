@@ -46,9 +46,13 @@ ratex-svg = { version = "=0.1.16", features = ["embed-fonts"] }
 ratex-types = "=0.1.16"
 mermaid-rs-renderer = { version = "=0.3.1", default-features = false }
 
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+gpui-pre-wgpu = "=0.3.9"
+
 [workspace]
 
 [patch.crates-io]
+gpui-pre = { path = "vendor/gpui-pre" }
 gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
 gpui-base = { path = "vendor/gpui-base" }
 

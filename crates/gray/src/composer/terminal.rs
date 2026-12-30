@@ -54,6 +54,7 @@ where
     pub last_known_screen_size: Size,
     scrollback: Scrollback,
     below_bg: Option<ratatui::style::Color>,
+    area_dirty: bool,
 }
 
 impl<B> Drop for CustomTerminal<B>
@@ -97,12 +98,16 @@ where
             last_known_screen_size: screen_size,
             scrollback,
             below_bg: None,
+            area_dirty: false,
         };
         term.set_viewport_area(viewport_area);
         term
     }
 
     pub fn set_viewport_area(&mut self, area: Rect) {
+        if area != self.viewport_area {
+            self.area_dirty = true;
+        }
         self.buffers[self.current].resize(area);
         self.buffers[1 - self.current].resize(area);
         self.viewport_area = area;
@@ -182,10 +187,6 @@ where
         Ok(())
     }
 
-    pub fn last_frame(&self) -> &Buffer {
-        &self.buffers[1 - self.current]
-    }
-
     pub fn swap_buffers(&mut self) {
         self.buffers[1 - self.current].reset();
         self.current = 1 - self.current;
@@ -232,6 +233,10 @@ where
                 self.backend.clear_region(ClearType::AfterCursor)?;
                 write!(self.backend, "\x1b[0m")?;
             }
+        }
+        if self.area_dirty {
+            self.area_dirty = false;
+            self.clear_after_position(Position::new(0, self.viewport_area.top()))?;
         }
         let mut frame = self.get_frame();
         render_callback(&mut frame);
