@@ -298,7 +298,9 @@ fn connect_modal(
         text_dim: crate::theme::theme().text_dim,
     };
 
-    let bg_snapshot = bg.cloned().unwrap_or_else(BackgroundSnapshot::default_initial);
+    let bg_snapshot = bg
+        .cloned()
+        .unwrap_or_else(BackgroundSnapshot::default_initial);
 
     let detected =
         crate::setup::presets::detect_connect_candidates(context::ollama_running(), |k| {

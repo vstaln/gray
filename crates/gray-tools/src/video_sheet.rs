@@ -56,14 +56,12 @@ fn run_first(
                     unavailable = Some(format!("{program} not available: {e}"));
                 }
             }
-            Ok(Err(e)) => {
-                return Err(MediaError::Extract(format!("{program} not available: {e}")))
-            }
+            Ok(Err(e)) => return Err(MediaError::Extract(format!("{program} not available: {e}"))),
             Err(_) => {
                 return Err(MediaError::Extract(format!(
                     "{program} timed out after {}s",
                     limit.as_secs()
-                )))
+                )));
             }
         }
     }
