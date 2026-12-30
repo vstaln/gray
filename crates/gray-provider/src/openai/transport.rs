@@ -275,8 +275,17 @@ impl Drop for FinishedBody {
 }
 
 pub(crate) fn response_events(response: reqwest::Response) -> RawEventStream {
+    let mut at_start = true;
+    let body = response.bytes_stream().map(move |chunk| {
+        let mut chunk = chunk?;
+        while at_start && chunk.starts_with(b"\xEF\xBB\xBF") {
+            chunk = chunk.slice(3..);
+        }
+        at_start &= chunk.is_empty();
+        Ok(chunk)
+    });
     FinishedBody {
-        body: Some(response.bytes_stream().eventsource().boxed()),
+        body: Some(body.eventsource().boxed()),
         last_event_seen: false,
     }
     .boxed()
