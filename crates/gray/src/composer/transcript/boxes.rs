@@ -369,6 +369,7 @@ impl Tui {
         history: std::sync::Arc<Vec<gray_core::Message>>,
         cwd: &std::path::Path,
         display: crate::tool_fmt::ToolDisplay<'_>,
+        asks: std::collections::HashMap<String, Vec<crate::tool_fmt::ask_card::AskedRow>>,
         tail: Vec<String>,
     ) {
         self.left_home = true;
@@ -397,6 +398,7 @@ impl Tui {
             previews: display.previews.cloned(),
             cwd: cwd.to_path_buf(),
             estimate,
+            asks,
         }));
         self.replay_for(std::time::Duration::from_secs(2));
     }
@@ -416,7 +418,13 @@ impl Tui {
                 labels: q.labels.as_ref(),
                 previews: q.previews.as_ref(),
             };
-            self.replay_entry(&q.history[q.next], &mut q.tool_calls, &q.cwd, display);
+            self.replay_entry(
+                &q.history[q.next],
+                &mut q.tool_calls,
+                &mut q.asks,
+                &q.cwd,
+                display,
+            );
             q.next += 1;
             if std::time::Instant::now() >= deadline {
                 break;
@@ -462,6 +470,7 @@ impl Tui {
         &mut self,
         msg: &gray_core::Message,
         tool_calls: &mut HashMap<String, (String, serde_json::Value)>,
+        asks: &mut HashMap<String, Vec<crate::tool_fmt::ask_card::AskedRow>>,
         cwd: &std::path::Path,
         display: crate::tool_fmt::ToolDisplay<'_>,
     ) {
@@ -555,6 +564,7 @@ impl Tui {
                             } => replay_tool_result(
                                 self,
                                 tool_calls,
+                                asks,
                                 ReplayResult {
                                     id,
                                     content,
@@ -688,6 +698,7 @@ impl Tui {
                             replay_tool_result(
                                 self,
                                 tool_calls,
+                                asks,
                                 ReplayResult {
                                     id,
                                     content,
@@ -731,6 +742,7 @@ struct ReplayResult<'a> {
 fn replay_tool_result(
     tui: &mut Tui,
     tool_calls: &mut HashMap<String, (String, serde_json::Value)>,
+    asks: &mut HashMap<String, Vec<crate::tool_fmt::ask_card::AskedRow>>,
     result: ReplayResult<'_>,
     cwd: &std::path::Path,
     display: crate::tool_fmt::ToolDisplay<'_>,
@@ -742,6 +754,12 @@ fn replay_tool_result(
         is_error,
         elapsed_ms,
     } = result;
+    if let Some(rows) = asks.remove(id) {
+        tui.push_tool_box(
+            crate::tool_fmt::ask_card::asked_header(rows.len()),
+            crate::tool_fmt::ask_card::asked_lines(&rows, "skipped"),
+        );
+    }
     let (name, args) = tool_calls
         .remove(id)
         .map(|(n, a)| (n, Some(a)))

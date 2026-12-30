@@ -662,7 +662,12 @@ pub(crate) async fn run_prompt_turn(
             )
             .await;
             mark_turn_cut(&*session_state);
-            let msg = format_core_error(&e, &config.base_url);
+            let surface = match interactive && tui.is_some() {
+                true => crate::repl::format::ErrorSurface::Terminal,
+                false if crate::stdio::is_active() => crate::repl::format::ErrorSurface::Gui,
+                false => crate::repl::format::ErrorSurface::Terminal,
+            };
+            let msg = crate::repl::format::format_core_error_for(&e, &config.base_url, surface);
             if let gray_core::error::CoreError::Quota { message, resets_in } = e.class() {
                 crate::usage_cache::note_quota(&config.provider_id, message, *resets_in);
                 limited = true;
@@ -702,6 +707,7 @@ pub(crate) async fn run_prompt_turn(
                     t.flush_markdown();
                     t.ensure_gap();
 
+                    t.mark_turn_failed();
                     t.push_error(&msg);
                     if matches!(e.class(), CoreError::Quota { .. }) {
                         t.push_dim(

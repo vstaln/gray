@@ -181,7 +181,7 @@ const EDITING: [&str; 6] = [
     "secondary-shift-z",
 ];
 const NEWEST: usize = 200;
-const REWRITES: [&str; 4] = ["undo", "redo", "retry", "compact"];
+const REWRITES: [&str; 3] = ["undo", "redo", "retry"];
 pub const IMAGES: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 
 pub const COLORS: [&str; 5] = ["accent", "background", "text", "side", "code"];
@@ -276,6 +276,7 @@ pub struct Ask {
     pub at: usize,
     pub picked: BTreeSet<String>,
     pub cursor: usize,
+    pub scope: Vec<Vec<usize>>,
     answers: Map<String, Value>,
     pub reply: Entity<InputState>,
     pub focus: FocusHandle,
@@ -3944,7 +3945,13 @@ impl Gray {
                 }
                 let retry = row["kind"] == "provider_retry";
                 let text = match row["details"].as_str() {
-                    Some(why) if retry && !why.trim().is_empty() => retry_reason(why),
+                    Some(why) if retry && !why.trim().is_empty() => {
+                        let why = retry_reason(why);
+                        match text.trim() {
+                            "" => why,
+                            head => format!("{head} \u{2014} {why}"),
+                        }
+                    }
                     _ => text,
                 };
                 conv.notice(level, text, retry, window, cx);
@@ -3970,6 +3977,7 @@ impl Gray {
                     at: 0,
                     picked: BTreeSet::new(),
                     cursor: 0,
+                    scope: Vec::new(),
                     answers: Map::new(),
                     reply,
                     focus: cx.focus_handle(),
@@ -7805,7 +7813,7 @@ impl Gray {
         if !conv.running {
             return self.order(key, line, window, cx);
         }
-        if REWRITES.contains(&name) && name != "compact" {
+        if REWRITES.contains(&name) {
             window.push_notification(
                 Notification::new().message("Stop the current turn first."),
                 cx,
@@ -7880,15 +7888,12 @@ impl Gray {
         let steers = matches!(stroke.key.as_str(), "up" | "down" | "left" | "right");
         if !steers && (ev.is_held || ask.disturbed.elapsed() < SETTLE) {
             ask.disturbed = Instant::now();
-            if let Some((typed, side)) = typed.zip(self.side_of(key)) {
-                let text = self.typed_in(side, cx) + &typed;
-                self.talks[side].composer.update(cx, |c, cx| {
-                    c.set_value(text.clone(), window, cx);
-                    c.set_selected_range(text.len()..text.len(), cx);
+            if let Some(typed) = typed.filter(|_| ask.question()["no_other"] != true) {
+                ask.reply.clone().update(cx, |r, cx| {
+                    let text = format!("{}{typed}", r.value());
+                    r.set_value(text.clone(), window, cx);
+                    r.set_selected_range(text.len()..text.len(), cx);
                 });
-                if let Some(slot) = self.known(key).map(Conv::slot) {
-                    self.redraft(slot, text, cx);
-                }
             }
             return;
         }
@@ -7900,7 +7905,13 @@ impl Gray {
         }
         let label = |i: usize| options.get(i).map(|o| text_of(o, "label"));
         let pressed = stroke.key.as_str();
+        let scoped = options
+            .get(ask.cursor)
+            .and_then(|o| o["scopes"].as_array())
+            .is_some_and(|s| !s.is_empty());
         match pressed {
+            "left" if scoped => self.shift_scope(key, -1, window, cx),
+            "right" if scoped => self.shift_scope(key, 1, window, cx),
             "up" | "left" => ask.cursor = (ask.cursor + options.len() - 1) % options.len(),
             "down" | "right" => ask.cursor = (ask.cursor + 1) % options.len(),
             "enter" if multi => return self.answer(key, None, window, cx),
@@ -7923,6 +7934,35 @@ impl Gray {
                     });
                 }
             }
+        }
+        self.sync(cx);
+    }
+
+    pub fn shift_scope(
+        &mut self,
+        key: usize,
+        step: isize,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ask) = self.by_key(key).and_then(|c| c.ask.as_mut()) else {
+            return;
+        };
+        let options = ask.question()["options"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let count = options
+            .get(ask.cursor)
+            .and_then(|o| o["scopes"].as_array())
+            .map_or(0, Vec::len);
+        if count == 0 {
+            return;
+        }
+        if let Some(row) = ask.scope.get_mut(ask.at)
+            && let Some(at) = row.get_mut(ask.cursor)
+        {
+            *at = (*at + count).wrapping_add_signed(step) % count;
         }
         self.sync(cx);
     }
@@ -7958,19 +7998,45 @@ impl Gray {
             return;
         };
         let typed = ask.reply.read(cx).value().trim().to_string();
-        let options = ask.question()["options"].as_array();
-        let fills = ask.open() && options.is_some_and(|o| !o.is_empty());
+        let options: Vec<Value> = ask.question()["options"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let fills = ask.open() && !options.is_empty();
         if fills && typed.is_empty() {
             let reply = ask.reply.clone();
             return reply.update(cx, |r, cx| r.focus(window, cx));
         }
-        let first = options
-            .and_then(|o| o.get(ask.cursor))
-            .map(|o| text_of(o, "label"));
+        let first = options.get(ask.cursor).map(|o| text_of(o, "label"));
+        let multi = ask.question()["multi"] == true;
+        let chosen = match &label {
+            Some(label) => options
+                .iter()
+                .position(|o| text_of(o, "label") == *label),
+            None => Some(ask.cursor).filter(|_| fills),
+        };
         let mut labels: Vec<String> = match label.or(first.filter(|_| fills)) {
             Some(label) => vec![label],
             None => std::mem::take(&mut ask.picked).into_iter().collect(),
         };
+        if !multi
+            && let Some(at) = chosen
+            && let Some(scopes) = options
+                .get(at)
+                .and_then(|o| o["scopes"].as_array())
+                .filter(|s| !s.is_empty())
+        {
+            let index = ask
+                .scope
+                .get(ask.at)
+                .and_then(|row| row.get(at))
+                .copied()
+                .unwrap_or(0)
+                .min(scopes.len() - 1);
+            if let Some(name) = scopes[index].as_str() {
+                labels.push(format!("scope: {name}"));
+            }
+        }
         if !typed.is_empty() {
             labels.push(typed);
         }
@@ -8003,12 +8069,31 @@ impl Gray {
         let question = ask.question().clone();
         let said = ask.answers.remove(&text_of(&question, "id"));
         let options = question["options"].as_array().cloned().unwrap_or_default();
+        let said_labels = said
+            .iter()
+            .flat_map(|s| s.as_array().into_iter().flatten())
+            .filter_map(|v| v.as_str())
+            .collect::<Vec<_>>();
+        let scope_at = said_labels.iter().find_map(|label| {
+            options.iter().position(|o| {
+                o["label"] == *label && o["scopes"].as_array().is_some_and(|s| !s.is_empty())
+            })
+        });
         let mut typed = String::new();
         if question["multi"] == true {
             ask.picked.clear();
         }
-        for label in said.iter().flat_map(|s| s.as_array().into_iter().flatten()) {
-            let label = label.as_str().unwrap_or_default();
+        for label in said_labels {
+            if let Some(name) = label.strip_prefix("scope: ")
+                && let Some(at) = scope_at
+                && let Some(index) = options[at]["scopes"]
+                    .as_array()
+                    .and_then(|s| s.iter().position(|v| v.as_str() == Some(name)))
+                && let Some(row) = ask.scope.get_mut(ask.at)
+            {
+                row[at] = index;
+                continue;
+            }
             match options.iter().position(|o| o["label"] == label) {
                 Some(_) if question["multi"] == true => {
                     ask.picked.insert(label.into());
@@ -8525,6 +8610,11 @@ impl Ask {
     fn preselect(&mut self) {
         self.picked.clear();
         self.cursor = 0;
+        self.scope = self
+            .questions
+            .iter()
+            .map(|q| vec![0; q["options"].as_array().map_or(0, Vec::len)])
+            .collect();
         let question = &self.questions[self.at];
         if question["default_all"] == true {
             for option in question["options"].as_array().into_iter().flatten() {

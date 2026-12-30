@@ -265,7 +265,7 @@ pub(crate) async fn dispatch_command(
         ReplCommand::New(initial_prompt) => {
             shutdown_hooks(agent.as_ref()).await;
             *pending_history = std::sync::Arc::new(Vec::new());
-            *session_totals = SessionTotals::default();
+            *session_totals = SessionTotals::default().with_pricing(config);
             *session_state = None;
             super::session::ensure_session_state(session_state, config, cwd).await;
             let short_id = session_state

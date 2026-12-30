@@ -740,7 +740,7 @@ pub async fn run_repl_mode(
 
     let mut agent: Option<Agent> = None;
     let mut session_state: Option<SessionState> = None;
-    let mut session_totals = SessionTotals::default();
+    let mut session_totals = SessionTotals::default().with_pricing(config);
     let mut pending_history: std::sync::Arc<Vec<Message>> = std::sync::Arc::new(Vec::new());
     let mut resumed_session_info: Option<(SessionId, std::sync::Arc<Vec<Message>>)> = None;
 
@@ -834,7 +834,8 @@ pub async fn run_repl_mode(
         log::debug!(target: "gray_timing", "repl open_done elapsed_ms={}", crate::turn_caps::process_start().elapsed().as_millis());
         session::export_session_env(sid.as_str());
         session_totals =
-            SessionTotals::from_entries(&entries, config.model.as_deref().unwrap_or(""));
+            SessionTotals::from_entries(&entries, config.model.as_deref().unwrap_or(""))
+                .with_pricing(config);
         log::debug!(target: "gray_timing", "repl totals_done elapsed_ms={}", crate::turn_caps::process_start().elapsed().as_millis());
         let shared_history = std::sync::Arc::new(
             entries
@@ -928,6 +929,7 @@ pub async fn run_repl_mode(
                     labels: Some(&tool_labels),
                     previews: Some(&tool_previews),
                 },
+                crate::ask::load_asks(sid.as_str()),
                 vec![format!(
                     "{} Resumed session {} ({} messages)",
                     crate::tui::glyph("\u{2b22}", "#"),

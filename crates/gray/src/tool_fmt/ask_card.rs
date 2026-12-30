@@ -4,6 +4,7 @@ use ratatui::text::{Line, Span};
 const INDENT: &str = "  ";
 const ARROW_PAD: &str = "    ";
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct AskedRow {
     pub question: String,
     pub answers: Vec<String>,

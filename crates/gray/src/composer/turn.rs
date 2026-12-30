@@ -32,6 +32,7 @@ impl Tui {
         if self.turn_started.is_none() {
             self.turn_started = Some(now);
             self.turn_had_thinking = false;
+            self.turn_failed = false;
         }
         self.turn_billed_output = None;
         self.streamed_bytes = 0;
@@ -40,6 +41,10 @@ impl Tui {
         self.is_task_running = true;
         self.status = Some((now, label.to_string()));
         let _ = self.draw();
+    }
+
+    pub fn mark_turn_failed(&mut self) {
+        self.turn_failed = true;
     }
 
     pub fn accept_ghost(&mut self) -> bool {
@@ -175,6 +180,7 @@ impl Tui {
         self.live_tools.clear();
 
         let elapsed = self.turn_started.take().map(|s| s.elapsed());
+        let failed = std::mem::take(&mut self.turn_failed);
         self.outage_shown = false;
         self.turn_had_thinking = false;
         if self.thinking {
@@ -192,6 +198,7 @@ impl Tui {
 
         let turn_toks = self.turn_billed_output;
         self.turn_billed_output = None;
+        let cost = self.turn_cost.take();
         self.turn_output_accum = 0;
         self.turn_stream_ms = 0;
 
@@ -204,7 +211,10 @@ impl Tui {
         }
 
         if let Some(elapsed) = elapsed {
-            let line = turn_footer_line(elapsed, turn_toks, stream_ms);
+            let line = match failed {
+                true => turn_failed_line(elapsed, turn_toks, stream_ms, cost),
+                false => turn_footer_line(elapsed, turn_toks, stream_ms, cost),
+            };
             self.ensure_gap();
             self.push_dim(line);
             self.ensure_gap();

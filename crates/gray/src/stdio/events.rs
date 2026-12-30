@@ -250,6 +250,14 @@ pub(crate) fn on_agent_event(
             } else {
                 entry.name.clone()
             };
+            if name == "bash"
+                && let Some(note) = args
+                    .get("command")
+                    .and_then(|c| c.as_str())
+                    .and_then(crate::tool_fmt::danger_note)
+            {
+                emit_say("warn", &format!("\u{26a0} {note}"));
+            }
             let (name, args) = super::history::tool_call_view(&name, args);
             emit(
                 Event::ToolCall,
@@ -336,8 +344,8 @@ pub(crate) fn on_agent_event(
                 json!({
                     "level": "warn",
                     "kind": "provider_retry",
-                    "text": disclose(message, DETAIL_CAP),
-                    "details": disclose(details, DETAIL_CAP),
+                    "text": disclose(&crate::repl::format::retry_attempt_text(message), DETAIL_CAP),
+                    "details": disclose(&crate::repl::format::plain_provider_detail(details), DETAIL_CAP),
                 }),
             );
         }

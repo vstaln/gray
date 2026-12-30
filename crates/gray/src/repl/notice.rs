@@ -219,6 +219,7 @@ pub(super) fn tell(
             let mut t = shared.lock().expect("tui lock");
             push_notice(&mut t, verb, detail, failed);
         }
+        None if failed && crate::stdio::is_active() => crate::stdio::emit_say("warn", plain),
         None => super::say(None, plain),
     }
 }

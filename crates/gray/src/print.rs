@@ -10,7 +10,7 @@ use gray_core::input::{InputEnvelope, InputError};
 use gray_core::message::Message;
 use gray_core::redaction::{redact_for_disclosure, redact_message};
 
-use crate::build_agent;
+use crate::build_agent_plain;
 use crate::config::Config;
 use crate::text_width::fit_chars;
 
@@ -1260,7 +1260,7 @@ async fn run_print_inner(
     {
         anyhow::bail!("{cap}");
     }
-    let mut agent = build_agent(config, &cwd, Some(session_id.as_str())).await?;
+    let mut agent = build_agent_plain(config, &cwd, Some(session_id.as_str())).await?;
     if !agent
         .system_prompt()
         .contains("No one will answer questions")

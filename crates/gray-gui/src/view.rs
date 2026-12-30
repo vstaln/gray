@@ -5156,6 +5156,7 @@ impl Gray {
         let plain = options
             .iter()
             .all(|o| text_of(o, "description").is_empty() && text_of(o, "label").len() < 60);
+        let warning = text_of(question, "warning");
         let count = ask.questions.len();
         let mut body = v_flex()
             .id(("ask", key))
@@ -5211,16 +5212,40 @@ impl Gray {
                     )),
             );
         }
+        if !warning.is_empty() {
+            body = body.child(
+                div()
+                    .id(("ask-warning", key))
+                    .rounded(ink.round)
+                    .px(px(12.))
+                    .py(px(6.))
+                    .text_color(ink.warn)
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(format!("\u{26a0} {warning}")),
+            );
+        }
         let mut list = if plain {
             h_flex().flex_wrap().gap(px(8.))
         } else {
             v_flex().gap(px(4.))
         };
+        let scoped = !multi
+            && options
+                .iter()
+                .any(|o| o["scopes"].as_array().is_some_and(|s| !s.is_empty()));
         for (i, option) in options.iter().enumerate() {
             let label = text_of(option, "label");
             let about = text_of(option, "description");
             let on = ask.picked.contains(&label);
             let choice = label.clone();
+            let scopes: Vec<String> = option["scopes"]
+                .as_array()
+                .map(|s| {
+                    s.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
             list = list.child(
                 h_flex()
                     .id(("option", i))
@@ -5228,6 +5253,7 @@ impl Gray {
                     .px(px(12.))
                     .py(px(5.))
                     .gap(px(10.))
+                    .when(!scopes.is_empty(), |s| s.justify_between())
                     .rounded(ink.round)
                     .cursor_pointer()
                     .bg(if i == ask.cursor {
@@ -5261,9 +5287,52 @@ impl Gray {
                             .when(!about.is_empty(), |s| {
                                 s.child(div().text_color(ink.mute).child(about))
                             }),
-                    ),
+                    )
+                    .when(!scopes.is_empty(), |s| {
+                        let at = ask
+                            .scope
+                            .get(ask.at)
+                            .and_then(|row| row.get(i))
+                            .copied()
+                            .unwrap_or(0)
+                            .min(scopes.len() - 1);
+                        let bar: String = (0..scopes.len())
+                            .map(|k| if k == at { '\u{25a0}' } else { '\u{25a1}' })
+                            .collect();
+                        s.child(
+                            h_flex()
+                                .flex_none()
+                                .items_center()
+                                .gap(px(4.))
+                                .child(
+                                    Button::new(("scope-prev", i))
+                                        .ghost()
+                                        .xsmall()
+                                        .label("\u{2190}")
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.shift_scope(key, -1, window, cx)
+                                        })),
+                                )
+                                .child(div().text_color(ink.mute).child(bar))
+                                .child(
+                                    Button::new(("scope-next", i))
+                                        .ghost()
+                                        .xsmall()
+                                        .label("\u{2192}")
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.shift_scope(key, 1, window, cx)
+                                        })),
+                                )
+                                .child(div().text_color(ink.text).child(scopes[at].clone())),
+                        )
+                    }),
             );
         }
+        let hint = match (scoped, ask.approval()) {
+            (true, _) => "\u{2190} \u{2192} change scope \u{b7} Esc declines and stops the turn",
+            (false, true) => "Esc declines and stops the turn",
+            _ => "",
+        };
         let ready = !ask.reply.read(cx).value().trim().is_empty() || !ask.picked.is_empty();
         let send = Button::new(("answer", key))
             .flex_none()
@@ -5277,6 +5346,14 @@ impl Gray {
             .on_click(cx.listener(move |this, _, window, cx| this.answer(key, None, window, cx)));
         Some(
             body.when(!options.is_empty(), |s| s.child(list))
+                .when(!hint.is_empty(), |s| {
+                    s.child(
+                        div()
+                            .text_size(ink.size(12.))
+                            .text_color(ink.mute)
+                            .child(hint),
+                    )
+                })
                 .when(typing, |s| {
                     s.child(
                         h_flex()
@@ -6481,8 +6558,16 @@ impl Gray {
                 .into_any_element();
         };
         if tight && !self.choosing() {
+            let waiting = self
+                .convs
+                .iter()
+                .enumerate()
+                .filter(|(_, conv)| conv.ask.is_some())
+                .map(|(side, conv)| (side, conv.key))
+                .max_by_key(|(side, _)| *side == self.at);
             return div()
                 .size_full()
+                .relative()
                 .bg(ink.code.blend(ink.page.opacity(0.5)))
                 .child(motion::slid(
                     "pane-in",
@@ -6492,6 +6577,34 @@ impl Gray {
                     if self.prefs.pane_right() { 10. } else { -10. },
                     moves,
                 ))
+                .when_some(waiting, |s, (side, key)| {
+                    let title = self
+                        .known(key)
+                        .map(|conv| self.title_of(conv))
+                        .unwrap_or_default();
+                    s.child(
+                        div()
+                            .id("waiting-banner")
+                            .absolute()
+                            .top(px(10.))
+                            .left_0()
+                            .right_0()
+                            .flex()
+                            .justify_center()
+                            .child(
+                                Button::new("waiting-answer")
+                                    .primary()
+                                    .small()
+                                    .label(format!("Waiting for your answer \u{b7} {title}"))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.at = side;
+                                        this.pane = None;
+                                        this.refocus(window, cx);
+                                        this.sync(cx);
+                                    })),
+                            ),
+                    )
+                })
                 .into_any_element();
         }
         let right = self.prefs.pane_right();

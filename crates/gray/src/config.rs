@@ -127,6 +127,10 @@ pub struct Config {
 
     pub max_cost_micros: Option<u64>,
 
+    pub input_price: Option<f64>,
+
+    pub output_price: Option<f64>,
+
     pub max_wall_secs: Option<u64>,
 
     pub trajectory: Option<std::path::PathBuf>,
@@ -320,6 +324,15 @@ impl Config {
             .filter(|c| c.is_finite() && *c > 0.0)
             .map(|c| (c * 1_000_000.0).round() as u64)
             .filter(|&m| m > 0);
+        let (input_price, output_price) = match (cli.input_price, cli.output_price) {
+            (Some(i), Some(o)) if i.is_finite() && o.is_finite() && i >= 0.0 && o >= 0.0 => {
+                (Some(i), Some(o))
+            }
+            (None, None) => (None, None),
+            _ => {
+                anyhow::bail!("budgeted execution requires finite nonnegative input/output prices")
+            }
+        };
         let max_wall_secs = cli.max_wall_secs.filter(|&n| n > 0).or_else(|| {
             env("GRAY_MAX_WALL_SECS").and_then(|s| s.trim().parse::<u64>().ok().filter(|&n| n > 0))
         });
@@ -407,6 +420,8 @@ impl Config {
             exec_prefix,
             max_turns,
             max_cost_micros,
+            input_price,
+            output_price,
             max_wall_secs,
             trajectory: cli.trajectory.clone(),
             bare,

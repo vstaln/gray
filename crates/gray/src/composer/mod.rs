@@ -118,6 +118,7 @@ pub struct Tui {
     active_compaction: Option<ActiveCompaction>,
     pub(crate) turn_started: Option<Instant>,
     turn_had_thinking: bool,
+    turn_failed: bool,
 
     pub(crate) outage_shown: bool,
     pub is_task_running: bool,
@@ -191,6 +192,7 @@ pub struct Tui {
     pub(crate) pending_resize: Option<(u16, Instant)>,
 
     pub(crate) turn_billed_output: Option<usize>,
+    pub(crate) turn_cost: Option<f64>,
 
     pub(crate) streamed_bytes: u64,
 
@@ -303,6 +305,7 @@ pub(crate) struct ReplayQueue {
     pub previews: Option<std::collections::HashMap<String, String>>,
     pub cwd: std::path::PathBuf,
     pub estimate: usize,
+    pub asks: std::collections::HashMap<String, Vec<crate::tool_fmt::ask_card::AskedRow>>,
 }
 
 pub(crate) fn palette_repaint_due(
@@ -407,6 +410,7 @@ impl Tui {
             active_compaction: None,
             turn_started: None,
             turn_had_thinking: false,
+            turn_failed: false,
             outage_shown: false,
             is_task_running: false,
             allow_empty_submit: false,
@@ -461,6 +465,7 @@ impl Tui {
             feeding_markdown: false,
             pending_resize: None,
             turn_billed_output: None,
+            turn_cost: None,
             streamed_bytes: 0,
             turn_output_accum: 0,
             turn_stream_ms: 0,

@@ -15,9 +15,27 @@ pub(crate) struct SessionTotals {
     pub(crate) cache_write: usize,
 
     pub(crate) saved: f64,
+
+    pub(crate) input_price: Option<f64>,
+
+    pub(crate) output_price: Option<f64>,
 }
 
 impl SessionTotals {
+    pub(crate) fn with_pricing(mut self, config: &Config) -> Self {
+        self.input_price = config.input_price;
+        self.output_price = config.output_price;
+        self
+    }
+
+    pub(crate) fn cost_of(&self, usage: &gray_core::event::Usage, model: &str) -> Option<f64> {
+        match (self.input_price, self.output_price) {
+            (Some(input), Some(output)) => {
+                Some(crate::print_meter::explicit_cost_usd(usage, input, output))
+            }
+            _ => crate::setup::turn_cost(usage, model),
+        }
+    }
     pub(crate) fn add(
         &mut self,
         usage: &gray_core::event::Usage,
@@ -35,7 +53,7 @@ impl SessionTotals {
         }
         self.cache_read += read;
         self.cache_write += write;
-        let cost = crate::setup::turn_cost(usage, model);
+        let cost = self.cost_of(usage, model);
         if let Some(c) = cost {
             self.cost += c;
         }
@@ -91,7 +109,7 @@ pub(crate) fn turn_footer(
     let time = duration_ms
         .map(|ms| format!("  {}", crate::repl::format::fmt_duration_ms(ms)))
         .unwrap_or_default();
-    match crate::setup::turn_cost(usage, model) {
+    match totals.cost_of(usage, model) {
         Some(c) if totals.turns > 1 => format!(
             "{base}{rate}{time}  {} ({} session)",
             crate::setup::format_cost(c),
@@ -542,6 +560,13 @@ pub(crate) async fn handle_compact(
         .await;
     }
     let Some(ag) = agent.as_mut() else {
+        super::notice::tell(
+            tui,
+            "Compaction failed",
+            "(no provider connected)",
+            true,
+            "compaction failed (no provider connected)",
+        );
         return;
     };
 

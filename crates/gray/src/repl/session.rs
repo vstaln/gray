@@ -462,7 +462,7 @@ pub(crate) async fn handle_resume(
                     {
                         say(tui, &line);
                     }
-                    *totals = SessionTotals::from_entries(&entries, model);
+                    *totals = SessionTotals::from_entries(&entries, model).with_pricing(config);
                     let shared_history = std::sync::Arc::new(
                         entries
                             .into_iter()
@@ -493,6 +493,7 @@ pub(crate) async fn handle_resume(
                                 labels: Some(&tool_labels),
                                 previews: Some(&tool_previews),
                             },
+                            crate::ask::load_asks(sid.as_str()),
                             vec![format!(
                                 "{} Resumed session {} ({n} messages)",
                                 crate::tui::glyph("\u{2b22}", "#"),
@@ -767,6 +768,11 @@ pub(crate) fn dispatch_agent_event(
     let elapsed_ms = || turn_start.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
 
     match ev {
+        AgentEvent::ToolCallEnd { id, .. } => crate::ask::note_tool_call(id),
+        AgentEvent::ToolResult { id, .. } => crate::ask::finish_tool_call(id),
+        _ => {}
+    }
+    match ev {
         AgentEvent::Start
         | AgentEvent::ToolResult { .. }
         | AgentEvent::StepUsage { .. }
@@ -1003,23 +1009,30 @@ pub(crate) fn dispatch_agent_event(
                 ));
             }
 
-            AgentEvent::StreamError { details, .. } => {
+            AgentEvent::StreamError { message, details } => {
                 t.flush_markdown();
                 t.end_thinking();
                 t.mark_stream_round_boundary();
                 let quota = details.contains("quota exhausted");
-                t.set_status(Some(if quota {
-                    "Waiting for usage limit"
-                } else {
-                    "Reconnecting"
-                }));
+                let label = match quota {
+                    true => "Waiting for usage limit".to_string(),
+                    false => crate::repl::format::retry_status_label(message),
+                };
+                t.set_status(Some(&label));
                 t.note_cache_reconnect();
 
                 if !quota && !details.is_empty() && !t.outage_shown {
                     t.outage_shown = true;
-                    let details = details.replace('\n', " ");
-                    let trunc = crate::repl::format::truncate_chars(&details, 200);
-                    t.push_warning(&format!("Request failed, retrying — {trunc}"));
+                    let said = crate::repl::format::plain_provider_detail(details);
+                    let trunc = crate::repl::format::truncate_chars(&said, 200);
+                    let eta = crate::repl::format::RETRY_GIVE_UP_SECS;
+                    let stop = match trunc.ends_with(['.', '?', '!']) {
+                        true => "",
+                        false => ".",
+                    };
+                    t.push_warning(&format!(
+                        "Request failed, retrying — {trunc}{stop} Gives up after ~{eta}s."
+                    ));
                 }
             }
 
@@ -1037,6 +1050,7 @@ pub(crate) fn dispatch_agent_event(
                 t.end_thinking();
 
                 if usage.total() > 0 {
+                    t.turn_cost = totals.cost_of(usage, model);
                     totals.add(usage, model, Some(ms));
                     t.set_turn_billed(usage.output_tokens);
                 }
@@ -1136,6 +1150,8 @@ pub(crate) fn dispatch_agent_event(
             }
             AgentEvent::StreamError { message, details } => {
                 let mark = crate::tui::glyph("⚠", "!");
+                let message = crate::repl::format::retry_attempt_text(message);
+                let details = crate::repl::format::plain_provider_detail(details);
                 let body = if details.is_empty() {
                     format!("{mark} {message}")
                 } else {

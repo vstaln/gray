@@ -978,7 +978,8 @@ pub async fn run_stdio_mode(
             _open_guard: open_guard,
         });
         repl::session::export_session_env(sid.as_str());
-        sess.totals = SessionTotals::from_entries(&entries, config.model.as_deref().unwrap_or(""));
+        sess.totals = SessionTotals::from_entries(&entries, config.model.as_deref().unwrap_or(""))
+            .with_pricing(config);
         let (used, measured) = history::context_used(&entries);
         sess.pending_context_used = measured.then_some(used);
         sess.pending_history = std::sync::Arc::new(

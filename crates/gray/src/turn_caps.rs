@@ -31,8 +31,8 @@ pub fn check_caps(config: &Config, turns: usize, cost: f64, wall: WallScope) -> 
         let spent_micros = (cost * 1_000_000.0).round() as u64;
         if spent_micros >= cap {
             return Some(format!(
-                "max spend ${:.2} reached ({} session) — stopping (raise with --max-cost-usd USD)",
-                cap as f64 / 1_000_000.0,
+                "max spend {} reached ({} session) — stopping (raise with --max-cost-usd USD)",
+                crate::setup::format_cost(cap as f64 / 1_000_000.0),
                 crate::setup::format_cost(cost),
             ));
         }

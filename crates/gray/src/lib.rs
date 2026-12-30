@@ -226,7 +226,39 @@ pub async fn build_agent(
     cwd: &Path,
     session_id: Option<&str>,
 ) -> anyhow::Result<gray_core::agent::Agent> {
+    let agent = build_agent_with(config, cwd, session_id, true).await?;
+    let Some(meter) = session_meter(config)? else {
+        return Ok(agent);
+    };
+    Ok(agent.map_provider(|provider| meter.wrap(provider)))
+}
+
+pub(crate) async fn build_agent_plain(
+    config: &Config,
+    cwd: &Path,
+    session_id: Option<&str>,
+) -> anyhow::Result<gray_core::agent::Agent> {
     build_agent_with(config, cwd, session_id, true).await
+}
+
+fn session_meter(config: &Config) -> anyhow::Result<Option<crate::print_meter::Meter>> {
+    if config.max_cost_micros.is_none()
+        && config.input_price.is_none()
+        && config.output_price.is_none()
+    {
+        return Ok(None);
+    }
+    let meter = crate::print_meter::Meter::new(
+        crate::print_meter::PrintLimits {
+            max_requests: None,
+            input_price: config.input_price,
+            output_price: config.output_price,
+        },
+        config.model.as_deref(),
+        config.max_cost_micros,
+        None,
+    )?;
+    Ok(Some(meter))
 }
 
 pub fn set_active_model(config: &Config) {
@@ -534,7 +566,6 @@ pub struct Cli {
 
     #[arg(
         long,
-        requires = "one_shot_input",
         value_name = "USD",
         help = "USD per 1M input tokens, for cost accounting"
     )]
@@ -542,7 +573,6 @@ pub struct Cli {
 
     #[arg(
         long,
-        requires = "one_shot_input",
         value_name = "USD",
         help = "USD per 1M output tokens, for cost accounting"
     )]

@@ -608,6 +608,73 @@ pub fn format_tool_card_lines(
     format_tool_call_lines(name, &with_tool_label(args, label), cwd, preview)
 }
 
+pub fn danger_note(text: &str) -> Option<&'static str> {
+    let lower = text.to_lowercase();
+    let segments = regex::Regex::new(r"[;&|\n]+").unwrap();
+    let mut recursive_delete = false;
+    for segment in segments.split(&lower) {
+        let words: Vec<&str> = segment.split_whitespace().collect();
+        let mut at = 0;
+        while at < words.len()
+            && (words[at] == "env" || (!words[at].starts_with('-') && words[at].contains('=')))
+        {
+            at += 1;
+        }
+        let Some(cmd) = words
+            .get(at)
+            .map(|w| w.trim_matches(|c: char| matches!(c, '(' | '`' | '$')))
+        else {
+            continue;
+        };
+        let args = &words[at + 1..];
+        match cmd {
+            "sudo" | "doas" => return Some("runs as root"),
+            "mkfs" => return Some("formats a disk"),
+            "dd" if args.iter().any(|a| a.starts_with("of=/dev/")) => {
+                return Some("writes directly to a device");
+            }
+            "rm" => {
+                let short: String = args
+                    .iter()
+                    .filter(|a| a.starts_with('-') && !a.starts_with("--"))
+                    .flat_map(|a| a[1..].chars())
+                    .collect();
+                let recursive = short.contains('r')
+                    || short.contains('R')
+                    || args.iter().any(|a| *a == "--recursive");
+                let force = short.contains('f') || args.iter().any(|a| *a == "--force");
+                if recursive && force {
+                    return Some("deletes files recursively with force");
+                }
+                recursive_delete |= recursive;
+            }
+            "git"
+                if args.first() == Some(&"push")
+                    && args.iter().any(|a| {
+                        matches!(*a, "--force" | "-f") || a.starts_with("--force-with-lease")
+                    }) =>
+            {
+                return Some("force-pushes a branch");
+            }
+            "chmod"
+                if args
+                    .iter()
+                    .any(|a| matches!(*a, "-r" | "-R" | "--recursive"))
+                    && args.iter().any(|a| *a == "777") =>
+            {
+                return Some("opens a tree to everyone");
+            }
+            _ => {}
+        }
+    }
+    let pipe = regex::Regex::new(r"\|\s*(sudo\s+)?(sh|bash|zsh|dash|ksh)\b").unwrap();
+    let fetch = regex::Regex::new(r"<\s*\(\s*(curl|wget)\b").unwrap();
+    if pipe.is_match(&lower) || fetch.is_match(&lower) {
+        return Some("pipes a download into a shell");
+    }
+    recursive_delete.then_some("deletes files recursively")
+}
+
 pub fn format_tool_call_lines(
     name: &str,
     args: &serde_json::Value,
@@ -805,6 +872,20 @@ pub fn format_tool_call_lines(
             }
         }
     };
+    let mut head = head;
+    if name == "bash"
+        && let Some(note) = args
+            .get("command")
+            .and_then(|v| v.as_str())
+            .and_then(danger_note)
+    {
+        head.spans.push(Span::styled(
+            format!(" \u{b7} \u{26a0} {note}"),
+            Style::default()
+                .fg(crate::theme::theme().error)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
     vec![head]
 }
 
@@ -942,6 +1023,11 @@ fn labeled_command(full: &str, command: &str) -> Option<LabeledCommand> {
         .trim_end_matches(" 2>/dev/null");
     search_words(command)?;
     let (label, shown) = gray_plugin::command_label(command)?;
+    let shown = match shown.trim() {
+        "" => command.trim().to_string(),
+        rest if rest.starts_with('-') => command.trim().to_string(),
+        rest => rest.to_string(),
+    };
     Some(LabeledCommand {
         label,
         shown,

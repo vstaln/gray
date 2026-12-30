@@ -48,6 +48,12 @@ impl Pricing {
     }
 }
 
+pub(crate) fn explicit_cost_usd(usage: &Usage, input: f64, output: f64) -> f64 {
+    Pricing::Explicit(ExplicitRates { input, output })
+        .cost_micros(usage)
+        .map_or(0.0, |micros| micros as f64 / 1_000_000.0)
+}
+
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct Snapshot {
     pub requests: u32,
@@ -139,8 +145,8 @@ impl Meter {
             && state.cost_micros.unwrap_or(u64::MAX) >= cap
         {
             return Some(format!(
-                "max spend ${:.2} reached — stopping (raise with --max-cost-usd USD)",
-                cap as f64 / 1_000_000.0
+                "max spend {} reached — stopping (raise with --max-cost-usd USD)",
+                crate::setup::format_cost(cap as f64 / 1_000_000.0)
             ));
         }
         None
