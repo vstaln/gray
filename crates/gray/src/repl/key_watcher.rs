@@ -418,13 +418,25 @@ pub(crate) fn spawn_key_watcher_with_typing(
                     if !interrupts && !t.is_task_running {
                         continue;
                     }
+                    if ev.code == KeyCode::PageUp && ev.modifiers.is_empty() {
+                        drop(t);
+                        if let Err(e) = super::with_modal_sync(Some(shared), || {
+                            crate::composer::scroll_view::run(shared)
+                        }) {
+                            log::warn!(target: "gray_repl", "transcript scroll: {e}");
+                        }
+                        continue;
+                    }
                     use crate::composer::input::keys::{KeyOutcome, dispatch_bindings};
                     match dispatch_bindings(&mut t, &ev, &bindings) {
                         KeyOutcome::Edited => {
                             crate::composer::input::sync_completion(&mut t, &cwd_for_watcher);
                             let _ = t.draw();
                         }
-                        KeyOutcome::Ignored | KeyOutcome::Exit | KeyOutcome::OpenEditor => {}
+                        KeyOutcome::Ignored
+                        | KeyOutcome::Exit
+                        | KeyOutcome::OpenEditor
+                        | KeyOutcome::Scroll => {}
                         KeyOutcome::Clear => {
                             watch_cancel.cancel();
                             return;

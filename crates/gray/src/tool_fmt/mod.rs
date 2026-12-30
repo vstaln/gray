@@ -1153,8 +1153,6 @@ fn humanize_bash_notices(text: &str) -> String {
 }
 
 const MODEL_HINTS: &[&str] = &[
-    "Read more: ",
-    "Search all ",
     "[took ",
     "[timeout ",
     "The user moved this to the background.",
@@ -1331,6 +1329,15 @@ fn numbered_line(
     Line::from(spans)
 }
 
+fn omitted_marker(line: &str) -> Option<(usize, usize, usize)> {
+    let rest = line.trim().strip_prefix("[\u{2026} lines ")?;
+    let (first, rest) = rest.split_once('\u{2013}')?;
+    let (last, rest) = rest.split_once(" of ")?;
+    let total = rest.strip_suffix(" omitted]")?;
+    let num = |s: &str| s.replace(',', "").parse::<usize>().ok();
+    Some((num(first)?, num(last)?, num(total)?))
+}
+
 fn render_numbered_lines(
     raw_lines: &[&str],
     highlighter: &mut Option<gray_markdown::syntect::easy::HighlightLines<'_>>,
@@ -1342,37 +1349,65 @@ fn render_numbered_lines(
     if total == 0 {
         return Vec::new();
     }
-    let gutter_width = total.to_string().len().max(3);
+    let marker = raw_lines.iter().position(|l| omitted_marker(l).is_some());
+    let marker_info = marker.and_then(|i| omitted_marker(raw_lines[i]));
+    let real_total = marker_info.map_or(total, |(_, _, t)| t);
+    let gutter_width = real_total.to_string().len().max(3);
+    let real_num = |idx: usize| match (marker, marker_info) {
+        (Some(m), Some((_, last, _))) if idx > m => last + (idx - m),
+        _ => idx + 1,
+    };
+    let push_line =
+        |lines: &mut Vec<Line<'static>>,
+         idx: usize,
+         line_text: &str,
+         highlighter: &mut Option<gray_markdown::syntect::easy::HighlightLines<'_>>| {
+            if Some(idx) == marker {
+                let gutter_pad = " ".repeat(gutter_width + 3);
+                lines.push(Line::from(vec![
+                    Span::raw("  "),
+                    Span::raw(gutter_pad),
+                    Span::styled(
+                        line_text.trim().to_string(),
+                        Style::default()
+                            .fg(crate::theme::theme().tool_dim)
+                            .add_modifier(Modifier::ITALIC),
+                    ),
+                ]));
+                return;
+            }
+            lines.push(numbered_line(
+                real_num(idx),
+                line_text,
+                highlighter,
+                gutter_width,
+            ));
+        };
     let mut lines = Vec::new();
 
     if total > MAX_LINES_TO_SHOW {
         for (idx, line_text) in raw_lines.iter().take(HEAD).enumerate() {
-            lines.push(numbered_line(idx + 1, line_text, highlighter, gutter_width));
+            push_line(&mut lines, idx, line_text, highlighter);
         }
-        let omitted = total.saturating_sub(HEAD + TAIL);
+        let omitted = real_total.saturating_sub(HEAD + TAIL);
         let gutter_pad = " ".repeat(gutter_width + 3);
         lines.push(Line::from(vec![
             Span::raw("  "),
             Span::raw(gutter_pad),
             Span::styled(
-                format!("… +{omitted} lines"),
+                format!("… +{omitted} lines of {real_total} · /last shows more"),
                 Style::default()
                     .fg(crate::theme::theme().tool_dim)
                     .add_modifier(Modifier::ITALIC),
             ),
         ]));
-        for (idx, line_text) in raw_lines.iter().skip(total - TAIL).enumerate() {
-            lines.push(numbered_line(
-                total - TAIL + idx + 1,
-                line_text,
-                highlighter,
-                gutter_width,
-            ));
+        for (idx, line_text) in raw_lines.iter().enumerate().skip(total - TAIL) {
+            push_line(&mut lines, idx, line_text, highlighter);
         }
         return lines;
     }
     for (idx, line_text) in raw_lines.iter().enumerate() {
-        lines.push(numbered_line(idx + 1, line_text, highlighter, gutter_width));
+        push_line(&mut lines, idx, line_text, highlighter);
     }
 
     lines
@@ -1470,10 +1505,7 @@ fn strip_bash_summary(text: &str) -> String {
     if lines.first().is_some_and(|l| bash_exit_label(l).is_some()) {
         lines.remove(0);
     }
-    lines.retain(|l| {
-        !(l.starts_with("[exit code: ") && l.ends_with(']'))
-            && !(l.starts_with("[\u{2026} ") && l.ends_with(" omitted]"))
-    });
+    lines.retain(|l| !(l.starts_with("[exit code: ") && l.ends_with(']')));
     lines.join("\n").trim().to_string()
 }
 
@@ -1605,7 +1637,8 @@ pub fn format_tool_result_lines_with_context(
         return Vec::new();
     }
 
-    let trimmed = plain_tool_output(tool_name, args, output);
+    let mut trimmed = plain_tool_output(tool_name, args, output);
+    let hints = take_bash_hints(&mut trimmed);
     let card = args
         .filter(|_| tool_name == "bash")
         .and_then(kit_card::parse);
@@ -1656,7 +1689,31 @@ pub fn format_tool_result_lines_with_context(
         code.append(&mut rows);
         rows = code;
     }
+    for hint in hints {
+        rows.push(Line::from(Span::styled(
+            hint,
+            Style::default().fg(crate::theme::theme().tool_dim),
+        )));
+    }
     rows
+}
+
+fn take_bash_hints(text: &mut String) -> Vec<String> {
+    let mut kept: Vec<&str> = Vec::new();
+    let mut hints: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if t.starts_with("Read more: ") || t.starts_with("Search all ") {
+            hints.push(t.to_string());
+        } else {
+            kept.push(line);
+        }
+    }
+    if hints.is_empty() {
+        return hints;
+    }
+    *text = kept.join("\n").trim().to_string();
+    hints
 }
 
 fn drop_view_echo<'a>(args: Option<&serde_json::Value>, output: &'a str) -> &'a str {

@@ -22,9 +22,14 @@ pub(crate) enum KeyOutcome {
     InlineCommand(String),
 
     OpenEditor,
+
+    Scroll,
 }
 
 pub(crate) fn dispatch(tui: &mut Tui, ev: &KeyEvent) -> KeyOutcome {
+    if ev.code == KeyCode::PageUp && ev.modifiers.is_empty() && tui.search.is_none() {
+        return KeyOutcome::Scroll;
+    }
     let bindings = crate::keymap::resolve_event(ev);
     if tui.search.is_none()
         && let Some(out) = super::plugin_key::dispatch(tui, ev)

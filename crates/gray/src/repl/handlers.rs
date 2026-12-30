@@ -655,6 +655,9 @@ async fn finish_model_pick(
         }
         if config.thinking_effort != prev_effort || show_changed {
             t.set_hide_thinking(*hide_thinking);
+            if show_changed {
+                t.refresh_transcript();
+            }
         }
         if let Some((old, new)) = clamped {
             super::notice::push_notice(

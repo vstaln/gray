@@ -214,7 +214,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
     let thinking_gap =
         tui.status.is_some() && stream_tail.is_empty() && tui.between_thinking_lines();
     let status_h: u16 = if home_mode {
-        1
+        u16::from(needs_seam) + u16::from(dock_live) + status_hint_h
     } else if tui.ask_modal.is_some() {
         u16::from(needs_seam)
     } else {

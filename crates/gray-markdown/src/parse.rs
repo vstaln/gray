@@ -436,18 +436,6 @@ impl<'a, 'b, 'syn> MarkdownParser<'a, 'b, 'syn> {
             Event::SoftBreak => {
                 if let Some(ref mut state) = self.table_state {
                     state.push_text(" ");
-                } else {
-                    let next = self.text.as_bytes().get(range.end);
-                    let is_continuation = matches!(next, Some(b' ' | b'\t' | b'>' | b'|'));
-                    if !is_continuation {
-                        let span = range.end - range.start;
-                        debug_assert!(span >= 1, "SoftBreak range must cover at least one byte");
-                        self.buffers.transforms.push(Transform {
-                            range: range.clone(),
-                            to: " ".repeat(span),
-                            force: true,
-                        });
-                    }
                 }
                 self.push_highlight(None, &range);
             }
@@ -802,13 +790,16 @@ impl<'a, 'b, 'syn> MarkdownParser<'a, 'b, 'syn> {
                         force: false,
                     });
 
+                    let label = &tag_str[open_bracket + 1..bracket_pos.start];
+                    let show_dest = !hide_dest || label.trim() != dest_url.as_ref();
+                    let (dest_end, dest_to) = if show_dest {
+                        (bracket_abs + 2, " (".to_string())
+                    } else {
+                        (range.end, String::new())
+                    };
                     self.buffers.transforms.push(Transform {
-                        range: bracket_abs..if hide_dest {
-                            range.end
-                        } else {
-                            bracket_abs + 2
-                        },
-                        to: if hide_dest { "" } else { " (" }.to_string(),
+                        range: bracket_abs..dest_end,
+                        to: dest_to,
                         force: false,
                     });
                     if text_end > text_start {

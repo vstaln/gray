@@ -101,10 +101,28 @@ impl Tui {
     pub(crate) fn flush_thinking_fragment(&mut self, fragment: &str, terminated: bool) {
         self.drain_reveal();
         let mid_line = self.thinking_run_mid_line();
+        let started = !matches!(
+            self.history_entries.last(),
+            Some(crate::composer::TranscriptEntry::ThinkingRun(_))
+        );
         self.append_thinking_text(fragment, terminated);
+        if started {
+            self.paint_thinking_label();
+        }
         if let Some(text) = thinking_paint_text(fragment, mid_line) {
             self.paint_thinking_fragment(text);
         }
+    }
+
+    pub(crate) fn paint_thinking_label(&mut self) {
+        self.emit_styled(vec![thinking_label()], Vec::new());
+        let _ = std::io::stdout().flush();
+    }
+
+    pub(crate) fn paint_thinking_hidden_label(&mut self) {
+        self.ensure_gap();
+        self.emit_styled(vec![super::rows::thinking_hidden_label()], Vec::new());
+        let _ = std::io::stdout().flush();
     }
 
     pub(crate) fn paint_thinking_fragment(&mut self, fragment: &str) {
@@ -613,10 +631,14 @@ impl Tui {
                     for block in &msg.content {
                         match block {
                             gray_core::ContentBlock::Thinking { text, .. } => {
-                                if !self.hide_thinking && !text.trim().is_empty() {
+                                if !text.trim().is_empty() {
                                     self.ensure_gap();
-                                    let rows =
-                                        thinking_run_rows(text, prose_width(self.width()), false);
+                                    let rows = thinking_block_rows(
+                                        text,
+                                        prose_width(self.width()),
+                                        false,
+                                        self.hide_thinking,
+                                    );
                                     self.push_styled_lines_with_hyperlinks(rows, &[], 0);
                                 }
                             }

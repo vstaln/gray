@@ -175,7 +175,6 @@ impl Tui {
         self.live_tools.clear();
 
         let elapsed = self.turn_started.take().map(|s| s.elapsed());
-        let had_thinking = self.turn_had_thinking;
         self.outage_shown = false;
         self.turn_had_thinking = false;
         if self.thinking {
@@ -205,7 +204,7 @@ impl Tui {
         }
 
         if let Some(elapsed) = elapsed {
-            let line = turn_footer_line(had_thinking, elapsed, turn_toks, stream_ms);
+            let line = turn_footer_line(elapsed, turn_toks, stream_ms);
             self.ensure_gap();
             self.push_dim(line);
             self.ensure_gap();
@@ -221,21 +220,13 @@ impl Tui {
         let snap = crate::setup::BackgroundSnapshot {
             transcript: self.transcript.clone(),
             history_entries: self.history_entries.clone(),
-            cwd: self.cwd.clone(),
             model_name: self.model_name.clone(),
             thinking_effort: self.thinking_effort.clone(),
             prompt_text: self.textarea.text().to_string(),
             used_tokens,
             cache_hit_rate,
-            home: self.is_home(),
-            home_prompt: true,
-            home_notice: self.home_notice.clone(),
-            plugin_stats: self.plugin_stats.clone(),
-            home_update: self.home_update.clone(),
-            home_quality_of_life: self.home_quality_of_life.clone(),
-            home_session: self.home_session.clone(),
             attachments: self.attachments.clone(),
-            screen: Some(self.terminal.last_frame().clone()).filter(|b| b.area.height > 0),
+            hide_thinking: self.hide_thinking,
             transcript_cache: Default::default(),
             backdrop_cache: Default::default(),
         };

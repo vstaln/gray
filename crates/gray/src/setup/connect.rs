@@ -300,7 +300,6 @@ fn connect_modal(
 
     let bg_snapshot = bg.cloned().unwrap_or_else(|| {
         let mut snapshot = BackgroundSnapshot::default_initial();
-        snapshot.home_prompt = !welcome;
         snapshot
     });
 

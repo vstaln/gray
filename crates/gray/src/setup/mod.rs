@@ -17,6 +17,16 @@ pub(crate) type ModalTerminal = ratatui::Terminal<
 >;
 
 pub(crate) fn open_modal() -> std::io::Result<(TuiSession, ModalTerminal)> {
+    let (session, terminal) = open_modal_alt()?;
+    drain_queued_events();
+    Ok((session, terminal))
+}
+
+pub(crate) fn open_modal_queued() -> std::io::Result<(TuiSession, ModalTerminal)> {
+    open_modal_alt()
+}
+
+fn open_modal_alt() -> std::io::Result<(TuiSession, ModalTerminal)> {
     let session = TuiSession::acquire()?;
     let mut stdout = std::io::stdout();
     crossterm::execute!(
@@ -28,7 +38,6 @@ pub(crate) fn open_modal() -> std::io::Result<(TuiSession, ModalTerminal)> {
     let terminal = ratatui::Terminal::new(crate::composer::LeveledBackend::new(
         ratatui::backend::CrosstermBackend::new(stdout),
     ))?;
-    drain_queued_events();
     Ok((session, terminal))
 }
 

@@ -29,6 +29,7 @@ type Term = CustomTerminal<LeveledBackend<CrosstermBackend<Stdout>>>;
 
 pub(crate) mod draw;
 pub(crate) mod input;
+pub(crate) mod scroll_view;
 pub(crate) mod transcript;
 
 pub type SharedTui = Arc<std::sync::Mutex<Tui>>;

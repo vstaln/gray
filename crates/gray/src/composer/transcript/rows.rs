@@ -382,6 +382,44 @@ pub(crate) fn thinking_fragment_rows(text: &str, max_w: usize) -> Vec<Line<'stat
     lines
 }
 
+pub(crate) fn thinking_label() -> Line<'static> {
+    Line::from(Span::styled(
+        format!("{} Thinking", crate::tui::glyph("\u{25b8}", ">")),
+        Style::default()
+            .fg(crate::theme::theme().text_dim)
+            .add_modifier(Modifier::BOLD),
+    ))
+}
+
+pub(crate) fn thinking_hidden_label() -> Line<'static> {
+    Line::from(Span::styled(
+        format!("{} Thinking (hidden)", crate::tui::glyph("\u{25b8}", ">")),
+        Style::default()
+            .fg(crate::theme::theme().text_dim)
+            .add_modifier(Modifier::BOLD),
+    ))
+}
+
+pub(crate) fn thinking_block_rows(
+    text: &str,
+    max_w: usize,
+    tail_blank: bool,
+    hidden: bool,
+) -> Vec<Line<'static>> {
+    let mut label = if hidden {
+        thinking_hidden_label()
+    } else {
+        thinking_label()
+    };
+    label.spans.insert(0, left_pad());
+    let mut out = vec![label];
+    if hidden {
+        return out;
+    }
+    out.extend(thinking_run_rows(text, max_w, tail_blank));
+    out
+}
+
 pub(crate) fn thinking_run_rows(text: &str, max_w: usize, tail_blank: bool) -> Vec<Line<'static>> {
     let mut out = Vec::new();
     for logical in split_thinking_run(text, tail_blank) {

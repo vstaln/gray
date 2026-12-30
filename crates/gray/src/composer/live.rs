@@ -17,21 +17,14 @@ pub(crate) fn format_thought_line(
 }
 
 pub(crate) fn turn_footer_line(
-    had_thinking: bool,
     elapsed: Duration,
     turn_toks: Option<usize>,
     stream_ms: u64,
 ) -> String {
     let elapsed_str =
         crate::repl::format::fmt_duration_ms(elapsed.as_millis().min(u128::from(u64::MAX)) as u64);
-    let verb = if had_thinking {
-        "Thought for"
-    } else {
-        "Worked for"
-    };
-
     let tps = turn_toks.and_then(|toks| crate::repl::turn_tokens_per_second(toks, stream_ms));
-    format_thought_line(verb, &elapsed_str, turn_toks, tps)
+    format_thought_line("Worked for", &elapsed_str, turn_toks, tps)
 }
 
 pub(crate) fn pill_elapsed(

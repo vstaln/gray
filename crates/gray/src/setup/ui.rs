@@ -1,27 +1,24 @@
-use super::context::{format_context_length, friendly_model_name, model_context_info};
-
 #[derive(Debug, Clone, Default)]
 pub struct BackgroundSnapshot {
     pub transcript: Vec<ratatui::text::Line<'static>>,
     pub history_entries: Vec<crate::composer::TranscriptEntry>,
-    pub cwd: String,
     pub model_name: String,
     pub thinking_effort: String,
     pub prompt_text: String,
     pub used_tokens: usize,
     pub cache_hit_rate: Option<f64>,
-    pub home: bool,
-    pub home_prompt: bool,
-    pub home_notice: Option<String>,
-    pub plugin_stats: Option<String>,
-    pub home_update: Option<String>,
-    pub home_quality_of_life: Option<String>,
-    pub home_session: Option<String>,
     pub attachments: Vec<std::path::PathBuf>,
-    pub screen: Option<ratatui::buffer::Buffer>,
+    pub hide_thinking: bool,
     #[allow(clippy::type_complexity)]
     pub transcript_cache: std::rc::Rc<
-        std::cell::RefCell<Option<(usize, u16, std::rc::Rc<Vec<ratatui::text::Line<'static>>>)>>,
+        std::cell::RefCell<
+            Option<(
+                usize,
+                u16,
+                bool,
+                std::rc::Rc<Vec<ratatui::text::Line<'static>>>,
+            )>,
+        >,
     >,
     pub backdrop_cache: std::rc::Rc<
         std::cell::RefCell<
@@ -38,28 +35,17 @@ impl BackgroundSnapshot {
     pub fn default_initial() -> Self {
         let (cols, _) = crossterm::terminal::size().unwrap_or((80, 24));
         let welcome_lines = crate::composer::build_welcome_lines(cols as usize);
-        let cwd = std::env::current_dir()
-            .map(|p| p.display().to_string())
-            .unwrap_or_default();
 
         Self {
             transcript: welcome_lines,
             history_entries: vec![crate::composer::TranscriptEntry::Welcome],
-            cwd,
             model_name: String::new(),
             thinking_effort: "high".to_string(),
             prompt_text: String::new(),
             used_tokens: 0,
             cache_hit_rate: None,
-            home: true,
-            home_prompt: true,
-            home_notice: None,
-            plugin_stats: None,
-            home_update: None,
-            home_quality_of_life: None,
-            home_session: None,
             attachments: Vec::new(),
-            screen: None,
+            hide_thinking: false,
             transcript_cache: Default::default(),
             backdrop_cache: Default::default(),
         }
@@ -72,9 +58,10 @@ impl BackgroundSnapshot {
         } else {
             24
         };
-        if let Some((cw, cr, cached)) = &*self.transcript_cache.borrow()
+        if let Some((cw, cr, ch, cached)) = &*self.transcript_cache.borrow()
             && *cw == w
             && *cr == rows
+            && *ch == self.hide_thinking
         {
             return cached.clone();
         }
@@ -86,10 +73,11 @@ impl BackgroundSnapshot {
                 w,
                 rows,
                 usize::from(rows),
+                self.hide_thinking,
             )
         };
         let rc = std::rc::Rc::new(lines);
-        *self.transcript_cache.borrow_mut() = Some((w, rows, rc.clone()));
+        *self.transcript_cache.borrow_mut() = Some((w, rows, self.hide_thinking, rc.clone()));
         rc
     }
 }
@@ -220,61 +208,18 @@ pub(crate) fn centered_modal(
     rect
 }
 
-fn paint_last_frame(
-    buf: &mut ratatui::buffer::Buffer,
-    area: ratatui::layout::Rect,
-    bg: &BackgroundSnapshot,
-    screen: &ratatui::buffer::Buffer,
-) {
-    use ratatui::layout::Rect;
-    use ratatui::style::Color;
-    use ratatui::widgets::{Paragraph, Widget};
-
-    let vp = screen.area;
-    let top = vp.y.min(area.height.saturating_sub(vp.height));
-    let transcript = bg.rebuild_transcript(area.width as usize);
-    let tail = &transcript[transcript.len().saturating_sub(top as usize)..];
-    for (i, line) in tail.iter().enumerate() {
-        Paragraph::new(line.clone())
-            .render(Rect::new(area.x, area.y + i as u16, area.width, 1), buf);
-    }
-    for y in 0..vp.height.min(area.height) {
-        for x in 0..vp.width.min(area.width) {
-            buf[(area.x + x, area.y + top + y)] = screen[(vp.x + x, vp.y + y)].clone();
-        }
-    }
-    let faint = crate::theme::theme().text_faint;
-    for cell in buf.content.iter_mut() {
-        cell.fg = match cell.fg {
-            Color::Reset => dim_color(faint),
-            c => dim_color(c),
-        };
-        cell.bg = match cell.bg {
-            Color::Reset => backdrop_bg(),
-            c => dim_color(c),
-        };
-    }
-}
-
 fn paint_dimmed_background(
     buf: &mut ratatui::buffer::Buffer,
     area: ratatui::layout::Rect,
     bg: &BackgroundSnapshot,
 ) {
     use ratatui::layout::Rect;
-    use ratatui::style::{Modifier, Style};
-    use ratatui::text::{Line, Span};
-    use ratatui::widgets::Widget;
-    use ratatui::widgets::{Block, Clear, Paragraph};
+    use ratatui::style::Style;
+    use ratatui::widgets::{Block, Clear, Paragraph, Widget};
 
     let w = area.width as usize;
     let h = area.height as usize;
     if w == 0 || h == 0 {
-        return;
-    }
-
-    if let Some(screen) = &bg.screen {
-        paint_last_frame(buf, area, bg, screen);
         return;
     }
 
@@ -283,239 +228,19 @@ fn paint_dimmed_background(
         .style(Style::default().bg(backdrop_bg()))
         .render(area, buf);
 
-    let box_bg = crate::theme::theme().surface_bg;
-    let input_bg = dim_color(box_bg);
-
-    let faint_dimmed = dim_color(crate::theme::theme().text_faint);
-    let prompt_arrow_color = faint_dimmed;
-    let text_dimmed_color = faint_dimmed;
-    let footer_cwd_color = faint_dimmed;
-    let footer_model_color = faint_dimmed;
-
-    let arrow_span = Span::styled(
-        format!(" {} ", crate::tui::arrow_glyph()),
-        Style::default()
-            .fg(prompt_arrow_color)
-            .add_modifier(Modifier::DIM)
-            .bg(input_bg),
-    );
-    let cont_span = Span::styled("   ", Style::default().bg(input_bg));
-
-    let content_w = w.saturating_sub(4).max(1);
-    let mut prompt_rows: Vec<Line<'static>> = Vec::new();
-    if bg.prompt_text.is_empty() {
-        prompt_rows.push(Line::from(vec![arrow_span]).style(Style::default().bg(input_bg)));
-    } else {
-        for (li, logical) in bg.prompt_text.split('\n').enumerate() {
-            let prefix = if li == 0 {
-                arrow_span.clone()
-            } else {
-                cont_span.clone()
-            };
-            if logical.is_empty() {
-                prompt_rows.push(Line::from(vec![prefix]).style(Style::default().bg(input_bg)));
-                continue;
-            }
-            let chars: Vec<char> = logical.chars().collect();
-            for (ci, chunk) in chars.chunks(content_w).enumerate() {
-                let s: String = chunk.iter().collect();
-                let p = if li == 0 && ci == 0 {
-                    arrow_span.clone()
-                } else {
-                    cont_span.clone()
-                };
-                prompt_rows.push(
-                    Line::from(vec![
-                        p,
-                        Span::styled(
-                            s,
-                            Style::default()
-                                .fg(text_dimmed_color)
-                                .add_modifier(Modifier::DIM)
-                                .bg(input_bg),
-                        ),
-                    ])
-                    .style(Style::default().bg(input_bg)),
-                );
-            }
-        }
-    }
-
-    let mut bottom_box_lines = vec![Line::from("").style(Style::default().bg(input_bg))];
-    bottom_box_lines.extend(prompt_rows);
-    bottom_box_lines.push(Line::from("").style(Style::default().bg(input_bg)));
-
-    let (_, max_label) = model_context_info(&bg.model_name);
-    let ctx_display = format!("{}/{}", format_context_length(bg.used_tokens), max_label);
-    let cache_display = bg
-        .cache_hit_rate
-        .map(|rate| format!(" · {:.1}% cache", rate * 100.0))
-        .unwrap_or_default();
-
-    let model_display = friendly_model_name(&bg.model_name);
-
-    let show_effort = !bg.model_name.is_empty()
-        && super::context::model_supports_reasoning(
-            &super::context::active_models_scope(),
-            &bg.model_name,
-        ) != Some(false);
-    let right_text = if show_effort {
-        let effort_display = if bg.thinking_effort.is_empty() {
-            "high"
-        } else {
-            &bg.thinking_effort
-        };
-        format!("{model_display} · {effort_display}")
-    } else {
-        model_display.clone()
-    };
-    let left_len = 2 + ctx_display.chars().count() + cache_display.chars().count();
-    let pad_len = w.saturating_sub(left_len + right_text.chars().count());
-
-    let footer_line = Line::from(vec![
-        Span::styled("  ", Style::default().bg(backdrop_bg())),
-        Span::styled(
-            ctx_display,
-            Style::default()
-                .fg(footer_cwd_color)
-                .add_modifier(Modifier::DIM)
-                .bg(backdrop_bg()),
-        ),
-        Span::styled(
-            cache_display,
-            Style::default()
-                .fg(footer_model_color)
-                .add_modifier(Modifier::DIM)
-                .bg(backdrop_bg()),
-        ),
-        Span::styled(" ".repeat(pad_len), Style::default().bg(backdrop_bg())),
-        Span::styled(
-            right_text,
-            Style::default()
-                .fg(footer_model_color)
-                .add_modifier(Modifier::DIM)
-                .bg(backdrop_bg()),
-        ),
-    ])
-    .style(Style::default().bg(backdrop_bg()));
-
     let transcript = bg.rebuild_transcript(w);
-    let effort_tail = if show_effort && !bg.thinking_effort.is_empty() {
-        format!(" {}", bg.thinking_effort)
-    } else {
-        String::new()
-    };
-
-    if bg.home {
-        let home = crate::composer::draw::HomeRows {
-            notice: bg.home_notice.as_deref(),
-            stats: bg.plugin_stats.as_deref(),
-            model: Some(model_display.as_str()),
-            model_tail: Some(effort_tail.as_str()).filter(|t| !t.is_empty()),
-            above: bg.home_update.as_deref(),
-            session: bg.home_session.as_deref(),
-            quality_of_life: bg.home_quality_of_life.as_deref(),
-        };
-        let chips = crate::composer::draw::attachment_cells(&bg.attachments, &bg.prompt_text);
-        let ibox = crate::composer::draw::build_input_box(
-            &bg.prompt_text,
-            0,
-            w,
-            None,
-            Some(home),
-            &chips,
-            None,
-        );
-        let (band, band_x, band_w) = if bg.home_prompt {
-            (ibox.lines, ibox.x, ibox.width)
-        } else {
-            (Vec::new(), 0, w)
-        };
-        let transcript_avail_h = h.saturating_sub(band.len() + 1);
-        let tail: &[Line<'static>] = if transcript.len() <= transcript_avail_h {
-            &transcript
-        } else {
-            &transcript[transcript.len() - transcript_avail_h..]
-        };
-
-        let mut full_screen_lines: Vec<Line<'static>> = Vec::with_capacity(h);
-        for l in tail {
-            full_screen_lines.push(pad_backdrop_line(dim_line(l), w));
-        }
-        full_screen_lines.push(pad_backdrop_line(Line::from(""), w));
-        for l in band {
-            let line = pad_backdrop_line(dim_line(&l), band_w);
-            let mut spans = vec![Span::styled(
-                " ".repeat(band_x),
-                Style::default().bg(backdrop_bg()),
-            )];
-            spans.extend(line.spans.into_iter().map(|sp| {
-                let bg = sp.style.bg.or(line.style.bg);
-                Span::styled(sp.content, sp.style.bg(bg.unwrap_or(backdrop_bg())))
-            }));
-            full_screen_lines.push(pad_backdrop_line(Line::from(spans), w));
-        }
-        while full_screen_lines.len() < h {
-            full_screen_lines.push(pad_backdrop_line(Line::from(""), w));
-        }
-        full_screen_lines.truncate(h);
-
-        for (i, line) in full_screen_lines.into_iter().enumerate() {
-            let y = area.y + i as u16;
-            if y >= area.y + area.height {
-                break;
-            }
-            Paragraph::new(line).render(Rect::new(area.x, y, area.width, 1), buf);
-        }
-        return;
-    }
-
-    let transcript_ends_blank = transcript.last().is_some_and(|l| {
-        (l.style.bg.is_none() || l.style.bg == Some(backdrop_bg()))
-            && l.spans.iter().all(|s| {
-                (s.style.bg.is_none() || s.style.bg == Some(backdrop_bg()))
-                    && s.content.trim().is_empty()
-            })
-    });
-    let needs_gap = !transcript.is_empty() && !transcript_ends_blank;
-    let gap_h: usize = if needs_gap { 1 } else { 0 };
-
-    let composer_h = bottom_box_lines.len() + 1 + gap_h;
-    let transcript_avail_h = h.saturating_sub(composer_h);
-
-    let tail: &[Line<'static>] = if transcript.len() <= transcript_avail_h {
+    let tail: &[ratatui::text::Line<'static>] = if transcript.len() <= h {
         &transcript
     } else {
-        &transcript[transcript.len() - transcript_avail_h..]
+        &transcript[transcript.len() - h..]
     };
-
-    let mut full_screen_lines: Vec<Line<'static>> = Vec::with_capacity(h);
-
-    for l in tail {
-        full_screen_lines.push(pad_backdrop_line(dim_line(l), w));
-    }
-    if needs_gap {
-        full_screen_lines.push(pad_backdrop_line(Line::from(""), w));
-    }
-    for l in bottom_box_lines {
-        let mut line = Line::from("").style(l.style);
-        if line.style.bg.is_none() {
-            line.style = line.style.bg(backdrop_bg());
-        }
-        full_screen_lines.push(pad_backdrop_line(line, w));
-    }
-    full_screen_lines.push(pad_backdrop_line(footer_line, w));
-
-    while full_screen_lines.len() < h {
-        full_screen_lines.push(pad_backdrop_line(Line::from(""), w));
-    }
-    full_screen_lines.truncate(h);
-
-    for (i, line) in full_screen_lines.into_iter().enumerate() {
-        let y = area.y + i as u16;
+    let top = h - tail.len();
+    for (i, line) in tail.iter().enumerate() {
+        let y = area.y + (top + i) as u16;
         if y >= area.y + area.height {
             break;
         }
-        Paragraph::new(line).render(Rect::new(area.x, y, area.width, 1), buf);
+        Paragraph::new(pad_backdrop_line(dim_line(line), w))
+            .render(Rect::new(area.x, y, area.width, 1), buf);
     }
 }

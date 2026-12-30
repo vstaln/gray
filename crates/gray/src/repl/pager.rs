@@ -305,6 +305,20 @@ where
                 scroll += 1;
                 at_end = follow && scroll >= pages[page].lines.len().saturating_sub(1);
             }
+            KeyCode::PageUp => {
+                let step = terminal
+                    .size()
+                    .map_or(10, |s| usize::from(s.height.saturating_sub(6)).max(1));
+                scroll = scroll.saturating_sub(step);
+                at_end = false;
+            }
+            KeyCode::PageDown => {
+                let step = terminal
+                    .size()
+                    .map_or(10, |s| usize::from(s.height.saturating_sub(6)).max(1));
+                scroll += step;
+                at_end = follow && scroll >= pages[page].lines.len().saturating_sub(1);
+            }
             KeyCode::Char('r') => {
                 if let Some(f) = refresh.as_mut() {
                     let next = (**f)();

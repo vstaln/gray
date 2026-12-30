@@ -755,6 +755,18 @@ pub(crate) fn read_line(
                     edit_draft_externally(shared);
                     keyboard_enhancement.replace(LockedEnhancement::push(Some(shared.clone())));
                 }
+                KeyOutcome::Scroll => {
+                    quit_arm = None;
+                    drop(guard);
+                    mouse.set(false);
+                    if let Err(e) = crate::repl::with_modal_sync(Some(shared), || {
+                        super::scroll_view::run(shared)
+                    }) {
+                        log::warn!(target: "gray_repl", "transcript scroll: {e}");
+                    }
+                    needs_draw = true;
+                    continue;
+                }
                 KeyOutcome::Command(cmd) | KeyOutcome::InlineCommand(cmd) => {
                     quit_arm = None;
                     tui.matches.clear();

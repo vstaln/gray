@@ -86,7 +86,10 @@ fn geo(area: Rect) -> Geo {
     let h = modal_h(area.height);
     let outer = Rect::new((area.width - w) / 2, (area.height - h) / 2, w, h);
     let inner = Rect::new(outer.x + 1, outer.y + 1, w - 2, h - 2);
-    let rail_w = RAIL_W.min(inner.width / 3).max(14);
+    let rail_w = RAIL_W
+        .min(inner.width * 2 / 5)
+        .max(10)
+        .min(inner.width.saturating_sub(6));
     let pane = Rect::new(
         inner.x + rail_w + 1,
         inner.y + 2,
@@ -109,6 +112,60 @@ fn strip_rows(list_h: usize, lines: usize) -> usize {
     } else {
         lines.min(list_h.saturating_sub(4)) + 1
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_scrollbar(
+    frame: &mut Frame,
+    x: u16,
+    y: u16,
+    h: usize,
+    total: usize,
+    top: usize,
+    visible: usize,
+    thumb: Color,
+    track: Color,
+) {
+    if h == 0 || visible == 0 || total <= visible {
+        return;
+    }
+    let thumb_len = (h * visible / total).max(1).min(h);
+    let max_top = total.saturating_sub(visible);
+    let start = if max_top == 0 {
+        0
+    } else {
+        top.min(max_top) * (h - thumb_len) / max_top
+    };
+    for i in 0..h {
+        let (glyph, color) = if i >= start && i < start + thumb_len {
+            ("┃", thumb)
+        } else {
+            ("│", track)
+        };
+        frame.render_widget(
+            Paragraph::new(Span::styled(glyph, Style::default().fg(color))),
+            Rect::new(x, y + i as u16, 1, 1),
+        );
+    }
+}
+
+fn fit_spans(spans: Vec<Span<'static>>, room: usize) -> Vec<Span<'static>> {
+    let mut out: Vec<Span<'static>> = Vec::new();
+    let mut used = 0usize;
+    for span in spans {
+        let w = Span::width(&span);
+        if used + w <= room {
+            used += w;
+            out.push(span);
+            continue;
+        }
+        let left = room.saturating_sub(used);
+        if left > 0 {
+            out.push(Span::styled(fit_chars(&span.content, left), span.style));
+        }
+        break;
+    }
+    out
 }
 
 pub(crate) struct PaneProvider {
@@ -680,7 +737,7 @@ fn commit_pick(
     save_saved_config_at(&path, &saved)
 }
 
-const RAIL_W: u16 = 22;
+const RAIL_W: u16 = 24;
 
 struct PaneView<'a> {
     rail: &'a [PaneProvider],
@@ -816,7 +873,24 @@ pub(crate) fn model_label<'a>(id: &'a str, name: &'a str) -> &'a str {
 
 fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
     let area = frame.area();
-    if area.width < 40 || area.height < 10 {
+    if area.width < 24 || area.height < 10 {
+        render_dimmed_background(frame, bg);
+        let msg = if area.width >= 48 {
+            " terminal too small for /models (need 24x10) "
+        } else {
+            " need 24x10 "
+        };
+        let w = (msg.chars().count() as u16).min(area.width);
+        let x = area.x + area.width.saturating_sub(w) / 2;
+        let y = area.y + area.height / 2;
+        frame.render_widget(Clear, Rect::new(x, y, w, 1));
+        frame.render_widget(
+            Paragraph::new(Span::styled(
+                fit_chars(msg, w as usize),
+                Style::default().fg(crate::theme::theme().text_bright),
+            )),
+            Rect::new(x, y, w, 1),
+        );
         return;
     }
     render_dimmed_background(frame, bg);
@@ -869,6 +943,8 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
                 t.text_dim
             }),
         ));
+    } else if v.rows.get(v.rail_sel) == Some(&RailRow::Group) {
+        head.push(Span::styled(NOT_CONNECTED.to_string(), bold(t.text_dim)));
     }
     if provider.is_some_and(|p| p.install.is_some()) {
         head.push(Span::styled(" · not installed", fg(t.accent)));
@@ -892,19 +968,32 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
         }
     }
     let filter_w: usize = filter.iter().map(Span::width).sum();
+    let head_w: usize = head.iter().map(Span::width).sum();
+    let inner_w = inner.width as usize;
+    let show_filter = !v.filter.is_empty() || head_w + filter_w + 1 <= inner_w;
+    let head_room = if show_filter {
+        inner_w.saturating_sub(filter_w + 1)
+    } else {
+        inner_w
+    };
+    let head_line = if head_w > head_room {
+        Line::from(fit_spans(head, head_room.max(1)))
+    } else {
+        Line::from(head)
+    };
     frame.render_widget(
-        Paragraph::new(Line::from(head)),
-        row(
-            inner.x,
-            inner.y,
-            inner.width.saturating_sub(filter_w as u16 + 1),
-        ),
-    );
-    frame.render_widget(
-        Paragraph::new(Line::from(filter)).alignment(Alignment::Right),
+        Paragraph::new(head_line),
         row(inner.x, inner.y, inner.width),
     );
+    if show_filter {
+        frame.render_widget(
+            Paragraph::new(Line::from(filter)).alignment(Alignment::Right),
+            row(inner.x, inner.y, inner.width),
+        );
+    }
 
+    let rail_scroll = v.rows.len() > list_h;
+    let rail_room = (rail_w as usize).saturating_sub(usize::from(rail_scroll));
     for (r, kind) in v.rows.iter().enumerate().skip(v.rail_top).take(list_h) {
         let on = r == v.rail_sel;
         let lit = on && v.focus == Focus::Rail;
@@ -934,22 +1023,23 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
             } else {
                 bold(t.text_body)
             };
-            let total = group_count(v.rail);
-            let count = if shown > 0 && shown < total {
-                format!(" {shown}/{total}")
-            } else {
-                format!(" {total}")
-            };
-            let head_w = Span::raw(icon).width() + Span::raw(NOT_CONNECTED).width();
-            let count = if head_w + count.len() <= rail_w as usize {
-                count
-            } else {
-                String::new()
-            };
+            let total = group_count(v.rail).max(shown);
+            let label = fit_chars(NOT_CONNECTED, rail_room.saturating_sub(3));
+            let head_w = Span::raw(icon).width() + label.chars().count();
+            let pos = enclosing_group(v.rows, v.rail_sel)
+                .filter(|g| *g == r)
+                .map(|g| v.rail_sel - g);
+            let fits = |s: &str| head_w + s.chars().count() <= rail_room;
+            let plain = format!(" {total}");
+            let count = pos
+                .map(|p| format!(" {p}/{total}"))
+                .filter(|f| fits(f))
+                .or_else(|| fits(&plain).then_some(plain))
+                .unwrap_or_default();
             frame.render_widget(
                 Paragraph::new(Line::from(vec![
                     Span::styled(icon, fg(if lit { t.on_selection } else { t.accent })),
-                    Span::styled(NOT_CONNECTED, text),
+                    Span::styled(label, text),
                     Span::styled(count, fg(if lit { t.on_selection } else { t.text_faint })),
                 ]))
                 .style(bar),
@@ -990,7 +1080,7 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
                 t.success
             }),
         );
-        let name_room = rail_w.saturating_sub(if in_group { 6 } else { 4 }) as usize;
+        let name_room = rail_room.saturating_sub(if in_group { 6 } else { 4 });
         let tag = p
             .installed
             .as_ref()
@@ -1035,6 +1125,20 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
         frame.render_widget(
             Paragraph::new(Line::from(spans)).style(bar),
             row(inner.x, y, rail_w),
+        );
+    }
+
+    if rail_scroll {
+        draw_scrollbar(
+            frame,
+            inner.x + rail_w - 1,
+            list_y,
+            list_h,
+            v.rows.len(),
+            v.rail_top,
+            list_h,
+            t.accent,
+            t.bezel_lo,
         );
     }
 
@@ -1116,6 +1220,7 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
             );
         }
         let active = provider_is_active(p, v.config);
+        let model_scroll = v.models.len() > model_h;
         for (m, (id, name)) in v.models.iter().enumerate().skip(v.model_top).take(model_h) {
             let sel = m == v.model_sel && v.focus == Focus::Models;
             let current = active && v.config.model.as_deref() == Some(id);
@@ -1131,20 +1236,30 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
             } else {
                 fg(t.text_body)
             });
+            let full_label = model_label(id, name);
+            let avail = (pane_w as usize).saturating_sub(3 + usize::from(model_scroll));
+            let min_name = full_label.chars().count().min(12).min(avail);
             let suffix = if is_composite(scope, id) {
                 vec![Span::styled(
                     "▸ ",
                     fg(if sel { t.on_selection } else { t.text_dim }),
                 )]
             } else {
-                v.efforts
+                let meter = v
+                    .efforts
                     .shown(v.scoped, v.saved, p, id)
                     .map(|eff| meter_spans(&row_levels(scope, id, false, &Parts::new()), eff, sel))
-                    .unwrap_or_default()
+                    .unwrap_or_default();
+                let meter_w: usize = meter.iter().map(Span::width).sum();
+                if meter_w + min_name > avail {
+                    Vec::new()
+                } else {
+                    meter
+                }
             };
             let suffix_w: usize = suffix.iter().map(Span::width).sum();
-            let name_w = (pane_w as usize).saturating_sub(3 + suffix_w);
-            let label = fit_chars(model_label(id, name), name_w);
+            let name_w = avail.saturating_sub(suffix_w);
+            let label = fit_chars(full_label, name_w);
             let mut spans = vec![Span::styled(
                 if current { " ✓ " } else { "   " },
                 fg(if sel { t.on_selection } else { t.success }),
@@ -1157,6 +1272,19 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
             frame.render_widget(
                 Paragraph::new(Line::from(spans)).style(base),
                 row(pane_x, model_y + (m - v.model_top) as u16, pane_w),
+            );
+        }
+        if model_scroll {
+            draw_scrollbar(
+                frame,
+                pane_x + pane_w - 1,
+                model_y,
+                model_h,
+                v.models.len(),
+                v.model_top,
+                model_h,
+                t.accent,
+                t.bezel_lo,
             );
         }
         if let (Some((cid, _)), Some(shape)) = (highlighted, comp_shape.as_ref())
@@ -1260,6 +1388,11 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
         _ if provider.is_some_and(|p| p.install.is_some()) => {
             detail.push(dim("not installed — enter to install".into()))
         }
+        _ if v.rows.get(v.rail_sel) == Some(&RailRow::Group) => detail.push(dim(if v.open {
+            "← to collapse".into()
+        } else {
+            "enter/→ to expand".into()
+        })),
         _ if !v.adoptable => detail.push(dim("enter to sign in".into())),
         _ if v.fetch_failed => {
             if let Some(p) = provider {
@@ -1325,12 +1458,17 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
     let has_fast = highlighted.is_some_and(|(id, _)| {
         v.toggles.fast || fast_wire(scope, id, v.shown(id), v.models, &Parts::new()).is_some()
     });
-    let enter = match (v.adoptable, v.focus) {
-        (false, _) if provider.is_some_and(|p| p.install.is_some()) => "install",
-        (false, _) => "sign in",
-        _ if v.fetch_failed && v.models.is_empty() => "retry",
-        (true, Focus::Rail) => "open",
-        (true, Focus::Models | Focus::Logins | Focus::Slots) => "select",
+    let on_group = v.rows.get(v.rail_sel) == Some(&RailRow::Group);
+    let enter = if on_group {
+        if v.open { "collapse" } else { "expand" }
+    } else {
+        match (v.adoptable, v.focus) {
+            (false, _) if provider.is_some_and(|p| p.install.is_some()) => "install",
+            (false, _) => "sign in",
+            _ if v.fetch_failed && v.models.is_empty() => "retry",
+            (true, Focus::Rail) => "open",
+            (true, Focus::Models | Focus::Logins | Focus::Slots) => "select",
+        }
     };
     let has_strip = v.strip_live;
     let portal_row = provider.is_some_and(|p| p.item.id == catalog::GRAY_PORTAL_ID);
@@ -1383,6 +1521,7 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
             keys.push(("tab", "logins", true));
         }
         keys.push(("^f", "fast", has_fast));
+        keys.push(("^r", "reasoning", true));
         keys.push(("enter", enter, true));
         if portal_row && v.portal_in {
             keys.push(("L", "log out", true));
@@ -1395,11 +1534,7 @@ fn draw(frame: &mut Frame, bg: &BackgroundSnapshot, v: &PaneView) {
     };
     let footer = crate::repl::picker::key_hints(
         keys,
-        if has_strip {
-            &["⇧↑↓", "r", "c", "del", "tab", "^f", "←→"]
-        } else {
-            &["⇧↑↓", "del", "^f", "←→"]
-        },
+        &["←→", "^f", "del", "tab", "r", "c", "^r", "⇧↑↓", "↑↓"],
         inner.width as usize,
     );
     frame.render_widget(
@@ -1488,11 +1623,7 @@ pub(crate) fn model_panes_loop(
     let mut efforts = PaneEfforts::default();
     let mut toggles = PickerToggles::from_config(config);
     let mut focus_row = focus_row.map(str::to_string);
-    let mut focus = if focus_row.is_some() {
-        Focus::Models
-    } else {
-        Focus::Rail
-    };
+    let mut focus = Focus::Models;
     let mut rail_sel = active_row_index(&rail, &rows, config);
     let mut rail_top = 0usize;
     let mut model_sel = 0usize;
@@ -2223,7 +2354,6 @@ pub(crate) fn model_panes_loop(
                     filter.clear();
                     filter_moved = true;
                 }
-                KeyCode::Esc if focus == Focus::Models => focus = Focus::Rail,
                 KeyCode::Esc => return Ok(PanesOutcome::Dismissed),
                 KeyCode::Char('c') if ctrl => return Ok(PanesOutcome::Dismissed),
                 KeyCode::Char('r') if ctrl => toggles.toggle_reasoning(),
@@ -2239,7 +2369,7 @@ pub(crate) fn model_panes_loop(
                     confirm_remove = provider.is_some_and(|p| p.removable);
                 }
                 KeyCode::Enter => match focus {
-                    Focus::Rail if rows.get(rail_sel) == Some(&RailRow::Group) => {
+                    _ if rows.get(rail_sel) == Some(&RailRow::Group) => {
                         open = !open;
                         rows = rail_rows(&rail, open);
                     }
@@ -2285,6 +2415,7 @@ pub(crate) fn model_panes_loop(
                 },
                 KeyCode::Up | KeyCode::Down if shift => {
                     rail_sel = rail_step(&rows, rail_sel, key.code == KeyCode::Up);
+                    focus = Focus::Rail;
                     place_current = true;
                     model_top = 0;
                     strip_sel = 0;
@@ -2352,7 +2483,13 @@ pub(crate) fn model_panes_loop(
                         _ => Focus::Logins,
                     };
                 }
-                KeyCode::Tab => toggles.toggle_fast(fast_supported),
+                KeyCode::Tab => {
+                    if fast_supported {
+                        toggles.toggle_fast(true);
+                    } else if let Some(id) = highlighted.as_deref() {
+                        notice = Some(format!("no fast mode for {id}"));
+                    }
+                }
                 KeyCode::BackTab => {
                     focus = match focus {
                         Focus::Rail => Focus::Models,
