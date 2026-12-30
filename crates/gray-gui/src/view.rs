@@ -2442,8 +2442,12 @@ impl Gray {
         let steps = self.prefs.steps();
         let open = turn.opened(steps);
         let listed = turn.items.iter().enumerate().any(|(i, item)| {
-            matches!(&item.kind, Kind::Tool(tool) if !tool.done)
-                && self.talks[side].rows.contains(&Row::Item(t, i))
+            let live = match &item.kind {
+                Kind::Tool(tool) => !tool.done,
+                Kind::Thinking(_) => i + 1 == turn.items.len(),
+                _ => false,
+            };
+            live && self.talks[side].rows.contains(&Row::Item(t, i))
         });
         let (said, subject) = match turn.running {
             true if listed && !waiting => ("Working".into(), String::new()),
@@ -3171,11 +3175,7 @@ impl Gray {
                 .into_any_element(),
             Kind::Thinking(text) => {
                 let live = conv.turns[t].running && i + 1 == conv.turns[t].items.len();
-                let glyph = if live {
-                    spinner(ink.mute).into_any_element()
-                } else {
-                    Icon::new(GIcon::Effort).size(px(14.)).into_any_element()
-                };
+                let glyph = Icon::new(GIcon::Effort).size(px(14.)).into_any_element();
                 let title = if live { "Thinking" } else { "Thought" }.into_any_element();
                 let thought = div()
                     .text_size(ink.size(14.))
@@ -3203,7 +3203,7 @@ impl Gray {
                         .size(px(14.))
                         .text_color(ink.del)
                         .into_any_element()
-                } else if tool.done || asking {
+                } else if tool.done || asking || conv.turns[t].running {
                     match tool_brand(tool) {
                         Some(brand) => brands::mark(brands::path(brand), 14., ink)
                             .text_color(ink.mute)
