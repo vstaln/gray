@@ -494,22 +494,31 @@ async fn guard(
     Ok(args)
 }
 
-async fn fresh_tools(state: &BridgeState) -> Vec<ToolDef> {
-    let epoch = state.executor.live_tools_epoch();
-    let seen = state.tools_epoch.lock().ok().and_then(|guard| *guard);
-    if seen.is_none() || epoch != seen {
-        state.executor.refresh_live_tools().await;
-        let epoch = state.executor.live_tools_epoch();
-        if let Ok(mut guard) = state.tools_epoch.lock() {
-            *guard = epoch;
-        }
-    }
+fn copy_live_tools(state: &BridgeState) -> Vec<ToolDef> {
     if let Some(defs) = state.executor.live_defs()
         && let Ok(mut guard) = state.tools.write()
     {
         *guard = defs;
     }
     state.tools.read().map(|g| g.clone()).unwrap_or_default()
+}
+
+async fn refresh_tools_now(state: &BridgeState) -> Vec<ToolDef> {
+    state.executor.refresh_live_tools().await;
+    let epoch = state.executor.live_tools_epoch();
+    if let Ok(mut guard) = state.tools_epoch.lock() {
+        *guard = epoch;
+    }
+    copy_live_tools(state)
+}
+
+async fn fresh_tools(state: &BridgeState) -> Vec<ToolDef> {
+    let epoch = state.executor.live_tools_epoch();
+    let seen = state.tools_epoch.lock().ok().and_then(|guard| *guard);
+    if seen.is_none() || epoch != seen {
+        return refresh_tools_now(state).await;
+    }
+    copy_live_tools(state)
 }
 
 fn server_has_tools(state: &BridgeState, server: &str) -> bool {
@@ -553,6 +562,7 @@ async fn await_server_tools(state: &BridgeState, server: &str) -> bool {
     let grace = started + std::time::Duration::from_secs(2);
     let mut deadline = None;
     let mut ready_deadline = None;
+    let mut last_forced = None;
     loop {
         fresh_tools(state).await;
         if server_has_tools(state, server) {
@@ -573,6 +583,15 @@ async fn await_server_tools(state: &BridgeState, server: &str) -> bool {
                         return false;
                     }
                     let now = tokio::time::Instant::now();
+                    if last_forced.is_none_or(|at| {
+                        now.duration_since(at) >= std::time::Duration::from_millis(200)
+                    }) {
+                        refresh_tools_now(state).await;
+                        last_forced = Some(now);
+                    }
+                    if server_has_tools(state, server) {
+                        return false;
+                    }
                     let deadline = ready_deadline
                         .get_or_insert_with(|| now + std::time::Duration::from_secs(2));
                     if now >= *deadline {
@@ -601,6 +620,13 @@ async fn await_server_tools(state: &BridgeState, server: &str) -> bool {
             None => {
                 if tokio::time::Instant::now() >= grace {
                     return false;
+                }
+                let now = tokio::time::Instant::now();
+                if last_forced.is_none_or(|at| {
+                    now.duration_since(at) >= std::time::Duration::from_millis(500)
+                }) {
+                    refresh_tools_now(state).await;
+                    last_forced = Some(now);
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             }
