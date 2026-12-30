@@ -2501,7 +2501,7 @@ impl Gray {
                         .flex_none()
                         .text_color(ink.mute.opacity(0.7))
                         .child(match busy {
-                            Some((_, own)) if own >= 5000 && spent >= own + 5000 => {
+                            Some((_, own)) if !listed && own >= 5000 && spent >= own + 5000 => {
                                 format!("{} of {}", took(own), took(spent))
                             }
                             _ => took(spent),
@@ -3130,19 +3130,14 @@ impl Gray {
             Kind::Notice { text, .. } if model::is_resume(text) => ruled(text.clone(), ink),
             Kind::Notice { text, .. } if text.starts_with(CACHE_MISS) => {
                 let lit = self.find_lit(side, (t, i), text, ink);
+                let line = || div().flex_1().min_w(px(12.)).h(px(1.)).bg(ink.line);
                 h_flex()
-                    .items_start()
-                    .gap(px(8.))
+                    .w_full()
+                    .py(px(8.))
+                    .gap(px(12.))
                     .text_size(ink.size(13.))
-                    .line_height(ink.size(20.))
                     .text_color(ink.mute)
-                    .child(
-                        h_flex()
-                            .h(ink.size(20.))
-                            .flex_none()
-                            .text_color(ink.warn)
-                            .child(Icon::new(GIcon::Refresh).size(px(13.))),
-                    )
+                    .child(line())
                     .child(
                         div().min_w_0().child(
                             SelectableText::new(id("notice"), text.clone())
@@ -3150,6 +3145,7 @@ impl Gray {
                                 .selection_color(cx.theme().selection),
                         ),
                     )
+                    .child(line())
                     .into_any_element()
             }
             Kind::Notice { level, text } => div()
@@ -3541,7 +3537,12 @@ impl Gray {
         let kind = &turn.items[i].kind;
         let active_step = matches!(kind, Kind::Tool(tool) if !tool.done);
         let waiting = active_step && conv.ask.is_some();
-        let spent = turn.spent(&[i]).filter(|s| !waiting && *s != summary);
+        let timed_below = turn.running
+            && matches!(kind, Kind::Tool(tool)
+                if !tool.done && tool.began < turn.started + 5000);
+        let spent = turn
+            .spent(&[i])
+            .filter(|s| !waiting && !timed_below && *s != summary);
         let spoken = matches!(kind, Kind::Relay { .. });
         let boxed = spoken
             || matches!(kind, Kind::Report(report) if !report.event)
@@ -3651,13 +3652,13 @@ impl Gray {
                             && matches!(kind, Kind::Tool(tool) if !tool.done && tool.shell()),
                         |s| s.child(self.to_background(side, cx)),
                     )
-                    .children(beside)
                     .child(Self::chevron(
                         open,
                         self.turning(side, Row::Item(t, i), ink),
                         "step",
                         ink,
-                    )),
+                    ))
+                    .children(beside),
             )
             .when(!under.is_empty(), |s| {
                 s.child(

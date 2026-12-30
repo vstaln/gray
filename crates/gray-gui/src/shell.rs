@@ -823,8 +823,19 @@ pub fn without_kit(command: &str) -> String {
     out
 }
 
+fn called(name: &str) -> &str {
+    let id = name
+        .strip_prefix("bash-")
+        .and_then(|rest| rest.strip_suffix(".log"));
+    match id {
+        Some(id) if id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()) => "command output",
+        _ => name,
+    }
+}
+
 pub fn listed(what: &[String]) -> String {
-    let mut out = what[..what.len().min(4)].join(", ");
+    let named: Vec<&str> = what.iter().take(4).map(|name| called(name)).collect();
+    let mut out = named.join(", ");
     if what.len() > 4 {
         out.push_str(&format!(" and {} more", what.len() - 4));
     }
