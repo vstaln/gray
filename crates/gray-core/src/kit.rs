@@ -1272,7 +1272,15 @@ fn cut_chars(text: &str, limit: usize) -> String {
     text.chars().take(limit).collect()
 }
 
-fn sanitise_name(text: &str) -> String {
+pub fn schema_owns(def: &ToolDef, key: &str) -> bool {
+    let root = resolve_shape(&def.parameters, &def.parameters);
+    match_named_key(&root.properties, key)
+        .ok()
+        .flatten()
+        .is_some()
+}
+
+pub fn sanitise_name(text: &str) -> String {
     text.chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || c == '_' {
@@ -1576,7 +1584,7 @@ fn menu<'a>(all: &[ToolDef], defs: impl Iterator<Item = &'a ToolDef>) -> String 
     out
 }
 
-fn mcp_server(name: &str) -> Option<&str> {
+pub(crate) fn mcp_server(name: &str) -> Option<&str> {
     name.strip_prefix("mcp__")?.split_once("__").map(|(s, _)| s)
 }
 
