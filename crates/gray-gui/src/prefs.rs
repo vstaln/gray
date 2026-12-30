@@ -294,7 +294,7 @@ pub const PIECES: [(&str, &str); 9] = [
     ("Bookmark button", "bookmark"),
     ("New chat button", "new_tab"),
     ("Changed lines on the side panel button", "changed_lines"),
-    ("Split button", "split"),
+    ("Chat tab in the side panel", "split"),
     ("Side panel button", "panel"),
     ("Zen mode button", "zen"),
 ];
@@ -392,7 +392,7 @@ fn defaults() -> Map<String, Value> {
             "bookmark": false,
             "new_tab": true,
             "changed_lines": false,
-            "split": false,
+            "split": true,
             "zen": false,
         },
         "zoom": 100,

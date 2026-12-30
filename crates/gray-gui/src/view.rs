@@ -959,6 +959,8 @@ impl Gray {
                 .filter(|p| !p.is_empty());
             let less: Vec<String> = items.iter().filter(|i| **i != item).cloned().collect();
             let hide = Act::Set(vec!["sidebar", "items"], Some(json!(less)));
+            let remove = hide.clone();
+            let minus = SharedString::from(format!("remove-{item}"));
             let row = match views::find(&item, Place::Sidebar) {
                 Some(view) => {
                     let on = self.settings.is_none();
@@ -993,6 +995,26 @@ impl Gray {
                     self.nav(item, GIcon::SquareTerminal, false, act, cx)
                 }
             };
+            let row = row.group("nav").child(
+                div()
+                    .ml_auto()
+                    .flex_none()
+                    .invisible()
+                    .group_hover("nav", |s| s.visible())
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        Button::new(minus)
+                            .ghost()
+                            .size(px(22.))
+                            .p_0()
+                            .child(Icon::new(GIcon::Minus).size(px(14.)).text_color(ink.mute))
+                            .tooltip("Remove from sidebar")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.act(remove.clone(), window, cx)
+                            })),
+                    ),
+            );
             let me = cx.weak_entity();
             let row = row.context_menu(move |menu, _, _| {
                 let menu = match &from {
@@ -1004,6 +1026,7 @@ impl Gray {
             });
             nav = nav.child(row);
         }
+        let nav = nav.child(self.nav_add(items, cx));
         v_flex()
             .relative()
             .w(px(self.sidebar_width))
@@ -1134,6 +1157,48 @@ impl Gray {
         } else {
             None
         }
+    }
+
+    fn nav_add(&self, items: Vec<String>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let ink = ink(cx);
+        let me = cx.weak_entity();
+        Button::new("nav-add")
+            .ghost()
+            .w_full()
+            .h(ink.row(28.))
+            .px(px(9.))
+            .rounded(ink.round)
+            .tooltip("Add to sidebar")
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap(px(10.))
+                    .text_size(ink.size(12.))
+                    .text_color(ink.mute)
+                    .child(
+                        div()
+                            .w(px(17.))
+                            .flex()
+                            .justify_center()
+                            .child(Icon::new(GIcon::Plus).size(px(14.)).text_color(ink.mute)),
+                    )
+                    .child("Add"),
+            )
+            .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
+                let views =
+                    views::at(Place::Sidebar).map(|v| (v.id.to_string(), v.title.to_string()));
+                let pages = pages::all().into_iter().map(|p| (p.id, p.title));
+                let mut menu = menu;
+                for (id, title) in views.chain(pages).filter(|(id, _)| !items.contains(id)) {
+                    let mut more = items.clone();
+                    more.push(id);
+                    let act = Act::Set(vec!["sidebar", "items"], Some(json!(more)));
+                    menu = menu.item(choice(&me, title, act));
+                }
+                menu.separator()
+                    .item(choice(&me, "A command", Act::Placeable))
+                    .item(choice(&me, "Arrange", Act::Tab(app::Tab::Layout)))
+            })
     }
 
     pub fn nav(
@@ -1895,15 +1960,6 @@ impl Gray {
                 )))
             })
             .child(div().flex_1().h_full().bg(blank))
-            .when(front && self.prefs.shows("split"), |s| {
-                s.child(square(self.icon_button(
-                    "split",
-                    GIcon::Columns,
-                    "Split",
-                    Act::Split(Way::Right),
-                    cx,
-                )))
-            })
             .when(front && self.prefs.shows("zen"), |s| {
                 s.child(square(self.icon_button(
                     "zen",
@@ -6090,6 +6146,12 @@ impl Gray {
                 }
             };
             tabs = tabs.child(canvas_tab(label.into(), id == own, Act::Pane(own), cx));
+        }
+        if self.prefs.shows("split") {
+            let act = Act::Split(Way::Right);
+            tabs = tabs.child(
+                canvas_tab("Chat".into(), false, act, cx).tooltip("Open a second chat here"),
+            );
         }
         let title = h_flex()
             .gap(px(12.))
