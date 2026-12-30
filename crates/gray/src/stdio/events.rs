@@ -341,12 +341,12 @@ pub(crate) fn on_agent_event(
                 }),
             );
         }
-        AgentEvent::Steered { text } => {
+        AgentEvent::Steered { text, attachments } => {
             emit(
                 Event::Steered,
                 json!({
                     "text": disclose(text, DETAIL_CAP),
-                    "items": super::history::asked(text, Vec::new()),
+                    "items": super::history::asked(text, attachments.clone()),
                 }),
             );
         }

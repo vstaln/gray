@@ -467,14 +467,13 @@ pub(crate) fn composite_for(
     })
 }
 
-pub(crate) async fn set_model(
-    sess: &mut Session,
+pub(crate) async fn apply_model_request(
     config: &mut Config,
     cwd: &std::path::Path,
-    tui: &crate::repl::TuiOpt,
+    sid: Option<&str>,
     v: &Value,
     id: &Value,
-) {
+) -> Option<gray_core::agent::Agent> {
     let provider = v.get("provider").and_then(|p| p.as_str());
     let model = v.get("model").and_then(|m| m.as_str());
     let effort = v.get("effort").and_then(|e| e.as_str());
@@ -485,7 +484,8 @@ pub(crate) async fn set_model(
             Ok(picks) => picks,
             Err(_) => {
                 let error = "parts needs {<slot>: <option>}";
-                return emit_result(id, false, json!({"error": error}));
+                emit_result(id, false, json!({"error": error}));
+                return None;
             }
         },
     };
@@ -497,13 +497,13 @@ pub(crate) async fn set_model(
             false,
             json!({"error": "set_model needs provider, model, parts, effort or fast"}),
         );
-        return;
+        return None;
     }
     if let Some(p) = provider
         && let Err(e) = crate::setup::select_cli_provider(config, p, model, false)
     {
         emit_result(id, false, json!({"error": format!("{e:#}")}));
-        return;
+        return None;
     }
     let target = model
         .map(str::to_string)
@@ -514,7 +514,10 @@ pub(crate) async fn set_model(
     if let Some(m) = target {
         let parts = match crate::cmd::settled_parts(config, current.as_deref(), &m, &picks) {
             Ok(parts) => parts,
-            Err(error) => return emit_result(id, false, json!({"error": error})),
+            Err(error) => {
+                emit_result(id, false, json!({"error": error}));
+                return None;
+            }
         };
         let old = std::mem::replace(&mut config.model_parts, parts);
         match crate::repl::handlers::apply_model_selection(config, &m, effort.as_deref(), fast) {
@@ -536,7 +539,7 @@ pub(crate) async fn set_model(
             Err(msg) => {
                 config.model_parts = old;
                 emit_result(id, false, json!({"error": msg}));
-                return;
+                return None;
             }
         }
     }
@@ -546,23 +549,18 @@ pub(crate) async fn set_model(
     }
     crate::setup::set_active_model_provider(config);
     crate::config::export_provider_env(config);
-    let sid = sess.sid();
-    crate::repl::handlers::switch_agent_model(
-        &mut sess.agent,
-        config,
-        cwd,
-        sid.as_deref(),
-        tui.as_ref().map(|(s, _)| s),
-    )
-    .await;
-    if let Some(agent) = sess.agent.as_mut()
-        && agent.messages().is_empty()
-        && !sess.pending_history.is_empty()
-    {
-        agent.set_messages(crate::repl::take_pending_history(&mut sess.pending_history));
+    let fresh = match crate::build_model_agent(config, cwd, sid).await {
+        Ok(fresh) => fresh,
+        Err(e) => {
+            crate::repl::say(None, &format!("{e:#}"));
+            emit_result(id, false, json!({"error": format!("{e:#}")}));
+            return None;
+        }
+    };
+    if let Some(sid) = sid {
+        crate::repl::session::remember_choice(&fresh, config, sid);
     }
     crate::setup::warm_unknown_context(config);
-    sess.unconfigured = config.model.is_none();
     emit_result(
         id,
         true,
@@ -581,6 +579,42 @@ pub(crate) async fn set_model(
                 .map(crate::setup::resolve_model_context_length),
         }),
     );
+    Some(fresh)
+}
+
+pub(crate) async fn set_model(
+    sess: &mut Session,
+    config: &mut Config,
+    cwd: &std::path::Path,
+    v: &Value,
+    id: &Value,
+) {
+    let sid = sess.sid();
+    let Some(fresh) = apply_model_request(config, cwd, sid.as_deref(), v, id).await else {
+        return;
+    };
+    match sess.agent.take() {
+        Some(old) => {
+            let measured = old.measured_context_tokens();
+            let messages = old.messages().to_vec();
+            let mut fresh = fresh.with_tool_surface_of(old).with_messages(messages);
+            if let Some(tokens) = measured {
+                fresh.seed_context_usage(tokens, fresh.messages().len());
+            }
+            if let Some(sid) = sid.as_deref() {
+                crate::repl::session::remember_choice(&fresh, config, sid);
+            }
+            sess.agent = Some(fresh);
+        }
+        None => sess.agent = Some(fresh),
+    }
+    if let Some(agent) = sess.agent.as_mut()
+        && agent.messages().is_empty()
+        && !sess.pending_history.is_empty()
+    {
+        agent.set_messages(crate::repl::take_pending_history(&mut sess.pending_history));
+    }
+    sess.unconfigured = config.model.is_none();
 }
 
 pub(crate) async fn list_sessions(v: &Value, id: &Value) -> anyhow::Result<()> {

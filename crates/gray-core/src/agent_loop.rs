@@ -146,6 +146,20 @@ fn hopeless(e: &ProviderError) -> bool {
     HOPELESS_HINTS.iter().any(|h| lower.contains(h))
 }
 
+const ACTION_LIMIT_HINTS: [&str; 6] = [
+    "connect a provider",
+    "subscribe",
+    "switch models",
+    "upgrade your plan",
+    "add credits",
+    "top up",
+];
+
+fn action_limit(e: &ProviderError) -> bool {
+    let lower = e.to_string().to_lowercase();
+    ACTION_LIMIT_HINTS.iter().any(|h| lower.contains(h))
+}
+
 const ROUTING_FLAVOR_HINTS: [&str; 5] = [
     "not a chat model",
     "does not exist",
@@ -349,6 +363,13 @@ fn turn_retry_wait(
         return None;
     }
     let hint = provider_reset_hint(e);
+    if hint.is_none()
+        && quota_flavored(e)
+        && action_limit(e)
+        && crate::agent::INTERACTIVE_SESSION.load(std::sync::atomic::Ordering::Relaxed)
+    {
+        return None;
+    }
     if hint.is_none() && hopeless(e) {
         return None;
     }
@@ -482,6 +503,34 @@ fn context_prefix(source: &str) -> String {
 }
 
 impl Agent {
+    async fn switch_during(&mut self, wait: std::time::Duration, ctx: &ToolContext) -> bool {
+        let Some(hook) = self.switch.clone() else {
+            if !wait.is_zero() {
+                tokio::select! {
+                    _ = tokio::time::sleep(wait) => {}
+                    _ = ctx.cancel.cancelled() => {}
+                }
+            }
+            return false;
+        };
+        let until = tokio::time::Instant::now() + wait;
+        loop {
+            if let Some(swap) = hook().await {
+                self.adopt_model(swap);
+                return true;
+            }
+            let now = tokio::time::Instant::now();
+            if now >= until {
+                return false;
+            }
+            let step = (until - now).min(std::time::Duration::from_millis(100));
+            tokio::select! {
+                _ = tokio::time::sleep(step) => {}
+                _ = ctx.cancel.cancelled() => return false,
+            }
+        }
+    }
+
     async fn gather_context(&mut self) {
         self.place_late_context().await;
         let deadline = tokio::time::Instant::now() + CONTEXT_WAIT;
@@ -858,11 +907,14 @@ impl Agent {
 
             if let Some(steer) = self.steer.clone() {
                 for _ in 0..STEERS_PER_STEP {
-                    let Some(text) = steer() else {
+                    let Some(steer) = steer() else {
                         break;
                     };
-                    emit!(AgentEvent::Steered { text: text.clone() });
-                    self.messages.push(Message::user(text));
+                    emit!(AgentEvent::Steered {
+                        text: steer.text.clone(),
+                        attachments: steer.attachments,
+                    });
+                    self.messages.push(steer.message);
                 }
             }
 
@@ -1232,9 +1284,12 @@ impl Agent {
 
                             let steer = self.steer.as_ref().and_then(|steer| steer());
                             let steered = steer.is_some();
-                            if let Some(text) = steer {
-                                emit!(AgentEvent::Steered { text: text.clone() });
-                                self.messages.push(Message::user(text));
+                            if let Some(steer) = steer {
+                                emit!(AgentEvent::Steered {
+                                    text: steer.text.clone(),
+                                    attachments: steer.attachments,
+                                });
+                                self.messages.push(steer.message);
                             }
                             if steered || self.max_steps.is_some_and(|m| self.steps_completed >= m)
                             {
@@ -1427,11 +1482,11 @@ impl Agent {
                                     format!("Retrying turn... {turn_retries}/{allowed}"),
                                     turn_retry_detail(&e, turn_retries, already_shown)
                                 ));
-                                if !wait.is_zero() {
-                                    tokio::select! {
-                                        _ = tokio::time::sleep(wait) => {}
-                                        _ = ctx.cancel.cancelled() => {}
-                                    }
+                                if self.switch_during(wait, &ctx).await {
+                                    turn_retries = 0;
+                                    retry_clock = None;
+                                    last_retry_err = None;
+                                    continue 'turn;
                                 }
                                 if ctx.cancel.is_cancelled() {
                                     self.emit_turn_end(&billed).await;

@@ -135,7 +135,31 @@ pub trait Provider: Send + Sync {
     }
 }
 
-pub type SteerHook = std::sync::Arc<dyn Fn() -> Option<String> + Send + Sync>;
+pub struct Steer {
+    pub text: String,
+    pub attachments: Vec<String>,
+    pub message: Message,
+}
+
+pub type SteerHook = std::sync::Arc<dyn Fn() -> Option<Steer> + Send + Sync>;
+
+pub struct ModelSwap {
+    pub provider: Arc<dyn Provider>,
+    pub compaction_provider: Option<Arc<dyn Provider>>,
+    pub context_window: Option<usize>,
+    pub compact_reserve: Option<usize>,
+    pub compact_keep: Option<usize>,
+    pub compact_ceiling: Option<usize>,
+    pub price_cliff: Option<usize>,
+    pub system: String,
+    pub cache_warm: Option<crate::cache_warm::CacheWarmPolicy>,
+}
+
+pub type SwitchHook = std::sync::Arc<
+    dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<ModelSwap>> + Send>>
+        + Send
+        + Sync,
+>;
 
 pub type CheckpointHook = std::sync::Arc<
     dyn Fn(
@@ -740,6 +764,7 @@ pub struct Agent {
     pub(crate) prefix_fp_sink: Option<crate::prefix_guard::FingerprintSink>,
 
     pub(crate) steer: Option<SteerHook>,
+    pub(crate) switch: Option<SwitchHook>,
 
     pub(crate) checkpoint: Option<CheckpointHook>,
     pub(crate) turn_end_deferred: bool,
@@ -839,6 +864,7 @@ impl Agent {
             replayed_len: 0,
             prefix_fp_sink: None,
             steer: None,
+            switch: None,
             checkpoint: None,
             turn_end_deferred: false,
             pending_turn_end: None,
@@ -937,6 +963,41 @@ impl Agent {
 
     pub fn set_steer(&mut self, hook: SteerHook) {
         self.steer = Some(hook);
+    }
+
+    pub fn set_switch_hook(&mut self, hook: SwitchHook) {
+        self.switch = Some(hook);
+    }
+
+    pub fn model_swap(&self) -> ModelSwap {
+        ModelSwap {
+            provider: self.provider.clone(),
+            compaction_provider: self.compaction_provider.clone(),
+            context_window: self.context_window,
+            compact_reserve: self.compact_reserve,
+            compact_keep: self.compact_keep,
+            compact_ceiling: self.compact_ceiling,
+            price_cliff: self.price_cliff,
+            system: self.system.clone(),
+            cache_warm: self.cache_warm.clone(),
+        }
+    }
+
+    pub fn adopt_model(&mut self, swap: ModelSwap) {
+        if let Some(warm) = self.warm_run.take() {
+            warm.settle();
+        }
+        self.provider = swap.provider;
+        self.compaction_provider = swap.compaction_provider;
+        self.context_window = swap.context_window;
+        self.compact_reserve = swap.compact_reserve;
+        self.compact_keep = swap.compact_keep;
+        self.compact_ceiling = swap.compact_ceiling;
+        self.price_cliff = swap.price_cliff;
+        self.turn_system = Some(swap.system.clone());
+        self.system = swap.system;
+        self.cache_warm = swap.cache_warm;
+        self.warm_cache_reported = None;
     }
 
     pub fn set_checkpoint(&mut self, hook: Option<CheckpointHook>) {

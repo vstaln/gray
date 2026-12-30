@@ -311,7 +311,10 @@ impl Event {
                 "cache",
                 "`cache_left_ms`; sent when a plugin renewed the idle prompt cache",
             ),
-            Event::Steered => ("steered", "`text`, `items` (the text as `history` items)"),
+            Event::Steered => (
+                "steered",
+                "`text`, `items` (the text and pictures as `history` items)",
+            ),
             Event::Compacting => (
                 "compacting",
                 "earlier messages are being summarized; ends with `compacted` or `compact_skipped`",

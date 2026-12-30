@@ -212,16 +212,53 @@ pub(crate) async fn run_prompt_turn(
         }
     }
 
+    let switch_config = std::sync::Arc::new(std::sync::Mutex::new(config.clone()));
     if let Some(ag) = agent.as_mut() {
         let steer_tui = tui_stream.clone();
         let steer_sid = session_state
             .as_ref()
             .map(|s| s.session_id.as_str().to_string());
+        let steer_cwd = cwd.to_path_buf();
         ag.set_steer(std::sync::Arc::new(move || {
-            crate::stdio::take_steer()
+            let (text, images) = crate::stdio::take_steer()
                 .or_else(|| steer_queued_input(steer_tui.as_ref()))
                 .or_else(|| steer_direct_send(steer_tui.as_ref(), steer_sid.as_deref()))
-                .or_else(|| steer_inbox(steer_tui.as_ref(), steer_sid.as_deref()))
+                .or_else(|| steer_inbox(steer_tui.as_ref(), steer_sid.as_deref()))?;
+            Some(steer_message(text, images, &steer_cwd))
+        }));
+        let switch_cfg = switch_config.clone();
+        let switch_cwd = cwd.to_path_buf();
+        let switch_sid = session_state
+            .as_ref()
+            .map(|s| s.session_id.as_str().to_string());
+        ag.set_switch_hook(std::sync::Arc::new(move || {
+            let shared = switch_cfg.clone();
+            let cwd = switch_cwd.clone();
+            let sid = switch_sid.clone();
+            Box::pin(async move {
+                let pending = crate::stdio::take_switches();
+                if pending.is_empty() {
+                    return None;
+                }
+                let mut swap = None;
+                for v in pending {
+                    let id = v.get("id").cloned().unwrap_or(serde_json::Value::Null);
+                    let mut cfg = shared.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    let fresh = crate::stdio::requests::apply_model_request(
+                        &mut cfg,
+                        &cwd,
+                        sid.as_deref(),
+                        &v,
+                        &id,
+                    )
+                    .await;
+                    if let Some(fresh) = fresh {
+                        *shared.lock().unwrap_or_else(|e| e.into_inner()) = cfg;
+                        swap = Some(fresh.model_swap());
+                    }
+                }
+                swap
+            })
         }));
         let out_tui = tui_stream.clone();
         ag.set_tool_output_hook(Some(std::sync::Arc::new(move |id: &str, chunk: &[u8]| {
@@ -249,23 +286,7 @@ pub(crate) async fn run_prompt_turn(
         .as_deref()
         .and_then(|sid| crate::session_mailbox::watch_stop(sid, cancel.clone()));
     let mut images = std::mem::take(&mut *pending_images);
-
-    let link_scan: String = {
-        let mut s = String::with_capacity(prompt_text.len());
-        let mut last = 0usize;
-        for (range, _) in super::attachments::attachment_markers(&prompt_text) {
-            s.push_str(&prompt_text[last..range.start]);
-            last = range.end;
-        }
-        s.push_str(&prompt_text[last..]);
-        s
-    };
-    for p in super::attachments::extract_inline_image_paths(&link_scan, cwd) {
-        if !images.contains(&p) {
-            images.push(p);
-        }
-    }
-    let user_msg = build_user_message_with_attachments(&prompt_text, &images);
+    let user_msg = prompt_message(&prompt_text, &mut images, cwd);
     let user_msg_for_retry = user_msg.clone();
     let mut initial_count = agent.messages().len();
 
@@ -492,6 +513,11 @@ pub(crate) async fn run_prompt_turn(
             run_streaming_cancellable(agent, user_msg_for_retry, ctx2, &cancel, &mut on_event2)
                 .await;
     }
+    *config = switch_config
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    crate::host::set_live_provider(Some(agent.provider_handle()));
     turn_cancel.release();
     agent.set_checkpoint(None);
     let changed = match snapshot_start {
@@ -752,6 +778,43 @@ fn changed_line(files: &[String]) -> Option<String> {
     Some(line)
 }
 
+fn prompt_message(
+    text: &str,
+    images: &mut Vec<std::path::PathBuf>,
+    cwd: &std::path::Path,
+) -> Message {
+    let link_scan: String = {
+        let mut s = String::with_capacity(text.len());
+        let mut last = 0usize;
+        for (range, _) in super::attachments::attachment_markers(text) {
+            s.push_str(&text[last..range.start]);
+            last = range.end;
+        }
+        s.push_str(&text[last..]);
+        s
+    };
+    for p in super::attachments::extract_inline_image_paths(&link_scan, cwd) {
+        if !images.contains(&p) {
+            images.push(p);
+        }
+    }
+    build_user_message_with_attachments(text, images)
+}
+
+fn steer_message(
+    text: String,
+    mut images: Vec<std::path::PathBuf>,
+    cwd: &std::path::Path,
+) -> gray_core::agent::Steer {
+    let message = prompt_message(&text, &mut images, cwd);
+    let attachments = images.iter().map(|p| p.display().to_string()).collect();
+    gray_core::agent::Steer {
+        text,
+        attachments,
+        message,
+    }
+}
+
 pub(crate) fn drain_queued_input(
     tui: &Option<(
         crate::composer::SharedTui,
@@ -796,17 +859,17 @@ fn pop_actionable(
 
 fn take_steerable(
     queued: &mut std::collections::VecDeque<(String, Vec<std::path::PathBuf>)>,
-) -> Option<String> {
+) -> Option<(String, Vec<std::path::PathBuf>)> {
     loop {
-        let (text, images) = queued.front()?;
+        let (text, _) = queued.front()?;
         let command =
             text.starts_with('/') && !crate::composer::transcript::is_command_prompt(text);
-        if !images.is_empty() || command {
+        if command {
             return None;
         }
-        let (text, _) = queued.pop_front().expect("front checked above");
-        if !crate::tui::sanitize_user_text(&text).trim().is_empty() {
-            return Some(text);
+        let (text, images) = queued.pop_front().expect("front checked above");
+        if !crate::tui::sanitize_user_text(&text).trim().is_empty() || !images.is_empty() {
+            return Some((text, images));
         }
     }
 }
@@ -814,7 +877,7 @@ fn take_steerable(
 fn steer_direct_send(
     tui: Option<&crate::composer::SharedTui>,
     sid: Option<&str>,
-) -> Option<String> {
+) -> Option<(String, Vec<std::path::PathBuf>)> {
     let home = crate::setup::gray_home().ok()?;
     let sid = sid?;
     let msg = crate::session_send::claim_steerable(&home, sid);
@@ -838,14 +901,22 @@ fn steer_direct_send(
             let text = crate::session_send::prompt_for(&msg.from, &msg.text);
             t.flush_markdown();
             t.end_thinking();
-            t.push_user_prompt(&text, &[], true);
+            t.push_user_prompt(&text, &msg.attachments, true);
             let _ = t.draw();
         }
     }
-    msg.map(|m| crate::session_send::prompt_for(&m.from, &m.text))
+    msg.map(|m| {
+        (
+            crate::session_send::prompt_for(&m.from, &m.text),
+            m.attachments,
+        )
+    })
 }
 
-fn steer_inbox(tui: Option<&crate::composer::SharedTui>, sid: Option<&str>) -> Option<String> {
+fn steer_inbox(
+    tui: Option<&crate::composer::SharedTui>,
+    sid: Option<&str>,
+) -> Option<(String, Vec<std::path::PathBuf>)> {
     let home = crate::setup::gray_home().ok()?;
     let delivered = crate::session_mailbox::drain_session_inbox(&home, sid?);
     if delivered.is_empty() {
@@ -889,21 +960,24 @@ fn steer_inbox(tui: Option<&crate::composer::SharedTui>, sid: Option<&str>) -> O
     if let Some(shared) = tui {
         let _ = shared.lock().expect("tui lock").draw();
     }
-    Some(
+    Some((
         delivered
             .into_iter()
             .map(|d| d.prompt)
             .collect::<Vec<_>>()
             .join("\n\n"),
-    )
+        Vec::new(),
+    ))
 }
 
-fn steer_queued_input(tui: Option<&crate::composer::SharedTui>) -> Option<String> {
+fn steer_queued_input(
+    tui: Option<&crate::composer::SharedTui>,
+) -> Option<(String, Vec<std::path::PathBuf>)> {
     let mut t = tui?.lock().expect("tui lock");
-    let text = take_steerable(&mut t.queued_inputs)?;
+    let (text, images) = take_steerable(&mut t.queued_inputs)?;
     t.flush_markdown();
     t.end_thinking();
-    t.push_user_prompt(&text, &[], true);
+    t.push_user_prompt(&text, &images, true);
     let _ = t.draw();
-    Some(text)
+    Some((text, images))
 }

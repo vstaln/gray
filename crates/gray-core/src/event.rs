@@ -265,6 +265,8 @@ pub enum AgentEvent {
 
     Steered {
         text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<String>,
     },
 
     TurnEnd {

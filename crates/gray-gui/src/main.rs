@@ -132,7 +132,15 @@ pub fn data_dir() -> PathBuf {
 pub fn program() -> Option<&'static PathBuf> {
     static PROGRAM: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     PROGRAM
-        .get_or_init(|| std::env::current_exe().ok())
+        .get_or_init(|| {
+            let exe = std::env::current_exe().ok()?;
+            let live = exe
+                .to_str()
+                .and_then(|s| s.strip_suffix(" (deleted)"))
+                .map(PathBuf::from)
+                .filter(|p| p.is_file());
+            Some(live.unwrap_or(exe))
+        })
         .as_ref()
 }
 

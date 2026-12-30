@@ -28,7 +28,7 @@ use crate::find::Find;
 use crate::flash;
 use crate::follow::{self, Relay};
 use crate::git;
-use crate::grid::{Grid, Parked, SLOTS, Way};
+use crate::grid::{Cell as GridCell, Grid, Lane as GridLane, Parked, SLOTS, Way};
 use crate::icons::{self, GIcon};
 use crate::jobs::Jobs;
 use crate::leaves::Leaf;
@@ -266,7 +266,7 @@ impl Prompt {
     }
 
     pub fn steers(&self) -> bool {
-        self.files.is_empty() && !self.text.starts_with('/')
+        !self.text.starts_with('/')
     }
 }
 
@@ -361,6 +361,7 @@ pub struct Conv {
     pub composite: Value,
     pub usage: Usage,
     pub pending_pick: Option<String>,
+    pending_pick_id: Option<u64>,
     switch_confirmed: Option<bool>,
     pub warned: Option<Resend>,
     pub compacting: Option<u64>,
@@ -1316,13 +1317,80 @@ impl Gray {
                 ..Conv::default()
             });
         }
+        let back = std::fs::remove_file(restarted()).is_ok();
+        let returning = back || this.prefs.home() == "last";
+        let mut restored = None;
+        if let Some(lanes) = saved["grid"]["lanes"].as_array().filter(|_| returning) {
+            let (mut keys, mut out): ([usize; SLOTS], Vec<GridLane>) =
+                ([0usize; SLOTS], Vec::new());
+            for lane in lanes {
+                let mut cells = Vec::new();
+                for cell in lane["cells"].as_array().into_iter().flatten() {
+                    let slot = cell["slot"].as_u64().map(|s| s as usize);
+                    let (Some(slot), Some(id)) = (slot, cell["session"].as_str()) else {
+                        continue;
+                    };
+                    if slot >= SLOTS || keys[slot] != 0 {
+                        continue;
+                    }
+                    let known = this.convs.iter().find(|c| c.session.as_deref() == Some(id));
+                    let key = match known.map(|c| c.key) {
+                        Some(key) => key,
+                        None => match cell["folder"].as_str() {
+                            Some(folder) => {
+                                this.keys += 1;
+                                this.convs.push(Conv {
+                                    key: this.keys,
+                                    cwd: folder.into(),
+                                    session: Some(id.into()),
+                                    loading: true,
+                                    ..Conv::default()
+                                });
+                                this.keys
+                            }
+                            None => continue,
+                        },
+                    };
+                    keys[slot] = key;
+                    let share = cell["share"].as_f64().unwrap_or(1.0) as f32;
+                    cells.push(GridCell { slot, share });
+                }
+                if !cells.is_empty() {
+                    let share = lane["share"].as_f64().unwrap_or(1.0) as f32;
+                    out.push(GridLane { share, cells });
+                }
+            }
+            if keys[0] != 0 && !out.is_empty() {
+                let at = saved["grid"]["at"].as_u64().map(|s| s as usize);
+                let at = at.filter(|s| *s < SLOTS && keys[*s] != 0).unwrap_or(0);
+                restored = Some((keys, Grid { lanes: out }, at));
+            }
+        }
         this.apart = true;
         let cwd = if told { cwd } else { this.new_folder(cwd) };
-        this.show_new(0, cwd, window, cx);
-        this.reload(window, cx);
-        let back = std::fs::remove_file(restarted()).is_ok();
-        if back || this.prefs.home() == "last" {
-            this.resume = Some(saved["session"].as_str().map(String::from));
+        if let Some((keys, grid, at)) = restored {
+            for slot in grid.slots().collect::<Vec<_>>() {
+                this.talks[slot].key = keys[slot];
+            }
+            this.grid = grid;
+            this.staying = true;
+            this.show(0, keys[0], window, cx);
+            let rest: Vec<usize> = this.grid.slots().filter(|s| *s != 0).collect();
+            for slot in &rest {
+                this.show(*slot, keys[*slot], window, cx);
+            }
+            this.at = at;
+            this.refocus(window, cx);
+            this.reload(window, cx);
+            for slot in this.grid.slots().collect::<Vec<_>>() {
+                this.reread(keys[slot], cx);
+            }
+        } else {
+            this.show_new(0, cwd, window, cx);
+            this.reload(window, cx);
+            if returning {
+                this.resume = Some(saved["session"].as_str().map(String::from));
+            }
         }
         this.rejoin_held(cx);
         this.refresh_sessions(cx);
@@ -1670,6 +1738,30 @@ impl Gray {
         clock(listed.map_or(started, |s| s.at.max(started)))
     }
 
+    fn grid_state(&self) -> Vec<Value> {
+        self.grid
+            .lanes
+            .iter()
+            .map(|lane| {
+                let cells: Vec<Value> = lane
+                    .cells
+                    .iter()
+                    .map(|cell| {
+                        let c = self.conv_at(cell.slot);
+                        json!({
+                            "slot": cell.slot,
+                            "share": cell.share,
+                            "session": c.session,
+                            "folder": c.cwd,
+                            "title": self.title_of(c),
+                        })
+                    })
+                    .collect();
+                json!({"share": lane.share, "cells": cells})
+            })
+            .collect()
+    }
+
     pub fn save_window(&self, cx: &App) {
         let tabs: Vec<Value> = self
             .tabs
@@ -1692,6 +1784,7 @@ impl Gray {
             "archived": self.archived,
             "snoozed": snooze::written(&self.snoozed),
             "tabs": tabs,
+            "grid": {"at": self.at, "lanes": self.grid_state()},
             "folder": self.conv_at(0).cwd,
             "session": self.conv_at(0).session,
         });
@@ -1893,15 +1986,26 @@ impl Gray {
             || self
                 .convs
                 .iter()
-                .any(|c| c.running || c.halting || c.pending_pick.is_some())
+                .any(|c| c.running && !(c.near() && c.carried()))
+            || self
+                .convs
+                .iter()
+                .any(|c| c.halting || c.pending_pick.is_some())
             || self.recording.is_some()
+            || self.scrolled_up()
             || (window.is_window_active() && self.typed.elapsed() < TYPING)
         {
             return false;
         }
-        self.gui_update_pending = false;
         self.restart(window, cx);
         true
+    }
+
+    fn scrolled_up(&self) -> bool {
+        self.grid
+            .slots()
+            .map(|slot| &self.talks[slot].list)
+            .any(|list| !list.is_following_tail() && list.is_scrolled_to_end() == Some(false))
     }
 
     fn losable(&self) -> Option<&'static str> {
@@ -1937,6 +2041,7 @@ impl Gray {
             let said = format!("Gray did not restart, because your work was not saved. {why}");
             return complain(said, window, cx);
         }
+        self.gui_update_pending = false;
         cx.restart();
     }
 
@@ -3754,7 +3859,7 @@ impl Gray {
             "steered" => {
                 let text = text_of(&row, "text");
                 let files = conv.unqueue(&text);
-                match row["items"].as_array().filter(|_| files.is_empty()) {
+                match row["items"].as_array() {
                     Some(items) => items.iter().for_each(|i| conv.turn().ask(i)),
                     None if conv.turn().woke(&text) => {}
                     None => conv.turn().push(Kind::User { text, files }),
@@ -3926,6 +4031,11 @@ impl Gray {
             }
             "result" => {
                 let asked = row["id"].as_u64().and_then(|id| conv.pending.remove(&id));
+                let stale_pick = matches!(asked, Some("pick-model" | "retry-model"))
+                    && row["id"]
+                        .as_u64()
+                        .zip(conv.pending_pick_id)
+                        .is_some_and(|(id, newest)| id != newest);
                 let ok = row["ok"].as_bool().unwrap_or(false);
                 if asked == Some("btw") {
                     if !ok {
@@ -3991,7 +4101,7 @@ impl Gray {
                             self.after_turn(key, true, window, cx);
                         }
                     }
-                    Some("set_model" | "pick-model" | "retry-model") => {
+                    Some("set_model" | "pick-model" | "retry-model") if !stale_pick => {
                         let retry = (ok && asked == Some("retry-model") && !conv.running)
                             .then(|| conv.turns.last().filter(|turn| turn.broke()))
                             .flatten()
@@ -5610,12 +5720,12 @@ impl Gray {
         cx: &mut Context<Self>,
     ) {
         let Some(conv) = self.known(key) else { return };
-        if conv.pending_pick.is_some() {
-            return complain("Finish the pending model switch first.".into(), window, cx);
-        }
         if self.same_pick(conv, &act) {
             if retry_turn.is_some() {
                 return self.apply_model_part(key, act, retry_turn, window, cx);
+            }
+            if conv.pending_pick.is_some() {
+                return self.cancel_pick(key, &act, window, cx);
             }
             return;
         }
@@ -5731,13 +5841,68 @@ impl Gray {
             }
             _ => return,
         };
-        if self.send(key, kind, row, window, cx) {
+        if !self.ensure_engine(key, window, cx) {
             if let Some(conv) = self.by_key(key) {
-                conv.pending_pick = Some(label);
+                conv.pending_pick = None;
+                conv.pending_pick_id = None;
+                conv.switch_confirmed = None;
             }
-        } else if let Some(conv) = self.by_key(key) {
+            return;
+        }
+        let id = match self.by_key(key) {
+            Some(conv) if conv.ready => conv.post(kind, row),
+            Some(conv) => {
+                conv.outbox.push((kind, row));
+                None
+            }
+            None => None,
+        };
+        if let Some(conv) = self.by_key(key) {
+            conv.pending_pick = Some(label);
+            conv.pending_pick_id = id;
+        }
+    }
+
+    fn cancel_pick(&mut self, key: usize, act: &Act, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(conv) = self.known(key) else { return };
+        let row = match act {
+            Act::Model(provider, _) => {
+                json!({"type": "set_model", "provider": provider, "model": conv.model})
+            }
+            Act::Part(provider, ..) => {
+                let mut parts = serde_json::Map::new();
+                for slot in self.slots(conv) {
+                    let k = text_of(slot, "key");
+                    if let Some(v) = slot["value"].as_str() {
+                        parts.insert(k, json!(v));
+                    }
+                }
+                match provider {
+                    Some(provider) => json!({
+                        "type": "set_model",
+                        "provider": provider,
+                        "model": conv.model,
+                        "parts": parts,
+                    }),
+                    None => json!({"type": "set_model", "parts": parts}),
+                }
+            }
+            _ => return,
+        };
+        if !self.ensure_engine(key, window, cx) {
+            return;
+        }
+        let id = match self.by_key(key) {
+            Some(conv) if conv.ready => conv.post("pick-model", row),
+            Some(conv) => {
+                conv.outbox.push(("pick-model", row));
+                None
+            }
+            None => None,
+        };
+        if let Some(conv) = self.by_key(key) {
             conv.pending_pick = None;
-            conv.switch_confirmed = None;
+            conv.pending_pick_id = id;
         }
     }
 
@@ -8160,18 +8325,7 @@ impl Gray {
             return;
         };
         let shown = self.shown(0);
-        let panes = self.grid.lanes.iter().map(|lane| {
-            let cells = lane.cells.iter().map(|cell| {
-                json!({
-                    "slot": cell.slot,
-                    "share": cell.share,
-                    "session": self.conv_at(cell.slot).session,
-                    "title": self.title_of(self.conv_at(cell.slot)),
-                })
-            });
-            json!({"share": lane.share, "cells": cells.collect::<Vec<_>>()})
-        });
-        let panes: Vec<Value> = panes.collect();
+        let panes = self.grid_state();
         let conv = self.conv_at(0);
         let inbox = self.inbox();
         let named = |keys: &[usize]| -> Vec<String> {
@@ -8376,6 +8530,7 @@ impl Conv {
         self.jobs = Jobs::default();
         self.statuses.clear();
         self.pending_pick = None;
+        self.pending_pick_id = None;
         self.switch_confirmed = None;
     }
 

@@ -720,7 +720,7 @@ impl JsonOutput {
                 row["detail"] = disclose(message, DETAIL_CAP).into();
                 "provider_retry"
             }
-            AgentEvent::Steered { text } => {
+            AgentEvent::Steered { text, .. } => {
                 row["detail"] = disclose(text, DETAIL_CAP).into();
                 "steered"
             }
@@ -1338,7 +1338,14 @@ async fn run_print_inner(
     if let Some(rx) = &steer_rx {
         let rx = rx.clone();
         agent.set_steer(std::sync::Arc::new(move || {
-            rx.lock().ok().and_then(|mut r| r.try_recv().ok())
+            rx.lock()
+                .ok()
+                .and_then(|mut r| r.try_recv().ok())
+                .map(|text| gray_core::agent::Steer {
+                    text: text.clone(),
+                    attachments: Vec::new(),
+                    message: gray_core::message::Message::user(text),
+                })
         }));
     }
 
@@ -1562,7 +1569,10 @@ async fn run_print_inner(
         if let Some(rx) = &steer_rx
             && let Some(text) = rx.lock().ok().and_then(|mut r| r.try_recv().ok())
         {
-            on_event(&AgentEvent::Steered { text: text.clone() });
+            on_event(&AgentEvent::Steered {
+                text: text.clone(),
+                attachments: Vec::new(),
+            });
             run_result = agent
                 .run_streaming(
                     gray_core::message::Message::user(text),

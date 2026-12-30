@@ -4866,7 +4866,7 @@ impl Gray {
                                     let brand =
                                         brands::serving(&conv.model, &current, &conv.provider);
                                     let name = match conv.pending_pick.as_ref() {
-                                        Some(next) => format!("Next: {next} · {current}"),
+                                        Some(next) => format!("{next} · after this reply"),
                                         None => current,
                                     };
                                     let logo = brands::logo(brand, 14., &ink);

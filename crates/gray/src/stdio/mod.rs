@@ -1,7 +1,7 @@
 pub(crate) mod events;
 pub(crate) mod history;
 pub mod protocol;
-mod requests;
+pub(crate) mod requests;
 mod rewind;
 
 use std::collections::VecDeque;
@@ -198,6 +198,12 @@ fn end_turn_state() -> bool {
 pub(crate) static STEER_QUEUE: Mutex<VecDeque<(String, Vec<PathBuf>, Value)>> =
     Mutex::new(VecDeque::new());
 
+pub(crate) static PENDING_SWITCHES: Mutex<Vec<Value>> = Mutex::new(Vec::new());
+
+pub(crate) fn take_switches() -> Vec<Value> {
+    std::mem::take(&mut *lock(&PENDING_SWITCHES))
+}
+
 pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -207,10 +213,13 @@ pub(crate) fn is_active() -> bool {
 }
 
 fn plain_prompt(text: &str, images: &[PathBuf]) -> bool {
-    images.is_empty() && matches!(repl::parse_command(text), repl::ReplCommand::Prompt(_))
+    if text.trim().is_empty() {
+        return !images.is_empty();
+    }
+    matches!(repl::parse_command(text), repl::ReplCommand::Prompt(_))
 }
 
-pub(crate) fn take_steer() -> Option<String> {
+pub(crate) fn take_steer() -> Option<(String, Vec<PathBuf>)> {
     let item = {
         let mut q = lock(&STEER_QUEUE);
         match q.front() {
@@ -218,13 +227,13 @@ pub(crate) fn take_steer() -> Option<String> {
             _ => None,
         }
     };
-    let (text, _, req) = item?;
+    let (text, images, req) = item?;
     let text = text.trim().to_string();
-    if text.is_empty() {
+    if text.is_empty() && images.is_empty() {
         return None;
     }
     emit_result(&req, true, json!({"steered": true}));
-    Some(text)
+    Some((text, images))
 }
 
 fn unqueue(v: &Value, id: &Value) {
@@ -422,6 +431,9 @@ fn route_incoming(tx: &tokio::sync::mpsc::UnboundedSender<Value>, v: Value) {
         Some(Request::Spend) => requests::spend(id),
         Some(Request::Fallbacks) => requests::fallbacks(&v, &id),
         Some(Request::Background) => requests::background(&id),
+        Some(Request::SetModel) if is_turn_active() => {
+            lock(&PENDING_SWITCHES).push(v);
+        }
         Some(Request::Rewind) if is_turn_active() => {
             emit_result(
                 &id,
@@ -1034,6 +1046,10 @@ pub async fn run_stdio_mode(
         if let Err(e) = idle_tick(&mut sess, config, &cwd, &tui).await {
             emit_say("error", &format!("{e:#}"));
         }
+        for v in take_switches() {
+            let id = v.get("id").cloned().unwrap_or(Value::Null);
+            requests::set_model(&mut sess, config, &cwd, &v, &id).await;
+        }
         drain_queued(&mut sess, config, &cwd, &tui).await;
         if let Err(e) = drain_pending(&mut sess, config, &cwd, &tui).await {
             emit_say("error", &format!("{e:#}"));
@@ -1118,7 +1134,7 @@ pub async fn run_stdio_mode(
                         Ok(())
                     }
                     Some(Request::SetModel) => {
-                        requests::set_model(&mut sess, config, &cwd, &tui, &v, &id).await;
+                        requests::set_model(&mut sess, config, &cwd, &v, &id).await;
                         Ok(())
                     }
                     Some(Request::ListSessions) => requests::list_sessions(&v, &id).await,

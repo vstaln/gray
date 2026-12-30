@@ -201,7 +201,7 @@ impl Trajectory {
                     self.open = None;
                 }
             }
-            AgentEvent::Steered { text } => {
+            AgentEvent::Steered { text, .. } => {
                 self.close();
                 self.push("user", text);
                 self.save();
