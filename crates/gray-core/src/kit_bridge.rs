@@ -552,6 +552,7 @@ async fn await_server_tools(state: &BridgeState, server: &str) -> bool {
     let started = tokio::time::Instant::now();
     let grace = started + std::time::Duration::from_secs(2);
     let mut deadline = None;
+    let mut ready_deadline = None;
     loop {
         fresh_tools(state).await;
         if server_has_tools(state, server) {
@@ -566,7 +567,22 @@ async fn await_server_tools(state: &BridgeState, server: &str) -> bool {
                 {
                     return false;
                 }
-                if info.get("state").and_then(Value::as_str) != Some("connecting") {
+                let server_state = info.get("state").and_then(Value::as_str).unwrap_or("");
+                if server_state == "ready" {
+                    if info.get("tools").and_then(Value::as_u64) == Some(0) {
+                        return false;
+                    }
+                    let now = tokio::time::Instant::now();
+                    let deadline = ready_deadline
+                        .get_or_insert_with(|| now + std::time::Duration::from_secs(2));
+                    if now >= *deadline {
+                        return false;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    continue;
+                }
+                ready_deadline = None;
+                if server_state != "connecting" {
                     return false;
                 }
                 let timeout_secs = info
