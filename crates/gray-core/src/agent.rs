@@ -267,6 +267,10 @@ pub trait ToolExecutor: Send + Sync {
         Box::pin(std::future::ready(()))
     }
 
+    fn live_tools_epoch(&self) -> Option<u64> {
+        None
+    }
+
     fn wait_for_notification(
         &self,
         _ctx: &ToolContext,

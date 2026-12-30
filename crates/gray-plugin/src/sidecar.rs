@@ -59,6 +59,12 @@ pub const PROVIDER_CHAT_TTL: Duration = Duration::from_secs(180);
 
 pub const TOOLS_CHANGED_DEBOUNCE: Duration = Duration::from_millis(200);
 
+static TOOLS_CHANGE_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn tools_change_epoch() -> u64 {
+    TOOLS_CHANGE_EPOCH.load(Ordering::SeqCst)
+}
+
 pub const ASK_TTL: Duration = Duration::from_secs(330);
 
 pub const KEY_TTL: Duration = Duration::from_millis(150);
@@ -1163,6 +1169,7 @@ impl SidecarPlugin {
             if method != HOST_TOOLS_CHANGED || !dynamic {
                 return;
             }
+            TOOLS_CHANGE_EPOCH.fetch_add(1, Ordering::SeqCst);
             if transport.upgrade().is_none() || tools.upgrade().is_none() {
                 return;
             }

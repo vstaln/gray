@@ -91,6 +91,10 @@ impl ToolExecutor for LiveRegistry {
         Box::pin(async { crate::refresh_dynamic_tools().await })
     }
 
+    fn live_tools_epoch(&self) -> Option<u64> {
+        Some(crate::sidecar::tools_change_epoch())
+    }
+
     fn execute(&self, ctx: &ToolContext, name: &str, args: Value) -> BoxFut<ToolOutput> {
         if self.static_.tool_names().iter().any(|n| n == name) {
             return self.static_.execute(ctx, name, args);

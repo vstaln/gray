@@ -72,6 +72,7 @@ pub(crate) struct BridgeState {
     pub(crate) token: Option<String>,
     pub(crate) carried: Arc<Mutex<ToolOutput>>,
     pub(crate) turn: Arc<AtomicU64>,
+    tools_epoch: Arc<Mutex<Option<u64>>>,
     dir: PathBuf,
     gray_bin: String,
     drafts: Arc<Mutex<Vec<(String, String)>>>,
@@ -139,6 +140,7 @@ impl KitBridge {
                 token: None,
                 carried: Arc::new(Mutex::new(ToolOutput::ok(""))),
                 turn: Arc::new(AtomicU64::new(0)),
+                tools_epoch: Arc::new(Mutex::new(None)),
                 dir: dir.clone(),
                 gray_bin: gray_bin.clone(),
                 drafts: Arc::default(),
@@ -174,6 +176,7 @@ impl KitBridge {
                 token: Some(tok.clone()),
                 carried: Arc::new(Mutex::new(ToolOutput::ok(""))),
                 turn: Arc::new(AtomicU64::new(0)),
+                tools_epoch: Arc::new(Mutex::new(None)),
                 dir: dir.clone(),
                 gray_bin: gray_bin.clone(),
                 drafts: Arc::default(),
@@ -491,9 +494,15 @@ async fn guard(
     Ok(args)
 }
 
-async fn fresh_tools(state: &BridgeState, refresh: bool) -> Vec<ToolDef> {
-    if refresh {
+async fn fresh_tools(state: &BridgeState) -> Vec<ToolDef> {
+    let epoch = state.executor.live_tools_epoch();
+    let seen = state.tools_epoch.lock().ok().and_then(|guard| *guard);
+    if seen.is_none() || epoch != seen {
         state.executor.refresh_live_tools().await;
+        let epoch = state.executor.live_tools_epoch();
+        if let Ok(mut guard) = state.tools_epoch.lock() {
+            *guard = epoch;
+        }
     }
     if let Some(defs) = state.executor.live_defs()
         && let Ok(mut guard) = state.tools.write()
@@ -544,7 +553,7 @@ async fn await_server_tools(state: &BridgeState, server: &str) -> bool {
     let grace = started + std::time::Duration::from_secs(2);
     let mut deadline = None;
     loop {
-        fresh_tools(state, true).await;
+        fresh_tools(state).await;
         if server_has_tools(state, server) {
             return false;
         }
@@ -587,14 +596,14 @@ async fn resolve_or_wait(
     state: &BridgeState,
     argv: &[String],
 ) -> (Vec<ToolDef>, Option<(String, usize)>, bool) {
-    let mut tools = fresh_tools(state, false).await;
+    let mut tools = fresh_tools(state).await;
     if let Some(resolved) = kit::resolve_target(&tools, argv) {
         return (tools, Some(resolved), false);
     }
     let mut connecting = false;
     if let Some(first) = argv.first().filter(|first| !first.starts_with('-')) {
         connecting = await_server_tools(state, first).await;
-        tools = fresh_tools(state, true).await;
+        tools = fresh_tools(state).await;
     }
     let resolved = kit::resolve_target(&tools, argv);
     let connecting = connecting && resolved.is_none();
@@ -625,7 +634,7 @@ async fn dispatch(req: Value, state: &BridgeState) -> Value {
                     .collect()
             })
             .unwrap_or_default();
-        let tools = fresh_tools(state, true).await;
+        let tools = fresh_tools(state).await;
         if let Some((name, _)) = kit::resolve_target(&tools, &argv)
             && let Some(def) = tools.iter().find(|t| t.name == name)
             && kit::schema_owns(def, "help")
@@ -636,7 +645,7 @@ async fn dispatch(req: Value, state: &BridgeState) -> Value {
             action = "run".to_string();
         }
     }
-    let tools = fresh_tools(state, true).await;
+    let tools = fresh_tools(state).await;
     match action.as_str() {
         "list" => json!({"ok": true, "text": kit::list_text(&tools)}),
         "search" => {
