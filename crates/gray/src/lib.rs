@@ -25,6 +25,7 @@ pub mod profile;
 pub mod project_context;
 pub mod project_trust;
 pub mod prompt_history;
+pub mod prompts;
 pub mod providers;
 pub mod repl;
 pub mod resume;
@@ -601,7 +602,7 @@ pub struct Cli {
         num_args = 0..=1,
         default_missing_value = "cached",
         value_enum,
-        help = "Print the /models provider rail and model lists as JSON and exit (optional: 'live' to refresh every provider)"
+        help = "Print the /models provider rail and model lists as JSON and exit ('cached': model ids already fetched, the default; 'live': fetch every provider now)"
     )]
     pub dump_models: Option<crate::setup::DumpModels>,
 

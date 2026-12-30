@@ -476,7 +476,7 @@ fn leading_sleep(command: &str) -> Option<u64> {
 
 fn with_cwd_report(command: &str, pipestatus: bool) -> String {
     #[cfg(windows)]
-    let reported = "$(pwd -W)";
+    let reported = "\"$(pwd -W)\"";
     #[cfg(not(windows))]
     let reported = "\"$PWD\"";
     let (capture, write) = if pipestatus {

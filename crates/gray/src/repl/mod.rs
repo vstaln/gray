@@ -536,6 +536,45 @@ pub(crate) async fn run_plugin_command(
     owner.run_command(name, argv, raw).await
 }
 
+pub(crate) async fn with_busy<F: std::future::Future>(
+    tui: Option<&crate::composer::SharedTui>,
+    label: &str,
+    cwd: &Path,
+    fut: F,
+) -> Option<F::Output> {
+    let Some(shared) = tui else {
+        return Some(fut.await);
+    };
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let mut t = shared.lock().expect("tui lock");
+        t.is_task_running = true;
+        t.set_status(Some(label));
+    }
+    let watcher = key_watcher::spawn_key_watcher_with_typing(
+        cancel.clone(),
+        stop.clone(),
+        Some(shared.clone()),
+        cwd.to_path_buf(),
+        None,
+    );
+    let mut fut = std::pin::pin!(fut);
+    let out = tokio::select! {
+        biased;
+        out = &mut fut => Some(out),
+        _ = cancel.cancelled() => None,
+    };
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let _ = watcher.await;
+    {
+        let mut t = shared.lock().expect("tui lock");
+        t.is_task_running = false;
+        t.set_status(None);
+    }
+    out
+}
+
 pub(crate) async fn shutdown_shell_tasks(
     agent: Option<&gray_core::agent::Agent>,
     session_state: &Option<SessionState>,

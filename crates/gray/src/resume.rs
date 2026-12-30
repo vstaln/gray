@@ -84,14 +84,15 @@ pub fn is_empty_session(s: &SessionSummary) -> bool {
 }
 
 pub fn is_auxiliary_session(s: &SessionSummary) -> bool {
-    s.origin.is_some() || system_tag(s).is_some()
+    system_tag(s).is_some()
 }
 
 pub(crate) fn system_tag(s: &SessionSummary) -> Option<String> {
-    if let Some(o) = &s.origin {
-        return Some(o.clone());
+    match s.origin.as_deref() {
+        Some("print") => None,
+        Some(origin) => Some(origin.to_string()),
+        None => crate::session_store::opener_tag(s.first_user_text.as_deref()?).map(str::to_string),
     }
-    crate::session_store::opener_tag(s.first_user_text.as_deref()?).map(str::to_string)
 }
 
 const MIN_INTERRUPTED_SPAN_MS: u64 = 60_000;

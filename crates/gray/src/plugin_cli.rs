@@ -622,9 +622,8 @@ fn description_in(manifest: &serde_json::Value, command: &str) -> Option<String>
 
 fn metadata(home: &Path, name: &str) -> anyhow::Result<serde_json::Value> {
     validate_name(name)?;
-    Ok(serde_json::from_slice(&std::fs::read(
-        home.join("plugins").join(format!("{name}-manifest.json")),
-    )?)?)
+    let path = home.join("plugins").join(format!("{name}-manifest.json"));
+    Ok(serde_json::from_str(&gray_core::paths::read_text(&path)?)?)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1137,7 +1136,7 @@ fn confirm(prompt: &str) -> anyhow::Result<bool> {
     Ok(answer == "y" || answer == "yes")
 }
 
-fn consent_capabilities(
+async fn consent_capabilities(
     name: &str,
     declared: &[String],
     gate: TrustGate,
@@ -1161,6 +1160,39 @@ fn consent_capabilities(
             "  not granted (deferred). Grant later: gray plugin capabilities {name} --all"
         ));
         return (Vec::new(), Some(hash), lines);
+    }
+    if matches!(gate, TrustGate::Consent) {
+        let reply = crate::ask::handle_ask(serde_json::json!({
+            "questions": [{
+                "id": "capabilities",
+                "header": "Plugin",
+                "question": format!("Grant {} capability(ies) to '{name}'?", declared.len()),
+                "detail": lines[1..].join("\n"),
+                "options": [
+                    {"label": "Grant", "description": "let the plugin use them"},
+                    {"label": "Not now", "description": format!("grant later with: gray plugin capabilities {name} --all")}
+                ],
+                "no_other": true
+            }]
+        }))
+        .await;
+        let granted = reply["answers"]["capabilities"]["answers"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|v| v.as_str() == Some("Grant")));
+        lines.push(if granted {
+            "  granted".to_string()
+        } else {
+            format!("  not granted; grant later with: gray plugin capabilities {name} --all")
+        });
+        return (
+            if granted {
+                declared.to_vec()
+            } else {
+                Vec::new()
+            },
+            Some(hash),
+            lines,
+        );
     }
     for line in &lines {
         println!("{line}");
@@ -1606,6 +1638,39 @@ fn ensure_installed(home: &Path, name: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[derive(Debug)]
+pub struct MissingPlugin {
+    pub command: String,
+    pub plugin: String,
+}
+
+impl std::fmt::Display for MissingPlugin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "`gray {}` needs the {} plugin, which is not installed: gray install plugin {}",
+            self.command, self.plugin, self.plugin
+        )
+    }
+}
+
+impl std::error::Error for MissingPlugin {}
+
+pub fn missing_plugin_for(error: anyhow::Error, command: &str) -> anyhow::Error {
+    match error.downcast_ref::<MissingPlugin>() {
+        Some(m) => MissingPlugin {
+            command: command.to_string(),
+            plugin: m.plugin.clone(),
+        }
+        .into(),
+        None => error,
+    }
+}
+
+fn cli_plugin(name: &str) -> bool {
+    matches!(name, "gateway")
+}
+
 fn removed_builtin(name: &str) -> Option<&'static str> {
     match name {
         "view" => Some(
@@ -1839,7 +1904,7 @@ pub async fn forward(home: &Path, name: &str, rest: &[String]) -> anyhow::Result
                 None if !dead.is_empty() => {
                     let (dead_home, owner, _, _) = &dead[0];
                     return Err(anyhow::anyhow!(
-                        "plugin command '{owner}' is disabled — {}",
+                        "plugin '{owner}' is disabled — {}",
                         disabled_hint(home, dead_home, project.as_ref(), owner)
                     ));
                 }
@@ -1867,6 +1932,13 @@ pub async fn forward(home: &Path, name: &str, rest: &[String]) -> anyhow::Result
                                 "'{name}' is now a part of the {bundle} bundle — install it with: gray plugin install {bundle}"
                             ));
                         }
+                        if cli_plugin(name) {
+                            return Err(MissingPlugin {
+                                command: name.to_string(),
+                                plugin: name.to_string(),
+                            }
+                            .into());
+                        }
                         match index_owner_hint(name).await {
                             Some(hint) => hint,
                             None => removed_builtin(name).map(str::to_string).unwrap_or_else(
@@ -1887,7 +1959,7 @@ pub async fn forward(home: &Path, name: &str, rest: &[String]) -> anyhow::Result
     };
     anyhow::ensure!(
         enabled(&entry_home, &entry_name, &entry),
-        "plugin command '{entry_name}' is disabled — {}",
+        "plugin '{entry_name}' is disabled — {}",
         disabled_hint(home, &entry_home, project.as_ref(), &entry_name)
     );
     let argv = entry
@@ -1900,8 +1972,12 @@ pub async fn forward(home: &Path, name: &str, rest: &[String]) -> anyhow::Result
         !program.is_empty(),
         "plugin command has an empty executable"
     );
-    let mut command = Command::new(program);
-    command.args(args);
+    let launch = plugin_launch(program, args)?;
+    let mut command = Command::new(&launch.program);
+    command.args(&launch.args);
+    if let Some((key, value)) = launch.path {
+        command.env(key, value);
+    }
     if let Some(arg0) = prepend {
         command.arg(arg0);
     }
@@ -1923,11 +1999,53 @@ pub async fn forward(home: &Path, name: &str, rest: &[String]) -> anyhow::Result
     }
 }
 
+pub(crate) struct PluginLaunch {
+    pub(crate) program: PathBuf,
+    pub(crate) args: Vec<String>,
+    pub(crate) path: Option<(std::ffi::OsString, std::ffi::OsString)>,
+}
+
+pub(crate) fn plugin_launch(program: &str, args: &[String]) -> anyhow::Result<PluginLaunch> {
+    #[cfg(windows)]
+    if program.to_ascii_lowercase().ends_with(".sh") {
+        let sh = gray_tools::shell::shell_path()?;
+        let mut wrapped = vec![
+            "-c".to_string(),
+            "exec \"$@\"".to_string(),
+            "sh".to_string(),
+            program.replace('\\', "/"),
+        ];
+        wrapped.extend(args.iter().cloned());
+        let path = sh.parent().and_then(|bin| {
+            let mut paths = vec![bin.to_path_buf()];
+            if let Some(cur) = std::env::var_os("PATH") {
+                paths.extend(std::env::split_paths(&cur));
+            }
+            std::env::join_paths(paths)
+                .ok()
+                .map(|joined| (std::ffi::OsString::from("PATH"), joined))
+        });
+        return Ok(PluginLaunch {
+            program: sh,
+            args: wrapped,
+            path,
+        });
+    }
+    Ok(PluginLaunch {
+        program: PathBuf::from(program),
+        args: args.to_vec(),
+        path: None,
+    })
+}
+
 async fn cli_manifest(binary: &Path) -> anyhow::Result<Option<Value>> {
-    let mut command = tokio::process::Command::new(binary);
-    command
-        .arg("manifest")
-        .env("GRAY_HOME", gray_core::paths::gray_home_or_temp());
+    let launch = plugin_launch(&binary.to_string_lossy(), &["manifest".to_string()])?;
+    let mut command = tokio::process::Command::new(&launch.program);
+    command.args(&launch.args);
+    if let Some((key, value)) = launch.path {
+        command.env(key, value);
+    }
+    command.env("GRAY_HOME", gray_core::paths::gray_home_or_temp());
     let output = tokio::time::timeout(std::time::Duration::from_secs(10), command.output())
         .await
         .context("plugin manifest probe timed out")??;
@@ -2008,7 +2126,8 @@ async fn register_native_gated(
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    let (granted, capabilities_hash, consent_lines) = consent_capabilities(&name, &declared, gate);
+    let (granted, capabilities_hash, consent_lines) =
+        consent_capabilities(&name, &declared, gate).await;
     let runtime_role = provider_only_role_json(&manifest);
     std::fs::create_dir_all(home.join("plugins"))?;
     let _guard = gray_pkg::ops::hold_registry_lock_in(&home.join("plugins"))?;
@@ -2260,14 +2379,18 @@ pub async fn capture_slash(name: &str, args: &[String]) -> anyhow::Result<Option
     };
     if !enabled(&entry_home, &entry_name, &entry) {
         anyhow::bail!(
-            "plugin command '{entry_name}' is disabled — {}",
+            "plugin '{entry_name}' is disabled — {}",
             disabled_hint(&home, &entry_home, project.as_ref(), &entry_name)
         );
     }
     let argv = entry.cli_argv.as_ref().context("empty plugin command")?;
     let (program, base) = argv.split_first().context("empty plugin command")?;
-    let mut command = tokio::process::Command::new(program);
-    command.args(base);
+    let launch = plugin_launch(program, base)?;
+    let mut command = tokio::process::Command::new(&launch.program);
+    command.args(&launch.args);
+    if let Some((key, value)) = launch.path {
+        command.env(key, value);
+    }
     if let Some(arg0) = prepend {
         command.arg(arg0);
     }

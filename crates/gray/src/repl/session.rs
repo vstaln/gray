@@ -1060,12 +1060,18 @@ pub(crate) fn dispatch_agent_event(
         return;
     }
     if !interactive {
+        use std::io::IsTerminal as _;
+        let ansi = std::io::stdout().is_terminal();
         match ev {
             AgentEvent::TextDelta { delta } => {
                 print!("{delta}");
             }
             AgentEvent::ThinkingDelta { delta } => {
-                print!("{THINKING_STYLE}{delta}\x1b[0m");
+                if ansi {
+                    print!("{THINKING_STYLE}{delta}\x1b[0m");
+                } else {
+                    eprint!("{delta}");
+                }
             }
             AgentEvent::ToolCallStart { id, name } => {
                 pending_tools.insert(id.clone(), PendingTool::new(name.clone()));
@@ -1130,10 +1136,15 @@ pub(crate) fn dispatch_agent_event(
             }
             AgentEvent::StreamError { message, details } => {
                 let mark = crate::tui::glyph("⚠", "!");
-                if details.is_empty() {
-                    eprintln!("\n\x1b[2m{mark} {message}\x1b[0m");
+                let body = if details.is_empty() {
+                    format!("{mark} {message}")
                 } else {
-                    eprintln!("\n\x1b[2m{mark} {message}\n  {details}\x1b[0m");
+                    format!("{mark} {message}\n  {details}")
+                };
+                if ansi {
+                    eprintln!("\n\x1b[2m{body}\x1b[0m");
+                } else {
+                    eprintln!("\n{body}");
                 }
             }
             AgentEvent::Notice { message } => {
@@ -1148,14 +1159,19 @@ pub(crate) fn dispatch_agent_event(
                 reason,
                 ..
             } => {
-                eprintln!(
-                    "\n\x1b[2m↻ compacted {} → {} tok ({} → {} messages){}\x1b[0m",
+                let line = format!(
+                    "↻ compacted {} → {} tok ({} → {} messages){}",
                     crate::repl::fmt_usage(*tokens_before),
                     crate::repl::fmt_usage(*tokens_after),
                     messages_before,
                     messages_after,
                     crate::compact::compact_reason_note(*reason)
                 );
+                if ansi {
+                    eprintln!("\n\x1b[2m{line}\x1b[0m");
+                } else {
+                    eprintln!("\n{line}");
+                }
             }
 
             AgentEvent::MessageBoundary => {
@@ -1167,10 +1183,13 @@ pub(crate) fn dispatch_agent_event(
                 *turn_duration_ms = Some(ms);
                 if usage.total() > 0 {
                     totals.add(usage, model, Some(ms));
-                    println!(
-                        "\n\x1b[2m{}\x1b[0m",
-                        turn_footer(usage, model, totals, Some(ms), stream_clock.streamed_ms())
-                    );
+                    let footer =
+                        turn_footer(usage, model, totals, Some(ms), stream_clock.streamed_ms());
+                    if ansi {
+                        println!("\n\x1b[2m{footer}\x1b[0m");
+                    } else {
+                        eprintln!("{footer}");
+                    }
                 }
             }
             _ => {}

@@ -56,10 +56,16 @@ fn first_err_line(stderr: &[u8], fallback: &str) -> String {
 
 pub(crate) fn run(argv: &[String], args: &[&str], timeout: Duration) -> Result<String, String> {
     let (prog, base) = argv.split_first().ok_or("empty argv")?;
+    let launch =
+        crate::plugin_cli::plugin_launch(prog, base).map_err(|e| format!("spawn: {e:#}"))?;
     let mut stdout = tempfile::tempfile().map_err(|e| format!("stdout: {e}"))?;
     let mut stderr = tempfile::tempfile().map_err(|e| format!("stderr: {e}"))?;
-    let mut child = std::process::Command::new(prog)
-        .args(base)
+    let mut command = std::process::Command::new(&launch.program);
+    command.args(&launch.args);
+    if let Some((key, value)) = launch.path {
+        command.env(key, value);
+    }
+    let mut child = command
         .args(args)
         .env("GRAY_BIN", gray_bin())
         .stdin(Stdio::null())

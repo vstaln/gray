@@ -117,13 +117,22 @@ fn resume_initial_thread(pid: u32) -> io::Result<()> {
 pub fn shell_path() -> io::Result<PathBuf> {
     if let Some(path) = std::env::var_os("GRAY_BASH") {
         let path = PathBuf::from(path);
-        if path.is_absolute() && path.is_file() {
-            return Ok(path);
+        if !path.is_absolute() || !path.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "GRAY_BASH must name an existing absolute Git Bash/sh executable",
+            ));
         }
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            "GRAY_BASH must name an existing absolute Git Bash/sh executable",
-        ));
+        if !is_git_bash(&path) {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!(
+                    "GRAY_BASH {} is not Git Bash: it has no msys-2.0.dll beside it, so it is the Windows bash.exe that runs under WSL — point GRAY_BASH at Git's sh.exe or bash.exe",
+                    path.display()
+                ),
+            ));
+        }
+        return Ok(path);
     }
     let mut candidates = Vec::new();
     for key in ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"] {
@@ -141,9 +150,14 @@ pub fn shell_path() -> io::Result<PathBuf> {
             candidates.push(dir.join("../usr/bin/sh.exe"));
         }
     }
-    candidates.into_iter().find(|p| {
-        p.is_absolute() && p.is_file()
-            && p.parent().is_some_and(|d| d.join("msys-2.0.dll").is_file())
-    }).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound,
+    candidates
+        .into_iter()
+        .find(|p| p.is_absolute() && p.is_file() && is_git_bash(p))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound,
         "Git for Windows is required for shell commands; install Git Bash or set GRAY_BASH to its absolute sh.exe path (not WSL)"))
+}
+
+fn is_git_bash(path: &std::path::Path) -> bool {
+    path.parent()
+        .is_some_and(|d| d.join("msys-2.0.dll").is_file())
 }

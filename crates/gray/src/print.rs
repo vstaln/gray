@@ -243,6 +243,9 @@ pub fn render_event_with_context<W: Write>(
                     ),
                 )?;
             }
+            if !std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+                writeln!(w)?;
+            }
             w.flush()
         }
     }

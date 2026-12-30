@@ -69,8 +69,11 @@ impl Tui {
                 1,
             );
             frame.render_widget(
-                Paragraph::new(Line::styled("enter to skip  /intro off", dim))
-                    .alignment(ratatui::layout::Alignment::Center),
+                Paragraph::new(Line::styled(
+                    "enter to skip  /settings → Play the intro",
+                    dim,
+                ))
+                .alignment(ratatui::layout::Alignment::Center),
                 row,
             );
         });

@@ -309,11 +309,14 @@ pub(crate) fn copy_reply(
         return;
     };
     match crate::composer::input::copy_text(&text) {
-        Ok(done) => {
+        Ok(how) => {
             let what = if code { "code block" } else { "reply" };
             let n = text.lines().count();
             let s = if n == 1 { "" } else { "s" };
-            say(tui, &format!("\u{2713} {done} {what} ({n} line{s})"));
+            say(
+                tui,
+                &format!("\u{2713} copied {what} ({n} line{s}){}", how.note()),
+            );
         }
         Err(e) => say_err(tui, &format!("copy failed: {e}")),
     }
@@ -520,7 +523,11 @@ pub(crate) fn apply_model_selection_at(
     let (_, list_key, _) = crate::setup::picker_scope(config);
     let scope = crate::setup::variants::models_scope(config);
     let cached = crate::setup::saved_models_for(&list_key, &config.base_url);
-    let mut checked = crate::setup::validate_direct_model_id(raw, &cached);
+    let mut checked = if cached.is_empty() {
+        Err("no cached model list".to_string())
+    } else {
+        crate::setup::validate_direct_model_id(raw, &cached)
+    };
     let cached_owner = if checked.is_err() {
         crate::setup::variant_owner(&scope, raw, &cached)
     } else {

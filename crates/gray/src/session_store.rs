@@ -563,7 +563,7 @@ impl JsonlSessionStore {
         };
         write_open_holder(&mut file, &open_path);
         let inner = std::sync::Arc::new(OpenLockInner {
-            _file: file,
+            _file: std::sync::Mutex::new(Some(file)),
             path: open_path.clone(),
         });
         OPEN_LOCKS

@@ -389,6 +389,44 @@ pub(crate) async fn dispatch_command(
             show_last_turn(messages, tui.as_ref().map(|(s, _)| s));
             Flow::Continue
         }
+        ReplCommand::Cd(dir) => {
+            let shared = tui.as_ref().map(|(s, _)| s);
+            let Some(arg) = dir else {
+                say(shared, &cwd.display().to_string());
+                return Ok(Flow::Continue);
+            };
+            let target = match arg.strip_prefix('~') {
+                Some(rest) => match gray_core::paths::user_home() {
+                    Some(home) => home.join(rest.trim_start_matches(['/', '\\'])),
+                    None => std::path::PathBuf::from(&arg),
+                },
+                None => {
+                    let path = std::path::PathBuf::from(&arg);
+                    if path.is_absolute() {
+                        path
+                    } else {
+                        cwd.join(path)
+                    }
+                }
+            };
+            let target = target.canonicalize().unwrap_or(target);
+            if !target.is_dir() {
+                say_err(shared, &format!("not a directory: {}", target.display()));
+                return Ok(Flow::Continue);
+            }
+            match crate::host::request_cwd(target.clone()) {
+                Ok(()) => say(shared, &format!("moving to {}…", target.display())),
+                Err(e) => say_err(shared, &e),
+            }
+            Flow::Continue
+        }
+        ReplCommand::Find(query) => {
+            let messages = agent
+                .as_ref()
+                .map_or(pending_history.as_slice(), |a| a.messages());
+            find_in_transcript(messages, query.as_deref(), tui.as_ref().map(|(s, _)| s));
+            Flow::Continue
+        }
         ReplCommand::Effort(level) => {
             handle_effort(
                 config,
@@ -694,8 +732,21 @@ pub(crate) async fn dispatch_command(
             };
             let mut handled =
                 name == "/btw" && super::key_watcher::is_turn_local_command(&cmd, &hooks);
-            let mut outcome =
-                run_plugin_command(&hooks, &name, argv.clone(), Some(raw.clone())).await;
+            let label = format!("Running {name}");
+            let mut outcome = match super::with_busy(
+                tui.as_ref().map(|(s, _)| s),
+                &label,
+                cwd,
+                run_plugin_command(&hooks, &name, argv.clone(), Some(raw.clone())),
+            )
+            .await
+            {
+                Some(outcome) => outcome,
+                None => {
+                    say(tui.as_ref().map(|(s, _)| s), "cancelled");
+                    return Ok(Flow::Continue);
+                }
+            };
             if matches!(
                 outcome,
                 Some(
@@ -905,13 +956,19 @@ pub(crate) async fn dispatch_command(
                                         let picked = super::picker::pick_argv(&argv, &id);
                                         let picked_raw =
                                             format!("{raw} --pick {id}").trim_start().to_string();
-                                        outcome = run_plugin_command(
-                                            &hooks,
-                                            &name,
-                                            picked.clone(),
-                                            Some(picked_raw),
+                                        outcome = super::with_busy(
+                                            tui_shared,
+                                            &label,
+                                            cwd,
+                                            run_plugin_command(
+                                                &hooks,
+                                                &name,
+                                                picked.clone(),
+                                                Some(picked_raw),
+                                            ),
                                         )
-                                        .await;
+                                        .await
+                                        .flatten();
                                     }
                                     Ok(None) => {}
                                     Err(_) => {
@@ -930,19 +987,29 @@ pub(crate) async fn dispatch_command(
                 handled = true;
             }
             if !handled {
-                match crate::plugin_cli::capture_slash(name.trim_start_matches('/'), &argv).await {
-                    Ok(Some(text)) => {
+                match super::with_busy(
+                    tui.as_ref().map(|(s, _)| s),
+                    &label,
+                    cwd,
+                    crate::plugin_cli::capture_slash(name.trim_start_matches('/'), &argv),
+                )
+                .await
+                {
+                    None => {
+                        say(tui.as_ref().map(|(s, _)| s), "cancelled");
+                    }
+                    Some(Ok(Some(text))) => {
                         say(tui.as_ref().map(|(s, _)| s), text.trim_end());
                         handled = true;
                     }
-                    Err(e) => {
+                    Some(Err(e)) => {
                         say(
                             tui.as_ref().map(|(s, _)| s),
                             &format!("plugin command failed: {e}"),
                         );
                         handled = true;
                     }
-                    Ok(None) => {}
+                    Some(Ok(None)) => {}
                 }
             }
             if !handled {
@@ -956,18 +1023,70 @@ pub(crate) async fn dispatch_command(
     })
 }
 
+fn find_in_transcript(
+    messages: &[Message],
+    query: Option<&str>,
+    tui: Option<&crate::composer::SharedTui>,
+) {
+    use gray_core::message::{ContentBlock, Role};
+    let Some(query) = query.map(str::trim).filter(|q| !q.is_empty()) else {
+        say(tui, "usage: /find <text>");
+        return;
+    };
+    let needle = query.to_lowercase();
+    let mut hits: Vec<String> = Vec::new();
+    let mut push = |label: &str, text: &str| {
+        for line in text.lines() {
+            let line = line.trim_end();
+            if line.trim().is_empty() || !line.to_lowercase().contains(&needle) {
+                continue;
+            }
+            let short: String = line.chars().take(240).collect();
+            hits.push(format!("{label}: {short}"));
+        }
+    };
+    for message in messages {
+        let role = match message.role {
+            Role::User => "you",
+            Role::Assistant => "gray",
+            Role::System => continue,
+        };
+        for block in &message.content {
+            match block {
+                ContentBlock::Text { text } => push(role, text),
+                ContentBlock::Thinking { text, .. } => push("thinking", text),
+                ContentBlock::ToolUse { name, args, .. } => {
+                    push("tool", &format!("{name} {args}"));
+                }
+                ContentBlock::ToolResult { content, .. } => push("tool", content),
+                _ => {}
+            }
+        }
+    }
+    if hits.is_empty() {
+        say(tui, &format!("no match for '{query}' in the transcript"));
+        return;
+    }
+    let total = hits.len();
+    let shown: Vec<String> = hits.into_iter().take(200).collect();
+    let mut text = shown.join("\n");
+    if total > shown.len() {
+        text.push_str(&format!("\n… and {} more", total - shown.len()));
+    }
+    say(tui, &text);
+}
+
 pub(crate) fn export_markdown(messages: &[Message]) -> String {
     use gray_core::message::Role;
     let mut out = String::new();
     let mut last = "";
     for message in messages {
-        let text = message.text_content();
-        let text = text.trim();
-        if text.is_empty() {
+        let blocks: Vec<String> = message.content.iter().filter_map(export_block).collect();
+        if blocks.is_empty() {
             continue;
         }
         let heading = match message.role {
-            Role::User if message.injected && text.contains("<summary>\n") => {
+            Role::User if message.injected && message.text_content().contains("<summary>\n") => {
                 "Summary of earlier conversation"
             }
             _ if message.injected => continue,
@@ -979,14 +1098,65 @@ pub(crate) fn export_markdown(messages: &[Message]) -> String {
             out.push_str(&format!("## {heading}\n\n"));
             last = heading;
         }
-        out.push_str(text);
-        out.push_str("\n\n");
+        for block in blocks {
+            out.push_str(&block);
+            out.push_str("\n\n");
+        }
     }
     out.truncate(out.trim_end().len());
     if !out.is_empty() {
         out.push('\n');
     }
     out
+}
+
+fn export_block(block: &gray_core::message::ContentBlock) -> Option<String> {
+    use gray_core::message::ContentBlock;
+    match block {
+        ContentBlock::Text { text } => {
+            let text = text.trim();
+            (!text.is_empty()).then(|| text.to_string())
+        }
+        ContentBlock::Thinking { text, .. } => {
+            let text = text.trim();
+            if text.is_empty() {
+                return None;
+            }
+            let quoted: Vec<String> = text.lines().map(|l| format!("> {l}")).collect();
+            Some(format!("> **Thinking**\n>\n{}", quoted.join("\n")))
+        }
+        ContentBlock::ToolUse { name, args, .. } => {
+            let body = serde_json::to_string_pretty(args).unwrap_or_else(|_| args.to_string());
+            Some(format!(
+                "**Tool call: `{name}`**\n\n{}",
+                export_fence(&body, "json")
+            ))
+        }
+        ContentBlock::ToolResult {
+            content, is_error, ..
+        } => {
+            let label = if *is_error {
+                "**Tool result (error)**"
+            } else {
+                "**Tool result**"
+            };
+            let body = content.trim_end();
+            if body.is_empty() {
+                return Some(label.to_string());
+            }
+            Some(format!("{label}\n\n{}", export_fence(body, "")))
+        }
+        ContentBlock::Image { media_type, .. } | ContentBlock::Media { media_type, .. } => {
+            Some(format!("*[{media_type} attachment]*"))
+        }
+        ContentBlock::StructuredInput { kind, .. } => Some(format!("*[input: {kind}]*")),
+    }
+}
+
+fn export_fence(body: &str, lang: &str) -> String {
+    let longest = body.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(longest.max(2) + 1);
+    format!("{fence}{lang}\n{body}\n{fence}")
 }
 
 fn export_conversation(
@@ -1003,7 +1173,7 @@ fn export_conversation(
     }
     if path.as_deref() == Some(std::path::Path::new("clip")) {
         match crate::composer::input::copy_text(&markdown) {
-            Ok(done) => say(tui, &format!("{done} conversation")),
+            Ok(how) => say(tui, &format!("\u{2713} copied conversation{}", how.note())),
             Err(e) => say_err(tui, &format!("export failed: {e}")),
         }
         return;

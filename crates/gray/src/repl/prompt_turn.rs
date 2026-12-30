@@ -327,7 +327,7 @@ pub(crate) async fn run_prompt_turn(
             hooks: agent.hooks().to_vec(),
         });
     let key_watcher = {
-        if crate::stdio::is_active() {
+        if !interactive || crate::stdio::is_active() {
             tokio::task::spawn_blocking(|| {})
         } else {
             key_watcher::spawn_key_watcher_with_typing(

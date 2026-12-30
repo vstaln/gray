@@ -177,10 +177,27 @@ fn pipe_with_timeout(full: &std::path::Path, args: &[&str], input: Vec<u8>) -> b
 
 const TERMINAL_COPY_MAX_BYTES: usize = 75_000;
 
-pub(crate) fn copy_text(text: &str) -> Result<&'static str, String> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CopyHow {
+    Tool,
+    Osc52,
+}
+
+impl CopyHow {
+    pub(crate) fn note(self) -> &'static str {
+        match self {
+            CopyHow::Tool => "",
+            CopyHow::Osc52 => {
+                " via OSC 52 — if nothing arrived, this terminal ignores OSC 52 (kitty, foot, WezTerm, iTerm2 and tmux with set-clipboard accept it; otherwise install wl-clipboard, xclip or xsel)"
+            }
+        }
+    }
+}
+
+pub(crate) fn copy_text(text: &str) -> Result<CopyHow, String> {
     use std::io::IsTerminal as _;
     if write_system_clipboard_text(text) {
-        return Ok("copied");
+        return Ok(CopyHow::Tool);
     }
     if crate::stdio::is_active() || !std::io::stdout().is_terminal() {
         return Err("no clipboard tool worked (install wl-clipboard, xclip or xsel)".to_string());
@@ -192,7 +209,7 @@ pub(crate) fn copy_text(text: &str) -> Result<&'static str, String> {
         ));
     }
     crate::term_signals::copy(text);
-    Ok("sent to the terminal's clipboard:")
+    Ok(CopyHow::Osc52)
 }
 
 fn write_system_clipboard_text(text: &str) -> bool {

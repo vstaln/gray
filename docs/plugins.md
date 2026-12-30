@@ -343,7 +343,7 @@ sidebar pages.
 
 A `composer_actions` entry can have a `place` too. `"message"` puts it in the
 menu of each message and gives it that message's text on stdin. `"command"`
-lists it in the palette (Ctrl+K). Anything it prints goes into the message box.
+lists it in the app's palette (Ctrl+K). Anything it prints goes into the message box.
 
 Everyone can hide or move all of these under Settings, Layout, or by id,
 `plugin.<plugin>.<id>`, with `show` and `order` in `settings.json`.

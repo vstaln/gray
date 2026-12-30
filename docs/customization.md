@@ -65,11 +65,17 @@ ids (`tui.editor.cursorWordLeft`, `tui.input.submit`, `app.interrupt`,
 (string or list) replaces that action's defaults, `[]` unbinds, pi ids
 Gray doesn't implement are skipped quietly. Gray adds slash-command
 bindings: `"/compact": "ctrl+shift+k"`. Ctrl+C always keeps clearing /
-cancelling. Every editor and mid-turn key goes through one table
+cancelling. `/find <text>` searches the open conversation in the terminal, and
+`/cd <folder>` moves the chat to another folder (no argument shows the current
+one). Every editor and mid-turn key goes through one table
 (`crates/gray/src/keymap.rs`); `/hotkeys` (from the `quality-of-life`
 plugin) lists the live bindings, and `/reload` re-reads the file.
 
 ## The GUI
+
+Everything in this section is the desktop window. None of it exists in the
+terminal: there Ctrl+K deletes to the end of the line, and there is no palette,
+sidebar or side pane. The terminal's own settings are the sections above.
 
 `~/.gray/gui/settings.json` holds only what differs from the defaults. The
 Settings page (Ctrl+,) writes it, and edits made by hand apply within about a
@@ -153,8 +159,8 @@ alone.
 Point at a row in the sidebar and press the minus to remove it. The Add button
 under the rows puts one back.
 
-Settings and Plugins can always be reached from the palette (Ctrl+K), even when
-the sidebar does not list them.
+In the app, Settings and Plugins can always be reached from the palette
+(Ctrl+K), even when the sidebar does not list them.
 
 ### Hiding parts of the window
 
@@ -166,7 +172,7 @@ each one.
 | `show` | What it is |
 | --- | --- |
 | `attach` | the paperclip in the message box; dropping and pasting files still works |
-| `model`, `effort` | the model and effort buttons in the message box; Ctrl+K still changes both |
+| `model`, `effort` | the model and effort buttons in the message box; the app's palette (Ctrl+K) still changes both |
 | `plugin_buttons` | buttons that plugins add to the message box |
 | `worktree` | the name of the worktree a chat works in, on the line under the message box |
 | `context` | how full the chat is; point at it for the cache, the cost and the subscription |
@@ -232,13 +238,13 @@ the main ones; these are all of them:
 - Changes: `add`, `del`
 - Code: `key`, `str`, `func`, `kind`, `num`
 
-The theme picker (Ctrl+K, then "theme") draws every theme as a small window in
+The theme picker in the app (Ctrl+K, then "theme") draws every theme as a small window in
 its own colors. The arrow keys or the pointer try a theme on the whole window,
 Enter keeps it and Escape puts back what you had. Typing filters.
 
 ### Your own themes
 
-Settings > Appearance and the theme picker (Ctrl+K, then "theme") both offer New
+Settings > Appearance and the theme picker in the app (Ctrl+K, then "theme") both offer New
 and Import, and Duplicate, Rename, Export and Delete for the theme in use. Pick a
 background and an accent and the other colors follow. The sliders shift the
 background shades, and Advanced lists every color with a filter and a Reset for
@@ -369,7 +375,7 @@ before, and Escape closes the search. The shortcut is named `find`.
 ### Worktree setup command
 
 A chat that works in its own Git worktree starts from a clean checkout. Right-click
-a chat and choose "Worktree setup command…", or pick it in the palette, to save a
+a chat and choose "Worktree setup command…", or pick it in the app's palette, to save a
 command for that project, such as `pnpm install`. It runs with `sh -c` in the new
 worktree before the first message is sent. There is no time limit; Skip stops the
 command and sends the message. If the command fails, the worktree is kept, the

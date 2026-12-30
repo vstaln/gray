@@ -168,8 +168,13 @@ fn toggle_part(
             (
                 true,
                 Some(format!(
-                    "{bundle}/{part} turned {} (applies next session or /restart)",
-                    if now_on { "on" } else { "off" }
+                    "{bundle}/{part} turned {} ({})",
+                    if now_on { "on" } else { "off" },
+                    if now_on {
+                        "loads on /restart"
+                    } else {
+                        "off now; widgets and status update on /restart"
+                    }
                 )),
             )
         }
@@ -187,8 +192,13 @@ fn toggle_row(rows: &mut [Row], ri: usize) -> (bool, Option<String>) {
             (
                 true,
                 Some(format!(
-                    "{name} {} (applies next session or /restart)",
+                    "{name} {} ({})",
                     if now_on { "enabled" } else { "disabled" },
+                    if now_on {
+                        "loads on /restart"
+                    } else {
+                        "off now; widgets and status update on /restart"
+                    }
                 )),
             )
         }

@@ -247,7 +247,12 @@ fn build_model_catalog(config: &Config, mode: DumpModels, provider: Option<&str>
                 ),
                 ConnectAuth::None => ("free", "flat"),
             };
-            json!({
+            let rows = ordered_rows(
+                p,
+                config,
+                models_of.get(&p.item.id).map(Vec::as_slice).unwrap_or(&[]),
+            );
+            let mut row = json!({
                 "id": p.item.id,
                 "name": p.item.name,
                 "sublabel": p.item.sublabel,
@@ -257,24 +262,38 @@ fn build_model_catalog(config: &Config, mode: DumpModels, provider: Option<&str>
                 "connected": p.connected,
                 "detected": p.detected,
                 "removable": p.removable,
-                "models": ordered_rows(
-                    p,
-                    config,
-                    models_of.get(&p.item.id).map(Vec::as_slice).unwrap_or(&[]),
-                ),
-            })
+                "models": rows,
+            });
+            if mode == DumpModels::Cached && row["models"].as_array().is_none_or(Vec::is_empty) {
+                row["models_note"] =
+                    json!("no cached model list — run `gray --dump-models live` to fetch it");
+            }
+            row
         })
         .collect();
 
-    json!({
+    let cached_mode = mode == DumpModels::Cached;
+    let missing: Vec<String> = usable
+        .iter()
+        .filter(|p| models_of.get(&p.item.id).is_none_or(Vec::is_empty))
+        .map(|p| p.item.id.clone())
+        .collect();
+    let mut doc = json!({
         "version": 1,
+        "mode": if cached_mode { "cached" } else { "live" },
         "active": rail
             .iter()
             .find(|p| provider_is_active(p, config))
             .map(|p| p.item.id.clone()),
         "providers": providers,
         "offers": super::offers::list(&rail),
-    })
+    });
+    if cached_mode && !missing.is_empty() {
+        doc["note"] = json!(
+            "cached mode lists only the model ids Gray has already fetched; a provider with an empty \"models\" list has none cached yet — run `gray --dump-models live` to fetch them"
+        );
+    }
+    doc
 }
 
 pub fn select_cli_provider(

@@ -585,6 +585,7 @@ pub(crate) fn read_line(
         };
 
         if !paste_burst.has_pending() && !poll(timeout)? {
+            let mut queued = None;
             let tick = {
                 let mut guard = shared.lock().expect("tui lock");
                 let tick = guard.action_tick();
@@ -595,8 +596,18 @@ pub(crate) fn read_line(
                     }
                     needs_draw = true;
                 }
+                if !guard.is_task_running
+                    && guard.attachments.is_empty()
+                    && guard.ask_modal.is_none()
+                    && !guard.modal_open
+                {
+                    queued = guard.queued_inputs.pop_front();
+                }
                 tick
             };
+            if let Some(pair) = queued {
+                return Ok(Some(pair));
+            }
             if tick.running || mention::take_fresh() {
                 needs_draw = true;
             }

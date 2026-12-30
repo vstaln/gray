@@ -135,6 +135,10 @@ pub(super) fn apply(tui: &mut Tui, a: Action) -> Option<KeyOutcome> {
             if tui.action.cancel() {
                 return edited;
             }
+            if !tui.is_task_running && !tui.matches.is_empty() {
+                mute_completion(tui);
+                return edited;
+            }
             Some(Interrupt)
         }
         Action::PasteClipboard => {
@@ -158,7 +162,12 @@ pub(super) fn apply(tui: &mut Tui, a: Action) -> Option<KeyOutcome> {
                     && let Some((name, _)) = tui.matches.get(tui.sel).cloned()
                 {
                     let typed = &cur[range.clone()];
-                    if !typed.eq_ignore_ascii_case(&format!("/{name}")) {
+                    let word = typed.split_whitespace().next().unwrap_or(typed);
+                    let exact = tui
+                        .matches
+                        .iter()
+                        .any(|(n, _)| n == word.trim_start_matches('/'));
+                    if !exact && !typed.eq_ignore_ascii_case(&format!("/{name}")) {
                         fill_completion(tui, &name);
                         return edited;
                     }
@@ -167,11 +176,13 @@ pub(super) fn apply(tui: &mut Tui, a: Action) -> Option<KeyOutcome> {
             }
             if let Some((name, _)) = tui.matches.get(tui.sel).cloned() {
                 let trimmed = cur.trim_start();
-                let typed = trimmed.trim_end().trim_start_matches('/');
+                let word = trimmed.split_whitespace().next().unwrap_or("");
+                let typed = word.trim_start_matches('/');
                 let alias = crate::repl::commands::REGISTRY
                     .iter()
                     .any(|d| d.name == name && d.aliases.contains(&typed));
-                if !alias && trimmed != format!("/{name}") && trimmed != format!("/{name} ") {
+                let exact = tui.matches.iter().any(|(n, _)| n == typed);
+                if !alias && !exact && word != format!("/{name}") {
                     fill_completion(tui, &name);
                     return edited;
                 }

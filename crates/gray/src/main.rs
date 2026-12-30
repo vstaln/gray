@@ -152,7 +152,9 @@ async fn run() -> anyhow::Result<()> {
             argv.push(w.to_string());
         }
         argv.extend(["--".into(), session.clone(), text.clone()]);
-        return gray::plugin_cli::forward(&gray::plugin_cli::home()?, "gateway", &argv).await;
+        return gray::plugin_cli::forward(&gray::plugin_cli::home()?, "gateway", &argv)
+            .await
+            .map_err(|e| gray::plugin_cli::missing_plugin_for(e, "send"));
     }
 
     if let Some(gray::Commands::Read {
@@ -173,7 +175,9 @@ async fn run() -> anyhow::Result<()> {
         if let Some(id) = session {
             argv.extend(["--".into(), id.clone()]);
         }
-        return gray::plugin_cli::forward(&gray::plugin_cli::home()?, "gateway", &argv).await;
+        return gray::plugin_cli::forward(&gray::plugin_cli::home()?, "gateway", &argv)
+            .await
+            .map_err(|e| gray::plugin_cli::missing_plugin_for(e, "read"));
     }
 
     if let Some(gray::Commands::Kit { args }) = &cli.command {
@@ -359,7 +363,9 @@ async fn run() -> anyhow::Result<()> {
                 eprintln!("gray: -p needs a prompt argument or piped stdin");
                 std::process::exit(2);
             }
-            piped = std::io::read_to_string(std::io::stdin())?;
+            let mut bytes = Vec::new();
+            std::io::stdin().read_to_end(&mut bytes)?;
+            piped = gray_core::paths::decode_text(&bytes)?;
             piped.as_str()
         } else {
             prompt
@@ -368,6 +374,21 @@ async fn run() -> anyhow::Result<()> {
             eprintln!("gray: -p got an empty prompt");
             std::process::exit(2);
         }
+        let prompt = match gray::parse_command(prompt) {
+            gray::ReplCommand::Prompt(expanded) => expanded,
+            gray::ReplCommand::Empty => {
+                eprintln!("gray: -p got an empty prompt");
+                std::process::exit(2);
+            }
+            _ => {
+                let word = prompt.split_whitespace().next().unwrap_or(prompt);
+                eprintln!(
+                    "gray: `{word}` is a slash command — it only runs in an interactive session; start `gray` and type it there"
+                );
+                std::process::exit(2);
+            }
+        };
+        let prompt = prompt.as_str();
         let limits = gray::print::PrintLimits {
             max_requests: cli.max_requests,
             input_price: cli.input_price,

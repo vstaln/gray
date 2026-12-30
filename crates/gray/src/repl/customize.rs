@@ -158,6 +158,12 @@ pub(crate) fn handle_reload(tui: Option<&crate::composer::SharedTui>) {
     } else {
         "status line: stock footer".to_string()
     });
+    let prompts = crate::prompts::reload();
+    lines.push(match prompts {
+        0 => "prompt templates: none found".to_string(),
+        1 => "✓ 1 prompt template".to_string(),
+        n => format!("✓ {n} prompt templates"),
+    });
     say(tui, &lines.join("\n"));
     if let Some(shared) = tui {
         let _ = shared.lock().expect("tui lock").draw();

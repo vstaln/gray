@@ -75,7 +75,11 @@ pub(super) fn not_listed(path: &Path, cwd: Option<&Path>) -> bool {
         .and_then(|file| std::io::BufRead::read_line(&mut std::io::BufReader::new(file), &mut line))
         .is_ok()
         && serde_json::from_str::<Header>(&line).is_ok_and(|header| {
-            header.origin.is_some() || cwd.is_some_and(|cwd| !in_folder(&header.cwd, cwd))
+            header
+                .origin
+                .as_deref()
+                .is_some_and(|origin| origin != "print")
+                || cwd.is_some_and(|cwd| !in_folder(&header.cwd, cwd))
         })
 }
 

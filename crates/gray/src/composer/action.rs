@@ -187,9 +187,19 @@ impl ActionState {
     fn start(&mut self, action: PluginAction, turn_text: Option<String>) {
         let (bin, args) = action.argv.split_first().expect("cli_argv is non-empty");
         let auto = turn_text.is_some();
-        let mut command = Command::new(bin);
+        let launch = match crate::plugin_cli::plugin_launch(bin, args) {
+            Ok(launch) => launch,
+            Err(e) => {
+                *self = ActionState::Error(format!("{e:#}"));
+                return;
+            }
+        };
+        let mut command = Command::new(&launch.program);
+        if let Some((key, value)) = launch.path {
+            command.env(key, value);
+        }
         command
-            .args(args)
+            .args(&launch.args)
             .env("GRAY_ACTION_INSERT", "1")
             .env("GRAY_ACTION_SUBMIT", "1");
         if let Some(text) = turn_text {

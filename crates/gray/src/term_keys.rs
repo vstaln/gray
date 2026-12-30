@@ -124,6 +124,12 @@ pub struct KeyboardEnhancementGuard {
 
 impl KeyboardEnhancementGuard {
     pub fn push() -> Self {
+        if !std::io::IsTerminal::is_terminal(&stdout()) {
+            return Self {
+                pushed: false,
+                modify_other_keys: false,
+            };
+        }
         let in_tmux = in_multiplexer();
         let format = if in_tmux {
             tmux_extended_keys_format()
