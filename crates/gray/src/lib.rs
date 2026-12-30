@@ -59,7 +59,7 @@ pub(crate) mod util;
 
 use clap::{ArgGroup, Parser};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 pub use config::Config;
 pub use profile::{build_registry, take_profile_warnings};
@@ -227,9 +227,25 @@ pub async fn build_agent(
     session_id: Option<&str>,
 ) -> anyhow::Result<gray_core::agent::Agent> {
     let agent = build_agent_with(config, cwd, session_id, true).await?;
+    metered(agent, config, session_id)
+}
+
+fn metered(
+    agent: gray_core::agent::Agent,
+    config: &Config,
+    session_id: Option<&str>,
+) -> anyhow::Result<gray_core::agent::Agent> {
+    static LAST: Mutex<Option<(Option<String>, crate::print_meter::Meter)>> = Mutex::new(None);
     let Some(meter) = session_meter(config)? else {
         return Ok(agent);
     };
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((chat, before)) = last.as_ref()
+        && (chat.is_none() || chat.as_deref() == session_id)
+    {
+        meter.carry_spend(before);
+    }
+    *last = Some((session_id.map(str::to_string), meter.clone()));
     Ok(agent.map_provider(|provider| meter.wrap(provider)))
 }
 
@@ -275,8 +291,8 @@ pub async fn build_model_agent(
     cwd: &Path,
     session_id: Option<&str>,
 ) -> anyhow::Result<gray_core::agent::Agent> {
-    set_active_model(config);
-    build_agent_with(config, cwd, session_id, false).await
+    let agent = build_agent_with(config, cwd, session_id, false).await?;
+    metered(agent, config, session_id)
 }
 
 async fn build_agent_with(

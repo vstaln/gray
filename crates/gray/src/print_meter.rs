@@ -126,6 +126,12 @@ impl Meter {
         self.state.lock().unwrap().clone()
     }
 
+    pub(crate) fn carry_spend(&self, before: &Meter) {
+        let spent = before.snapshot().cost_micros;
+        let mut state = self.state.lock().unwrap();
+        state.cost_micros = state.cost_micros.map(|cost| cost + spent.unwrap_or(0));
+    }
+
     fn spent(&self, state: &Snapshot) -> Option<String> {
         if let Some(max) = self.max_wall_secs
             && crate::turn_caps::process_start().elapsed().as_secs() >= max
