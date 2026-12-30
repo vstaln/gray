@@ -359,6 +359,34 @@ pub struct FeedItem {
     pub images: Vec<PathBuf>,
 }
 
+impl PartialEq for FeedItem {
+    fn eq(&self, other: &Self) -> bool {
+        self.kind == other.kind
+            && self.text == other.text
+            && self.images == other.images
+            && match (&self.tool, &other.tool) {
+                (Some(a), Some(b)) => {
+                    a.id == b.id
+                        && a.name == b.name
+                        && a.args == b.args
+                        && a.output == b.output
+                        && a.exit == b.exit
+                        && a.failed == b.failed
+                        && a.done == b.done
+                        && a.elapsed_ms == b.elapsed_ms
+                        && a.began == b.began
+                        && a.tail == b.tail
+                        && a.images
+                            .iter()
+                            .map(|p| &p.path)
+                            .eq(b.images.iter().map(|p| &p.path))
+                }
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
 pub fn stamp(id: &str) -> Option<Stamp> {
     let about = std::fs::metadata(session_file(id, "jsonl")?).ok()?;
     Some((about.len(), about.modified().ok()))

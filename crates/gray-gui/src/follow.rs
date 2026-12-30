@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::app::{Conv, Gray, Prompt, complain};
 use crate::live::{self, Fate, Sight};
-use crate::model::{self, Kind, Row, Turn};
+use crate::model::{self, Kind, Turn};
 use crate::{engine, prefs};
 
 const EVERY: Duration = Duration::from_millis(700);
@@ -101,12 +101,17 @@ pub fn arrived(conv: &Conv, text: &str) -> bool {
         })
 }
 
-pub fn keep_place(list: &ListState, old: &[Row], new: &[Row], change: impl FnOnce()) {
+pub fn keep_place<T: PartialEq>(
+    list: &ListState,
+    old: &[T],
+    new: &[T],
+    change: impl FnOnce(),
+) {
     let top = list.logical_scroll_top();
-    let read = old.get(..=top.item_ix).unwrap_or_default().to_vec();
+    let read = old.get(..=top.item_ix).unwrap_or_default();
     let reading = !list.is_following_tail();
     change();
-    let still = |row: &Row| new.iter().position(|r| r == row);
+    let still = |row: &T| new.iter().position(|r| r == row);
     if let Some(ix) = read.iter().rev().find_map(still).filter(|_| reading) {
         let same = read.last() == new.get(ix);
         list.scroll_to(ListOffset {
