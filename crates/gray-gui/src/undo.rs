@@ -244,6 +244,8 @@ impl Gray {
         }
         if !self.send(key, "undo", row, window, cx) {
             self.undo = None;
+        } else if !ask {
+            self.bring_back(key, cx);
         }
     }
 

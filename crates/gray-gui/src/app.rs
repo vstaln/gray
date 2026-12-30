@@ -7446,6 +7446,7 @@ impl Gray {
         }
         self.recall = None;
         recall::record(&text, &self.conv().files);
+        self.bring_back(self.conv().key, cx);
         if self.steer(self.conv().key, text.clone(), window, cx) {
             return self.sync(cx);
         }
@@ -7835,6 +7836,7 @@ impl Gray {
         if self.refuse(key, &format!("Run /{name}"), window, cx) {
             return;
         }
+        self.bring_back(key, cx);
         if name == "btw" {
             let row = json!({"type": "command", "line": format!("/{line}")});
             if self.send(key, "btw", row, window, cx) {

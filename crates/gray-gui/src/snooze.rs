@@ -130,6 +130,16 @@ impl Gray {
         self.save_window(cx);
     }
 
+    pub fn bring_back(&mut self, key: usize, cx: &mut Context<Self>) {
+        let Some(id) = self.known(key).and_then(|c| c.session.clone()) else {
+            return;
+        };
+        let archived = self.archived.remove(&id);
+        if self.snoozed.remove(&id).is_some() || archived {
+            self.save_window(cx);
+        }
+    }
+
     pub fn wake_snoozed(&mut self, cx: &mut Context<Self>) -> bool {
         let now = model::now();
         let woken: Vec<String> = self
