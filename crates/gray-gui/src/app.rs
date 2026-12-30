@@ -3821,6 +3821,15 @@ impl Gray {
                 turn.compacting = false;
             }
         }
+        if matches!(
+            kind.as_str(),
+            "text" | "thinking" | "tool_start" | "tool_call" | "tool_progress"
+        ) && let Some(turn) = conv.turns.last_mut()
+        {
+            turn.items.pop_if(|i| {
+                matches!(&i.kind, Kind::Notice { level: Level::Warn, text } if text.starts_with("Retrying (attempt"))
+            });
+        }
         match kind.as_str() {
             "compacting" => match conv.turns.last_mut().filter(|t| t.running) {
                 Some(turn) => turn.compacting = true,
