@@ -34,7 +34,7 @@ impl Gray {
         let fresh = !self.starting
             && self.machines.catalog_of.is_none()
             && self.catalog.is_object()
-            && (unconfigured || self.unconfigured || self.catalog["active"].is_null())
+            && (unconfigured || self.unconfigured)
             && self.sessions.is_empty()
             && !self.prefs.flag(&["started"], false)
             && !rows(&self.catalog["providers"]).any(|p| p["connected"] == true);
