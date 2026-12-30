@@ -188,7 +188,9 @@
 
 - **A command that finished is no longer thrown away when the connection drops.** When a provider cut the stream right after a complete command, Gray used to retry the whole turn five times and then fail; it now runs the command.
 - **Switching model or effort during a turn takes effect at the next step,** instead of waiting for the turn to end. The Effort and Fast labels change as soon as you pick.
-- **A step that reads a picture shows its path** instead of an empty box.
+- **Gray's own commands look like tools in the desktop app.** `gray memory list` shows as Memory List with its own icon, the way `kit` calls already did.
+- **`/restart` in the desktop app no longer blocks the chat.** It said nothing useful and every later message waited forever. It now says to restart Gray from the app.
+- **`--max-cost-usd` still stops a turn after you switch models.** The switch used to drop the limit until the turn ended.
 - **The logo fades evenly** as it appears and disappears. It was drawn as separate strokes, so the overlaps showed.
 - **Esc on a confirmation in Settings closes only the confirmation,** not the whole settings window.
 - **The hint under a permission question matches the option you are on.** Deny showed a scope hint even though it has no scopes.
