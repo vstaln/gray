@@ -1130,7 +1130,7 @@ impl Agent {
         let hides_tools = self.toolbox && crate::kit::hidden(&self.tools).next().is_some();
         let guards_tools = self.hooks.iter().any(|h| h.claims("tool/before"));
         let watched = self.tool_output_hook.is_some();
-        if self.kit_bridge.is_none() && !hides_tools && !guards_tools && !watched {
+        if self.kit_bridge.is_none() && !self.toolbox && !hides_tools && !guards_tools && !watched {
             crate::kit_bridge::set_session_shell(Default::default());
             return;
         }
