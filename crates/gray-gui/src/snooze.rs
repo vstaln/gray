@@ -119,6 +119,7 @@ impl Gray {
                     until: until_ms,
                     since: model::now(),
                 };
+                self.archived.remove(&id);
                 self.snoozed.insert(id, nap);
                 flash::show(format!("Snoozed until {}", until(until_ms)), cx);
             }
