@@ -147,6 +147,8 @@ struct Lane {
     provider: String,
     model: String,
     parts: Vec<Value>,
+    effort: String,
+    fast: bool,
 }
 
 impl Lane {
@@ -156,7 +158,19 @@ impl Lane {
             provider: conv.provider.clone(),
             model: conv.model.clone(),
             parts: parts.cloned().unwrap_or_default(),
+            effort: conv.effort.clone(),
+            fast: conv.fast,
         }
+    }
+
+    fn level(&self) -> String {
+        let speed = self.fast.then(|| "Fast".to_string());
+        let effort = Some(effort_name(&self.effort)).filter(|e| !e.is_empty());
+        effort
+            .into_iter()
+            .chain(speed)
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 
     fn same(&self, other: &Self) -> bool {
@@ -166,6 +180,8 @@ impl Lane {
         self.model == other.model
             && (self.provider == other.provider || self.provider.is_empty())
             && (!known || picked(self) == picked(other))
+            && (self.effort == other.effort || self.effort.is_empty() || other.effort.is_empty())
+            && self.fast == other.fast
     }
 }
 
@@ -6047,10 +6063,15 @@ impl Gray {
                 provider: lane.provider.clone(),
                 model: lane.model.clone(),
                 name,
+                level: lane.level(),
             };
             let from = stop(&was, on(from, old.clone()));
             let to = stop(&now, on(to, new.clone()));
-            let said = format!("Switched from {} to {}", from.name, to.name);
+            let tuned = from.tuned(&to);
+            let said = match tuned {
+                true => format!("{} changed from {} to {}", to.name, from.pace(), to.pace()),
+                false => format!("Switched from {} to {}", from.name, to.name),
+            };
             let before = conv.turns.iter().rev().find_map(|t| t.moved.as_ref());
             let mut path = before.map(|m| m.path.clone()).unwrap_or_default();
             path.retain(|s| {
@@ -6061,7 +6082,7 @@ impl Gray {
             path.extend([from, to]);
             model::Moved {
                 said,
-                cold: conv.usage.carried(),
+                cold: if tuned { 0. } else { conv.usage.carried() },
                 path,
             }
         });

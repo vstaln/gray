@@ -155,6 +155,21 @@ pub struct Stop {
     pub provider: String,
     pub model: String,
     pub name: String,
+    #[serde(default)]
+    pub level: String,
+}
+
+impl Stop {
+    pub fn tuned(&self, to: &Self) -> bool {
+        (&self.provider, &self.model) == (&to.provider, &to.model) && self.level != to.level
+    }
+
+    pub fn pace(&self) -> &str {
+        match self.level.as_str() {
+            "" => "Standard",
+            level => level,
+        }
+    }
 }
 
 pub struct Moved {

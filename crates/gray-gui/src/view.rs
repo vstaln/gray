@@ -595,6 +595,11 @@ fn stop(stop: &model::Stop, ink: &Ink) -> Div {
         .child(stop.name.clone())
 }
 
+fn paced(at: &model::Stop, ink: &Ink) -> Div {
+    let level = Some(at.level.clone()).filter(|level| !level.is_empty());
+    stop(at, ink).children(level.map(|level| div().text_color(ink.mute).child(level)))
+}
+
 fn switched(moved: &model::Moved, ink: &Ink) -> AnyElement {
     let line = || div().flex_1().min_w(px(12.)).h(px(1.)).bg(ink.line);
     h_flex()
@@ -611,15 +616,24 @@ fn switched(moved: &model::Moved, ink: &Ink) -> AnyElement {
                 .items_center()
                 .text_center()
                 .child(match moved.path.split_last() {
+                    Some((to, [.., from])) if from.tuned(to) => h_flex()
+                        .flex_wrap()
+                        .justify_center()
+                        .gap(px(10.))
+                        .child(stop(to, ink))
+                        .child(from.pace().to_string())
+                        .child("→")
+                        .child(div().text_color(ink.text).child(to.pace().to_string()))
+                        .into_any_element(),
                     Some((to, from)) if !from.is_empty() => {
                         let shown = &from[from.len().saturating_sub(3)..];
                         h_flex()
                             .flex_wrap()
                             .justify_center()
                             .gap(px(10.))
-                            .children(shown.iter().map(|s| stop(s, ink)))
+                            .children(shown.iter().map(|s| paced(s, ink)))
                             .child("→")
-                            .child(stop(to, ink).text_color(ink.text))
+                            .child(paced(to, ink).text_color(ink.text))
                             .into_any_element()
                     }
                     _ => moved.said.clone().into_any_element(),
