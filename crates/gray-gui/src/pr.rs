@@ -428,7 +428,7 @@ impl Gray {
     }
 
     pub fn pr_line(&mut self, pane: &str, cx: &mut Context<Self>) -> Option<Div> {
-        if pane != "changes" || self.review.turn {
+        if pane != "changes" || self.review.turn || !self.prefs.shows("pull_requests") {
             return None;
         }
         let top = self.desk().filter(|d| !d.detached)?.top.clone();

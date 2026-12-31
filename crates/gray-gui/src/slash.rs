@@ -33,12 +33,12 @@ impl Gray {
             .is_some_and(|name| self.sign_ins.iter().any(|s| s == name));
         match bare_sign_in && words.next().is_none() {
             true => Some(Route::Window(Act::Tab(Tab::Accounts))),
-            false => route(line, &self.commands),
+            false => route(line, &self.commands, &self.prefs),
         }
     }
 }
 
-fn route(line: &str, known: &[(String, String)]) -> Option<Route> {
+fn route(line: &str, known: &[(String, String)], prefs: &crate::prefs::Prefs) -> Option<Route> {
     let mut words = line.split_whitespace();
     let name = words.next()?;
     let bare = words.next().is_none();
@@ -58,11 +58,20 @@ fn route(line: &str, known: &[(String, String)]) -> Option<Route> {
         "find" if bare => Route::Window(Act::Run("find")),
         "new" | "clear" | "reset" => Route::Window(Act::New),
         "resume" | "sessions" => Route::Window(Act::Pick(Kinds::Everything)),
-        "machines" | "machine" | "remote" => Route::Window(Act::Pick(Kinds::Machines)),
+        "machines" | "machine" | "remote" if prefs.shows("machines") => {
+            Route::Window(Act::Pick(Kinds::Machines))
+        }
+        "machines" | "machine" | "remote" => return None,
         "settings" => Route::Window(Act::Tab(Tab::General)),
         "accounts" | "account" if bare => Route::Window(Act::Tab(Tab::Accounts)),
-        "spend" | "cost" if bare => Route::Window(Act::Tab(Tab::Spend)),
-        "usage" | "limits" | "usage-limits" if bare => Route::Window(Act::Run("limits")),
+        "spend" | "cost" if bare && crate::plugins::owned(crate::plugins::Owner::Spend) => {
+            Route::Window(Act::Tab(Tab::Spend))
+        }
+        "spend" | "cost" => return None,
+        "usage" | "limits" | "usage-limits" if bare && prefs.limits_shown() => {
+            Route::Window(Act::Run("limits"))
+        }
+        "usage" | "limits" | "usage-limits" => return None,
         "plugins" if bare => Route::Window(Act::Tab(Tab::Plugins)),
         "quit" | "exit" => Route::Window(Act::Run("quit")),
         "update" | "upgrade" => Route::Window(Act::Run("update")),

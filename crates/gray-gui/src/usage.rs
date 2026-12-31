@@ -1024,7 +1024,7 @@ impl Gray {
                 ),
                 &ink,
             ));
-        if self.metered(side) {
+        if self.metered(side) && self.prefs.limits_shown() {
             let on = |key: &str| self.prefs.flag(&["usage", key], true);
             let parts = [
                 ("Subscription use", "shown"),

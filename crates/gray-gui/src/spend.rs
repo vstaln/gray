@@ -242,6 +242,10 @@ fn streaks(days: &BTreeMap<NaiveDate, Sum>, today: NaiveDate) -> (u64, u64) {
 
 impl Gray {
     pub fn load_spend(&mut self, cx: &mut Context<Self>) {
+        if !crate::plugins::owned(crate::plugins::Owner::Spend) {
+            self.spend.loading = false;
+            return;
+        }
         let dir = reading_dir(&self.conv().cwd);
         if self.spend.of != dir {
             self.spend = Spend {

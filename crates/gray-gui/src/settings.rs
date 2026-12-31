@@ -14,7 +14,7 @@ use crate::gallery::miniature;
 use crate::icons::GIcon;
 use crate::model::Fold;
 use crate::pages;
-use crate::plugins::{self, Field};
+use crate::plugins::{self, Field, Owner};
 use crate::prefs::{
     AROUND, CODE_SIZE, DENSITIES, GROUPS, KINDS, MESSAGE_BOX, PANE, PICTURES, PIECES, Part,
     TEXT_SIZE, WIDTHS, ZOOM, group, label, looks, number,
@@ -334,7 +334,8 @@ impl Gray {
                     .child(title),
             );
         }
-        let walls = (!self.prefs.plain())
+        let themes_on = plugins::owned(Owner::Themes);
+        let walls = (themes_on && !self.prefs.plain())
             .then(|| self.wall_rows(ink, cx))
             .flatten()
             .map(|rows| div().child(section("Wallpaper", ink)).child(rows));
@@ -357,7 +358,7 @@ impl Gray {
                 ),
                 ink,
             ))
-            .when(!plain, |s| {
+            .when(themes_on && !plain, |s| {
                 s.child(row(
                     "Wallpaper behind chats",
                     self.options(
@@ -394,7 +395,7 @@ impl Gray {
             ))
             .child(tiles)
             .children(themes)
-            .child(row("Your colors", colors, ink))
+            .when(themes_on, |s| s.child(row("Your colors", colors, ink)))
             .child(section("Text", ink))
             .child(row(
                 "Zoom",
@@ -845,7 +846,9 @@ impl Gray {
                 .child(self.placed(item, title, true, store(less), cx));
             out = out.child(row(title.to_string(), control, ink));
         }
-        let views = views::at(Place::Sidebar).map(|v| (v.id.to_string(), v.title.to_string()));
+        let views = views::at(Place::Sidebar)
+            .filter(|v| self.prefs.view_shown(v.id))
+            .map(|v| (v.id.to_string(), v.title.to_string()));
         let pages = pages::all().into_iter().map(|p| (p.id, p.title));
         for (id, title) in views.chain(pages) {
             if items.contains(&id) {
@@ -1406,6 +1409,7 @@ impl Gray {
         let tab = self.settings.unwrap_or(Tab::General);
         let tabs = TABS
             .into_iter()
+            .filter(|(_, t)| *t != Tab::Spend || plugins::owned(Owner::Spend))
             .map(|(name, t)| (name.to_string(), t == tab, Act::Tab(t)))
             .collect();
         let body = match tab {
@@ -1416,8 +1420,10 @@ impl Gray {
             Tab::Accounts if self.accounts.none() => self.accounts_tab(&ink, cx),
             Tab::Accounts => self
                 .accounts_tab(&ink, cx)
-                .child(section("Usage under the message box", &ink))
-                .child(self.usage_options(&ink, cx)),
+                .when(self.prefs.limits_shown(), |s| {
+                    s.child(section("Usage under the message box", &ink))
+                        .child(self.usage_options(&ink, cx))
+                }),
             Tab::Spend => self.spend_tab(&ink, cx),
             Tab::Plugins => self.plugins(&ink, cx),
         }

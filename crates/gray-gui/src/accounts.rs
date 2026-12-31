@@ -350,7 +350,10 @@ impl Gray {
     }
 
     pub fn show_limits(&mut self, side: usize, cx: &mut Context<Self>) {
-        if self.metered(side) && self.prefs.flag(&["usage", "shown"], true) {
+        if !self.prefs.limits_shown() {
+            return;
+        }
+        if self.metered(side) {
             self.detail = None;
             self.limits = Some(side);
             self.load_accounts(cx);
@@ -372,7 +375,7 @@ impl Gray {
 
     pub fn limit_said(&self, side: usize) -> Option<String> {
         let show = |key: &str| self.prefs.flag(&["usage", key], true);
-        let provider = self.metering(side).filter(|_| show("shown"))?;
+        let provider = self.metering(side).filter(|_| self.prefs.limits_shown())?;
         let account = active(provider, self.conv_at(side))?;
         let window = chosen(account, self.prefs.limit(&text_of(provider, "id")))?;
         let (share, word) = self.count(window);
@@ -393,7 +396,7 @@ impl Gray {
 
     pub fn limits_chip(&self, side: usize, on: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
         let show = |key: &str| self.prefs.flag(&["usage", key], true);
-        if !show("shown") {
+        if !self.prefs.limits_shown() {
             return None;
         }
         let provider = self.metering(side)?;
@@ -777,16 +780,18 @@ impl Gray {
                     .text_color(ink.mute)
                     .children(self.accounts.trouble.clone())
                     .child(div().flex_1())
-                    .child(
-                        Button::new("limits-spend")
-                            .ghost()
-                            .small()
-                            .label("Spend")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.limits = None;
-                                this.act(Act::Tab(Tab::Spend), window, cx)
-                            })),
-                    )
+                    .when(crate::plugins::owned(crate::plugins::Owner::Spend), |s| {
+                        s.child(
+                            Button::new("limits-spend")
+                                .ghost()
+                                .small()
+                                .label("Spend")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.limits = None;
+                                    this.act(Act::Tab(Tab::Spend), window, cx)
+                                })),
+                        )
+                    })
                     .child(
                         Button::new("limits-accounts")
                             .ghost()

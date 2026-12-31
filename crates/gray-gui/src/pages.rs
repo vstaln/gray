@@ -908,7 +908,12 @@ impl Gray {
         let moved = before.is_some() && !same;
         if let Ok(now) = &said {
             let notice = now["notice"].as_str().unwrap_or_default();
-            if more && !window.is_window_active() && self.prefs.notify() && !notice.is_empty() {
+            if more
+                && !window.is_window_active()
+                && self.prefs.notify()
+                && plugins::owned(crate::plugins::Owner::Notify)
+                && !notice.is_empty()
+            {
                 cx.show_system_notification(SystemNotification {
                     tag: page.id.clone().into(),
                     title: page.title.clone().into(),
