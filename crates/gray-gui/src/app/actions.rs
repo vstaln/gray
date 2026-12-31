@@ -904,12 +904,13 @@ impl Gray {
             }
             Act::Shut => return self.shut(window, cx),
             Act::Plugin(name) => {
-                let plugin = self.plugins.iter().find(|p| p.name == name);
+                let plugin = self.plugin_page.plugins.iter().find(|p| p.name == name);
                 let title = plugin.map_or(name.clone(), |p| p.title.clone());
-                self.finder
+                self.plugin_page
+                    .finder
                     .update(cx, |i, cx| i.set_value(title, window, cx));
                 self.shelf = false;
-                self.optioned = BTreeSet::from([name]);
+                self.plugin_page.optioned = BTreeSet::from([name]);
                 self.act(Act::Tab(Tab::Plugins), window, cx);
             }
             Act::Account(what) => self.account(what, window, cx),
@@ -980,9 +981,9 @@ impl Gray {
             }
             Act::Unset(id) => self.save(&["keys", &id], None, window, cx),
             Act::Options(name) => {
-                if !self.optioned.remove(&name) {
+                if !self.plugin_page.optioned.remove(&name) {
                     self.load_parts(&name, window, cx);
-                    self.optioned.insert(name);
+                    self.plugin_page.optioned.insert(name);
                 }
                 cx.notify();
             }
@@ -992,7 +993,7 @@ impl Gray {
                 cx.notify();
             }
             Act::Confirm(what) => {
-                self.confirm = what;
+                self.plugin_page.confirm = what;
                 cx.notify();
             }
             Act::Choose(plugin, option, value) => {

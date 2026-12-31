@@ -319,7 +319,7 @@ impl Gray {
             "settings" => {
                 self.settings == Some(Tab::Plugins)
                     && !self.shelf
-                    && self.optioned.contains(&page.plugin)
+                    && self.plugin_page.optioned.contains(&page.plugin)
             }
             "" => match &self.pages.sub {
                 Some(sub) if sub.id == page.id => sub
@@ -1708,7 +1708,11 @@ impl Gray {
         pages
             .filter_map(|page| {
                 let body = self.page_quiet(&page, ink, cx)?;
-                let plugin = self.plugins.iter().find(|p| p.name == page.plugin);
+                let plugin = self
+                    .plugin_page
+                    .plugins
+                    .iter()
+                    .find(|p| p.name == page.plugin);
                 let title = plugin.map_or(page.title, |p| p.title.clone());
                 Some(v_flex().child(section(title, ink)).child(body))
             })

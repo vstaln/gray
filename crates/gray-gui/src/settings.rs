@@ -979,9 +979,9 @@ impl Gray {
     }
 
     fn consent(&self, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {
-        let (verb, name) = self.confirm.clone()?;
-        let plugin = self.plugins.iter().find(|p| p.name == name);
-        let offer = self.offers.iter().find(|o| o.name == name);
+        let (verb, name) = self.plugin_page.confirm.clone()?;
+        let plugin = self.plugin_page.plugins.iter().find(|p| p.name == name);
+        let offer = self.plugin_page.offers.iter().find(|o| o.name == name);
         let title = match (plugin, offer) {
             (Some(plugin), _) => &plugin.title,
             (_, Some(offer)) => &offer.title,
@@ -1040,7 +1040,7 @@ impl Gray {
         for (id, title) in plugins::categories() {
             let mut tiles = div().flex().flex_wrap().mx(px(-12.));
             let mut filled = false;
-            for offer in self.offers.iter().filter(|o| o.category == id) {
+            for offer in self.plugin_page.offers.iter().filter(|o| o.category == id) {
                 if !matches(find, &[&offer.name, &offer.title, &offer.summary]) {
                     continue;
                 }
@@ -1048,9 +1048,9 @@ impl Gray {
                 let name = offer.name.clone();
                 let owned = |p: &plugins::Plugin| plugins::covers(&p.name, &name);
                 let end =
-                    if self.busy.contains(&name) {
+                    if self.plugin_page.busy.contains(&name) {
                         spinner(ink.mute).into_any_element()
-                    } else if self.plugins.iter().any(owned) {
+                    } else if self.plugin_page.plugins.iter().any(owned) {
                         Icon::new(GIcon::Check)
                             .size(px(17.))
                             .text_color(ink.mute)
@@ -1102,7 +1102,7 @@ impl Gray {
 
     fn plugin_parts(&self, plugin: &str, ink: &Ink, cx: &mut Context<Self>) -> Div {
         let fold = format!("{plugin}/");
-        let open = self.optioned.contains(&fold);
+        let open = self.plugin_page.optioned.contains(&fold);
         let ring = cx.theme().ring;
         let chevron = match open {
             true => GIcon::ChevronDown,
@@ -1127,10 +1127,10 @@ impl Gray {
         if !open {
             return out;
         }
-        let parts = self.parts.get(plugin).into_iter().flatten();
+        let parts = self.plugin_page.parts.get(plugin).into_iter().flatten();
         out.children(parts.map(|part| {
             let id = format!("{plugin}/{}", part.name);
-            let busy = self.busy.contains(&id);
+            let busy = self.plugin_page.busy.contains(&id);
             let switch = Switch::new(SharedString::from(format!("part-{id}")))
                 .checked(part.on)
                 .disabled(busy)
@@ -1162,14 +1162,20 @@ impl Gray {
     }
 
     fn plugins(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
-        let find = self.finder.read(cx).value().trim().to_lowercase();
+        let find = self
+            .plugin_page
+            .finder
+            .read(cx)
+            .value()
+            .trim()
+            .to_lowercase();
         let places = [("Installed", false), ("Browse", true)]
             .map(|(name, on)| (name.to_string(), self.shelf == on, Act::Shelf(on)));
         let mut out = v_flex().pt(ink.gap(16.)).child(
             h_flex()
                 .pb(ink.gap(8.))
                 .gap(px(12.))
-                .child(sought(&self.finder, "Search plugins", ink))
+                .child(sought(&self.plugin_page.finder, "Search plugins", ink))
                 .child(self.segments("shelf".into(), places.into(), ink, cx)),
         );
         if self.shelf {
@@ -1178,18 +1184,18 @@ impl Gray {
         let ring = cx.theme().ring;
         let mut models = false;
         let mut any = false;
-        for plugin in &self.plugins {
+        for plugin in &self.plugin_page.plugins {
             if !matches(&find, &[&plugin.name, &plugin.title]) {
                 continue;
             }
             any = true;
             let name = plugin.name.clone();
-            let busy = self.busy.contains(&plugin.name);
+            let busy = self.plugin_page.busy.contains(&plugin.name);
             if plugin.models && !models {
                 models = true;
                 out = out.child(section("Model providers", ink));
             }
-            let open = self.optioned.contains(&plugin.name);
+            let open = self.plugin_page.optioned.contains(&plugin.name);
             let unfold = Act::Options(plugin.name.clone());
             let chevron = match open {
                 true => GIcon::ChevronDown,
@@ -1394,13 +1400,13 @@ impl Gray {
                     .child(press("remove", "Remove", act("remove"), cx)),
             );
         }
-        let none = match self.plugins.is_empty() {
+        let none = match self.plugin_page.plugins.is_empty() {
             true => "No plugins installed",
             false => "No plugins found",
         };
         out.when(!any, |s| {
             s.child(nothing(none, ink))
-                .when(self.plugins.is_empty(), |s| s.child(browse(cx)))
+                .when(self.plugin_page.plugins.is_empty(), |s| s.child(browse(cx)))
         })
     }
 

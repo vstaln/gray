@@ -1294,7 +1294,11 @@ impl Gray {
             return (None, all.max(1));
         }
         let hidden = all - shown.len();
-        let plugin = self.plugins.iter().find(|p| p.name == owner(provider));
+        let plugin = self
+            .plugin_page
+            .plugins
+            .iter()
+            .find(|p| p.name == owner(provider));
         let link = plugin.filter(|_| linked).map(|p| {
             let act = Act::Plugin(p.name.clone());
             Button::new(SharedString::from(format!("accounts-plugin-{id}")))

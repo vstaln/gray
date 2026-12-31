@@ -1321,7 +1321,7 @@ impl Gray {
             "fallbacks": self.fallbacks_state(),
             "recording": self.recording,
             "skins": self.skins.iter().map(|s| &s.id).collect::<Vec<_>>(),
-            "plugins": self.plugins.iter().map(|p| json!([
+            "plugins": self.plugin_page.plugins.iter().map(|p| json!([
                 p.name, p.enabled, p.options.iter().map(|o| &o.value).collect::<Vec<_>>(),
             ])).collect::<Vec<_>>(),
             "widget": self.widget,

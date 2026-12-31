@@ -59,7 +59,7 @@ impl Gray {
         if !self.updates.gui_update_pending
             || std::env::var_os("GRAY_GUI_NO_AUTO_RESTART").is_some()
             || std::env::var_os("GRAY_GUI_STATE").is_some()
-            || self.busy.contains("update")
+            || self.plugin_page.busy.contains("update")
             || self.settings.is_some()
             || self.studio.is_some()
             || self.asking.is_some()
@@ -134,7 +134,7 @@ impl Gray {
     ) {
         let settled = self.updates.rebuilt == programs;
         self.updates.rebuilt = programs;
-        if !settled || self.busy.contains("update") {
+        if !settled || self.plugin_page.busy.contains("update") {
             return;
         }
         if self.updates.rebuilt.cli.is_some()
@@ -170,7 +170,7 @@ impl Gray {
             window.push_notification(Notification::new().message(said), cx);
             return cx.open_url(&update::zip());
         }
-        if !self.busy.insert("update".into()) {
+        if !self.plugin_page.busy.insert("update".into()) {
             return;
         }
         window.push_notification(Notification::new().message("Updating Gray."), cx);
@@ -180,7 +180,7 @@ impl Gray {
         cx.spawn_in(window, async move |this, cx| {
             let done = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.busy.remove("update");
+                this.plugin_page.busy.remove("update");
                 cx.notify();
                 let after = match done {
                     Ok(after) => after,

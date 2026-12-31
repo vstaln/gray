@@ -1,5 +1,15 @@
 use super::*;
 
+pub struct PluginPage {
+    pub plugins: Vec<Plugin>,
+    pub busy: BTreeSet<String>,
+    pub optioned: BTreeSet<String>,
+    pub parts: HashMap<String, Vec<plugins::Part>>,
+    pub offers: Vec<plugins::Offer>,
+    pub confirm: Option<(&'static str, String)>,
+    pub finder: Entity<InputState>,
+}
+
 pub struct Intro {
     pub play_intro: bool,
     pub intro_started: Option<Instant>,
@@ -198,8 +208,8 @@ impl Gray {
     }
 
     pub fn replug(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.plugins = plugins::list();
-        self.offers = plugins::offers();
+        self.plugin_page.plugins = plugins::list();
+        self.plugin_page.offers = plugins::offers();
         actions::reload(cx);
         pages::reload();
         crate::brands::reload();
@@ -210,7 +220,7 @@ impl Gray {
 
     pub fn fill_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut wanted = Vec::new();
-        for plugin in self.plugins.iter().filter(|p| p.enabled) {
+        for plugin in self.plugin_page.plugins.iter().filter(|p| p.enabled) {
             for option in plugin.options.iter().filter(|o| o.field != Field::Pick) {
                 let text = match &option.value {
                     _ if option.field == Field::Timer => {
@@ -268,6 +278,7 @@ impl Gray {
         cx: &mut Context<Self>,
     ) {
         let option = self
+            .plugin_page
             .plugins
             .iter()
             .filter(|p| p.name == plugin)
@@ -353,10 +364,10 @@ impl Gray {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.busy.insert(name.clone()) {
+        if !self.plugin_page.busy.insert(name.clone()) {
             return;
         }
-        self.confirm = None;
+        self.plugin_page.confirm = None;
         cx.notify();
         let target = name.clone();
         let task = cx
@@ -365,7 +376,7 @@ impl Gray {
         cx.spawn_in(window, async move |this, cx| {
             let done = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.busy.remove(&name);
+                this.plugin_page.busy.remove(&name);
                 let added = done.is_ok() && matches!(verb, "install" | "update");
                 match done {
                     Ok(()) => this.renew(window, cx),
@@ -374,8 +385,8 @@ impl Gray {
                 this.reload(window, cx);
                 this.load_parts(&name, window, cx);
                 let asks = |p: &plugins::Plugin| p.name == name && !p.asks.is_empty();
-                if added && this.plugins.iter().any(asks) {
-                    this.confirm = Some(("capabilities", name));
+                if added && this.plugin_page.plugins.iter().any(asks) {
+                    this.plugin_page.confirm = Some(("capabilities", name));
                 }
             });
         })
@@ -396,7 +407,7 @@ impl Gray {
             let _ = this.update_in(cx, |this, window, cx| {
                 match said {
                     Ok(parts) => {
-                        this.parts.insert(plugin, parts);
+                        this.plugin_page.parts.insert(plugin, parts);
                     }
                     Err(e) => complain(e, window, cx),
                 }

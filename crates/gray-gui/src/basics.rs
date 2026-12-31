@@ -127,7 +127,7 @@ pub fn put_in(key: &str, name: &str, value: Option<Value>) -> Result<(), String>
 
 impl Gray {
     pub fn update_button(&self, cx: &mut Context<Self>) -> Button {
-        let busy = self.busy.contains("update");
+        let busy = self.plugin_page.busy.contains("update");
         Button::new("update-gray")
             .small()
             .label(if busy { "Updating" } else { "Update" })
@@ -145,7 +145,7 @@ impl Gray {
             }
         };
         let update = self.update_button(cx).ghost();
-        let update = match self.busy.contains("update") {
+        let update = match self.plugin_page.busy.contains("update") {
             true => update,
             false => update.label("Check for updates"),
         };

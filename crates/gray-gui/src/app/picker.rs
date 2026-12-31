@@ -1167,7 +1167,7 @@ impl Gray {
         if self.undo_dismiss(window, cx) {
             return;
         }
-        if self.settings.is_some() && self.picker.is_none() && self.confirm.is_some() {
+        if self.settings.is_some() && self.picker.is_none() && self.plugin_page.confirm.is_some() {
             self.act(Act::Confirm(None), window, cx);
             return;
         }

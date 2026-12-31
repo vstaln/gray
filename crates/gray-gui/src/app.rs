@@ -597,16 +597,10 @@ pub struct Gray {
     pub asking: Option<Question>,
     pub swatches: Vec<(&'static str, Entity<ColorPickerState>)>,
     coloring: Option<Task<()>>,
-    pub plugins: Vec<Plugin>,
-    pub busy: BTreeSet<String>,
+    pub plugin_page: settings::PluginPage,
     pub settings: Option<Tab>,
-    pub optioned: BTreeSet<String>,
-    pub parts: HashMap<String, Vec<plugins::Part>>,
-    pub offers: Vec<plugins::Offer>,
     left: Option<Instant>,
     pub shelf: bool,
-    pub confirm: Option<(&'static str, String)>,
-    pub finder: Entity<InputState>,
     pub key_finder: Entity<InputState>,
     pub settings_focus: FocusHandle,
     pub recording: Option<String>,
@@ -1107,15 +1101,17 @@ impl Gray {
             asking: None,
             swatches,
             coloring: None,
-            plugins: Vec::new(),
-            busy: BTreeSet::new(),
+            plugin_page: settings::PluginPage {
+                plugins: Vec::new(),
+                busy: BTreeSet::new(),
+                optioned: BTreeSet::new(),
+                parts: HashMap::new(),
+                offers: Vec::new(),
+                confirm: None,
+                finder,
+            },
             settings: None,
-            optioned: BTreeSet::new(),
-            parts: HashMap::new(),
-            offers: Vec::new(),
             shelf: false,
-            confirm: None,
-            finder,
             key_finder,
             settings_focus: cx.focus_handle(),
             recording: None,
@@ -1298,7 +1294,7 @@ impl Gray {
                     this.tell_rebuilt(programs, window, cx);
                     this.recycle_stale(window, cx);
                     this.maybe_auto_restart(window, cx);
-                    if !this.busy.contains("update")
+                    if !this.plugin_page.busy.contains("update")
                         && this.updates.update_checked.elapsed() >= Duration::from_secs(3600)
                     {
                         this.updates.update_checked = Instant::now();

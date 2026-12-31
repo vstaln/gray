@@ -131,7 +131,7 @@ impl Gray {
         let (name, title, detected, signed) = self.recommend();
         let hover = ink.hover;
         let done = self.linked(name);
-        let busy = self.busy.contains(name);
+        let busy = self.plugin_page.busy.contains(name);
         let caption = match (signed, detected) {
             (true, _) => Some("Already signed in on this computer"),
             (false, true) => Some("Already on this computer"),
@@ -214,11 +214,15 @@ impl Gray {
         if let Some(id) = self.entrance(name) {
             return self.connect(id, window, cx);
         }
-        if !self.busy.insert(name.into()) {
+        if !self.plugin_page.busy.insert(name.into()) {
             return;
         }
         cx.notify();
-        let there = self.plugins.iter().any(|p| plugins::covers(&p.name, name));
+        let there = self
+            .plugin_page
+            .plugins
+            .iter()
+            .any(|p| plugins::covers(&p.name, name));
         let task = cx.background_executor().spawn(async move {
             if !there {
                 plugins::change("install", name)?;
@@ -230,7 +234,7 @@ impl Gray {
         cx.spawn_in(window, async move |this, cx| {
             let said = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.busy.remove(name);
+                this.plugin_page.busy.remove(name);
                 cx.notify();
                 match said {
                     Ok(catalog) if catalog.is_object() => {
@@ -295,7 +299,7 @@ impl Gray {
         let hover = ink.hover;
         let tiles = PLANS.map(|(name, title)| {
             let done = self.linked(name);
-            let busy = self.busy.contains(name);
+            let busy = self.plugin_page.busy.contains(name);
             let end = self.start_end(busy, done.then_some("Connected"), ink, "Connect");
             let tile = self
                 .start_tile(format!("plan-{name}"), ink, cx)
