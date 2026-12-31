@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 220" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif" font-size="16" role="img" aria-label="Memory at idle: Gray 3.6 MB, ZeroClaw 43 MB, nanobot 189 MB, Hermes Agent 230 MB, OpenClaw 1,299 MB">
+<text x="124" y="31" text-anchor="end" fill="#f0f6fc" font-weight="600">Gray</text><rect x="140" y="12" width="3.0" height="26" rx="1.5" fill="#ff8a3d"/><text x="153.0" y="31" fill="#f0f6fc" font-weight="600">3.6 MB</text>
+<text x="124" y="73" text-anchor="end" fill="#9198a1" font-weight="400">ZeroClaw</text><rect x="140" y="54" width="18.5" height="26" rx="3.0" fill="#3d444d"/><text x="168.5" y="73" fill="#9198a1" font-weight="400">43.0 MB</text>
+<text x="124" y="115" text-anchor="end" fill="#9198a1" font-weight="400">nanobot</text><rect x="140" y="96" width="81.5" height="26" rx="3.0" fill="#3d444d"/><text x="231.5" y="115" fill="#9198a1" font-weight="400">189 MB</text>
+<text x="124" y="157" text-anchor="end" fill="#9198a1" font-weight="400">Hermes Agent</text><rect x="140" y="138" width="99.0" height="26" rx="3.0" fill="#3d444d"/><text x="249.0" y="157" fill="#9198a1" font-weight="400">230 MB</text>
+<text x="124" y="199" text-anchor="end" fill="#9198a1" font-weight="400">OpenClaw</text><rect x="140" y="180" width="560.0" height="26" rx="3.0" fill="#3d444d"/><text x="710.0" y="199" fill="#9198a1" font-weight="400">1,299 MB</text>
+</svg>
