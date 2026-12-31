@@ -3909,6 +3909,13 @@ impl Gray {
                 matches!(&i.kind, Kind::Notice { level: Level::Warn, text } if text.starts_with("Retrying (attempt"))
             });
         }
+        if !matches!(
+            kind.as_str(),
+            "statuses" | "hello" | "usage" | "cache" | "result" | "ghost"
+        ) && let Some(turn) = conv.turns.last_mut()
+        {
+            turn.heard = model::now();
+        }
         match kind.as_str() {
             "compacting" => match conv.turns.last_mut().filter(|t| t.running) {
                 Some(turn) => turn.compacting = true,
@@ -9024,6 +9031,7 @@ impl Conv {
         self.worked = true;
         if let Some(turn) = self.turns.last_mut().filter(|t| t.running && !t.confirmed) {
             turn.confirmed = true;
+            turn.heard = model::now();
             return;
         }
         let items = row["items"].as_array();
@@ -9052,6 +9060,7 @@ impl Conv {
         let ago = row["ago"].as_u64().unwrap_or_default();
         let mut turn = Turn::new(model::now().saturating_sub(ago));
         turn.running = true;
+        turn.heard = model::now();
         turn.confirmed = true;
         match items {
             Some(items) if items.is_empty() => {

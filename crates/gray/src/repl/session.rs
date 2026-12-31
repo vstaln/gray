@@ -798,6 +798,7 @@ pub(crate) fn dispatch_agent_event(
     if let Some(shared) = tui_stream
         && let Ok(mut t) = shared.lock()
     {
+        t.heard = Some(std::time::Instant::now());
         let display = crate::tool_fmt::ToolDisplay {
             labels: tool_labels,
             previews: tool_previews,

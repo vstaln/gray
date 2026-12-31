@@ -215,6 +215,7 @@ pub struct Turn {
     pub compacting: bool,
     pub limited: Option<Hit>,
     pub moved: Option<Moved>,
+    pub heard: u64,
     text_sealed: bool,
 }
 
@@ -1185,6 +1186,16 @@ impl Turn {
             Kind::Tool(tool) if !tool.done => Some(tool),
             _ => None,
         })
+    }
+
+    pub fn silent(&self) -> Option<u64> {
+        const QUIET_MS: u64 = 10_000;
+        if !self.running || self.compacting || self.busy().next().is_some() {
+            return None;
+        }
+        let since = self.heard.max(self.started);
+        let quiet = now().saturating_sub(since);
+        (since > 0 && quiet >= QUIET_MS).then_some(quiet)
     }
 
     fn drop_drafts(&mut self) {

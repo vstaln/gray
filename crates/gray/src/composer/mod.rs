@@ -117,6 +117,7 @@ pub struct Tui {
     stream_punct_hold: String,
     active_compaction: Option<ActiveCompaction>,
     pub(crate) turn_started: Option<Instant>,
+    pub(crate) heard: Option<Instant>,
     turn_had_thinking: bool,
     turn_failed: bool,
 
@@ -409,6 +410,7 @@ impl Tui {
             stream_punct_hold: String::new(),
             active_compaction: None,
             turn_started: None,
+            heard: None,
             turn_had_thinking: false,
             turn_failed: false,
             outage_shown: false,

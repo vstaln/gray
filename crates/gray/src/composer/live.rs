@@ -1,5 +1,7 @@
 use super::*;
 
+pub(crate) const SILENT_MODEL: Duration = Duration::from_secs(10);
+
 pub(crate) fn format_thought_line(
     verb: &str,
     elapsed: &str,

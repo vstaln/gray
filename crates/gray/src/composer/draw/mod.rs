@@ -516,13 +516,27 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
 
         if asking {
         } else if let Some((started, label)) = &tui.status {
+            let tool_running = tui.live_tools.iter().any(|t| t.running);
+            let silent = is_task_running
+                && !tool_running
+                && compaction_elapsed.is_none()
+                && matches!(label.as_str(), "Working" | "Thinking")
+                && tui
+                    .heard
+                    .is_some_and(|heard| heard.elapsed() >= super::SILENT_MODEL);
+            let label = match silent {
+                true => format!(
+                    "Waiting for {}",
+                    crate::setup::friendly_model_name(&tui.model_name)
+                ),
+                false => label.clone(),
+            };
             let label_text = format!(" {} {label}\u{2026}", crate::tui::glyph("\u{2b21}", "o"));
 
             let elapsed = match compaction_elapsed {
                 Some(d) => d,
                 None => super::pill_elapsed(turn_started, *started, is_task_running),
             };
-            let tool_running = tui.live_tools.iter().any(|t| t.running);
             let tps_suffix = match compaction_elapsed {
                 Some(_) => String::new(),
                 None if tool_running => String::new(),

@@ -2650,7 +2650,12 @@ impl Gray {
             };
             live && self.talks[side].rows.contains(&Row::Item(t, i))
         });
+        let silent = turn.silent().filter(|_| !waiting);
         let (said, subject) = match turn.running {
+            true if silent.is_some() => {
+                let model = self.model_name(conv);
+                (format!("Waiting for {model}"), String::new())
+            }
             true if listed && !waiting => ("Working".into(), String::new()),
             _ if waiting => ("Waiting for your answer".into(), String::new()),
             true => turn.current(),
@@ -2710,7 +2715,10 @@ impl Gray {
                             Some((_, own)) if !listed && own >= 5000 && spent >= own + 5000 => {
                                 format!("{} of {}", took(own), took(spent))
                             }
-                            _ => took(spent),
+                            _ => match silent.filter(|quiet| spent >= quiet + 5000) {
+                                Some(quiet) => format!("{} of {}", took(quiet), took(spent)),
+                                None => took(spent),
+                            },
                         }),
                 )
             })
