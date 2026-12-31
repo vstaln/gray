@@ -1294,20 +1294,26 @@ async fn run_print_inner(
         anyhow::bail!("{cap}");
     }
     let mut agent = build_agent_plain(config, &cwd, Some(session_id.as_str())).await?;
-    if !agent
-        .system_prompt()
-        .contains("No one will answer questions")
-    {
-        let mut prompt = agent.system_prompt().to_string();
-        if !prompt.is_empty() {
-            prompt.push_str("\n\n");
+    let mut system = agent.system_prompt().to_string();
+    for (known, line) in [
+        (
+            "No one will answer questions",
+            "No one will answer questions: work until the task is fully done, verify, then reply."
+                .to_string(),
+        ),
+        (
+            "Working directory: ",
+            format!("Working directory: {}", cwd.display()),
+        ),
+    ] {
+        if !system.contains(known) {
+            if !system.is_empty() {
+                system.push_str("\n\n");
+            }
+            system.push_str(&line);
         }
-        prompt.push_str(&format!(
-            "No one will answer questions: work until the task is fully done, verify, then reply.\n\nWorking directory: {}",
-            cwd.display()
-        ));
-        agent.set_system_prompt(prompt);
     }
+    agent.set_system_prompt(system);
     let mut hooks = agent.hooks().to_vec();
     hooks.push(std::sync::Arc::new(ElapsedNote {
         limit_secs: config.max_wall_secs,
