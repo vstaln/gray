@@ -7444,6 +7444,12 @@ impl Gray {
         talk.list.scroll_to_end();
     }
 
+    pub fn choose(&mut self, side: usize, said: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.at = side;
+        self.fill(said, window, cx);
+        self.submit(window, cx);
+    }
+
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.finish_job(true, cx) {
             return;

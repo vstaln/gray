@@ -68,6 +68,47 @@ pub enum Kind {
     },
 }
 
+fn choice(line: &str) -> Option<&str> {
+    let bullet = ["- ", "* ", "\u{2022} "];
+    if let Some(rest) = bullet.iter().find_map(|b| line.strip_prefix(b)) {
+        return Some(rest);
+    }
+    let rest = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    if rest.len() == line.len() {
+        return None;
+    }
+    rest.strip_prefix(". ").or_else(|| rest.strip_prefix(") "))
+}
+
+fn offered(text: &str) -> Vec<String> {
+    let mut lines = text.lines().rev().map(str::trim_end);
+    let mut found = Vec::new();
+    let asked = loop {
+        match lines.next() {
+            None => return Vec::new(),
+            Some("") => continue,
+            Some(line) => match choice(line) {
+                Some(said) => {
+                    found.push(said.replace("**", "").replace('`', "").trim().to_string())
+                }
+                None => break line,
+            },
+        }
+    };
+    let asks = asked.trim_end_matches(['*', '_', ' ']).ends_with('?');
+    let fits = |said: &String| {
+        !said.is_empty()
+            && said.chars().count() <= 120
+            && !said.ends_with('?')
+            && !said.starts_with(['/', '!', '@', '$'])
+    };
+    if !asks || !(2..=6).contains(&found.len()) || !found.iter().all(fits) {
+        return Vec::new();
+    }
+    found.reverse();
+    found
+}
+
 pub struct Report {
     pub name: String,
     pub text: String,
@@ -1273,6 +1314,15 @@ impl Turn {
             }
             _ => None,
         })
+    }
+
+    pub fn choices(&self) -> Vec<String> {
+        match self.items.last().map(|item| &item.kind) {
+            Some(Kind::Text(text)) if !(self.running || self.interrupted || self.failed) => {
+                offered(text)
+            }
+            _ => Vec::new(),
+        }
     }
 
     pub fn only_thought(&self) -> bool {

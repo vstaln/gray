@@ -5436,6 +5436,46 @@ impl Gray {
         )
     }
 
+    fn answers_row(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {
+        let conv = self.conv_at(side);
+        if conv.running
+            || conv.loading
+            || conv.ask.is_some()
+            || !conv.queued.is_empty()
+            || !self.typed_in(side, cx).is_empty()
+        {
+            return None;
+        }
+        let choices = conv.turns.last()?.choices();
+        if choices.is_empty() {
+            return None;
+        }
+        let list = match choices.iter().all(|said| said.chars().count() < 60) {
+            true => h_flex().flex_wrap().gap(px(8.)),
+            false => v_flex().gap(px(4.)),
+        };
+        Some(
+            list.children(choices.into_iter().enumerate().map(|(i, said)| {
+                let label = said.clone();
+                h_flex()
+                    .id(("choice", side * 10 + i))
+                    .min_h(ink.row(34.))
+                    .px(px(12.))
+                    .py(px(5.))
+                    .rounded(ink.round)
+                    .cursor_pointer()
+                    .bg(ink.frame)
+                    .hover(|s| s.bg(ink.hover))
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.choose(side, &said, window, cx)
+                        }),
+                    )
+                    .child(div().min_w_0().child(label))
+            })),
+        )
+    }
+
     pub fn dock(&self, side: usize, cx: &mut Context<Self>) -> Div {
         let ink = ink(cx);
         let conv = self.conv_at(side);
@@ -5497,8 +5537,12 @@ impl Gray {
             })
             .collect();
         let steady = !self.talks[side].rows.is_empty();
+        let mut choices = self.answers_row(side, &ink, cx);
         for id in order {
             let shown = self.prefs.shows(&id);
+            if id == "message_box" {
+                dock = dock.children(choices.take());
+            }
             let piece = match id.as_str() {
                 "widget" if side == 0 && !blank && self.pane != Some("widget") => {
                     self.widget.as_ref().map(|text| {
