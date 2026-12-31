@@ -1,5 +1,15 @@
 use super::*;
 
+pub struct SidebarView {
+    pub sidebar: bool,
+    pub sidebar_width: f32,
+    pub show_archived: bool,
+    pub show_snoozed: bool,
+    pub pinned: Vec<String>,
+    pub renaming: Option<(String, Entity<InputState>, Subscription)>,
+    pub menu: Option<String>,
+}
+
 impl Gray {
     pub fn conv(&self) -> &Conv {
         self.conv_at(self.at)
@@ -1073,11 +1083,12 @@ impl Gray {
     }
 
     pub fn pinned(&self) -> Vec<usize> {
-        self.pinned
+        self.sidebar_view
+            .pinned
             .iter()
             .filter(|id| {
-                self.archived.contains(*id) == self.show_archived
-                    && self.snoozed.contains_key(*id) == self.show_snoozed
+                self.archived.contains(*id) == self.sidebar_view.show_archived
+                    && self.snoozed.contains_key(*id) == self.sidebar_view.show_snoozed
             })
             .filter_map(|id| self.sessions.iter().position(|s| s.id == *id))
             .filter(|i| self.prefs.shows("machines") && self.machines.shows(&self.sessions[*i].cwd))
@@ -1090,14 +1101,14 @@ impl Gray {
                 let id = &self.sessions[*i].id;
                 self.prefs.shows("machines")
                     && self.machines.shows(&self.sessions[*i].cwd)
-                    && !self.pinned.contains(id)
+                    && !self.sidebar_view.pinned.contains(id)
                     && (self.main.as_ref() != Some(id)
                         || !self.prefs.items().iter().any(|i| i == "main"))
-                    && self.archived.contains(id) == self.show_archived
-                    && self.snoozed.contains_key(id) == self.show_snoozed
+                    && self.archived.contains(id) == self.sidebar_view.show_archived
+                    && self.snoozed.contains_key(id) == self.sidebar_view.show_snoozed
             })
             .collect();
-        if self.show_snoozed {
+        if self.sidebar_view.show_snoozed {
             rest.sort_by_key(|i| self.snoozed.get(&self.sessions[*i].id).map(|n| n.until));
         } else if self.prefs.group() == "project" {
             let first: HashMap<PathBuf, usize> = rest
@@ -1146,7 +1157,10 @@ impl Gray {
                 .then(|| self.machines.empty())
                 .flatten()
                 .unwrap_or_else(|| {
-                    let none = match (self.show_archived, self.show_snoozed) {
+                    let none = match (
+                        self.sidebar_view.show_archived,
+                        self.sidebar_view.show_snoozed,
+                    ) {
                         (true, _) => "No archived chats",
                         (_, true) => "No snoozed chats",
                         _ if self.listing => "Loading chats…",
@@ -1261,7 +1275,7 @@ impl Gray {
             "worked": self.convs.iter().filter(|c| c.engine.is_some() && c.worked).count(),
             "session": conv.session,
             "folder": conv.cwd,
-            "sidebar": {"width": self.sidebar_width, "pinned": self.pinned},
+            "sidebar": {"width": self.sidebar_view.sidebar_width, "pinned": self.sidebar_view.pinned},
             "title": self.title_of(conv),
             "running": conv.running,
             "loading": conv.loading,

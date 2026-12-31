@@ -1171,7 +1171,10 @@ impl Gray {
             self.act(Act::Confirm(None), window, cx);
             return;
         }
-        if self.picker.is_none() && self.renaming.is_none() && self.find_close(window, cx) {
+        if self.picker.is_none()
+            && self.sidebar_view.renaming.is_none()
+            && self.find_close(window, cx)
+        {
             return;
         }
         use crate::float::Showing;
@@ -1184,7 +1187,7 @@ impl Gray {
         }
         if self.job.take().is_some() {
             self.sync(cx);
-        } else if self.renaming.take().is_some()
+        } else if self.sidebar_view.renaming.take().is_some()
             || self.detail.take().is_some()
             || self.limits.take().is_some()
         {

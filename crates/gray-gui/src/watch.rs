@@ -431,7 +431,11 @@ impl Gray {
             self.watch.code = None;
         }
         let full = f32::from(window.viewport_size().width) / scale();
-        let side = if self.sidebar { self.sidebar_width } else { 0. };
+        let side = if self.sidebar_view.sidebar {
+            self.sidebar_view.sidebar_width
+        } else {
+            0.
+        };
         let room = full - side - self.pane_width;
         let fits = full >= TIGHT && room >= LEAST * self.grid.across() as f32;
         if self.pane.is_none() && self.prefs.follows() && fits && shown(self, key) {

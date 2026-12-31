@@ -168,7 +168,7 @@ impl Gray {
             self.limits = None;
         }
         if !self.prefs.shows("snooze") {
-            self.show_snoozed = false;
+            self.sidebar_view.show_snoozed = false;
         }
         if !self.prefs.shows("inbox") && self.home && !self.boxed {
             self.home = false;
@@ -1087,11 +1087,11 @@ impl Gray {
             })
             .collect();
         let row = json!({
-            "sidebar": self.sidebar,
-            "width": self.sidebar_width,
+            "sidebar": self.sidebar_view.sidebar,
+            "width": self.sidebar_view.sidebar_width,
             "pane": self.pane_width,
             "terminal": self.drawer_height,
-            "pinned": self.pinned,
+            "pinned": self.sidebar_view.pinned,
             "models": self.recent,
             "archived": self.archived,
             "snoozed": snooze::written(&self.snoozed),

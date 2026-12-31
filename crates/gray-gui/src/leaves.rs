@@ -172,11 +172,16 @@ impl Gray {
             Some(picker) if picker.kind == Kinds::Everything => {
                 self.sought = self.search.read(cx).value().to_string();
             }
-            None if self.renaming.is_none() => cx.on_next_frame(window, |this, window, cx| {
-                if this.searching() && this.picker.is_none() && this.renaming.is_none() {
-                    this.reopen_search(window, cx);
-                }
-            }),
+            None if self.sidebar_view.renaming.is_none() => {
+                cx.on_next_frame(window, |this, window, cx| {
+                    if this.searching()
+                        && this.picker.is_none()
+                        && this.sidebar_view.renaming.is_none()
+                    {
+                        this.reopen_search(window, cx);
+                    }
+                })
+            }
             _ => {}
         }
     }

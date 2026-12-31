@@ -730,7 +730,7 @@ impl Gray {
                 if window.viewport_size().width < px(NARROW) {
                     self.drawer = !self.drawer;
                 } else {
-                    self.sidebar = !self.sidebar;
+                    self.sidebar_view.sidebar = !self.sidebar_view.sidebar;
                     self.save_window(cx);
                 }
             }
@@ -835,7 +835,7 @@ impl Gray {
                         _ => {}
                     },
                 );
-                self.renaming = Some((id, input.clone(), heard));
+                self.sidebar_view.renaming = Some((id, input.clone(), heard));
                 cx.spawn_in(window, async move |_, cx| {
                     cx.background_executor()
                         .timer(Duration::from_millis(60))
@@ -851,7 +851,7 @@ impl Gray {
                 .detach();
             }
             Act::Renamed => {
-                if let Some((id, input, _)) = self.renaming.take() {
+                if let Some((id, input, _)) = self.sidebar_view.renaming.take() {
                     let said = input.read(cx).value().to_string();
                     if !self.rename_far(&id, &said, window, cx) {
                         self.rename(&id, &said, window, cx);
@@ -871,27 +871,27 @@ impl Gray {
             }
             Act::RemoveWorktree(id) => self.remove_worktree(&id, window, cx),
             Act::Archived => {
-                self.show_archived = !self.show_archived;
-                self.show_snoozed = false;
+                self.sidebar_view.show_archived = !self.sidebar_view.show_archived;
+                self.sidebar_view.show_snoozed = false;
             }
             Act::Snooze(id, until) if self.prefs.shows("snooze") => self.snooze(id, until, cx),
             Act::Snooze(..) => {}
             Act::Snoozed => {
-                self.show_snoozed = !self.show_snoozed;
-                self.show_archived = false;
+                self.sidebar_view.show_snoozed = !self.sidebar_view.show_snoozed;
+                self.sidebar_view.show_archived = false;
             }
             Act::Place(place) => {
                 self.machines.show(place);
                 self.settings = None;
                 self.drawer = window.viewport_size().width < px(NARROW);
-                self.sidebar = true;
+                self.sidebar_view.sidebar = true;
             }
             Act::Pin(id) => {
-                match self.pinned.iter().position(|p| *p == id) {
+                match self.sidebar_view.pinned.iter().position(|p| *p == id) {
                     Some(at) => {
-                        self.pinned.remove(at);
+                        self.sidebar_view.pinned.remove(at);
                     }
-                    None => self.pinned.push(id),
+                    None => self.sidebar_view.pinned.push(id),
                 }
                 self.save_window(cx);
             }

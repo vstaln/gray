@@ -147,7 +147,7 @@ impl Gray {
                 }))
                 .children(icon.map(|icon| Icon::new(icon).flex_none().size(px(14.))))
                 .child(faded(title.clone().into_any_element(), rest, over, "tab"))
-                .when(self.menu.as_ref() != Some(&held), |s| {
+                .when(self.sidebar_view.menu.as_ref() != Some(&held), |s| {
                     s.tooltip(whole(match asks {
                         true => format!("{title} · Waiting for you"),
                         false => title,
@@ -156,12 +156,12 @@ impl Gray {
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |this, _, _, cx| {
-                        this.menu = Some(held.clone());
+                        this.sidebar_view.menu = Some(held.clone());
                         cx.notify();
                     }),
                 )
                 .on_hover(cx.listener(|this, over: &bool, _, cx| {
-                    if !over && this.menu.take().is_some() {
+                    if !over && this.sidebar_view.menu.take().is_some() {
                         cx.notify();
                     }
                 }))

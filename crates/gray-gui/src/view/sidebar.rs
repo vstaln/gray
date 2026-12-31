@@ -87,7 +87,7 @@ impl Gray {
         let nav = nav.child(self.nav_add(items, cx));
         v_flex()
             .relative()
-            .w(px(self.sidebar_width))
+            .w(px(self.sidebar_view.sidebar_width))
             .h_full()
             .flex_none()
             .bg(ink.side)
@@ -187,7 +187,7 @@ impl Gray {
                     .on_drag(SidebarEdge, |_, _, _, cx| cx.new(|_| gpui_kit::Empty))
                     .on_click(cx.listener(|this, click: &ClickEvent, _, cx| {
                         if click.click_count() == 2 {
-                            this.sidebar_width = SIDEBAR;
+                            this.sidebar_view.sidebar_width = SIDEBAR;
                             this.save_window(cx);
                             cx.notify();
                         }
@@ -319,8 +319,8 @@ impl Gray {
         let ink = ink(cx);
         let me = cx.weak_entity();
         let group = self.prefs.group();
-        let archived = self.show_archived;
-        let snoozed = self.show_snoozed;
+        let archived = self.sidebar_view.show_archived;
+        let snoozed = self.sidebar_view.show_snoozed;
         let snooze_on = self.prefs.shows("snooze");
         h_flex()
             .flex_none()
@@ -410,7 +410,7 @@ impl Gray {
     {
         let me = cx.weak_entity();
         let id = id.to_string();
-        let pinned = self.pinned.contains(&id);
+        let pinned = self.sidebar_view.pinned.contains(&id);
         let archived = self.archived.contains(&id);
         let asleep = self.snoozed.contains_key(&id);
         let snooze_on = self.prefs.shows("snooze");
@@ -458,10 +458,10 @@ impl Gray {
         let front = self.settings.is_none() && !self.home;
         let active = front && shown(0);
         let second = front && self.grid.slots().any(shown);
-        let menu_open = self.menu.as_ref() == Some(id);
+        let menu_open = self.sidebar_view.menu.as_ref() == Some(id);
         let row = format!("row-{id}");
         let left = row.clone();
-        let pressed = self.menu.as_ref() == Some(&row);
+        let pressed = self.sidebar_view.menu.as_ref() == Some(&row);
         let rest = if active {
             ink.pick
         } else if second || menu_open {
@@ -470,7 +470,11 @@ impl Gray {
             ink.side
         };
         let over = if active { ink.pick } else { ink.hover };
-        let naming = self.renaming.as_ref().filter(|(of, _, _)| of == id);
+        let naming = self
+            .sidebar_view
+            .renaming
+            .as_ref()
+            .filter(|(of, _, _)| of == id);
         let title = match naming {
             Some((_, input, _)) => div()
                 .flex_1()
@@ -516,7 +520,7 @@ impl Gray {
                     .on_open_change(move |open, _, cx| {
                         let to = open.then(|| held.clone());
                         let _ = me.update(cx, |this, cx| {
-                            this.menu = to;
+                            this.sidebar_view.menu = to;
                             cx.notify();
                         });
                     }),
@@ -655,7 +659,10 @@ impl Gray {
                 } else {
                     self.model_called(model, from)
                 };
-                let edge = self.prefs.sidebar_left().then_some(self.sidebar_width);
+                let edge = self
+                    .prefs
+                    .sidebar_left()
+                    .then_some(self.sidebar_view.sidebar_width);
                 s.tooltip(move |window, cx| {
                     let beside = edge.map_or(px(12.), |edge| {
                         px(edge) - window.mouse_position().x + px(4.)
@@ -717,7 +724,7 @@ impl Gray {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, _, _, cx| {
-                    this.menu = Some(row.clone());
+                    this.sidebar_view.menu = Some(row.clone());
                     cx.notify();
                 }),
             )
@@ -726,8 +733,8 @@ impl Gray {
                 cx.listener(move |this, over: &bool, _, cx| {
                     if *over {
                         this.ensure_preview(hover_id.clone(), cx);
-                    } else if this.menu.as_ref() == Some(&left) {
-                        this.menu = None;
+                    } else if this.sidebar_view.menu.as_ref() == Some(&left) {
+                        this.sidebar_view.menu = None;
                         cx.notify();
                     }
                 })

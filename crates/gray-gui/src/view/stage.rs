@@ -822,9 +822,14 @@ impl Render for Gray {
             self.watch_busy(cx);
         }
         let zen = self.zen && !self.home && self.settings.is_none();
-        let docked = !zen && self.sidebar && wide;
+        let docked = !zen && self.sidebar_view.sidebar && wide;
         let left = self.prefs.sidebar_left();
-        let room = full - if docked { self.sidebar_width } else { 0. };
+        let room = full
+            - if docked {
+                self.sidebar_view.sidebar_width
+            } else {
+                0.
+            };
         let hidden = !docked;
         let chat = !self.home && self.settings.is_none();
         let aside = match self.pane.is_some() && chat && full >= TIGHT {
@@ -993,7 +998,8 @@ impl Render for Gray {
             .on_drag_move(
                 cx.listener(move |this, drag: &DragMoveEvent<SidebarEdge>, _, cx| {
                     let x = f32::from(drag.event.position.x) / scale();
-                    this.sidebar_width = sidebar_width(if left { x } else { full - x });
+                    this.sidebar_view.sidebar_width =
+                        sidebar_width(if left { x } else { full - x });
                     cx.notify();
                 }),
             )
@@ -1097,13 +1103,13 @@ impl Render for Gray {
                     .absolute()
                     .top_0()
                     .left(px(if docked && left {
-                        self.sidebar_width
+                        self.sidebar_view.sidebar_width
                     } else {
                         0.
                     }))
                     .right(px(aside
                         + if docked && !left {
-                            self.sidebar_width
+                            self.sidebar_view.sidebar_width
                         } else {
                             0.
                         }))

@@ -173,9 +173,9 @@ impl Gray {
     fn room(&self, window: &Window) -> Bounds<Pixels> {
         let view = window.viewport_size();
         let top = gpui_kit::px(40. * scale());
-        let docked = self.sidebar && f32::from(view.width) / scale() >= NARROW;
+        let docked = self.sidebar_view.sidebar && f32::from(view.width) / scale() >= NARROW;
         let side = match docked {
-            true => px(self.sidebar_width),
+            true => px(self.sidebar_view.sidebar_width),
             false => gpui_kit::px(0.),
         };
         let left = match self.prefs.sidebar_left() {
