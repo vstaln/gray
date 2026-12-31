@@ -273,7 +273,7 @@ impl Gray {
 
     pub fn suggest_first(&self, side: usize) -> bool {
         side == 0
-            && !self.starting
+            && !self.sign_in.starting
             && self.sessions.is_empty()
             && self.talks[side].rows.is_empty()
             && self.conv_at(side).blank()

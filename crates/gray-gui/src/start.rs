@@ -31,16 +31,16 @@ fn from(id: &str, name: &str) -> bool {
 
 impl Gray {
     pub fn meet(&mut self, unconfigured: bool) {
-        let fresh = !self.starting
+        let fresh = !self.sign_in.starting
             && self.machines.catalog_of.is_none()
             && self.catalog.is_object()
-            && (unconfigured || self.unconfigured)
+            && (unconfigured || self.sign_in.unconfigured)
             && self.sessions.is_empty()
             && !self.prefs.flag(&["started"], false)
             && !rows(&self.catalog["providers"]).any(|p| p["connected"] == true);
         if fresh {
-            self.starting = true;
-            self.start_more = false;
+            self.sign_in.starting = true;
+            self.sign_in.start_more = false;
             self.home = false;
             self.settings = None;
         }
@@ -50,24 +50,24 @@ impl Gray {
         if !self.conv().blank() {
             self.act(Act::New, window, cx);
         }
-        self.starting = true;
-        self.start_more = false;
+        self.sign_in.starting = true;
+        self.sign_in.start_more = false;
         self.home = false;
         self.settings = None;
         self.sync(cx);
     }
 
     pub fn started(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let first = std::mem::take(&mut self.first_send);
-        self.starting = false;
-        self.start_more = false;
+        let first = std::mem::take(&mut self.sign_in.first_send);
+        self.sign_in.starting = false;
+        self.sign_in.start_more = false;
         self.save(&["started"], Some(json!(true)), window, cx);
         if first {
             self.refocus(window, cx);
             return cx.notify();
         }
         let linked = rows(&self.catalog["providers"]).any(|p| p["connected"] == true);
-        if linked && (self.unconfigured || self.catalog["active"].is_null()) {
+        if linked && (self.sign_in.unconfigured || self.catalog["active"].is_null()) {
             return self.open_picker(Kinds::Models, window, cx);
         }
         self.refocus(window, cx);
@@ -76,12 +76,12 @@ impl Gray {
 
     pub fn need_provider(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.picker = None;
-        self.joining = None;
+        self.sign_in.joining = None;
         self.home = false;
         self.settings = None;
-        self.starting = true;
-        self.start_more = false;
-        self.first_send = true;
+        self.sign_in.starting = true;
+        self.sign_in.start_more = false;
+        self.sign_in.first_send = true;
         self.refocus(window, cx);
         self.sync(cx);
     }
@@ -173,7 +173,7 @@ impl Gray {
     }
 
     fn start_other(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
-        let open = self.start_more;
+        let open = self.sign_in.start_more;
         let arrow = match open {
             true => GIcon::ChevronUp,
             false => GIcon::ChevronDown,
@@ -187,7 +187,7 @@ impl Gray {
                     .icon(arrow)
                     .label("Other options")
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.start_more = !this.start_more;
+                        this.sign_in.start_more = !this.sign_in.start_more;
                         cx.notify();
                     })),
             )
@@ -246,7 +246,7 @@ impl Gray {
                 }
                 this.renew(window, cx);
                 this.renew_look(window, cx);
-                if !this.starting || this.linked(name) {
+                if !this.sign_in.starting || this.linked(name) {
                     return;
                 }
                 match this.entrance(name) {
@@ -405,7 +405,7 @@ impl Gray {
                     .pt(ink.gap(4.))
                     .pb(ink.gap(16.))
                     .text_color(ink.mute)
-                    .child(match self.first_send {
+                    .child(match self.sign_in.first_send {
                         true => "Connect a subscription or an API key to send this.",
                         false => "Sign in with a subscription, add an API key, or point Gray at your own server.",
                     }),

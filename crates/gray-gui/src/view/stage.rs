@@ -173,7 +173,7 @@ impl Gray {
         }
         let talk = &self.talks[side];
         if talk.rows.is_empty() {
-            if self.starting && side == 0 {
+            if self.sign_in.starting && side == 0 {
                 return self.start_page(side, cx);
             }
             return self.welcome(side, cx).into_any_element();
@@ -536,7 +536,7 @@ impl Gray {
     pub fn dock_hidden(&self) -> bool {
         self.settings.is_some()
             || self.home
-            || (self.starting
+            || (self.sign_in.starting
                 && self.at == 0
                 && self.talks.first().is_some_and(|talk| talk.rows.is_empty()))
     }
@@ -889,7 +889,8 @@ impl Render for Gray {
         self.settle_tabs(window, cx);
         self.settle_ghosts(window, cx);
         let bare = self.uncovered();
-        let first = self.starting && self.talks.first().is_some_and(|talk| talk.rows.is_empty());
+        let first =
+            self.sign_in.starting && self.talks.first().is_some_and(|talk| talk.rows.is_empty());
         let page = self.home && self.settings.is_none() && self.pages.open.is_some();
         let art = (!first && (bare || !page && self.prefs.art_in_chats()))
             .then(|| self.backdrop(0, bare, cx))

@@ -430,8 +430,8 @@ impl SignIn {
         };
         let Some((id, label)) = self.account.clone() else {
             window.close_dialog(cx);
-            return app.update(cx, |app, cx| match app.starting {
-                true if app.first_send => {
+            return app.update(cx, |app, cx| match app.sign_in.starting {
+                true if app.sign_in.first_send => {
                     app.load_catalog(cx);
                     app.started(window, cx);
                 }

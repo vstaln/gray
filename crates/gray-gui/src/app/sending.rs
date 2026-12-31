@@ -341,7 +341,7 @@ impl Gray {
         }
         let key = self.talks[self.at].key;
         let held = self.held_elsewhere(key);
-        if self.unconfigured && !held {
+        if self.sign_in.unconfigured && !held {
             let linked =
                 crate::accounts::rows(&self.catalog["providers"]).any(|p| p["connected"] == true);
             if linked {

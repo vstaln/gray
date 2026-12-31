@@ -18,7 +18,7 @@ use crate::awake;
 use crate::basics;
 use crate::browser::{self, Browser};
 use crate::changes::{self, Note, Review};
-use crate::connect::{Joining, OFFERS};
+use crate::connect::OFFERS;
 use crate::content::Seek;
 use crate::engine::{Engine, EngineMsg, query, query_with_plugins};
 use crate::fallbacks::{Fallback, Fallbacks};
@@ -539,20 +539,14 @@ pub struct Gray {
     pub accounts: Accounts,
     pub ripple: Option<Ripple>,
     pub spend: Spend,
-    pub joining: Option<Joining>,
-    pub starting: bool,
-    pub first_send: bool,
-    pub start_more: bool,
-    pub signing: Option<String>,
+    pub sign_in: crate::connect::SignIn,
     pub wanted_lane: Option<String>,
     pub fallbacks: Fallbacks,
     pub commands: Vec<(String, String)>,
-    pub sign_ins: Vec<String>,
     pub command_args: HashMap<String, Vec<(String, String)>>,
     command_stamps: Vec<(PathBuf, Option<std::time::SystemTime>)>,
     pub updates: updates::Updates,
     typed: Instant,
-    pub unconfigured: bool,
     pub search: Entity<InputState>,
     pub look_name: Entity<InputState>,
     pub fields: HashMap<(String, String), Entity<InputState>>,
@@ -1030,12 +1024,18 @@ impl Gray {
             accounts: Accounts::default(),
             ripple: None,
             spend: Spend::default(),
-            joining: None,
-            signing: None,
+            sign_in: crate::connect::SignIn {
+                signing: None,
+                sign_ins: Vec::new(),
+                joining: None,
+                unconfigured: false,
+                starting: false,
+                first_send: false,
+                start_more: false,
+            },
             wanted_lane: None,
             fallbacks: Fallbacks::default(),
             commands: Vec::new(),
-            sign_ins: Vec::new(),
             command_args: HashMap::new(),
             command_stamps: prefs::command_stamps(),
             updates: updates::Updates {
@@ -1046,7 +1046,6 @@ impl Gray {
             },
             typed: Instant::now(),
             left: None,
-            unconfigured: false,
             search,
             look_name,
             fields: HashMap::new(),
@@ -1099,9 +1098,6 @@ impl Gray {
             stamps: Vec::new(),
             titles: HashMap::new(),
             trying: None,
-            starting: false,
-            first_send: false,
-            start_more: false,
             torn: Vec::new(),
             told: Vec::new(),
             base_keys,

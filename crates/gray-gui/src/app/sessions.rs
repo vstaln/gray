@@ -747,7 +747,7 @@ impl Gray {
                     }
                 }
                 if let Some(value) = unconfigured {
-                    this.unconfigured = value;
+                    this.sign_in.unconfigured = value;
                 }
                 if let Some(hello) = usual {
                     this.usual.insert(machine, hello);
@@ -1297,7 +1297,7 @@ impl Gray {
             "jobs": conv.jobs.shown(),
             "trouble": conv.trouble,
             "away": conv.away,
-            "unconfigured": self.unconfigured,
+            "unconfigured": self.sign_in.unconfigured,
             "rows": shown,
             "following": self.talks[0].list.is_following_tail(),
             "ask": conv.ask.as_ref().map(|a| a.question()),

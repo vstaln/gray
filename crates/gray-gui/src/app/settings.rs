@@ -445,7 +445,7 @@ impl Gray {
         if machine.is_some() && self.machines.own.is_null() {
             self.load_own(cx);
         }
-        let signing = self.signing.clone();
+        let signing = self.sign_in.signing.clone();
         let refresh = self.wanted_lane.clone().or_else(|| signing.clone());
         let live = signing.is_some() || live;
         let place = dir.clone();
@@ -474,7 +474,7 @@ impl Gray {
                         && answers[0]["ok"] == true
                         && answers[0]["needs"].is_null()
                     {
-                        this.signing = None;
+                        this.sign_in.signing = None;
                         this.wanted_lane = answers[0]["provider"].as_str().map(str::to_string);
                     }
                     if let Some(answer) = answers.last_mut()
@@ -520,7 +520,7 @@ impl Gray {
             "new", "sessions", "update", "reload", "agentsmd", "help", "qol", "intro", "hotkeys",
         ];
         let rows = answer["commands"].as_array();
-        self.sign_ins = rows
+        self.sign_in.sign_ins = rows
             .into_iter()
             .flatten()
             .filter(|c| c["sign_in"] == true)

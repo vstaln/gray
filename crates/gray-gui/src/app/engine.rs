@@ -130,7 +130,7 @@ impl Gray {
             for (kind, row) in std::mem::take(&mut conv.outbox) {
                 conv.post(kind, row);
             }
-            self.unconfigured = row["unconfigured"].as_bool().unwrap_or(false);
+            self.sign_in.unconfigured = row["unconfigured"].as_bool().unwrap_or(false);
             return;
         }
         if !conv.ready {
@@ -322,7 +322,7 @@ impl Gray {
                 };
                 let text = text_of(&row, if kind == "say" { "text" } else { "message" });
                 if text.trim_start().starts_with("no provider configured") {
-                    self.unconfigured = true;
+                    self.sign_in.unconfigured = true;
                     if self.conv().key == key {
                         self.need_provider(window, cx);
                     }
@@ -647,7 +647,7 @@ impl Gray {
             _ => {}
         }
         if clear_unconfigured {
-            self.unconfigured = false;
+            self.sign_in.unconfigured = false;
         }
         if let Some((machine, status)) = usual_status {
             self.usual.insert(machine, status);

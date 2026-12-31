@@ -944,7 +944,7 @@ impl Gray {
             return false;
         }
         if near && row["type"] == "hello" {
-            self.unconfigured = row["unconfigured"] == true;
+            self.sign_in.unconfigured = row["unconfigured"] == true;
         }
         if let Some(machine) = machine
             && ["turn_start", "turn_end"].contains(&row["type"].as_str().unwrap_or_default())
