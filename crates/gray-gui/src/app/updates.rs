@@ -1,5 +1,12 @@
 use super::*;
 
+pub struct Updates {
+    pub programs: update::Stamps,
+    pub rebuilt: update::Stamps,
+    pub gui_update_pending: bool,
+    pub update_checked: Instant,
+}
+
 impl Gray {
     pub fn can_recycle(conv: &Conv) -> bool {
         conv.engine.is_some()
@@ -49,7 +56,7 @@ impl Gray {
     }
 
     pub fn maybe_auto_restart(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.gui_update_pending
+        if !self.updates.gui_update_pending
             || std::env::var_os("GRAY_GUI_NO_AUTO_RESTART").is_some()
             || std::env::var_os("GRAY_GUI_STATE").is_some()
             || self.busy.contains("update")
@@ -115,7 +122,7 @@ impl Gray {
             let said = format!("Gray did not restart, because your work was not saved. {why}");
             return complain(said, window, cx);
         }
-        self.gui_update_pending = false;
+        self.updates.gui_update_pending = false;
         cx.restart();
     }
 
@@ -125,18 +132,22 @@ impl Gray {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let settled = self.rebuilt == programs;
-        self.rebuilt = programs;
+        let settled = self.updates.rebuilt == programs;
+        self.updates.rebuilt = programs;
         if !settled || self.busy.contains("update") {
             return;
         }
-        if self.rebuilt.cli.is_some() && self.rebuilt.cli != self.programs.cli {
-            self.programs.cli = self.rebuilt.cli;
+        if self.updates.rebuilt.cli.is_some()
+            && self.updates.rebuilt.cli != self.updates.programs.cli
+        {
+            self.updates.programs.cli = self.updates.rebuilt.cli;
             self.mark_local_stale(window, cx);
         }
-        if self.rebuilt.gui.is_some() && self.rebuilt.gui != self.programs.gui {
-            self.programs.gui = self.rebuilt.gui;
-            self.gui_update_pending = true;
+        if self.updates.rebuilt.gui.is_some()
+            && self.updates.rebuilt.gui != self.updates.programs.gui
+        {
+            self.updates.programs.gui = self.updates.rebuilt.gui;
+            self.updates.gui_update_pending = true;
             if !self.maybe_auto_restart(window, cx) {
                 self.offer_restart("Gray was updated.", window, cx);
             }
@@ -164,7 +175,7 @@ impl Gray {
         }
         window.push_notification(Notification::new().message("Updating Gray."), cx);
         cx.notify();
-        let before = self.programs.clone();
+        let before = self.updates.programs.clone();
         let task = cx.background_executor().spawn(async { update::run() });
         cx.spawn_in(window, async move |this, cx| {
             let done = task.await;
@@ -181,13 +192,13 @@ impl Gray {
                 }
                 let cli_changed = after.cli.is_some() && after.cli != before.cli;
                 let gui_changed = after.gui.is_some() && after.gui != before.gui;
-                this.programs = after.clone();
-                this.rebuilt = after;
+                this.updates.programs = after.clone();
+                this.updates.rebuilt = after;
                 if cli_changed {
                     this.mark_local_stale(window, cx);
                 }
                 if gui_changed {
-                    this.gui_update_pending = true;
+                    this.updates.gui_update_pending = true;
                     if !this.maybe_auto_restart(window, cx) {
                         this.offer_restart("Gray was updated.", window, cx);
                     }

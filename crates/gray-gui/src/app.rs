@@ -559,10 +559,7 @@ pub struct Gray {
     pub sign_ins: Vec<String>,
     pub command_args: HashMap<String, Vec<(String, String)>>,
     command_stamps: Vec<(PathBuf, Option<std::time::SystemTime>)>,
-    programs: update::Stamps,
-    rebuilt: update::Stamps,
-    gui_update_pending: bool,
-    update_checked: Instant,
+    pub updates: updates::Updates,
     typed: Instant,
     pub unconfigured: bool,
     pub search: Entity<InputState>,
@@ -1058,10 +1055,12 @@ impl Gray {
             sign_ins: Vec::new(),
             command_args: HashMap::new(),
             command_stamps: prefs::command_stamps(),
-            programs: update::programs(),
-            rebuilt: update::Stamps::default(),
-            gui_update_pending: false,
-            update_checked: Instant::now(),
+            updates: updates::Updates {
+                programs: update::programs(),
+                rebuilt: update::Stamps::default(),
+                gui_update_pending: false,
+                update_checked: Instant::now(),
+            },
             typed: Instant::now(),
             left: None,
             unconfigured: false,
@@ -1300,9 +1299,9 @@ impl Gray {
                     this.recycle_stale(window, cx);
                     this.maybe_auto_restart(window, cx);
                     if !this.busy.contains("update")
-                        && this.update_checked.elapsed() >= Duration::from_secs(3600)
+                        && this.updates.update_checked.elapsed() >= Duration::from_secs(3600)
                     {
-                        this.update_checked = Instant::now();
+                        this.updates.update_checked = Instant::now();
                         cx.background_executor()
                             .spawn(async { update::check_background() })
                             .detach();
