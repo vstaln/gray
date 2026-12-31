@@ -542,9 +542,7 @@ pub struct Gray {
     pub sign_in: crate::connect::SignIn,
     pub wanted_lane: Option<String>,
     pub fallbacks: Fallbacks,
-    pub commands: Vec<(String, String)>,
-    pub command_args: HashMap<String, Vec<(String, String)>>,
-    command_stamps: Vec<(PathBuf, Option<std::time::SystemTime>)>,
+    pub picking: picker::Picking,
     pub updates: updates::Updates,
     typed: Instant,
     pub search: Entity<InputState>,
@@ -553,13 +551,9 @@ pub struct Gray {
     field_subs: Vec<Subscription>,
     pub home_focus: FocusHandle,
     pub dial_focus: FocusHandle,
-    pub picker: Option<Picker>,
-    pub command_picker: Option<crate::command_ui::CommandPicker>,
-    pub command_panel: Option<crate::command_ui::CommandPanel>,
     pub undo: Option<Undo>,
     pub recall: Option<Recall>,
     pub find: Option<Find>,
-    pub dismissed: String,
     pub pane_view: app_actions::PaneView,
     minute: u64,
     pub stopping: HashMap<String, Option<String>>,
@@ -1035,9 +1029,15 @@ impl Gray {
             },
             wanted_lane: None,
             fallbacks: Fallbacks::default(),
-            commands: Vec::new(),
-            command_args: HashMap::new(),
-            command_stamps: prefs::command_stamps(),
+            picking: picker::Picking {
+                picker: None,
+                command_picker: None,
+                command_panel: None,
+                commands: Vec::new(),
+                command_args: HashMap::new(),
+                command_stamps: prefs::command_stamps(),
+                dismissed: String::new(),
+            },
             updates: updates::Updates {
                 programs: update::programs(),
                 rebuilt: update::Stamps::default(),
@@ -1052,13 +1052,9 @@ impl Gray {
             field_subs: Vec::new(),
             home_focus: cx.focus_handle(),
             dial_focus: cx.focus_handle(),
-            picker: None,
-            command_picker: None,
-            command_panel: None,
             undo: None,
             recall: None,
             find: None,
-            dismissed: String::new(),
             zen: false,
             markdown_source: false,
             previews: HashMap::new(),
@@ -1259,9 +1255,9 @@ impl Gray {
                     }
                     if let Some(stamps) = commands
                         && this.machines.catalog_of.is_none()
-                        && stamps != this.command_stamps
+                        && stamps != this.picking.command_stamps
                     {
-                        this.command_stamps = stamps;
+                        this.picking.command_stamps = stamps;
                         this.replug(window, cx);
                         this.load_commands(cx);
                         cx.notify();

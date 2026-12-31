@@ -172,7 +172,7 @@ impl Gray {
             doing: false,
             wrong: None,
         });
-        self.picker = None;
+        self.picking.picker = None;
         self.open_picker(Kinds::Connect, window, cx);
         if ask == Ask::Nothing {
             self.join(String::new(), window, cx);
@@ -252,7 +252,7 @@ impl Gray {
             doing: false,
             wrong: None,
         });
-        self.picker = None;
+        self.picking.picker = None;
         self.open_picker(Kinds::Connect, window, cx);
         if ask == Ask::Nothing {
             self.join(String::new(), window, cx);
@@ -314,7 +314,7 @@ impl Gray {
     }
 
     pub fn join_ready(&self) -> bool {
-        self.picker.as_ref().is_some_and(|p| {
+        self.picking.picker.as_ref().is_some_and(|p| {
             p.kind == Kinds::Connect
                 && !self.join_hint().is_empty()
                 && matches!(p.shown.as_slice(), [c] if matches!(c.act, Act::Join(_)))
@@ -342,7 +342,12 @@ impl Gray {
         let Some(j) = &self.sign_in.joining else {
             return;
         };
-        let Some(picker) = self.picker.as_mut().filter(|p| p.kind == Kinds::Connect) else {
+        let Some(picker) = self
+            .picking
+            .picker
+            .as_mut()
+            .filter(|p| p.kind == Kinds::Connect)
+        else {
             return;
         };
         if j.doing {
@@ -354,7 +359,7 @@ impl Gray {
     }
 
     pub fn join(&mut self, typed: String, window: &mut Window, cx: &mut Context<Self>) {
-        if self.picker.is_none() {
+        if self.picking.picker.is_none() {
             self.open_picker(Kinds::Connect, window, cx);
         }
         let Some(j) = self.sign_in.joining.as_mut().filter(|j| !j.doing) else {
@@ -381,7 +386,7 @@ impl Gray {
         j.wrong = None;
         let lists = j.model.is_some();
         let id = j.id.clone();
-        if let Some(picker) = &mut self.picker {
+        if let Some(picker) = &mut self.picking.picker {
             picker.shown.clear();
         }
         let dir = reading_dir(&self.conv().cwd);
@@ -406,6 +411,7 @@ impl Gray {
         cx: &mut Context<Self>,
     ) {
         let here = self
+            .picking
             .picker
             .as_ref()
             .is_some_and(|p| p.kind == Kinds::Connect);
@@ -435,7 +441,7 @@ impl Gray {
             let name = j.name.clone();
             self.sign_in.signing = Some(text_of(&row, "provider"));
             self.sign_in.joining = None;
-            self.picker = None;
+            self.picking.picker = None;
             return self.start_sign_in(name, run, None, window, cx);
         }
         if row["needs"] == "key" {
@@ -458,14 +464,14 @@ impl Gray {
                 .providers()
                 .any(|p| p["id"] == there.as_str() && has(p))
             {
-                self.picker = None;
+                self.picking.picker = None;
                 self.load_catalog(cx);
                 return self.act(Act::Model(there, model), window, cx);
             }
         }
         self.wanted_lane = Some(there);
         if self.sign_in.starting {
-            self.picker = None;
+            self.picking.picker = None;
             self.load_catalog(cx);
             if self.sign_in.first_send {
                 return self.started(window, cx);
@@ -474,12 +480,12 @@ impl Gray {
         }
         self.catalog = Value::Null;
         self.names.take();
-        self.picker = None;
+        self.picking.picker = None;
         self.open_picker(Kinds::Models, window, cx);
     }
 
     fn ask_join(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.picker = None;
+        self.picking.picker = None;
         self.open_picker(Kinds::Connect, window, cx);
         let address = self
             .sign_in

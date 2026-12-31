@@ -169,8 +169,16 @@ impl Gray {
             self.save_window(cx);
         }
         let tells = self.prefs.shows("cache_misses");
-        let modal = self.command_picker.as_ref().is_some_and(|p| p.key == key)
-            || self.command_panel.as_ref().is_some_and(|p| p.key == key);
+        let modal = self
+            .picking
+            .command_picker
+            .as_ref()
+            .is_some_and(|p| p.key == key)
+            || self
+                .picking
+                .command_panel
+                .as_ref()
+                .is_some_and(|p| p.key == key);
         if matches!(kind.as_str(), "turn_end" | "tool_result" | "statuses")
             && let Some(session) = self.known(key).and_then(|c| c.session.clone())
         {
@@ -221,11 +229,21 @@ impl Gray {
                 } else {
                     conv.pass_all();
                 }
-                if self.command_picker.as_ref().is_some_and(|p| p.key == key) {
-                    self.command_picker = None;
+                if self
+                    .picking
+                    .command_picker
+                    .as_ref()
+                    .is_some_and(|p| p.key == key)
+                {
+                    self.picking.command_picker = None;
                 }
-                if self.command_panel.as_ref().is_some_and(|p| p.key == key) {
-                    self.command_panel = None;
+                if self
+                    .picking
+                    .command_panel
+                    .as_ref()
+                    .is_some_and(|p| p.key == key)
+                {
+                    self.picking.command_panel = None;
                 }
                 relist = true;
             }
@@ -374,15 +392,25 @@ impl Gray {
                 conv.ask = Some(ask);
                 self.prepare_reply(key, window, cx);
                 self.tell(key, question, window, cx);
-                if self.command_picker.as_ref().is_some_and(|p| p.key == key) {
-                    self.command_picker = None;
+                if self
+                    .picking
+                    .command_picker
+                    .as_ref()
+                    .is_some_and(|p| p.key == key)
+                {
+                    self.picking.command_picker = None;
                 }
-                if self.command_panel.as_ref().is_some_and(|p| p.key == key) {
-                    self.command_panel = None;
+                if self
+                    .picking
+                    .command_panel
+                    .as_ref()
+                    .is_some_and(|p| p.key == key)
+                {
+                    self.picking.command_panel = None;
                 }
-                let calm = self.picker.is_none()
-                    && self.command_picker.is_none()
-                    && self.command_panel.is_none();
+                let calm = self.picking.picker.is_none()
+                    && self.picking.command_picker.is_none()
+                    && self.picking.command_panel.is_none();
                 if seen && calm && side == Some(self.at) {
                     self.refocus(window, cx);
                 }
@@ -424,9 +452,9 @@ impl Gray {
                     self.unread.extend(session);
                     self.keep(cx);
                 } else if side == Some(self.at)
-                    && self.picker.is_none()
-                    && self.command_picker.is_none()
-                    && self.command_panel.is_none()
+                    && self.picking.picker.is_none()
+                    && self.picking.command_picker.is_none()
+                    && self.picking.command_panel.is_none()
                     && (asked || self.root_focus.is_focused(window) || window.focused(cx).is_none())
                 {
                     self.focus_composer(self.at, window, cx);
@@ -495,14 +523,16 @@ impl Gray {
                         conv.post("status", json!({"type": "status"}));
                         let idle = !conv.running;
                         if self
+                            .picking
                             .command_picker
                             .as_ref()
                             .is_some_and(|p| p.key == key && p.busy)
                         {
-                            self.command_picker = None;
+                            self.picking.command_picker = None;
                             self.refocus(window, cx);
                         }
                         if let Some(panel) = self
+                            .picking
                             .command_panel
                             .as_mut()
                             .filter(|p| p.key == key && p.busy)

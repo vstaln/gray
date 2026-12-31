@@ -119,7 +119,7 @@ impl Gray {
 
     pub fn shut(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(leaf) = self.leaf() {
-            self.picker = None;
+            self.picking.picker = None;
             self.drop_leaf(&leaf);
             self.save_window(cx);
         }
@@ -168,14 +168,14 @@ impl Gray {
         if !self.searching() {
             return;
         }
-        match &self.picker {
+        match &self.picking.picker {
             Some(picker) if picker.kind == Kinds::Everything => {
                 self.sought = self.search.read(cx).value().to_string();
             }
             None if self.sidebar_view.renaming.is_none() => {
                 cx.on_next_frame(window, |this, window, cx| {
                     if this.searching()
-                        && this.picker.is_none()
+                        && this.picking.picker.is_none()
                         && this.sidebar_view.renaming.is_none()
                     {
                         this.reopen_search(window, cx);
@@ -193,6 +193,7 @@ impl Gray {
     pub fn search_inside(&self) -> bool {
         self.searching()
             && self
+                .picking
                 .picker
                 .as_ref()
                 .is_some_and(|p| p.kind == Kinds::Everything)
@@ -200,7 +201,7 @@ impl Gray {
 
     pub fn reopen_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let sought = self.sought.clone();
-        self.picker = None;
+        self.picking.picker = None;
         self.open_picker(Kinds::Everything, window, cx);
         if !sought.is_empty() {
             self.search

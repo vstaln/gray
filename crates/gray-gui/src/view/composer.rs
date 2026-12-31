@@ -333,7 +333,7 @@ impl Gray {
                 }));
             names = names.child(group);
         }
-        let open = match self.picker.as_ref().map(|p| p.kind) {
+        let open = match self.picking.picker.as_ref().map(|p| p.kind) {
             Some(Kinds::Part(at)) => Kinds::Part(at),
             _ => Kinds::Part(0),
         };
@@ -447,7 +447,7 @@ impl Gray {
         ink: &Ink,
         cx: &mut Context<Self>,
     ) -> Option<(Div, f32)> {
-        let picker = self.picker.as_ref()?;
+        let picker = self.picking.picker.as_ref()?;
         if picker.kind != kind || self.at != side {
             return None;
         }
@@ -728,7 +728,7 @@ impl Gray {
         ink: &Ink,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
-        let picker = self.picker.as_ref()?;
+        let picker = self.picking.picker.as_ref()?;
         if picker.kind != Kinds::Efforts || self.at != side {
             return None;
         }
@@ -1148,6 +1148,7 @@ impl Gray {
             .unwrap_or_else(|| bar.into_any_element());
         let inline = self.at == side
             && self
+                .picking
                 .picker
                 .as_ref()
                 .is_some_and(|p| p.kind.inline() && !p.shown.is_empty());

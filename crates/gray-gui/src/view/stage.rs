@@ -543,7 +543,7 @@ impl Gray {
 
     pub fn overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ink = ink(cx);
-        let picker = self.picker.as_ref()?;
+        let picker = self.picking.picker.as_ref()?;
         if picker.kind.inline() || picker.kind == Kinds::Split || self.search_inside() {
             return None;
         }
@@ -841,7 +841,7 @@ impl Render for Gray {
         let veiled = (self.home && !self.boxed, covered, self.conv().loading);
         if self.veiled != veiled {
             self.veiled = veiled;
-            if self.picker.is_none() && self.settings.is_none() {
+            if self.picking.picker.is_none() && self.settings.is_none() {
                 cx.on_next_frame(window, |this, window, cx| this.refocus(window, cx));
             }
         }
@@ -954,7 +954,7 @@ impl Render for Gray {
             .on_action(cx.listener(|this, _: &app::Complete, window, cx| {
                 if this.command_picker_tab(window, cx) || this.step_lane(1, window, cx) {
                     cx.stop_propagation();
-                } else if this.picker.is_some() {
+                } else if this.picking.picker.is_some() {
                     this.complete(window, cx);
                 } else if !this.take_ghost(window, cx) {
                     window.focus_next(cx);

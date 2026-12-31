@@ -478,7 +478,12 @@ impl Gray {
             && key.modifiers.secondary()
             && !key.modifiers.shift
             && !key.modifiers.alt;
-        let Some(picker) = self.picker.as_ref().filter(|p| p.kind == Kinds::Subagents) else {
+        let Some(picker) = self
+            .picking
+            .picker
+            .as_ref()
+            .filter(|p| p.kind == Kinds::Subagents)
+        else {
             return false;
         };
         let run = match picker.shown.get(picker.at).map(|c| &c.act) {

@@ -208,7 +208,10 @@ impl Grid {
 
 impl Gray {
     pub fn choosing(&self) -> bool {
-        self.picker.as_ref().is_some_and(|p| p.kind == Kinds::Split)
+        self.picking
+            .picker
+            .as_ref()
+            .is_some_and(|p| p.kind == Kinds::Split)
     }
 
     pub fn paired(&self) -> bool {

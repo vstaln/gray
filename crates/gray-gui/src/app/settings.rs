@@ -176,11 +176,12 @@ impl Gray {
         if !plugins::owned(Owner::Subagents) {
             self.pane_view.inspector = None;
             if self
+                .picking
                 .picker
                 .as_ref()
                 .is_some_and(|p| p.kind == Kinds::Subagents)
             {
-                self.picker = None;
+                self.picking.picker = None;
             }
             let sides: Vec<usize> = self
                 .grid
@@ -490,7 +491,7 @@ impl Gray {
                         this.meet(hello["unconfigured"] == true);
                     }
                     if let Some(lane) = this.wanted_lane.take().map(|id| this.lane_key(&id))
-                        && let Some(picker) = &mut this.picker
+                        && let Some(picker) = &mut this.picking.picker
                     {
                         picker.lane = lane;
                     }
@@ -526,7 +527,7 @@ impl Gray {
             .filter(|c| c["sign_in"] == true)
             .map(|c| text_of(c, "name"))
             .collect();
-        self.commands = rows
+        self.picking.commands = rows
             .into_iter()
             .flatten()
             .filter(|c| c["source"] == "plugin" || c["surface"] == "text")
@@ -567,7 +568,7 @@ impl Gray {
                 }
             }
         }
-        self.command_args = arg_map;
+        self.picking.command_args = arg_map;
     }
 
     pub fn providers(&self) -> impl Iterator<Item = &Value> {
@@ -766,7 +767,7 @@ impl Gray {
     }
 
     pub fn show_lane(&mut self, lane: String, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(picker) = &mut self.picker {
+        if let Some(picker) = &mut self.picking.picker {
             picker.lane = lane;
         }
         self.search.update(cx, |s, cx| {
@@ -783,7 +784,7 @@ impl Gray {
         if self.step_gallery(by, 0, cx) {
             return true;
         }
-        if let Some(kind) = self.picker.as_ref().map(|p| p.kind)
+        if let Some(kind) = self.picking.picker.as_ref().map(|p| p.kind)
             && Self::place_kind(kind)
         {
             let free = kind != Kinds::Password && self.search.read(cx).value().is_empty();
@@ -792,12 +793,12 @@ impl Gray {
             }
             return free;
         }
-        let lanes = match self.picker.as_ref().map(|p| p.kind) {
+        let lanes = match self.picking.picker.as_ref().map(|p| p.kind) {
             Some(Kinds::Models) => self.lanes(),
             Some(Kinds::Part(at)) => self.part_lanes(at),
             _ => Vec::new(),
         };
-        let lane = match &self.picker {
+        let lane = match &self.picking.picker {
             Some(p) if !lanes.is_empty() => &p.lane,
             _ => return false,
         };
@@ -966,7 +967,7 @@ impl Gray {
 
     pub fn turn_dial(&mut self, at: usize, cx: &mut Context<Self>) {
         let last = self.efforts().len().saturating_sub(1);
-        let Some(picker) = self.picker.as_mut() else {
+        let Some(picker) = self.picking.picker.as_mut() else {
             return;
         };
         match picker.kind {
@@ -978,7 +979,7 @@ impl Gray {
     }
 
     pub fn set_dial(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let at = match &self.picker {
+        let at = match &self.picking.picker {
             Some(picker) if picker.kind == Kinds::Efforts => picker.at,
             Some(picker) if matches!(picker.kind, Kinds::Part(_)) => picker.level,
             _ => return,
@@ -1013,7 +1014,7 @@ impl Gray {
     }
 
     pub fn has_slash_args(&self, cmd: &str, arg: &str) -> bool {
-        let Some(args) = self.command_args.get(cmd) else {
+        let Some(args) = self.picking.command_args.get(cmd) else {
             return false;
         };
         if args.is_empty() {

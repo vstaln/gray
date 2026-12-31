@@ -1,20 +1,34 @@
 use super::*;
 
+pub struct Picking {
+    pub picker: Option<Picker>,
+    pub command_picker: Option<crate::command_ui::CommandPicker>,
+    pub command_panel: Option<crate::command_ui::CommandPanel>,
+    pub commands: Vec<(String, String)>,
+    pub command_args: HashMap<String, Vec<(String, String)>>,
+    pub command_stamps: Vec<(PathBuf, Option<std::time::SystemTime>)>,
+    pub dismissed: String,
+}
+
 impl Gray {
     pub fn refresh_open_picker(&mut self, cx: &mut Context<Self>) {
-        if let Some((kind, slash_cmd)) = self.picker.as_ref().map(|p| (p.kind, p.slash_cmd.clone()))
+        if let Some((kind, slash_cmd)) = self
+            .picking
+            .picker
+            .as_ref()
+            .map(|p| (p.kind, p.slash_cmd.clone()))
         {
             let all = match kind {
                 Kinds::Slash => self.slash_choices(slash_cmd.as_deref()),
                 _ => self.choices(kind, cx),
             };
             let mut held = None;
-            if let Some(picker) = &mut self.picker {
+            if let Some(picker) = &mut self.picking.picker {
                 picker.all = all;
                 held = picker.shown.get(picker.at).map(|c| c.title.clone());
             }
             self.filter(cx);
-            if let Some(picker) = &mut self.picker
+            if let Some(picker) = &mut self.picking.picker
                 && let Some(at) = picker
                     .shown
                     .iter()
@@ -30,10 +44,10 @@ impl Gray {
             (composer.value().to_string(), composer.cursor())
         };
         if let Some((Some(cmd), arg)) = slash::input(&value, cursor)
-            && self.dismissed != value
+            && self.picking.dismissed != value
             && self.has_slash_args(&cmd, &arg)
         {
-            self.picker = Some(Picker {
+            self.picking.picker = Some(Picker {
                 retry_turn: None,
                 kind: Kinds::Slash,
                 slash_cmd: Some(cmd.clone()),
@@ -50,13 +64,13 @@ impl Gray {
     }
 
     pub fn refill(&mut self, kind: Kinds, cx: &mut Context<Self>) {
-        if self.picker.as_ref().is_none_or(|p| p.kind != kind) {
+        if self.picking.picker.as_ref().is_none_or(|p| p.kind != kind) {
             return;
         }
         let all = self.choices(kind, cx);
-        let at = self.picker.as_ref().map_or(0, |p| p.at);
+        let at = self.picking.picker.as_ref().map_or(0, |p| p.at);
         let mut kept = None;
-        if let Some(picker) = &mut self.picker {
+        if let Some(picker) = &mut self.picking.picker {
             picker.all = all;
             if kind == Kinds::Subagents {
                 let held = picker.shown.get(picker.at);
@@ -66,6 +80,7 @@ impl Gray {
         }
         self.filter(cx);
         if let Some(picker) = self
+            .picking
             .picker
             .as_mut()
             .filter(|_| matches!(kind, Kinds::Subagents | Kinds::Accounts))
@@ -85,7 +100,7 @@ impl Gray {
     }
 
     pub fn filter(&mut self, cx: &mut Context<Self>) {
-        let query = match self.picker.as_ref().map(|p| p.kind) {
+        let query = match self.picking.picker.as_ref().map(|p| p.kind) {
             Some(Kinds::Slash) => {
                 let composer = self.talks[self.at].composer.read(cx);
                 let value = composer.value();
@@ -117,11 +132,11 @@ impl Gray {
             .map(|id| (id.clone(), self.lane_key(&id)))
             .collect();
         let origin = self.origin(self.conv());
-        let part_lanes = match self.picker.as_ref().map(|p| p.kind) {
+        let part_lanes = match self.picking.picker.as_ref().map(|p| p.kind) {
             Some(Kinds::Part(at)) => self.part_lanes(at),
             _ => Vec::new(),
         };
-        let part_provider: Vec<(usize, String)> = match self.picker.as_ref() {
+        let part_provider: Vec<(usize, String)> = match self.picking.picker.as_ref() {
             Some(picker) if matches!(picker.kind, Kinds::Part(_)) && part_lanes.len() > 1 => picker
                 .all
                 .iter()
@@ -141,7 +156,7 @@ impl Gray {
                 .collect(),
             _ => Vec::new(),
         };
-        if let Some(picker) = &mut self.picker {
+        if let Some(picker) = &mut self.picking.picker {
             picker.at = 0;
             picker.scroll.set_offset(point(px(0.), px(0.)));
             let blend = |provider: &String, id: &String| {
@@ -354,6 +369,7 @@ impl Gray {
         };
         if let Some(name) = cmd {
             return self
+                .picking
                 .command_args
                 .get(name)
                 .into_iter()
@@ -369,6 +385,7 @@ impl Gray {
                 .collect();
         }
         let mut out: Vec<Choice> = self
+            .picking
             .commands
             .iter()
             .map(|(name, about)| {
@@ -477,7 +494,11 @@ impl Gray {
         };
         let twice =
             |name: &str| kind == Kinds::Everything && prefs::COMMANDS.iter().any(|c| c.id == name);
-        let commands = self.commands.iter().filter(|(name, _)| !twice(name));
+        let commands = self
+            .picking
+            .commands
+            .iter()
+            .filter(|(name, _)| !twice(name));
         let commands = commands.map(|(name, about)| {
             choice(
                 GIcon::SquareTerminal,
@@ -745,6 +766,7 @@ impl Gray {
             Kinds::Stash => self.stash_choices(),
             Kinds::Themes => self.theme_choices(cx),
             Kinds::Bindable => self
+                .picking
                 .commands
                 .iter()
                 .map(|(name, about)| {
@@ -754,7 +776,8 @@ impl Gray {
                 .collect(),
             Kinds::Placeable => {
                 let items = self.prefs.items();
-                self.commands
+                self.picking
+                    .commands
                     .iter()
                     .map(|(name, about)| (format!("/{name}"), about))
                     .filter(|(id, _)| !items.contains(id))
@@ -1136,7 +1159,7 @@ impl Gray {
         if self.step_gallery(0, by, cx) {
             return true;
         }
-        let Some(picker) = self.picker.as_mut().filter(|p| !p.shown.is_empty()) else {
+        let Some(picker) = self.picking.picker.as_mut().filter(|p| !p.shown.is_empty()) else {
             return false;
         };
         let n = picker.shown.len() as isize;
@@ -1148,6 +1171,7 @@ impl Gray {
 
     pub(crate) fn accept(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let act = self
+            .picking
             .picker
             .as_ref()
             .and_then(|p| p.shown.get(p.at))
@@ -1171,11 +1195,14 @@ impl Gray {
         if self.undo_dismiss(window, cx) {
             return;
         }
-        if self.settings.is_some() && self.picker.is_none() && self.plugin_page.confirm.is_some() {
+        if self.settings.is_some()
+            && self.picking.picker.is_none()
+            && self.plugin_page.confirm.is_some()
+        {
             self.act(Act::Confirm(None), window, cx);
             return;
         }
-        if self.picker.is_none()
+        if self.picking.picker.is_none()
             && self.sidebar_view.renaming.is_none()
             && self.find_close(window, cx)
         {
@@ -1197,15 +1224,15 @@ impl Gray {
         {
             self.refocus(window, cx);
             cx.notify();
-        } else if self.files_view.review.open() && self.picker.is_none() {
+        } else if self.files_view.review.open() && self.picking.picker.is_none() {
             self.close_note(window, cx);
         } else if self.search_inside() {
             self.shut(window, cx);
-        } else if let Some(picker) = self.picker.take() {
+        } else if let Some(picker) = self.picking.picker.take() {
             if picker.kind.inline() {
                 let composer = self.talks[self.at].composer.read(cx);
                 let value = composer.value();
-                self.dismissed = if picker.kind == Kinds::Slash {
+                self.picking.dismissed = if picker.kind == Kinds::Slash {
                     value.to_string()
                 } else {
                     let before = value.get(..composer.cursor()).unwrap_or_default();
@@ -1264,7 +1291,7 @@ impl Gray {
             Kinds::Machines | Kinds::Roam if !self.prefs.shows("machines") => return,
             _ => {}
         }
-        if self.picker.as_ref().is_some_and(|p| p.kind == kind) {
+        if self.picking.picker.as_ref().is_some_and(|p| p.kind == kind) {
             return self.dismiss(window, cx);
         }
         if kind == Kinds::Split {
@@ -1284,7 +1311,7 @@ impl Gray {
                 return self.sync(cx);
             }
             let at = self.efforts().iter().position(|e| *e == self.conv().effort);
-            self.picker = Some(Picker {
+            self.picking.picker = Some(Picker {
                 retry_turn: None,
                 kind,
                 slash_cmd: None,
@@ -1302,7 +1329,7 @@ impl Gray {
         if kind == Kinds::Everything {
             self.load_older(cx);
         }
-        if kind == Kinds::Folders && self.picker.is_none() {
+        if kind == Kinds::Folders && self.picking.picker.is_none() {
             self.settle_place();
         }
         if kind == Kinds::Branches {
@@ -1310,7 +1337,7 @@ impl Gray {
         }
         let all = self.choices(kind, cx);
         let level = self.efforts().iter().position(|e| *e == self.conv().effort);
-        self.picker = Some(Picker {
+        self.picking.picker = Some(Picker {
             retry_turn: None,
             kind,
             slash_cmd: None,
@@ -1322,7 +1349,7 @@ impl Gray {
             lane: String::new(),
             level: level.unwrap_or(usize::MAX),
         });
-        if let Some(picker) = &mut self.picker {
+        if let Some(picker) = &mut self.picking.picker {
             picker.shown = picker.opening();
         }
         if kind == Kinds::Models {

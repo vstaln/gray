@@ -899,7 +899,7 @@ impl Gray {
             }
             Account::Add(id) => return self.ask_account(id, window, cx),
             Account::Provider => {
-                self.picker = None;
+                self.picking.picker = None;
                 self.open_picker(Kinds::Models, window, cx);
                 return self.show_lane(OFFERS.into(), window, cx);
             }

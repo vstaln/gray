@@ -75,7 +75,7 @@ impl Gray {
     }
 
     pub fn need_provider(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.picker = None;
+        self.picking.picker = None;
         self.sign_in.joining = None;
         self.home = false;
         self.settings = None;
@@ -340,7 +340,7 @@ impl Gray {
                     .small()
                     .label("Use an API key")
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.picker = None;
+                        this.picking.picker = None;
                         this.open_picker(Kinds::Models, window, cx);
                         this.show_lane(OFFERS.into(), window, cx);
                     })),

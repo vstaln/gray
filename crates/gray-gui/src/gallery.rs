@@ -170,18 +170,27 @@ impl Gray {
     }
 
     pub fn start_gallery(&mut self) {
-        let Some(picker) = self.picker.as_ref().filter(|p| p.kind == Kinds::Themes) else {
+        let Some(picker) = self
+            .picking
+            .picker
+            .as_ref()
+            .filter(|p| p.kind == Kinds::Themes)
+        else {
             return;
         };
         let at = picker.shown.iter().position(|c| self.in_use(&c.act));
-        if let Some(picker) = &mut self.picker {
+        if let Some(picker) = &mut self.picking.picker {
             picker.at = at.unwrap_or_default();
         }
         self.show_picked();
     }
 
     pub fn tried(&self) -> Option<Skin> {
-        let picker = self.picker.as_ref().filter(|p| p.kind == Kinds::Themes)?;
+        let picker = self
+            .picking
+            .picker
+            .as_ref()
+            .filter(|p| p.kind == Kinds::Themes)?;
         let Act::Wear(id, dark) = &picker.shown.get(picker.at)?.act else {
             return None;
         };
@@ -200,7 +209,12 @@ impl Gray {
     }
 
     pub fn step_gallery(&mut self, across: isize, down: isize, cx: &mut Context<Self>) -> bool {
-        let Some(picker) = self.picker.as_mut().filter(|p| p.kind == Kinds::Themes) else {
+        let Some(picker) = self
+            .picking
+            .picker
+            .as_mut()
+            .filter(|p| p.kind == Kinds::Themes)
+        else {
             return false;
         };
         let rows = rows(&picker.shown);
@@ -221,7 +235,7 @@ impl Gray {
     }
 
     fn show_picked(&self) {
-        let Some(picker) = self.picker.as_ref() else {
+        let Some(picker) = self.picking.picker.as_ref() else {
             return;
         };
         let row = rows(&picker.shown)
@@ -231,7 +245,7 @@ impl Gray {
     }
 
     fn point(&mut self, at: usize, cx: &mut Context<Self>) {
-        if let Some(picker) = self.picker.as_mut().filter(|p| p.at != at) {
+        if let Some(picker) = self.picking.picker.as_mut().filter(|p| p.at != at) {
             picker.at = at;
             cx.notify();
         }
@@ -294,7 +308,7 @@ impl Gray {
 
     pub fn gallery(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ink = ink(cx);
-        let picker = self.picker.as_ref()?;
+        let picker = self.picking.picker.as_ref()?;
         let mut list = v_flex()
             .id("gallery")
             .flex_1()

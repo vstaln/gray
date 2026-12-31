@@ -278,7 +278,7 @@ impl Gray {
         if kind == Kinds::Folders {
             self.machines.at = place.into();
         }
-        if self.picker.as_ref().is_none_or(|p| p.kind != kind) {
+        if self.picking.picker.as_ref().is_none_or(|p| p.kind != kind) {
             return self.open_picker(kind, window, cx);
         }
         self.search.update(cx, |s, cx| {
@@ -480,7 +480,7 @@ impl Gray {
         let query = typed.trim();
         let at = self.machines.at.clone();
         let roaming = self.machines.roam.as_ref().map(|r| r.machine.clone());
-        let Some(picker) = &mut self.picker else {
+        let Some(picker) = &mut self.picking.picker else {
             return;
         };
         let found = match picker.kind {
@@ -777,8 +777,8 @@ impl Gray {
         let fresh = !catalog.is_object();
         let before = (
             std::mem::replace(&mut self.catalog, catalog),
-            std::mem::replace(&mut self.commands, commands),
-            std::mem::replace(&mut self.command_args, command_args),
+            std::mem::replace(&mut self.picking.commands, commands),
+            std::mem::replace(&mut self.picking.command_args, command_args),
         );
         self.names.take();
         self.machines.catalogs.insert(old, before);

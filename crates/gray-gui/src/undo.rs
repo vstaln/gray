@@ -71,7 +71,7 @@ impl Gray {
     pub fn undoable(&self, text: &str) -> bool {
         text.strip_prefix('/').is_none_or(|line| {
             let name = line.split_whitespace().next().unwrap_or_default();
-            self.commands.iter().all(|(known, _)| known != name)
+            self.picking.commands.iter().all(|(known, _)| known != name)
         })
     }
 
@@ -280,7 +280,7 @@ impl Gray {
             undo.asked = true;
             undo.at = 0;
             undo.focus.clone().focus(window, cx);
-            self.picker = None;
+            self.picking.picker = None;
             return self.sync(cx);
         }
         let Some(undo) = self.undo.take() else { return };

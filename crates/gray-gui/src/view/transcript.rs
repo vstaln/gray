@@ -528,7 +528,7 @@ impl Gray {
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.at = side;
                             this.act(Act::Pick(Kinds::Models), window, cx);
-                            if let Some(picker) = &mut this.picker {
+                            if let Some(picker) = &mut this.picking.picker {
                                 picker.retry_turn = Some(target);
                             }
                         })),

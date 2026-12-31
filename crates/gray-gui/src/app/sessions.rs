@@ -397,7 +397,7 @@ impl Gray {
                 || c.drawer.is_some()
                 || c.session.is_some() && drafts.contains_key(&c.slot())
         });
-        self.picker = None;
+        self.picking.picker = None;
         self.settings = None;
         self.recording = None;
         let steps = self.prefs.steps();
@@ -906,7 +906,12 @@ impl Gray {
 
     pub fn load_files(&mut self, cx: &mut Context<Self>) {
         let cwd = self.conv().cwd.clone();
-        if self.picker.as_ref().is_some_and(|p| p.kind == Kinds::Files) {
+        if self
+            .picking
+            .picker
+            .as_ref()
+            .is_some_and(|p| p.kind == Kinds::Files)
+        {
             return;
         }
         let dir = cwd.clone();
@@ -1307,9 +1312,9 @@ impl Gray {
             "notes": conv.notes.iter().map(|n| n.quoted()).collect::<Vec<_>>(),
             "sessions": self.sessions.iter().map(|s| &s.title).collect::<Vec<_>>(),
             "models": self.providers().map(|p| p["models"].as_array().map_or(0, Vec::len)).sum::<usize>(),
-            "commands": self.commands.iter().map(|c| &c.0).collect::<Vec<_>>(),
+            "commands": self.picking.commands.iter().map(|c| &c.0).collect::<Vec<_>>(),
             "undo": self.undo.as_ref().map(Undo::state),
-            "picker": self.picker.as_ref().map(|p| json!({
+            "picker": self.picking.picker.as_ref().map(|p| json!({
                 "kind": format!("{:?}", p.kind),
                 "at": p.at,
                 "items": p.shown.iter().take(40).map(|c| &c.title).collect::<Vec<_>>(),

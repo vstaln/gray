@@ -33,7 +33,7 @@ impl Gray {
             .is_some_and(|name| self.sign_in.sign_ins.iter().any(|s| s == name));
         match bare_sign_in && words.next().is_none() {
             true => Some(Route::Window(Act::Tab(Tab::Accounts))),
-            false => route(line, &self.commands, &self.prefs),
+            false => route(line, &self.picking.commands, &self.prefs),
         }
     }
 }

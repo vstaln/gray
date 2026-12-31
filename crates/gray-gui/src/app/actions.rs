@@ -379,9 +379,9 @@ impl Gray {
             return self.stop_subagents(runs, cx);
         }
         let mut split = self.split.take();
-        let retry_turn = self.picker.as_ref().and_then(|p| p.retry_turn);
-        let picked = self.picker.as_ref().map(|p| p.kind);
-        if let Some(picker) = self.picker.take() {
+        let retry_turn = self.picking.picker.as_ref().and_then(|p| p.retry_turn);
+        let picked = self.picking.picker.as_ref().map(|p| p.kind);
+        if let Some(picker) = self.picking.picker.take() {
             if picker.kind == Kinds::Slash {
                 self.fill("", window, cx);
             }

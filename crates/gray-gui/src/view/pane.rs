@@ -375,7 +375,7 @@ impl Gray {
 
     pub fn choices_list(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ink = ink(cx);
-        let picker = self.picker.as_ref()?;
+        let picker = self.picking.picker.as_ref()?;
         if self.join_ready() {
             return None;
         }
@@ -414,7 +414,7 @@ impl Gray {
                 Kinds::Branches if !self.branches_loaded() => "Loading branches…".into(),
                 Kinds::Models if self.search.read(cx).value().trim().is_empty() => NO_MODEL.into(),
                 Kinds::Accounts if self.accounts.loading => "Loading accounts…".into(),
-                Kinds::Bindable | Kinds::Placeable if self.commands.is_empty() => {
+                Kinds::Bindable | Kinds::Placeable if self.picking.commands.is_empty() => {
                     "Start a chat to use slash commands".into()
                 }
                 _ if picker.seek.is_some() => return None,
@@ -689,7 +689,7 @@ impl Gray {
         ink: &Ink,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let picker = self.picker.as_ref()?;
+        let picker = self.picking.picker.as_ref()?;
         if !self.near || self.at != side {
             return None;
         }

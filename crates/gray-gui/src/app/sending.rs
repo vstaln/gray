@@ -31,8 +31,13 @@ impl Gray {
     }
 
     pub fn fill(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.picker.as_ref().is_some_and(|p| p.kind.inline()) {
-            self.picker = None;
+        if self
+            .picking
+            .picker
+            .as_ref()
+            .is_some_and(|p| p.kind.inline())
+        {
+            self.picking.picker = None;
         }
         self.talks[self.at].composer.update(cx, |c, cx| {
             c.set_value(text.to_string(), window, cx);
@@ -218,7 +223,7 @@ impl Gray {
         });
         self.conv_mut().warned = held;
         if held.is_some() {
-            self.picker = None;
+            self.picking.picker = None;
             cx.notify();
         }
         held.is_some()
@@ -287,7 +292,7 @@ impl Gray {
                 && !(p.slash_cmd.is_none() && exact && p.at == 0)
                 && !(p.slash_cmd.is_some() && arg_empty && p.at == 0)
         };
-        if self.picker.as_ref().is_some_and(choosing) && self.accept(window, cx) {
+        if self.picking.picker.as_ref().is_some_and(choosing) && self.accept(window, cx) {
             return;
         }
         let text = self.talks[self.at]
@@ -325,7 +330,7 @@ impl Gray {
                         return;
                     }
                 }
-                self.picker = None;
+                self.picking.picker = None;
                 self.fill("", window, cx);
                 match route {
                     Route::Window(act) => return self.act(act, window, cx),
@@ -760,7 +765,7 @@ impl Gray {
             .next()
             .unwrap_or_default();
         let inline = if let Some((slash_cmd, query)) = slash::input(&value, cursor) {
-            if self.commands.is_empty() && !self.cataloguing {
+            if self.picking.commands.is_empty() && !self.cataloguing {
                 self.load_catalog(cx);
             }
             match slash_cmd {
@@ -778,13 +783,18 @@ impl Gray {
                 .map(|path| (Kinds::Files, None, path.to_string(), token))
         };
         let Some((kind, slash_cmd, query, key)) =
-            inline.filter(|(_, _, _, k)| self.dismissed != *k)
+            inline.filter(|(_, _, _, k)| self.picking.dismissed != *k)
         else {
-            if self.picker.as_ref().is_some_and(|p| p.kind.inline()) {
-                self.picker = None;
+            if self
+                .picking
+                .picker
+                .as_ref()
+                .is_some_and(|p| p.kind.inline())
+            {
+                self.picking.picker = None;
             }
             if value.is_empty() || (!value.starts_with('/') && token.is_empty()) {
-                self.dismissed.clear();
+                self.picking.dismissed.clear();
             }
             self.sync(cx);
             return;
@@ -794,6 +804,7 @@ impl Gray {
             self.load_files(cx);
         }
         if self
+            .picking
             .picker
             .as_ref()
             .is_none_or(|p| p.kind != kind || p.slash_cmd != slash_cmd)
@@ -802,7 +813,7 @@ impl Gray {
                 Kinds::Slash => self.slash_choices(slash_cmd.as_deref()),
                 _ => self.choices(kind, cx),
             };
-            self.picker = Some(Picker {
+            self.picking.picker = Some(Picker {
                 retry_turn: None,
                 kind,
                 slash_cmd,
@@ -855,6 +866,7 @@ impl Gray {
 
     pub fn complete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let slash = self
+            .picking
             .picker
             .as_ref()
             .filter(|p| p.kind == Kinds::Slash)
@@ -863,12 +875,12 @@ impl Gray {
                 matches!(c.act, Act::Slash(_))
                     || c.title
                         .strip_prefix('/')
-                        .is_some_and(|n| self.command_args.contains_key(&n.to_lowercase()))
+                        .is_some_and(|n| self.picking.command_args.contains_key(&n.to_lowercase()))
             })
             .map(|c| c.title.clone());
         match slash {
             Some(title) => {
-                self.picker = None;
+                self.picking.picker = None;
                 self.fill(&format!("{title} "), window, cx);
                 self.typed(window, cx);
             }
