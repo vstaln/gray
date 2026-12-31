@@ -2025,7 +2025,8 @@ impl Gray {
                             "Show side panel"
                         })
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.act(Act::Pane(pane), window, cx)
+                            let act = if open { Act::Unpane } else { Act::Pane(pane) };
+                            this.act(act, window, cx)
                         }))
                         .child(
                             h_flex()
@@ -6425,7 +6426,15 @@ impl Gray {
                         .into_iter()
                         .take(shown)
                     }))
-                    .child(self.icon_button("close-pane", GIcon::Close, "Close", Act::Unpane, cx)),
+                    .when(!self.prefs.shows("panel"), |s| {
+                        s.child(self.icon_button(
+                            "close-pane",
+                            GIcon::Close,
+                            "Close",
+                            Act::Unpane,
+                            cx,
+                        ))
+                    }),
             )
             .child(body)
             .children(self.commit_bar(id, window, cx))
