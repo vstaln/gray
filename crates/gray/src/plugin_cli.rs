@@ -31,6 +31,14 @@ fn validate_name(name: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn validate_removable_name(name: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !name.is_empty() && !name.contains('/') && !name.contains('\\') && !name.contains(".."),
+        "invalid plugin name"
+    );
+    Ok(())
+}
+
 pub(crate) fn enabled(home: &Path, name: &str, entry: &LockEntry) -> bool {
     let Ok(user) = LockFile::load(&gray_plugin::lock::lock_path(home)) else {
         return false;
@@ -906,7 +914,14 @@ async fn install_spec_body(
             }
         }
     }
-    let r = gray_pkg::ops::install(parsed, gray_pkg::ops::InstallOpts::default()).await?;
+    let r = gray_pkg::ops::install(
+        parsed,
+        gray_pkg::ops::InstallOpts {
+            force,
+            ..Default::default()
+        },
+    )
+    .await?;
     if !r.deps.is_empty() {
         lines.push(format!(
             "auto-installed plugin dependencies: {}",
@@ -1421,7 +1436,7 @@ pub fn list_rows() -> anyhow::Result<Vec<ManagedRow>> {
 
 pub fn remove_managed(name: &str) -> anyhow::Result<()> {
     let home = home()?;
-    validate_name(name)?;
+    validate_removable_name(name)?;
     let name = &installed_name(&load_lock(&home)?, name);
     ensure_installed(&home, name)?;
     let removed = load_lock(&home)?.plugins.contains_key(name);
