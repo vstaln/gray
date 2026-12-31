@@ -111,7 +111,9 @@ impl Owner {
     }
 }
 
-static OWNED: LazyLock<std::sync::Mutex<Option<Vec<(Owner, bool)>>>> =
+type Owned = Vec<(Owner, bool)>;
+
+static OWNED: LazyLock<std::sync::Mutex<Option<Owned>>> =
     LazyLock::new(|| std::sync::Mutex::new(None));
 
 fn owned_list() -> Vec<(Owner, bool)> {
