@@ -314,7 +314,9 @@ fn clamp_auto_grow_vertical_scroll_offset(
     input_height: Pixels,
 ) -> Pixels {
     if mode.is_auto_grow() {
-        scroll_top.clamp((input_height - scroll_height).min(px(0.)), px(0.))
+        let overflow = scroll_height - input_height;
+        let lowest = if overflow < px(1.) { px(0.) } else { -overflow };
+        scroll_top.clamp(lowest, px(0.))
     } else {
         scroll_top
     }
