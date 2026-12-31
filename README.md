@@ -20,6 +20,58 @@
   <img src="assets/desktop-dark.png" width="100%" alt="The Gray desktop app. Gray has added a --json flag to a small Python tool and listed the two files it changed. A panel on the right shows the command it ran to check the result." />
 </picture>
 
+Open a file from Gray's reply to read it beside the conversation, or look at the command Gray ran to check its work.
+
+## In the terminal
+
+<p align="center">
+  <img src="assets/terminal.gif" width="85%" alt="Gray in the terminal. It reads two files, edits them, runs the tool to check the change and reports what it did." />
+</p>
+
+| Command | What it does |
+| --- | --- |
+| `/models` | Switch provider, model or effort. |
+| `/sessions` | Reopen a saved conversation. |
+| `gray -c` | Continue the most recent session in this directory. |
+| `gray -p "summarize this repo"` | Run one prompt and exit. Add `--json` for JSONL. |
+| `gray plugin` | Manage plugins for skills, memory and scheduled jobs. |
+
+Type `/` at the start of a new input to see the available commands. Tab inserts the selected one. To mention a slash command as text, put it in backticks.
+
+## Review the changes
+
+The Changes pane shows which lines Gray added or removed. Stage the files you want to keep and commit them without leaving the window.
+
+<img src="assets/desktop-changes.webp" width="100%" alt="The Changes pane beside a finished chat. It shows the lines added to and removed from two Python files, with controls to stage, discard and commit them." />
+
+## Diagrams and equations
+
+Gray can draw a diagram, typeset an equation and lay out a table in the same reply.
+
+<img src="assets/desktop-reply.webp" width="100%" alt="A reply that explains why there are two high tides a day, with a flow diagram, an equation and a table." />
+
+## Chats side by side
+
+Keep one conversation open for reference while you work in another. Each chat can also have its own tab.
+
+<img src="assets/desktop-split.webp" width="100%" alt="Two conversations in separate panes of the same Gray window." />
+
+## Make it yours
+
+The desktop app comes with 12 themes, each in dark and light. You can write your own or import a color theme from VS Code, and you can change the keys. [Everything you can change](docs/customization.md).
+
+<img src="assets/desktop-themes.webp" width="100%" alt="The same chat in six themes: Catppuccin, Everforest, Rosé Pine, Nord, Gruvbox and Tokyo Night." />
+
+The wallpaper can be a picture or a video of your own.
+
+<img src="assets/desktop-home.webp" width="100%" alt="A new chat in the Gray desktop app, with a black hole behind the message box." />
+
+## Plugins
+
+Memory, web search and subagents are plugins, and they come with a normal install. The [plugin page](https://gray.alignment.id/hub) has more, such as chat apps, scheduled jobs and a sandbox. You can also [write your own](docs/plugins.md) in any language.
+
+<img src="assets/desktop-plugins.webp" width="100%" alt="The Plugins page in the desktop app, with a switch beside each installed plugin." />
+
 ## Install
 
 ### Terminal
@@ -91,26 +143,6 @@ To build from source, run `cargo build --release -p gray` in this repo.
 
 </details>
 
-## In the terminal
-
-<p align="center">
-  <img src="assets/terminal.gif" width="85%" alt="Gray in the terminal. It reads two files, edits them, runs the tool to check the change and reports what it did." />
-</p>
-
-| Command | What it does |
-| --- | --- |
-| `/models` | Switch provider, model or effort. |
-| `/sessions` | Reopen a saved conversation. |
-| `gray -c` | Continue the most recent session in this directory. |
-| `gray -p "summarize this repo"` | Run one prompt and exit. Add `--json` for JSONL. |
-| `gray plugin` | Manage plugins for skills, memory and scheduled jobs. |
-
-Type `/` at the start of a new input to see the available commands. Tab inserts the selected one. To mention a slash command as text, put it in backticks.
-
-## Make it yours
-
-The desktop app comes with 12 themes, each in dark and light. You can write your own or import a color theme from VS Code, and you can change the keys. [Everything you can change](docs/customization.md).
-
 ## Benchmarks
 
 Gray is one Rust program, and when it waits for work it uses very little memory.
@@ -134,10 +166,6 @@ On coding tasks we compare it with Claude Code, using the same model and effort 
 | DeepSWE, 24 runs | GLM-5.3-Flash, high | 13 solved, 226M input tokens | **18 solved**, 319M input tokens |
 
 Claude Code solved more of the DeepSWE tasks, and Gray read 29% fewer tokens. We have since changed Gray's default prompt. On eight other DeepSWE tasks, that took Gray from 16 to 21 solved out of 24, but we have not yet run Claude Code on those. More results and raw data are in [gray-benchmarks](https://github.com/vstaln/gray-benchmarks).
-
-## Plugins
-
-Memory, web search and subagents are plugins, and they come with a normal install. The [plugin page](https://gray.alignment.id/hub) has more, such as chat apps, scheduled jobs and a sandbox. You can also [write your own](docs/plugins.md) in any language.
 
 ## Safety
 
