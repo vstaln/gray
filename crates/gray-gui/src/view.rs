@@ -3017,10 +3017,12 @@ impl Gray {
                     .into_any_element()
             }
             Kind::Text(text) => {
-                let offer = (t + 1 == conv.turns.len() && self.find.is_none())
-                    .then(|| self.offer(side, cx))
-                    .flatten()
-                    .filter(|offer| offer.item == i);
+                let offer = match conv.turns.get(t + 1) {
+                    _ if self.find.is_some() => None,
+                    None => self.offer(side),
+                    Some(next) => conv.turns[t].offer().filter(|offer| next.took(offer)),
+                };
+                let offer = offer.filter(|offer| offer.item == i);
                 let text = offer.as_ref().map_or(text, |offer| &offer.asked);
                 div()
                     .text_size(ink.size(16.))
@@ -5523,21 +5525,16 @@ impl Gray {
         )
     }
 
-    fn offer(&self, side: usize, cx: &App) -> Option<Offer> {
+    fn offer(&self, side: usize) -> Option<Offer> {
         let conv = self.conv_at(side);
-        if conv.running
-            || conv.loading
-            || conv.ask.is_some()
-            || !conv.queued.is_empty()
-            || !self.typed_in(side, cx).is_empty()
-        {
+        if conv.running || conv.loading || conv.ask.is_some() || !conv.queued.is_empty() {
             return None;
         }
         conv.turns.last()?.offer()
     }
 
     fn answers_row(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {
-        let choices = self.offer(side, cx)?.said;
+        let choices = self.offer(side)?.said;
         let list = match choices.iter().all(|said| said.chars().count() < 60) {
             true => h_flex().flex_wrap().gap(px(8.)),
             false => v_flex().gap(px(4.)),

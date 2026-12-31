@@ -82,18 +82,32 @@ impl Gray {
                 Err(e) => complain(format!("The stash could not be read: {e}"), window, cx),
             };
         }
-        if let Err(e) = push(&Entry { text, attachments }) {
-            return complain(format!("The message could not be stashed: {e}"), window, cx);
+        if !self.stash_away(text, attachments, window, cx) {
+            return;
         }
         self.conv_mut().files.clear();
         self.fill("", window, cx);
         self.sync(cx);
+    }
+
+    pub fn stash_away(
+        &mut self,
+        text: String,
+        attachments: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if let Err(e) = push(&Entry { text, attachments }) {
+            complain(format!("The message could not be stashed: {e}"), window, cx);
+            return false;
+        }
         let keys = self.prefs.shortcuts().into_iter().find(|s| s.id == "stash");
         let said = match keys.and_then(|s| s.keys).map(|k| label(&k)) {
             Some(keys) => format!("Stashed. {keys} on an empty box brings it back."),
             None => "Stashed.".into(),
         };
         window.push_notification(Notification::new().message(said), cx);
+        true
     }
 
     pub fn unstash(&mut self, line: &str, window: &mut Window, cx: &mut Context<Self>) {

@@ -80,6 +80,22 @@ fn choice(line: &str) -> Option<&str> {
     rest.strip_prefix(". ").or_else(|| rest.strip_prefix(") "))
 }
 
+fn asks(line: &str) -> bool {
+    let line = line.trim_end_matches(['*', '_', ' ']);
+    if !line.ends_with(':') {
+        return line
+            .split_whitespace()
+            .any(|word| word.trim_end_matches(['*', '_', '"', ')']).ends_with('?'));
+    }
+    let picks = [
+        "answer", "choose", "choice", "choices", "decide", "decision", "option", "options", "pick",
+        "prefer",
+    ];
+    line.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|word| picks.contains(&word))
+}
+
 pub struct Offer {
     pub item: usize,
     pub asked: String,
@@ -102,7 +118,7 @@ fn offered(item: usize, text: &str) -> Option<Offer> {
             },
         }
     };
-    let asks = asked.trim_end_matches(['*', '_', ' ']).ends_with('?');
+    let asks = asks(asked);
     let fits = |said: &String| {
         !said.is_empty()
             && said.chars().count() <= 120
@@ -1339,6 +1355,13 @@ impl Turn {
                 offered(at, text)
             }
             _ => None,
+        }
+    }
+
+    pub fn took(&self, offer: &Offer) -> bool {
+        match self.items.first().map(|item| &item.kind) {
+            Some(Kind::User { text, .. }) => offer.said.iter().any(|said| said == text.trim()),
+            _ => false,
         }
     }
 

@@ -7446,8 +7446,20 @@ impl Gray {
 
     pub fn choose(&mut self, side: usize, said: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.at = side;
+        let draft = self.typed_in(side, cx);
+        if draft.trim().is_empty() {
+            self.fill(said, window, cx);
+            return self.submit(window, cx);
+        }
+        let files = std::mem::take(&mut self.conv_mut().files);
         self.fill(said, window, cx);
         self.submit(window, cx);
+        if self.typed_in(side, cx).is_empty() {
+            self.conv_mut().files = files;
+            self.fill(&draft, window, cx);
+            return self.sync(cx);
+        }
+        self.stash_away(draft, files, window, cx);
     }
 
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
