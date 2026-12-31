@@ -1269,9 +1269,10 @@ async fn run_print_inner(
         if !prompt.is_empty() {
             prompt.push_str("\n\n");
         }
-        prompt.push_str(
-            "No one will answer questions: work until the task is fully done, verify, then reply.",
-        );
+        prompt.push_str(&format!(
+            "No one will answer questions: work until the task is fully done, verify, then reply.\n\nWorking directory: {}",
+            cwd.display()
+        ));
         agent.set_system_prompt(prompt);
     }
     agent.set_idle_cache_warm(false);
