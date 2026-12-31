@@ -18,7 +18,7 @@ use crate::shell::contract::{
 };
 use crate::shell::exit::exit_report;
 use crate::shell::fence::fence;
-use crate::shell::kill::term_then_kill;
+use crate::shell::kill::{stop_foreground, term_then_kill};
 use crate::shell::pump::{MemView, Pump, now_grindmill};
 use crate::shell::spawn::{PluginEnv, spawn};
 use crate::shell::view::{
@@ -372,7 +372,7 @@ fn tool_def(jobs: bool) -> ToolDef {
         return ToolDef::new(
             "bash",
             format!(
-                "Run a non-interactive shell command (no `-i` flags). Calls in one reply run concurrently, so put dependent steps in one command or a later reply; never `sleep` to wait for another call. Each starts in the original directory. `timeout` is in seconds (default {BARE_TIMEOUT_SECS}, max {MAX_TIMEOUT_SECS}): run builds and tests in the foreground with a larger `timeout` if needed; at `timeout` it is stopped with everything it started, so start background servers in their own call with `nohup CMD > /tmp/name.log 2>&1 &`. {VIEW}"
+                "Run a non-interactive shell command (no `-i` flags). Calls in one reply run concurrently, so put dependent steps in one command or a later reply; never `sleep` to wait for another call. Each starts in the original directory. `timeout` is in seconds (default {BARE_TIMEOUT_SECS}, max {MAX_TIMEOUT_SECS}): run builds and tests in the foreground with a larger `timeout` if needed; at `timeout` it is stopped; jobs it started with `&` keep running. Start background servers with `nohup CMD > /tmp/name.log 2>&1 &`. {VIEW}"
             ),
             json!({
                 "type": "object",
@@ -877,20 +877,32 @@ async fn settle_command(
         }
     }
     #[cfg(not(unix))]
-    let detached_group = false;
+    let mut detached_group = false;
 
     let timed_out = matches!(cause, Cause::Timeout);
     let first_line: Option<String> = match cause {
         Cause::Exit => None,
 
         Cause::Timeout | Cause::Detach | Cause::Cancel => {
-            match tokio::try_join!(term_then_kill(target, TERM_KILL_GRACE), async {
+            let stop = async {
+                if timed_out {
+                    stop_foreground(target, TERM_KILL_GRACE).await
+                } else {
+                    term_then_kill(target, TERM_KILL_GRACE)
+                        .await
+                        .map(|()| false)
+                }
+            };
+            match tokio::try_join!(stop, async {
                 child
                     .wait()
                     .await
                     .map_err(|e| format!("failed to wait for command: {e}"))
             }) {
-                Ok(((), st)) => exited = Some(st),
+                Ok((survivors, st)) => {
+                    exited = Some(st);
+                    detached_group = survivors;
+                }
                 Err(e) => {
                     let _ = child.start_kill();
                     abort_pump(pump).await;
@@ -899,7 +911,7 @@ async fn settle_command(
             }
             Some(if timed_out {
                 format!(
-                    "timed out after {}s; it and everything it started were stopped \u{b7} rerun with a larger `timeout` (max {MAX_TIMEOUT_SECS}s) if it needs longer",
+                    "timed out after {}s and was stopped \u{b7} rerun with a larger `timeout` (max {MAX_TIMEOUT_SECS}s) if it needs longer",
                     secs.unwrap_or_default()
                 )
             } else {
