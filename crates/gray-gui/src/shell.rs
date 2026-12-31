@@ -653,7 +653,12 @@ fn gray(words: &[String]) -> Option<(Verb, Vec<String>)> {
     let name = match GROUPS.contains(&first) {
         _ if first == "cron" => "Schedule".into(),
         _ if first == "spill" => {
-            said.clear();
+            if said
+                .first()
+                .is_some_and(|w| matches!(w.as_str(), "head" | "tail" | "slice" | "grep" | "help"))
+            {
+                said.remove(0);
+            }
             "Saved Output".into()
         }
         true if said.first().is_some_and(worded) => {
