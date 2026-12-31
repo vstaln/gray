@@ -5533,6 +5533,44 @@ impl Gray {
         conv.turns.last()?.offer()
     }
 
+    fn suggest_first(&self, side: usize) -> bool {
+        side == 0
+            && !self.starting
+            && self.sessions.is_empty()
+            && self.talks[side].rows.is_empty()
+            && self.conv_at(side).blank()
+    }
+
+    fn suggestions(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        let ideas = [
+            "Explain what is in this folder",
+            "Find and fix a bug in this project",
+            "Make a small web page and open it",
+        ];
+        h_flex()
+            .flex_wrap()
+            .gap(px(8.))
+            .children(ideas.into_iter().enumerate().map(|(i, idea)| {
+                h_flex()
+                    .id(("idea", side * 10 + i))
+                    .min_h(ink.row(30.))
+                    .px(px(12.))
+                    .py(px(5.))
+                    .rounded(ink.round)
+                    .border_1()
+                    .border_color(ink.line)
+                    .bg(ink.frame)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(ink.hover))
+                    .text_size(ink.size(13.))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.at = side;
+                        this.fill(idea, window, cx);
+                    }))
+                    .child(idea)
+            }))
+    }
+
     fn answers_row(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {
         let choices = self.offer(side)?.said;
         let list = match choices.iter().all(|said| said.chars().count() < 60) {
@@ -5627,6 +5665,9 @@ impl Gray {
             let shown = self.prefs.shows(&id);
             if id == "message_box" {
                 dock = dock.children(choices.take());
+                if self.suggest_first(side) {
+                    dock = dock.child(self.suggestions(side, &ink, cx));
+                }
             }
             let piece = match id.as_str() {
                 "widget" if side == 0 && !blank && self.pane != Some("widget") => {
@@ -6965,8 +7006,9 @@ impl Render for Gray {
         self.settle_tabs(window, cx);
         self.settle_ghosts(window, cx);
         let bare = self.uncovered();
+        let first = self.starting && self.talks.first().is_some_and(|talk| talk.rows.is_empty());
         let page = self.home && self.settings.is_none() && self.pages.open.is_some();
-        let art = (bare || !page && self.prefs.art_in_chats())
+        let art = (!first && (bare || !page && self.prefs.art_in_chats()))
             .then(|| self.backdrop(0, bare, cx))
             .flatten();
         let art = match self.dimming() {

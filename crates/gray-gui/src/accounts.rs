@@ -39,6 +39,13 @@ pub struct Accounts {
 }
 
 impl Accounts {
+    pub fn signed_in(&self, name: &str) -> bool {
+        self.list.iter().any(|p| {
+            crate::plugins::covers(owner(p), name)
+                && rows(&p["accounts"]).any(|a| a["signed_out"] != true)
+        })
+    }
+
     pub fn none(&self) -> bool {
         self.list
             .iter()

@@ -705,6 +705,8 @@ pub struct Gray {
     pub spend: Spend,
     pub joining: Option<Joining>,
     pub starting: bool,
+    pub first_send: bool,
+    pub start_more: bool,
     pub signing: Option<String>,
     pub wanted_lane: Option<String>,
     pub fallbacks: Fallbacks,
@@ -1295,6 +1297,8 @@ impl Gray {
             titles: HashMap::new(),
             trying: None,
             starting: false,
+            first_send: false,
+            start_more: false,
             torn: Vec::new(),
             told: Vec::new(),
             base_keys,
@@ -3962,7 +3966,7 @@ impl Gray {
                 if text.trim_start().starts_with("no provider configured") {
                     self.unconfigured = true;
                     if self.conv().key == key {
-                        self.act(Act::Pick(Kinds::Models), window, cx);
+                        self.need_provider(window, cx);
                     }
                     return;
                 }
@@ -7516,7 +7520,12 @@ impl Gray {
         let key = self.talks[self.at].key;
         let held = self.held_elsewhere(key);
         if self.unconfigured && !held {
-            return self.act(Act::Pick(Kinds::Models), window, cx);
+            let linked =
+                crate::accounts::rows(&self.catalog["providers"]).any(|p| p["connected"] == true);
+            if linked {
+                return self.act(Act::Pick(Kinds::Models), window, cx);
+            }
+            return self.need_provider(window, cx);
         }
         if !held && !self.ensure_engine(key, window, cx) {
             self.sync(cx);
