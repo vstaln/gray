@@ -629,6 +629,7 @@ fn gray(words: &[String]) -> Option<(Verb, Vec<String>)> {
     );
     let worded = |w: &String| w.chars().all(|c| c.is_ascii_alphabetic() || c == '-');
     let name = match GROUPS.contains(&first) {
+        _ if first == "cron" => "Schedule".into(),
         true if said.first().is_some_and(worded) => title(&format!("{first} {}", said.remove(0))),
         true => title(first),
         false => title(&format!("gray {first}")),

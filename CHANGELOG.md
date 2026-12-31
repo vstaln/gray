@@ -26,6 +26,7 @@
 - **Web links in replies open in the side pane** of the desktop app when Chrome, Chromium, Edge or Brave is installed. Settings can send them to your own browser instead.
 - **Choose what the desktop app's browser pane searches with:** DuckDuckGo, Google or Bing.
 - **Context size is a slider** in the desktop app. Click the context meter to set how much a chat holds before it is compacted.
+- **One Background line under the message box** in the desktop app shows the subagents and commands that are running now, and goes away when they end. Click it for a panel with each one, what it is doing and a Stop button.
 - **Go through your messages in a chat** in the desktop app. The line above it names the message you are reading the reply to, with buttons for the previous and next one.
 - **Snooze a chat in the desktop app** until later today, tomorrow or next week.
 - **Set a half-written message aside with Ctrl+S** and bring it back later, even after a restart.

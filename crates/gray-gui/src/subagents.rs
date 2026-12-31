@@ -3,8 +3,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use gpui_kit::component::WindowExt;
+use gpui_kit::component::button::Button;
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{Icon, h_flex};
+use gpui_kit::component::{Disableable, Sizable, h_flex, v_flex};
 use gpui_kit::*;
 use serde_json::{Value, json};
 
@@ -13,10 +14,9 @@ use crate::follow::{self, Relay};
 use crate::grid::Way;
 use crate::icons::GIcon;
 use crate::model::{self, text_of};
-use crate::motion;
 use crate::prefs::gray_home;
 use crate::remote::{self, Problem};
-use crate::theme::{ink, px};
+use crate::theme::{Ink, px};
 use crate::{brands, link, plugins, view};
 
 pub const PLUGIN: &str = "subagents";
@@ -116,7 +116,7 @@ impl Subagent {
         brands::model("", &self.model, "")
     }
 
-    fn short_model(&self) -> String {
+    pub(crate) fn short_model(&self) -> String {
         let model = self.model.split(" ctx ").next().unwrap_or_default();
         model.to_string()
     }
@@ -489,49 +489,86 @@ impl Gray {
         true
     }
 
-    pub fn subagent_line(&self, side: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub fn at_work(&self, conv: &Conv) -> Vec<&Subagent> {
         if !crate::plugins::owned(crate::plugins::Owner::Subagents) {
-            return None;
+            return Vec::new();
         }
-        let ink = ink(cx);
-        let mine = self.subagents(self.conv_at(side));
-        if mine.is_empty() {
-            return None;
+        let mine = self.subagents(conv).into_iter();
+        mine.filter(|s| s.running).collect()
+    }
+
+    pub fn finished(&self, conv: &Conv) -> usize {
+        if !crate::plugins::owned(crate::plugins::Owner::Subagents) {
+            return 0;
         }
-        let running: Vec<_> = mine.iter().filter(|s| s.running).collect();
-        let busy = running.len();
-        let said = match busy {
-            0 => format!("{} done", counted(mine.len())),
-            _ => {
-                let first = running[0];
-                let model = first.short_model();
-                let name = match model.is_empty() {
-                    true => first.name.clone(),
-                    false => format!("{} · {}", first.name, model),
-                };
-                match busy {
-                    1 => name,
-                    _ => format!("{name} +{} more", busy - 1),
-                }
-            }
-        };
-        let mut line = h_flex()
-            .id(("subagents", side))
-            .flex_none()
-            .gap(px(8.))
-            .cursor_pointer()
-            .hover(|s| s.text_color(ink.text))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.at = side;
-                this.act(Act::Pick(Kinds::Subagents), window, cx)
-            }));
-        if busy > 0 {
-            line = line.child(view::spinner(ink.mute));
-        }
-        line = line
-            .child(div().min_w_0().truncate().child(said))
-            .child(Icon::new(GIcon::ChevronRight).size(px(12.)));
-        Some(motion::risen(("subagents-in", side), line, ink.moves).into_any_element())
+        let mine = self.subagents(conv).into_iter();
+        mine.filter(|s| !s.running).count()
+    }
+
+    pub fn working_rows(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mine = self.at_work(self.conv_at(side));
+        let rows = mine.into_iter().enumerate().map(|(at, sub)| {
+            let (open, stop) = (sub.run.clone(), sub.run.clone());
+            let asked = self.stopping.get(&sub.run);
+            let going = matches!(asked, Some(None));
+            let refused = asked.and_then(Clone::clone);
+            let doing = refused.clone().unwrap_or_else(|| sub.live_activity());
+            let about = [sub.short_model(), sub.time.clone()];
+            let about: Vec<_> = about.into_iter().filter(|s| !s.is_empty()).collect();
+            h_flex()
+                .id(("working", at))
+                .flex_none()
+                .gap(px(10.))
+                .px(px(12.))
+                .py(ink.gap(10.))
+                .bg(ink.code)
+                .rounded(ink.round)
+                .cursor_pointer()
+                .hover(|s| s.bg(ink.hover))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.at = side;
+                    this.act(Act::Subagent(open.clone()), window, cx)
+                }))
+                .child(view::spinner(ink.mute))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            h_flex()
+                                .gap(px(10.))
+                                .child(div().min_w_0().truncate().child(sub.name.clone()))
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .text_color(ink.mute)
+                                        .child(about.join(", ")),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(ink.size(13.))
+                                .text_color(if refused.is_some() { ink.del } else { ink.mute })
+                                .child(doing),
+                        ),
+                )
+                .child(
+                    Button::new(("stop-working", at))
+                        .outline()
+                        .small()
+                        .flex_none()
+                        .rounded(ink.round)
+                        .label(if going { "Stopping" } else { "Stop" })
+                        .disabled(going)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.stop_subagents(vec![stop.clone()], cx)
+                        })),
+                )
+                .into_any_element()
+        });
+        rows.collect()
     }
 
     pub fn open_subagent(&mut self, run: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -802,7 +839,7 @@ fn place(cwd: &Path) -> PathBuf {
     }
 }
 
-fn counted(count: usize) -> String {
+pub(crate) fn counted(count: usize) -> String {
     match count {
         1 => "1 subagent".into(),
         _ => format!("{count} subagents"),

@@ -5682,7 +5682,6 @@ impl Gray {
             .filter(|id| self.prefs.shows(id))
             .filter_map(|id| match id.as_str() {
                 "worktree" => self.worktree_line(side),
-                "subagents" => self.subagent_line(side, cx),
                 "jobs" => self.jobs_line(side, &ink, cx),
                 _ => None,
             })
@@ -6472,7 +6471,7 @@ impl Gray {
                 "live" => ("live", "Live"),
                 "file" if self.viewed.is_some() => ("file", "File"),
                 "browser" => ("browser", "Browser"),
-                "jobs" if id == "jobs" => ("jobs", "Jobs"),
+                "jobs" if id == "jobs" => ("jobs", "Background"),
                 "widget" if self.widget.is_some() => ("widget", "Widget"),
                 _ => {
                     if let Some(page) = added.iter().find(|p| p.id == tab) {
