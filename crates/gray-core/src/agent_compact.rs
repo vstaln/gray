@@ -519,6 +519,22 @@ pub(crate) fn needs_pre_turn_compact(
 }
 
 impl Agent {
+    pub(crate) fn compaction_backed_off(&self) -> bool {
+        let growth = self.compact_reserve.unwrap_or(COMPACT_RESERVE_TOKENS);
+        self.compact_failed_at
+            .is_some_and(|at| self.estimate_tokens() < at.saturating_add(growth))
+    }
+
+    pub(crate) fn compaction_due(&self) -> bool {
+        !self.compaction_backed_off()
+            && needs_pre_turn_compact(
+                self.estimate_tokens(),
+                self.context_window,
+                self.compact_reserve,
+                self.compact_ceiling,
+            )
+    }
+
     pub(crate) fn media_pressure(&self) -> MediaPressure {
         if !crate::compact::media_over_budget(&self.messages) {
             return MediaPressure::Clear;

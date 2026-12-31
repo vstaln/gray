@@ -35,14 +35,7 @@ impl HeldSummary {
             return Some("model");
         }
         let threshold = compaction_threshold(agent)?;
-        let keep = crate::agent_compact::retained_message_budget(
-            agent.compact_keep,
-            agent.context_window,
-            agent.compact_reserve,
-            agent.compact_ceiling,
-        );
-        let tail_limit = keep.saturating_mul(2).max(30_000).min(threshold / 4);
-        (crate::agent_compact::est_tokens(&agent.messages[self.covered..]) > tail_limit)
+        (crate::agent_compact::est_tokens(&agent.messages[self.covered..]) > threshold / 2)
             .then_some("tail")
     }
 }

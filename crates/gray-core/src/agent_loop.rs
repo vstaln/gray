@@ -963,13 +963,7 @@ impl Agent {
                         self.compact_ceiling,
                     )
                 {
-                    let growth = self
-                        .compact_reserve
-                        .unwrap_or(crate::agent_compact::COMPACT_RESERVE_TOKENS);
-                    if self
-                        .compact_failed_at
-                        .is_some_and(|at| self.estimate_tokens() < at.saturating_add(growth))
-                    {
+                    if self.compaction_backed_off() {
                         break;
                     }
                     let before = (self.estimate_tokens(), self.messages.len());
@@ -998,7 +992,10 @@ impl Agent {
                             jobs_note_due = true;
                             continue;
                         }
-                        Ok(false) => break,
+                        Ok(false) => {
+                            self.compact_failed_at = Some(self.estimate_tokens());
+                            break;
+                        }
                         Err(e) => {
                             if matches!(e.class(), CoreError::Cancelled | CoreError::Auth(_)) {
                                 self.emit_turn_end(&billed).await;
@@ -1335,6 +1332,17 @@ impl Agent {
                             if steered || self.max_steps.is_some_and(|m| self.steps_completed >= m)
                             {
                                 continue 'turn;
+                            }
+                            if drafts.is_empty() {
+                                if self.compaction_due() {
+                                    log::info!(
+                                        target: "gray_agent",
+                                        "compaction: due inside the agent's own run at {}",
+                                        self.estimate_tokens()
+                                    );
+                                    continue 'turn;
+                                }
+                                self.maybe_start_background_compaction();
                             }
                         }
                         Ok(StreamEvent::ToolCallDelta {
@@ -1719,7 +1727,7 @@ impl Agent {
                 }
                 let before = (self.estimate_tokens(), self.messages.len());
                 emit!(AgentEvent::Compacting);
-                if let Ok(true) = self.try_compact_budgeted().await {
+                if let Ok(true) = self.try_compact_pre_turn().await {
                     emit!(AgentEvent::compacted(
                         before.0,
                         self.estimate_tokens(),
