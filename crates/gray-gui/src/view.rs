@@ -46,7 +46,8 @@ use crate::lens;
 use crate::math;
 use crate::mermaid;
 use crate::model::{
-    self, Item, Kind, Level, Picture, READS, Report, Row, SEARCHES, Tally, Tool, ago, text_of, took,
+    self, Item, Kind, Level, Offer, Picture, READS, Report, Row, SEARCHES, Tally, Tool, ago,
+    text_of, took,
 };
 use crate::named;
 use crate::pages;
@@ -3015,11 +3016,18 @@ impl Gray {
                 self.asked(side, id("asked"), text, shown, Some(tools), lit, ink, cx)
                     .into_any_element()
             }
-            Kind::Text(text) => div()
-                .text_size(ink.size(16.))
-                .line_height(ink.size(27.))
-                .child(reply(id("text"), text, &conv.cwd, cx))
-                .into_any_element(),
+            Kind::Text(text) => {
+                let offer = (t + 1 == conv.turns.len() && self.find.is_none())
+                    .then(|| self.offer(side, cx))
+                    .flatten()
+                    .filter(|offer| offer.item == i);
+                let text = offer.as_ref().map_or(text, |offer| &offer.asked);
+                div()
+                    .text_size(ink.size(16.))
+                    .line_height(ink.size(27.))
+                    .child(reply(id("text"), text, &conv.cwd, cx))
+                    .into_any_element()
+            }
             Kind::Compacted(shrunk) => {
                 let open = self.unfolded(side, t, i);
                 let opens = !shrunk.summary.is_empty();
@@ -5515,7 +5523,7 @@ impl Gray {
         )
     }
 
-    fn answers_row(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {
+    fn offer(&self, side: usize, cx: &App) -> Option<Offer> {
         let conv = self.conv_at(side);
         if conv.running
             || conv.loading
@@ -5525,10 +5533,11 @@ impl Gray {
         {
             return None;
         }
-        let choices = conv.turns.last()?.choices();
-        if choices.is_empty() {
-            return None;
-        }
+        conv.turns.last()?.offer()
+    }
+
+    fn answers_row(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {
+        let choices = self.offer(side, cx)?.said;
         let list = match choices.iter().all(|said| said.chars().count() < 60) {
             true => h_flex().flex_wrap().gap(px(8.)),
             false => v_flex().gap(px(4.)),

@@ -80,18 +80,25 @@ fn choice(line: &str) -> Option<&str> {
     rest.strip_prefix(". ").or_else(|| rest.strip_prefix(") "))
 }
 
-fn offered(text: &str) -> Vec<String> {
-    let mut lines = text.lines().rev().map(str::trim_end);
+pub struct Offer {
+    pub item: usize,
+    pub asked: String,
+    pub said: Vec<String>,
+}
+
+fn offered(item: usize, text: &str) -> Option<Offer> {
+    let all: Vec<&str> = text.lines().collect();
+    let mut lines = all.iter().enumerate().rev();
     let mut found = Vec::new();
-    let asked = loop {
-        match lines.next() {
-            None => return Vec::new(),
-            Some("") => continue,
-            Some(line) => match choice(line) {
+    let (last, asked) = loop {
+        let (at, line) = lines.next()?;
+        match line.trim_end() {
+            "" => continue,
+            line => match choice(line) {
                 Some(said) => {
                     found.push(said.replace("**", "").replace('`', "").trim().to_string())
                 }
-                None => break line,
+                None => break (at, line),
             },
         }
     };
@@ -103,10 +110,14 @@ fn offered(text: &str) -> Vec<String> {
             && !said.starts_with(['/', '!', '@', '$'])
     };
     if !asks || !(2..=6).contains(&found.len()) || !found.iter().all(fits) {
-        return Vec::new();
+        return None;
     }
     found.reverse();
-    found
+    Some(Offer {
+        item,
+        asked: all[..=last].join("\n"),
+        said: found,
+    })
 }
 
 pub struct Report {
@@ -1316,18 +1327,18 @@ impl Turn {
         })
     }
 
-    pub fn choices(&self) -> Vec<String> {
+    pub fn offer(&self) -> Option<Offer> {
         let aside = |kind: &&Kind| match kind {
             Kind::Compacted(_) => true,
             Kind::Notice { level, .. } => !matches!(level, Level::Error),
             _ => false,
         };
-        let mut kinds = self.items.iter().rev().map(|item| &item.kind);
-        match kinds.find(|kind| !aside(kind)) {
-            Some(Kind::Text(text)) if !(self.running || self.interrupted || self.failed) => {
-                offered(text)
+        let mut kinds = self.items.iter().map(|item| &item.kind).enumerate().rev();
+        match kinds.find(|(_, kind)| !aside(kind))? {
+            (at, Kind::Text(text)) if !(self.running || self.interrupted || self.failed) => {
+                offered(at, text)
             }
-            _ => Vec::new(),
+            _ => None,
         }
     }
 
