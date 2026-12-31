@@ -329,6 +329,7 @@ same JSON.
 | `sidebar` | a folded section under the chat list | none, home folder |
 | `pane` | a tab in the side pane | those of the chat |
 | `welcome` | under the message box of an empty chat | those of the chat |
+| `window` | a small window of its own | none, home folder |
 | `reply` | one line under the last finished reply: `about` and `actions` | those of the chat |
 
 "Those of the chat" means that `GRAY_SESSION_ID` is set, once the chat has one,
@@ -338,6 +339,11 @@ or when an old chat is opened. The others run only while they can be seen. One
 that fails, hangs or prints something else shows nothing. Only a `pane` tab says
 so, because you opened it yourself. `badge`, `notice` and `seen` belong to
 sidebar pages.
+
+A `window` page opens by itself when it answers `"show": true` and closes when it
+answers without it. It is asked every 3 seconds while open and every 10 seconds
+otherwise. If the person closes the window, it stays closed until the page has
+stopped showing and starts again. It closes with the app.
 
 `"message": 3` on a row or an action jumps to your third message in the chat.
 
