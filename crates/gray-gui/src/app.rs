@@ -40,7 +40,7 @@ use crate::names;
 use crate::pages::{self, Pages};
 use crate::parcel;
 use crate::paste::PasteInline;
-use crate::plugins::{self, Field, Plugin};
+use crate::plugins::{self, Field, Owner, Plugin};
 use crate::prefs::{self, COMMANDS, Prefs, Shortcut, ZOOM};
 use crate::recall::{self, Recall};
 use crate::remote::{self, Cure};
@@ -379,7 +379,6 @@ pub struct Conv {
     pub usage: Usage,
     pub pending_pick: Option<String>,
     pending_pick_id: Option<u64>,
-    switch_confirmed: Option<bool>,
     pub warned: Option<Resend>,
     pub compacting: Option<u64>,
     pub statuses: Vec<(String, String)>,
@@ -706,6 +705,8 @@ pub struct Gray {
     pub spend: Spend,
     pub joining: Option<Joining>,
     pub starting: bool,
+    pub first_send: bool,
+    pub start_more: bool,
     pub signing: Option<String>,
     pub wanted_lane: Option<String>,
     pub fallbacks: Fallbacks,
@@ -935,7 +936,7 @@ fn kept(id: &str) -> bool {
 
 impl Gray {
     pub fn intro_active(&self) -> bool {
-        if !self.play_intro || self.intro_done {
+        if !self.play_intro || self.intro_done || !plugins::owned(Owner::Intro) {
             return false;
         }
         self.intro_started
@@ -1150,6 +1151,7 @@ impl Gray {
             drafts.insert(slot, json!(joined));
         }
         let unread = strings(kept.get("unread").unwrap_or(&Value::Null));
+        let intro = plugins::owned(Owner::Intro) && crate::basics::on("intro", true);
         let mut this = Self {
             convs: Vec::new(),
             talks,
@@ -1160,9 +1162,9 @@ impl Gray {
             pointed: None,
             at: 0,
             home: false,
-            play_intro: crate::basics::on("intro", true),
-            intro_started: crate::basics::on("intro", true).then(Instant::now),
-            intro_done: !crate::basics::on("intro", true),
+            play_intro: intro,
+            intro_started: intro.then(Instant::now),
+            intro_done: !intro,
             departed: None,
             toggled: None,
             switched: Default::default(),
@@ -1296,6 +1298,8 @@ impl Gray {
             titles: HashMap::new(),
             trying: None,
             starting: false,
+            first_send: false,
+            start_more: false,
             torn: Vec::new(),
             told: Vec::new(),
             base_keys,
@@ -1892,6 +1896,8 @@ impl Gray {
         {
             complain(new, window, cx);
         }
+        plugins::refresh_owned();
+        self.close_owned(window, cx);
         let broken = icons::reload(cx);
         for name in broken.iter().filter(|b| !self.broken.contains(b)) {
             complain(
@@ -1927,6 +1933,60 @@ impl Gray {
         self.side_list.remeasure();
         self.sync(cx);
         cx.refresh_windows();
+    }
+
+    fn close_owned(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !plugins::owned(Owner::Spend) && self.settings == Some(Tab::Spend) {
+            self.settings = None;
+        }
+        if !plugins::owned(Owner::Themes) {
+            self.studio = None;
+        }
+        if !plugins::owned(Owner::Browser) && self.pane == Some("browser") {
+            self.pane = None;
+            self.unfollow(true);
+        }
+        if !self.prefs.limits_shown() {
+            self.limits = None;
+        }
+        if !self.prefs.shows("snooze") {
+            self.show_snoozed = false;
+        }
+        if !self.prefs.shows("inbox") && self.home && !self.boxed {
+            self.home = false;
+        }
+        if !plugins::owned(Owner::Subagents) {
+            self.inspector = None;
+            if self
+                .picker
+                .as_ref()
+                .is_some_and(|p| p.kind == Kinds::Subagents)
+            {
+                self.picker = None;
+            }
+            let sides: Vec<usize> = self
+                .grid
+                .slots()
+                .filter(|s| *s != 0 && self.subagent(self.conv_at(*s)).is_some())
+                .collect();
+            for side in sides {
+                self.close_side(side, window, cx);
+            }
+        }
+        if !self.prefs.shows("machines") {
+            let far: Vec<usize> = self
+                .grid
+                .slots()
+                .filter(|s| remote::far(&self.conv_at(*s).cwd))
+                .collect();
+            for side in far {
+                if side == 0 {
+                    self.open_blank(0, home(), window, cx);
+                } else {
+                    self.close_side(side, window, cx);
+                }
+            }
+        }
     }
 
     fn replug(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2310,6 +2370,9 @@ impl Gray {
     }
 
     pub fn run(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.prefs.allowed(id) {
+            return;
+        }
         if let Some(name) = id.strip_prefix('/') {
             self.settings = None;
             return self.act(Act::Slash(name.into()), window, cx);
@@ -3846,13 +3909,19 @@ impl Gray {
                 matches!(&i.kind, Kind::Notice { level: Level::Warn, text } if text.starts_with("Retrying (attempt"))
             });
         }
+        if !matches!(
+            kind.as_str(),
+            "statuses" | "hello" | "usage" | "cache" | "result" | "ghost"
+        ) && let Some(turn) = conv.turns.last_mut()
+        {
+            turn.heard = model::now();
+        }
         match kind.as_str() {
             "compacting" => match conv.turns.last_mut().filter(|t| t.running) {
                 Some(turn) => turn.compacting = true,
                 None => conv.compacting = Some(model::now()),
             },
             "turn_start" => {
-                conv.switch_confirmed = None;
                 conv.ghost = None;
                 conv.begin(&row);
                 moves = true;
@@ -3964,7 +4033,7 @@ impl Gray {
                 if text.trim_start().starts_with("no provider configured") {
                     self.unconfigured = true;
                     if self.conv().key == key {
-                        self.act(Act::Pick(Kinds::Models), window, cx);
+                        self.need_provider(window, cx);
                     }
                     return;
                 }
@@ -4195,9 +4264,6 @@ impl Gray {
                         }
                         if picked {
                             conv.pending_pick = None;
-                            if !ok {
-                                conv.switch_confirmed = None;
-                            }
                         }
                         if let (Some(side), Some(at)) = (side, retry)
                             && side == self.at
@@ -4965,28 +5031,10 @@ impl Gray {
                 Act::Tab(Tab::Accounts),
             ),
             choice(
-                GIcon::Chart,
-                "/spend",
-                "What your chats used",
-                Act::Tab(Tab::Spend),
-            ),
-            choice(
-                GIcon::Chart,
-                "/limits",
-                "Subscription use",
-                Act::Run("limits"),
-            ),
-            choice(
                 GIcon::Effort,
                 "/effort",
                 "Change effort",
                 Act::Run("effort"),
-            ),
-            choice(
-                GIcon::ExternalLink,
-                "/machines",
-                "Open another machine",
-                Act::Pick(Kinds::Machines),
             ),
             choice(GIcon::Search, "/find", "Find in chat", Act::Run("find")),
             choice(
@@ -4997,6 +5045,31 @@ impl Gray {
             ),
             choice(GIcon::Close, "/quit", "Quit Gray", Act::Run("quit")),
         ];
+        let mut extras: Vec<Choice> = extras.into_iter().collect();
+        if plugins::owned(Owner::Spend) {
+            extras.push(choice(
+                GIcon::Chart,
+                "/spend",
+                "What your chats used",
+                Act::Tab(Tab::Spend),
+            ));
+        }
+        if self.prefs.limits_shown() {
+            extras.push(choice(
+                GIcon::Chart,
+                "/limits",
+                "Subscription use",
+                Act::Run("limits"),
+            ));
+        }
+        if self.prefs.shows("machines") {
+            extras.push(choice(
+                GIcon::ExternalLink,
+                "/machines",
+                "Open another machine",
+                Act::Pick(Kinds::Machines),
+            ));
+        }
         for extra in extras {
             if !out.iter().any(|c| c.title == extra.title) {
                 out.push(extra);
@@ -5326,6 +5399,7 @@ impl Gray {
                 out.extend(
                     views::at(Place::Pane)
                         .filter(|v| v.id != "widget" || self.widget.is_some())
+                        .filter(|v| v.id != "browser" || plugins::owned(Owner::Browser))
                         .map(|v| {
                             let plugin = plugins::widget_name().filter(|_| v.id == "widget");
                             let detail = plugin.unwrap_or_default();
@@ -5368,7 +5442,7 @@ impl Gray {
                 }));
                 let own = COMMANDS
                     .iter()
-                    .zip(&shortcuts)
+                    .filter_map(|c| Some((c, shortcuts.iter().find(|s| s.id == c.id)?)))
                     .filter(|(c, _)| match c.id {
                         "search" | "next" | "previous" => false,
                         "effort" => self.tunes(self.conv()),
@@ -5870,10 +5944,6 @@ impl Gray {
                         if stale {
                             return;
                         }
-                        if let Some(conv) = this.by_key(key) {
-                            let lapsed = conv.usage.cache_lapsed();
-                            conv.switch_confirmed = Some(lapsed);
-                        }
                         this.apply_model_part(key, act, retry_turn, window, cx);
                     });
                     true
@@ -5948,7 +6018,6 @@ impl Gray {
             if let Some(conv) = self.by_key(key) {
                 conv.pending_pick = None;
                 conv.pending_pick_id = None;
-                conv.switch_confirmed = None;
             }
             return;
         }
@@ -6356,6 +6425,11 @@ impl Gray {
     }
 
     pub fn open_picker(&mut self, kind: Kinds, window: &mut Window, cx: &mut Context<Self>) {
+        match kind {
+            Kinds::Subagents if !plugins::owned(Owner::Subagents) => return,
+            Kinds::Machines | Kinds::Roam if !self.prefs.shows("machines") => return,
+            _ => {}
+        }
         if self.picker.as_ref().is_some_and(|p| p.kind == kind) {
             return self.dismiss(window, cx);
         }
@@ -6501,7 +6575,8 @@ impl Gray {
         }
         let key = self.talks[self.at].key;
         match act {
-            Act::Home => self.go_home(window, cx),
+            Act::Home if self.prefs.shows("inbox") => self.go_home(window, cx),
+            Act::Home => {}
             Act::Show(key) => match self.known(key).map(|c| c.session.clone()) {
                 Some(Some(id)) => return self.act(Act::Open(id), window, cx),
                 Some(None) => match self.side_of(key) {
@@ -6520,6 +6595,9 @@ impl Gray {
                 }
             },
             Act::Pane(id) => {
+                if id == "browser" && !plugins::owned(Owner::Browser) {
+                    return;
+                }
                 let mut open = !self.home && self.settings.is_none() && self.pane == Some(id);
                 if id == "jobs" {
                     open &= self.jobs_side == self.at;
@@ -6538,6 +6616,9 @@ impl Gray {
                 }
             }
             Act::Visit(url) => {
+                if !plugins::owned(Owner::Browser) {
+                    return cx.open_url(&url);
+                }
                 self.home = false;
                 self.settings = None;
                 self.pane = Some("browser");
@@ -6642,6 +6723,7 @@ impl Gray {
                 return self.open_picker(Kinds::Split, window, cx);
             }
             Act::Leave(side) => self.close_side(side, window, cx),
+            Act::Subagent(_) if !plugins::owned(Owner::Subagents) => {}
             Act::Subagent(run)
                 if picked == Some(Kinds::Subagents)
                     && self.subagents.iter().any(|s| s.running && s.run == run) =>
@@ -6774,6 +6856,8 @@ impl Gray {
             Act::Repo(top) => self.repo_picked(top, cx),
             Act::AddFolder(folder) => self.set_folder(folder, true, window, cx),
             Act::DropFolder(folder) => self.set_folder(folder, false, window, cx),
+            Act::Machine(_) | Act::RunOn(_) | Act::Roam(..) | Act::Mend(..)
+                if !self.prefs.shows("machines") => {}
             Act::Machine(name) => return self.roam(name, String::new(), window, cx),
             Act::RunOn(place) => return self.run_on(place, window, cx),
             Act::Roam(name, path) => return self.roam(name, path, window, cx),
@@ -6967,7 +7051,8 @@ impl Gray {
                 self.show_archived = !self.show_archived;
                 self.show_snoozed = false;
             }
-            Act::Snooze(id, until) => self.snooze(id, until, cx),
+            Act::Snooze(id, until) if self.prefs.shows("snooze") => self.snooze(id, until, cx),
+            Act::Snooze(..) => {}
             Act::Snoozed => {
                 self.show_snoozed = !self.show_snoozed;
                 self.show_archived = false;
@@ -7007,6 +7092,9 @@ impl Gray {
             Act::Account(what) => self.account(what, window, cx),
             Act::Fallback(what) => self.change_fallbacks(what, cx),
             Act::Tab(tab) => {
+                if tab == Tab::Spend && !plugins::owned(Owner::Spend) {
+                    return;
+                }
                 self.settings = Some(tab);
                 if matches!(tab, Tab::Accounts | Tab::Plugins) {
                     self.load_accounts(cx);
@@ -7037,8 +7125,8 @@ impl Gray {
                 if let Err(e) = basics::save(key, on) {
                     complain(e, window, cx);
                 } else if key == "intro" {
-                    self.play_intro = on;
-                    if !on {
+                    self.play_intro = on && plugins::owned(Owner::Intro);
+                    if !self.play_intro {
                         self.intro_done = true;
                     }
                 }
@@ -7384,12 +7472,7 @@ impl Gray {
 
     pub fn cold(&self, side: usize) -> Option<String> {
         let conv = self.conv_at(side);
-        if conv.running || !self.prefs.flag(&["warn_cold"], true) || self.subagent(conv).is_some() {
-            return None;
-        }
-        if let Some(was_lapsed) = conv.switch_confirmed
-            && (was_lapsed || !conv.usage.cache_lapsed())
-        {
+        if !self.prefs.flag(&["warn_cold"], true) {
             return None;
         }
         conv.usage.cold(&conv.provider, &conv.model)
@@ -7442,6 +7525,24 @@ impl Gray {
         talk.place = None;
         talk.list.set_follow_mode(FollowMode::Tail);
         talk.list.scroll_to_end();
+    }
+
+    pub fn choose(&mut self, side: usize, said: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.at = side;
+        let draft = self.typed_in(side, cx);
+        if draft.trim().is_empty() {
+            self.fill(said, window, cx);
+            return self.submit(window, cx);
+        }
+        let files = std::mem::take(&mut self.conv_mut().files);
+        self.fill(said, window, cx);
+        self.submit(window, cx);
+        if self.typed_in(side, cx).is_empty() {
+            self.conv_mut().files = files;
+            self.fill(&draft, window, cx);
+            return self.sync(cx);
+        }
+        self.stash_away(draft, files, window, cx);
     }
 
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -7513,7 +7614,12 @@ impl Gray {
         let key = self.talks[self.at].key;
         let held = self.held_elsewhere(key);
         if self.unconfigured && !held {
-            return self.act(Act::Pick(Kinds::Models), window, cx);
+            let linked =
+                crate::accounts::rows(&self.catalog["providers"]).any(|p| p["connected"] == true);
+            if linked {
+                return self.act(Act::Pick(Kinds::Models), window, cx);
+            }
+            return self.need_provider(window, cx);
         }
         if !held && !self.ensure_engine(key, window, cx) {
             self.sync(cx);
@@ -7576,7 +7682,7 @@ impl Gray {
     }
 
     fn tell(&self, key: usize, said: String, window: &Window, cx: &App) {
-        if window.is_window_active() {
+        if window.is_window_active() || !plugins::owned(Owner::Notify) {
             return;
         }
         if let Some(conv) = self.known(key) {
@@ -8411,7 +8517,7 @@ impl Gray {
                     && self.snoozed.contains_key(*id) == self.show_snoozed
             })
             .filter_map(|id| self.sessions.iter().position(|s| s.id == *id))
-            .filter(|i| self.machines.shows(&self.sessions[*i].cwd))
+            .filter(|i| self.prefs.shows("machines") && self.machines.shows(&self.sessions[*i].cwd))
             .collect()
     }
 
@@ -8419,7 +8525,8 @@ impl Gray {
         let mut rest: Vec<usize> = (0..self.sessions.len())
             .filter(|i| {
                 let id = &self.sessions[*i].id;
-                self.machines.shows(&self.sessions[*i].cwd)
+                self.prefs.shows("machines")
+                    && self.machines.shows(&self.sessions[*i].cwd)
                     && !self.pinned.contains(id)
                     && (self.main.as_ref() != Some(id)
                         || !self.prefs.items().iter().any(|i| i == "main"))
@@ -8470,15 +8577,20 @@ impl Gray {
             side.push(Side::Session(i));
         }
         if side.is_empty() {
-            let why = self.machines.empty().unwrap_or_else(|| {
-                let none = match (self.show_archived, self.show_snoozed) {
-                    (true, _) => "No archived chats",
-                    (_, true) => "No snoozed chats",
-                    _ if self.listing => "Loading chats…",
-                    _ => "No chats yet",
-                };
-                none.into()
-            });
+            let why = self
+                .prefs
+                .shows("machines")
+                .then(|| self.machines.empty())
+                .flatten()
+                .unwrap_or_else(|| {
+                    let none = match (self.show_archived, self.show_snoozed) {
+                        (true, _) => "No archived chats",
+                        (_, true) => "No snoozed chats",
+                        _ if self.listing => "Loading chats…",
+                        _ => "No chats yet",
+                    };
+                    none.into()
+                });
             side.push(Side::Label(why));
         }
         let alike =
@@ -8769,7 +8881,6 @@ impl Conv {
         self.statuses.clear();
         self.pending_pick = None;
         self.pending_pick_id = None;
-        self.switch_confirmed = None;
     }
 
     pub fn queue(&mut self, kind: &'static str, row: Value) {
@@ -8920,6 +9031,7 @@ impl Conv {
         self.worked = true;
         if let Some(turn) = self.turns.last_mut().filter(|t| t.running && !t.confirmed) {
             turn.confirmed = true;
+            turn.heard = model::now();
             return;
         }
         let items = row["items"].as_array();
@@ -8948,6 +9060,7 @@ impl Conv {
         let ago = row["ago"].as_u64().unwrap_or_default();
         let mut turn = Turn::new(model::now().saturating_sub(ago));
         turn.running = true;
+        turn.heard = model::now();
         turn.confirmed = true;
         match items {
             Some(items) if items.is_empty() => {

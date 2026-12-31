@@ -151,9 +151,11 @@ pub fn key_pool_source(provider_id: impl Into<String>, path: PathBuf) -> Arc<Key
     KeyPoolSource::new(provider_id, CredentialStore::new(path))
 }
 
-pub fn has_multiple_keys(provider_id: &str, path: &std::path::Path) -> bool {
+pub fn has_multiple_keys(provider_id: &str, path: &std::path::Path, using: Option<&str>) -> bool {
     match catalog::load_mixed_store(path).remove(provider_id) {
-        Some(AuthEntry::KeyPool(pool)) => pool.keys.len() > 1,
+        Some(AuthEntry::KeyPool(pool)) => {
+            pool.keys.len() > 1 && using.is_none_or(|key| pool.keys.iter().any(|k| k.key == key))
+        }
         _ => false,
     }
 }

@@ -68,6 +68,74 @@ pub enum Kind {
     },
 }
 
+fn choice(line: &str) -> Option<&str> {
+    let bullet = ["- ", "* ", "\u{2022} "];
+    if let Some(rest) = bullet.iter().find_map(|b| line.strip_prefix(b)) {
+        return Some(rest);
+    }
+    let rest = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    if rest.len() == line.len() {
+        return None;
+    }
+    rest.strip_prefix(". ").or_else(|| rest.strip_prefix(") "))
+}
+
+fn asks(line: &str) -> bool {
+    let line = line.trim_end_matches(['*', '_', ' ']);
+    if !line.ends_with(':') {
+        return line
+            .split_whitespace()
+            .any(|word| word.trim_end_matches(['*', '_', '"', ')']).ends_with('?'));
+    }
+    let picks = [
+        "answer", "choose", "choice", "choices", "decide", "decision", "option", "options", "pick",
+        "prefer",
+    ];
+    line.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|word| picks.contains(&word))
+}
+
+pub struct Offer {
+    pub item: usize,
+    pub asked: String,
+    pub said: Vec<String>,
+}
+
+fn offered(item: usize, text: &str) -> Option<Offer> {
+    let all: Vec<&str> = text.lines().collect();
+    let mut lines = all.iter().enumerate().rev();
+    let mut found = Vec::new();
+    let (last, asked) = loop {
+        let (at, line) = lines.next()?;
+        match line.trim_end() {
+            "" => continue,
+            line => match choice(line) {
+                Some(said) => {
+                    found.push(said.replace("**", "").replace('`', "").trim().to_string())
+                }
+                None => break (at, line),
+            },
+        }
+    };
+    let asks = asks(asked);
+    let fits = |said: &String| {
+        !said.is_empty()
+            && said.chars().count() <= 120
+            && !said.ends_with('?')
+            && !said.starts_with(['/', '!', '@', '$'])
+    };
+    if !asks || !(2..=6).contains(&found.len()) || !found.iter().all(fits) {
+        return None;
+    }
+    found.reverse();
+    Some(Offer {
+        item,
+        asked: all[..=last].join("\n"),
+        said: found,
+    })
+}
+
 pub struct Report {
     pub name: String,
     pub text: String,
@@ -147,6 +215,7 @@ pub struct Turn {
     pub compacting: bool,
     pub limited: Option<Hit>,
     pub moved: Option<Moved>,
+    pub heard: u64,
     text_sealed: bool,
 }
 
@@ -1119,6 +1188,16 @@ impl Turn {
         })
     }
 
+    pub fn silent(&self) -> Option<u64> {
+        const QUIET_MS: u64 = 10_000;
+        if !self.running || self.compacting || self.busy().next().is_some() {
+            return None;
+        }
+        let since = self.heard.max(self.started);
+        let quiet = now().saturating_sub(since);
+        (since > 0 && quiet >= QUIET_MS).then_some(quiet)
+    }
+
     fn drop_drafts(&mut self) {
         self.items
             .retain(|item| !matches!(&item.kind, Kind::Tool(tool) if tool.draft && !tool.done));
@@ -1273,6 +1352,28 @@ impl Turn {
             }
             _ => None,
         })
+    }
+
+    pub fn offer(&self) -> Option<Offer> {
+        let aside = |kind: &&Kind| match kind {
+            Kind::Compacted(_) => true,
+            Kind::Notice { level, .. } => !matches!(level, Level::Error),
+            _ => false,
+        };
+        let mut kinds = self.items.iter().map(|item| &item.kind).enumerate().rev();
+        match kinds.find(|(_, kind)| !aside(kind))? {
+            (at, Kind::Text(text)) if !(self.running || self.interrupted || self.failed) => {
+                offered(at, text)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn took(&self, offer: &Offer) -> bool {
+        match self.items.first().map(|item| &item.kind) {
+            Some(Kind::User { text, .. }) => offer.said.iter().any(|said| said == text.trim()),
+            _ => false,
+        }
     }
 
     pub fn only_thought(&self) -> bool {

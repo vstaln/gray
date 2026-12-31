@@ -261,10 +261,6 @@ impl Usage {
         self.used
     }
 
-    pub fn cache_lapsed(&self) -> bool {
-        self.left().is_none()
-    }
-
     pub fn cold(&self, provider: &str, model: &str) -> Option<String> {
         let moved = self.warm_for != 0 && self.warm_for != named(provider, model);
         let kept = self.cached.is_some() || self.lapsed;
@@ -482,18 +478,22 @@ impl Gray {
         if !usage.known() {
             return None;
         }
-        let rows = usage.rows();
+        let cold = usage.cold(&conv.provider, &conv.model);
+        let mut rows = usage.rows();
+        if let Some(said) = &cold {
+            rows.insert(0, said.clone());
+        }
         let full = usage.full();
         let color = if full > 0.95 {
             on.del
-        } else if full > 0.80 {
+        } else if full > 0.80 || cold.is_some() {
             on.warn
         } else {
             on.mute
         };
         let fill_color = if full > 0.95 {
             on.del
-        } else if full > 0.80 {
+        } else if full > 0.80 || cold.is_some() {
             on.warn
         } else {
             on.text.opacity(0.75)
@@ -1024,7 +1024,7 @@ impl Gray {
                 ),
                 &ink,
             ));
-        if self.metered(side) {
+        if self.metered(side) && self.prefs.limits_shown() {
             let on = |key: &str| self.prefs.flag(&["usage", key], true);
             let parts = [
                 ("Subscription use", "shown"),

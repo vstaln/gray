@@ -389,10 +389,13 @@ impl Gray {
     }
 
     pub fn roams(&self) -> bool {
-        !self.machines.list.is_empty()
+        self.prefs.shows("machines") && !self.machines.list.is_empty()
     }
 
     pub fn machine_choices(&self) -> Vec<Choice> {
+        if !self.prefs.shows("machines") {
+            return Vec::new();
+        }
         remote::configured()
             .into_iter()
             .filter(|name| !self.machines.list.contains_key(name))
@@ -404,6 +407,9 @@ impl Gray {
     }
 
     pub fn roam_choices(&self) -> Vec<Choice> {
+        if !self.prefs.shows("machines") {
+            return Vec::new();
+        }
         let Some(roam) = &self.machines.roam else {
             return Vec::new();
         };
@@ -1000,6 +1006,9 @@ impl Gray {
     }
 
     pub fn machine_rows(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        if !self.prefs.shows("machines") {
+            return v_flex();
+        }
         let rows = self.machines.list.iter().map(|(name, machine)| {
             let (gone, there, new) = (name.clone(), name.clone(), name.clone());
             let show = Button::new(SharedString::from(format!("show-{name}")))

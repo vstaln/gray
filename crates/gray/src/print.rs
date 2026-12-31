@@ -26,6 +26,39 @@ pub struct ActiveToolCall {
     pub preview: Option<String>,
 }
 
+struct ElapsedNote {
+    limit_secs: Option<u64>,
+    shown_mins: std::sync::atomic::AtomicU64,
+}
+
+#[async_trait::async_trait]
+impl gray_core::agent::PluginHooks for ElapsedNote {
+    async fn tool_after(
+        &self,
+        name: &str,
+        output: &gray_core::agent::ToolOutput,
+    ) -> Option<gray_core::agent::ToolOutput> {
+        let mins = crate::turn_caps::process_start().elapsed().as_secs() / 60;
+        if name != "bash"
+            || self
+                .shown_mins
+                .swap(mins, std::sync::atomic::Ordering::Relaxed)
+                == mins
+        {
+            return None;
+        }
+        let limit = self
+            .limit_secs
+            .map(|secs| format!(" of {}", secs.div_ceil(60)))
+            .unwrap_or_default();
+        let mut noted = output.clone();
+        noted
+            .content
+            .push_str(&format!("\n[{mins}{limit} min elapsed]"));
+        Some(noted)
+    }
+}
+
 fn sgr(open: &str, text: impl std::fmt::Display) -> String {
     static ANSI: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let on = *ANSI.get_or_init(|| {
@@ -1261,19 +1294,32 @@ async fn run_print_inner(
         anyhow::bail!("{cap}");
     }
     let mut agent = build_agent_plain(config, &cwd, Some(session_id.as_str())).await?;
-    if !agent
-        .system_prompt()
-        .contains("No one will answer questions")
-    {
-        let mut prompt = agent.system_prompt().to_string();
-        if !prompt.is_empty() {
-            prompt.push_str("\n\n");
+    let mut system = agent.system_prompt().to_string();
+    for (known, line) in [
+        (
+            "No one will answer questions",
+            "No one will answer questions: work until the task is fully done, verify, then reply."
+                .to_string(),
+        ),
+        (
+            "Working directory: ",
+            format!("Working directory: {}", cwd.display()),
+        ),
+    ] {
+        if !system.contains(known) {
+            if !system.is_empty() {
+                system.push_str("\n\n");
+            }
+            system.push_str(&line);
         }
-        prompt.push_str(
-            "No one will answer questions: work until the task is fully done, verify, then reply.",
-        );
-        agent.set_system_prompt(prompt);
     }
+    agent.set_system_prompt(system);
+    let mut hooks = agent.hooks().to_vec();
+    hooks.push(std::sync::Arc::new(ElapsedNote {
+        limit_secs: config.max_wall_secs,
+        shown_mins: std::sync::atomic::AtomicU64::new(0),
+    }));
+    agent = agent.with_hooks(hooks);
     agent.set_idle_cache_warm(false);
     log::debug!(target: "gray_timing", "spawn agent_built elapsed_ms={}", crate::turn_caps::process_start().elapsed().as_millis());
 

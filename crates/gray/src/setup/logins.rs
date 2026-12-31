@@ -1237,14 +1237,9 @@ pub(crate) fn sign_in_for(plugin: &str, reason: &str) -> Option<SignIn> {
                 line
             })
     };
-    let install = missing.then(|| sign_in_install(plugin, reason)).flatten();
-    let run = match install {
-        Some(install) => sign_in_install_run(&install, &login),
-        None => login,
-    };
     Some(SignIn {
         plugin: plugin.to_string(),
-        run,
+        run: login,
     })
 }
 
@@ -1331,76 +1326,6 @@ fn sign_in_shell(cmd: &str) -> Vec<String> {
         ]
     } else {
         vec!["sh".to_string(), "-lc".to_string(), cmd.to_string()]
-    }
-}
-
-fn sign_in_install(plugin: &str, reason: &str) -> Option<String> {
-    match plugin {
-        "grok" | "grok-sub" => Some(
-            "curl -fsSL https://x.ai/cli/install.sh | GROK_BIN_DIR=\"$HOME/.local/bin\" bash"
-                .to_string(),
-        ),
-        "cursor" | "cursor-sub" => Some("curl https://cursor.com/install -fsS | bash".to_string()),
-        "claude" | "claude-sub" => Some("npm install -g @anthropic-ai/claude-code".to_string()),
-        "cline" | "cline-sub" => Some("npm install -g cline".to_string()),
-        "copilot" | "copilot-sub" => Some("npm install -g @github/copilot".to_string()),
-        "antigravity" | "antigravity-sub" => {
-            Some("curl -fsSL https://antigravity.google/cli/install.sh | bash".to_string())
-        }
-        "codex" | "codex-sub" => Some("npm install -g @openai/codex".to_string()),
-        _ => {
-            let lower = reason.to_ascii_lowercase();
-            let mut at = 0;
-            while let Some(found) = lower[at..].find('`') {
-                let start = at + found + 1;
-                let end = lower[start..].find('`')? + start;
-                let cmd = reason[start..end].trim();
-                if cmd.starts_with("npm install -g ")
-                    || cmd.starts_with("npm i -g ")
-                    || cmd.starts_with("curl ")
-                {
-                    return Some(cmd.to_string());
-                }
-                at = end + 1;
-            }
-            None
-        }
-    }
-}
-
-fn sign_in_install_run(install: &str, login: &[String]) -> Vec<String> {
-    let login = login
-        .iter()
-        .map(|word| sign_in_quote(word))
-        .collect::<Vec<_>>()
-        .join(" ");
-    if cfg!(windows) {
-        vec![
-            "powershell".to_string(),
-            "-NoProfile".to_string(),
-            "-Command".to_string(),
-            format!("{install}; if ($LASTEXITCODE -eq 0) {{ & {login} }}"),
-        ]
-    } else {
-        vec![
-            "sh".to_string(),
-            "-lc".to_string(),
-            format!("{install} && exec {login}"),
-        ]
-    }
-}
-
-fn sign_in_quote(word: &str) -> String {
-    if cfg!(windows) {
-        format!("\"{}\"", word.replace('"', "`\""))
-    } else if !word.is_empty()
-        && word
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "-_./:@%+=,".contains(c))
-    {
-        word.to_string()
-    } else {
-        format!("'{}'", word.replace('\'', "'\\''"))
     }
 }
 

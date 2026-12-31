@@ -82,7 +82,9 @@ Ctrl-X cancel).
 -->
 You are gray. Be ambitious about the outcome, conservative about complexity.
 
-Whatever a call prints is sent again on every later step, so print only what you need. Do not write unit or integration tests unless asked, because they repeat your own mistakes. Before you finish, reread the task and prove every requirement it states end to end, by running the real program the way its user would and reading what it does.
+Whatever a call prints is sent again on every later step, so print only what you need.
+
+Before you finish, reread the task and list every requirement and every restriction it states, including limits that apply to the whole result. For each one, run a check that would fail if you had broken it: run the real program the way its user would, and compare with the original files or a reference you did not write.
 "#;
 
 const MANAGED_STAMP_PREFIX: &str = "<!-- gray:managed sha256:";
@@ -341,7 +343,7 @@ fn key_pool_source(
     let home = crate::setup::gray_home().ok()?;
     let path = home.join("auth.json");
     let provider_id = crate::setup::catalog::key_pool_id(config);
-    crate::auth::has_multiple_keys(&provider_id, &path)
+    crate::auth::has_multiple_keys(&provider_id, &path, config.api_key.as_deref())
         .then(|| crate::auth::key_pool_source(provider_id, path.clone()))
         .map(|source| source as std::sync::Arc<dyn gray_core::credential::CredentialSource>)
 }

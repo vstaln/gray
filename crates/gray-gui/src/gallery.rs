@@ -7,6 +7,7 @@ use crate::app::{Act, Choice, Gray, Kinds};
 use crate::hexart;
 use crate::icons::GIcon;
 use crate::motion;
+use crate::plugins::{self, Owner};
 use crate::studio::{Do, WIDE};
 use crate::theme::{Ink, Skin, find, hex, ink, px};
 use crate::wallpaper::Source;
@@ -146,9 +147,12 @@ impl Gray {
         };
         let first = self.skins.iter().filter(|s| s.dark == dark);
         let rest = self.skins.iter().filter(|s| s.dark != dark);
-        first
-            .chain(rest)
-            .map(card)
+        let cards: Vec<Choice> = first.chain(rest).map(card).collect();
+        if !plugins::owned(Owner::Themes) {
+            return cards;
+        }
+        cards
+            .into_iter()
             .chain([
                 action(GIcon::Plus, "New theme", Do::New),
                 action(GIcon::Compose, edit, Do::Edit),

@@ -237,6 +237,9 @@ impl Terminal {
                     _ => CommandBuilder::new_default_prog(),
                 };
                 shell.cwd(&self.cwd);
+                if let Some(path) = crate::signin::path_with_tools() {
+                    shell.env("PATH", path);
+                }
                 shell
             }
         };

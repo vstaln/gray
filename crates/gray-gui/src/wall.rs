@@ -12,6 +12,7 @@ use crate::fade::Behind;
 use crate::hexart::{self, Light};
 use crate::model::now;
 use crate::pictures::{self, COLLECTIONS, Coming, Picture, ShowAll};
+use crate::plugins::{self, Owner};
 use crate::settings::row;
 use crate::studio::Do;
 use crate::theme::{Ink, Skin, contrast, ink, painted, px, rgb_of, titled, worn_dark};
@@ -75,7 +76,7 @@ impl Gray {
     }
 
     pub fn wall(&self, cx: &App) -> Option<(Wallpaper, Source)> {
-        if self.prefs.plain() {
+        if self.prefs.plain() || !plugins::owned(Owner::Themes) {
             return None;
         }
         let skin = self.shown_skin(cx)?;
@@ -85,7 +86,7 @@ impl Gray {
     }
 
     pub fn wall_of(&self, skin: &Skin) -> Option<Source> {
-        if self.prefs.plain() {
+        if self.prefs.plain() || !plugins::owned(Owner::Themes) {
             return None;
         }
         self.paper(skin).source(&skin.recipe)
@@ -114,7 +115,11 @@ impl Gray {
                 .into_any_element(),
             source => hexart::picture(slot, source).into_any_element(),
         });
-        let out = div().absolute().inset_0().child(picture);
+        let out = div()
+            .absolute()
+            .inset_0()
+            .when(slot != 0, |s| s.bg(ink.page))
+            .child(picture);
         let out = out.when(slot == 0, |s| {
             let seen = |bounds, _: &mut Window, cx: &mut App| cx.set_global(Behind(bounds));
             s.child(
@@ -329,6 +334,9 @@ impl Gray {
     }
 
     pub fn wall_rows(&self, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {
+        if !plugins::owned(Owner::Themes) {
+            return None;
+        }
         let skin = self.shown_skin(cx)?;
         let chosen = self.prefs.wallpaper();
         let own = chosen.as_ref().filter(|p| p.is_picture()).cloned();

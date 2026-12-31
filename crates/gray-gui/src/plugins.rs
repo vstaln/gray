@@ -76,6 +76,101 @@ pub struct Offer {
     pub trusted: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Owner {
+    Themes,
+    Intro,
+    Notify,
+    Spend,
+    Subagents,
+    Browser,
+    Remote,
+}
+
+impl Owner {
+    const ALL: [Owner; 7] = [
+        Owner::Themes,
+        Owner::Intro,
+        Owner::Notify,
+        Owner::Spend,
+        Owner::Subagents,
+        Owner::Browser,
+        Owner::Remote,
+    ];
+
+    fn rule(self) -> (&'static str, Option<&'static str>, bool) {
+        match self {
+            Self::Themes => ("essentials", Some("themes"), true),
+            Self::Intro => ("essentials", Some("intro"), true),
+            Self::Notify => ("essentials", Some("notify"), true),
+            Self::Spend => ("stats", Some("spend"), false),
+            Self::Subagents => ("subagents", None, true),
+            Self::Browser => ("browser", None, false),
+            Self::Remote => ("remote", None, false),
+        }
+    }
+}
+
+type Owned = Vec<(Owner, bool)>;
+
+static OWNED: LazyLock<std::sync::Mutex<Option<Owned>>> =
+    LazyLock::new(|| std::sync::Mutex::new(None));
+
+fn owned_list() -> Vec<(Owner, bool)> {
+    let dir = gray_home().join("plugins");
+    let lock = object(&dir.join("lock.json"));
+    let overrides = object(&dir.join("parts.json"));
+    Owner::ALL
+        .into_iter()
+        .map(|owner| {
+            let (plugin, part, fresh) = owner.rule();
+            let entry = lock["plugins"].get(plugin);
+            let said = part.and_then(|p| overrides.get(plugin)?.get(p)?.as_bool());
+            let on = match entry {
+                None if fresh => false,
+                None => said.unwrap_or(true),
+                Some(entry) if entry["enabled"] == false => false,
+                Some(_) => match part {
+                    None => true,
+                    Some(part) => match said {
+                        Some(on) => on,
+                        None => {
+                            let manifest = object(&dir.join(format!("{plugin}-manifest.json")));
+                            let listed = manifest["parts"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .find(|p| p["name"] == part);
+                            listed.is_none_or(|p| {
+                                p["enabled"]
+                                    .as_bool()
+                                    .or_else(|| p["default"].as_bool())
+                                    .unwrap_or(true)
+                            })
+                        }
+                    },
+                },
+            };
+            (owner, on)
+        })
+        .collect()
+}
+
+pub fn refresh_owned() {
+    let all = owned_list();
+    *OWNED.lock().unwrap_or_else(|e| e.into_inner()) = Some(all);
+}
+
+pub fn owned(owner: Owner) -> bool {
+    let mut held = OWNED.lock().unwrap_or_else(|e| e.into_inner());
+    if held.is_none() {
+        *held = Some(owned_list());
+    }
+    held.as_ref()
+        .and_then(|all| all.iter().find(|(o, _)| *o == owner).map(|(_, on)| *on))
+        .unwrap_or(true)
+}
+
 static CATALOG: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../assets/plugins.json")).unwrap_or(Value::Null)
 });
@@ -316,7 +411,9 @@ pub fn change(verb: &str, name: &str) -> Result<(), String> {
     if verb == "capabilities" {
         args.push("--all");
     }
-    gray(name, &args).map(|_| ())
+    gray(name, &args)?;
+    refresh_owned();
+    Ok(())
 }
 
 fn gray(name: &str, args: &[&str]) -> Result<Vec<u8>, String> {

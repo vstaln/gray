@@ -741,10 +741,6 @@ async fn idle_tick(
 }
 
 async fn compact_before_expiry(sess: &mut Session, config: &Config, cwd: &std::path::Path) {
-    let action = crate::compact::expiry_action();
-    if action == crate::compact::ExpiryAction::Off {
-        return;
-    }
     let Some((sent, sent_in, sent_to)) = lock(&LAST_SENT).clone() else {
         return;
     };
@@ -764,11 +760,17 @@ async fn compact_before_expiry(sess: &mut Session, config: &Config, cwd: &std::p
     }
     sess.expiry_tried = Some(sent);
     let sid = sess.sid();
+    let general = crate::compact::is_general_chat(sid.as_deref());
+    let action = crate::compact::expiry_action(general);
+    if action == crate::compact::ExpiryAction::Off {
+        return;
+    }
     let Some(agent) = sess.agent.as_mut() else {
         return;
     };
     if (sent_in, Some(sent_to)) != (sid.clone(), config.model.clone())
-        || agent.estimate_tokens() < crate::compact::effective_compact_ceiling(config) / 2
+        || (!general
+            && agent.estimate_tokens() < crate::compact::effective_compact_ceiling(config) / 2)
     {
         return;
     }

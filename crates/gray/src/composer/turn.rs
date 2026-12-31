@@ -39,6 +39,7 @@ impl Tui {
         self.turn_output_accum = 0;
         self.turn_stream_ms = 0;
         self.is_task_running = true;
+        self.heard = Some(now);
         self.status = Some((now, label.to_string()));
         let _ = self.draw();
     }

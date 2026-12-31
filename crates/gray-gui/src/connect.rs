@@ -447,6 +447,9 @@ impl Gray {
         if self.starting {
             self.picker = None;
             self.load_catalog(cx);
+            if self.first_send {
+                return self.started(window, cx);
+            }
             return self.sync(cx);
         }
         self.catalog = Value::Null;

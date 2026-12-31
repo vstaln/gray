@@ -14,7 +14,7 @@ Everything here is plain files under `~/.gray` or the project, no code. Plugins 
 | your own `/commands` | `~/.gray/prompts/<name>.md` | `/reload` |
 | what Gray is told in every chat | `~/.gray/AGENTS.md` | new chats |
 | what Gray is told in one project | `AGENTS.md` in that project | next message |
-| features | `gray plugin list`, `gray plugin parts essentials`, `gray plugin disable essentials/<part>` | new chats |
+| features | `gray plugin list`, `gray plugin parts essentials`, `gray plugin disable essentials/<part>` | at once in the desktop app; new chats in the terminal |
 
 Read a file before changing it, change only the keys you need and keep the rest.
 
@@ -162,6 +162,35 @@ under the rows puts one back.
 In the app, Settings and Plugins can always be reached from the palette
 (Ctrl+K), even when the sidebar does not list them.
 
+### Features that follow plugins
+
+Some parts of the window belong to a plugin. They are drawn only while that plugin, or the named part of it, is on. Turn it off on the Plugins page or with `gray plugin disable`; the feature disappears at once and its settings and data stay. Turn it on again and it returns.
+
+| Feature | Owner |
+| --- | --- |
+| Theme editor, theme shop, wallpapers | `essentials`, part `themes` |
+| Opening animation | `essentials`, part `intro` |
+| Desktop notifications | `essentials`, part `notify` |
+| Spend page | `stats`, part `spend` |
+| Subagent view | `subagents` |
+| Built-in browser | `browser` |
+
+When a plugin a fresh install has is missing or off, its features are off. When a plugin a fresh install does not have is missing, its feature stays on, and only turning it off turns the feature off. A part the installed plugin does not know counts as on.
+
+Other opinionated features stay built in because no plugin part does their job. They have an ordinary switch in Settings > Layout > More, under Shown in the window, or an existing setting:
+
+| Feature | Switch |
+| --- | --- |
+| Bookmark button | `show.bookmark` |
+| Snoozed chats: the Snooze menu and Show snoozed | `show.snooze` |
+| Activity | `show.inbox` |
+| Answer buttons: on shows only buttons under a reply that offers choices; off shows only the list in the reply | `show.answer_buttons` |
+| Pull requests in the Changes panel | `show.pull_requests` |
+| Chats on other machines | `show.machines` |
+| Subscription limits by the message box, and their warnings | `usage.shown` |
+
+Chats, the message box, the model picker, files and changes, the terminal, basic settings and plugins stay built in with no owner.
+
 ### Hiding parts of the window
 
 Each of these is `true` until you set it to `false`, except `prompt_bar`,
@@ -186,6 +215,11 @@ each one.
 | `split` | the Chat tab in the side panel, which opens a second chat beside the first |
 | `changed_lines` | the count of added and removed lines on the button that opens the side panel |
 | `bookmark` | the star under a reply |
+| `answer_buttons` | the answer buttons under a reply that offers choices; off shows the choices as a list in the reply |
+| `pull_requests` | the pull request line in the Changes panel |
+| `inbox` | Activity: its sidebar row, the palette command and the view |
+| `snooze` | the Snooze menu on a chat, and Show snoozed |
+| `machines` | chats on other machines: the Other machines section and its commands |
 | `commands`, `reading`, `searches`, `edits`, `other_tools` | steps of that kind in a chat |
 | `previews` | the first lines of what was read |
 | `cache_misses` | notes about messages sent again at full price |

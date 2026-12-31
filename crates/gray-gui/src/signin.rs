@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -21,7 +22,197 @@ enum Stage {
     Waiting,
     Checking,
     Done,
+    Missing,
+    Installing,
+    InstallFailed(String),
     Failed(String),
+}
+
+#[derive(Clone)]
+struct Install {
+    tool: &'static str,
+    name: &'static str,
+    vendor: &'static str,
+    keys: &'static [&'static str],
+    unix: &'static str,
+    windows: &'static str,
+    page: &'static str,
+}
+
+impl Install {
+    fn command(&self) -> &'static str {
+        match cfg!(windows) {
+            true => self.windows,
+            false => self.unix,
+        }
+    }
+
+    fn shell(&self) -> Vec<String> {
+        match cfg!(windows) {
+            true => vec![
+                "powershell".to_string(),
+                "-NoProfile".to_string(),
+                "-Command".to_string(),
+                self.command().to_string(),
+            ],
+            false => vec![
+                "sh".to_string(),
+                "-lc".to_string(),
+                self.command().to_string(),
+            ],
+        }
+    }
+}
+
+const INSTALLS: [Install; 6] = [
+    Install {
+        tool: "claude",
+        name: "Claude Code",
+        vendor: "Anthropic",
+        keys: &["claude"],
+        unix: "curl -fsSL https://claude.ai/install.sh | bash",
+        windows: "irm https://claude.ai/install.ps1 | iex",
+        page: "https://code.claude.com/docs/en/setup",
+    },
+    Install {
+        tool: "codex",
+        name: "Codex CLI",
+        vendor: "OpenAI",
+        keys: &["codex"],
+        unix: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+        windows: "powershell -ExecutionPolicy ByPass -c \"irm https://chatgpt.com/codex/install.ps1 | iex\"",
+        page: "https://learn.chatgpt.com/docs/codex/cli",
+    },
+    Install {
+        tool: "cursor-agent",
+        name: "Cursor CLI",
+        vendor: "Cursor",
+        keys: &["cursor-agent", "cursor"],
+        unix: "curl -fsSL https://x.ai/cli/unified/install.sh | bash",
+        windows: "irm https://x.ai/cli/unified/install.ps1 | iex",
+        page: "https://cursor.com/cli",
+    },
+    Install {
+        tool: "agy",
+        name: "Antigravity CLI",
+        vendor: "Google",
+        keys: &["agy", "antigravity"],
+        unix: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+        windows: "irm https://antigravity.google/cli/install.ps1 | iex",
+        page: "https://antigravity.google/cli",
+    },
+    Install {
+        tool: "devin",
+        name: "Devin CLI",
+        vendor: "Cognition",
+        keys: &["devin"],
+        unix: "curl -fsSL https://cli.devin.ai/install.sh | bash",
+        windows: "irm https://static.devin.ai/cli/setup.ps1 | iex",
+        page: "https://docs.devin.ai/cli",
+    },
+    Install {
+        tool: "grok",
+        name: "Grok CLI",
+        vendor: "xAI",
+        keys: &["grok"],
+        unix: "curl -fsSL https://x.ai/cli/unified/install.sh | bash",
+        windows: "irm https://x.ai/cli/unified/install.ps1 | iex",
+        page: "https://docs.grok.com/build/overview",
+    },
+];
+
+fn tool_names(tool: &str) -> Vec<&str> {
+    match tool {
+        "cursor-agent" => vec!["cursor-agent", "agent"],
+        other => vec![other],
+    }
+}
+
+fn exe_names(name: &str) -> Vec<String> {
+    match cfg!(windows) {
+        true => vec![
+            format!("{name}.exe"),
+            format!("{name}.cmd"),
+            format!("{name}.bat"),
+            name.to_string(),
+        ],
+        false => vec![name.to_string()],
+    }
+}
+
+pub fn search_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from);
+    if let Some(home) = &home {
+        dirs.push(home.join(".local").join("bin"));
+        dirs.push(home.join(".grok").join("bin"));
+    }
+    #[cfg(windows)]
+    if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+        dirs.push(local.join("agy").join("bin"));
+        dirs.push(local.join("devin").join("cli"));
+        dirs.push(
+            local
+                .join("Programs")
+                .join("OpenAI")
+                .join("Codex")
+                .join("bin"),
+        );
+        dirs.push(local.join("cursor-agent"));
+    }
+    #[cfg(not(windows))]
+    dirs.push(PathBuf::from("/usr/local/bin"));
+    dirs
+}
+
+pub fn path_with_tools() -> Option<std::ffi::OsString> {
+    let mut dirs: Vec<PathBuf> = search_dirs()
+        .into_iter()
+        .filter(|dir| dir.is_dir())
+        .collect();
+    if let Some(path) = std::env::var_os("PATH") {
+        dirs.extend(std::env::split_paths(&path));
+    }
+    std::env::join_paths(dirs).ok()
+}
+
+pub fn has_tool(tool: &str) -> bool {
+    find_tool(tool).is_some()
+}
+
+fn find_tool(tool: &str) -> Option<PathBuf> {
+    let names = tool_names(tool);
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).collect())
+        .unwrap_or_default();
+    dirs.extend(search_dirs());
+    for dir in dirs {
+        for name in &names {
+            for file in exe_names(name) {
+                let path = dir.join(&file);
+                if path.is_file() {
+                    return Some(path);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn install_for(run: &[String]) -> Option<Install> {
+    for word in run {
+        let base = word.rsplit(['/', '\\']).next().unwrap_or(word);
+        if let Some(install) = INSTALLS.iter().find(|i| tool_names(i.tool).contains(&base)) {
+            return Some(install.clone());
+        }
+    }
+    let all = run.join(" ").to_lowercase();
+    INSTALLS
+        .iter()
+        .find(|i| i.keys.iter().any(|key| all.contains(*key)))
+        .cloned()
 }
 
 struct SignIn {
@@ -30,6 +221,7 @@ struct SignIn {
     run: Vec<String>,
     account: Option<(String, String)>,
     terminal: Option<Entity<Terminal>>,
+    install: Option<Install>,
     stage: Stage,
     link: Option<String>,
     opened: Option<String>,
@@ -52,13 +244,6 @@ fn missing_message(tool: &str) -> String {
     format!(
         "The sign-in needs {tool}, which is not installed or not on your PATH. Install it, then try again."
     )
-}
-
-fn on_path(program: &str) -> bool {
-    let Some(path) = std::env::var_os("PATH") else {
-        return true;
-    };
-    std::env::split_paths(&path).any(|dir| dir.join(program).is_file())
 }
 
 fn missing_tool(line: &str) -> Option<String> {
@@ -109,6 +294,22 @@ impl SignIn {
         if !far && run.first().is_some_and(|program| program == "gray") {
             run[0] = binary();
         }
+        let install = install_for(&run);
+        if !far
+            && let Some(install) = &install
+            && find_tool(install.tool).is_none()
+        {
+            self.install = Some(install.clone());
+            self.stage = Stage::Missing;
+            return cx.notify();
+        }
+        self.install = install;
+        if let Some(first) = run.first_mut()
+            && !first.contains(['/', '\\'])
+            && let Some(path) = find_tool(first)
+        {
+            *first = path.to_string_lossy().into_owned();
+        }
         let mut trouble = None;
         let program = run.first().cloned().unwrap_or_default();
         let fresh = cx.new(|cx| match Terminal::running(dir.clone(), run, cx) {
@@ -119,8 +320,9 @@ impl SignIn {
             }
         });
         if let Some(why) = trouble {
-            let missing =
-                !program.is_empty() && !program.contains(['/', '\\']) && !on_path(&program);
+            let missing = !program.is_empty()
+                && !program.contains(['/', '\\'])
+                && find_tool(&program).is_none();
             self.stage = Stage::Failed(match missing {
                 true => missing_message(&program),
                 false => plainly(why),
@@ -165,6 +367,58 @@ impl SignIn {
         cx.notify();
     }
 
+    fn install(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(install) = self.install.clone() else {
+            return;
+        };
+        self.link = None;
+        self.opened = None;
+        self.asks = false;
+        self.heard.clear();
+        self.terminal = None;
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let dir = reading_dir(&app.read(cx).conv().cwd);
+        let mut trouble = None;
+        let fresh = cx.new(
+            |cx| match Terminal::running(dir.clone(), install.shell(), cx) {
+                Ok(terminal) => terminal,
+                Err(why) => {
+                    trouble = Some(why);
+                    Terminal::new(dir, cx)
+                }
+            },
+        );
+        if let Some(why) = trouble {
+            self.stage = Stage::InstallFailed(plainly(why));
+            self.details = true;
+            return cx.notify();
+        }
+        self.stage = Stage::Installing;
+        self.details = true;
+        self.heard = vec![
+            cx.subscribe_in(&fresh, window, |this, terminal, said, window, cx| {
+                if let Said::Exited(well) = said {
+                    let tool = this.install.as_ref().map(|i| i.tool).unwrap_or_default();
+                    if *well && find_tool(tool).is_some() {
+                        return this.begin(window, cx);
+                    }
+                    let text = terminal.read(cx).text();
+                    let name = this.install.as_ref().map(|i| i.name).unwrap_or(tool);
+                    this.stage = Stage::InstallFailed(match *well {
+                        true => format!("The install did not finish. {name} was not found."),
+                        false => last_line(&text),
+                    });
+                    this.details = true;
+                    cx.notify();
+                }
+            }),
+        ];
+        self.terminal = Some(fresh);
+        cx.notify();
+    }
+
     fn ended(&mut self, well: bool, why: String, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
         if !well {
@@ -177,6 +431,10 @@ impl SignIn {
         let Some((id, label)) = self.account.clone() else {
             window.close_dialog(cx);
             return app.update(cx, |app, cx| match app.starting {
+                true if app.first_send => {
+                    app.load_catalog(cx);
+                    app.started(window, cx);
+                }
                 true => app.load_catalog(cx),
                 false => app.open_picker(Kinds::Models, window, cx),
             });
@@ -233,6 +491,9 @@ impl Render for SignIn {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ink = ink(cx);
         let waiting = matches!(self.stage, Stage::Waiting);
+        let missing = matches!(self.stage, Stage::Missing);
+        let installing = matches!(self.stage, Stage::Installing);
+        let install_failed = matches!(self.stage, Stage::InstallFailed(_));
         let (mark, said) = match &self.stage {
             Stage::Waiting => {
                 let said = match self.link {
@@ -252,6 +513,34 @@ impl Render for SignIn {
                     format!("{} is connected.", label.unwrap_or(&self.name)),
                 )
             }
+            Stage::Missing => {
+                let (name, vendor) = self
+                    .install
+                    .as_ref()
+                    .map_or(("the tool", "its maker"), |i| (i.name, i.vendor));
+                (
+                    Icon::new(GIcon::SquareTerminal)
+                        .size(px(17.))
+                        .into_any_element(),
+                    format!(
+                        "This sign-in needs {name}, made by {vendor}. It is not installed yet."
+                    ),
+                )
+            }
+            Stage::Installing => {
+                let name = self.install.as_ref().map_or("the tool", |i| i.name);
+                (
+                    spinner(ink.text).into_any_element(),
+                    format!("Installing {name}..."),
+                )
+            }
+            Stage::InstallFailed(why) => (
+                Icon::new(GIcon::Close)
+                    .size(px(17.))
+                    .text_color(ink.warn)
+                    .into_any_element(),
+                why.clone(),
+            ),
             Stage::Failed(why) => (
                 Icon::new(GIcon::Close)
                     .size(px(17.))
@@ -266,7 +555,7 @@ impl Render for SignIn {
             _ => None,
         };
         let failed = matches!(self.stage, Stage::Failed(_));
-        let running = waiting && self.terminal.is_some();
+        let running = (waiting || installing || install_failed) && self.terminal.is_some();
         let details = self.details && !matches!(self.stage, Stage::Done);
         v_flex()
             .track_focus(&self.focus)
@@ -279,6 +568,21 @@ impl Render for SignIn {
                     .child(div().flex_none().pt(px(3.)).child(mark))
                     .child(div().flex_1().min_w_0().child(said)),
             )
+            .when(missing, |s| {
+                let command = self.install.as_ref().map_or("", |i| i.command());
+                s.child(
+                    div()
+                        .px(px(10.))
+                        .py(px(8.))
+                        .rounded(ink.round)
+                        .border_1()
+                        .border_color(ink.line)
+                        .bg(ink.code)
+                        .font_family(ink.mono.clone())
+                        .text_size(ink.size(12.5))
+                        .child(command.to_string()),
+                )
+            })
             .when(waiting && self.asks && !details, |s| {
                 s.child(
                     v_flex()
@@ -327,6 +631,20 @@ impl Render for SignIn {
                             .label("Open the page")
                             .on_click(move |_, _, cx| cx.open_url(&url))
                     }))
+                    .children(
+                        match &self.stage {
+                            Stage::InstallFailed(_) => {
+                                self.install.as_ref().map(|i| i.page.to_string())
+                            }
+                            _ => None,
+                        }
+                        .map(|url| {
+                            Button::new("signin-install-page")
+                                .icon(GIcon::ExternalLink)
+                                .label("Open the install page")
+                                .on_click(move |_, _, cx| cx.open_url(&url))
+                        }),
+                    )
                     .when(running || failed, |s| {
                         let about = if self.details {
                             "Hide details"
@@ -348,6 +666,26 @@ impl Render for SignIn {
                                 .label("Try again")
                                 .on_click(
                                     cx.listener(|this, _, window, cx| this.begin(window, cx)),
+                                ),
+                        )
+                    })
+                    .when(missing, |s| {
+                        s.child(
+                            Button::new("signin-install")
+                                .primary()
+                                .label("Install")
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.install(window, cx)),
+                                ),
+                        )
+                    })
+                    .when(install_failed, |s| {
+                        s.child(
+                            Button::new("signin-install-again")
+                                .primary()
+                                .label("Try again")
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.install(window, cx)),
                                 ),
                         )
                     })
@@ -382,6 +720,7 @@ impl Gray {
             run,
             account,
             terminal: None,
+            install: None,
             stage: Stage::Waiting,
             link: None,
             opened: None,

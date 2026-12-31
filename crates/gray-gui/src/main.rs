@@ -262,18 +262,18 @@ fn main() {
                 app_id: Some("gray-gui".into()),
                 ..Default::default()
             };
-            cx.on_window_closed(|cx, _| {
-                if cx.windows().is_empty() {
+            let (main, _) = gpui_kit::open_window(options, cx, move |window, cx| {
+                let gray = cx.new(|cx| app::Gray::new(folder, window, cx));
+                cx.new(|cx| hexart::Framed::new(gray, cx))
+            })
+            .expect("open window");
+            cx.on_window_closed(move |cx, closed| {
+                if closed == main.window_id() {
                     let _ = prefs::flush();
                     cx.quit();
                 }
             })
             .detach();
-            gpui_kit::open_window(options, cx, move |window, cx| {
-                let gray = cx.new(|cx| app::Gray::new(folder, window, cx));
-                cx.new(|cx| hexart::Framed::new(gray, cx))
-            })
-            .expect("open window");
             cx.activate(true);
         });
 }

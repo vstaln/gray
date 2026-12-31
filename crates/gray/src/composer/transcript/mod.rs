@@ -20,7 +20,7 @@ pub(crate) use crate::tui::strip_ansi;
 pub(crate) use boxes::{
     is_media_stub_text, media_stub_saved_path, redraw_tables, render_markdown_lines,
 };
-pub(crate) use cards::{format_tool_box_lines, format_tool_box_lines_multi};
+pub(crate) use cards::{format_tool_box_lines, format_tool_box_lines_multi, one_row_title};
 pub(crate) use rows::{
     GUTTER, format_user_prompt_lines, left_pad, prose_width, thinking_block_rows,
     thinking_fragment_rows, thinking_label, thinking_paint_text, thinking_run_rows, thinking_style,

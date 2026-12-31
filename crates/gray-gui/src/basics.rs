@@ -5,11 +5,13 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable, Sizable, v_flex};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
 use crate::app::{Act, Gray, Tab};
 use crate::editor;
+use crate::plugins::{self, Owner};
 use crate::prefs::{gray_home, read_object, write_object};
 use crate::settings::{row, section};
 use crate::theme::Ink;
@@ -149,6 +151,7 @@ impl Gray {
         };
         let rows = |all: &'static [Basic]| -> Vec<Div> {
             all.iter()
+                .filter(|c| c.key != "intro" || plugins::owned(Owner::Intro))
                 .map(|c| {
                     let on = saved.get(c.key).and_then(Value::as_bool).unwrap_or(c.usual);
                     let switch = Switch::new(c.key)
@@ -174,6 +177,8 @@ impl Gray {
         })
         .to_vec();
         let told = self.prefs.notify() || self.prefs.flag(&["sound"], false);
+        let notify_on = plugins::owned(Owner::Notify);
+        let browser_on = plugins::owned(Owner::Browser);
         let editors = editor::installed();
         let version = concat!("Version ", env!("CARGO_PKG_VERSION"));
         let plugins = Button::new("open-plugins")
@@ -189,28 +194,30 @@ impl Gray {
             .child(row("Plugins", plugins, ink))
             .children(engine)
             .child(section("While you work", ink))
-            .child(row(
-                "Notifications",
-                self.switch("Notifications", vec!["notify"], self.prefs.notify(), cx),
-                ink,
-            ))
-            .child(row(
-                "Play a sound for replies and questions",
-                self.switch(
-                    "Play a sound for replies and questions",
-                    vec!["sound"],
-                    self.prefs.flag(&["sound"], false),
-                    cx,
-                ),
-                ink,
-            ))
-            .children(told.then(|| {
-                row(
-                    "Alert me after replies that take",
-                    self.segments("notify_after".into(), waits, ink, cx),
+            .when(notify_on, |s| {
+                s.child(row(
+                    "Notifications",
+                    self.switch("Notifications", vec!["notify"], self.prefs.notify(), cx),
                     ink,
-                )
-            }))
+                ))
+                .child(row(
+                    "Play a sound for replies and questions",
+                    self.switch(
+                        "Play a sound for replies and questions",
+                        vec!["sound"],
+                        self.prefs.flag(&["sound"], false),
+                        cx,
+                    ),
+                    ink,
+                ))
+                .children(told.then(|| {
+                    row(
+                        "Alert me after replies that take",
+                        self.segments("notify_after".into(), waits, ink, cx),
+                        ink,
+                    )
+                }))
+            })
             .child(row(
                 "Start new chats in a worktree",
                 self.switch(
@@ -228,36 +235,38 @@ impl Gray {
                     ink,
                 )
             }))
-            .child(row(
-                "Open links in",
-                self.options(
-                    vec!["links"],
-                    if self.prefs.links_here() {
-                        "gray"
-                    } else {
-                        "browser"
-                    },
-                    &[("Gray", "gray"), ("Your browser", "browser")],
+            .when(browser_on, |s| {
+                s.child(row(
+                    "Open links in",
+                    self.options(
+                        vec!["links"],
+                        if self.prefs.links_here() {
+                            "gray"
+                        } else {
+                            "browser"
+                        },
+                        &[("Gray", "gray"), ("Your browser", "browser")],
+                        ink,
+                        cx,
+                    ),
                     ink,
-                    cx,
-                ),
-                ink,
-            ))
-            .child(row(
-                "Search the web with",
-                self.options(
-                    vec!["search"],
-                    self.prefs.search(),
-                    &[
-                        ("DuckDuckGo", "duckduckgo"),
-                        ("Google", "google"),
-                        ("Bing", "bing"),
-                    ],
+                ))
+                .child(row(
+                    "Search the web with",
+                    self.options(
+                        vec!["search"],
+                        self.prefs.search(),
+                        &[
+                            ("DuckDuckGo", "duckduckgo"),
+                            ("Google", "google"),
+                            ("Bing", "bing"),
+                        ],
+                        ink,
+                        cx,
+                    ),
                     ink,
-                    cx,
-                ),
-                ink,
-            ))
+                ))
+            })
             .child(row(
                 "Warn before sending a large chat again",
                 self.switch(
@@ -280,6 +289,8 @@ impl Gray {
                     ink,
                 )
             }))
-            .child(self.machine_rows(ink, cx))
+            .when(self.prefs.shows("machines"), |s| {
+                s.child(self.machine_rows(ink, cx))
+            })
     }
 }
