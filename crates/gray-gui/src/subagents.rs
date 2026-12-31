@@ -242,9 +242,9 @@ impl Gray {
         if !crate::plugins::owned(crate::plugins::Owner::Subagents) {
             return None;
         }
-        let mine = self.subagents.iter().filter(|s| s.owner == session);
-        let busy = mine.filter(|s| s.running).count();
-        (busy > 0).then(|| format!("{} working", counted(busy)))
+        let mut mine = self.subagents.iter().filter(|s| s.owner == session);
+        mine.any(|s| s.running)
+            .then(|| "Working in the background".into())
     }
 
     pub fn watch_subagents(&self, window: &Window, cx: &mut Context<Self>) {
