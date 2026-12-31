@@ -379,7 +379,6 @@ pub struct Conv {
     pub usage: Usage,
     pub pending_pick: Option<String>,
     pending_pick_id: Option<u64>,
-    switch_confirmed: Option<bool>,
     pub warned: Option<Resend>,
     pub compacting: Option<u64>,
     pub statuses: Vec<(String, String)>,
@@ -3852,7 +3851,6 @@ impl Gray {
                 None => conv.compacting = Some(model::now()),
             },
             "turn_start" => {
-                conv.switch_confirmed = None;
                 conv.ghost = None;
                 conv.begin(&row);
                 moves = true;
@@ -4195,9 +4193,6 @@ impl Gray {
                         }
                         if picked {
                             conv.pending_pick = None;
-                            if !ok {
-                                conv.switch_confirmed = None;
-                            }
                         }
                         if let (Some(side), Some(at)) = (side, retry)
                             && side == self.at
@@ -5870,10 +5865,6 @@ impl Gray {
                         if stale {
                             return;
                         }
-                        if let Some(conv) = this.by_key(key) {
-                            let lapsed = conv.usage.cache_lapsed();
-                            conv.switch_confirmed = Some(lapsed);
-                        }
                         this.apply_model_part(key, act, retry_turn, window, cx);
                     });
                     true
@@ -5948,7 +5939,6 @@ impl Gray {
             if let Some(conv) = self.by_key(key) {
                 conv.pending_pick = None;
                 conv.pending_pick_id = None;
-                conv.switch_confirmed = None;
             }
             return;
         }
@@ -7384,12 +7374,7 @@ impl Gray {
 
     pub fn cold(&self, side: usize) -> Option<String> {
         let conv = self.conv_at(side);
-        if conv.running || !self.prefs.flag(&["warn_cold"], true) || self.subagent(conv).is_some() {
-            return None;
-        }
-        if let Some(was_lapsed) = conv.switch_confirmed
-            && (was_lapsed || !conv.usage.cache_lapsed())
-        {
+        if !self.prefs.flag(&["warn_cold"], true) {
             return None;
         }
         conv.usage.cold(&conv.provider, &conv.model)
@@ -8787,7 +8772,6 @@ impl Conv {
         self.statuses.clear();
         self.pending_pick = None;
         self.pending_pick_id = None;
-        self.switch_confirmed = None;
     }
 
     pub fn queue(&mut self, kind: &'static str, row: Value) {
