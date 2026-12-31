@@ -803,6 +803,8 @@ pub struct Agent {
 
     pub(crate) toolbox: bool,
 
+    pub(crate) sent_tools: Vec<ToolDef>,
+
     pub(crate) toolbox_announced: std::collections::BTreeSet<String>,
 
     pub(crate) kit_bridge: Option<crate::kit_bridge::KitBridge>,
@@ -882,6 +884,7 @@ impl Agent {
             prefix_rewrite_ok: true,
             pending_tools: None,
             toolbox: true,
+            sent_tools: Vec::new(),
             toolbox_announced: Default::default(),
             kit_bridge: None,
             last_request_at: None,
@@ -1110,7 +1113,21 @@ impl Agent {
     }
 
     pub fn request_tools(&self) -> Vec<ToolDef> {
-        crate::kit::request_tools(&self.tools)
+        let mut tools = crate::kit::request_tools(&self.tools);
+        for tool in &mut tools {
+            if let Some(sent) = self
+                .sent_tools
+                .iter()
+                .find(|sent| sent.name == tool.name && sent.parameters == tool.parameters)
+            {
+                *tool = sent.clone();
+            }
+        }
+        tools
+    }
+
+    pub fn keep_sent_tools(&mut self, sent: Vec<ToolDef>) {
+        self.sent_tools = sent;
     }
 
     pub fn set_kit(&mut self, on: bool) {
