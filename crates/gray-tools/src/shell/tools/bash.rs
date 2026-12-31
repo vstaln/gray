@@ -369,10 +369,15 @@ impl BashTool {
 fn tool_def(jobs: bool) -> ToolDef {
     const VIEW: &str = "Long output keeps its start and end with the full log path on disk. To see an image, PDF, video or audio file, run `cat PATH` as the whole command: the file itself is shown to you, with no conversion needed.";
     if !jobs {
+        let stopped = if cfg!(target_os = "linux") {
+            "at `timeout` it is stopped; jobs it started with `&` keep running. Start background servers with `nohup CMD > /tmp/name.log 2>&1 &`."
+        } else {
+            "at `timeout` it is stopped with everything it started, so start background servers in their own call with `nohup CMD > /tmp/name.log 2>&1 &`."
+        };
         return ToolDef::new(
             "bash",
             format!(
-                "Run a non-interactive shell command (no `-i` flags). Calls in one reply run concurrently, so put dependent steps in one command or a later reply; never `sleep` to wait for another call. Each starts in the original directory. `timeout` is in seconds (default {BARE_TIMEOUT_SECS}, max {MAX_TIMEOUT_SECS}): run builds and tests in the foreground with a larger `timeout` if needed; at `timeout` it is stopped; jobs it started with `&` keep running. Start background servers with `nohup CMD > /tmp/name.log 2>&1 &`. {VIEW}"
+                "Run a non-interactive shell command (no `-i` flags). Calls in one reply run concurrently, so put dependent steps in one command or a later reply; never `sleep` to wait for another call. Each starts in the original directory. `timeout` is in seconds (default {BARE_TIMEOUT_SECS}, max {MAX_TIMEOUT_SECS}): run builds and tests in the foreground with a larger `timeout` if needed; {stopped} {VIEW}"
             ),
             json!({
                 "type": "object",
