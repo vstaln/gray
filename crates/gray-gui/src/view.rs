@@ -51,7 +51,7 @@ use crate::model::{
 };
 use crate::named;
 use crate::pages;
-use crate::plugins;
+use crate::plugins::{self, Owner};
 use crate::prefs::{self, AROUND, GAP, MESSAGE_BOX, PANE as TABS};
 use crate::shell::Verb;
 use crate::studio::WIDE;
@@ -1160,7 +1160,7 @@ impl Gray {
                         h_flex()
                             .id("home-mark")
                             .gap(px(9.))
-                            .when(!self.inbox().is_empty(), |s| {
+                            .when(self.prefs.shows("inbox") && !self.inbox().is_empty(), |s| {
                                 s.cursor_pointer()
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.act(Act::Home, window, cx)
@@ -1275,6 +1275,10 @@ impl Gray {
     fn nav_add(&self, items: Vec<String>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let ink = ink(cx);
         let me = cx.weak_entity();
+        let views: Vec<(String, String)> = views::at(Place::Sidebar)
+            .filter(|v| self.prefs.view_shown(v.id))
+            .map(|v| (v.id.to_string(), v.title.to_string()))
+            .collect();
         Button::new("nav-add")
             .ghost()
             .w_full()
@@ -1298,11 +1302,14 @@ impl Gray {
                     .child("Add"),
             )
             .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
-                let views =
-                    views::at(Place::Sidebar).map(|v| (v.id.to_string(), v.title.to_string()));
                 let pages = pages::all().into_iter().map(|p| (p.id, p.title));
                 let mut menu = menu;
-                for (id, title) in views.chain(pages).filter(|(id, _)| !items.contains(id)) {
+                for (id, title) in views
+                    .iter()
+                    .cloned()
+                    .chain(pages)
+                    .filter(|(id, _)| !items.contains(id))
+                {
                     let mut more = items.clone();
                     more.push(id);
                     let act = Act::Set(vec!["sidebar", "items"], Some(json!(more)));
@@ -1369,6 +1376,7 @@ impl Gray {
         let group = self.prefs.group();
         let archived = self.show_archived;
         let snoozed = self.show_snoozed;
+        let snooze_on = self.prefs.shows("snooze");
         h_flex()
             .flex_none()
             .h(ink.row(36.))
@@ -1407,7 +1415,11 @@ impl Gray {
                             .item(by("One list", "none"))
                             .separator()
                             .item(choice(&me, "Show archived", Act::Archived).checked(archived))
-                            .item(choice(&me, "Show snoozed", Act::Snoozed).checked(snoozed))
+                            .when(snooze_on, |menu| {
+                                menu.item(
+                                    choice(&me, "Show snoozed", Act::Snoozed).checked(snoozed),
+                                )
+                            })
                     }),
             )
     }
@@ -1456,6 +1468,7 @@ impl Gray {
         let pinned = self.pinned.contains(&id);
         let archived = self.archived.contains(&id);
         let asleep = self.snoozed.contains_key(&id);
+        let snooze_on = self.prefs.shows("snooze");
         let here = |s: &&app::Session| s.id == id;
         let tree = self.sessions.iter().find(here);
         let tree = tree.and_then(|s| worktree::of(&s.cwd));
@@ -1473,7 +1486,7 @@ impl Gray {
                     Act::Pin,
                 ))
                 .item(item("Rename", GIcon::Compose, Act::Rename))
-                .when(!archived, |menu| {
+                .when(!archived && snooze_on, |menu| {
                     snooze::items(menu, &me, &id, asleep, window, cx)
                 })
                 .item(item(
@@ -2926,7 +2939,7 @@ impl Gray {
                     ),
                 )
             })
-            .when(starred || self.prefs.shows("bookmark"), |s| {
+            .when(self.prefs.shows("bookmark"), |s| {
                 s.child({
                     div()
                         .when(!starred && !last && !pointed, |s| s.invisible())
@@ -3018,7 +3031,7 @@ impl Gray {
             }
             Kind::Text(text) => {
                 let offer = match conv.turns.get(t + 1) {
-                    _ if self.find.is_some() => None,
+                    _ if self.find.is_some() || !self.prefs.shows("answer_buttons") => None,
                     None => self.offer(side),
                     Some(next) => conv.turns[t].offer().filter(|offer| next.took(offer)),
                 };
@@ -3255,9 +3268,13 @@ impl Gray {
                 )
             }
             Kind::Notice { text, .. } if crate::limits::parse(text).is_some() => {
-                match crate::limits::parse(text) {
-                    Some(limit) => self.limit_card(side, t, i, &limit, ink, cx),
-                    None => div().into_any_element(),
+                if !self.prefs.limits_shown() {
+                    div().into_any_element()
+                } else {
+                    match crate::limits::parse(text) {
+                        Some(limit) => self.limit_card(side, t, i, &limit, ink, cx),
+                        None => div().into_any_element(),
+                    }
                 }
             }
             Kind::Notice { level, text } if text.starts_with(HEADS_UP) => {
@@ -5526,6 +5543,9 @@ impl Gray {
     }
 
     fn offer(&self, side: usize) -> Option<Offer> {
+        if !self.prefs.shows("answer_buttons") {
+            return None;
+        }
         let conv = self.conv_at(side);
         if conv.running || conv.loading || conv.ask.is_some() || !conv.queued.is_empty() {
             return None;
@@ -6929,7 +6949,10 @@ impl Render for Gray {
             }
         }
         if let Some(browser) = &self.browser {
-            let shown = self.pane == Some("browser") && !self.home && self.settings.is_none();
+            let shown = self.pane == Some("browser")
+                && !self.home
+                && self.settings.is_none()
+                && plugins::owned(Owner::Browser);
             let full = browser.update(cx, |browser, cx| {
                 browser.show(shown, window, cx);
                 browser.full()

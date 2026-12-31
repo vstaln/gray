@@ -271,7 +271,7 @@ fn offers(menu: PopupMenu, target: String, me: &WeakEntity<Gray>) -> PopupMenu {
                 PopupMenuItem::new("Open in your browser")
                     .on_click(move |_, _, cx| cx.open_url(&url)),
             );
-            if browser::find().is_some() {
+            if browser::find().is_some() && crate::plugins::owned(crate::plugins::Owner::Browser) {
                 menu = menu.item(choice(me, "Open in Gray", Act::Visit(target.clone())));
             }
         }

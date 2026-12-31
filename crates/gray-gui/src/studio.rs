@@ -16,6 +16,7 @@ use serde_json::{Map, Value, json};
 use crate::app::{Act, Gray, complain};
 use crate::icons::GIcon;
 use crate::motion;
+use crate::plugins::{self, Owner};
 use crate::prefs::{colors_key, theme_key, write_object};
 use crate::recipe::{self, Recipe, faint, free_name, slug, tones};
 use crate::theme::{self, Ink, Skin, built_in, find, hex, ink, is_dark, px, rgb_of, scale};
@@ -1239,6 +1240,9 @@ impl Gray {
     }
 
     pub fn themed(&mut self, what: Do, window: &mut Window, cx: &mut Context<Self>) {
+        if !plugins::owned(Owner::Themes) {
+            return;
+        }
         let Some(skin) = self.worn(window) else {
             return;
         };
@@ -1365,6 +1369,9 @@ impl Gray {
     }
 
     pub fn theme_rows(&self, all: usize, cx: &mut Context<Self>) -> Vec<(String, Div)> {
+        if !plugins::owned(Owner::Themes) {
+            return Vec::new();
+        }
         let button = |label: &'static str, what: Do| {
             Button::new(label)
                 .ghost()
@@ -1446,6 +1453,9 @@ impl Gray {
     }
 
     pub fn studio_panel(&self, docked: bool, ink: &Ink) -> Option<AnyElement> {
+        if !plugins::owned(Owner::Themes) {
+            return None;
+        }
         let studio = self.studio.as_ref()?.0.clone();
         Some(
             div()

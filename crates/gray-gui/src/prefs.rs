@@ -12,6 +12,7 @@ use serde_json::{Map, Value, json};
 use crate::icons::GIcon;
 use crate::model::{self, Fold, Steps};
 use crate::pages;
+use crate::plugins::{self, Owner};
 use crate::remote::lock;
 use crate::setup;
 use crate::theme::Mode;
@@ -287,16 +288,21 @@ pub const KINDS: [(&str, &str, u8); 5] = [
     ("Other tools", "other_tools", model::OTHERS),
 ];
 
-pub const PIECES: [(&str, &str); 9] = [
+pub const PIECES: [(&str, &str); 14] = [
     ("Logo in empty chats", "logo"),
     ("Folder and branch", "folder"),
     ("Your messages at the top of a chat", "prompt_bar"),
     ("Bookmark button", "bookmark"),
+    ("Answer buttons", "answer_buttons"),
+    ("Pull requests", "pull_requests"),
     ("New chat button", "new_tab"),
     ("Changed lines on the side panel button", "changed_lines"),
     ("Chat tab in the side panel", "split"),
     ("Side panel button", "panel"),
     ("Zen mode button", "zen"),
+    ("Activity", "inbox"),
+    ("Snoozed chats", "snooze"),
+    ("Chats on other machines", "machines"),
 ];
 
 pub struct Part {
@@ -377,6 +383,11 @@ fn defaults() -> Map<String, Value> {
             "other_tools": true,
             "previews": true,
             "cache_misses": true,
+            "answer_buttons": true,
+            "pull_requests": true,
+            "inbox": true,
+            "snooze": true,
+            "machines": true,
             "attach": true,
             "model": true,
             "effort": true,
@@ -728,7 +739,7 @@ impl Prefs {
             let known = views::find(item, Place::Sidebar).is_some()
                 || pages::find(item).is_some()
                 || item.strip_prefix('/').is_some_and(|c| !c.is_empty());
-            if known && !out.iter().any(|o| o == item) {
+            if known && self.view_shown(item) && !out.iter().any(|o| o == item) {
                 out.push(item.into());
             }
         }
@@ -782,20 +793,47 @@ impl Prefs {
     }
 
     pub fn links_here(&self) -> bool {
-        self.word(&["links"], &["gray", "browser"]) == "gray"
+        self.word(&["links"], &["gray", "browser"]) == "gray" && plugins::owned(Owner::Browser)
+    }
+
+    pub fn limits_shown(&self) -> bool {
+        self.flag(&["usage", "shown"], true)
+    }
+
+    pub fn allowed(&self, id: &str) -> bool {
+        match id {
+            "spend" => plugins::owned(Owner::Spend),
+            "subagents" => plugins::owned(Owner::Subagents),
+            "browser" => plugins::owned(Owner::Browser),
+            "inbox" => self.shows("inbox"),
+            "limits" => self.limits_shown(),
+            _ => true,
+        }
+    }
+
+    pub fn view_shown(&self, id: &str) -> bool {
+        match id {
+            "inbox" => self.shows("inbox"),
+            _ => true,
+        }
     }
 
     pub fn order(&self, area: &str, parts: &[Part]) -> Vec<String> {
+        let allowed = |id: &str| match (area, id) {
+            ("around", "subagents") => plugins::owned(Owner::Subagents),
+            ("pane", "browser") => plugins::owned(Owner::Browser),
+            _ => true,
+        };
         let mut out: Vec<String> = Vec::new();
         for id in self.at(&["order", area]).as_array().into_iter().flatten() {
             let Some(id) = id.as_str() else { continue };
             let known = parts.iter().any(|p| p.id == id) || id.starts_with("plugin.");
-            if known && (id == GAP || !out.iter().any(|o| o == id)) {
+            if known && allowed(id) && (id == GAP || !out.iter().any(|o| o == id)) {
                 out.push(id.into());
             }
         }
         for (i, part) in parts.iter().enumerate() {
-            if out.iter().any(|o| o == part.id) {
+            if !allowed(part.id) || out.iter().any(|o| o == part.id) {
                 continue;
             }
             let before = |o: &String| parts[..i].iter().any(|p| p.id == o);
@@ -935,6 +973,7 @@ impl Prefs {
         };
         let mut out: Vec<Shortcut> = COMMANDS
             .iter()
+            .filter(|c| self.allowed(c.id))
             .map(|c| Shortcut {
                 id: c.id.into(),
                 title: c.title.into(),
@@ -1010,6 +1049,7 @@ pub fn stamps() -> Vec<(PathBuf, Option<SystemTime>)> {
     let mut files = vec![
         path(),
         home.join("plugins").join("lock.json"),
+        home.join("plugins").join("parts.json"),
         home.join("keybindings.json"),
     ];
     let own = crate::data_dir();

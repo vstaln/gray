@@ -228,6 +228,9 @@ impl Gray {
     }
 
     pub fn stray_subagents(&self) -> Vec<usize> {
+        if !crate::plugins::owned(crate::plugins::Owner::Subagents) {
+            return Vec::new();
+        }
         let stray = |side: &usize| {
             let owner = self.subagent(self.conv_at(*side)).map(|s| &s.owner);
             *side != 0 && owner.is_some_and(|id| self.session_side(id).is_none())
@@ -236,6 +239,9 @@ impl Gray {
     }
 
     pub fn busy_subagents(&self, session: &str) -> Option<String> {
+        if !crate::plugins::owned(crate::plugins::Owner::Subagents) {
+            return None;
+        }
         let mine = self.subagents.iter().filter(|s| s.owner == session);
         let busy = mine.filter(|s| s.running).count();
         (busy > 0).then(|| format!("{} working", counted(busy)))
@@ -413,6 +419,9 @@ impl Gray {
     }
 
     pub fn subagent_choices(&self) -> Vec<Choice> {
+        if !crate::plugins::owned(crate::plugins::Owner::Subagents) {
+            return Vec::new();
+        }
         let conv = self.conv();
         let mut mine = self.subagents(conv);
         if mine.is_empty()
@@ -481,6 +490,9 @@ impl Gray {
     }
 
     pub fn subagent_line(&self, side: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !crate::plugins::owned(crate::plugins::Owner::Subagents) {
+            return None;
+        }
         let ink = ink(cx);
         let mine = self.subagents(self.conv_at(side));
         if mine.is_empty() {
@@ -523,6 +535,9 @@ impl Gray {
     }
 
     pub fn open_subagent(&mut self, run: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if !crate::plugins::owned(crate::plugins::Owner::Subagents) {
+            return;
+        }
         let Some(found) = self.subagents.iter().find(|s| s.run == run) else {
             return;
         };
