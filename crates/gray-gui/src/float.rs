@@ -41,7 +41,7 @@ impl Showing {
         match self {
             Self::Subagent => (GIcon::Bot, "Subagent"),
             Self::Pictures => (GIcon::Image, "Picture"),
-            Self::Job => (GIcon::SquareTerminal, "Background job"),
+            Self::Job => (GIcon::SquareTerminal, "Background"),
         }
     }
 }

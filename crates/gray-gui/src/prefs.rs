@@ -131,7 +131,7 @@ pub const COMMANDS: [Command; 53] = [
     command("export-chat", "Export chat", "", GIcon::FileText),
     command("fork-chat", "Fork chat", "", GIcon::Branch),
     command("move-chat", "Move chat to a folder", "", GIcon::Folder),
-    command("jobs", "Background jobs", "", GIcon::Working),
+    command("jobs", "Background", "", GIcon::Working),
     command(
         "background",
         "Run command in background",
@@ -344,11 +344,10 @@ pub const MESSAGE_BOX: [Part; 8] = [
     fixed("send", "Send button position"),
 ];
 
-pub const AROUND: [Part; 6] = [
+pub const AROUND: [Part; 5] = [
     fixed("widget", "Plugin widget position"),
     part("worktree", "Worktree line"),
-    part("subagents", "Subagents line"),
-    part("jobs", "Background jobs line"),
+    part("jobs", "Background"),
     fixed("message_box", "Message box position"),
     part("status", "Status line"),
 ];
@@ -358,7 +357,7 @@ pub const PANE: [Part; 6] = [
     fixed("live", "Live"),
     fixed("file", "File"),
     fixed("browser", "Browser"),
-    fixed("jobs", "Jobs"),
+    fixed("jobs", "Background"),
     fixed("widget", "Plugin widget"),
 ];
 
@@ -394,7 +393,6 @@ fn defaults() -> Map<String, Value> {
             "context": true,
             "plugin_buttons": true,
             "worktree": true,
-            "subagents": true,
             "jobs": true,
             "status": true,
             "logo": true,
@@ -820,7 +818,6 @@ impl Prefs {
 
     pub fn order(&self, area: &str, parts: &[Part]) -> Vec<String> {
         let allowed = |id: &str| match (area, id) {
-            ("around", "subagents") => plugins::owned(Owner::Subagents),
             ("pane", "browser") => plugins::owned(Owner::Browser),
             _ => true,
         };

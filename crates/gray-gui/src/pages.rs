@@ -28,7 +28,7 @@ const NEAR: Duration = Duration::from_secs(10);
 const AWAY: Duration = Duration::from_secs(60);
 pub const SPOTS: [(&str, &str); 11] = [
     ("window", "in its own window"),
-    ("pane", "in the side pane"),
+    ("pane", "in the side panel"),
     ("sidebar", "under the chat list"),
     ("welcome", "in an empty chat"),
     ("reply", "under a reply"),

@@ -7,11 +7,13 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
-use crate::app::{Act, Conv, Gray};
+use crate::app::{Act, Conv, Gray, Kinds};
 use crate::float::{Panel, Showing};
 use crate::icons::GIcon;
 use crate::model::{Kind, text_of};
+use crate::motion;
 use crate::remote;
+use crate::subagents::counted;
 use crate::theme::{Ink, ink, px};
 use crate::view;
 
@@ -178,17 +180,12 @@ impl Gray {
         let conv = self.conv_at(side);
         let jobs = &conv.jobs.list;
         let showing = self.pane == Some("jobs") && !self.home && self.settings.is_none();
-        if jobs.is_empty() || showing && self.jobs_side == side {
+        let working = self.at_work(conv);
+        let quiet = jobs.is_empty() && working.is_empty();
+        if quiet || showing && self.jobs_side == side {
             return None;
         }
-        let kind = &jobs[0].status;
-        let alike = !kind.is_empty() && jobs.iter().all(|j| j.status == *kind);
-        let named = conv.statuses.iter().find(|(key, _)| alike && key == kind);
-        let said = match (named, jobs.len()) {
-            (Some((_, text)), _) => text.clone(),
-            (None, 1) => "1 background job".to_string(),
-            (None, n) => format!("{n} background jobs"),
-        };
+        let busy = !working.is_empty();
         let line = h_flex()
             .id(("jobs-line", side))
             .flex_none()
@@ -199,10 +196,16 @@ impl Gray {
                 this.at = side;
                 this.act(Act::Pane("jobs"), window, cx)
             }))
-            .child(Icon::new(GIcon::SquareTerminal).size(px(14.)).flex_none())
-            .child(said)
+            .child(match busy {
+                true => view::spinner(ink.mute).into_any_element(),
+                false => Icon::new(GIcon::SquareTerminal)
+                    .size(px(14.))
+                    .flex_none()
+                    .into_any_element(),
+            })
+            .child(div().min_w_0().truncate().child("Background"))
             .child(Icon::new(GIcon::ChevronRight).size(px(12.)).flex_none());
-        Some(line.into_any_element())
+        Some(motion::risen(("jobs-line-in", side), line, ink.moves).into_any_element())
     }
 
     fn keep_job(&mut self, key: usize, id: &str, cx: &mut Context<Self>) {
@@ -292,12 +295,31 @@ impl Gray {
         let shown = self.grid.slots().any(|s| s == self.jobs_side);
         let side = if shown { self.jobs_side } else { 0 };
         let jobs = &self.conv_at(side).jobs;
-        if jobs.list.is_empty() {
+        let agents = self.working_rows(side, ink, cx);
+        let finished = self.finished(self.conv_at(side));
+        let past = (finished > 0).then(|| {
+            h_flex()
+                .id("finished-subagents")
+                .flex_none()
+                .gap(px(8.))
+                .text_size(ink.size(13.))
+                .text_color(ink.mute)
+                .cursor_pointer()
+                .hover(|s| s.text_color(ink.text))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.at = side;
+                    this.act(Act::Pick(Kinds::Subagents), window, cx)
+                }))
+                .child(Icon::new(GIcon::Check).size(px(14.)).flex_none())
+                .child(format!("{} finished", counted(finished)))
+                .child(Icon::new(GIcon::ChevronRight).size(px(12.)).flex_none())
+        });
+        if jobs.list.is_empty() && agents.is_empty() {
             let said = match jobs.refused {
                 true => {
-                    "This version of Gray cannot list background jobs. Update Gray to see them."
+                    "This version of Gray cannot show what runs in the background. Update Gray to see it."
                 }
-                false => "No background jobs",
+                false => "Nothing is running",
             };
             let here = !remote::far(&self.conv_at(side).cwd);
             return v_flex()
@@ -310,9 +332,10 @@ impl Gray {
                 .when(jobs.refused && here, |s| {
                     s.child(self.update_button(cx).outline())
                 })
+                .children(past)
                 .into_any_element();
         }
-        let single = jobs.list.len() == 1;
+        let single = jobs.list.len() == 1 && agents.is_empty();
         let key = self.conv_at(side).key;
         let rows =
             jobs.list.iter().enumerate().map(|(at, job)| {
@@ -393,7 +416,11 @@ impl Gray {
             .pb(px(20.))
             .gap(ink.gap(20.))
             .overflow_y_scroll()
+            .when(!agents.is_empty(), |s| {
+                s.child(v_flex().flex_none().gap(ink.gap(8.)).children(agents))
+            })
             .children(rows)
+            .children(past)
             .into_any_element()
     }
 }

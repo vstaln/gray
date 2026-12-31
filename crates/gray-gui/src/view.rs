@@ -812,22 +812,30 @@ pub(crate) fn line_glyph(verb: Option<Verb>, title: &str, about: &str, ink: &Ink
     if let Some(brand) = brands::server(&named) {
         return logo(brand);
     }
+    let known = title.split(' ').find_map(|word| {
+        Some(match word.to_lowercase().as_str() {
+            "browser" | "web" => GIcon::Globe,
+            "chat" | "chats" | "comms" | "session" | "sessions" => GIcon::Message,
+            "db" => GIcon::Database,
+            "desktop" | "device" => GIcon::Eye,
+            "goal" => GIcon::Target,
+            "life" => GIcon::Tasks,
+            "loop" => GIcon::Refresh,
+            "memory" | "skill" | "skills" => GIcon::Book,
+            "monitor" | "schedule" => GIcon::Clock,
+            "sidekick" | "subagent" | "subagents" => GIcon::Subagents,
+            "plugin" | "plugins" | "tool" | "tools" => GIcon::Plug,
+            "output" => GIcon::Search,
+            "voice" => GIcon::Voice,
+            _ => return None,
+        })
+    });
+    if let Some(icon) = known {
+        return plain(icon);
+    }
     plain(match named.as_str() {
-        "browser" | "web" => GIcon::Globe,
-        "comms" | "session" | "sessions" => GIcon::Message,
-        "db" => GIcon::Database,
-        "desktop" | "device" => GIcon::Eye,
-        "goal" => GIcon::Target,
-        "life" => GIcon::Tasks,
-        "loop" => GIcon::Refresh,
-        "memory" | "skill" | "skills" => GIcon::Book,
-        "monitor" | "schedule" => GIcon::Clock,
-        "narrow" | "sidekick" | "subagent" | "subagents" => GIcon::Subagents,
         "mcp" => return logo("mcp"),
         "gray" => return logo("gray"),
-        "plugin" | "plugins" | "kit" => GIcon::Plug,
-        "recall" | "ctx" | "spill" => GIcon::Search,
-        "voice" => GIcon::Voice,
         name => match brands::connected(name) {
             Some(brand) => return logo(brand),
             None => verb_icon(verb),
@@ -2665,7 +2673,7 @@ impl Gray {
         let busy = busy.map(|tool| (tool, model::now().saturating_sub(tool.began)));
         let pause = busy.and_then(|(tool, own)| {
             let set = tool.verb() == Some(Verb::Wait) && !listed && !subject.is_empty();
-            set.then(|| format!("{} of {subject}", took(own)))
+            set.then(|| took(own))
         });
         let printed = match busy {
             Some((tool, own)) if tool.shell() && tool.tail.is_empty() && own >= 10_000 => {
@@ -5311,7 +5319,10 @@ impl Gray {
                 true => target.to_string(),
                 false => format!("{target}\n\n{detail}"),
             };
-            asked = title.to_string();
+            asked = match question["editable"] == true {
+                true => "Run this command?".to_string(),
+                false => title.to_string(),
+            };
         }
         let plain = options
             .iter()
@@ -5682,7 +5693,6 @@ impl Gray {
             .filter(|id| self.prefs.shows(id))
             .filter_map(|id| match id.as_str() {
                 "worktree" => self.worktree_line(side),
-                "subagents" => self.subagent_line(side, cx),
                 "jobs" => self.jobs_line(side, &ink, cx),
                 _ => None,
             })
@@ -6472,7 +6482,7 @@ impl Gray {
                 "live" => ("live", "Live"),
                 "file" if self.viewed.is_some() => ("file", "File"),
                 "browser" => ("browser", "Browser"),
-                "jobs" if id == "jobs" => ("jobs", "Jobs"),
+                "jobs" if id == "jobs" => ("jobs", "Background"),
                 "widget" if self.widget.is_some() => ("widget", "Widget"),
                 _ => {
                     if let Some(page) = added.iter().find(|p| p.id == tab) {
