@@ -1,17 +1,24 @@
 use super::*;
 
+pub struct Intro {
+    pub play_intro: bool,
+    pub intro_started: Option<Instant>,
+    pub intro_done: bool,
+}
+
 impl Gray {
     pub fn intro_active(&self) -> bool {
-        if !self.play_intro || self.intro_done || !plugins::owned(Owner::Intro) {
+        if !self.intro.play_intro || self.intro.intro_done || !plugins::owned(Owner::Intro) {
             return false;
         }
-        self.intro_started
+        self.intro
+            .intro_started
             .is_some_and(|started| started.elapsed() < crate::intro::INTRO_DURATION)
     }
 
     pub fn skip_intro(&mut self, cx: &mut Context<Self>) {
-        if !self.intro_done {
-            self.intro_done = true;
+        if !self.intro.intro_done {
+            self.intro.intro_done = true;
             cx.notify();
         }
     }

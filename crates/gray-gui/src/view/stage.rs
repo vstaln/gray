@@ -407,7 +407,7 @@ impl Gray {
                         self.prefs.shows("logo") && !self.paired() && self.tall >= 480.,
                         |s| {
                             let width = self.logo_width();
-                            let chat = self.play_intro.then(|| self.conv_at(side).key);
+                            let chat = self.intro.play_intro.then(|| self.conv_at(side).key);
                             let logo = crate::intro::logo_color(&ink, cx);
                             s.child(crate::intro::welcome_mark(width, logo, chat))
                         },

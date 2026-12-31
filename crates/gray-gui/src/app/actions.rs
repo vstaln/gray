@@ -948,9 +948,9 @@ impl Gray {
                 if let Err(e) = basics::save(key, on) {
                     complain(e, window, cx);
                 } else if key == "intro" {
-                    self.play_intro = on && plugins::owned(Owner::Intro);
-                    if !self.play_intro {
-                        self.intro_done = true;
+                    self.intro.play_intro = on && plugins::owned(Owner::Intro);
+                    if !self.intro.play_intro {
+                        self.intro.intro_done = true;
                     }
                 }
             }
