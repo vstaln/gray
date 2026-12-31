@@ -40,7 +40,17 @@ pub enum ExpiryAction {
     Off,
 }
 
-pub fn expiry_action() -> ExpiryAction {
+pub fn is_general_chat(session: Option<&str>) -> bool {
+    let Some(session) = session else {
+        return false;
+    };
+    std::fs::read(gray_core::paths::gray_home_or_temp().join("main-chat.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok())
+        .is_some_and(|said| said["session"].as_str() == Some(session))
+}
+
+pub fn expiry_action(general: bool) -> ExpiryAction {
     match std::env::var("GRAY_EXPIRY_COMPACT")
         .ok()
         .map(|v| v.trim().to_ascii_lowercase())
@@ -48,6 +58,8 @@ pub fn expiry_action() -> ExpiryAction {
     {
         Some("handoff" | "on" | "1" | "true" | "yes") => ExpiryAction::Handoff,
         Some("compact" | "llm" | "summary") => ExpiryAction::Compact,
+        Some("off" | "0" | "false" | "no") => ExpiryAction::Off,
+        _ if general => ExpiryAction::Compact,
         _ => ExpiryAction::Off,
     }
 }

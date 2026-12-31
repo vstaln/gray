@@ -1323,7 +1323,7 @@ pub async fn run_repl_mode(
                             && crate::cache::cache_ttl() > EXPIRY_LEAD * 2 =>
                     {
                         expiry_compact_tried = true;
-                        let action = crate::compact::expiry_action();
+                        let action = crate::compact::expiry_action(false);
                         let big_enough = agent.estimate_tokens()
                             >= crate::compact::effective_compact_ceiling(config) / 2;
                         if action == crate::compact::ExpiryAction::Handoff && big_enough {
