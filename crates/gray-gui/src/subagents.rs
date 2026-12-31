@@ -19,7 +19,6 @@ use crate::remote::{self, Problem};
 use crate::theme::{Ink, px};
 use crate::{brands, link, plugins, view};
 
-pub const PLUGIN: &str = "subagents";
 const TICK: Duration = Duration::from_secs(1);
 const QUIET: Duration = Duration::from_secs(3);
 const ACTIVE: Duration = Duration::from_secs(2);
@@ -204,7 +203,13 @@ fn changed() -> Option<SystemTime> {
 fn entries(running: bool) -> Option<Vec<Subagent>> {
     let mut args = vec!["entries", "--all"];
     args.extend(running.then_some("--running"));
-    let said = plugins::ask(PLUGIN, &gray_home(), None, &args).ok()?;
+    let said = plugins::ask(
+        plugins::Owner::Subagents.plugin(),
+        &gray_home(),
+        None,
+        &args,
+    )
+    .ok()?;
     let answer: Value = serde_json::from_str(&said).ok()?;
     let entries = answer["entries"].as_array()?;
     Some(entries.iter().map(Subagent::read).collect())
@@ -769,7 +774,12 @@ impl Gray {
             for (flag, value) in [("--model", &model), ("--effort", &effort)] {
                 words.extend(value.iter().flat_map(|value| [flag, value]));
             }
-            plugins::ask(PLUGIN, &cwd, Some(&sub.owner), &words)?;
+            plugins::ask(
+                plugins::Owner::Subagents.plugin(),
+                &cwd,
+                Some(&sub.owner),
+                &words,
+            )?;
             Ok::<_, String>(entries(false))
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -818,7 +828,8 @@ fn order(sub: &Subagent, cwd: &Path, said: Option<(&str, &[PathBuf])>) -> Result
         Some(_) => words.extend(["--", run, text]),
         None => words.push(run),
     }
-    let done = plugins::ask(PLUGIN, cwd, Some(owner), &words).map(|_| ());
+    let done =
+        plugins::ask(plugins::Owner::Subagents.plugin(), cwd, Some(owner), &words).map(|_| ());
     done.map_err(|text| Problem {
         text,
         lasting: true,

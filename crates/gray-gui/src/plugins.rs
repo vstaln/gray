@@ -11,7 +11,6 @@ use crate::engine;
 use crate::follow::last_line;
 use crate::model::text_of;
 use crate::prefs::{gray_home, read_object, write_object};
-use crate::subagents::PLUGIN;
 
 const LIMIT: Duration = Duration::from_secs(20);
 
@@ -108,6 +107,10 @@ impl Owner {
             Self::Browser => ("browser", None, false),
             Self::Remote => ("remote", None, false),
         }
+    }
+
+    pub fn plugin(self) -> &'static str {
+        self.rule().0
     }
 }
 
@@ -515,7 +518,7 @@ fn drain(from: Option<impl Read + Send + 'static>) -> JoinHandle<Vec<u8>> {
 pub fn widget(cwd: &Path, session: Option<&str>) -> Option<String> {
     let dir = gray_home().join("plugins");
     let name = text_of(&object(&dir.join("widgets.json")), "name");
-    if name.is_empty() || name == PLUGIN {
+    if name.is_empty() || name == Owner::Subagents.plugin() {
         return None;
     }
     let said: Value = serde_json::from_str(&ask(&name, cwd, session, &["widget"]).ok()?).ok()?;
