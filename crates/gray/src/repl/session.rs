@@ -832,7 +832,7 @@ pub(crate) fn dispatch_agent_event(
                 );
                 t.atomic(|t| {
                     t.upsert_live_tool(id, header, false, false);
-                    t.set_status(Some(&format!("Preparing tool: {name}")));
+                    t.set_status(Some("Working"));
                 });
             }
             AgentEvent::ToolCallProgress {
@@ -850,20 +850,9 @@ pub(crate) fn dispatch_agent_event(
                     display.label(name),
                     display.preview(name),
                 );
-                let preview = args_so_far
-                    .split_whitespace()
-                    .take(60)
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                let preview = crate::repl::format::truncate_chars(&preview, 60);
-
                 t.atomic(|t| {
                     t.upsert_live_tool(id, header, false, false);
-                    if preview.is_empty() {
-                        t.set_status(Some(&format!("Preparing tool: {name}")));
-                    } else {
-                        t.set_status(Some(&format!("Preparing tool: {name} {preview}")));
-                    }
+                    t.set_status(Some("Working"));
                 });
             }
             AgentEvent::ToolCallEnd { id, args } => {

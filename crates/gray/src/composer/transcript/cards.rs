@@ -129,6 +129,10 @@ pub(crate) fn header_rows(header: Line<'static>, max_w: usize) -> Vec<Line<'stat
     let Some(cut) = cut else {
         return wrap_styled_line(header, max_w);
     };
+    let shortened = header.spans[cut - 1].content.ends_with('\u{2026}');
+    if in_detail.is_none() && shortened {
+        return vec![one_row_title(header, max_w)];
+    }
     let mut head = header.clone();
     let mut tail_spans = head.spans.split_off(cut);
 
@@ -147,4 +151,37 @@ pub(crate) fn header_rows(header: Line<'static>, max_w: usize) -> Vec<Line<'stat
         rows.push(row);
     }
     rows
+}
+
+pub(crate) fn one_row_title(mut title: Line<'static>, max_w: usize) -> Line<'static> {
+    if title.width() <= max_w {
+        return title;
+    }
+    let details = title
+        .spans
+        .iter()
+        .position(|s| s.content.starts_with(" \u{00b7} "))
+        .filter(|&i| i > 0)
+        .unwrap_or(title.spans.len());
+    let mut tail = title.spans.split_off(details);
+    let width = |spans: &[Span]| -> usize { spans.iter().map(Span::width).sum() };
+    if width(&tail) > max_w / 2 {
+        tail.drain(..tail.len() - 1);
+    }
+    let mut room = max_w.saturating_sub(width(&tail));
+    let mut kept = Vec::new();
+    for span in title.spans {
+        let wide = span.width();
+        if wide >= room {
+            let text = span.content.trim_end_matches('\u{2026}');
+            let short = crate::text_width::fit_chars(&format!("{text}  "), room);
+            kept.push(Span::styled(short, span.style));
+            break;
+        }
+        room -= wide;
+        kept.push(span);
+    }
+    title.spans = kept;
+    title.spans.extend(tail);
+    title
 }

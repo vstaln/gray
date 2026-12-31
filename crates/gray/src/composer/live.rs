@@ -149,7 +149,7 @@ pub(crate) fn live_tool_rows(
         .flat_map(|t| {
             let mut headers = t.header.clone();
 
-            if let Some(line) = headers.first_mut().filter(|_| t.running && !t.verbless) {
+            if let Some(line) = headers.first_mut().filter(|_| !t.verbless) {
                 let filled = format!("{} ", crate::tui::glyph("\u{2b22}", "#"));
                 let prefix = usize::from(
                     line.spans
@@ -180,7 +180,10 @@ pub(crate) fn live_tool_rows(
             let mut rows: Vec<Line<'static>> = Vec::new();
             for (i, line) in headers.into_iter().enumerate() {
                 if i == 0 {
-                    rows.push(line);
+                    rows.push(crate::composer::transcript::one_row_title(
+                        line,
+                        w.saturating_sub(4).max(1),
+                    ));
                 } else {
                     rows.extend(crate::composer::transcript::wrap_styled_line(
                         line,
